@@ -1,0 +1,95 @@
+# A boatyard, to show the core assumes no business: not a clinic, not a firm, not a factory. Fictional.
+# tests/test_core_is_neutral.py renders every page of the core for this practice and reads what the pages say:
+# a word of another practice (a patient, a tax slip, a visit) on any of them is a leak in the core.
+
+[practice]
+requires_core = "1"
+id = "tidewater"
+kind = "boatyard"
+name = "Tidewater Boatyard"
+jurisdiction = "Nova Scotia, Canada"
+data_residency = "Canada"
+timezone = "America/Halifax"
+escalation_role = "yard-lead"
+
+[subject]
+type = "Holder"
+label = "Berth holder"
+plural = "Berth holders"
+path = "holders"
+registered_event = "holder.joined"
+register_label = "Start a new berth holder"
+
+[[roles]]
+id = "yard-lead"
+name = "Yard lead"
+description = "Runs the yard and owns its procedures."
+
+[[roles]]
+id = "shipwright"
+name = "Shipwright"
+description = "Estimates and does the work on a boat."
+
+[[roles]]
+id = "dock-office"
+name = "Dock office"
+description = "Signs up berth holders, books haul-outs and agrees estimates with them."
+
+[[data_classes]]
+id = "berths"
+name = "Berth holders and haul-outs"
+record_types = ["Holder", "Haulout"]
+
+[[data_classes]]
+id = "yardwork"
+name = "Yard jobs"
+record_types = ["Job"]
+
+[grants.yard-lead]
+write = ["berths", "yardwork"]
+policy_owner = true
+member_admin = true
+
+[grants.shipwright]
+read = ["berths"]
+write = ["yardwork"]
+
+[grants.dock-office]
+write = ["berths", "yardwork"]
+
+[calendar]
+provider_role = "shipwright"
+slot_minutes = 60
+lookahead_days = 5
+max_slots = 8
+hours = { mon = ["08:00", "16:00"], tue = ["08:00", "16:00"], wed = ["08:00", "16:00"], thu = ["08:00", "16:00"], fri = ["08:00", "16:00"] }
+
+[[members]]
+id = "una"
+name = "Una Falk"
+roles = ["yard-lead"]
+owner = true
+
+[[members]]
+id = "finn"
+name = "Finn Corkum"
+roles = ["yard-lead"]
+owner = true
+
+[[members]]
+id = "bo"
+name = "Bo Zwicker"
+roles = ["shipwright"]
+
+[[members]]
+id = "mel"
+name = "Mel Tanner"
+roles = ["dock-office"]
+
+[[members]]
+id = "yard-agent"
+kind = "agent"
+name = "Estimating agent"
+sponsor = "una"
+roles = ["shipwright"]
+profile = { model = "standin", max_risk = "low", skills = ["job-estimate"] }

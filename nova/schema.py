@@ -1900,7 +1900,7 @@ def _check_period(rt: RecordType, raw) -> list[str]:
         date = "issued_on"          # optional (default: the type's date); a required date field
         scope = "account"           # optional: a reference; a close reaches only records with the same one"""
     if not isinstance(raw, dict):
-        return ['period: a table, e.g. [period] closed_by = "PeriodClose"']
+        return ['period: a table, e.g. [period] closed_by = "Closing"']
     out = _unknown("period", raw, "period")
     if not isinstance(raw.get("closed_by"), str) or not TYPE_ID.fullmatch(raw["closed_by"]):
         out.append("period.closed_by: the record type whose records close a period")

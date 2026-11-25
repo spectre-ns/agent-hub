@@ -1,0 +1,32 @@
+# Whoever keeps a boat at the yard. It extends the core's Subject, so the core's pages and pickers see it.
+id = "Holder"
+label = "Berth holder"
+plural = "Berth holders"
+data_class = "berths"
+extends = "Subject"
+strict = true
+title = "{name}[ · berth {berth}]"
+
+[base]
+identifier = "berth"
+contact = "phone"
+responsible = false
+
+[[field]]
+name = "name"
+label = "Name"
+type = "string"
+required = true
+match = true
+
+[[field]]
+name = "berth"
+label = "Berth"
+type = "string"
+fact = true
+
+[[field]]
+name = "phone"
+label = "Phone"
+type = "string"
+fact = true

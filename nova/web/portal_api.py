@@ -75,7 +75,7 @@ def handle(app, method: str, path: str, headers: dict, body: bytes) -> tuple[int
     try:
         return _json(200, fn(p, data) or {})
     except Clash as exc:
-        return _json(409, {"error": "clash", "says": p.say("taken"), "slots": exc.slots})
+        return _json(409, {"error": "clash", "says": p.say("clash"), "slots": exc.slots})
     except Unauthenticated as exc:
         return _json(401, {"error": "signed_out", "says": str(exc)})
     except Invalid as exc:

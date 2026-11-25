@@ -769,7 +769,7 @@ def parse(source: str, catalog=None) -> View:
         problems.append("widget: a view needs at least one widget")
     of, period, lead = doc.get("of"), doc.get("period", False), doc.get("lead", False)
     if of is not None and (not isinstance(of, str) or not of):
-        problems.append('of: the record type the view is of, as text (of = "Account"): it opens on one of them')
+        problems.append('of: the record type the view is of, as text (of = "Binder"): it opens on one of them')
         of = None
     if not isinstance(period, bool):
         problems.append("period: true or false: whether the view asks for a period (from, through)")

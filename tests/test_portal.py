@@ -493,6 +493,18 @@ def test_a_taken_time_is_a_clash_with_fresh_times(hub):
     assert clash.value.slots and slot not in {s["value"] for s in clash.value.slots}
 
 
+def test_the_portal_s_process_is_told_a_taken_time_in_the_pack_s_words(hub):
+    """Asked over the API (what the portal's own process does), a taken time is a 409 that says so and carries the
+    times free now: it used to ask for a wording the core does not have, and fail."""
+    p, ref, token = signed_in(hub)
+    other = person(hub, card="2222 333 444", born="1980-05-06")
+    _, taken = _booked_forms(hub, p, other)
+    status, got = api(hub, "book", {"session": token, "form": p.session(token)["form"], "submit": "s" * 20,
+                                    "kind": "forms", "slot": taken["value"], "answers": {"reason": "a form"}})
+    assert status == 409 and got["error"] == "clash" and got["says"] == p.say("clash"), got
+    assert got["slots"] and taken["value"] not in {s["value"] for s in got["slots"]}
+
+
 def test_a_time_must_be_chosen_to_book(hub):
     p, ref, token = signed_in(hub)
     with pytest.raises(Invalid):

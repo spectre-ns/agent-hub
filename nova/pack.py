@@ -721,11 +721,11 @@ REQUIRE = re.compile(r"\s*([a-z][a-z0-9-]*)\s*(?:>=\s*(\d+(?:\.\d+)*))?\s*")
 
 
 def parse_require(where: str, text) -> tuple[str, str | None]:
-    """One of a module's ``requires``: a module id, and the least version of it this one needs (``inventory>=6``)."""
+    """One of a module's ``requires``: a module id, and the least version of it this one needs (``notes>=6``)."""
     m = REQUIRE.fullmatch(str(text))
     if not m:
         raise ValueError(f"{where}: requires = {text!r}: a module id, or one with the least version it needs "
-                         f"(\"inventory>=6\")")
+                         f"(\"notes>=6\")")
     return m.group(1), m.group(2)
 
 

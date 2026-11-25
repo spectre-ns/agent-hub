@@ -788,7 +788,7 @@ class PortalApp:
                             slot=f.get("slot") or None, answers=answers, about=f.get("_about") or None)
         except HubSaid as exc:
             if exc.status == 409:  # the time went: the form again, with that day's times free now, as a new form
-                raise _Page(409, self.book_form(req, kid, [self.say("taken")],
+                raise _Page(409, self.book_form(req, kid, [self.say("clash")],
                                                 {**f, "_day": (f.get("slot") or "")[:10], "slot": "", "_submit": ""},
                                                 exc.data.get("slots") or [])) from None
             if exc.status == 422:
