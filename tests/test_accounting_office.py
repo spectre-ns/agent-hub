@@ -1867,7 +1867,7 @@ def test_the_firm_s_portal_takes_documents_as_pdfs_and_photos(firm):
     assert check_config(firm.pack) == []
     got = Portal(firm).public()["uploads"]
     assert [(u["id"], u["accept"], u["max_files"], u["max_bytes"]) for u in got] == [
-        ("slips", ["pdf", "picture"], 20, UPLOAD_FILE)]
+        ("slips", ["pdf", "picture", "csv", "ofx"], 20, UPLOAD_FILE)]
     assert "T4s, T5s" in got[0]["description"] and "statements" in got[0]["description"]
 
 
@@ -1959,7 +1959,7 @@ def test_a_file_that_is_not_a_document_is_refused_by_its_bytes_and_then_nothing_
     with pytest.raises(Invalid) as got:
         p.upload(cref, "slips", [("t4.pdf", mod.slip_pdf(T4)), ("t5.pdf", b"MZ\x90\x00 a program, named a PDF"),
                                  ("big.png", b"\x89PNG\r\n\x1a\n" + b"\0" * UPLOAD_FILE)], noticed=True)
-    assert got.value.problems == ["t5.pdf: not a PDF or a photo (JPEG, PNG or WebP).",
+    assert got.value.problems == ["t5.pdf: not a PDF, a photo (JPEG, PNG or WebP), a CSV file or an OFX or QFX file.",
                                   "big.png: larger than 10 MB. Send a smaller copy."]
     assert set(_docs_of(firm, cref)) == before, "one file refused: none is kept"
     assert firm.db.file_ids() == files, "nor any file's bytes"
@@ -2122,7 +2122,7 @@ def test_the_pages_walk_a_client_from_sign_in_to_their_slips_sent(firm):
                           [("t4.pdf", "application/pdf", mod.slip_pdf(T4)),
                            ("notes.txt", "application/pdf", b"just some words")])
     status, _, page = b.go("POST", "/send/slips", headers=hd, raw=body)
-    assert status == 422 and "notes.txt: not a PDF or a photo" in page and "Nothing was sent" in page
+    assert status == 422 and "notes.txt: not a PDF, a photo" in page and "Nothing was sent" in page
     assert set(_docs_of(firm, cref)) == before
     hd, body = _multipart({"_form": form, "_submit": submit, "noticed": "yes"},
                           [("t4.pdf", "application/pdf", mod.slip_pdf(T4)),

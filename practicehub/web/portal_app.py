@@ -35,7 +35,9 @@ SIGNIN = "php_signin"
 MAX_FORM = 64 * 1024        # a portal form is small: anything bigger is refused before it is read
 UPLOAD_BODY = (MAX_BODY - MAX_FORM) * 3 // 4  # files a signed-in person sends at once: in base64, they fit the hub's
 TIMEOUT = 30                # seconds a connection may sit idle, and a call to the hub may take
-MIME = {"pdf": "application/pdf", "picture": "image/jpeg,image/png,image/webp"}  # what a file input offers
+# What a file input offers: a phone's camera roll offers its photos as JPEG when JPEG is named (a HEIC photo too).
+MIME = {"pdf": "application/pdf", "picture": "image/jpeg,image/png,image/webp", "csv": "text/csv,.csv",
+        "ofx": "application/x-ofx,.ofx,.qfx"}
 SEND = re.compile(r"/send/[a-z][a-z0-9-]*/?")
 CONFIG_SECONDS = 60         # how long the hub's words are kept before they are asked for again
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
@@ -66,7 +68,7 @@ PORTAL_CSS = """
 .portal .req{font-weight:400;color:var(--subtle)}
 .portal .help{display:block;margin:2px 0 6px;font-size:16px;color:var(--subtle)}
 .portal .err{display:block;color:var(--danger-fg);font-weight:600;margin:2px 0 4px}
-.portal input[type=text],.portal textarea,.portal select{width:100%;max-width:100%;min-height:44px;font-size:16px}
+.portal input[type=text],.portal input[type=date],.portal textarea,.portal select{width:100%;max-width:100%;min-height:44px;font-size:16px}
 .portal .dob{display:flex;gap:8px}
 .portal .dob>div{flex:1}
 .portal .dob>div.month{flex:2}
@@ -603,14 +605,19 @@ class PortalApp:
         kinds = "".join(f'<li><a href="/book/{e(k["id"])}">{e(k["label"])}</a>'
                         f'{f" <span class=muted>{e(k["description"])}</span>" if k.get("description") else ""}'
                         f'{full(k)}</li>' for k in self.cfg["kinds"])
+        lists = "".join(
+            f'<section class="card checklist"><h2>{e(c["label"])}</h2><p class="muted">{e(c["title"])}</p>'
+            + (f'<p>{e(c["intro"])}</p><ul>' + "".join(f"<li>{e(i)}</li>" for i in c["items"]) + "</ul>"
+               if c["items"] else f'<p>{e(c["done"] or self.say("nothing_needed"))}</p>') + "</section>"
+            for c in got.get("checklists") or [])
         ups = self.uploads()
         send = ('<h2>Send us documents</h2><ul>' + "".join(
             f'<li><a href="/send/{e(u["id"])}">{e(u["label"])}</a>'
             f'{f" <span class=muted>{e(u["description"])}</span>" if u.get("description") else ""}</li>'
             for u in ups) + '</ul>') if ups else ""
         return self.page(req, self.say("home"),
-                         f'<h2>{e(self.say("coming_up"))}</h2>{upcoming}{open_}<h2>{e(self.say("choose"))}</h2>'
-                         f'<ul>{kinds}</ul>{send}')
+                         f'{lists}<h2>{e(self.say("coming_up"))}</h2>{upcoming}{open_}'
+                         f'<h2>{e(self.say("choose"))}</h2><ul>{kinds}</ul>{send}')
 
     def cancel_form(self, req) -> str:
         got = self.call(req, "me")
@@ -652,6 +659,12 @@ class PortalApp:
                            for c, words in q["choices"])
             blank = f'<option value=""{" selected" if not val else ""}>Choose one</option>'
             field = f'<select id="{e(fid)}" name="{e(name)}"{req}{aria}>{blank}{opts}</select>'
+        elif q.get("type") in ("decimal", "number"):  # a figure: one line, the phone's number keys
+            mode = "decimal" if q["type"] == "decimal" else "numeric"
+            field = (f'<input type="text" id="{e(fid)}" name="{e(name)}" value="{e(val)}" inputmode="{mode}" '
+                     f'autocomplete="off" maxlength="20"{req}{aria}>')
+        elif q.get("type") == "date":
+            field = f'<input type="date" id="{e(fid)}" name="{e(name)}" value="{e(val)}"{req}{aria}>'
         else:
             field = (f'<textarea id="{e(fid)}" name="{e(name)}" rows="3" maxlength="2000"{req}{aria}>'
                      f'{e(val)}</textarea>')
@@ -732,7 +745,8 @@ class PortalApp:
             got, values.get("_about") or "", self.say("choose_about") in (problems or ()))
         if about and not got.get("about"):  # nothing of theirs it could be about: said so, and no form to send
             return self.page(req, k["label"], desc + about)
-        button = "Send to the practice" if full else "Book" if k["mode"] == "book" else "Send my request"
+        button = "Send to the practice" if full else self.say("book_button" if k["mode"] == "book" else
+                                                               "request_button")
         # The first submit button in a form is what Enter presses: the real one, not a day.
         default = (f'<button class="enter-default" name="_go" value="1" tabindex="-1" aria-hidden="true">'
                    f'{e(button)}</button>') if times else ""
@@ -789,7 +803,7 @@ class PortalApp:
             f'<input type="file" id="files" name="files" required aria-describedby="files-help"'
             f'{" multiple" if most > 1 else ""} accept="{e(",".join(MIME[a] for a in accept))}">'
             f'{ask}<p><button class="btn primary">Send to the practice</button></p></form>'
-            f'<p><a href="/me">Back to your bookings</a></p>'))
+            f'<p><a href="/me">{e(self.say("home"))}</a></p>'))
 
     def send(self, req, uid: str) -> str:
         """The files, to the hub as they came (each a record there, read for what it is from its own bytes)."""

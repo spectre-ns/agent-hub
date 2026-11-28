@@ -1210,3 +1210,46 @@ def test_the_book_form_asks_which_record_it_is_about_and_sends_the_choice(hub):
     hub.update_record(M(hub, "dr-amara"), asthma, {"clinicalStatus": {"text": "resolved"}})
     page = b.go("GET", "/book/new-concern")[2]
     assert html.escape(app.say("nothing_about")) in page and 'name="_submit"' not in page
+
+
+# ------------------------------------------------------------------------------------- tables, figures and dates
+CSV_EXPORT = b"Date,Description,Withdrawals,Deposits,Balance\r\n2025-01-02,PAYROLL,,2150.00,3350.00\r\n" \
+             b"2025-01-03,GROCERY 1182,182.40,,3167.60\r\n"
+OFX_EXPORT = b"OFXHEADER:100\r\nDATA:OFXSGML\r\n\r\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><BANKTRANLIST>" \
+             b"<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20250103<TRNAMT>-182.40<NAME>GROCERY</STMTTRN>" \
+             b"</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>"
+
+
+@pytest.mark.parametrize("data,csv,ofx", [
+    (CSV_EXPORT, True, False),
+    (CSV_EXPORT.decode().replace(",", ";").encode("cp1252"), True, False),
+    ("Date\tMontant\tSolde\n2025-01-02\t2150,00\t3350,00\n2025-01-03\t-182,40\t3167,60\n".encode("cp1252"), True,
+     False),
+    (b"\xef\xbb\xbf" + CSV_EXPORT, True, False),
+    (OFX_EXPORT, False, True),
+    (b'<?xml version="1.0"?>\n<?OFX OFXHEADER="200"?>\n<OFX><SIGNONMSGSRSV1/></OFX>', False, True),
+    (b"Just a line of words, with a comma.\n", False, False),
+    (b"Dear Ada,\n\nThank you for your letter.\nWe will call.\n", False, False),
+    (b"%PDF-1.4 a,b\n1,2\n", False, False),
+    (b"\x89PNG\r\n\x1a\n,a\n1,2", False, False),
+    (b"a,b\n1,2\x00\n", False, False),
+    (b"", False, False),
+])
+def test_a_bank_s_table_is_told_by_its_bytes(data, csv, ofx):
+    """A CSV or an OFX file is told by its bytes, never its name: text (UTF-8, or Windows-1252 as a bank's export in
+    Canada may be), rows of values, or an OFX header; a letter, a PDF, a picture or binary is neither."""
+    from practicehub import filetext
+    assert (filetext.csv_type(data) == filetext.CSV, filetext.ofx_type(data) == filetext.OFX) == (csv, ofx)
+
+
+@pytest.mark.parametrize("kind,value,says", [
+    ("decimal", "$1,250.00", None), ("decimal", "1250", None), ("decimal", "-3.5", None),
+    ("decimal", "twelve", "write a number"), ("decimal", "1.2.3", "write a number"),
+    ("number", "3", None), ("number", "2.5", "write a whole number"), ("number", "", None),
+    ("date", "2025-03-01", None), ("date", "March 1", "year-month-day"), ("date", "2025-02-30", "year-month-day"),
+])
+def test_a_figure_or_a_date_a_person_writes_is_read_as_one_or_refused_in_their_words(kind, value, says):
+    from practicehub.portal import answer_problem
+    got = answer_problem({"label": "Amount", "type": kind, "required": False}, value)
+    assert (got is None) if says is None else (says in got), got
+    assert "answer it" in answer_problem({"label": "Amount", "type": kind, "required": True}, " ")

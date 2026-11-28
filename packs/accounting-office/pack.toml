@@ -412,8 +412,9 @@ max_upcoming = 3
 # into the slips in it (each read by slip-intake) and the statements kept for the books.
 [portal.uploads.slips]
 label = "Send us your documents"
-description = "Everything for your return, as PDFs or photos: T4s, T5s and other slips, RRSP, donation, medical and childcare receipts, bank and investment statements, your notice of assessment. Several slips scanned together in one PDF are fine: we sort them."
+description = "Everything for your return, as PDFs or photos: T4s, T5s and other slips, RRSP, donation, medical and childcare receipts, bank and investment statements, your notice of assessment. Several slips scanned together in one PDF are fine: we sort them. Bank and card statements are best downloaded from your bank as CSV or OFX (QFX) files: we read every line of those."
 type = "ReceivedDocument"
+accept = ["pdf", "picture", "csv", "ofx"]
 file = "file"
 values = { status = "received", source = "portal" }
 today = ["received_on"]
