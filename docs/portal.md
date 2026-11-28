@@ -205,7 +205,7 @@ It is checked when the pack loads, and a mistake stops the load with a clear pro
 | `privacy` | required; shown on every page |
 | `public_origin` | the https address people use (behind a proxy) |
 | `per_minute` | sign-ins and registrations from everyone in a minute (default 60) |
-| `wording.*` | `booking sent no_match duplicate clash requested booked registered cancelled emergency working too_many at_limit over_limit safety busy failed closed visit_next request_next no_cancel_soon no_cancel about choose_about nothing_about uploaded upload_limit choose_files` |
+| `wording.*` | `booking sent no_match duplicate clash requested booked registered cancelled emergency working too_many at_limit over_limit safety busy failed closed visit_next request_next no_cancel_soon no_cancel about choose_about nothing_about uploaded upload_limit choose_files notice_first noticed` |
 | `over_limit.workflow`, `over_limit.input` | what takes a person's own words once they are at a kind's limit (below) |
 | `identity.type` | the type whose records sign in: the practice's subject type (the default) or a type under it, such as `Individual` under `Client`. Records of every type under it sign in too, each as its own type, and a person who registers online is made as this type, so it may be abstract only when no one registers online |
 | `identity.born`, `born_label`, `identifier_label`, `inputmode` | the date-of-birth field (of that type, or of a type above it); the labels; `numeric` for a number card |
@@ -317,6 +317,7 @@ today = ["received_on"]
 | `accept` | `pdf`, `picture` or both (the default) |
 | `max_files` | files sent at once, 1 to 20 (default 5) |
 | `per_day` | files one person may send of this upload in 24 hours, 1 to 500 (default 20). Past it the page says `upload_limit` and nothing is kept |
+| `notice` | what is done with what they send, which a person reads before they first send one, at most 1,200 characters (below) |
 
 When the hub starts the portal, it also checks the upload against the hub's own type: every field it names must
 exist, and a record sent with its `values` must start the type's workflow (its `workflow.when` holds).
@@ -330,6 +331,17 @@ name is named `file-<n>.<ext>` by what it is.
 
 **Who makes the record.** The portal's member, through `hub.create_record`, so the type's checks, the grants and
 the track all apply. The record's subject is the signed-in person; the person cannot name another one.
+
+**A notice read once.** An upload with a `notice` shows it above the files, with a box to tick ("I have read this.",
+`wording.noticed`). This is how the practice says, for example, that the documents are read by a model off the
+premises.
+
+- **Until the box is ticked**, nothing is kept, and the page says `notice_first`.
+- **Once it is ticked**, `portal.notice_read` goes on the track: the person, the upload, and the SHA-256 of the
+  notice's words with the spaces evened out. The person is not asked again.
+- **A reworded notice** has another digest, so everyone reads it again before they next send one.
+- **Through the API**, `Portal.notices_due` lists what is due. The hub's `session` operation returns it as
+  `notices`, and the `upload` operation takes `noticed: true`.
 
 **The body.** The portal refuses any body over 64 KB before it is read (`MAX_FORM`), except a POST to
 `/send/<id>` that comes from the portal's own pages with a session cookie the hub accepts

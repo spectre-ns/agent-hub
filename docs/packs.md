@@ -78,6 +78,67 @@ later change of the default moves no agent. `model = "standin"` answers from the
 `vision_model` names the model a picture is shown to, and `reading_model` the one a picture is read with first
 ([workflows.md](workflows.md#context-what-work-reads)).
 
+### Models off the premises (`[[models.hosted]]`)
+
+Some models send what they are given off the premises:
+
+- Claude, through the Anthropic API (`anthropic/<model>`);
+- an Ollama model whose name ends in `cloud`, or an Ollama server that is not on the premises;
+- a LiteLLM route that does not go to a server on the premises. The hub asks the proxy's `/model/info` where each
+  route goes; a route it cannot place counts as off the premises.
+
+An agent uses one only when both of these hold:
+
+1. The hub's server allows it: `PRACTICEHUB_ALLOW_EXTERNAL_MODELS=1`.
+2. The practice's pack lists it for that agent:
+
+```toml
+[[models.hosted]]
+provider = "Anthropic"
+region = "outside Canada"              # where it reads the data, as the pages say it
+models = ["anthropic/claude-sonnet-5-5"]
+agents = ["documents-agent"]
+```
+
+**Who can change the list.** The list is part of the pack's pinned settings, so only a reviewed upgrade of the pack
+changes it.
+
+**What is refused.** Each of these is refused, whoever asks:
+
+- a profile naming a model off the premises for an agent the pack does not list;
+- a pack whose own agents name an unlisted model.
+
+A new agent added on a model off the premises starts on the hub's local default. The model it asked for is proposed,
+for a second policy owner to approve, like the skills and risk it asked for.
+
+**On the pages.** The agent's page under **Team** offers a listed model with where it goes ("leaves the premises:
+Anthropic, outside Canada"). With the server's switch off:
+
+- the listed model is not offered;
+- a step for an agent on it goes to people, saying why;
+- a chat with it says why it cannot answer.
+
+**On the track.** Each call to a model off the premises is written down:
+
+- For a step, the runner writes `item.model_used` before it gives its answer, through
+  `POST /api/items/<item>/model` as the agent holding the item. The event holds:
+  - the step;
+  - the model asked and the model that served the call;
+  - the provider and region the pack gives for it;
+  - each file shown: its name, type and size, never its bytes;
+  - the tokens used;
+  - how the call ended.
+- If that event cannot be written, the item goes to people.
+- For a chat turn, the chat writes `chat.model_used`.
+
+**The residency wording.** `data_residency` stays where the practice keeps its data. When the pack lists a model off
+the premises, the pages no longer say "Data stays in Canada":
+
+- The practice's facts say **Data is kept in** Canada and **Read off the premises by** Anthropic, outside Canada.
+- The sidebar says "data is kept in Canada; some is read by Anthropic, outside Canada".
+
+A client hears it on the portal through its privacy text and an upload's `notice` ([portal.md](portal.md)).
+
 **Design the data classes first.** They decide what each agent can ever see. Give every agent the narrowest grants
 that let it do its job. A scheduling agent needs demographics and appointments, nothing else.
 

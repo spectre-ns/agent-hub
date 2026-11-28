@@ -25,7 +25,7 @@ import time
 import urllib.error
 import urllib.request
 
-from ..models import Looped, ModelError, ModelGateway, Thinking, read_files
+from ..models import DOCUMENT_TYPE, Looped, ModelError, ModelGateway, Thinking, read_files
 from .. import decimals
 
 
@@ -62,7 +62,8 @@ class LocalClient:
 
     def me(self):
         m = self._me()
-        return {**m, "practice": self.hub.practice.get("name", "the practice")}
+        return {**m, "practice": self.hub.practice.get("name", "the practice"),
+                "hosted_models": self.hub.hosted_models(m["id"])}
 
     def inbox(self):
         return self._call(self.hub.engine.inbox, self._me())
@@ -95,6 +96,9 @@ class LocalClient:
 
     def think(self, item_id, attempt, text, end, model):
         return self._call(self.hub.engine.think, self._me(), item_id, attempt, text, end, model)
+
+    def model_used(self, item_id, data):
+        return self._call(self.hub.engine.model_used, self._me(), item_id, data)
 
     def reply_mention(self, mid, body):
         from ..hub import NotFound
@@ -163,6 +167,9 @@ class HttpClient:
         return self._req("POST", f"/api/items/{item_id}/thinking",
                          {"attempt": attempt, "text": text, "end": end, "model": model})
 
+    def model_used(self, item_id, data):
+        return self._req("POST", f"/api/items/{item_id}/model", data)
+
     def reply_mention(self, mid, body):
         return self._req("POST", f"/api/mentions/{mid}/reply", {"body": body})
 
@@ -195,6 +202,22 @@ class _Thoughts:
             if not self.told:
                 self.told = True
                 self.log(f"[{self.me['id']}] could not keep its thinking on {self.iid}: {exc}")
+
+
+class _Sent:
+    """Writes on the track what a model off the premises was sent for an item (the hub's ``item.model_used``), as
+    the gateway says it sent it. A write the hub does not take is kept in ``lost``: the item then goes to people,
+    not on, so nothing sent off the premises goes unsaid."""
+
+    def __init__(self, runner, me: dict, iid: str, attempt: int | None = None):
+        self.runner, self.me, self.iid, self.attempt, self.lost = runner, me, iid, attempt, None
+
+    def __call__(self, data: dict) -> None:
+        try:
+            self.runner.client.model_used(self.iid, {**data, "attempt": self.attempt})
+        except Exception as exc:  # noqa: BLE001 - however the write fails, the item goes to people
+            self.lost = str(exc) or type(exc).__name__
+            self.runner.log(f"[{self.me['id']}] could not write what {data.get('spec')} was sent for {self.iid}: {exc}")
 
 
 # ------------------------------------------------------------------------------------------------------ runner
@@ -240,7 +263,8 @@ class AgentRunner:
         mid, feedback, why = ctx["mention"]["id"], [], "I am not sure"
         for attempt in (1, 2):
             try:
-                out = self.gateway.reply(me, ctx, me.get("practice", "the practice"), feedback=feedback)
+                out = self.gateway.reply(me, ctx, me.get("practice", "the practice"), feedback=feedback,
+                                         audit=_Sent(self, me, iid, attempt))
             except ModelError as exc:
                 self.log(f"[{me['id']}] model failed on mention {mid}: {exc}")
                 why = "my model did not answer"
@@ -264,16 +288,19 @@ class AgentRunner:
 
     def _pictures(self, me: dict, ctx: dict) -> list[dict]:
         """The pictures the step's context names (``file:<field>`` entries that are pictures; ``of``: the entry's
-        key). For an agent whose profile names a model that can see or read them, each is fetched as the agent
-        (``data``); one it may not read, or any for another agent, goes without, and the model is told there is a
-        picture it is not shown."""
-        found = [(k, v) for k, v in (ctx.get("context") or {}).items()
-                 if k.startswith("file:") and isinstance(v, dict) and v.get("picture")]
+        key), and its PDFs when the profile's vision model reads them whole. For an agent whose profile names a
+        model that can see or read them, each is fetched as the agent (``data``); one it may not read, or any for
+        another agent, goes without, and the model is told there is a picture it is not shown. A PDF for any other
+        model is not fetched: its words are in the context."""
         profile = me.get("profile") or {}
-        sees = bool(profile.get("vision_model") or profile.get("reading_model"))
+        vision = profile.get("vision_model")
+        documents = bool(vision) and DOCUMENT_TYPE in self.gateway.takes(vision)
+        found = [(k, v) for k, v in (ctx.get("context") or {}).items()
+                 if k.startswith("file:") and isinstance(v, dict) and (v.get("picture") or documents and v.get("document"))]
+        sees = bool(vision or profile.get("reading_model"))
         out = []
         for k, v in found:
-            p = {"name": v.get("name"), "contentType": v["picture"], "size": v.get("size"), "of": k}
+            p = {"name": v.get("name"), "contentType": v.get("picture") or v["document"], "size": v.get("size"), "of": k}
             if sees:
                 try:
                     p["data"] = self.client.file(v["ref"], v["blob"])
@@ -287,8 +314,9 @@ class AgentRunner:
         self.client.claim(iid)
         ctx = self.client.context(iid)
         pictures = self._pictures(me, ctx)
+        sent = _Sent(self, me, iid)
         try:  # read once, before the first answer: a second answer is given what the first was
-            ctx, pictures = self.gateway.read(me, ctx, pictures)
+            ctx, pictures = self.gateway.read(me, ctx, pictures, audit=sent)
         except ModelError as exc:
             return self._escalate(me, iid, f"the picture could not be read: {exc}")
         for k, v in read_files(ctx).items():
@@ -303,12 +331,17 @@ class AgentRunner:
                                        + "\n\nYour previous answer was not accepted: " + "; ".join(feedback)
                                        + f"\nIt was: {was}\nKeep what it had right; change only what was refused."}}
             thought = _Thoughts(self, me, iid, attempt)
+            sent.attempt = attempt
             try:
                 out = self.gateway.answer(me, ctx, me.get("practice", "the practice"), pictures=pictures,
-                                          thinking=thought.thinking)
+                                          thinking=thought.thinking, audit=sent)
             except ModelError as exc:
                 thought.save("looped" if isinstance(exc, Looped) else "failed")
                 return self._escalate(me, iid, f"model failed: {exc}")
+            if sent.lost:  # the work went off the premises and the track does not say so: a person sees to it
+                thought.save("escalated")
+                return self._escalate(me, iid, f"what was sent to {out.get('model')} could not be written on the "
+                                               f"track: {sent.lost}")
             if out["escalate"]:
                 thought.save("escalated")
                 return self._escalate(me, iid, out["reason"] or "the agent is not sure")

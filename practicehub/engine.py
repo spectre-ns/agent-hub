@@ -2801,6 +2801,53 @@ class Engine:
             raise Invalid("that attempt's thinking has ended")
         return {"id": tid, "end": end, "cut": cut}
 
+    MODEL_USES = ("answer", "read", "reply")
+    MODEL_OUTCOMES = ("answered", "escalated", "failed")
+    USAGE_KEYS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+
+    def model_used(self, member: dict, item_id: str, data: dict) -> int:
+        """On the track (``item.model_used``): what an agent's model off the premises was sent for the item the agent
+        holds, as its runner says it sent it: the model asked and the one that served it, the files it was shown
+        (names, types and sizes, never their bytes), the tokens it used, what it was doing (answering the step,
+        reading a picture, replying to a mention) and how that ended. Who runs the model and where is the
+        practice's pack's to say (``[[models.hosted]]``), not the runner's; a model the pack does not list for the
+        agent is written all the same (``listed`` false): what left the premises is said whatever it was. Returns
+        the event's number."""
+        from .hub import Denied, Invalid
+        from .pack import hosted_for
+        item = self.item(item_id)
+        if member.get("kind") != "agent" or self.holder(item) != member["id"]:
+            raise Denied("only the agent working on an item says what its model was sent")
+        if not isinstance(data, dict):
+            raise Invalid("say what the model was sent, as an object")
+        spec = data.get("spec")
+        if not isinstance(spec, str) or not 0 < len(spec) <= 200:
+            raise Invalid("spec names the model, in at most 200 characters")
+        what, outcome, attempt = data.get("what"), data.get("outcome"), data.get("attempt")
+        if what not in self.MODEL_USES:
+            raise Invalid(f"what is one of {', '.join(self.MODEL_USES)}")
+        if outcome not in self.MODEL_OUTCOMES:
+            raise Invalid(f"outcome is one of {', '.join(self.MODEL_OUTCOMES)}")
+        if attempt is not None and (not isinstance(attempt, int) or isinstance(attempt, bool) or not 1 <= attempt <= 9):
+            raise Invalid("attempt is a number from 1 to 9")
+        files = data.get("files") or []
+        if not isinstance(files, list) or len(files) > 100 or not all(isinstance(f, dict) for f in files):
+            raise Invalid("files is a list of at most 100 files")
+        count = lambda v: v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0  # noqa: E731
+        said = lambda v, n: str(v)[:n] if v not in (None, "") else None  # noqa: E731
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        where = hosted_for(getattr(self.hub.pack, "models", None) or {}, member["id"]).get(spec) or {}
+        entry = {"step": item["step_id"], "spec": spec, "served_by": said(data.get("served_by"), 200),
+                 "provider": where.get("provider"), "region": where.get("region"), "listed": bool(where),
+                 "what": what, "outcome": outcome, "attempt": attempt,
+                 "files": [{"name": said(f.get("name"), 200), "contentType": said(f.get("contentType"), 100),
+                            "size": count(f.get("size"))} for f in files],
+                 "usage": {k: count(usage[k]) for k in self.USAGE_KEYS if k in usage}}
+        if data.get("error"):
+            entry["error"] = said(data["error"], 300)
+        return self.hub.track.append(member, "item.model_used", f"item:{item_id}", run_id=item.get("run_id"),
+                                     cause=item.get("cause"), data=entry)
+
     def holder(self, item: dict) -> str | None:
         """Who has this work in hand: whoever claimed it, else the one it is assigned to."""
         if item["status"] == "claimed":
@@ -3156,7 +3203,8 @@ class Engine:
 
     def _file_context(self, member: dict, run: dict, step, name: str) -> dict | None:
         """``file:<field>``: the file in that attachment field of the run's record, as the member may read it: what
-        it is, its words (``filetext.text_of``) and whether it is a picture a model that can see is shown. No bytes:
+        it is, its words (``filetext.text_of``), whether it is a picture a model that can see is shown, and whether it
+        is a document (a PDF) a model that reads documents may be shown whole. No bytes:
         an agent fetches those through the record (``Hub.read_file``), on the track. Only a record of a data class
         the step reads (``record:<class>`` beside it): what the step's answer carries stays what the workflow says.
         None: no such file."""
@@ -3177,7 +3225,7 @@ class Engine:
         hub.note_view(member, ref, how="file")
         return {"ref": ref, "field": name, "blob": att["blob"], "name": att.get("name") or "", "contentType": ctype,
                 "size": len(data), "text": filetext.text_of(data, att.get("name") or "", ctype),
-                "picture": filetext.picture_type(data, ctype)}
+                "picture": filetext.picture_type(data, ctype), "document": filetext.document_type(data)}
 
     def meaning_for(self, member: dict, run: dict, step, outcome: str | None = None) -> str:
         """What signing this gate says for this member: a ``meanings_if_did`` meaning when they did that earlier

@@ -6,7 +6,7 @@ here, and a field ``from_file`` an attachment is filled with it. OpenDocument (`
 ``.csv``, ``.md``, any ``text/*``) is its own text; a PDF's words are its text layer, read with pypdf (the one place
 the hub uses it), from at most :data:`MAX_PAGES` pages. A PDF with no text layer (a scan) and a picture have no text
 here: :func:`text_of` returns None and the caller says "text not available". A picture is for a model that can see
-(:func:`picture_type`).
+(:func:`picture_type`); a PDF may also be shown whole, as a document, to a model that reads them (:func:`document_type`).
 
 Nothing here runs or follows what a file says: no entities, no external references (a file declaring a DTD is not
 read), and no more than :data:`MAX_XML` bytes of XML are inflated, so a small archive cannot grow without end. A PDF
@@ -24,6 +24,8 @@ MAX_XML = 20 * 1024 * 1024  # bytes of XML inflated from one archive
 MAX_TEXT = 200_000  # characters handed on; the rest is cut, and said to be
 MAX_PAGES = 50  # pages of a PDF read for their words
 MAX_PICTURE = 10 * 1024 * 1024  # bytes of a picture shown to a model
+MAX_DOCUMENT = 20 * 1024 * 1024  # bytes of a PDF shown whole to a model that reads documents (sent as base64)
+PDF = "application/pdf"
 PICTURES = (("image/png", b"\x89PNG\r\n\x1a\n"), ("image/jpeg", b"\xff\xd8\xff"))
 PLAIN = {"txt", "csv", "tsv", "md", "markdown", "text"}
 ODF = {"odt", "ods", "odp", "odg"}
@@ -139,6 +141,15 @@ def picture_type(data: bytes, content_type: str = "") -> str | None:
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp"
     return None
+
+
+def document_type(data: bytes) -> str | None:
+    """``application/pdf`` for a PDF (by its first bytes, not its name) that may be shown whole to a model that reads
+    documents, scanned pages and all (:attr:`practicehub.models.Anthropic.takes`); None for anything else, or one
+    over :data:`MAX_DOCUMENT`. A model that does not read documents is given only its words (:func:`text_of`)."""
+    if not data or len(data) > MAX_DOCUMENT or data[:5] != b"%PDF-":
+        return None
+    return PDF
 
 
 def text_of(data: bytes, name: str = "", content_type: str = "") -> str | None:

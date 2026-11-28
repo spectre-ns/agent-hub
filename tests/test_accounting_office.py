@@ -1081,12 +1081,13 @@ def test_an_upgrade_to_1_7_enters_the_rates_the_pack_had_in_its_code_once(monkey
     assert not hub.records.search("TaxRate", limit=None)  # a firm installing the pack enters its own
     hub.db.set_setting("pack_upgrades_done", [])  # as a hub on 1.6 has it
     # and 1.8's, which finds no client to move, and 1.9's and 1.10's, the agent having the models for pictures the
-    # pack names, and the CPP2 rates entered with the rest
-    done, clients, sees, reads = hub.run_pack_upgrades()
+    # pack names, and the CPP2 rates entered with the rest; 1.12's proposes the agents' models off the premises
+    done, clients, sees, reads, claude = hub.run_pack_upgrades()
     assert (done["upgrade"], clients["upgrade"], clients["clients_moved"]) == \
         ("1.7-rates-are-records", "1.8-clients-by-kind", 0)
     assert sees == {"upgrade": "1.9-documents-agent-sees", "profiles_proposed": 0}
     assert reads == {"upgrade": "1.10-documents-agent-reads", "profiles_proposed": 0, "rates_made": 0}
+    assert claude == {"upgrade": "1.12-agents-read-with-claude", "profiles_proposed": 3}
     assert len(hub.records.search("TaxRate", limit=None)) == len(hub.pack.module.SEED_RATES)
     assert hub.run_pack_upgrades() == [] and hub.pack.module.seed_rates(hub, IMPORTER) == []
 
@@ -1119,9 +1120,9 @@ def test_an_upgrade_to_1_8_moves_each_client_to_its_kind_keeping_its_key_and_num
     what named it names it, and the other kind's fields, and kind, go."""
     now = firm.record_type("Client").source
     assert not _in_force(firm, _client_as_1_7(firm)).abstract
-    # as a hub on 1.7 has it (1.9's and 1.10's, which are not about clients, done)
+    # as a hub on 1.7 has it (1.9's, 1.10's and 1.12's, which are not about clients, done)
     firm.db.set_setting("pack_upgrades_done", ["1.7-rates-are-records", "1.9-documents-agent-sees",
-                                               "1.10-documents-agent-reads"])
+                                               "1.10-documents-agent-reads", "1.12-agents-read-with-claude"])
     person = firm.create_record(IMPORTER, "Client", {"kind": "person", "name": "Sarah MacNeil", "birth_date": "1980-02-03",
                                                      "sin": "046454286", "services": ["t1"]})
     company = firm.create_record(IMPORTER, "Client", {"kind": "business", "name": "Harbourview Bakery Ltd.",
@@ -1668,7 +1669,9 @@ def test_an_upgrade_to_1_9_proposes_the_documents_agent_s_model_for_pictures_and
     want, reads = "ollama/qwen3.5:4b", "ollama/glm-ocr"
     firm.propose_agent_profile(firm.member("sophie"), "documents-agent",
                                {"vision_model": "", "reading_model": ""})  # as 1.8 had it
-    firm.db.set_setting("pack_upgrades_done", ["1.7-rates-are-records", "1.8-clients-by-kind"])  # a hub on 1.8
+    # a hub on 1.8 (1.12's, which moves the agents off the premises, aside: its own test has it)
+    firm.db.set_setting("pack_upgrades_done", ["1.7-rates-are-records", "1.8-clients-by-kind",
+                                               "1.12-agents-read-with-claude"])
     assert firm.run_pack_upgrades() == [{"upgrade": "1.9-documents-agent-sees", "profiles_proposed": 1},
                                         {"upgrade": "1.10-documents-agent-reads", "profiles_proposed": 1,
                                          "rates_made": 0}]
@@ -1698,7 +1701,7 @@ def test_an_upgrade_to_1_10_proposes_the_reading_model_and_enters_the_cpp2_rates
     hub.create_record(IMPORTER, "TaxRate", own)  # the firm entered 2024's itself
     hub.propose_agent_profile(hub.member("sophie"), "documents-agent", {"reading_model": ""})  # as 1.9 had it
     hub.db.set_setting("pack_upgrades_done", ["1.7-rates-are-records", "1.8-clients-by-kind",
-                                              "1.9-documents-agent-sees"])
+                                              "1.9-documents-agent-sees", "1.12-agents-read-with-claude"])
     assert hub.run_pack_upgrades() == [{"upgrade": "1.10-documents-agent-reads", "profiles_proposed": 1,
                                         "rates_made": 1}]
     cpp2 = sorted((r["year"], r["max_earnings"]) for r in hub.records.search("TaxRate", limit=None)
@@ -1709,6 +1712,49 @@ def test_an_upgrade_to_1_10_proposes_the_reading_model_and_enters_the_cpp2_rates
     waiting = hub.agent_profile_proposal("documents-agent")
     assert (waiting["profile"]["reading_model"], waiting["author"]) == ("ollama/glm-ocr", "hub")
     assert hub.run_pack_upgrades() == []
+
+
+def test_an_upgrade_to_1_12_proposes_the_agents_models_off_the_premises_the_pack_lists_and_nothing_is_sent_till_approved(
+        firm, monkeypatch):
+    """A 1.11 hub's agents work with models on the premises. 1.12 proposes, in the hub's name, Sonnet for the
+    documents agent (pictures and PDFs too, and no reading model first: Claude reads a scan as it is) and Opus for
+    the tax and bookkeeping agents, which the pack's [[models.hosted]] lists for them; a proposal waiting keeps what
+    else it changes. Until a policy owner approves each, the agent keeps its model. A pack that lists none for an
+    agent proposes nothing for it."""
+    import dataclasses
+    sonnet, opus = "anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5"
+    firm.propose_agent_profile(firm.member("sophie"), "documents-agent", {"max_risk": "medium"})
+    firm.db.set_setting("pack_upgrades_done", [u for u in firm.pack.upgrades if u != "1.12-agents-read-with-claude"])
+    assert firm.run_pack_upgrades() == [{"upgrade": "1.12-agents-read-with-claude", "profiles_proposed": 3}]
+    docs = firm.agent_profile_proposal("documents-agent")
+    assert (docs["profile"]["model"], docs["profile"]["vision_model"], docs["profile"]["max_risk"], docs["author"]) == \
+        (sonnet, sonnet, "medium", "hub")
+    assert "reading_model" not in docs["profile"]
+    assert [firm.agent_profile_proposal(m)["profile"]["model"] for m in ("tax-agent", "bookkeeping-agent")] == \
+        [opus, opus]
+    for m in ("documents-agent", "tax-agent", "bookkeeping-agent"):
+        assert not firm.member(m)["profile"].get("model", "").startswith("anthropic/"), "proposed, not in force"
+    assert firm.member("documents-agent")["profile"]["reading_model"] == "ollama/glm-ocr"
+    assert firm.run_pack_upgrades() == []
+    firm.approve_agent_profile(firm.member("anne"), "documents-agent", docs["version"])
+    profile = firm.member("documents-agent")["profile"]
+    assert (profile["model"], profile["vision_model"], profile.get("reading_model")) == (sonnet, sonnet, None)
+    assert firm.pack.module.upgrade_agents_read_with_claude(firm, firm.member("anne")) == {"profiles_proposed": 0}
+    monkeypatch.setattr(firm, "pack", dataclasses.replace(firm.pack, models={}))
+    assert firm.pack.module.upgrade_agents_read_with_claude(firm, firm.member("anne")) == {"profiles_proposed": 0, "not_listed": ["documents-agent", "tax-agent", "bookkeeping-agent"]}
+
+
+def test_the_firm_s_pages_say_its_data_is_kept_in_canada_and_who_reads_some_of_it_outside(firm):
+    """The firm keeps its data in Canada (``data_residency``); its pack lists a model off the premises, so its
+    pages say who reads some of it, and where, instead of saying it stays in Canada."""
+    from practicehub.web.server import App
+    anne = firm.member("anne")
+    app = App(firm, dev=False)
+    req = {"me": anne, "query": {}, "path": "/settings/practice"}
+    page = str(app.page_practice(req))
+    assert "Data stays in" not in page and "Data is kept in" in page
+    assert "Read off the premises by" in page and "Anthropic, outside Canada (the agents its pack lists)" in page
+    assert "data is kept in Canada; some is read by Anthropic, outside Canada" in app._sidebar(req, anne)
 
 
 # ---------------------------------------------------------- the client sends slips on the portal (accounting 1.11)
@@ -1745,6 +1791,8 @@ def test_the_firm_s_portal_takes_slips_as_pdfs_and_photos(firm):
     (lambda u: u.update(per_day=True), "uploads.slips.per_day"),
     (lambda u: u.update(colour="teal"), "uploads.slips.colour: not a setting"),
     (lambda u: u.update(label=" "), "uploads.slips.label"),
+    (lambda u: u.update(notice=" "), "uploads.slips.notice"),
+    (lambda u: u.update(notice="x" * 1201), "uploads.slips.notice"),
 ])
 def test_a_bad_upload_is_refused_with_a_clear_problem(firm, change, says):
     from practicehub.portal import check_config
@@ -1779,7 +1827,7 @@ def test_each_file_a_client_sends_is_a_slip_of_theirs_that_slip_intake_takes_in(
     cref = _signed_up(firm)
     before = set(_slips_of(firm, cref))
     got = Portal(firm).upload(cref, "slips", [("t4-2025.pdf", mod.slip_pdf(T4)), ("", mod.blurred_photo()),
-                                              ("empty.pdf", b"")])
+                                              ("empty.pdf", b"")], noticed=True)
     assert got == {"upload": "slips", "count": 2, "names": ["t4-2025.pdf", "file-2.png"]}
     new = [s for i, s in _slips_of(firm, cref).items() if i not in before]
     assert sorted((s["file"]["name"], s["file"]["contentType"]) for s in new) == [
@@ -1807,7 +1855,7 @@ def test_a_file_that_is_not_a_document_is_refused_by_its_bytes_and_then_nothing_
     files = firm.db.file_ids()
     with pytest.raises(Invalid) as got:
         p.upload(cref, "slips", [("t4.pdf", mod.slip_pdf(T4)), ("t5.pdf", b"MZ\x90\x00 a program, named a PDF"),
-                                 ("big.png", b"\x89PNG\r\n\x1a\n" + b"\0" * UPLOAD_FILE)])
+                                 ("big.png", b"\x89PNG\r\n\x1a\n" + b"\0" * UPLOAD_FILE)], noticed=True)
     assert got.value.problems == ["t5.pdf: not a PDF or a photo (JPEG, PNG or WebP).",
                                   "big.png: larger than 10 MB. Send a smaller copy."]
     assert set(_slips_of(firm, cref)) == before, "one file refused: none is kept"
@@ -1815,8 +1863,44 @@ def test_a_file_that_is_not_a_document_is_refused_by_its_bytes_and_then_nothing_
     with pytest.raises(Invalid, match="Choose a file"):
         p.upload(cref, "slips", [("nothing.pdf", b"")])
     with pytest.raises(Invalid, match="at most 5 files"):
-        p.upload(cref, "slips", [(f"t4-{i}.pdf", mod.slip_pdf(T4)) for i in range(6)])
+        p.upload(cref, "slips", [(f"t4-{i}.pdf", mod.slip_pdf(T4)) for i in range(6)], noticed=True)
     assert set(_slips_of(firm, cref)) == before
+
+
+def test_a_client_reads_what_is_done_with_what_they_send_once_and_again_once_it_is_reworded(firm, monkeypatch):
+    """Accounting 1.12: what a client sends is read by Anthropic's Claude, outside Canada, and the portal says so
+    before they first send a slip. Until they tick that they read it, nothing is kept; their tick is on the track,
+    for that wording, and they are not asked again; once the firm rewords it (a reviewed upgrade of its pack), they
+    are."""
+    from practicehub.portal import Portal
+    mod = firm.pack.module
+    cref = _signed_up(firm)
+    p = Portal(firm)
+    notice = firm.pack.portal["uploads"]["slips"]["notice"]
+    assert "Anthropic's Claude, an AI service outside Canada" in notice and "partner signs it" in notice
+    assert "read for us by Anthropic's Claude, outside Canada" in firm.pack.portal["privacy"]
+    assert p.notices_due(cref) == {"slips": notice}
+    before = set(_slips_of(firm, cref))
+    with pytest.raises(Invalid, match="tick that you have"):
+        p.upload(cref, "slips", [("t4.pdf", mod.slip_pdf(T4))])
+    assert set(_slips_of(firm, cref)) == before and p.notices_due(cref) == {"slips": notice}
+    p.upload(cref, "slips", [("t4.pdf", mod.slip_pdf(T4))], noticed=True)
+    read = firm.db.events.find({"action": "portal.notice_read", "subject": cref})
+    assert [(e["actor"], e["data"]["upload"], e["data"]["notice"]) for e in read] == [
+        ("client-portal", "slips", Portal._notice_digest(notice))]
+    assert p.notices_due(cref) == {}
+    p.upload(cref, "slips", [("t5.pdf", mod.slip_pdf(T4))])  # read once: not asked again
+    assert len(set(_slips_of(firm, cref)) - before) == 2
+    other = firm.create_record(firm.member("sophie"), "Individual", {
+        "name": "Ada Lane", "email": "ada@example.ca", "birth_date": "1990-02-03", "services": ["t1"],
+        "partner_in_charge": "anne"})
+    assert p.notices_due(f"Individual/{other['id']}") == {"slips": notice}, "each client reads it themselves"
+    pack = _upload_pack(firm)
+    pack.portal["uploads"]["slips"]["notice"] = notice.replace("A person at the firm", "A professional at the firm")
+    monkeypatch.setattr(firm, "pack", pack)
+    assert Portal(firm).notices_due(cref) == {"slips": pack.portal["uploads"]["slips"]["notice"]}
+    pack.portal["uploads"]["slips"]["notice"] = "  ".join(notice.split(" "))  # spaced out, the same words
+    assert Portal(firm).notices_due(cref) == {}
 
 
 def _client_session(firm, cref, client="10.7.0.1"):
@@ -1851,7 +1935,8 @@ def test_a_client_sends_so_many_files_a_day_and_the_same_form_twice_is_one_answe
 
     def send(submit, files=None, **extra):
         return _firm_api(firm, "upload", {"session": sid, "form": form, "upload": "slips", "submit": submit,
-                                          "files": files or [{"name": "t4.pdf", "data": pdf}], **extra})
+                                          "files": files or [{"name": "t4.pdf", "data": pdf}], "noticed": True,
+                                          **extra})
     first = send("a" * 20)
     assert first[0] == 200 and send("a" * 20) == first
     assert len(set(_slips_of(firm, cref)) - before) == 1
@@ -1917,16 +2002,23 @@ def test_the_pages_walk_a_client_from_sign_in_to_their_slips_sent(firm):
     assert status == 200 and 'enctype="multipart/form-data"' in page and 'name="files"' in page
     assert " multiple " in page and 'accept="application/pdf,image/jpeg,image/png,image/webp"' in page
     assert "Up to 5 files at a time, each at most 10 MB" in page
+    # before they first send one, what is done with it: read off the premises, by whom; they tick that they read it
+    assert 'role="note"' in page and "Anthropic&#x27;s Claude, an AI service outside Canada" in page
+    assert 'type="checkbox" name="noticed" value="yes" required' in page
     form = re.search(r'name="_form" value="([^"]+)"', page).group(1)
     submit = re.search(r'name="_submit" value="([^"]+)"', page).group(1)
     before = set(_slips_of(firm, cref))
-    hd, body = _multipart({"_form": form, "_submit": submit},
+    hd, body = _multipart({"_form": form, "_submit": submit}, [("t4.pdf", "application/pdf", mod.slip_pdf(T4))])
+    status, _, page = b.go("POST", "/send/slips", headers=hd, raw=body)
+    assert status == 422 and "Read what happens to what you send, and tick that you have." in page
+    assert set(_slips_of(firm, cref)) == before
+    hd, body = _multipart({"_form": form, "_submit": submit, "noticed": "yes"},
                           [("t4.pdf", "application/pdf", mod.slip_pdf(T4)),
                            ("notes.txt", "application/pdf", b"just some words")])
     status, _, page = b.go("POST", "/send/slips", headers=hd, raw=body)
     assert status == 422 and "notes.txt: not a PDF or a photo" in page and "Nothing was sent" in page
     assert set(_slips_of(firm, cref)) == before
-    hd, body = _multipart({"_form": form, "_submit": submit},
+    hd, body = _multipart({"_form": form, "_submit": submit, "noticed": "yes"},
                           [("t4.pdf", "application/pdf", mod.slip_pdf(T4)),
                            ("receipt.jpg", "image/jpeg", mod.blurred_photo())])
     status, h, _ = b.go("POST", "/send/slips", headers=hd, raw=body)
@@ -1940,6 +2032,7 @@ def test_the_pages_walk_a_client_from_sign_in_to_their_slips_sent(firm):
     assert status == 200 and "<title>Sent" in page and "the practice has what you sent" in page
     assert "<li>t4.pdf</li>" in page and "<li>receipt.jpg</li>" in page and 'href="/send/slips"' in page
     assert b.go("GET", h["Location"])[2] == page
+    assert 'name="noticed"' not in b.go("GET", "/send/slips")[2], "read once: not asked again"
     hd, body = _multipart({"_form": form, "_submit": "z" * 20}, [])
     status, _, page = b.go("POST", "/send/slips", headers=hd, raw=body)
     assert status == 422 and "Choose a file to send." in page

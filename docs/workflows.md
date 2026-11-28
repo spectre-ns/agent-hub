@@ -707,6 +707,13 @@ whole context. An agent with no model for pictures is told there is a picture it
 that needs what it shows escalates. Setting or changing an agent's `vision_model` is proposed and approved by a
 second policy owner, as a change of its model is.
 
+**What a model is shown.** A model is shown only the files its backend takes, up to 20 MB in all for one call
+(`MAX_SHOWN`).
+
+- **Pictures.** A picture the model does not take, or one past the 20 MB, is named to it as one it cannot see.
+- **PDFs.** Claude takes a PDF whole and reads each page, scanned pages included. A model that does not take PDFs is
+  given their words, as the step's context has them, and the PDF is not named to it.
+
 A picture can be read first instead, by a model made to read documents: the one the agent's profile names as
 `reading_model` (GLM-OCR through Ollama, `ollama/glm-ocr`, for one), where the step's skill says how (`[reading]`, in
 [packs.md](packs.md#skills)). It is asked for the picture's words and, when they are those of a form the skill knows,

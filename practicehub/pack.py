@@ -104,6 +104,7 @@ class Pack:
     requires_version: dict = field(default_factory=dict)  # the least version of each it needs ("inventory>=6"): id → "6"
     extensions: dict = field(default_factory=dict)  # (kind, id) -> TOML that adds to another part's type or view
     portal: dict = field(default_factory=dict)      # [portal]: the online booking portal (``practicehub/portal.py``)
+    models: dict = field(default_factory=dict)      # [[models.hosted]]: models off the premises, and who may use them
 
     @property
     def name(self) -> str:
@@ -532,7 +533,8 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
                 events=list(doc.get("events", [])), version=str(doc.get("version") or doc["practice"].get("version", "0")),
                 kind=kind, module_sha256=mod_sha, digest=digest(pack_dir), requires=[r for r, _ in needs],
                 requires_version={r: v for r, v in needs if v},
-                extensions=_merged_ext(layers), portal=dict(doc.get("portal") or {}))
+                extensions=_merged_ext(layers), portal=dict(doc.get("portal") or {}),
+                models=_models(doc.get("models"), f"the {kind} {pack_dir.name}"))
     if any(r.get("id") == "everyone" for r in pack.roles):
         raise ValueError("roles: 'everyone' is reserved: [grants.everyone] gives every member read access")
     if set(pack.grants.get("everyone", {})) - {"read"}:
@@ -564,7 +566,71 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         problems = check_config(pack)
         if problems:
             raise ValueError(f"the practice {pack_dir.name}: [portal]: " + "; ".join(problems))
+        _check_hosted_agents(pack)
     return pack
+
+
+HOSTED_BACKENDS = ("anthropic", "litellm", "ollama")  # a backend whose models may be listed as hosted
+
+
+def _models(doc, where: str) -> dict:
+    """``[[models.hosted]]``: the models off the premises the practice has decided its data may be sent to, and the
+    agents that may use each. Each names its ``provider`` and ``region`` (shown wherever the model is picked), its
+    ``models`` (``backend/name``, as a profile names them) and its ``agents`` (member ids). A model off the premises
+    that no entry lists for an agent is refused for it, in its profile and when it is used, whatever the hub's
+    ``PRACTICEHUB_ALLOW_EXTERNAL_MODELS`` says: both must allow it. It is pinned with the pack's other settings, so
+    it changes only by a reviewed pack upgrade."""
+    if doc is None:
+        return {}
+    if not isinstance(doc, dict) or set(doc) - {"hosted"}:
+        raise ValueError(f"{where}: [models] holds only [[models.hosted]] entries")
+    hosted, seen = [], {}
+    for n, e in enumerate(doc.get("hosted") or [], 1):
+        at = f"{where}: models.hosted entry {n}"
+        if not isinstance(e, dict) or set(e) - {"provider", "region", "models", "agents"}:
+            raise ValueError(f"{at}: an entry names provider, region, models and agents, nothing else")
+        provider, region = str(e.get("provider") or "").strip(), str(e.get("region") or "").strip()
+        if not provider or not region:
+            raise ValueError(f"{at}: say who the provider is and where it reads the data (provider, region)")
+        specs, agents = e.get("models") or [], e.get("agents") or []
+        if not isinstance(specs, list) or not specs or not all(isinstance(x, str) for x in specs):
+            raise ValueError(f"{at}: models is a list of the models it allows (backend/name)")
+        if not isinstance(agents, list) or not all(isinstance(x, str) and x.strip() for x in agents):
+            raise ValueError(f"{at}: agents is a list of the agents (member ids) that may use them")
+        for spec in specs:
+            backend, _, name = spec.partition("/")
+            if backend not in HOSTED_BACKENDS or not name:
+                raise ValueError(f"{at}: {spec!r} is not a model (backend/name; backend is "
+                                 f"{', '.join(HOSTED_BACKENDS)})")
+            if spec in seen:
+                raise ValueError(f"{at}: {spec} is listed already, in entry {seen[spec]}")
+            seen[spec] = n
+        hosted.append({"provider": provider, "region": region, "models": list(specs),
+                       "agents": sorted({a.strip() for a in agents})})
+    return {"hosted": hosted} if hosted else {}
+
+
+def hosted_for(models: dict | None, agent_id: str) -> dict[str, dict]:
+    """The models off the premises an agent may use, by the practice's ``[[models.hosted]]``: ``{spec: {provider,
+    region}}``. None for one it does not list."""
+    return {spec: {"provider": e["provider"], "region": e["region"]}
+            for e in (models or {}).get("hosted") or [] if agent_id in e["agents"] for spec in e["models"]}
+
+
+def _check_hosted_agents(pack: Pack) -> None:
+    """An agent the practice adds (or a module adds) that names a Claude model is one ``[[models.hosted]]`` lists for
+    it: a pack does not put an agent on a model off the premises without saying so."""
+    for part in pack.all_parts():
+        for m in part.members:
+            if m.get("kind") != "agent":
+                continue
+            allowed = hosted_for(pack.models, m.get("id", ""))
+            for key in ("model", "vision_model", "reading_model"):
+                spec = str((m.get("profile") or {}).get(key) or "")
+                if spec.startswith("anthropic/") and spec not in allowed:
+                    raise ValueError(f"the practice {pack.dir.name}: the agent {m.get('id')} names {spec} as its "
+                                     f"{key}, which sends practice data off the premises: list it for the agent in "
+                                     "[[models.hosted]]")
 
 
 REQUIRE = re.compile(r"\s*([a-z][a-z0-9-]*)\s*(?:>=\s*(\d+(?:\.\d+)*))?\s*")

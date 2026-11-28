@@ -11,8 +11,14 @@ An agent's profile names its model as ``<backend>/<model>``:
                                     in Langfuse by LiteLLM's callbacks; the trace carries the agent and work item
     anthropic/claude-opus-5-5       Claude through the Anthropic API; *external*, so off unless the practice allows it
 
-External backends send data off the premises. Under PHIA (and most professional-secrecy rules) that is a decision for
-the practice, so they are refused unless ``PRACTICEHUB_ALLOW_EXTERNAL_MODELS=1`` is set.
+Some models send data off the premises: Claude, an Ollama server off the practice's network or one of Ollama's cloud
+models, a LiteLLM route to a hosted provider (:meth:`ModelGateway.external`). Under PHIA (and most professional-secrecy
+rules) that is a decision for the practice, made twice: the server allows it (``PRACTICEHUB_ALLOW_EXTERNAL_MODELS=1``),
+and the practice's pack names each such model, who runs it and where, and the agents that may use it
+(``[[models.hosted]]``, pinned like the rest of its configuration: changed only by a reviewed upgrade). A model off the
+premises is refused unless both say so, for that agent; a profile naming one the pack does not list for it is refused
+when it is proposed. Each call that sends a step off the premises is written on the track (``item.model_used``: the
+model, who served it and where, the files it was shown, the tokens it used), so the practice can say what went where.
 
 An agent added without a model is given the hub's default, ``PRACTICEHUB_DEFAULT_MODEL``
 (``ollama/qwen3.5:4b`` when unset), written into its profile when it is added: what an agent answers with is
@@ -29,7 +35,8 @@ an object of arguments, which the chat checks before anything is run.
 A step that carries a picture (a photo of a document, in a ``file:<field>`` context entry) is answered by the model
 the profile names as ``vision_model``, which is shown the picture. An agent whose profile names none is told there is
 a picture it cannot see, and answers with what else it has (or escalates): a picture is never sent to a model the
-practice did not approve for it.
+practice did not approve for it. A PDF is shown whole the same way to a vision model that reads documents (Claude:
+:attr:`Anthropic.takes`), scanned pages and all; any other model has only its words, in the context, as before.
 
 A step whose skill says how its pictures are read (``[reading]``, :func:`practicehub.pack.parse_reading`) is answered
 in two goes when the profile names a ``reading_model`` (a model made to read documents): that model reads the
@@ -66,8 +73,19 @@ from . import decimals
 
 ANTHROPIC_VERSION = "2026-10-21"
 DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5"
-# Models that take the server-side refusal fallback; others (Haiku) get a plain request and escalate on a refusal.
-ANTHROPIC_FALLBACK_MODELS = ("claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5")
+# The effort each Claude model is asked for (its own default), unless PRACTICEHUB_MODEL_EFFORT says: always sent
+ANTHROPIC_EFFORT = {"claude-opus-5-5": "medium", "claude-sonnet-5-5": "high", "claude-haiku-5-5": "medium",
+                    "claude-fable-5-2": "high", "claude-opus-5": "high", "claude-sonnet-5": "high"}
+# Claude models that show their thinking when asked (``thinking.display: "summarized"``); others are not asked
+ANTHROPIC_SUMMARIZED = ("claude-fable-5", "claude-mythos-5", "claude-opus-5", "claude-opus-4-7", "claude-opus-4-8",
+                        "claude-sonnet-5", "claude-haiku-5")
+ANSWER_TOKENS = 32000  # the room a step's answer has on Claude, its thinking included
+
+PICTURE_TYPES = frozenset({"image/png", "image/jpeg", "image/webp"})
+DOCUMENT_TYPE = "application/pdf"
+MAX_SHOWN = 20 * 1024 * 1024  # bytes of files shown with one step, all told (sent as base64, a third more)
+# LiteLLM providers that run on the machine they are named on: a route to one that names no server stays here
+LOCAL_PROVIDERS = frozenset({"ollama", "ollama_chat", "hosted_vllm", "vllm", "lm_studio", "llamafile"})
 
 
 DEFAULT_MODEL = "ollama/qwen3.5:4b"
@@ -82,6 +100,11 @@ def default_model() -> str:
 
 class ModelError(Exception):
     pass
+
+
+class NotAllowed(ModelError):
+    """A model the practice does not allow for this agent (off the premises, and not allowed by the server or not
+    listed by the pack): nothing was sent. Its words name the model and the rule, never practice data."""
 
 
 class Looped(ModelError):
@@ -369,8 +392,13 @@ def build_prompt(agent: dict, ctx: dict, practice: str = "the practice", rules=(
         parts.append("<draft>\n" + json.dumps(ctx["draft"], indent=1, default=str) + "\n</draft>")
     names = lambda ps: ", ".join(f"{p.get('name') or 'a file'} ({p.get('contentType')})" for p in ps)
     if shown:
-        parts.append(f"You are shown {len(shown)} picture{'s' if len(shown) > 1 else ''} with this step, in order: "
-                     f"{names(shown)}. Read only what is there; anything you cannot make out, leave empty or escalate.")
+        docs = sum(p.get("contentType") == DOCUMENT_TYPE for p in shown)
+        what = ("picture" if not docs else "document" if docs == len(shown) else "file") + "s" * (len(shown) > 1)
+        parts.append(f"You are shown {len(shown)} {what} with this step, in order: "
+                     f"{names(shown)}. Read only what is there; anything you cannot make out, leave empty or escalate."
+                     + (" A document is shown page by page as it is, scanned pages too; its words in the context, "
+                        "where it has any, were taken from it by a program and may miss what a scan holds."
+                        if docs else ""))
     if unseen:
         parts.append(f"The step carries {'a picture' if len(unseen) == 1 else 'pictures'} you cannot see: "
                      f"{names(unseen)}. You have only what the context says beside it. If the step needs what the "
@@ -494,6 +522,58 @@ def _stream(url: str, body: dict, headers: dict, timeout: float | None):
         raise ModelError(f"cannot reach {url}: {exc}") from None
 
 
+def _sse(url: str, body: dict, headers: dict, timeout: float | None):
+    """The events of a streamed answer (server-sent events: one JSON ``data:`` line each), as they come. Leaving the
+    loop early closes the connection, and the server stops."""
+    req = urllib.request.Request(url, data=json.dumps(body, default=decimals.jsonable).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "Accept": "text/event-stream",
+                                          **headers})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            for line in resp:
+                if line.startswith(b"data:") and line[5:].strip():
+                    yield json.loads(line[5:])
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")[:500]
+        raise ModelError(f"{url} answered {exc.code}: {detail}") from None
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+        raise ModelError(f"cannot reach {url}: {exc}") from None
+
+
+_NEAR: set[str] = set()
+
+
+def on_premises(url: str) -> bool:
+    """Whether a server is on the practice's own network: its address is loopback or private, or its name resolves
+    only to such addresses (a container's name does). One whose name does not resolve is not: a model server that
+    cannot be placed counts as off the premises, and is refused as one."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlsplit
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return False
+    if host in _NEAR or host == "localhost" or host.endswith(".localhost"):
+        return True
+
+    def near(addr: str) -> bool:
+        ip = ipaddress.ip_address(addr.split("%")[0])
+        return ip.is_loopback or ip.is_private or ip.is_link_local
+
+    try:
+        try:
+            ok = near(host)
+        except ValueError:  # a name, not an address
+            addrs = {i[4][0] for i in socket.getaddrinfo(host, None)}
+            ok = bool(addrs) and all(near(a) for a in addrs)
+    except (OSError, ValueError, UnicodeError):
+        ok = False
+    if ok:
+        _NEAR.add(host)  # one that did not resolve is asked again: it may be a server not up yet
+    return ok
+
+
 def _send(req, url: str, timeout: float | None) -> dict:
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -509,6 +589,7 @@ class Standin:
     """Deterministic answers from the pack's STANDINS, keyed by ``block:<id>``, skill id or ``gate:<step id>``."""
 
     external = False
+    takes = PICTURE_TYPES | {DOCUMENT_TYPE}  # what it is told it was shown: their names, never their bytes
 
     def __init__(self, standins: dict, is_a=None):
         self.standins = standins
@@ -558,10 +639,18 @@ class Standin:
 class Ollama:
     external = False
 
+    external = False
+    takes = PICTURE_TYPES
+
     def __init__(self, url: str | None = None, timeout: float | None = None):
         self.url = (url or os.environ.get("OLLAMA_URL") or "http://localhost:11434").rstrip("/")
         self.timeout = timeout
         self._sees: dict[str, bool] = {}
+
+    def is_external(self, model: str) -> bool:
+        """Off the premises: an Ollama server not on the practice's network, or one of Ollama's cloud models (a tag
+        ending in ``cloud``), which it sends to Ollama's own servers."""
+        return model.rsplit(":", 1)[-1].endswith("cloud") or not on_premises(self.url)
 
     def sees(self, model: str, timeout: float = 30) -> bool:
         """Whether the model takes pictures: what Ollama says it can do (``vision``), asked once."""
@@ -659,12 +748,35 @@ class LiteLLM:
     """
 
     external = False
+    takes = PICTURE_TYPES
+    ROUTES_FOR = 60  # seconds what the proxy says of its routes is kept
 
     def __init__(self, url: str | None = None, key: str | None = None, timeout: float | None = None):
         self.url = (url or os.environ.get("LITELLM_URL") or "http://localhost:4000").rstrip("/")
         self.configured = bool(url or os.environ.get("LITELLM_URL"))
         self.key = key if key is not None else os.environ.get("LITELLM_API_KEY", "")
         self.timeout = timeout
+        self._routes: tuple[float, list] | None = None
+
+    def is_external(self, model: str) -> bool:
+        """Whether the proxy sends this model's requests off the premises, by what it says of its routes
+        (``/model/info``): on the premises only when every route of that name goes to a server on the practice's
+        network, or names no server and goes to a provider that runs where it is named (Ollama, vLLM, LM Studio,
+        llamafile). A name it does not list, or a proxy that does not answer, counts as off the premises."""
+        try:
+            if not self._routes or time.monotonic() - self._routes[0] >= self.ROUTES_FOR:
+                headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
+                self._routes = (time.monotonic(), list(_get(self.url + "/model/info", headers, 3).get("data") or []))
+            routes = [r for r in self._routes[1] if isinstance(r, dict) and r.get("model_name") == model]
+        except (ModelError, OSError, ValueError, AttributeError):
+            return True
+        for r in routes:
+            params = r.get("litellm_params") or {}
+            base = str(params.get("api_base") or "")
+            provider = str(params.get("custom_llm_provider") or str(params.get("model") or "").partition("/")[0])
+            if (base and not on_premises(base)) or (not base and provider.lower() not in LOCAL_PROVIDERS):
+                return True
+        return not routes
 
     def models(self) -> list[dict]:
         """The model names the proxy serves (``/v1/models``); none when no proxy is configured. Whether one takes
@@ -728,74 +840,133 @@ class LiteLLM:
 class Anthropic:
     """Claude through the Messages API, over urllib (the hub's runtime is the standard library only).
 
-    Structured output (``output_config.format``) makes the reply valid JSON for the schema. Server-side fallbacks
-    re-run a refused request on another model inside the same call, on the models that offer them.
+    An answer streams: what the model thinks (summarised, on the models that show it) goes to the step's thinking as
+    it comes, and a long answer is not lost to a connection that waits too long with nothing on it. Structured output
+    (``output_config.format``) makes the reply valid JSON for the schema. A PDF goes as a document block, which
+    Claude reads page by page, scanned pages too; a picture as an image block; both before the words. Files go in the
+    request and nowhere else (no Files API), so nothing is stored at Anthropic for later. The effort is always said
+    (each model's own default, unless ``PRACTICEHUB_MODEL_EFFORT`` says), and thinking is never turned off, which
+    the newest models refuse. A refusal goes to people: there is no fallback to another model, which the practice's
+    list of hosted models might not name. Each answer says which model served it and what it used (``served_by``,
+    ``usage``), for the step's audit entry.
     """
 
     external = True
+    takes = PICTURE_TYPES | {DOCUMENT_TYPE}
 
     def __init__(self, api_key: str | None = None, base_url: str | None = None, timeout: float | None = None,
                  effort: str | None = None):
         self.api_key = api_key or os.environ.get("ANTHROPIC_API_KEY", "")
         self.base = (base_url or os.environ.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com").rstrip("/")
         self.timeout = timeout
-        self.effort = effort or os.environ.get("PRACTICEHUB_MODEL_EFFORT", "medium")
+        self.effort = effort or os.environ.get("PRACTICEHUB_MODEL_EFFORT") or None
 
     def models(self) -> list[dict]:
         """The Claude models the key may use (every one takes pictures)."""
         if not self.api_key:
             raise ModelError("ANTHROPIC_API_KEY is not set")
-        got = _get(self.base + "/v1/models?limit=100",
-                   {"x-api-key": self.api_key, "anthropic-version": ANTHROPIC_VERSION}, 5).get("data") or []
+        got = _get(self.base + "/v1/models?limit=100", self._headers(), 5).get("data") or []
         return [{"name": m["id"], "sees": True} for m in got if m.get("id")]
 
+    def _headers(self) -> dict:
+        if not self.api_key:
+            raise ModelError("ANTHROPIC_API_KEY is not set")
+        return {"x-api-key": self.api_key, "anthropic-version": ANTHROPIC_VERSION}
+
+    def effort_for(self, model: str) -> str:
+        return self.effort or ANTHROPIC_EFFORT.get(model, "medium")
+
     @staticmethod
-    def _thought(resp: dict, thinking) -> None:
-        if thinking is not None:  # the thinking blocks it sent, when the model was asked to think
-            thinking.whole("\n\n".join(b.get("thinking") or "" for b in resp.get("content") or []
-                                         if b.get("type") == "thinking" and b.get("thinking")))
+    def thinking_for(model: str) -> dict | None:
+        """Adaptive thinking, shown summarised, on the models that show it; nothing said to the others (each thinks
+        as it does by default). Never ``disabled``."""
+        return {"type": "adaptive", "display": "summarized"} if model.startswith(ANTHROPIC_SUMMARIZED) else None
+
+    @staticmethod
+    def _files(files) -> list[dict]:
+        """Content blocks for the files a model is shown: a PDF as a document (titled with its name), a picture as an
+        image."""
+        out = []
+        for f in files:
+            source = {"type": "base64", "media_type": f["contentType"], "data": base64.b64encode(f["data"]).decode()}
+            if f["contentType"] == DOCUMENT_TYPE:
+                out.append({"type": "document", "source": source,
+                            **({"title": str(f["name"])[:200]} if f.get("name") else {})})
+            else:
+                out.append({"type": "image", "source": source})
+        return out
+
+    def _message(self, body: dict, thinking=None) -> dict:
+        """One streamed call to ``/v1/messages``, put back together as the message the API sends whole: its
+        thinking goes to ``thinking`` as it comes, and a loop in it stops the call (:class:`Looped`)."""
+        thinking = thinking if thinking is not None else Thinking()
+        msg, blocks = {}, {}
+        events = _sse(self.base + "/v1/messages", {**body, "stream": True}, self._headers(), self.timeout)
+        try:
+            for ev in events:
+                kind = ev.get("type")
+                if kind == "message_start":
+                    msg = dict(ev.get("message") or {})
+                elif kind == "content_block_start":
+                    blocks[ev.get("index", len(blocks))] = dict(ev.get("content_block") or {})
+                elif kind == "content_block_delta":
+                    b, d = blocks.setdefault(ev.get("index", 0), {}), ev.get("delta") or {}
+                    if d.get("type") == "text_delta":
+                        b["text"] = b.get("text", "") + (d.get("text") or "")
+                    elif d.get("type") == "thinking_delta":
+                        b["thinking"] = b.get("thinking", "") + (d.get("thinking") or "")
+                        thinking.add(d.get("thinking"))
+                    elif d.get("type") == "input_json_delta":
+                        b["partial"] = b.get("partial", "") + (d.get("partial_json") or "")
+                elif kind == "message_delta":
+                    msg.update({k: v for k, v in (ev.get("delta") or {}).items() if v is not None})
+                    msg["usage"] = {**(msg.get("usage") or {}), **(ev.get("usage") or {})}
+                elif kind == "error":
+                    err = ev.get("error") or {}
+                    raise ModelError(f"{self.base}/v1/messages: {err.get('type') or 'error'}: "
+                                     f"{err.get('message') or 'no detail'}")
+                elif kind == "message_stop":
+                    break
+        finally:
+            events.close()  # the connection closes now: the model stops
+        for b in blocks.values():
+            if "partial" in b:  # a tool's arguments, streamed as pieces of JSON
+                try:
+                    b["input"] = json.loads(b.pop("partial") or "{}")
+                except ValueError:
+                    b["input"] = None
+        return {**msg, "content": [blocks[i] for i in sorted(blocks)]}
 
     def __call__(self, model, system, prompt, schema, ctx, pictures=(), thinking=None):
-        if not self.api_key:
-            raise ModelError("ANTHROPIC_API_KEY is not set")
         model = model or DEFAULT_ANTHROPIC_MODEL
-        content = prompt if not pictures else [
-            {"type": "image", "source": {"type": "base64", "media_type": p["contentType"],
-                                         "data": base64.b64encode(p["data"]).decode()}} for p in pictures
-        ] + [{"type": "text", "text": prompt}]
-        body = {"model": model, "max_tokens": 16000, "system": system,
-                "messages": [{"role": "user", "content": content}],
-                "output_config": {"effort": self.effort, "format": {"type": "json_schema", "schema": schema}}}
-        headers = {"x-api-key": self.api_key, "anthropic-version": ANTHROPIC_VERSION}
-        if model in ANTHROPIC_FALLBACK_MODELS:
-            body["fallbacks"] = "default"
-            headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
-        resp = _post(self.base + "/v1/messages", body, headers, self.timeout)
-        self._thought(resp, thinking)
+        body = {"model": model, "max_tokens": ANSWER_TOKENS,
+                "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+                "messages": [{"role": "user", "content": self._files(pictures) + [{"type": "text", "text": prompt}]}],
+                "output_config": {"effort": self.effort_for(model),
+                                  "format": {"type": "json_schema", "schema": schema}}}
+        if self.thinking_for(model):
+            body["thinking"] = self.thinking_for(model)
+        resp = self._message(body, thinking)
+        used = {"served_by": resp.get("model") or model, "usage": resp.get("usage") or {}}
         stop = resp.get("stop_reason")
         if stop == "refusal":
-            return {"answer": {}, "escalate": True, "reason": "the model declined this step"}
+            return {"answer": {}, "escalate": True, "reason": "the model declined this step", **used}
         if stop == "max_tokens":
             raise ModelError("the model ran out of tokens before finishing its answer")
-        text = next((b.get("text", "") for b in resp.get("content", []) if b.get("type") == "text"), "")
-        return parse_answer(text)
+        text = "".join(b.get("text", "") for b in resp.get("content") or [] if b.get("type") == "text")
+        return {**parse_answer(text), **used}
 
     def read(self, model, prompt, pictures, ctx) -> str:
-        if not self.api_key:
-            raise ModelError("ANTHROPIC_API_KEY is not set")
-        content = [{"type": "image", "source": {"type": "base64", "media_type": p["contentType"],
-                                                "data": base64.b64encode(p["data"]).decode()}} for p in pictures]
-        resp = _post(self.base + "/v1/messages",
-                     {"model": model or DEFAULT_ANTHROPIC_MODEL, "max_tokens": READ_TOKENS,
-                      "messages": [{"role": "user", "content": content + [{"type": "text", "text": prompt}]}]},
-                     {"x-api-key": self.api_key, "anthropic-version": ANTHROPIC_VERSION}, self.timeout)
+        model = model or DEFAULT_ANTHROPIC_MODEL
+        resp = self._message({"model": model, "max_tokens": ANSWER_TOKENS,
+                              "messages": [{"role": "user", "content": self._files(pictures)
+                                            + [{"type": "text", "text": prompt}]}],
+                              "output_config": {"effort": self.effort_for(model)}})
         if resp.get("stop_reason") in ("max_tokens", "refusal"):
             raise ModelError(f"the reading stopped short ({resp['stop_reason']})")
         return "".join(b.get("text", "") for b in resp.get("content") or [] if b.get("type") == "text")
 
     def chat(self, model, system, rs, tools, ctx, thinking=None) -> dict:
-        if not self.api_key:
-            raise ModelError("ANTHROPIC_API_KEY is not set")
         model = model or DEFAULT_ANTHROPIC_MODEL
         msgs: list[dict] = []
         for r in rs:
@@ -812,17 +983,15 @@ class Anthropic:
                 msgs[-1]["content"] += blocks
             elif blocks:
                 msgs.append({"role": role, "content": blocks})
-        body = {"model": model, "max_tokens": 8000, "system": system, "messages": msgs,
-                "output_config": {"effort": self.effort}}
+        body = {"model": model, "max_tokens": 16000,
+                "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+                "messages": msgs, "output_config": {"effort": self.effort_for(model)}}
+        if self.thinking_for(model):
+            body["thinking"] = self.thinking_for(model)
         if tools:
             body["tools"] = [{"name": t["name"], "description": t["description"], "input_schema": t["schema"]}
                              for t in tools]
-        headers = {"x-api-key": self.api_key, "anthropic-version": ANTHROPIC_VERSION}
-        if model in ANTHROPIC_FALLBACK_MODELS:
-            body["fallbacks"] = "default"
-            headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
-        resp = _post(self.base + "/v1/messages", body, headers, self.timeout)
-        self._thought(resp, thinking)
+        resp = self._message(body, thinking)
         stop = resp.get("stop_reason")
         if stop == "refusal":
             return {"text": "I can't help with that.", "calls": []}
@@ -832,7 +1001,7 @@ class Anthropic:
         text = "".join(b.get("text", "") for b in content if b.get("type") == "text")
         calls = _calls([b for b in content if b.get("type") == "tool_use"], lambda c: c.get("name"),
                        lambda c: c.get("input"), lambda c: c.get("id"))
-        return {"text": text, "calls": calls}
+        return {"text": text, "calls": calls, "served_by": resp.get("model") or model, "usage": resp.get("usage") or {}}
 
 
 class ModelGateway:
@@ -852,21 +1021,61 @@ class ModelGateway:
         self.backends = {"ollama": Ollama(), "litellm": LiteLLM(), "anthropic": Anthropic()}
         self._offered: tuple[float, dict] | None = None
 
+    def external(self, spec: str) -> bool:
+        """Whether a model sends what it is given off the premises (its backend says, for that model: an Ollama or
+        LiteLLM server may serve some models here and others elsewhere). ``standin`` never does."""
+        name, _, model = (spec or "standin").partition("/")
+        b = self.backends.get(name)
+        if b is None:
+            return False  # standin, or a backend there is not (refused as one when asked for)
+        check = getattr(b, "is_external", None)
+        return bool(check(model)) if check else bool(getattr(b, "external", True))
+
+    def policy(self) -> list[dict]:
+        """The pack's hosted models (``[[models.hosted]]``): ``[{provider, region, models, agents}]``."""
+        return list((getattr(getattr(self.hub, "pack", None), "models", None) or {}).get("hosted") or [])
+
+    def hosted(self, agent: dict | None) -> dict:
+        """``{spec: {provider, region}}``: the models off the premises this agent may use, by the practice's pack; for
+        a runner away from the hub (no pack of its own), as the hub said of it (``/api/me``'s ``hosted_models``)."""
+        from .pack import hosted_for
+        if getattr(self.hub, "pack", None) is not None:
+            return hosted_for({"hosted": self.policy()}, (agent or {}).get("id", ""))
+        return {k: v for k, v in ((agent or {}).get("hosted_models") or {}).items() if isinstance(v, dict)}
+
+    def takes(self, spec: str) -> frozenset:
+        """The kinds of file (content types) a model may be shown whole: pictures, and PDFs for one that reads them."""
+        name = (spec or "standin").partition("/")[0]
+        if name == "standin":
+            return frozenset(Standin.takes)
+        b = self.backends.get(name)
+        return frozenset(getattr(b, "takes", PICTURE_TYPES)) if b is not None else frozenset()
+
     def offered(self) -> dict:
-        """The models an agent's profile may be given now: ``{"models": [{spec, sees}], "unreached": {backend: why}}``.
-        ``sees`` says the model takes pictures (None: its server does not say). A backend off the premises is offered
-        only when the practice allows it; one whose server does not answer offers nothing and says why; ``standin``
-        is always offered. Kept for ``OFFERED_FOR`` seconds, so a page is not held up asking."""
+        """The models an agent's profile may be given now: ``{"models": [{spec, sees, hosted?}], "unreached":
+        {backend: why}}``. ``sees`` says the model takes pictures (None: its server does not say). A model off the
+        premises is offered only when the server allows it and the pack lists it, and carries ``hosted``: who runs
+        it, where, and the agents the pack lists for it (the profile form offers it to those alone). A server that
+        does not answer offers nothing and says why; ``standin`` is always offered. Kept for ``OFFERED_FOR``
+        seconds, so a page is not held up asking."""
         if self._offered and time.monotonic() - self._offered[0] < self.OFFERED_FOR:
             return self._offered[1]
+        listed = {spec: {"provider": h["provider"], "region": h["region"], "agents": list(h["agents"])}
+                  for h in self.policy() for spec in h["models"]}
         models, unreached = [], {}
         for name, b in self.backends.items():
-            if (b.external and not self.allow_external) or not hasattr(b, "models"):
-                continue
+            if not hasattr(b, "models") or (b.external and not (self.allow_external and listed)):
+                continue  # Claude is not even asked: nothing of it may be offered
             try:
-                models += [{"spec": f"{name}/{m['name']}", "sees": m.get("sees")} for m in b.models()]
+                got = [(f"{name}/{m['name']}", m.get("sees")) for m in b.models()]
             except (ModelError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
                 unreached[name] = str(exc)
+                continue
+            for spec, sees in got:
+                if not self.external(spec):
+                    models.append({"spec": spec, "sees": sees})
+                elif self.allow_external and spec in listed:
+                    models.append({"spec": spec, "sees": sees, "hosted": listed[spec]})
         out = {"models": models + [{"spec": "standin", "sees": False}], "unreached": unreached}
         self._offered = (time.monotonic(), out)
         return out
@@ -877,50 +1086,84 @@ class ModelGateway:
         pack = getattr(self.hub, "pack", None)
         return pack.standins if pack else {}
 
-    def backend(self, spec: str):
+    def backend(self, spec: str, agent: dict | None = None):
+        """``(backend, model)`` for a spec, for this agent: a model off the premises only when the server allows it
+        and the practice's pack lists it for the agent (:meth:`hosted`); refused otherwise, saying which."""
         name, _, model = (spec or "standin").partition("/")
         if name == "standin":
             return Standin(self.standins(), getattr(self.hub, "is_a", None)), ""
         if name not in self.backends:
             raise ModelError(f"unknown model backend {name!r} (standin, ollama, litellm, anthropic)")
         b = self.backends[name]
-        if b.external and not self.allow_external:
-            raise ModelError(f"{name} sends practice data off the premises; set PRACTICEHUB_ALLOW_EXTERNAL_MODELS=1 "
-                             "if the practice has decided that is allowed")
+        if self.external(spec):
+            if not self.allow_external:
+                raise NotAllowed(f"{spec} sends practice data off the premises; set "
+                                 "PRACTICEHUB_ALLOW_EXTERNAL_MODELS=1 if the practice has decided that is allowed")
+            if spec not in self.hosted(agent):
+                raise NotAllowed(f"{spec} sends practice data off the premises, and the practice's pack does not "
+                                 f"list it for {(agent or {}).get('id') or 'this agent'} ([[models.hosted]])")
         return b, model
 
-    def read(self, agent: dict, ctx: dict, pictures=()) -> tuple[dict, list[dict]]:
+    def _sent(self, spec: str, agent: dict | None, files=()) -> dict | None:
+        """What the track is told of a call that sends a step off the premises (None for one that stays here): the
+        model, who runs it and where (by the pack, not by the runner's say), and the files it was shown."""
+        if not self.external(spec):
+            return None
+        where = self.hosted(agent).get(spec) or {}
+        return {"spec": spec, "provider": where.get("provider"), "region": where.get("region"),
+                "files": [{"name": f.get("name"), "contentType": f.get("contentType"), "size": len(f.get("data") or b"")}
+                          for f in files]}
+
+    @staticmethod
+    def _told(audit, sent: dict | None, what: str, out: dict | None = None, error: Exception | None = None) -> None:
+        if audit is None or sent is None:
+            return
+        out = out or {}
+        audit({**sent, "what": what, "served_by": out.get("served_by"), "usage": out.get("usage") or {},
+               "outcome": "failed" if error is not None else "escalated" if out.get("escalate") else "answered",
+               **({"error": str(error)[:300]} if error is not None else {})})
+
+    def read(self, agent: dict, ctx: dict, pictures=(), audit=None) -> tuple[dict, list[dict]]:
         """``(ctx, pictures)`` with the pictures the step's skill says how to read (``ctx["skill"]["reading"]``)
         read by the profile's ``reading_model``: each one's words (:data:`READ_WORDS`) and, when they are those of
         a form the skill knows (:func:`practicehub.pack.reading_form`), the fields it names (:data:`READ_FIELDS`)
         go in its file's ``reading`` ({by, words, fields}), and it leaves ``pictures``: the step is then answered
         from what was read, by the profile's ``model``. Nothing is read without a reading model, a skill that says
         how, or a picture fetched for it (``data``, and ``of``: its context key). A model that cannot read it
-        raises :class:`ModelError`: nothing is answered from a picture half read."""
+        raises :class:`ModelError`: nothing is answered from a picture half read. ``audit``: called with what was
+        sent, for each reading by a model off the premises."""
         from .pack import reading_form
         profile = agent.get("profile") or {}
         reading = (ctx.get("skill") or {}).get("reading")
-        todo = [p for p in pictures if p.get("data") and p.get("of") in (ctx.get("context") or {})]
+        spec = "standin" if self.scripted else profile.get("reading_model")
+        todo = [p for p in pictures if p.get("data") and p.get("of") in (ctx.get("context") or {})
+                and p.get("contentType") in PICTURE_TYPES]  # a reading model reads pictures; a PDF is shown whole
         if not (profile.get("reading_model") and reading and todo):
             return ctx, list(pictures)
-        spec = "standin" if self.scripted else profile["reading_model"]
-        backend, model = self.backend(spec)
+        backend, model = self.backend(spec, agent)
         if not hasattr(backend, "read"):
             raise ModelError(f"{spec} does not read pictures")
         files, call = dict(ctx["context"]), {**ctx, "agent": agent.get("id", "")}
         for p in todo:
-            words = backend.read(model, READ_WORDS, [p], {**call, "keys": None}).strip()
-            if not words:
-                raise ModelError(f"{spec} read no words in {p.get('name') or 'the picture'}")
-            form, fields = reading_form(reading, words), {}
-            if form:
-                template = json.dumps({k: "" for k in form["fields"]}, indent=4, ensure_ascii=False)
-                fields = read_fields(backend.read(model, READ_FIELDS + template, [p], {**call, "keys": form["fields"]}),
-                                     form["fields"])
+            sent = self._sent(spec, agent, [p])
+            try:
+                words = backend.read(model, READ_WORDS, [p], {**call, "keys": None}).strip()
+                if not words:
+                    raise ModelError(f"{spec} read no words in {p.get('name') or 'the picture'}")
+                form, fields = reading_form(reading, words), {}
+                if form:
+                    template = json.dumps({k: "" for k in form["fields"]}, indent=4, ensure_ascii=False)
+                    fields = read_fields(backend.read(model, READ_FIELDS + template, [p],
+                                                      {**call, "keys": form["fields"]}), form["fields"])
+            except ModelError as exc:
+                self._told(audit, sent, "read", error=exc)
+                raise
+            self._told(audit, sent, "read")
             files[p["of"]] = {**files[p["of"]], "reading": {"by": spec, "words": words, "fields": fields}}
         return {**ctx, "context": files}, [p for p in pictures if not any(p is t for t in todo)]
 
-    def answer(self, agent: dict, ctx: dict, practice: str = "the practice", pictures=(), thinking=None) -> dict:
+    def answer(self, agent: dict, ctx: dict, practice: str = "the practice", pictures=(), thinking=None,
+               audit=None) -> dict:
         """``{"answer", "escalate", "reason", "model"}`` for the work item described by ``ctx``. ``pictures``: the
         pictures its step carries ({name, contentType, size}, and ``data`` for one fetched to be shown), shown only
         to the profile's ``vision_model``, which is given nothing else the step reads (:func:`picture_alone`); any
@@ -928,12 +1171,23 @@ class ModelGateway:
         profile's ``model``, given nothing else the step reads either: the words read go in the skill's ``words``
         field, and the fields its form gives (:func:`read_answer`) in theirs, as read, and the model is not asked
         them; one the step requires that was not read goes to a person, unasked. ``thinking``: a :class:`Thinking`
-        the model's thinking goes to, as it comes."""
+        the model's thinking goes to, as it comes. ``audit``: called with what was sent, when the model that answers
+        is off the premises (:meth:`_sent`).
+
+        The vision model is shown what it takes (:meth:`takes`), up to :data:`MAX_SHOWN` bytes in all; a picture
+        beyond that is one it is told it cannot see, and a PDF it does not take is left to its words, in the
+        context."""
         profile = agent.get("profile") or {}
         # a profile that names no model is an agent added before the hub gave one: it answers as it always did
         spec = profile.get("model") or "standin"
-        shown = [p for p in pictures if p.get("data")] if profile.get("vision_model") else []
-        unseen = [p for p in pictures if not any(p is s for s in shown)]
+        shown, room = [], MAX_SHOWN
+        if profile.get("vision_model"):
+            took = self.takes("standin" if self.scripted else profile["vision_model"])
+            for p in pictures:
+                if p.get("data") and p.get("contentType") in took and len(p["data"]) <= room:
+                    shown.append(p)
+                    room -= len(p["data"])
+        unseen = [p for p in pictures if not any(p is s for s in shown) and p.get("contentType") != DOCUMENT_TYPE]
         read = read_files(ctx)
         words = ((ctx.get("skill") or {}).get("reading") or {}).get("words") if read else None
         given, unread = read_answer(ctx, read) if read else ({}, [])
@@ -947,7 +1201,7 @@ class ModelGateway:
         for name in ([words] if words else []) + list(given):
             ctx = without_field(ctx, name)
         spec = "standin" if self.scripted else spec
-        backend, model = self.backend(spec)
+        backend, model = self.backend(spec, agent)
         pack = getattr(self.hub, "pack", None)
         rules = (pack.practice.get("agent_rules") if pack else None) or []
         system, prompt = build_prompt(agent, ctx, practice, rules, shown=shown, unseen=unseen,
@@ -955,41 +1209,60 @@ class ModelGateway:
                                             for v in read.values()])
         if thinking is not None:
             thinking.model = spec
-        out = backend(model, system, prompt, envelope(ctx["schema"]), {**ctx, "agent": agent.get("id", "")},
-                      pictures=shown, thinking=thinking)
+        sent = self._sent(spec, agent, shown)
+        try:
+            out = backend(model, system, prompt, envelope(ctx["schema"]), {**ctx, "agent": agent.get("id", "")},
+                          pictures=shown, thinking=thinking)
+        except ModelError as exc:
+            self._told(audit, sent, "answer", error=exc)
+            raise
+        self._told(audit, sent, "answer", out)
         if (words or given) and not out["escalate"]:  # as read, never as the answering model would have them
             said = {words: "\n\n".join(v["reading"]["words"] for v in read.values())} if words else {}
             out = {**out, "answer": {**out["answer"], **given, **said}}
         return {**out, "model": spec}
 
-    def reply(self, agent: dict, ctx: dict, practice: str = "the practice", feedback=(), thinking=None) -> dict:
+    def reply(self, agent: dict, ctx: dict, practice: str = "the practice", feedback=(), thinking=None,
+              audit=None) -> dict:
         """``{"answer": {"body"}, "escalate", "reason", "model"}``: the agent's reply where it was mentioned. ``ctx``
         is what it was given (``Mentions.context``); its stand-in is the pack's ``mention``."""
         spec = "standin" if self.scripted else ((agent.get("profile") or {}).get("model") or "standin")
-        backend, model = self.backend(spec)
+        backend, model = self.backend(spec, agent)
         pack = getattr(self.hub, "pack", None)
         rules = (pack.practice.get("agent_rules") if pack else None) or []
         system, prompt = reply_prompt(agent, ctx, practice, rules, feedback)
         mid = (ctx.get("mention") or {}).get("id", "")
         if thinking is not None:
             thinking.model = spec
-        out = backend(model, system, prompt, envelope(REPLY_SCHEMA),
-                      {**ctx, "agent": agent.get("id", ""), "feedback": list(feedback),
-                       "step": {"id": "mention", "kind": "mention", "skill": "mention", "title": "Answer a mention"},
-                       "run": {"id": mid}, "item": {"id": mid}}, thinking=thinking)
+        sent = self._sent(spec, agent)
+        try:
+            out = backend(model, system, prompt, envelope(REPLY_SCHEMA),
+                          {**ctx, "agent": agent.get("id", ""), "feedback": list(feedback),
+                           "step": {"id": "mention", "kind": "mention", "skill": "mention", "title": "Answer a mention"},
+                           "run": {"id": mid}, "item": {"id": mid}}, thinking=thinking)
+        except ModelError as exc:
+            self._told(audit, sent, "reply", error=exc)
+            raise
+        self._told(audit, sent, "reply", out)
         return {**out, "model": spec}
 
     def chat(self, agent: dict, system: str, messages: list[dict], tools: list[dict], ctx: dict | None = None,
-             thinking=None) -> dict:
+             thinking=None, audit=None) -> dict:
         """``{"text", "calls", "model"}``: the agent's next move in a chat (:mod:`practicehub.chat`). ``messages``:
         the conversation (``person``, ``agent`` and ``tool`` messages); ``tools``: ``{name, description, schema}``.
         The calls are data: ``{id, name, args}``, ``args`` None when the model gave no object. Its stand-in is the
         pack's ``chat``."""
         spec = "standin" if self.scripted else ((agent.get("profile") or {}).get("model") or "standin")
-        backend, model = self.backend(spec)
+        backend, model = self.backend(spec, agent)
         if thinking is not None:
             thinking.model = spec
-        out = backend.chat(model, system, rounds(messages), tools,
-                           {**(ctx or {}), "agent": agent.get("id", ""), "messages": messages}, thinking=thinking)
+        sent = self._sent(spec, agent)
+        try:
+            out = backend.chat(model, system, rounds(messages), tools,
+                               {**(ctx or {}), "agent": agent.get("id", ""), "messages": messages}, thinking=thinking)
+        except ModelError as exc:
+            self._told(audit, sent, "chat", error=exc)
+            raise
+        self._told(audit, sent, "chat", out)
         return {"text": out.get("text") or "", "calls": list(out.get("calls") or []), "model": spec}
 

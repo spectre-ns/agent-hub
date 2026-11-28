@@ -1407,9 +1407,47 @@ def upgrade_documents_agent_reads(hub, actor):
             "rates_made": seed_rates(hub, actor, kinds={"cpp2"})}
 
 
+# 1.12: the models the firm's agents move to, off the premises (the pack's [[models.hosted]] lists them for these
+# agents): the documents agent reads a document whole with Sonnet (no reading model first: Claude reads a scan as it
+# is); the tax and bookkeeping agents work with Opus. Proposed, never put in force by the pack alone.
+CLAUDE_PROFILES = {
+    "documents-agent": {"model": "anthropic/claude-sonnet-5-5", "vision_model": "anthropic/claude-sonnet-5-5",
+                        "reading_model": ""},
+    "tax-agent": {"model": "anthropic/claude-opus-5-5"},
+    "bookkeeping-agent": {"model": "anthropic/claude-opus-5-5"},
+}
+
+
+def upgrade_agents_read_with_claude(hub, actor):
+    """1.12: each agent ``CLAUDE_PROFILES`` names is proposed its model off the premises, for a policy owner to
+    approve (another than whoever accepts the upgrade may, as for any profile): only where the firm's pinned
+    settings list it for that agent, the agent is here, and neither its profile nor a proposal waiting has it already.
+    A proposal waiting keeps what else it changes. Nothing is sent anywhere until the hub's server allows it too."""
+    proposed, unlisted = [], []
+    for mid, change in CLAUDE_PROFILES.items():
+        row = hub.db.members.get(mid)
+        if row is None:
+            continue
+        listed = hub.hosted_models(mid)
+        if any(v and v not in listed for v in change.values()):
+            unlisted.append(mid)
+            continue
+        have = row.get("profile") or {}
+        waiting = (hub.agent_profile_proposal(mid) or {}).get("profile") or {}
+        if all((waiting or have).get(k, "") == v for k, v in change.items()):
+            continue
+        hub.propose_agent_profile(actor, mid, {**waiting, **change},
+                                  "Accounting office 1.12: documents are read whole by Anthropic's Claude, outside "
+                                  "Canada, and returns and books are worked with it; people review and a partner "
+                                  "signs every return, as before")
+        proposed.append(mid)
+    return {"profiles_proposed": len(proposed), **({"not_listed": unlisted} if unlisted else {})}
+
+
 UPGRADES = {"1.7-rates-are-records": upgrade_rates_are_records, "1.8-clients-by-kind": upgrade_clients_by_kind,
             "1.9-documents-agent-sees": upgrade_documents_agent_sees,
-            "1.10-documents-agent-reads": upgrade_documents_agent_reads}
+            "1.10-documents-agent-reads": upgrade_documents_agent_reads,
+            "1.12-agents-read-with-claude": upgrade_agents_read_with_claude}
 
 
 def summarize(rec: dict, is_a=None) -> str | None:
@@ -1631,8 +1669,8 @@ def _engage(hub, name, year, previous=None, *, sign=True, answer="approve"):
 
 
 def _upload(hub, name, year, slips, *, only=None):
-    """The client sends this year's slips on the portal (Send us a slip or receipt); the documents agent reads
-    each."""
+    """The client sends this year's slips on the portal (Send us a slip or receipt), having read what is done with
+    them (the upload's notice); the documents agent reads each."""
     from practicehub.portal import Portal
     portal = Portal(hub)
     # what the organizer did not expect first: the return is drafted as soon as the expected ones are all in
@@ -1640,7 +1678,8 @@ def _upload(hub, name, year, slips, *, only=None):
         if amount is None or (only is not None and kind not in only):
             continue
         portal.upload(DEMO_CLIENTS[name], "slips",
-                      [(f"{kind.lower()}-{year}.pdf", slip_pdf(slip_text(kind, year, issuer, amount, tax or 0.0)))])
+                      [(f"{kind.lower()}-{year}.pdf", slip_pdf(slip_text(kind, year, issuer, amount, tax or 0.0)))],
+                      noticed=True)
     _agents_work(hub)
 
 

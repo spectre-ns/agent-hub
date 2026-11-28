@@ -131,7 +131,8 @@ practicehub member approve-profile filing-agent 2 --as dr-amara
 ```
 
 On the agent's page under **Team**, the model is picked from the models the hub can reach now (Ollama's installed
-models, LiteLLM's when its proxy is configured, Claude's when allowed, and `standin`).
+models, LiteLLM's when its proxy is configured, the models off the premises the pack lists for that agent when the
+server allows them, and `standin`).
 
 The hub holds you to these while you do it:
 

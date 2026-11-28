@@ -273,6 +273,17 @@ class Chat:
         _RUNNING.discard(cid)
         _news()
 
+    def _sent(self, agent: dict, cid: str, cause: int):
+        """Writes on the track what a model off the premises was sent in this chat (``chat.model_used``: the model,
+        who served it, the tokens it used), so the practice can say what went where."""
+        def told(data: dict) -> None:
+            usage = {k: v for k, v in (data.get("usage") or {}).items() if isinstance(v, int)}
+            self.hub.track.append(agent, "chat.model_used", f"chat:{cid}", cause=cause,
+                                  data={"chat": cid, **{k: data.get(k) for k in ("spec", "served_by", "provider",
+                                                                                 "region", "outcome", "error")
+                                                        if data.get(k) is not None}, "usage": usage})
+        return told
+
     def answer(self, person_id: str, cid: str, cause: int) -> dict:
         """The agent's turn: it asks its model, runs the calls the model makes (at most ``MAX_CALLS``), and ends
         with its answer. Returns the agent's message. The chat is free again however the turn ends.
@@ -280,7 +291,7 @@ class Chat:
         What the model thinks is shown as it comes (the chat's ``thinking``, saved about once a second), and kept
         with the first message that call made: its words, else its first tool call, else the failure. Thinking that
         goes round in a loop stops the call, and the turn fails, saying so."""
-        from .models import Looped, ModelError, chat_system
+        from .models import Looped, ModelError, NotAllowed, chat_system
         c = self.db.chats.get(cid)
         agent_id, made, spec = c["agent"], 0, None
         thought = None  # the last call's thinking, until a message carries it
@@ -295,7 +306,7 @@ class Chat:
                                      self._rules(), self._menu(offer))
                 thought = _Thought(self, cid)
                 out = self.gateway.chat(agent, system, self._history(cid), tools, {"chat": cid},
-                                        thinking=thought.thinking)
+                                        thinking=thought.thinking, audit=self._sent(agent, cid, cause))
                 spec = out.get("model")
                 calls = out["calls"][:MAX_CALLS - made] if tools else []
                 text = (out.get("text") or "").strip()
@@ -318,6 +329,8 @@ class Chat:
         except Exception as exc:  # noqa: BLE001 - however the turn fails, the person is told, and the track has it
             if isinstance(exc, Looped):
                 why = "my model's thinking went round in a loop, so it was stopped"
+            elif isinstance(exc, NotAllowed):  # nothing was sent; the rule is the practice's to change
+                why = f"my model is not one the practice allows me: {exc}"
             elif isinstance(exc, ModelError):
                 why = "my model did not answer"
             elif isinstance(exc, HubError):

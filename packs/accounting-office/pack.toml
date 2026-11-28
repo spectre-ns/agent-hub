@@ -77,7 +77,27 @@
 # 1.11: a client sends slips and receipts on the portal (Send us a slip or receipt: a PDF, or a photo of each page).
 #  Each file is a slip of theirs, received from the portal that day, and the documents agent reads it as it reads any
 #  slip received; what is not a PDF or a photo is refused, file by file, before anything is kept.
-version = "1.11"
+# 1.12: the documents a client sends are read by Anthropic's Claude, outside Canada, for the firm: the pack lists the
+#  models and the agents that may use them ([[models.hosted]]), the portal says so before a client first sends a
+#  document, and the agents' new models are proposed for a policy owner to approve (1.12-agents-read-with-claude).
+#  The hub sends nothing off the premises unless its server allows it too (PRACTICEHUB_ALLOW_EXTERNAL_MODELS=1).
+version = "1.12"
+
+# The models off the premises the firm has decided its data may be sent to, and the agents that may use them: a
+# profile naming one for any other agent is refused, and nothing is sent unless the hub's server allows it too.
+# Documents are read whole (scanned pages too) by Sonnet; returns and books are worked by Opus. People review and a
+# partner signs every return, as before.
+[[models.hosted]]
+provider = "Anthropic"
+region = "outside Canada"
+models = ["anthropic/claude-sonnet-5-5"]
+agents = ["documents-agent"]
+
+[[models.hosted]]
+provider = "Anthropic"
+region = "outside Canada"
+models = ["anthropic/claude-opus-5-5"]
+agents = ["bookkeeping-agent", "tax-agent"]
 
 [practice]
 requires_core = "1.1"
@@ -335,7 +355,7 @@ who = "everyone"
 member = "client-portal"
 title = "Tidewater CPA: client portal"
 welcome = "Send us your slips and receipts, approve your tax return, or sign this year's engagement."
-privacy = "What you give here is used only to prepare and file your returns with Tidewater CPA, under PIPEDA, and it stays in Canada."
+privacy = "What you give here is used only to prepare and file your returns with Tidewater CPA, under PIPEDA. It is kept in Canada; the documents you send are also read for us by Anthropic's Claude, outside Canada."
 contact_line = "For anything else, call the office at 902-555-0140."
 
 [portal.wording]
@@ -381,6 +401,10 @@ type = "TaxSlip"
 file = "file"
 values = { status = "received", source = "portal" }
 today = ["received_on"]
+notice = """Tidewater CPA keeps what you send in Canada. To prepare your return, the slips, receipts and statements you \
+send here are also read for us by Anthropic's Claude, an AI service outside Canada. A person at the firm checks every \
+return, and a partner signs it. If you would rather your documents were not sent outside Canada, call the office \
+instead of sending them here."""
 
 [record_labels]
 Client = "Client"

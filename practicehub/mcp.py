@@ -158,8 +158,8 @@ def ask_access(hub, actor: dict, sid: str, *, roles=(), members=(), clients=(), 
         raise Invalid("say why (it is kept on the track)")
     if not acknowledged:
         where = residency(hub) or "where the practice keeps it"
-        raise Invalid(f"confirm that you checked where the connecting clients send what they read: the practice's "
-                      f"data stays in {where}")
+        raise Invalid(f"confirm that you checked where the connecting clients send what they read: the practice "
+                      f"keeps its data in {where}")
     known = set(hub.db.roles.distinct("_id"))
     roles = sorted(dict.fromkeys(str(r) for r in roles if str(r)))
     bad = [r for r in roles if r not in known]
@@ -271,7 +271,8 @@ def admit(hub, sid: str, member: dict, cred: dict) -> tuple[int, str] | None:
     client = cred.get("client") or {}
     if not client_allowed(hub, s["policy"], client):
         return 403, (f"the client {client.get('name') or '?'} is not one a policy owner named for the {sid} server "
-                     f"(the practice's data stays in {residency(hub) or 'the practice'}: every client is attested)")
+                     f"(the practice keeps its data in {residency(hub) or 'the practice'}: every client is "
+                     f"attested)")
     return None
 
 

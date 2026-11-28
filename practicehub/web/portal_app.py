@@ -71,6 +71,11 @@ PORTAL_CSS = """
 .portal .dob>div{flex:1}
 .portal .dob>div.month{flex:2}
 .portal .btn{min-height:44px}
+.portal .notice{border:1px solid var(--line,#ccc);border-left:4px solid var(--brand);border-radius:6px;padding:12px 14px;
+  margin:16px 0}
+.portal .notice p{margin:0 0 10px}
+.portal .notice label.check{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:600}
+.portal .notice input[type=checkbox]{width:22px;height:22px;flex:none}
 .portal .linkish{background:none;border:0;padding:8px 4px;min-height:44px;color:var(--link,var(--brand));
   text-decoration:underline;font:inherit;font-size:16px;cursor:pointer}
 .portal .hero{padding:20px;border-radius:10px;border:2px solid var(--success-fg);background:var(--success-bg);
@@ -769,6 +774,10 @@ class PortalApp:
                 f' Each page of a paper document may be a photo of its own.')
         desc = f'<p>{e(u["description"])}</p>' if u.get("description") else ""
         again = '<p class="warn">Nothing was sent. Choose your files again.</p>' if problems else ""
+        notice = (s.get("notices") or {}).get(uid)
+        ask = (f'<div class="notice" role="note"><p id="notice-text">{e(notice)}</p>'
+               f'<label class="check"><input type="checkbox" name="noticed" value="yes" required '
+               f'aria-describedby="notice-text"> {e(self.say("noticed"))}</label></div>') if notice else ""
         return self.page(req, u["label"], desc + self._problems(problems) + again + (
             f'<form method="post" action="/send/{e(uid)}" enctype="multipart/form-data" class="card">'
             f'<input type="hidden" name="_form" value="{e(s["form"])}">'
@@ -776,7 +785,7 @@ class PortalApp:
             f'{self._label("files", "Files", True)}<span class="help" id="files-help">{e(help)}</span>'
             f'<input type="file" id="files" name="files" required aria-describedby="files-help"'
             f'{" multiple" if most > 1 else ""} accept="{e(",".join(MIME[a] for a in accept))}">'
-            f'<p><button class="btn primary">Send to the practice</button></p></form>'
+            f'{ask}<p><button class="btn primary">Send to the practice</button></p></form>'
             f'<p><a href="/me">Back to your bookings</a></p>'))
 
     def send(self, req, uid: str) -> str:
@@ -796,7 +805,7 @@ class PortalApp:
         form, submit = f.get("_form"), f.get("_submit")
         try:
             got = self.call(req, "upload", form=form if isinstance(form, str) else "", upload=uid, files=files,
-                            submit=submit if isinstance(submit, str) else "")
+                            submit=submit if isinstance(submit, str) else "", noticed=f.get("noticed") == "yes")
         except HubSaid as exc:
             if exc.status == 422:
                 raise _Page(422, self.send_form(req, uid, exc.data.get("problems") or [str(exc)])) from None
