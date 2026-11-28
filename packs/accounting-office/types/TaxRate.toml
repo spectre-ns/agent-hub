@@ -103,6 +103,27 @@ min = 0
 help = "Federal income tax only"
 
 [[field]]
+name = "amounts"
+label = "The year's other amounts"
+type = "table"
+max_rows = 80
+help = "Income tax: the year's other figures a return is worked out with, by name (age_amount, medical_floor, dtc_eligible, cca_8, first_year_8, ...), each a dollar amount or a fraction (0.150198 is 15.0198%). CPP: base_rate, the base part of the employee's rate. A return whose year lacks one the calculation needs goes to a person"
+
+[[field.column]]
+name = "name"
+label = "Name"
+type = "string"
+required = true
+
+[[field.column]]
+name = "value"
+label = "Value"
+type = "decimal"
+scale = 6
+min = 0
+required = true
+
+[[field]]
 name = "source"
 label = "Source"
 type = "string"

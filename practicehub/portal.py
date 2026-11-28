@@ -47,11 +47,16 @@ KINDS_KEYS = {"label", "description", "mode", "workflow", "roles", "minutes", "h
 ABOUT_KEYS = {"type", "when", "input"}
 ABOUT_LIMIT = 50           # the person's records of the kind's type a choice is made from, newest first
 TOP_KEYS = {"member", "title", "welcome", "privacy", "contact_line", "wording", "identity", "code", "register",
-            "intake_workflow", "session_minutes", "kinds", "public_origin", "per_minute", "over_limit", "uploads"}
+            "intake_workflow", "session_minutes", "kinds", "public_origin", "per_minute", "over_limit", "uploads",
+            "checklists"}
+CHECKLIST_KEYS = {"label", "type", "when", "items", "intro", "done"}
 UPLOAD_KEYS = {"label", "description", "type", "file", "values", "today", "max_files", "per_day", "accept",
                "notice"}
 NOTICE_MAX = 1200          # characters of an upload's notice
-ACCEPT = {"pdf": "a PDF", "picture": "a photo (JPEG, PNG or WebP)"}  # what an upload may take, by its first bytes
+# What an upload may take, each known by the file's own bytes; one that names none takes PDFs and photos.
+ACCEPT = {"pdf": "a PDF", "picture": "a photo (JPEG, PNG or WebP)",
+          "csv": "a CSV file", "ofx": "an OFX or QFX file"}
+DEFAULT_ACCEPT = ["pdf", "picture"]
 MAX_FILES = 5              # files sent at once, unless the upload's max_files says
 PER_DAY = 20               # files one person may send of one upload in a day, unless its per_day says
 UPLOAD_FILE = filetext.MAX_PICTURE  # bytes of one file sent: what the hub reads, and a model is shown, whole
@@ -119,6 +124,9 @@ WORDING = {  # what the pages say, unless [portal.wording] says otherwise
     "coming_up": "Coming up",
     "nothing_coming": "Nothing booked.",
     "choose": "Book",                       # over what may be asked for
+    "nothing_needed": "Nothing more is needed just now.",  # a checklist with nothing left on it
+    "book_button": "Book",                  # what a person presses to book (a kind booked straight away)
+    "request_button": "Send my request",    # ...and to ask for one
     "sign_in": "Sign in to book",
     "sign_in_send": "Sign in to book or send documents",  # when there is something to send
 }
@@ -460,7 +468,49 @@ def check_config(pack) -> list[str]:
         if not ID.fullmatch(str(uid)):
             problems.append(f"uploads.{uid}: an id is lower-case letters, digits and dashes")
         problems += upload_problems(f"uploads.{uid}", u, pack, up, portal_roles, mid)
+    lists = cfg.get("checklists")
+    if lists is not None and not isinstance(lists, dict):
+        problems.append("checklists: a table of what a person is shown still to send ([portal.checklists.<id>])")
+        lists = {}
+    for cid, c in (lists or {}).items():
+        if not ID.fullmatch(str(cid)):
+            problems.append(f"checklists.{cid}: an id is lower-case letters, digits and dashes")
+        problems += checklist_problems(f"checklists.{cid}", c, pack, up)
     return problems
+
+
+def checklist_problems(w: str, c, pack, up: list[str]) -> list[str]:
+    """A checklist, ``[portal.checklists.<id>]``: what a person still has to send for one of their records, shown on
+    their page. ``type``: a record type about the type that signs in; ``when``: which of their records of it have one
+    (over ``record.`` and ``today``); ``items``: its list field of what is still needed (the hub keeps it as things
+    come in); ``label``, and ``intro`` and ``done``: what it says above the list, and when nothing is left on it."""
+    if not isinstance(c, dict):
+        return [f"{w}: a table"]
+    out = [f"{w}.{x}: not a setting of a checklist (settings: {', '.join(sorted(CHECKLIST_KEYS))})"
+           for x in sorted(set(c) - CHECKLIST_KEYS)]
+    if not str(c.get("label") or "").strip():
+        out.append(f"{w}.label: what a person sees it as")
+    tid = c.get("type")
+    chain = _chain_docs(pack, tid) if isinstance(tid, str) else []
+    if not chain:
+        return out + [f"{w}.type: there is no record type {tid!r}"]
+    fields = {f.get("name"): f for _, doc in reversed(chain) for f in doc.get("field") or [] if isinstance(f, dict)}
+    if not any(f.get("type") == "reference" and f.get("rel") == "subject"
+               and set(up) & set([f["target"]] if isinstance(f.get("target"), str) else f.get("target") or [])
+               for f in fields.values()):
+        out.append(f"{w}.type: a {tid} is not about a {up[0] if up else 'person'} (no rel = \"subject\" reference "
+                   f"to one): a person is shown only their own")
+    if (fields.get(c.get("items")) or {}).get("type") != "list":
+        out.append(f"{w}.items: the list field of {tid} that holds what is still needed, not {c.get('items')!r}")
+    when = c.get("when")
+    if when is not None:
+        try:
+            expr.check(str(when))
+            out += [f"{w}.when: reads {x}; it reads the record (record.<field>) and today"
+                    for x in expr.paths(str(when)) if x.split(".")[0] not in ("record", "today")]
+        except expr.ExprError as exc:
+            out.append(f"{w}.when: {exc}")
+    return out
 
 
 def upload_problems(w: str, u, pack, up: list[str], roles: set[str], mid) -> list[str]:
@@ -486,9 +536,9 @@ def upload_problems(w: str, u, pack, up: list[str], roles: set[str], mid) -> lis
         v = u.get(key, dflt)
         if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
             out.append(f"{w}.{key}: a whole number between {lo} and {hi}")
-    acc = u.get("accept", list(ACCEPT))
+    acc = u.get("accept", DEFAULT_ACCEPT)
     if not isinstance(acc, list) or not acc or set(map(str, acc)) - set(ACCEPT):
-        out.append(f"{w}.accept: what it takes, one or both of {', '.join(ACCEPT)} (by the file's own bytes)")
+        out.append(f"{w}.accept: what it takes, one or more of {', '.join(ACCEPT)} (by the file's own bytes)")
     tid = u.get("type")
     chain = _chain_docs(pack, tid) if isinstance(tid, str) else []
     if not chain:
@@ -634,6 +684,29 @@ def kind_problems(w: str, k: dict, wf, qs: list[str]) -> list[str]:
 
 
 # ------------------------------------------------------------------------------------------ helpers
+FIGURE = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def answer_problem(q: dict, value) -> str | None:
+    """What is wrong with a person's answer to a figure or a date (``q`` as :meth:`Portal.questions` gives it), in
+    the portal's words, or None. A figure may be written with a dollar sign, spaces and thousands commas; it is read
+    by the workflow's own input (exact, at its places)."""
+    raw = str(value if value is not None else "").strip()
+    if not raw:
+        return f"{q['label']}: answer it" if q["required"] else None
+    if q["type"] in ("decimal", "number"):
+        plain = raw.replace("$", "").replace(",", "").replace(" ", "")
+        if not FIGURE.fullmatch(plain) or (q["type"] == "number" and "." in plain):
+            return f"{q['label']}: write a {'whole ' if q['type'] == 'number' else ''}number, such as " \
+                   f"{'3' if q['type'] == 'number' else '1250.00'}"
+    elif q["type"] == "date":
+        try:
+            date.fromisoformat(raw)
+        except ValueError:
+            return f"{q['label']}: write the date as year-month-day, such as 2025-03-01"
+    return None
+
+
 def _sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -881,7 +954,7 @@ class Portal:
                 "register_fields": fields, "kinds": kinds, "dev": self.dev,
                 "uploads": [{"id": u["id"], "label": u["label"], "description": u.get("description") or "",
                              "max_files": int(u.get("max_files", MAX_FILES)),
-                             "accept": [a for a in ACCEPT if a in (u.get("accept") or ACCEPT)],
+                             "accept": [a for a in ACCEPT if a in (u.get("accept") or DEFAULT_ACCEPT)],
                              "max_bytes": UPLOAD_FILE} for u in self.uploads().values()]}
 
     # --- counting: lockouts as the staff sign-in counts them (``credentials``), caps in fixed windows of our own
@@ -1194,19 +1267,23 @@ class Portal:
             raise Invalid(f"Send at most {most} files at a time.")
         if self.sent_today(person, uid) + len(files) > int(u.get("per_day", PER_DAY)):
             raise Invalid(self.say("upload_limit"))
-        accept = [a for a in ACCEPT if a in (u.get("accept") or ACCEPT)]
+        accept = [a for a in ACCEPT if a in (u.get("accept") or DEFAULT_ACCEPT)]
+        known = {"pdf": lambda d: filetext.PDF if d[:5] == b"%PDF-" else None, "picture": filetext.picture_type,
+                 "ofx": filetext.ofx_type, "csv": filetext.csv_type}
+        ext = {filetext.PDF: "pdf", filetext.CSV: "csv", filetext.OFX: "ofx"}
         problems, kept = [], []
         for i, (name, data) in enumerate(files, 1):
             label = name or f"File {i}"
             if len(data) > UPLOAD_FILE:
                 problems.append(f"{label}: larger than {UPLOAD_FILE // (1024 * 1024)} MB. Send a smaller copy.")
                 continue
-            ctype = "application/pdf" if "pdf" in accept and data[:5] == b"%PDF-" else \
-                filetext.picture_type(data) if "picture" in accept else None
+            ctype = next((t for t in (known[a](data) for a in accept) if t), None)
             if not ctype:
-                problems.append(f"{label}: not {' or '.join(ACCEPT[a] for a in accept)}.")
+                words = [ACCEPT[a] for a in accept]
+                problems.append(f"{label}: not {', '.join(words[:-1]) + ' or ' if words[1:] else ''}{words[-1]}.")
                 continue
-            kept.append((name or f"file-{i}.{ctype.rsplit('/', 1)[1].replace('jpeg', 'jpg')}", data, ctype))
+            kept.append((name or f"file-{i}.{ext.get(ctype) or ctype.rsplit('/', 1)[1].replace('jpeg', 'jpg')}",
+                         data, ctype))
         if problems:
             raise Invalid("; ".join(problems), problems)
         member = self.member
@@ -1366,8 +1443,10 @@ class Portal:
         problems += [f"{q['label']}: choose one of the answers shown" for q in qs
                      if q["choices"] and answers.get(q["name"]) not in (None, "")
                      and str(answers[q["name"]]) not in {c for c, _ in q["choices"]}]
-        problems += [f"{q['label']}: say a little about it" for q in qs
-                     if q["required"] and not q["choices"] and not str(answers.get(q["name"]) or "").strip()]
+        problems += [f"{q['label']}: say a little about it" for q in qs if q["required"] and not q["choices"]
+                     and q["type"] in FREE_TEXT and not str(answers.get(q["name"]) or "").strip()]
+        problems += [p for q in qs if not q["choices"] and q["type"] not in FREE_TEXT
+                     for p in [answer_problem(q, answers.get(q["name"]))] if p]
         about = (about or "").strip() or None
         if k.get("about") and not full:
             mine = [c["ref"] for c in self.about_choices(person, k)]
@@ -1379,6 +1458,9 @@ class Portal:
             about = None
         if problems:
             raise Invalid("the form has problems", problems)
+        answers = {n: (str(v).replace("$", "").replace(",", "").replace(" ", "")
+                       if q.get("type") in ("decimal", "number") and not q["choices"] else v)
+                   for n, v in answers.items() for q in [next((x for x in qs if x["name"] == n), {"choices": []})]}
         if slot and (mode == "none" or not self.slot_free(kid, slot)):
             raise Clash(self.free_slots(kid, day=slot[:10]) if slot else [])
         if full:
@@ -1410,6 +1492,24 @@ class Portal:
             if ab.get("when") and not expr.holds(ab["when"], schema.check_context(own, rec, today)):
                 continue
             out.append({"ref": f"{own.id}/{rec['id']}", "title": self.hub.title(rec)})
+        return out
+
+    def checklists(self, person: str) -> list[dict]:
+        """What the person still has to send, per checklist and record of theirs it holds for now (its ``when``):
+        ``{id, label, title, intro, items, done}``, ``items`` the record's list as the hub keeps it."""
+        today = self.hub.engine.now().date().isoformat()
+        out = []
+        for cid, c in (self.cfg.get("checklists") or {}).items():
+            rt = self.hub.record_type(c.get("type") or "")
+            if rt is None:
+                continue
+            for rec in self.hub.records.search(self.hub.family(rt.id), subject=person, limit=ABOUT_LIMIT):
+                own = self.hub.record_type(rec.get("resourceType") or rt.id) or rt
+                if c.get("when") and not expr.holds(c["when"], schema.check_context(own, rec, today)):
+                    continue
+                items = [str(x) for x in rec.get(c.get("items")) or [] if str(x).strip()]
+                out.append({"id": cid, "label": c.get("label") or cid, "title": self.hub.title(rec),
+                            "intro": c.get("intro") or "", "items": items, "done": c.get("done") or ""})
         return out
 
     def limits(self, person: str) -> dict[str, dict]:

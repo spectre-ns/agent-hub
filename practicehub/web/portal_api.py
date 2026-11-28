@@ -125,7 +125,7 @@ def op_sign_out(p: Portal, data: dict) -> dict:
 def op_me(p: Portal, data: dict) -> dict:
     row = _session(p, data)
     return {"form": row["form"], "upcoming": p.upcoming(row["record"]), "requests": p.open_requests(row["record"]),
-            "limits": p.limits(row["record"])}
+            "limits": p.limits(row["record"]), "checklists": p.checklists(row["record"])}
 
 
 def op_slots(p: Portal, data: dict) -> dict:

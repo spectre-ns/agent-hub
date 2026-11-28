@@ -66,6 +66,13 @@ target = ["TaxSlip"]
 list = true
 
 [[field]]
+name = "statements"
+label = "Statements read from it"
+type = "reference"
+target = ["Statement"]
+list = true
+
+[[field]]
 name = "duplicate_of"
 label = "Already on file as"
 type = "reference"

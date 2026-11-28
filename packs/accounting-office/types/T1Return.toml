@@ -84,6 +84,198 @@ name = "self_employed"
 label = "Self-employed"
 type = "boolean"
 
+# ---- the client's year, as they answered on the portal (t1-questions) or told the office: what the calculation
+# needs beyond the slips and statements, and what sends the return to a person (another province, a move, foreign
+# property). A person corrects any of it before the review.
+[[field]]
+name = "marital_status"
+label = "Marital status on December 31"
+type = "choice"
+choices = ["single", "married", "common-law", "separated", "divorced", "widowed"]
+labels = { common-law = "Living common-law" }
+
+[[field]]
+name = "spouse_net_income"
+label = "Spouse's net income (their line 23600)"
+type = "decimal"
+scale = 2
+min = 0
+
+[[field]]
+name = "children_under_7"
+label = "Children under 7 at the end of the year"
+type = "number"
+min = 0
+max = 20
+
+[[field]]
+name = "children_7_to_16"
+label = "Children 7 to 16 at the end of the year"
+type = "number"
+min = 0
+max = 20
+
+[[field]]
+name = "young_child_months"
+label = "Months children were under 6 (Nova Scotia)"
+type = "number"
+min = 0
+max = 240
+help = "Added up over the children: 12 for each child under 6 all year (Nova Scotia's amount for young children)"
+
+[[field]]
+name = "province_dec31"
+label = "Lived on December 31 in"
+type = "choice"
+choices = ["NS", "other"]
+labels = { NS = "Nova Scotia", other = "Another province or territory" }
+
+[[field]]
+name = "moved_province"
+label = "Moved between provinces in the year"
+type = "boolean"
+
+[[field]]
+name = "resident_all_year"
+label = "Lived in Canada all year"
+type = "boolean"
+
+[[field]]
+name = "home_office"
+label = "Works from an office at home"
+type = "boolean"
+
+[[field]]
+name = "office_area"
+label = "Office area"
+type = "decimal"
+scale = 1
+min = 0
+help = "In the same units as the home's area (square feet or metres)"
+
+[[field]]
+name = "home_area"
+label = "Home's area"
+type = "decimal"
+scale = 1
+min = 0
+
+[[field]]
+name = "vehicle_business_km"
+label = "Kilometres driven for the business"
+type = "number"
+min = 0
+
+[[field]]
+name = "vehicle_total_km"
+label = "Kilometres driven in all"
+type = "number"
+min = 0
+
+[[field]]
+name = "rental"
+label = "Rents out property"
+type = "boolean"
+
+[[field]]
+name = "rental_share"
+label = "Share of the rental property"
+type = "decimal"
+scale = 2
+min = 0
+max = 100
+unit = "%"
+help = "100 when it is all theirs"
+
+[[field]]
+name = "rrsp_limit"
+label = "RRSP deduction limit"
+type = "decimal"
+scale = 2
+min = 0
+help = "From last year's notice of assessment"
+
+[[field]]
+name = "instalments_paid"
+label = "Tax instalments paid for the year"
+type = "decimal"
+scale = 2
+min = 0
+
+[[field]]
+name = "foreign_property"
+label = "Owned foreign property costing over $100,000"
+type = "boolean"
+help = "A T1135: a person prepares it"
+
+[[field]]
+name = "foreign_income"
+label = "Had income from outside Canada"
+type = "boolean"
+
+[[field]]
+name = "sold_property"
+label = "Sold a home, land or other property"
+type = "boolean"
+help = "Not shares in an investment account (those come on a T5008)"
+
+[[field]]
+name = "pension_split"
+label = "Splits pension income with their spouse"
+type = "boolean"
+
+[[field]]
+name = "deceased_on"
+label = "Died on"
+type = "date"
+help = "A final return: a person prepares it"
+
+[[field]]
+name = "business_kind"
+label = "What the business does"
+type = "string"
+help = "In a few words, for the bookkeeping agent (a web designer, a cleaning service)"
+
+[[field]]
+name = "questions_answered_on"
+label = "Questions answered on"
+type = "date"
+
+[[field]]
+name = "still_needed"
+label = "Still needed from the client"
+type = "list"
+help = "What the client's portal page lists as still to send or answer: kept by the hub as things come in"
+
+[[field]]
+name = "opening_ucc"
+label = "Undepreciated capital cost at the start of the year"
+type = "table"
+max_rows = 20
+help = "Each class's UCC from last year's return, when the hub did not work it out (its CCA table): what this year's CCA starts from"
+
+[[field.column]]
+name = "schedule"
+label = "Schedule"
+type = "choice"
+choices = ["business", "rental"]
+labels = { business = "T2125 (business)", rental = "T776 (rental)" }
+required = true
+
+[[field.column]]
+name = "class"
+label = "Class"
+type = "choice"
+choices = ["1", "8", "10", "10.1", "12", "50"]
+required = true
+
+[[field.column]]
+name = "ucc"
+label = "UCC"
+type = "decimal"
+scale = 2
+required = true
+
 [[field]]
 name = "attention"
 label = "Attention"
@@ -141,6 +333,142 @@ name = "net_refund"
 label = "Refund (negative: balance owing)"
 type = "decimal"
 scale = 2
+
+[[field]]
+name = "net_income"
+label = "Net income (line 23600)"
+type = "decimal"
+scale = 2
+by = "workflow"
+
+[[field]]
+name = "total_payable"
+label = "Total payable (line 43500)"
+type = "decimal"
+scale = 2
+by = "workflow"
+
+# ---- the return worked out line by line, in code (t1.compare, from the slips, the statements and the client's
+# answers): each line's amount, the rule that gave it, and the record it came from. The agent and the reviewer read
+# them; neither writes them.
+[[field]]
+name = "lines"
+label = "Lines"
+type = "table"
+by = "workflow"
+max_rows = 400
+help = "Each line of the return and its schedules, worked out in code: its amount, how, and from what"
+
+[[field.column]]
+name = "schedule"
+label = "Form"
+type = "string"
+
+[[field.column]]
+name = "line"
+label = "Line"
+type = "string"
+required = true
+
+[[field.column]]
+name = "label"
+label = "What"
+type = "string"
+
+[[field.column]]
+name = "amount"
+label = "Amount"
+type = "decimal"
+scale = 2
+required = true
+
+[[field.column]]
+name = "rule"
+label = "How"
+type = "string"
+
+[[field.column]]
+name = "source"
+label = "From"
+type = "reference"
+target = ["TaxSlip", "Statement"]
+
+[[field.column]]
+name = "sources"
+label = "All from"
+type = "string"
+help = "A line from several records (the T4s added up): each one's address"
+
+[[field]]
+name = "cca"
+label = "Capital cost allowance"
+type = "table"
+by = "workflow"
+max_rows = 20
+help = "Each class's CCA, worked out in code: last year's UCC, what was bought this year, the claim, and the UCC carried to next year"
+
+[[field.column]]
+name = "schedule"
+label = "Schedule"
+type = "choice"
+choices = ["business", "rental"]
+labels = { business = "T2125 (business)", rental = "T776 (rental)" }
+required = true
+
+[[field.column]]
+name = "class"
+label = "Class"
+type = "string"
+required = true
+
+[[field.column]]
+name = "opening_ucc"
+label = "UCC at the start"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "additions"
+label = "Bought this year"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "claim"
+label = "CCA claimed"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "closing_ucc"
+label = "UCC at the end"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "rule"
+label = "How"
+type = "string"
+
+[[field]]
+name = "not_worked_out"
+label = "Not worked out here"
+type = "text"
+by = "workflow"
+help = "What the calculation left to a person (another province, a property sold, foreign income): the return is drafted by a person for these"
+
+[[field]]
+name = "export_csv"
+label = "Lines for the tax software (CSV)"
+type = "attachment"
+by = "workflow"
+help = "Every line of the reviewed return, for the partner to key into the firm's certified tax software"
+
+[[field]]
+name = "export_pdf"
+label = "Summary for the tax software (PDF)"
+type = "attachment"
+by = "workflow"
 
 [[field]]
 name = "last_year_refund"

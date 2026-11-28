@@ -1,0 +1,259 @@
+id = "t1-questions"
+title = "The client's questions about their year, answered on the portal"
+record = "Client"
+summary = """
+A client answers, on the portal, the questions about their year that the return needs beyond their slips and
+statements (their family, where they lived, a business, a rental, a home office, a vehicle, foreign property), for one
+return of theirs still gathering (`about`). The answers are written on that return alone (t1.questions), which then
+lists what it still needs from them; what sends a return to a person (another province, a move, foreign property, a
+property sold) is said when it is compared. Answers for a return that is not theirs, or no longer gathering, go to the
+office, and nothing is written.
+"""
+
+[trigger]
+starters = ["client-portal", "admin", "partner", "manager", "senior", "staff"]
+
+[[input]]
+name = "about"
+label = "Which return"
+type = "reference"
+target = ["T1Return"]
+required = true
+
+[[input]]
+name = "marital_status"
+label = "Marital status on December 31"
+type = "choice"
+choices = ["single", "married", "common-law", "separated", "divorced", "widowed"]
+required = true
+
+[[input]]
+name = "spouse_net_income"
+label = "Spouse's net income"
+type = "decimal"
+scale = 2
+min = 0
+
+[[input]]
+name = "children_under_7"
+label = "Children under 7"
+type = "number"
+min = 0
+max = 20
+
+[[input]]
+name = "children_7_to_16"
+label = "Children 7 to 16"
+type = "number"
+min = 0
+max = 20
+
+[[input]]
+name = "young_child_months"
+label = "Months children were under 6"
+type = "number"
+min = 0
+max = 240
+
+[[input]]
+name = "province"
+label = "Lived on December 31 in"
+type = "choice"
+choices = ["NS", "other"]
+required = true
+
+[[input]]
+name = "moved"
+label = "Moved between provinces"
+type = "choice"
+choices = ["no", "yes"]
+required = true
+
+[[input]]
+name = "resident"
+label = "Lived in Canada all year"
+type = "choice"
+choices = ["yes", "no"]
+required = true
+
+[[input]]
+name = "self_employed"
+label = "Self-employed"
+type = "choice"
+choices = ["no", "yes"]
+required = true
+
+[[input]]
+name = "home_office"
+label = "Office at home"
+type = "choice"
+choices = ["no", "yes"]
+
+[[input]]
+name = "office_area"
+label = "Office area"
+type = "decimal"
+scale = 1
+min = 0
+
+[[input]]
+name = "home_area"
+label = "Home's area"
+type = "decimal"
+scale = 1
+min = 0
+
+[[input]]
+name = "vehicle_business_km"
+label = "Business kilometres"
+type = "number"
+min = 0
+
+[[input]]
+name = "vehicle_total_km"
+label = "Kilometres in all"
+type = "number"
+min = 0
+
+[[input]]
+name = "rental"
+label = "Rents out property"
+type = "choice"
+choices = ["no", "yes"]
+required = true
+
+[[input]]
+name = "rental_share"
+label = "Share of the rental (%)"
+type = "decimal"
+scale = 2
+min = 0
+max = 100
+
+[[input]]
+name = "rrsp_limit"
+label = "RRSP deduction limit"
+type = "decimal"
+scale = 2
+min = 0
+
+[[input]]
+name = "instalments_paid"
+label = "Instalments paid"
+type = "decimal"
+scale = 2
+min = 0
+
+[[input]]
+name = "foreign_property"
+label = "Foreign property over $100,000"
+type = "choice"
+choices = ["no", "yes"]
+required = true
+
+[[input]]
+name = "foreign_income"
+label = "Income from outside Canada"
+type = "choice"
+choices = ["no", "yes"]
+required = true
+
+[[input]]
+name = "sold_property"
+label = "Sold a home, land or other property"
+type = "choice"
+choices = ["no", "yes"]
+required = true
+
+[[input]]
+name = "pension_split"
+label = "Split pension income with a spouse"
+type = "choice"
+choices = ["no", "yes"]
+
+# Written as states and edges (see practicehub/states.py). A client has no state field: the run keeps where it is.
+# The answers are written at once; answers the hub could not write (the return is not theirs, or not gathering any
+# more) go to the office.
+[start]
+to = "answered"
+label = "Answered on the portal"
+
+[[state]]
+id = "answered"
+label = "Answered"
+tone = "active"
+
+[[state.work]]
+id = "write"
+title = "Write the answers on the return"
+kind = "automation"
+action = "t1.questions"
+[state.work.params]
+about = "{{input.about}}"
+marital_status = "{{input.marital_status}}"
+spouse_net_income = "{{input.spouse_net_income}}"
+children_under_7 = "{{input.children_under_7}}"
+children_7_to_16 = "{{input.children_7_to_16}}"
+young_child_months = "{{input.young_child_months}}"
+province = "{{input.province}}"
+moved = "{{input.moved}}"
+resident = "{{input.resident}}"
+self_employed = "{{input.self_employed}}"
+home_office = "{{input.home_office}}"
+office_area = "{{input.office_area}}"
+home_area = "{{input.home_area}}"
+vehicle_business_km = "{{input.vehicle_business_km}}"
+vehicle_total_km = "{{input.vehicle_total_km}}"
+rental = "{{input.rental}}"
+rental_share = "{{input.rental_share}}"
+rrsp_limit = "{{input.rrsp_limit}}"
+instalments_paid = "{{input.instalments_paid}}"
+foreign_property = "{{input.foreign_property}}"
+foreign_income = "{{input.foreign_income}}"
+sold_property = "{{input.sold_property}}"
+pension_split = "{{input.pension_split}}"
+
+[[edge]]
+id = "to-office"
+label = "For the office"
+from = "answered"
+to = "with-office"
+when = "write.written != true"
+
+[[edge]]
+id = "recorded"
+label = "Written on the return"
+from = "answered"
+to = "done"
+
+[[state]]
+id = "with-office"
+label = "With the office"
+tone = "attention"
+
+[[state.work]]
+id = "office"
+title = "Look at the client's answers"
+kind = "task"
+role = "admin"
+persons_only = true
+due = "1d"
+escalate_to = "manager"
+context = ["write", "record:tax"]
+instructions = "The client answered the questions about their year on the portal, but the return they answered for is not theirs or is no longer gathering: nothing was written. Put what matters on the return (a person may change it until the review), or call them."
+[[state.work.fields]]
+name = "reply"
+label = "What you did"
+type = "text"
+required = true
+
+[[edge]]
+id = "looked-at"
+label = "Done"
+from = "with-office"
+to = "done"
+
+[[state]]
+id = "done"
+label = "Done"
+tone = "done"

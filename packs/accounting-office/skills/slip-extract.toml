@@ -69,7 +69,7 @@ help = "the income tax deducted, as printed; 0 when the slip has no such box (a 
 name = "boxes"
 label = "Other boxes"
 type = "text"
-help = "one a line, as `box: amount`, e.g. 16: 1250.00; on a notice of assessment also 26000 (taxable income) and date"
+help = "one a line, as `box: amount`, e.g. 16: 1250.00, each box by its number as printed (a T4A's 016 is 16); a T2202's 24 (tuition), 25 and 26 (months); a T5008's 20 (cost) and 21; a receipt's date (an RRSP's spousal, a donation's eligible and advantage); on a notice of assessment 26000 (taxable income), rrsp_limit (the RRSP deduction limit it gives) and date"
 
 [[output]]
 name = "summary"

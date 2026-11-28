@@ -1,0 +1,171 @@
+# A bank or credit card statement a client sent as their bank exports it (a CSV or an OFX/QFX file), read here, line
+# by line, in code: each line's date, description and amount, and the balances it gives. It is part of the client. A
+# statement whose lines do not add up to its balances is not one: it goes to a person. When the client is
+# self-employed or has a rental, the bookkeeping agent puts each line on a line of their statement of business
+# activities (T2125) or of rental income (T776), on "personal", or on "ask the client" (statement-categorise); the
+# return totals them, in code. A statement a client keeps for nothing on their return is kept, read.
+id = "Statement"
+key = "STMT"
+label = "Bank or card statement"
+plural = "Bank and card statements"
+data_class = "books"
+strict = true
+title = "{institution}[ {account}][ · {period_from}][ to {period_to}]"
+date = "period_to"
+part_of = "client"
+order = 21
+summary = "A client's bank or card statement, read line by line, and each line's place on their return."
+workflow = { id = "statement-categorise", when = "record.status == 'received'" }
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["received", "categorising", "categorised", "kept"]
+required = true
+
+[[field]]
+name = "document"
+label = "From the document"
+type = "reference"
+target = ["ReceivedDocument"]
+help = "The file the client sent"
+
+[[field]]
+name = "year"
+label = "Tax year"
+type = "number"
+min = 2000
+max = 2100
+help = "The year most of its lines are in"
+
+[[field]]
+name = "institution"
+label = "Bank"
+type = "string"
+
+[[field]]
+name = "account"
+label = "Account"
+type = "string"
+help = "Its last four digits only (…1234): the full number is never kept"
+
+[[field]]
+name = "account_kind"
+label = "Kind of account"
+type = "choice"
+choices = ["bank", "card"]
+labels = { bank = "Bank account", card = "Credit card" }
+
+[[field]]
+name = "period_from"
+label = "From"
+type = "date"
+
+[[field]]
+name = "period_to"
+label = "To"
+type = "date"
+
+[[field]]
+name = "opening_balance"
+label = "Opening balance"
+type = "decimal"
+scale = 2
+
+[[field]]
+name = "closing_balance"
+label = "Closing balance"
+type = "decimal"
+scale = 2
+
+[[field]]
+name = "checked"
+label = "What was checked"
+type = "text"
+help = "How its lines were found to hold together: they add up from the opening balance to the closing one, and each line's balance is the one before it plus its amount"
+
+[[field]]
+name = "lines"
+label = "Lines"
+type = "table"
+by = "workflow"
+max_rows = 1000
+help = "Each line as the bank gave it: money in is positive, money out negative (a card's charges are negative)"
+
+[[field.column]]
+name = "n"
+label = "#"
+type = "number"
+required = true
+
+[[field.column]]
+name = "date"
+label = "Date"
+type = "date"
+required = true
+
+[[field.column]]
+name = "description"
+label = "Description"
+type = "string"
+
+[[field.column]]
+name = "amount"
+label = "Amount"
+type = "decimal"
+scale = 2
+required = true
+
+[[field.column]]
+name = "balance"
+label = "Balance"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "category"
+label = "On the return"
+type = "choice"
+choices = ["sales", "other-income", "advertising", "meals", "bad-debts", "insurance", "interest", "bank-charges", "business-taxes", "office", "supplies", "professional", "management", "rent", "repairs", "salaries", "travel", "utilities", "fuel", "delivery", "vehicle", "other", "home-heat", "home-utilities", "home-insurance", "home-maintenance", "home-mortgage-interest", "home-property-tax", "capital-8", "capital-10", "capital-10.1", "capital-12", "capital-50", "rent-received", "rental-advertising", "rental-insurance", "rental-interest", "rental-office", "rental-professional", "rental-management", "rental-repairs", "rental-property-tax", "rental-utilities", "rental-salaries", "rental-other", "rental-capital-1", "rental-capital-8", "gst-hst", "transfer", "personal", "ask"]
+labels = { sales = "T2125 sales (8299)", other-income = "T2125 other income (8230)", advertising = "T2125 advertising (8521)", meals = "T2125 meals, 50% (8523)", bad-debts = "T2125 bad debts (8590)", insurance = "T2125 insurance (8690)", interest = "T2125 interest and bank charges (8710)", bank-charges = "T2125 interest and bank charges (8710)", business-taxes = "T2125 business taxes, licences (8760)", office = "T2125 office expenses (8810)", supplies = "T2125 supplies (8811)", professional = "T2125 legal, accounting (8860)", management = "T2125 management fees (8871)", rent = "T2125 rent (8910)", repairs = "T2125 repairs (8960)", salaries = "T2125 salaries (9060)", travel = "T2125 travel (9200)", utilities = "T2125 telephone, utilities (9220)", fuel = "T2125 fuel, not the vehicle (9224)", delivery = "T2125 delivery, freight (9275)", vehicle = "T2125 motor vehicle, business share (9281)", other = "T2125 other expenses (9270)", home-heat = "Home office: heat", home-utilities = "Home office: utilities", home-insurance = "Home office: insurance", home-maintenance = "Home office: maintenance", home-mortgage-interest = "Home office: mortgage interest", home-property-tax = "Home office: property taxes", capital-8 = "Capital: class 8 (furniture, equipment)", capital-10 = "Capital: class 10 (vehicle)", "capital-10.1" = "Capital: class 10.1 (passenger vehicle)", capital-12 = "Capital: class 12 (tools, software under $500)", capital-50 = "Capital: class 50 (computers)", rent-received = "T776 rent received (8141)", rental-advertising = "T776 advertising (8521)", rental-insurance = "T776 insurance (8690)", rental-interest = "T776 interest (8710)", rental-office = "T776 office (8810)", rental-professional = "T776 legal, accounting (8860)", rental-management = "T776 management (8871)", rental-repairs = "T776 repairs (8960)", rental-property-tax = "T776 property taxes (9180)", rental-utilities = "T776 utilities (9220)", rental-salaries = "T776 salaries (9060)", rental-other = "T776 other (9270)", rental-capital-1 = "T776 capital: class 1 (the building)", rental-capital-8 = "T776 capital: class 8 (appliances)", gst-hst = "GST/HST paid or collected", transfer = "A transfer between their accounts", personal = "Personal", ask = "Ask the client" }
+
+[[field.column]]
+name = "note"
+label = "Why"
+type = "string"
+
+[[field]]
+name = "questions"
+label = "Asked of the client"
+type = "text"
+help = "What the client was asked about lines no one could place, one a line"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[lifecycle]
+field = "status"
+initial = "received"
+# its lines are the bank's, and where each goes on the return is the workflow's (the bookkeeping agent's, checked):
+# a person changes neither by hand, and a categorised statement is put again by sending it back
+locked = ["categorised", "kept"]
+abandoned = { received = "kept", categorising = "kept" }
+
+# A line placed wrongly: the statement is categorised again, the bookkeeper's note saying what to change.
+[[lifecycle.transition]]
+from = ["categorised", "kept"]
+to = "received"
+label = "Categorise again"
+asks = ["note"]
+requires = ["note"]

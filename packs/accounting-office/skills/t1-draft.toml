@@ -2,14 +2,16 @@ id = "t1-draft"
 title = "Draft a T1 return"
 instructions = """
 If the return came back with review points (review_points, on the return), answer each of them first, at the start of
-the summary for the reviewer: what you changed for it, or why nothing needed to change. Then draft the return from
-this year's slips. Copy its four figures from the comparison's estimate (compare.estimate), which the hub worked out
-from the slips read so far with the year's rates: total income (line 15000), taxable income after RRSP contributions
-(line 26000), the tax deducted at source, and the refund (negative: a balance owing). Never add up a document
-yourself: one that is not read yet (its status is not extracted) is not counted; name it in flags. With no estimate
-(no rates on file), or with self-employment income, escalate: a person drafts it. Then say, plainly, what changed from
-last year: each new kind of income, each slip from last year that did not come, a large change in the refund. Every
-reason the comparison (compare) gave for being over the risk line must be in flags. An answer that leaves one out is
+the summary for the reviewer: what you changed for it, or why nothing needed to change. Then draft the return. The
+hub has worked it out line by line, in code, from the slips read so far, the client's categorised statements and
+their answers, with the year's rates (on the return: its lines and CCA). Copy its four figures from the comparison's
+estimate (compare.estimate): total income (line 15000), taxable income (line 26000), the tax deducted at source, and
+the refund (negative: a balance owing). Never add up a document or work out a line yourself: one that is not read yet
+(its status is not extracted) is not counted; name it in flags. With no estimate (no rates on file), or with anything
+the hub did not work out (compare.not_worked_out: another province, a property sold, foreign income...), escalate: a
+person drafts it. Then say, plainly, what changed from last year: each new kind of income, each slip from last year
+that did not come, a large change in the refund. Every reason the comparison (compare) gave for being over the risk
+line must be in flags, and its notes for the reviewer (compare.notes) should be. An answer that leaves out a reason is
 refused. Your draft is reviewed by a manager and filed by a partner: never call it final, filed or signed.
 """
 

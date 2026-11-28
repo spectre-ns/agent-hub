@@ -3,7 +3,8 @@
 A file's text is what a member is shown about a file without opening it: an agent asked about a document reads it
 here, and a field ``from_file`` an attachment is filled with it. OpenDocument (``.odt``, ``.ods``, ``.odp``) and Word
 (``.docx``) files are zip archives of XML, read with ``zipfile`` and ``xml.etree``; a plain text file (``.txt``,
-``.csv``, ``.md``, any ``text/*``) is its own text; a PDF's words are its text layer, read with pypdf (the one place
+``.csv``, ``.md``, any ``text/*``) is its own text, and so is a bank's OFX export (:func:`csv_type` and
+:func:`ofx_type` say a file is one by its bytes); a PDF's words are its text layer, read with pypdf (the one place
 the hub uses it), from at most :data:`MAX_PAGES` pages. A PDF with no text layer (a scan) and a picture have no text
 here: :func:`text_of` returns None and the caller says "text not available". A picture is for a model that can see
 (:func:`picture_type`), and so are a scan's pages (:func:`page_pictures`): each page's picture taken out of the PDF as
@@ -130,6 +131,55 @@ def _pdf_text(data: bytes) -> str | None:
         return None
     text = "\n\n".join(p.strip() for p in pages if p.strip())
     return text or None
+
+
+CSV = "text/csv"
+OFX = "application/x-ofx"
+MAX_TABLE = 2 * 1024 * 1024  # bytes of an exported table (a CSV, an OFX file) taken as one
+
+
+def _plain_text(data: bytes) -> str | None:
+    """The bytes as text, when they are text: UTF-8 (with or without its mark), else Windows-1252, as a bank's export
+    in Canada is; None for anything with a NUL or a control character in it, or over :data:`MAX_TABLE`."""
+    if not data or len(data) > MAX_TABLE or b"\x00" in data:
+        return None
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("cp1252", errors="replace")
+    return None if re.search(r"[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]", text) else text
+
+
+def ofx_type(data: bytes) -> str | None:
+    """:data:`OFX` when the bytes are an OFX (or QFX) file, as a bank exports one: its SGML header (``OFXHEADER:``)
+    or an XML one with an ``<OFX>`` in it. Nothing in it is followed or run."""
+    text = _plain_text(data)
+    if text is None:
+        return None
+    head = text.lstrip()[:4096]
+    return OFX if head.upper().startswith("OFXHEADER:") or (head.startswith("<?") and "<OFX>" in head.upper()) \
+        else None
+
+
+def csv_type(data: bytes) -> str | None:
+    """:data:`CSV` when the bytes are a table of values, as a bank or a spreadsheet exports one: text, at least two
+    rows of at least two values, separated by commas (or semicolons, or tabs), with most rows as wide as the first.
+    Anything else (a PDF, a picture, an OFX file, a page of words) is not."""
+    import csv
+    text = _plain_text(data)
+    if text is None or data[:5] == b"%PDF-" or ofx_type(data):
+        return None
+    rows = [r for r in text.splitlines() if r.strip()]
+    if len(rows) < 2:
+        return None
+    for sep in (",", ";", "\t"):
+        try:
+            widths = [len(r) for r in csv.reader(rows[:200], delimiter=sep)]
+        except csv.Error:
+            continue
+        if widths[0] >= 2 and sum(w == widths[0] for w in widths) >= 0.8 * len(widths):
+            return CSV
+    return None
 
 
 def picture_type(data: bytes, content_type: str = "") -> str | None:
@@ -354,7 +404,7 @@ def text_of(data: bytes, name: str = "", content_type: str = "") -> str | None:
                 text = _odf_text(body) if body is not None else None
     elif data[:5] == b"%PDF-":  # by its first bytes, whatever it is called
         text = _pdf_text(data)
-    elif ext in PLAIN or ctype.startswith("text/"):
+    elif ext in PLAIN or ext in ("ofx", "qfx") or ctype.startswith("text/") or ctype == OFX:
         if b"\x00" in data[:8192]:
             return None
         text = data.decode("utf-8-sig", errors="replace")
