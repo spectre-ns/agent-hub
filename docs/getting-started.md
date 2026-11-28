@@ -91,6 +91,13 @@ PRACTICEHUB_DATABASE_NAME=harbourview practicehub --state state-harbourview init
 PRACTICEHUB_DATABASE_NAME=accounting practicehub --state state-accounting init --pack accounting-office --demo
 ```
 
+In the accounting office, a client's T1 is worked out line by line in code (the pack's `t1_calculate`, with the year's
+rates as records): from the slips read, their bank statements' lines as the bookkeeping agent placed them, and the
+answers to the questions about their year on the portal. Each line on the return's page says how it was worked out
+and links the slip it came from; the agent writes the summary for the reviewer, never a figure. A return the
+calculation does not cover (another province, a property sold, foreign income) says what it left out and goes to a
+person. The CSV and PDF on the return are for keying into certified tax software: the hub files nothing.
+
 Serve one by passing the same two settings to `serve`:
 
 ```sh

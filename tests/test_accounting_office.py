@@ -736,6 +736,74 @@ def test_whoever_drafted_a_return_does_not_review_it(firm):
         firm.move_record(morgan, ref, "client-approval", {"review_notes": "Checked."}, signature=REVIEW)
 
 
+def test_whoever_let_the_agent_s_flagged_draft_through_does_not_review_it(firm):
+    """The tax agent's draft over the risk line is held for its sponsor: approving it, they answer for the draft as
+    if they had drafted it. Made a manager too, they still do not review that return; another manager does."""
+    firm.set_roles(firm.member("anne"), "priya", ["senior", "manager"])
+    if "manager" not in firm.member("priya")["roles"]:  # a role that approves waits for a second policy owner
+        firm.approve_roles(firm.member("rob"), "priya")
+    priya = firm.member("priya")
+    assert "manager" in priya["roles"]
+    cref, ref = _in_review(firm)  # priya approved the held draft
+    run = _run_on(firm, ref, "t1-return")
+    assert run["steps"]["draft-flagged"]["by"] == "tax-agent"
+    assert firm.db.items.count({"run_id": run["id"], "kind": "hold", "step_id": "draft-flagged",
+                                "claimed_by": "priya", "output.decided": "approve"}) == 1
+    iid = _open(firm, ref, "review")["id"]
+    firm.db.items.set(iid, {"assignee": "priya"})
+    assert firm.engine.eligibility(priya, firm.engine.item(iid))[1] == (
+        "whoever did 'Draft the return (over the risk line)' does not also do this")
+    with pytest.raises(Denied, match="whoever did 'Draft the return"):
+        firm.move_record(priya, ref, "client-approval", {"review_notes": "Checked."}, signature=REVIEW)
+    firm.db.items.set(iid, {"assignee": None})
+    firm.move_record(firm.member("rob"), ref, "client-approval", {"review_notes": "Checked."}, signature=REVIEW)
+    run_all_local(firm, log=quiet)
+    assert _the_return(firm, cref)["status"] == "with-client"
+
+
+def test_the_reviewer_sees_each_line_and_signs_the_export_the_partner_keys_in(firm):
+    """The return keeps each line the hub worked out (its amount, how, and the slip it came from), shown on its page,
+    and an export of them (a CSV and a PDF) for the partner to key into the firm's tax software. The export is made
+    with the lines, before the review: the review signature covers it, and stays current."""
+    import csv
+    import io
+
+    from practicehub import filetext
+    from practicehub.web.server import App
+    rob = firm.member("rob")
+    cref, ref = _in_review(firm)
+    ret = firm.records.read(*ref.split("/", 1))
+    row = next(r for r in ret["lines"] if r["line"] == "10100")
+    assert (row["amount"], row["rule"]) == (Decimal("64500.00"), "T4 box 14")
+    assert row["source"] == _the_slip(firm, cref)
+    assert {r["line"]: r["amount"] for r in ret["lines"] if r["schedule"] == "T1"}["42000"] == Decimal("6511.74")
+    assert ret["total_payable"] == Decimal("12842.82") and not ret.get("not_worked_out")
+    data, meta = firm.read_file(rob, ref, ret["export_csv"]["blob"])
+    assert meta["contentType"] == "text/csv" and ret["export_csv"]["name"] == "T1-2025-Sarah-MacNeil.csv"
+    rows = list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"))))
+    t4 = next(r for r in rows if r["Line"] == "10100")
+    assert (t4["Form"], t4["Amount"], t4["How"]) == ("T1", "64500.00", "T4 box 14")
+    assert t4["From"].startswith("T4") and "Harbour Logistics" in t4["From"]
+    assert next(r for r in rows if r["Line"] == "48500")["Amount"] == "442.82"
+    pdf, meta = firm.read_file(rob, ref, ret["export_pdf"]["blob"])
+    text = "\n".join(filetext.pdf_pages(pdf))
+    assert meta["contentType"] == "application/pdf" and "T1 2025 · Sarah MacNeil" in text
+    assert "the hub sends\nnothing to the CRA" in text or "the hub sends nothing to the CRA" in text
+    assert "42000  Net federal tax" in text and "$6,511.74" in text
+    assert "after-credits Nova Scotia tax after credits" in text  # a named line widens its column
+    app = App(firm, dev=False)
+    app._local.me = rob  # who reads, as the server sets it per request
+    page = str(app.page_record({"me": rob, "query": {}, "path": "/records/" + ref}, *ref.split("/", 1)))
+    assert "Net federal tax" in page and "T4 box 14" in page
+    assert f'<a href="{app.record_href(row["source"])}">T4 2025 · Harbour Logistics Ltd.</a>' in page
+    assert "T1-2025-Sarah-MacNeil.pdf" in page
+    firm.move_record(rob, ref, "client-approval", {"review_notes": "Checked each line."}, signature=REVIEW)
+    run_all_local(firm, log=quiet)
+    (sig,) = [s for s in firm.signatures(rob, ref) if s["meaning"] == REVIEW]
+    assert sig["current"] and sig["valid"]
+    assert firm.records.read(*ref.split("/", 1))["export_pdf"] == ret["export_pdf"]
+
+
 def test_an_agent_drafts_the_figures_worked_out_from_the_slips_read_and_never_counts_one_not_read(firm):
     """An agent's draft copies the comparison's estimate, from the slips read so far. A model that adds up a
     document still waiting to be read, from its text, is refused (found running qwen3 on the demo), and so is an

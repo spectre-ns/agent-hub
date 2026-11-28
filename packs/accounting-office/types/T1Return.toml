@@ -397,6 +397,7 @@ target = ["TaxSlip", "Statement"]
 name = "sources"
 label = "All from"
 type = "string"
+help = "A line from several records (the T4s added up): each one's address"
 
 [[field]]
 name = "cca"

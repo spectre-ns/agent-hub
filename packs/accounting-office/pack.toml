@@ -95,7 +95,17 @@
 #  not review that return (separation of duties counts the approval). The tax agent's sponsor is the senior
 #  accountant, who would draft the return by hand, so the manager stays free to review it: the upgrade hands the
 #  agent from the manager to the senior where the firm kept the pack's sponsor (1.14-senior-sponsors-tax-agent).
-version = "1.14"
+# 1.15: the hub works the return out line by line, in code. A bank's CSV or OFX export sent on the portal is read into
+#  a statement, each line placed on a T2125 or T776 line by the bookkeeping agent (statement-categorise, proposed for a
+#  policy owner to approve: 1.15-bookkeeping-agent-categorises); the client answers the questions about their year on
+#  the portal (t1-questions) and sees what is still needed. From the slips, the statements and the answers the
+#  comparison works out each line of the T1, Schedule 1, NS428, Schedules 3 and 8, the T2125 and the T776 (with CCA,
+#  the home and the car), each with how and from what, for Nova Scotia residents; what it does not work out (another
+#  province, a property sold, foreign income...) it names, and that return goes to a person. Each return keeps a CSV
+#  and a PDF of its lines for the partner to key into the firm's tax software, made before the review, so the review
+#  signs it. The rates carry the year's other amounts (the age amount, the medical floor, the CCA rates...), and 2025's
+#  federal lowest rate is 14.5% (15% to July, 14% after): the upgrade adds them and corrects it (1.15-rates-amounts).
+version = "1.15"
 
 # The models off the premises the firm has decided its data may be sent to, and the agents that may use them: a
 # profile naming one for any other agent is refused, and nothing is sent unless the hub's server allows it too.

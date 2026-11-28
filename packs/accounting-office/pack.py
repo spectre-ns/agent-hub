@@ -412,50 +412,107 @@ SLIP_WORDS = {"T4": "employment income", "T4A": "pension or other income", "T4A-
               "T4A-OAS": "Old Age Security", "T4E": "EI benefits", "T5": "investment income", "T3": "trust income",
               "T5008": "securities sold", "business-income": "self-employment income", "RRSP": "RRSP contribution",
               "donation": "donations", "medical": "medical expenses", "childcare": "childcare", "T2202": "tuition"}
-# The year's rates are records (TaxRate, in the rates data class); estimate() reads the four a T1 needs. The donation
-# credit over $200 is the federal rule's own rate, not a year's.
-DONATION_HIGH_RATE = Decimal("0.29")
+# The year's rates are records (TaxRate, in the rates data class); t1_calculate reads the five a T1 needs, each with
+# the year's other amounts it is worked out with (its ``amounts``, by name). A year missing one is not worked out.
 T1_RATES = {"federal": ("income-tax", "federal"), "province": ("income-tax", PROVINCE), "cpp": ("cpp", "federal"),
-            "ei": ("ei", "federal")}
+            "cpp2": ("cpp2", "federal"), "ei": ("ei", "federal")}
+REQUIRED_AMOUNTS = {
+    "federal": ("bpa_min", "age_amount", "age_threshold", "age_rate", "pension_amount", "medical_floor",
+                "medical_rate", "donation_first", "donation_high", "donation_top", "donation_limit",
+                "gross_up_eligible", "gross_up_other", "dtc_eligible", "dtc_other", "oas_threshold", "oas_rate",
+                "ei_repayment_threshold", "topup_rate", "amt_exemption", "childcare_under_7", "childcare_7_to_16",
+                "capital_inclusion", "meals_share", "cap_10_1",
+                *(f"{p}_{c}" for p in ("cca", "first_year") for c in ("1", "8", "10", "10_1", "12", "50"))),
+    "province": ("bpa_supplement", "supplement_threshold", "supplement_rate", "spouse_base", "spouse_floor",
+                 "age_amount", "age_threshold", "age_rate", "age_supplement", "age_supplement_rate",
+                 "pension_amount", "medical_floor", "medical_rate", "donation_high", "dtc_eligible", "dtc_other",
+                 "young_child_month", "litr_basic", "litr_spouse", "litr_child", "litr_threshold", "litr_rate",
+                 "age_tax_credit", "age_tax_credit_income"),
+    "cpp": ("base_rate",),
+}
 FILE_MEANING = "I authorise filing this return with the CRA"
 REVIEW_MEANING = "I reviewed this return and it is ready for the client"
 
 
 def tax_rates(hub, year) -> dict:
-    """The rates a T1 for ``year`` is worked out with, by what estimate() calls them (T1_RATES): each the TaxRate of
-    that kind, place and year, or None when none is on file."""
-    rows = [r for r in hub.records.search("TaxRate", limit=None) if r.get("year") == year]
-    return {name: next((r for r in rows if (r.get("kind"), r.get("jurisdiction")) == kw), None)
-            for name, kw in T1_RATES.items()}
+    """The rates a T1 for ``year`` is worked out with, by what t1_calculate calls them (T1_RATES): each the TaxRate of
+    that kind, place and year, or None when none is on file; and ``sales_tax``, the province's HST rates by the day
+    they apply from (a vehicle's cost limit counts its HST)."""
+    every = hub.records.search("TaxRate", limit=None)
+    rows = [r for r in every if r.get("year") == year]
+    return {**{name: next((r for r in rows if (r.get("kind"), r.get("jurisdiction")) == kw), None)
+               for name, kw in T1_RATES.items()},
+            "sales_tax": sorted((r for r in every if (r.get("kind"), r.get("jurisdiction")) == ("sales-tax", PROVINCE)),
+                                key=lambda r: str(r.get("effective_from") or ""))}
 
 
-# The rates a new firm starts with (seed_rates): federal and Nova Scotia income tax, CPP, CPP2 and EI for 2024 and 2025
-# (brackets and basic amounts only: the estimate is one a reviewer checks), and Nova Scotia's HST since 2010. A partner
-# or manager adds the next year's as a TaxRate when it is published.
+# The rates a new firm starts with (seed_rates): federal and Nova Scotia income tax, CPP, CPP2 and EI for 2024 and 2025,
+# with the year's other amounts the return is worked out with (t1_calculate), and Nova Scotia's HST since 2010. A
+# partner or manager adds the next year's as a TaxRate when it is published.
 def _brackets(*rows):
     return [{"over": Decimal(str(over)), "rate": Decimal(rate)} for over, rate in rows]
 
 
+def _amounts(**named) -> list[dict]:
+    return [{"name": k, "value": Decimal(str(v))} for k, v in named.items()]
+
+
 _FED_RATES = ("0.15", "0.205", "0.26", "0.29", "0.33")
+_FED_2025 = ("0.145", "0.205", "0.26", "0.29", "0.33")  # the lowest rate 14% from July 1, 2025: 14.5% for the year
 _NS_RATES = ("0.0879", "0.1495", "0.1667", "0.175", "0.21")
+# the federal amounts the same both years: the credit rates, the dividend gross-up and credit, the childcare limits
+# by age, and the CCA rates of the classes a client's schedules use
+_FED_EACH_YEAR = dict(age_rate="0.15", pension_amount=2000, medical_rate="0.03", donation_first=200,
+                      donation_high="0.29", donation_top="0.33", donation_limit="0.75", gross_up_eligible="0.38",
+                      gross_up_other="0.15", dtc_eligible="0.150198", dtc_other="0.090301", oas_rate="0.15",
+                      childcare_under_7=8000, childcare_7_to_16=5000, capital_inclusion="0.5", meals_share="0.5",
+                      cca_1="0.04", cca_8="0.20", cca_10="0.30", cca_10_1="0.30", cca_12=1, cca_50="0.55")
+FED_AMOUNTS = {
+    # 2024: property bought this year has its full rate the first year (no half-year rule, from 2024 to 2027)
+    2024: _amounts(**_FED_EACH_YEAR, bpa_min=14156, age_amount=8790, age_threshold=44325, medical_floor=2759,
+                   oas_threshold=90997, ei_repayment_threshold=79000, topup_rate=0, amt_exemption=173205,
+                   first_year_1="0.04", first_year_8="0.20", first_year_10="0.30", first_year_10_1="0.30",
+                   first_year_12=1, first_year_50="0.55", cap_10_1=37000),
+    # 2025: the lowest rate's cut has a top-up credit (0.5% of the credit amounts over the first bracket), and
+    # property bought this year has one and a half times its rate the first year (class 50 and 12 in full)
+    2025: _amounts(**_FED_EACH_YEAR, bpa_min=14538, age_amount=9028, age_threshold=45522, medical_floor=2834,
+                   oas_threshold=93454, ei_repayment_threshold=82125, topup_rate="0.005", amt_exemption=177882,
+                   first_year_1="0.06", first_year_8="0.30", first_year_10="0.45", first_year_10_1="0.45",
+                   first_year_12=1, first_year_50=1, cap_10_1=38000),
+}
+_NS_EACH_YEAR = dict(supplement_threshold=25000, supplement_rate="0.06", age_threshold=30828, age_rate="0.15",
+                     age_supplement_rate="0.0293", pension_amount=1173, medical_floor=1637, medical_rate="0.03",
+                     donation_high="0.21", dtc_eligible="0.0885", young_child_month=100, litr_basic=300,
+                     litr_spouse=300, litr_child=165, litr_threshold=15000, litr_rate="0.05", age_tax_credit=1000,
+                     age_tax_credit_income=24000)
+NS_AMOUNTS = {
+    2024: _amounts(**_NS_EACH_YEAR, bpa_supplement=3000, spouse_base=9329, spouse_floor=848, age_amount=4141,
+                   age_supplement=1465, dtc_other="0.0299"),
+    # 2025: the supplements folded into the basic, spouse and age amounts, indexed
+    2025: _amounts(**_NS_EACH_YEAR, bpa_supplement=0, spouse_base=12618, spouse_floor=874, age_amount=5734,
+                   age_supplement=0, dtc_other="0.015"),
+}
+CPP_AMOUNTS = _amounts(base_rate="0.0495")  # the base part of the 5.95% (the rest, 1%, is the enhanced part)
 SEED_RATES = [
     {"kind": "income-tax", "jurisdiction": "federal", "year": 2024, "rate": Decimal("0.15"),
      "brackets": _brackets(*zip((0, 55867, 111733, 173205, 246752), _FED_RATES)),
-     "basic_amount": Decimal("15705"), "employment_amount": Decimal("1433"), "source": "CRA, 2024 indexation"},
-    {"kind": "income-tax", "jurisdiction": "federal", "year": 2025, "rate": Decimal("0.15"),
-     "brackets": _brackets(*zip((0, 57375, 114750, 177882, 253414), _FED_RATES)),
-     "basic_amount": Decimal("16129"), "employment_amount": Decimal("1471"),
-     "source": "CRA, 2025 indexation (the lowest rate at 15%, as the estimate has it)"},
+     "basic_amount": Decimal("15705"), "employment_amount": Decimal("1433"), "amounts": FED_AMOUNTS[2024],
+     "source": "CRA, 2024 indexation"},
+    {"kind": "income-tax", "jurisdiction": "federal", "year": 2025, "rate": Decimal("0.145"),
+     "brackets": _brackets(*zip((0, 57375, 114750, 177882, 253414), _FED_2025)),
+     "basic_amount": Decimal("16129"), "employment_amount": Decimal("1471"), "amounts": FED_AMOUNTS[2025],
+     "source": "CRA, 2025 indexation; the lowest rate 14.5% for 2025 (14% from July 1)"},
     {"kind": "income-tax", "jurisdiction": "NS", "year": 2024, "rate": Decimal("0.0879"),
      "brackets": _brackets(*zip((0, 29590, 59180, 93000, 150000), _NS_RATES)),
-     "basic_amount": Decimal("8481"), "source": "Nova Scotia, 2024 (no supplement)"},
+     "basic_amount": Decimal("8481"), "amounts": NS_AMOUNTS[2024],
+     "source": "Nova Scotia, 2024 (the basic, spouse and age supplements under $25,000 of taxable income)"},
     {"kind": "income-tax", "jurisdiction": "NS", "year": 2025, "rate": Decimal("0.0879"),
      "brackets": _brackets(*zip((0, 30507, 61015, 95883, 154650), _NS_RATES)),
-     "basic_amount": Decimal("11744"), "source": "Nova Scotia budget 2025, indexed"},
+     "basic_amount": Decimal("11744"), "amounts": NS_AMOUNTS[2025], "source": "Nova Scotia budget 2025, indexed"},
     {"kind": "cpp", "jurisdiction": "federal", "year": 2024, "rate": Decimal("0.0595"), "basic_amount": Decimal("3500"),
-     "max_earnings": Decimal("68500"), "source": "CRA, CPP 2024"},
+     "max_earnings": Decimal("68500"), "amounts": CPP_AMOUNTS, "source": "CRA, CPP 2024"},
     {"kind": "cpp", "jurisdiction": "federal", "year": 2025, "rate": Decimal("0.0595"), "basic_amount": Decimal("3500"),
-     "max_earnings": Decimal("71300"), "source": "CRA, CPP 2025"},
+     "max_earnings": Decimal("71300"), "amounts": CPP_AMOUNTS, "source": "CRA, CPP 2025"},
     {"kind": "cpp2", "jurisdiction": "federal", "year": 2024, "rate": Decimal("0.04"), "max_earnings": Decimal("73200"),
      "source": "CRA, CPP2 2024 (4% between $68,500 and $73,200)"},
     {"kind": "cpp2", "jurisdiction": "federal", "year": 2025, "rate": Decimal("0.04"), "max_earnings": Decimal("81200"),
@@ -487,8 +544,24 @@ def seed_rates(hub, actor, kinds=None) -> list[str]:
 
 
 def missing_rates(rates: dict) -> list[str]:
-    """The rates not on file, as a person would look for them ('income-tax NS')."""
-    return [" ".join(T1_RATES[n]) for n, r in rates.items() if not r]
+    """The rates not on file, as a person would look for them ('income-tax NS'), and those on file without an amount
+    the calculation needs ('income-tax federal (amounts: age_amount)')."""
+    out = []
+    for name, kw in T1_RATES.items():
+        r = rates.get(name)
+        lacking = [a for a in REQUIRED_AMOUNTS.get(name, ()) if r and _amt(r, a) is None]
+        if not r or lacking:
+            out.append(" ".join(kw) + (f" (amounts: {', '.join(lacking)})" if r else ""))
+    return out
+
+
+def _amt(rate: dict | None, name: str):
+    """One of a TaxRate's other amounts, by name (its ``amounts`` table), as a Decimal; None when it has none so
+    named."""
+    for row in (rate or {}).get("amounts") or []:
+        if str(row.get("name") or "").strip() == name:
+            return _dec(row.get("value"))
+    return None
 
 
 def _tax(income: Decimal, rate: dict) -> Decimal:
@@ -514,44 +587,922 @@ def _key_matches(key: str, slip: dict) -> bool:
     return slip.get("slip_type") == kind and (not issuer or issuer.lower() == str(slip.get("issuer") or "").lower())
 
 
-def estimate(slips: list[dict], year: int, rates: dict) -> dict:
-    """The return's figures from the year's slips, worked out with that year's rates (tax_rates): a deterministic
-    estimate (lines 15000 and 26000, tax, refund), in exact amounts, each to the cent. Rates of another year, or
-    missing, are refused: an estimate never borrows a year's rates."""
-    missing = missing_rates(rates)
-    if missing or any(r.get("year") != year for r in rates.values()):
-        raise ValueError(f"no {year} rates on file for {', '.join(missing) or 'every kind'}: nothing is estimated")
-    fed, prov, cpp, ei = (rates[n] for n in ("federal", "province", "cpp", "ei"))
-    fed_rate, prov_rate = _dec(fed["rate"]), _dec(prov["rate"])
-    zero = Decimal(0)
-    income = deductions = credits = deducted = employment = zero
+# ---------------------------------------------------------------------------------------------------------------------
+# T1 CALCULATION: the return worked out line by line, in code, in exact amounts: from the year's slips (their boxes),
+# the client's categorised statements (T2125, T776), their answers about their year (on the return) and their file
+# (date of birth), with the year's rates and amounts (TaxRate records: tax_rates). Each line keeps its amount (to the
+# cent), how it was worked out and the records it came from. What it does not work out it says (``not_worked_out``):
+# a person drafts that return. For a Nova Scotia resident all year. It is here, in pack.py, because pack.py is the
+# pack's code the hub hashes and runs: a change to how a line is worked out is a reviewed pack upgrade, as a change to
+# a rate is a reviewed record.
+# ---------------------------------------------------------------------------------------------------------------------
+ZERO = Decimal(0)
+COUPLE = ("married", "common-law")
+ALONE = ("single", "separated", "divorced", "widowed")
+FOREIGN_BOXES = {"T5": ("15", "16"), "T3": ("24", "25", "33", "34")}
+FORMS = ("T1", "Schedule 1", "NS428", "Schedule 3", "Schedule 8", "T2125", "T776")
+T2125_LABELS = {"8000": "Sales, commissions or fees", "8230": "Other income", "8299": "Gross business income",
+                "8521": "Advertising", "8523": "Meals and entertainment (the deductible part)", "8590": "Bad debts",
+                "8690": "Insurance", "8710": "Interest and bank charges",
+                "8760": "Business taxes, licences and memberships", "8810": "Office expenses",
+                "8811": "Office stationery and supplies", "8860": "Professional fees",
+                "8871": "Management and administration fees", "8910": "Rent", "8960": "Repairs and maintenance",
+                "9060": "Salaries, wages and benefits", "9200": "Travel expenses", "9220": "Utilities",
+                "9224": "Fuel costs (not for vehicles)", "9270": "Other expenses",
+                "9275": "Delivery, freight and express", "9281": "Motor vehicle expenses (the business part)",
+                "9936": "Capital cost allowance", "9368": "Total business expenses",
+                "9369": "Net income before business use of home", "9945": "Business use of home",
+                "9946": "Net income (loss)"}
+T776_LABELS = {"8141": "Gross rents", "8299": "Gross rental income", "8521": "Advertising", "8690": "Insurance",
+               "8710": "Interest and bank charges", "8810": "Office expenses", "8860": "Professional fees",
+               "8871": "Management and administration fees", "8960": "Repairs and maintenance",
+               "9060": "Salaries, wages and benefits", "9180": "Property taxes", "9220": "Utilities",
+               "9270": "Other expenses", "9368": "Total expenses", "9369": "Net income before CCA",
+               "9936": "Capital cost allowance", "9946": "Net income (loss)"}
+CCA_CLASSES = ("1", "8", "10", "10.1", "12", "50")
+
+
+class _Lines:
+    """A return's lines as they are worked out (each to the cent), and what the calculation says about it: the
+    reasons it is over the risk line, notes for the reviewer, and what it left to a person."""
+
+    def __init__(self):
+        self.rows, self.at = [], {}
+        self.reasons, self.notes, self.not_worked_out = [], [], []
+
+    def put(self, form, line, label, amount, rule, sources=(), keep=False) -> Decimal:
+        """Line ``line`` of ``form``: its amount, to the cent (kept with the return when not zero, or ``keep``)."""
+        amt = _cents(amount)
+        self.at[(form, line)] = amt
+        if amt or keep:
+            refs = list(dict.fromkeys(s for s in sources if s))
+            row = {"schedule": form, "line": line, "label": label, "amount": amt, "rule": str(rule)[:500]}
+            if len(refs) == 1:  # one record: a link to it; more, their addresses (a total of several slips)
+                row["source"] = refs[0]
+            elif refs:
+                row["sources"] = _joined(refs, 500)
+            self.rows.append(row)
+        return amt
+
+    def get(self, form, line) -> Decimal:
+        return self.at.get((form, line), ZERO)
+
+    def sum(self, form, *lines) -> Decimal:
+        return sum((self.get(form, ln) for ln in lines), ZERO)
+
+
+def _joined(refs, limit) -> str:
+    out = ""
+    for i, ref in enumerate(refs):
+        more = f" and {len(refs) - i} more"
+        nxt = f"{out}, {ref}" if out else ref
+        if len(nxt) + len(more) > limit and i < len(refs) - 1:
+            return out + more
+        out = nxt
+    return out[:limit]
+
+
+def _pct(v) -> str:
+    return f"{_plain(_dec(v, ZERO) * 100)}%"
+
+
+def _num(boxes: dict, box):
+    v = boxes.get(box)
+    return v if isinstance(v, Decimal) else None
+
+
+def _slip_ref(s) -> str | None:
+    return f"TaxSlip/{s['id']}" if s.get("id") else None
+
+
+def _calc_slips(slips, year):
+    """The slips a return for ``year`` is worked out from (read, of that year, not a notice), and last year's notice
+    of assessment (its RRSP limit, tuition and capital losses carried forward), or None."""
+    read = [s for s in slips if s.get("resourceType", "TaxSlip") == "TaxSlip"
+            and s.get("status", "extracted") == "extracted"]
+    now = [s for s in read if s.get("year") == year and s.get("slip_type") != "NOA"]
+    noa = next((s for s in read if s.get("slip_type") == "NOA" and s.get("year") == year - 1), None)
+    return now, noa
+
+
+def _boxes(slips, kind, *boxes):
+    """Of the slips of ``kind``: the boxes' amounts added up, and the slips they came from."""
+    total, refs = ZERO, []
     for s in slips:
-        amt = _dec(s.get("amount"), zero)
-        kind = s.get("slip_type")
-        if kind == "T5008":
-            amt = amt / 2  # the taxable half of a capital gain
-        if kind in INCOME_SLIPS:
-            income += amt
-        if kind == "T4":
-            employment += amt
-        elif kind in ("RRSP", "childcare"):
-            deductions += amt
-        elif kind == "donation":
-            credits += fed_rate * min(amt, 200) + DONATION_HIGH_RATE * max(amt - 200, zero)
-        elif kind in ("medical", "T2202"):
-            credits += fed_rate * amt
-        deducted += _dec(s.get("tax_deducted"), zero)
-    # CPP and EI on employment income: credits (both governments), and the Canada employment amount (federal)
-    cpp_ei = max(min(employment, _dec(cpp["max_earnings"])) - _dec(cpp.get("basic_amount"), zero), zero) \
-        * _dec(cpp["rate"]) + min(employment, _dec(ei["max_earnings"])) * _dec(ei["rate"])
-    taxable = max(income - deductions, zero)
-    fed_credits = (_dec(fed["basic_amount"]) + cpp_ei + min(employment, _dec(fed.get("employment_amount"), zero))) \
-        * fed_rate + credits
-    tax = max(_tax(taxable, fed) - fed_credits, zero) + \
-        max(_tax(taxable, prov) - (_dec(prov["basic_amount"]) + cpp_ei) * prov_rate, zero)
-    tax = _cents(tax)
-    return {"total_income": _cents(income), "taxable_income": _cents(taxable), "tax_deducted": _cents(deducted),
-            "tax": tax, "net_refund": _cents(deducted) - tax}
+        if s.get("slip_type") != kind:
+            continue
+        b = slip_boxes(s)
+        got = [b[x] for x in boxes if isinstance(b.get(x), Decimal)]
+        if got:
+            total += sum(got, ZERO)
+            refs.append(_slip_ref(s))
+    return total, refs
+
+
+def _receipts(slips, kind):
+    """Of the receipts of ``kind`` (RRSP, donation, medical, childcare): their amounts added up (a gift's eligible
+    amount: what was given less any advantage), and the receipts."""
+    total, refs = ZERO, []
+    for s in slips:
+        if s.get("slip_type") != kind:
+            continue
+        b, amt = slip_boxes(s), _dec(s.get("amount"))
+        if kind == "donation":
+            amt = _num(b, "eligible") if _num(b, "eligible") is not None else \
+                None if amt is None else amt - (_num(b, "advantage") or ZERO)
+        if kind == "T2202":
+            amt = _num(b, "24") if _num(b, "24") is not None else amt
+        if amt:
+            total += amt
+            refs.append(_slip_ref(s))
+    return total, refs
+
+
+def _placed(statements, year):
+    """The client's statements of ``year``: each category's lines added up (money in is positive) with the statements
+    they are on, the capital lines one by one, the lines asked about, and the statements not categorised yet."""
+    totals, capital, asked, waiting = {}, [], 0, []
+    for st in statements or ():
+        if st.get("resourceType", "Statement") != "Statement" or st.get("year") != year:
+            continue
+        if st.get("status") != "categorised":
+            waiting.append(st)
+            continue
+        ref = f"Statement/{st['id']}" if st.get("id") else None
+        for ln in st.get("lines") or []:
+            cat, amt = ln.get("category"), _dec(ln.get("amount"))
+            if not cat or amt is None:
+                continue
+            asked += cat == "ask"
+            got = totals.setdefault(cat, [ZERO, []])
+            got[0] += amt
+            got[1].append(ref)
+            if cat in CAPITAL:
+                capital.append((cat, amt, str(ln.get("date") or ""), ref))
+    return totals, capital, asked, waiting
+
+
+def _sales_tax_on(rows, day):
+    """The HST rate in force on ``day`` (rows by the day each applies from), or None."""
+    got = None
+    for r in rows or []:
+        if day and str(r.get("effective_from") or "") <= day:
+            got = _dec(r.get("rate"))
+    return got
+
+
+def _cca(c, schedule, ret, last, capital, amount, sales_tax, share=Decimal(1)) -> list[dict]:
+    """Each class's capital cost allowance on ``schedule``: the UCC at the start (the client's answer, or last year's
+    return's UCC at the end), what was bought this year (the statements' capital lines; a passenger vehicle to class
+    10.1's limit and its HST), and the claim, at the class's rate on the UCC and its first-year rate on what was
+    bought, in full. A class's property sold is left to a person."""
+    opening = {str(r.get("class")): _dec(r.get("ucc"), ZERO) for r in ret.get("opening_ucc") or []
+               if r.get("schedule") == schedule}
+    if not opening and last:
+        opening = {str(r.get("class")): _dec(r.get("closing_ucc"), ZERO) for r in last.get("cca") or []
+                   if r.get("schedule") == schedule}
+    added, refs = {}, {}
+    for cat, amt, day, ref in capital:
+        sched, cls = CAPITAL[cat]
+        if sched != schedule:
+            continue
+        if amt > 0:  # money in on a capital line: property sold
+            c.not_worked_out.append(f"Class {cls} property sold ({_money(amt)} on {day or 'a day not read'}): its "
+                                    f"proceeds, and any recapture or terminal loss")
+            continue
+        cost = -amt * share
+        if cls == "10.1":
+            hst = _sales_tax_on(sales_tax, day)
+            cap = amount("cap_10_1") * (1 + (hst or ZERO))
+            if hst is None:
+                c.notes.append(f"No HST rate on file for {day or 'the day'} a passenger vehicle was bought: class "
+                               f"10.1's limit taken without its HST")
+            if cost > cap:
+                c.reasons.append(f"A passenger vehicle of {_money(cost)} is over class 10.1's limit: "
+                                 f"{_money(cap)} counted (the limit and its HST)")
+                cost = cap
+        added[cls] = added.get(cls, ZERO) + cost
+        refs.setdefault(cls, []).append(ref)
+    rows = []
+    for cls in sorted(set(opening) | set(added), key=lambda k: (CCA_CLASSES + (k,)).index(k)):
+        o, a = opening.get(cls, ZERO), added.get(cls, ZERO)
+        key = cls.replace(".", "_")
+        rate, first = amount(f"cca_{key}"), amount(f"first_year_{key}")
+        claim = _cents(min(o * rate + a * first, o + a))
+        rows.append({"schedule": schedule, "class": cls, "opening_ucc": _cents(o), "additions": _cents(a),
+                     "claim": claim, "closing_ucc": _cents(o + a) - claim,
+                     "rule": f"{_pct(rate)} of the UCC at the start" + (
+                         f", {_pct(first)} of what was bought this year" if a else ""),
+                     "sources": refs.get(cls, [])})
+    if added:
+        bought = ", ".join(f"class {k} {_money(v)}" for k, v in added.items())
+        c.reasons.append(f"Capital property bought this year ({bought}): the reviewer checks it is capital, its "
+                         f"class, and that it was ready for use this year")
+    return rows
+
+
+def _t2125(c, ret, now, placed, last, amount, sales_tax) -> tuple[Decimal, Decimal, list] | None:
+    """The statement of business activities from the categorised statements' lines: (gross income, net income, the
+    statements); None when there is none to work out."""
+    totals, capital, _, _ = placed
+    cats = SCHEDULE_CATEGORIES["business"]
+    fees, frefs = _boxes(now, "T4A", "20", "48")
+    biz, brefs = (sum((_dec(s.get("amount"), ZERO) for s in now if s.get("slip_type") == "business-income"), ZERO),
+                  [_slip_ref(s) for s in now if s.get("slip_type") == "business-income"])
+    if not any(cat in totals for cat in cats):
+        if fees or biz:
+            c.not_worked_out.append(f"Self-employment income on slips ({_money(fees + biz)}) with no categorised "
+                                    f"business statements: the T2125's income and expenses are not worked out")
+            return fees + biz, fees + biz, frefs + brefs
+        if ret.get("self_employed"):
+            c.not_worked_out.append("Self-employed, with no business statements of the year on file: the T2125 is "
+                                    "not worked out")
+        return None
+    B = "T2125"
+
+    def total(*keys):
+        amt, refs = ZERO, []
+        for k in keys:
+            got = totals.get(k)
+            if got:
+                amt, refs = amt + got[0], refs + got[1]
+        return amt, refs
+
+    sales, rs = total("sales")
+    other, ro = total("other-income")
+    c.put(B, "8000", T2125_LABELS["8000"], sales, "the statements' lines placed on sales (money in)", rs)
+    c.put(B, "8230", T2125_LABELS["8230"], other, "the statements' lines placed on other income (money in)", ro)
+    gross = c.put(B, "8299", T2125_LABELS["8299"], sales + other, "lines 8000 and 8230", rs + ro, keep=True)
+    if fees or biz:
+        if sales + other < fees + biz:
+            c.not_worked_out.append(f"The business's slips ({_money(fees + biz)}: T4A boxes 20 and 48, business "
+                                    f"income) are more than its sales on the statements ({_money(sales + other)}): "
+                                    f"some income may not be on the statements")
+        else:
+            c.notes.append(f"The business's slips ({_money(fees + biz)}) are taken to be in its sales on the "
+                           f"statements ({_money(sales + other)}), so not counted again")
+    expenses = ZERO
+    for line in sorted({v for k, v in T2125_LINES.items() if k not in ("sales", "other-income", "meals", "vehicle")}):
+        keys = [k for k, v in T2125_LINES.items() if v == line]
+        amt, refs = total(*keys)
+        expenses += c.put(B, line, T2125_LABELS[line], -amt,
+                          f"the statements' lines placed on {', '.join(keys)} (money out)", refs)
+    meals, rm = total("meals")
+    share = amount("meals_share")
+    expenses += c.put(B, "8523", T2125_LABELS["8523"], -meals * share,
+                      f"{_pct(share)} of the lines placed on meals ({_money(-meals)})", rm)
+    cca = _cca(c, "business", ret, last, capital, amount, sales_tax)
+    vehicle_cca = sum((r["claim"] for r in cca if r["class"] in ("10", "10.1")), ZERO)
+    car, rc = total("vehicle")
+    km, all_km = _dec(ret.get("vehicle_business_km"), ZERO), _dec(ret.get("vehicle_total_km"), ZERO)
+    if car or vehicle_cca:
+        if km and all_km:
+            use = min(km / all_km, Decimal(1))
+            expenses += c.put(B, "9281", T2125_LABELS["9281"], (-car + vehicle_cca) * use,
+                              f"the business's share by kilometres ({_plain(km)} of {_plain(all_km)}) of the vehicle "
+                              f"lines ({_money(-car)}) and the vehicle's CCA ({_money(vehicle_cca)})", rc)
+        else:
+            c.reasons.append(f"Vehicle costs of {_money(-car + vehicle_cca)} not claimed: the kilometres driven for "
+                             f"the business and in all are not on file")
+            for row in cca:  # no CCA claimed on the vehicle: its UCC carries on whole
+                if row["class"] in ("10", "10.1"):
+                    row["closing_ucc"] += row["claim"]
+                    row["claim"] = ZERO
+                    row["rule"] += "; not claimed (no kilometres on file)"
+    other_cca = sum((r["claim"] for r in cca if r["class"] not in ("10", "10.1")), ZERO)
+    expenses += c.put(B, "9936", T2125_LABELS["9936"], other_cca, "the CCA of the business's classes (other than "
+                      "vehicles: their CCA is in motor vehicle expenses, by kilometres)")
+    expenses = c.put(B, "9368", T2125_LABELS["9368"], expenses, "the expense lines added up", keep=True)
+    before = c.put(B, "9369", T2125_LABELS["9369"], gross - expenses, "line 8299 less line 9368", keep=True)
+    home, rh = total(*HOME_COSTS)
+    if home:
+        office, area = _dec(ret.get("office_area"), ZERO), _dec(ret.get("home_area"), ZERO)
+        if office and area:
+            costs = -home * min(office / area, Decimal(1))
+            claim = min(costs, max(before, ZERO))
+            if claim < costs:
+                c.notes.append(f"Business use of home of {_money(costs - claim)} is not claimed this year (it cannot "
+                               f"make a business loss): carried forward to next year")
+            c.put(B, "9945", T2125_LABELS["9945"], claim, f"the home's costs ({_money(-home)}) by the office's share "
+                  f"of the home ({_plain(office)} of {_plain(area)}), up to line 9369", rh)
+        else:
+            c.reasons.append(f"Home costs of {_money(-home)} not claimed: the office's and the home's areas are not "
+                             f"on file")
+    net = c.put(B, "9946", T2125_LABELS["9946"], before - c.get(B, "9945"), "line 9369 less line 9945", keep=True)
+    if gross > 30000 or "gst-hst" in totals:
+        c.notes.append("GST/HST: sales over $30,000 a year, or GST/HST on the statements: the client may have to be "
+                       "registered; the GST/HST return is its own work, and sales here are taken without the tax")
+    c.notes.append("The business income is on line 13500; a professional's (an accountant, a lawyer, a doctor...) goes "
+                   "on line 13700: the reviewer moves it if so")
+    c.reasons.append("Self-employed: the T2125 is worked out from the categorised statements; the reviewer checks how "
+                     "the lines were placed")
+    c.cca_rows += cca
+    return gross, net, rs + ro + frefs + brefs
+
+
+def _t776(c, ret, placed, last, amount, sales_tax) -> tuple[Decimal, Decimal, list] | None:
+    """Rental income (T776) from the categorised statements' lines, at the client's share: (gross rents, net income,
+    the statements); None when there is none."""
+    totals, capital, _, _ = placed
+    if not any(cat in totals for cat in SCHEDULE_CATEGORIES["rental"]):
+        if ret.get("rental"):
+            c.not_worked_out.append("Rents out property, with no rental statements of the year on file: the T776 is "
+                                    "not worked out")
+        return None
+    R = "T776"
+    share = _dec(ret.get("rental_share"), Decimal(100)) / 100
+    words = "" if share == 1 else f", at the client's share ({_plain(share * 100)}%)"
+    if share != 1:
+        c.notes.append(f"The rental is the client's at {_plain(share * 100)}%: its rents, expenses and CCA are their "
+                       f"share; a co-owner reports the rest")
+    rent, rr = totals.get("rent-received", [ZERO, []])
+    c.put(R, "8141", T776_LABELS["8141"], rent * share, "the statements' lines placed on rent received" + words, rr)
+    gross = c.put(R, "8299", T776_LABELS["8299"], rent * share, "line 8141", rr, keep=True)
+    expenses, refs = ZERO, list(rr)
+    for line in sorted({v for k, v in T776_LINES.items() if k != "rent-received"}):
+        keys = [k for k, v in T776_LINES.items() if v == line]
+        amt = sum((totals[k][0] for k in keys if k in totals), ZERO)
+        got = [r for k in keys if k in totals for r in totals[k][1]]
+        refs += got
+        expenses += c.put(R, line, T776_LABELS[line], -amt * share,
+                          f"the statements' lines placed on {', '.join(keys)} (money out){words}", got)
+    expenses = c.put(R, "9368", T776_LABELS["9368"], expenses, "the expense lines added up", keep=True)
+    before = c.put(R, "9369", T776_LABELS["9369"], gross - expenses, "line 8299 less line 9368", keep=True)
+    cca = _cca(c, "rental", ret, last, capital, amount, sales_tax, share)
+    room = max(before, ZERO)  # CCA cannot make (or add to) a rental loss
+    for row in cca:
+        if row["claim"] > room:
+            row["closing_ucc"] += row["claim"] - room
+            row["claim"] = room
+            row["rule"] += ", up to the rental's income before CCA (it cannot make a loss)"
+        room -= row["claim"]
+    c.put(R, "9936", T776_LABELS["9936"], sum((r["claim"] for r in cca), ZERO),
+          "the CCA of the rental's classes, up to its income before CCA")
+    net = c.put(R, "9946", T776_LABELS["9946"], before - c.get(R, "9936"), "line 9369 less line 9936", keep=True)
+    c.reasons.append("Rental income: the T776 is worked out from the categorised statements; the reviewer checks how "
+                     "the lines were placed")
+    c.cca_rows += cca
+    return gross, net, refs
+
+
+def _not_worked_out(c, ret, now, status, children):
+    """What this calculation leaves to a person, from the client's answers and their slips."""
+    out = c.not_worked_out
+    if ret.get("province_dec31") == "other":
+        out.append("Lived outside Nova Scotia on December 31: that province's tax is not worked out here")
+    if ret.get("moved_province"):
+        out.append("Moved between provinces in the year")
+    if ret.get("resident_all_year") is False:
+        out.append("Not resident in Canada all year: a part-year or non-resident return")
+    if ret.get("deceased_on"):
+        out.append(f"A final return: the taxpayer died on {ret['deceased_on']}")
+    if ret.get("foreign_income"):
+        out.append("Foreign income, and the foreign tax credit on it (T2209)")
+    if ret.get("sold_property"):
+        out.append("Property sold in the year (other than securities on a T5008): its gain, or the principal "
+                   "residence designation (T2091)")
+    if ret.get("pension_split"):
+        out.append("Pension income split with the spouse (T1032)")
+    if status in ALONE and children:
+        out.append("A single parent: the amount for an eligible dependant (line 30400) and Nova Scotia's")
+    for s in now:
+        b = slip_boxes(s)
+        for box in FOREIGN_BOXES.get(s.get("slip_type"), ()):
+            if _num(b, box):
+                out.append(f"{slip_key(s)} has foreign income or tax (box {box}): the foreign tax credit (T2209)")
+                break
+        if s.get("slip_type") == "T4E" and _num(b, "30"):
+            out.append(f"{slip_key(s)} has EI benefits repaid (box 30): a deduction on line 23200")
+        if s.get("slip_type") == "other":
+            c.reasons.append(f"A document of no known kind ({slip_key(s)}) is on file for the year: the reviewer "
+                             f"checks whether it changes the return")
+
+
+def t1_calculate(ret: dict, slips: list[dict], statements=(), client: dict | None = None, rates: dict | None = None,
+                 last: dict | None = None) -> dict:
+    """The return worked out line by line (see T1 CALCULATION): ``lines`` (each form's lines, its amount, how and
+    from what), ``cca`` (each class), ``figures`` (total, net and taxable income, tax deducted, total payable and the
+    refund: negative, a balance owing), the ``reasons`` it is over the risk line, ``notes`` for the reviewer, and what
+    it did not work out (``not_worked_out``: a person drafts it). ``rates`` are the year's (tax_rates), each on file
+    (estimate checks); ``last`` is last year's return (its UCC)."""
+    year = int(ret.get("year") or 0)
+    rates, client = rates or {}, client or {}
+    fed, prov, cpp, cpp2, ei = (rates.get(n) or {} for n in ("federal", "province", "cpp", "cpp2", "ei"))
+
+    def F(name):  # one of the year's federal amounts (every one is on file: missing_rates)
+        return _amt(fed, name) or ZERO
+
+    def P(name):  # ...and Nova Scotia's
+        return _amt(prov, name) or ZERO
+
+    c = _Lines()
+    c.cca_rows = []
+    now, noa = _calc_slips(slips, year)
+    noa_boxes = slip_boxes(noa) if noa else {}
+    status = ret.get("marital_status") or client.get("marital_status")
+    couple = status in COUPLE
+    spouse_ni = _dec(ret.get("spouse_net_income"))
+    under7, older = int(ret.get("children_under_7") or 0), int(ret.get("children_7_to_16") or 0)
+    birth = str(client.get("birth_date") or "")
+    senior = birth[:4].isdigit() and year - int(birth[:4]) >= 65
+    _not_worked_out(c, ret, now, status, under7 + older)
+    if not ret.get("questions_answered_on"):
+        c.notes.append(f"The client has not answered the questions about their year: worked out as "
+                       f"{status or 'single'}, living in Nova Scotia all year, resident in Canada, with no children")
+    placed = _placed(statements, year)
+    totals, _, asked, waiting = placed
+    schedules = [s for s, on in (("business", ret.get("self_employed") or client.get("self_employed")),
+                                 ("rental", ret.get("rental"))) if on]
+    if schedules and waiting:
+        c.not_worked_out.append(f"{len(waiting)} statement(s) of the year not categorised yet: the schedules wait "
+                                f"for them")
+    if asked:
+        c.not_worked_out.append(f"{asked} statement line(s) asked about and not placed yet: a bookkeeper places them")
+    business = _t2125(c, ret, now, placed, last, F, rates.get("sales_tax"))
+    rental = _t776(c, ret, placed, last, F, rates.get("sales_tax"))
+
+    # ---- income (T1, step 2)
+    T = "T1"
+    emp, re_ = _boxes(now, "T4", "14")
+    c.put(T, "10100", "Employment income", emp, "T4 box 14", re_)
+    v, r_ = _boxes(now, "T4A-OAS", "18")
+    c.put(T, "11300", "Old age security pension", v, "T4A(OAS) box 18", r_)
+    v, r_ = _boxes(now, "T4A-P", "20")
+    c.put(T, "11400", "CPP benefits", v, "T4A(P) box 20", r_)
+    a, ra = _boxes(now, "T4A", "16", "24")
+    b, rb = _boxes(now, "T3", "31")
+    c.put(T, "11500", "Other pensions and superannuation", a + b, "T4A boxes 16 and 24, T3 box 31", ra + rb)
+    v, r_ = _boxes(now, "T4E", "14")
+    c.put(T, "11900", "Employment insurance benefits", v, "T4E box 14", r_)
+    up_e, up_o = 1 + F("gross_up_eligible"), 1 + F("gross_up_other")
+    elig = other = ZERO
+    drefs = []
+    for s in now:
+        if s.get("slip_type") not in ("T5", "T3"):
+            continue
+        bx = slip_boxes(s)
+        te, ae, to, ao = ("25", "24", "11", "10") if s["slip_type"] == "T5" else ("50", "49", "32", "23")
+        e = _num(bx, te) if _num(bx, te) is not None else (_num(bx, ae) or ZERO) * up_e
+        o = _num(bx, to) if _num(bx, to) is not None else (_num(bx, ao) or ZERO) * up_o
+        if e or o:
+            elig, other = elig + e, other + o
+            drefs.append(_slip_ref(s))
+    c.put(T, "12000", "Taxable dividends (eligible and other)", elig + other,
+          f"T5 boxes 25 and 11, T3 boxes 50 and 32 (the actual dividends grossed up by {_pct(up_e - 1)} and "
+          f"{_pct(up_o - 1)} when only they are read)", drefs)
+    c.put(T, "12010", "Taxable dividends other than eligible", other, "T5 box 11, T3 box 32", drefs)
+    v, r_ = _boxes(now, "T5", "13", "14", "17")
+    c.put(T, "12100", "Interest and other investment income", v, "T5 boxes 13, 14 and 17", r_)
+    if rental:
+        c.put(T, "12599", "Gross rental income", rental[0], "T776 line 8299", rental[2])
+        c.put(T, "12600", "Net rental income (loss)", rental[1], "T776 line 9946", rental[2])
+    # Schedule 3: capital gains
+    S3 = "Schedule 3"
+    gain, grefs = ZERO, []
+    for s in now:
+        if s.get("slip_type") != "T5008":
+            continue
+        bx = slip_boxes(s)
+        proceeds, cost = _num(bx, "21"), _num(bx, "20")
+        if proceeds is None:
+            continue
+        if cost is None:
+            c.not_worked_out.append(f"{slip_key(s)} has no cost (box 20): the shares' adjusted cost base comes from "
+                                    f"the client's records")
+            continue
+        gain += proceeds - cost
+        grefs.append(_slip_ref(s))
+    if grefs:
+        c.notes.append("Each T5008's cost (box 20) is taken as the adjusted cost base of what was sold: the reviewer "
+                       "checks it against the client's records")
+    c.put(S3, "13200", "Publicly traded shares and units: gain (or loss)", gain,
+          "T5008 box 21 (proceeds) less box 20 (cost)", grefs)
+    a, ra = _boxes(now, "T5", "18")
+    b, rb = _boxes(now, "T3", "21")
+    c.put(S3, "17400", "Capital gains from T3 and T5 slips", a + b, "T5 box 18, T3 box 21", ra + rb)
+    gains = c.put(S3, "19900", "Total capital gains (or losses)", gain + a + b, "lines 13200 and 17400",
+                  grefs + ra + rb, keep=bool(grefs or ra or rb))
+    incl = F("capital_inclusion")
+    if gains < 0:
+        c.notes.append(f"A net capital loss of {_money(-gains)} this year: not claimed against other income; it is "
+                       f"carried back or forward")
+    c.put(T, "12700", "Taxable capital gains", max(gains, ZERO) * incl,
+          f"{_pct(incl)} of Schedule 3 line 19900 (none when a loss)", grefs + ra + rb)
+    a, ra = _boxes(now, "T4A", "18", "26", "27", "28", "40", "42")
+    b, rb = _boxes(now, "T3", "22", "26")
+    c.put(T, "13000", "Other income", a + b, "T4A boxes 18, 26, 27, 28, 40 and 42; T3 boxes 22 and 26", ra + rb)
+    if business:
+        c.put(T, "13499", "Gross business income", business[0], "T2125 line 8299", business[2])
+        c.put(T, "13500", "Net business income (loss)", business[1], "T2125 line 9946", business[2])
+    v, r_ = _boxes(now, "T4A-OAS", "21")
+    c.put(T, "14600", "Net federal supplements paid", v, "T4A(OAS) box 21", r_)
+    total = c.put(T, "15000", "Total income", c.sum(T, "10100", "11300", "11400", "11500", "11900", "12000", "12100",
+                                                    "12600", "12700", "13000", "13500", "14600"),
+                  "lines 10100 to 14600 added up", keep=True)
+
+    # ---- CPP and EI (Schedule 8): what the slips' employers deducted, to what was owed, and on self-employment
+    S8 = "Schedule 8"
+    ympe, ybe = _dec(cpp.get("max_earnings"), ZERO), _dec(cpp.get("basic_amount"), ZERO)
+    rate = _dec(cpp.get("rate"), ZERO)
+    base = _amt(cpp, "base_rate") or ZERO
+    yampe, rate2 = _dec(cpp2.get("max_earnings"), ZERO), _dec(cpp2.get("rate"), ZERO)
+    mie, ei_rate = _dec(ei.get("max_earnings"), ZERO), _dec(ei.get("rate"), ZERO)
+    pens = ins = paid = paid2 = paid_ei = ZERO
+    worked = []
+    for s in now:
+        if s.get("slip_type") != "T4":
+            continue
+        bx = slip_boxes(s)
+        e14 = _num(bx, "14") or ZERO
+        p = _num(bx, "26") if _num(bx, "26") is not None else e14
+        i = _num(bx, "24") if _num(bx, "24") is not None else e14
+        got = {k: _num(bx, k) for k in ("16", "16A", "18")}
+        owed = {"16": max(min(p, ympe) - ybe, ZERO) * rate, "16A": max(min(p, yampe) - ympe, ZERO) * rate2,
+                "18": min(i, mie) * ei_rate}
+        for k, v in got.items():
+            if v is None and owed[k]:
+                got[k] = owed[k]
+                worked.append(f"{slip_key(s)} box {k}")
+        pens, ins = pens + p, ins + i
+        paid, paid2, paid_ei = paid + (got["16"] or ZERO), paid2 + (got["16A"] or ZERO), paid_ei + (got["18"] or ZERO)
+    if worked:
+        c.notes.append(f"Not read from the slip, worked out from box 14 as the employer deducts it: "
+                       f"{', '.join(worked)}")
+    owed_cpp = max(min(pens, ympe) - ybe, ZERO) * rate
+    owed_cpp2 = max(min(pens, yampe) - ympe, ZERO) * rate2
+    owed_ei = min(ins, mie) * ei_rate
+    cpp_emp, cpp2_emp, ei_emp = min(paid, owed_cpp), min(paid2, owed_cpp2), min(paid_ei, owed_ei)
+    if pens:
+        c.put(S8, "earnings", "CPP pensionable earnings (T4 box 26, or 14)", pens, "the T4s added up", re_)
+        c.put(S8, "cpp-owed", "CPP contributions owed on them", owed_cpp,
+              f"{_pct(rate)} of the earnings up to {_money(ympe)}, less the {_money(ybe)} exemption")
+        c.put(S8, "cpp2-owed", "CPP2 contributions owed on them", owed_cpp2,
+              f"{_pct(rate2)} of the earnings between {_money(ympe)} and {_money(yampe)}")
+    se = max(c.get(T, "13500"), ZERO)
+    contributory = se2 = ZERO
+    if se and rate:
+        contributory = max(min(pens + se, ympe) - ybe - cpp_emp / rate, ZERO)
+        se2 = max(max(min(pens + se, yampe) - ympe, ZERO) - (cpp2_emp / rate2 if rate2 else ZERO), ZERO)
+        c.put(S8, "se-earnings", "Self-employed earnings (T1 line 13500)", se, "T1 line 13500", keep=True)
+        c.put(S8, "se-cpp", "CPP on self-employed earnings (both halves)", contributory * 2 * rate,
+              f"{_pct(rate * 2)} of {_money(contributory)} (the earnings not covered by the T4s, up to "
+              f"{_money(ympe)}, less the exemption)")
+        c.put(S8, "se-cpp2", "CPP2 on self-employed earnings (both halves)", se2 * 2 * rate2,
+              f"{_pct(rate2 * 2)} of {_money(se2)} (between {_money(ympe)} and {_money(yampe)})")
+
+    # ---- deductions (T1, step 3)
+    a, ra = _boxes(now, "T4", "20")
+    b, rb = _boxes(now, "T4A", "32")
+    c.put(T, "20700", "Registered pension plan deduction", a + b, "T4 box 20, T4A box 32", ra + rb)
+    put_in, rr = _receipts(now, "RRSP")
+    limit = _dec(ret.get("rrsp_limit"))
+    limit = limit if limit is not None else _num(noa_boxes, "rrsp_limit")
+    if put_in:
+        if limit is None:
+            c.reasons.append(f"RRSP contributions of {_money(put_in)} not deducted: the deduction limit is not on "
+                             f"file (the client's answer, or last year's notice of assessment)")
+        else:
+            if put_in > limit:
+                c.notes.append(f"RRSP contributions are {_money(put_in - limit)} over the deduction limit "
+                               f"({_money(limit)}): the rest is not deducted this year (over by more than $2,000, a "
+                               f"penalty tax: T1-OVP)")
+            c.put(T, "20800", "RRSP deduction", min(put_in, limit),
+                  f"the receipts ({_money(put_in)}), up to the deduction limit ({_money(limit)})", rr)
+    v, r_ = _boxes(now, "T4", "44")
+    c.put(T, "21200", "Union and professional dues", v, "T4 box 44", r_)
+    care, rcare = _receipts(now, "childcare")
+    if care:
+        if not under7 + older:
+            c.not_worked_out.append(f"Childcare of {_money(care)} with no children's ages on file: Form T778 limits "
+                                    f"it by each child's age")
+        else:
+            earned = c.get(T, "10100") + se
+            claim = min(care, F("childcare_under_7") * under7 + F("childcare_7_to_16") * older,
+                        earned * 2 / 3)
+            mine = total - c.sum(T, "20700", "20800", "21200")
+            if couple and spouse_ni is None:
+                c.reasons.append("Childcare: the spouse's net income is not on file; the spouse with the lower net "
+                                 "income claims it (T778)")
+            elif couple and spouse_ni < mine:
+                c.notes.append(f"Childcare of {_money(care)} is the spouse's to claim: their net income "
+                               f"({_money(spouse_ni)}) is the lower")
+                claim = ZERO
+            c.put(T, "21400", "Child care expenses", claim,
+                  f"the least of the receipts ({_money(care)}), {_money(F('childcare_under_7'))} a child under 7 and "
+                  f"{_money(F('childcare_7_to_16'))} a child 7 to 16, and two thirds of earned income", rcare)
+    c.put(T, "22200", "CPP on self-employment: the employer's half", contributory * rate + se2 * rate2,
+          "Schedule 8: the half of CPP and CPP2 on self-employed earnings an employer would pay")
+    c.put(T, "22215", "Enhanced CPP contributions",
+          (cpp_emp * (rate - base) / rate if rate else ZERO) + cpp2_emp + contributory * (rate - base) + se2 * rate2,
+          f"Schedule 8: the enhanced part ({_pct(rate - base)} of {_pct(rate)}) of the CPP contributions, and CPP2",
+          re_)
+    c.put(T, "23300", "Total deductions", c.sum(T, "20700", "20800", "21200", "21400", "22200", "22215"),
+          "lines 20700 to 23200 added up", keep=True)
+    before = c.put(T, "23400", "Net income before adjustments", total - c.get(T, "23300"),
+                   "line 15000 less line 23300", keep=True)
+    oas = c.get(T, "11300")
+    clawback = min(max(before - F("oas_threshold"), ZERO) * F("oas_rate"), oas) if oas else ZERO
+    c.put(T, "23500", "Social benefits repayment", clawback,
+          f"OAS: {_pct(F('oas_rate'))} of net income over {_money(F('oas_threshold'))}, up to the OAS received")
+    ni = c.put(T, "23600", "Net income", before - clawback, "line 23400 less line 23500", keep=True)
+    if any(s.get("slip_type") == "T4E" for s in now) and before > F("ei_repayment_threshold"):
+        c.not_worked_out.append(f"EI benefits may have to be repaid: net income is over "
+                                f"{_money(F('ei_repayment_threshold'))} with a T4E (line 23500)")
+    c.put(T, "25000", "Other payments deduction", c.get(T, "14600"), "line 14600 (net federal supplements)")
+    losses = _num(noa_boxes, "capital_losses")
+    if c.get(T, "12700"):
+        if losses is None:
+            c.notes.append("No notice of assessment of last year on file with net capital losses: none of other "
+                           "years are claimed against this year's gains")
+        else:
+            c.put(T, "25300", "Net capital losses of other years", min(losses, c.get(T, "12700")),
+                  f"the notice of assessment's losses carried forward ({_money(losses)}), up to line 12700",
+                  [_slip_ref(noa)])
+    ti = c.put(T, "26000", "Taxable income", max(ni - c.sum(T, "25000", "25300"), ZERO),
+               "line 23600 less lines 24400 to 25600", keep=True)
+
+    # ---- federal credits (Schedule 1)
+    S1 = "Schedule 1"
+    fr = sorted(_dec(b["over"], ZERO) for b in fed.get("brackets") or [])
+    low = _dec(fed.get("rate"), ZERO)
+    bmax, bmin = _dec(fed.get("basic_amount"), ZERO), F("bpa_min")
+    bpa = bmax
+    if len(fr) >= 5 and fr[4] > fr[3]:
+        bpa = bmax - (bmax - bmin) * min(max(ni - fr[3], ZERO), fr[4] - fr[3]) / (fr[4] - fr[3])
+    bpa = c.put(S1, "30000", "Basic personal amount", bpa,
+                f"{_money(bmax)}, less by net income from {_money(fr[3] if len(fr) > 3 else 0)} to "
+                f"{_money(fr[4] if len(fr) > 4 else 0)} down to {_money(bmin)}", keep=True)
+    if senior:
+        c.put(S1, "30100", "Age amount",
+              max(F("age_amount") - F("age_rate") * max(ni - F("age_threshold"), ZERO), ZERO),
+              f"{_money(F('age_amount'))} less {_pct(F('age_rate'))} of net income over {_money(F('age_threshold'))} "
+              f"(65 or older at the end of the year)")
+    if couple:
+        if spouse_ni is None:
+            c.notes.append("The spouse's net income is not on file: no spouse or common-law partner amount (line "
+                           "30300) is claimed")
+        else:
+            c.put(S1, "30300", "Spouse or common-law partner amount", max(bpa - spouse_ni, ZERO),
+                  f"the basic personal amount less the spouse's net income ({_money(spouse_ni)})")
+    c.put(S1, "30800", "CPP contributions through employment (base)", cpp_emp * base / rate if rate else ZERO,
+          f"the base part ({_pct(base)} of {_pct(rate)}) of the T4s' CPP, up to what was owed", re_)
+    c.put(S1, "31000", "CPP on self-employment (base)", contributory * base,
+          f"{_pct(base)} of the self-employed earnings CPP is paid on ({_money(contributory)})")
+    c.put(S1, "31200", "EI premiums through employment", ei_emp,
+          f"the T4s' EI premiums (box 18), up to {_pct(ei_rate)} of {_money(mie)}", re_)
+    c.put(S1, "31260", "Canada employment amount", min(_dec(fed.get("employment_amount"), ZERO), c.get(T, "10100")),
+          f"the lesser of {_money(fed.get('employment_amount'))} and line 10100")
+    a, ra = _boxes(now, "T4A", "16")
+    b, rb = _boxes(now, "T3", "31")
+    annuity, ran = _boxes(now, "T4A", "24") if senior else (ZERO, [])
+    eligible_pension = a + b + annuity
+    c.put(S1, "31400", "Pension income amount", min(F("pension_amount"), eligible_pension),
+          f"the lesser of {_money(F('pension_amount'))} and eligible pension income (T4A box 16, T3 box 31"
+          f"{', T4A box 24 at 65 or older' if senior else ''}; not OAS or CPP)", ra + rb + ran)
+    fed_tax = _tax(ti, fed)
+    dtc = elig * F("dtc_eligible") + other * F("dtc_other")
+    others = c.sum(S1, "30000", "30100", "30300", "30800", "31000", "31200", "31260", "31400")
+    fees, rt = _receipts(now, "T2202")
+    carried = _num(noa_boxes, "tuition_carryforward") or ZERO
+    if fees + carried:  # as much as taxable income is over the other credit amounts (Schedule 11)
+        claim = min(fees + carried, max(ti - others, ZERO))
+        if claim < fees + carried:
+            c.notes.append(f"Tuition of {_money(fees + carried - claim)} not needed this year: carried forward "
+                           f"(Schedule 11), or up to $5,000 of this year's transferred to a parent")
+        c.put(S1, "32300", "Tuition amount", claim, f"this year's tuition (T2202 box 24: {_money(fees)}) and last "
+              f"year's carried forward ({_money(carried)}), up to taxable income less lines 30000 to 32200",
+              rt + ([_slip_ref(noa)] if carried else []))
+    med, rmed = _receipts(now, "medical")
+    if med:
+        c.put(S1, "33099", "Medical expenses", max(med - min(F("medical_rate") * ni, F("medical_floor")), ZERO),
+              f"the receipts ({_money(med)}) less the lesser of {_pct(F('medical_rate'))} of net income and "
+              f"{_money(F('medical_floor'))}", rmed)
+    amounts = c.put(S1, "33500", "Federal non-refundable credit amounts",
+                    others + c.sum(S1, "32300", "33099"), "lines 30000 to 33400 added up", keep=True)
+    c.put(S1, "33800", "Credits at the lowest rate", amounts * low, f"{_pct(low)} of line 33500", keep=True)
+    gifts, rg = _receipts(now, "donation")
+    for kind, box in (("T4", "46"), ("T4A", "46"), ("T3", "48")):
+        v, r_ = _boxes(now, kind, box)
+        gifts, rg = gifts + v, rg + r_
+    given = ZERO
+    if gifts:
+        given = min(gifts, F("donation_limit") * ni)
+        if given < gifts:
+            c.notes.append(f"Gifts of {_money(gifts - given)} are over {_pct(F('donation_limit'))} of net income: "
+                           f"carried forward (up to five years)")
+        first = min(given, F("donation_first"))
+        top = min(given - first, max(ti - (fr[4] if len(fr) > 4 else ti), ZERO))
+        c.put(S1, "34900", "Donations and gifts (Schedule 9)",
+              first * low + (given - first - top) * F("donation_high") + top * F("donation_top"),
+              f"{_pct(low)} of the first {_money(F('donation_first'))}, {_pct(F('donation_high'))} of the rest "
+              f"({_pct(F('donation_top'))} of what is matched by taxable income in the top bracket); the gifts "
+              f"({_money(given)}) up to {_pct(F('donation_limit'))} of net income", rg)
+    if F("topup_rate") and len(fr) > 1:
+        c.put(S1, "34990", "Top-up tax credit",
+              F("topup_rate") * max(amounts + min(given, F("donation_first")) - fr[1], ZERO),
+              f"{_pct(F('topup_rate'))} of the credit amounts (and the first {_money(F('donation_first'))} of "
+              f"gifts) over {_money(fr[1])}")
+    credits = c.put(S1, "35000", "Total federal non-refundable tax credits", c.sum(S1, "33800", "34900", "34990"),
+                    "lines 33800, 34900 and 34990", keep=True)
+    c.put(S1, "40400", "Federal tax on taxable income", fed_tax, "the year's federal brackets on line 26000",
+          keep=True)
+    c.put(S1, "40425", "Federal dividend tax credit", dtc,
+          f"{_pct(F('dtc_eligible'))} of eligible and {_pct(F('dtc_other'))} of other taxable dividends", drefs)
+    c.put(T, "42000", "Net federal tax", max(c.get(S1, "40400") - credits - c.get(S1, "40425"), ZERO),
+          "line 40400 less lines 35000 and 40425 (not below nil)", keep=True)
+
+    # ---- Nova Scotia (NS428)
+    N = "NS428"
+    p_low = _dec(prov.get("rate"), ZERO)
+    supplement = max(P("bpa_supplement") - P("supplement_rate") * max(ti - P("supplement_threshold"), ZERO), ZERO)
+    c.put(N, "58040", "Basic personal amount", _dec(prov.get("basic_amount"), ZERO) + supplement,
+          f"{_money(prov.get('basic_amount'))}, and up to {_money(P('bpa_supplement'))} more, less "
+          f"{_pct(P('supplement_rate'))} of taxable income over {_money(P('supplement_threshold'))}", keep=True)
+    if senior:
+        c.put(N, "58080", "Age amount",
+              max(P("age_amount") - P("age_rate") * max(ni - P("age_threshold"), ZERO), ZERO)
+              + max(P("age_supplement") - P("age_supplement_rate") * max(ti - P("supplement_threshold"), ZERO), ZERO),
+              f"{_money(P('age_amount'))} less {_pct(P('age_rate'))} of net income over "
+              f"{_money(P('age_threshold'))}, and the age supplement")
+    if couple and spouse_ni is not None:
+        c.put(N, "58120", "Spouse or common-law partner amount",
+              max(P("spouse_base") + supplement - max(spouse_ni, P("spouse_floor")), ZERO),
+              f"{_money(P('spouse_base'))} (and the supplement) less the spouse's net income")
+    months = int(ret.get("young_child_months") or 0)
+    c.put(N, "58230", "Amount for young children", P("young_child_month") * months,
+          f"{_money(P('young_child_month'))} a month a child was under 6 ({months})")
+    c.put(N, "58240", "CPP contributions through employment (base)", c.get(S1, "30800"), "Schedule 1 line 30800")
+    c.put(N, "58280", "CPP on self-employment (base)", c.get(S1, "31000"), "Schedule 1 line 31000")
+    c.put(N, "58300", "EI premiums through employment", c.get(S1, "31200"), "Schedule 1 line 31200")
+    c.put(N, "58360", "Pension income amount", min(P("pension_amount"), eligible_pension),
+          f"the lesser of {_money(P('pension_amount'))} and eligible pension income", ra + rb + ran)
+    if med:
+        c.put(N, "58689", "Medical expenses", max(med - min(P("medical_rate") * ni, P("medical_floor")), ZERO),
+              f"the receipts less the lesser of {_pct(P('medical_rate'))} of net income and "
+              f"{_money(P('medical_floor'))}", rmed)
+    p_amounts = c.put(N, "58800", "Nova Scotia non-refundable credit amounts",
+                      c.sum(N, "58040", "58080", "58120", "58230", "58240", "58280", "58300", "58360", "58689"),
+                      "lines 58040 to 58689 added up", keep=True)
+    c.put(N, "58840", "Credits at the lowest rate", p_amounts * p_low, f"{_pct(p_low)} of line 58800", keep=True)
+    if given:
+        first = min(given, F("donation_first"))
+        c.put(N, "58969", "Donations and gifts", first * p_low + (given - first) * P("donation_high"),
+              f"{_pct(p_low)} of the first {_money(F('donation_first'))}, {_pct(P('donation_high'))} of the rest",
+              rg)
+    p_credits = c.put(N, "61500", "Total Nova Scotia non-refundable tax credits", c.sum(N, "58840", "58969"),
+                      "lines 58840 and 58969", keep=True)
+    c.put(N, "61520", "Nova Scotia dividend tax credit", elig * P("dtc_eligible") + other * P("dtc_other"),
+          f"{_pct(P('dtc_eligible'))} of eligible and {_pct(P('dtc_other'))} of other taxable dividends", drefs)
+    c.put(N, "tax", "Nova Scotia tax on taxable income", _tax(ti, prov), "the year's Nova Scotia brackets on line "
+          "26000", keep=True)
+    after = c.put(N, "after-credits", "Nova Scotia tax after credits",
+                  max(c.get(N, "tax") - p_credits - c.get(N, "61520"), ZERO), "less lines 61500 and 61520", keep=True)
+    children = under7 + older
+    family = ni + ((spouse_ni or ZERO) if couple else ZERO)
+    litr = P("litr_basic") + (P("litr_spouse") if couple else ZERO) + P("litr_child") * children \
+        - P("litr_rate") * max(family - P("litr_threshold"), ZERO)
+    litr = c.put(N, "litr", "Low-income tax reduction", min(max(litr, ZERO), after),
+                 f"{_money(P('litr_basic'))}, {_money(P('litr_spouse'))} for a spouse and {_money(P('litr_child'))} a "
+                 f"child, less {_pct(P('litr_rate'))} of family net income over {_money(P('litr_threshold'))}")
+    if litr and couple:
+        c.notes.append("Nova Scotia's low-income tax reduction is claimed here: only one of the couple claims it")
+    if couple and spouse_ni is None:
+        c.notes.append("The spouse's net income is not on file: Nova Scotia's low-income tax reduction is worked out "
+                       "on the client's alone")
+    aged = P("age_tax_credit") if senior and ti < P("age_tax_credit_income") else ZERO
+    aged = c.put(N, "age-credit", "Age tax credit", min(aged, after - litr),
+                 f"{_money(P('age_tax_credit'))} at 65 or older with taxable income under "
+                 f"{_money(P('age_tax_credit_income'))}")
+    c.put(T, "42800", "Nova Scotia tax", after - litr - aged, "NS428: after credits, the low-income tax reduction "
+          "and the age tax credit", keep=True)
+
+    # ---- refund or balance owing (T1, steps 6 and 7)
+    c.put(T, "42100", "CPP on self-employment", c.get(S8, "se-cpp") + c.get(S8, "se-cpp2"), "Schedule 8")
+    c.put(T, "42200", "Social benefits repayment", clawback, "line 23500")
+    payable = c.put(T, "43500", "Total payable", c.sum(T, "42000", "42100", "42200", "42800"),
+                    "lines 42000, 42100, 42200 and 42800", keep=True)
+    deducted, rd = ZERO, []
+    for s in now:
+        if _dec(s.get("tax_deducted")):
+            deducted += _dec(s["tax_deducted"])
+            rd.append(_slip_ref(s))
+    c.put(T, "43700", "Total income tax deducted", deducted, "the slips' income tax deducted (box 22)", rd, keep=True)
+    c.put(T, "44800", "CPP overpayment", max(paid - owed_cpp, ZERO) + max(paid2 - owed_cpp2, ZERO),
+          "the T4s' CPP and CPP2 over what was owed (Schedule 8)", re_)
+    c.put(T, "45000", "EI overpayment", max(paid_ei - owed_ei, ZERO), "the T4s' EI over what was owed", re_)
+    c.put(T, "47600", "Tax paid by instalments", _dec(ret.get("instalments_paid"), ZERO), "the client's answer")
+    paid_in = c.put(T, "48200", "Total credits", c.sum(T, "43700", "44800", "45000", "47600"),
+                    "lines 43700 to 47900 added up", keep=True)
+    refund = paid_in - payable
+    if refund >= 0:
+        c.put(T, "48400", "Refund", refund, "line 48200 less line 43500", keep=True)
+    else:
+        c.put(T, "48500", "Balance owing", -refund, "line 43500 less line 48200", keep=True)
+
+    # ---- what a person looks at
+    if max(gains, ZERO) and ti + max(gains, ZERO) * (1 - incl) > F("amt_exemption") or \
+            (elig + other or given) and ti > F("amt_exemption"):
+        c.not_worked_out.append(f"Possibly the alternative minimum tax (T691): taxable income, with the untaxed part "
+                                f"of the gains, is over {_money(F('amt_exemption'))}")
+    if ret.get("foreign_property"):
+        c.reasons.append("Foreign property costing over $100,000 (T1135): filed with the return, by a person")
+    if c.get(T, "10100") + se and ni < 35000:
+        c.notes.append("Possibly the Canada workers benefit (Schedule 6): not worked out here")
+    if c.cca_rows:
+        c.notes.append("CCA is claimed in full for each class (a rental's up to its income): a lower claim keeps more "
+                       "UCC for later years")
+    order = {f: i for i, f in enumerate(FORMS)}
+    lines = sorted(c.rows, key=lambda r: order.get(r["schedule"], len(FORMS)))
+    cca = [{**{k: v for k, v in r.items() if k != "sources"}} for r in c.cca_rows]
+    figures = {"total_income": total, "net_income": ni, "taxable_income": ti, "tax_deducted": c.get(T, "43700"),
+               "tax": payable, "total_payable": payable, "net_refund": refund}
+    return {"figures": figures, "lines": lines, "cca": cca, "reasons": list(dict.fromkeys(c.reasons)),
+            "notes": list(dict.fromkeys(c.notes)), "not_worked_out": list(dict.fromkeys(c.not_worked_out))}
+
+
+def estimate(slips: list[dict], year: int, rates: dict, ret: dict | None = None, statements=(),
+             client: dict | None = None, last: dict | None = None) -> dict:
+    """The return's figures (t1_calculate's: total, net and taxable income, tax deducted, total payable, the refund)
+    from the year's slips (and, with ``ret``, the client's answers and statements), worked out with that year's rates
+    (tax_rates). Rates of another year, or missing, are refused: an estimate never borrows a year's rates."""
+    missing = missing_rates(rates)
+    if missing or any((rates.get(n) or {}).get("year") != year for n in T1_RATES):
+        raise ValueError(f"no {year} rates on file for {', '.join(missing) or 'every kind'}: nothing is estimated")
+    return t1_calculate({**(ret or {}), "year": year}, slips, statements, client, rates, last)["figures"]
+
+
+# ------------------------------------------------------------------------------------------------ the export
+FORM_TITLES = {"T1": "T1 General", "Schedule 1": "Schedule 1: federal tax", "NS428": "NS428: Nova Scotia tax",
+               "Schedule 3": "Schedule 3: capital gains", "Schedule 8": "Schedule 8: CPP on self-employment",
+               "T2125": "T2125: business income", "T776": "T776: rental income"}
+CCA_FORMS = {"business": "T2125 Area A", "rental": "T776 Area A"}
+CCA_COLUMNS = (("opening_ucc", "UCC at the start"), ("additions", "Bought this year"), ("claim", "CCA claimed"),
+               ("closing_ucc", "UCC at the end"))
+SUMMARY_LINES = (("T1", "15000", "Total income"), ("T1", "23600", "Net income"), ("T1", "26000", "Taxable income"),
+                 ("T1", "43500", "Total payable"), ("T1", "43700", "Tax deducted"), ("T1", "48400", "Refund"),
+                 ("T1", "48500", "Balance owing"))
+
+
+def _cell(v) -> str:
+    """Text for a spreadsheet's cell, kept as text: one that starts as a formula would (=, +, -, @) starts with '.
+    A slip's issuer is what a client sent, read by a model: it is never a formula on the partner's machine."""
+    s = re.sub(r"[\r\n\t]+", " ", "" if v is None else str(v))
+    return "'" + s if s[:1] in ("=", "+", "-", "@") else s
+
+
+def _titled(refs: str, titles: dict) -> str:
+    """A line's records, by their titles (``TaxSlip/x`` is ``T4 · Harbour Logistics Ltd. · 2025``)."""
+    return ", ".join(titles.get(r.strip(), r.strip()) for r in (refs or "").split(", ") if r.strip())
+
+
+def t1_export(ret: dict, client_name: str = "", titles: dict | None = None) -> tuple[bytes, str, str]:
+    """The return as the hub worked it out, for the partner to key into the firm's certified tax software (the hub
+    files nothing): a CSV of every line and each class's CCA (form, line, what, amount, how, from), and a summary's
+    title and text for :func:`practicehub.pdf.render`. ``titles`` names each record a line came from. The same return
+    always makes the same bytes, so the review signature covers the export it was given."""
+    import csv
+    import io
+    titles = titles or {}
+    lines, cca = ret.get("lines") or [], ret.get("cca") or []
+    buf = io.StringIO()
+    out = csv.writer(buf, lineterminator="\r\n")
+    out.writerow(["Form", "Line", "What", "Amount", "How", "From"])
+    for r in lines:
+        out.writerow([_cell(r.get("schedule")), _cell(r.get("line")), _cell(r.get("label")), f"{_cents(r['amount'])}",
+                      _cell(r.get("rule")), _cell(_titled(r.get("sources") or r.get("source") or "", titles))])
+    for r in cca:
+        for col, what in CCA_COLUMNS:
+            out.writerow([CCA_FORMS.get(r.get("schedule"), r.get("schedule")), _cell(f"Class {r.get('class')}"),
+                          what, f"{_cents(r.get(col))}", _cell(r.get("rule") if col == "claim" else ""), ""])
+    at = {(r.get("schedule"), r.get("line")): _cents(r["amount"]) for r in lines}
+    who = client_name or "the client"
+    title = f"T1 {ret.get('year') or ''} · {who}".strip()
+    text = [f"# {title}", f"The return as the hub worked it out from the slips, statements and answers on file, line "
+                          f"by line, for keying into the firm's certified tax software: the hub sends nothing to the "
+                          f"CRA. {len(lines)} lines; each one's rule and the records it came from are in the CSV "
+                          f"with it."]
+    def code(rows):
+        return "```\n" + "\n".join(rows) + "\n```"
+
+    if ret.get("not_worked_out"):
+        text += ["## Not worked out here: a person's",
+                 "\n".join(f"- {n}" for n in str(ret["not_worked_out"]).splitlines() if n.strip())]
+    text += ["## Summary", code([f"{ln:<7}{what:<52}{_money(at.get((f, ln), 0)):>20}"
+                                 for f, ln, what in SUMMARY_LINES if (f, ln) in at or ln in ("15000", "26000")])]
+    for form in [*FORM_TITLES, *sorted({r.get("schedule") for r in lines} - set(FORM_TITLES))]:
+        rows = [r for r in lines if r.get("schedule") == form]
+        if rows:  # a line named, not numbered (NS428's "after-credits") widens the column; the label gives way
+            w = min(max(len(str(r.get("line"))) for r in rows), 14) + 1
+            w = max(w, 7)
+            text += [f"## {FORM_TITLES.get(form, form)}",
+                     code([f"{str(r.get('line'))[:w - 1]:<{w}}{str(r.get('label') or '')[:59 - w]:<{59 - w}}"
+                           f"{_money(r['amount']):>20}" for r in rows])]
+    if cca:
+        text += ["## Capital cost allowance",
+                 code([f"{'Class':<14}{'At the start':>16}{'Bought':>16}{'Claimed':>16}{'At the end':>16}",
+                       *(f"{(CCA_FORMS.get(r.get('schedule'), '')[:5] + ' ' + str(r.get('class')))[:13]:<14}"
+                         + "".join(f"{_money(r.get(col)):>16}" for col, _ in CCA_COLUMNS) for r in cca)])]
+    return buf.getvalue().encode("utf-8-sig"), title, "\n\n".join(text)
 
 
 # The T1's states while its slips are gathered (organizer to the call about what is missing), and before it is drafted.
@@ -577,16 +1528,24 @@ def _last_return(returns, year):
                  and r.get("status") in ("filed", *T1_ASSESSED)), None)
 
 
-def compare(ret: dict, slips: list[dict], returns: list[dict], rates: dict) -> dict:
+def compare(ret: dict, slips: list[dict], returns: list[dict], rates: dict, statements=(),
+            client: dict | None = None) -> dict:
     """This year against last year: the risk line. Over it when a kind of income is new, a slip that came last year
     did not come, the refund changes by more than RISK_LINE_REFUND, or income by more than RISK_LINE_INCOME (and
-    $10,000); for a client with no return of last year to compare with; and for a year whose rates (``rates``,
-    tax_rates) are not all on file, when nothing is estimated (``estimate`` None) and a person works it out."""
+    $10,000); for a client with no return of last year to compare with; for what the calculation itself flags
+    (t1_calculate: self-employment, a rental, capital property, a deduction it could not take); and for a year whose
+    rates (``rates``, tax_rates) are not all on file, when nothing is estimated (``estimate`` None) and a person works
+    it out. With the return worked out: its ``lines``, ``cca``, ``notes`` for the reviewer and what it did not work
+    out (``not_worked_out``: a person drafts it)."""
     year = ret.get("year")
     now, before = _year_slips(slips, year), _year_slips(slips, (year or 0) - 1)
     missing = missing_rates(rates)
-    est = None if missing else estimate(now, year, rates)
     last = _last_return(returns, year or 0)
+    calc = None
+    if not missing:
+        estimate([], year, rates)  # refuses rates of another year
+        calc = t1_calculate(ret, slips, statements, client, rates, last)
+    est = calc["figures"] if calc else None
     reasons = []
     if missing:
         reasons.append(f"No {year} rates on file ({', '.join(missing)}): nothing was estimated; a partner or manager "
@@ -609,10 +1568,15 @@ def compare(ret: dict, slips: list[dict], returns: list[dict], rates: dict) -> d
         change = est["total_income"] - _dec(last_income)
         if abs(change) > 10000 and abs(change) / _dec(last_income) > RISK_LINE_INCOME:
             reasons.append(f"Total income changes by {_money(change)} ({change / _dec(last_income):+.0%})")
+    reasons += (calc or {}).get("reasons") or []
+    if calc and calc["not_worked_out"]:
+        reasons.append("Not worked out here, so a person drafts it: " + "; ".join(calc["not_worked_out"]))
     return {"over_line": bool(reasons), "reasons": reasons, "estimate": est, "slips": len(now),
             "counted": [f"TaxSlip/{s['id']}" for s in now if s.get("id")],
             "last_year": f"T1Return/{last['id']}" if last else None, "last_year_refund": last_refund,
-            "last_year_income": last_income}
+            "last_year_income": last_income, "lines": (calc or {}).get("lines") or [],
+            "cca": (calc or {}).get("cca") or [], "notes": (calc or {}).get("notes") or [],
+            "not_worked_out": (calc or {}).get("not_worked_out") or []}
 
 
 def _due_dates(pack, year: int, self_employed: bool) -> dict:
@@ -749,6 +1713,25 @@ def act_t1_reopen(engine, run, step, params, actor):
                        + (f" The authorisation of {had} no longer stands." if had else "")}
 
 
+def _export_files(hub, actor, ret: dict) -> dict:
+    """The return's export (t1_export) as files on it: a CSV of its lines and a PDF summary, for the partner to key
+    into the firm's tax software. Made with the lines, before the review, so the review signature covers them; none
+    without lines (no rates, or nothing read yet)."""
+    if not ret.get("lines"):
+        return {"export_csv": None, "export_pdf": None}
+    from practicehub import pdf
+    refs = {s.strip() for r in ret["lines"] for s in (r.get("sources") or r.get("source") or "").split(", ")
+            if re.fullmatch(r"[A-Za-z]\w*/[\w.:-]+", s.strip())}
+    titles = {r: hub.title(rec) for r in sorted(refs) if (rec := _read(hub, r))}
+    client = _read(hub, _ref(ret.get("client"))) or {}
+    data, title, text = t1_export(ret, client.get("name") or (hub.title(client) if client else ""), titles)
+    stem = f"T1-{ret.get('year')}-{re.sub(r'[^A-Za-z0-9]+', '-', client.get('name') or 'client').strip('-')}"
+    return {"export_csv": hub.add_file(actor, "T1Return", data, f"{stem}.csv", "text/csv"),
+            "export_pdf": hub.add_file(actor, "T1Return", pdf.render(title, text, "For keying into the firm's "
+                                       "certified tax software: not a filed return"), f"{stem}.pdf",
+                                       "application/pdf")}
+
+
 def act_t1_compare(engine, run, step, params, actor):
     """t1.compare: this year against last year, and whether the draft is over the risk line (``over_line``). The
     return keeps the slips it counted (``slips``), each pinned as it is now: a signature on the return covers them,
@@ -757,9 +1740,14 @@ def act_t1_compare(engine, run, step, params, actor):
     ret = _read(hub, ref)
     client = _ref(ret.get("client"))
     out = compare(ret, _client_records(hub, client, "TaxSlip"), _client_records(hub, client, "T1Return"),
-                  tax_rates(hub, ret.get("year")))
+                  tax_rates(hub, ret.get("year")), _client_records(hub, client, "Statement"), _read(hub, client))
+    est = out["estimate"] or {}
+    worked = {"lines": out.pop("lines") or None, "cca": out.pop("cca") or None,
+              "not_worked_out": "\n".join(out["not_worked_out"]) or None}
     _set(hub, actor, ref, run, last_year_refund=out["last_year_refund"], slips=out["counted"],
-         attention=("Over the risk line: " + "; ".join(out["reasons"]))[:2000] if out["over_line"] else None)
+         attention=("Over the risk line: " + "; ".join(out["reasons"]))[:2000] if out["over_line"] else None,
+         net_income=est.get("net_income"), total_payable=est.get("total_payable"), **worked,
+         **_export_files(hub, actor, {**ret, **worked}))
     if hub.pins_behind(hub.record_type("T1Return"), _read(hub, ref)):  # a slip kept from the last pass, read again
         hub.repin(actor, ref, "slips", run_id=run["id"])
     out["summary"] = ("Over the risk line: " + "; ".join(out["reasons"]) + ".") if out["over_line"] else \
@@ -862,6 +1850,9 @@ def guard_t1_draft(values, ctxview):
         est = cmp.get("estimate")
         if not est:
             problems.append("nothing was estimated (no rates on file for the year): escalate; a person drafts it")
+        elif cmp.get("not_worked_out"):
+            problems.append("the calculation left part of the return to a person (compare.not_worked_out: "
+                            + "; ".join(cmp["not_worked_out"])[:300] + "): escalate; a person drafts it")
         else:
             problems += [f"{k} is {_money(values.get(k))}; the slips read so far give {_money(est.get(k))} "
                          f"(compare.estimate): copy that figure; a document not read yet is not counted"
@@ -1492,16 +2483,15 @@ def standin_t1_draft(ctx):
         return {"answer": {}, "escalate": True, "reason": "the return is not readable"}
     cmp = ctx["context"].get("compare") or {}
     slips = _year_slips(_recs(ctx, "client-documents", "TaxSlip"), ret.get("year"))
-    if any(s.get("slip_type") == "business-income" for s in slips):
-        return {"answer": {}, "escalate": True,
-                "reason": "Self-employment income: the statement of business activities (T2125), its expenses and "
-                          "CCA, is prepared from the client's books by a person"}
     est = cmp.get("estimate")  # worked out by the comparison with the year's rates, from the slips on file now
     if not est:
         return {"answer": {}, "escalate": True,
                 "reason": f"No {ret.get('year')} rates are on file, so nothing was estimated: a person drafts it"}
+    if cmp.get("not_worked_out"):
+        return {"answer": {}, "escalate": True,
+                "reason": "Not worked out by the hub, so a person drafts it: " + "; ".join(cmp["not_worked_out"])}
     est = {k: _dec(v) for k, v in est.items()}
-    flags = "\n".join(cmp.get("reasons") or [])
+    flags = "\n".join([*(cmp.get("reasons") or []), *(cmp.get("notes") or [])])
     refund = est["net_refund"]
     # sent back with review points: the draft answers them first (the standin redrafts from the slips on file now)
     answered = (f"Review points answered first: redrafted from the {len(slips)} slip(s) on file now. "
@@ -2763,13 +3753,47 @@ def upgrade_bookkeeping_agent_categorises(hub, actor):
     return {"profiles_proposed": 1}
 
 
+def upgrade_rates_amounts(hub, actor):
+    """1.15: each rate of 2024 and 2025 the pack seeds (SEED_RATES) has the year's other amounts a return is worked out
+    with (its ``amounts``: the age amount, the medical floor, the dividend credits, the CCA rates...): each one a rate
+    the firm has lacks is added, and none it has is changed. The federal lowest rate of 2025 is 14.5% (14% from July
+    1): where the firm kept the pack's 15%, it is corrected, with its first bracket. None until TaxRate has its
+    amounts."""
+    rt = hub.record_type("TaxRate")
+    if rt is None or "amounts" not in {f["name"] for f in rt.fields}:
+        return None
+    seeded = {_rate_key(r): r for r in SEED_RATES if r.get("amounts")}
+    added = corrected = 0
+    for rec in hub.records.search("TaxRate", limit=None):
+        row = seeded.get(_rate_key(rec))
+        if row is None:
+            continue
+        have = list(rec.get("amounts") or [])
+        named = {str(a.get("name") or "").strip() for a in have}
+        more = [dict(a) for a in row["amounts"] if a["name"] not in named]
+        values = {}
+        if more:
+            values["amounts"] = have + more
+            added += len(more)
+        if _rate_key(rec) == ("income-tax", "federal", 2025, None) and _dec(rec.get("rate")) == Decimal("0.15"):
+            values["rate"] = row["rate"]
+            values["brackets"] = [{**b, "rate": row["rate"]} if _dec(b.get("over")) == 0 else b
+                                  for b in rec.get("brackets") or []]
+            values["source"] = row["source"]
+            corrected += 1
+        if values:
+            hub.update_record(actor, f"TaxRate/{rec['id']}", {**rec, **values})
+    return {"amounts_added": added, "rates_corrected": corrected, "rates_made": seed_rates(hub, actor)}
+
+
 UPGRADES = {"1.7-rates-are-records": upgrade_rates_are_records, "1.8-clients-by-kind": upgrade_clients_by_kind,
             "1.9-documents-agent-sees": upgrade_documents_agent_sees,
             "1.10-documents-agent-reads": upgrade_documents_agent_reads,
             "1.12-agents-work-with-claude": upgrade_agents_work_with_claude,
             "1.13-documents-agent-sorts": upgrade_documents_agent_sorts,
             "1.14-senior-sponsors-tax-agent": upgrade_senior_sponsors_tax_agent,
-            "1.15-bookkeeping-agent-categorises": upgrade_bookkeeping_agent_categorises}
+            "1.15-bookkeeping-agent-categorises": upgrade_bookkeeping_agent_categorises,
+            "1.15-rates-amounts": upgrade_rates_amounts}
 
 
 def summarize(rec: dict, is_a=None) -> str | None:
@@ -2816,7 +3840,7 @@ DEMO_PEOPLE = [
     ("Margaret Doucette", "1951-07-19", "margaret.doucette@example.ca", {"marital_status": "widowed"}),
     ("Sarah MacNeil", "1980-02-03", "sarah.macneil@example.ca", {"marital_status": "single"}),
     ("Liam Chen", "1987-10-11", "liam@chenphoto.example.ca", {"marital_status": "married", "self_employed": True}),
-    ("Mei Chen", "1989-04-27", "mei@chendesign.example.ca", {"marital_status": "married", "self_employed": True}),
+    ("Mei Chen", "1989-04-27", "mei@chendesign.example.ca", {"marital_status": "married"}),
     ("James Okafor", "1975-12-02", "james.okafor@example.ca", {"marital_status": "married"}),
     ("Aisha Okafor", "1978-06-14", "aisha.okafor@example.ca", {"marital_status": "married"}),
     ("Kevin Thibodeau", "1992-03-08", "kevin.thibodeau@example.ca", {"marital_status": "single"}),
@@ -3008,6 +4032,17 @@ def _upload(hub, name, year, slips, *, only=None):
     _agents_work(hub)
 
 
+DEMO_ANSWERS = {"province": "NS", "moved": "no", "resident": "yes", "rental": "no", "foreign_property": "no",
+                "foreign_income": "no", "sold_property": "no"}
+
+
+def _answers(hub, ref, **answers):
+    """The client answers the questions about their year on the portal (t1-questions), for their return."""
+    hub.engine.start(hub.member("client-portal"), "t1-questions", record=_ref((_read(hub, ref) or {}).get("client")),
+                     inputs={"about": ref, **DEMO_ANSWERS, **answers})
+    _agents_work(hub)
+
+
 def _approve_holds(hub, ref):
     """The agent's sponsor (the senior, for the tax agent) approves what it drafted over the risk line (they read the
     flags); the manager, who reviews the return, did not."""
@@ -3097,6 +4132,8 @@ def demo_t1(hub):
 
     # James: reviewed and approved by him on the portal: Anne (partner) is to file it and record that here.
     james = _engage(hub, "James Okafor", year, prev["James Okafor"])
+    _answers(hub, james, marital_status="married", spouse_net_income="60945.00", children_under_7="1",
+             children_7_to_16="1", rrsp_limit="15840.00", self_employed="no")
     _upload(hub, "James Okafor", year, DEMO_SLIPS["James Okafor"])
     _approve_holds(hub, james)
     _review(hub, james, "RRSP receipt matches the contribution room on last year's NOA.")
@@ -3105,6 +4142,9 @@ def demo_t1(hub):
     # Aisha: filed from the tax software and recorded here (a demo confirmation number), invoiced, waiting for the
     # notice of assessment.
     aisha = _engage(hub, "Aisha Okafor", year, prev["Aisha Okafor"])
+    # her answers give the children's ages the childcare limit (T778) is worked out with, and James's net income
+    _answers(hub, aisha, marital_status="married", spouse_net_income="89426.00", children_under_7="1",
+             children_7_to_16="1", self_employed="no")
     _upload(hub, "Aisha Okafor", year, DEMO_SLIPS["Aisha Okafor"])
     _approve_holds(hub, aisha)
     _review(hub, aisha, "Childcare claimed by the lower-income spouse, as last year.")
