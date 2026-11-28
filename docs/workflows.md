@@ -425,7 +425,8 @@ key, is listed on the run's item, and closes back into it (its work joins the hi
 "waiting on 1 of 2" until they are done. Notices are separate items, as before.
 
 Separation of duties (`not_by`) and `meanings_if_did` read the item's history: who did a piece of work stays who did
-it after a reassignment or a take-over.
+it after a reassignment or a take-over. A person who approved an agent's answer held for them (its sponsor, for
+high-risk work) did that step too: they answer for it, and a step kept from whoever did it is kept from them.
 
 ### Work goes to a person, chosen where it is set going
 

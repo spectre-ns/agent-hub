@@ -2411,15 +2411,25 @@ class Engine:
             self._hist_update(run["item"], step_id, done_at=utcnow(), **fields)
 
     def _did(self, run: dict, step_id: str, mid: str) -> bool:
-        """Whether this member did that step of the run: by its items' step history (any child too), or the run's
-        own record of the step's answer."""
-        if (run["ctx"].get(step_id) or {}).get("by") == mid:
+        """Whether this member did that step of the run: by its items' step history (any child too), the run's own
+        record of the step's answer, or by approving an agent's answer to it that was held for them (``_approved``):
+        whoever let an agent's high-risk work through answered for it, as if they had done it."""
+        if self._answered(run["ctx"].get(step_id), mid):
             return True
         for row in self.hub.db.items.find({"run_id": run["id"], "kind": {"$nin": ["notice", "hold"]}},
                                           fields=["history"]):
             if any(e.get("step") == step_id and e.get("by") == mid for e in row.get("history") or []):
                 return True
-        return self._did_before(run, step_id, mid)
+        return self._approved(run, step_id, mid) or self._did_before(run, step_id, mid)
+
+    @staticmethod
+    def _answered(answer, mid: str) -> bool:
+        return isinstance(answer, dict) and mid in (answer.get("by"), answer.get("approved_by"))
+
+    def _approved(self, run: dict, step_id: str, mid: str) -> bool:
+        """Whether this member approved an agent's answer to that step of the run that was held for them."""
+        return bool(self.hub.db.items.count({"run_id": run["id"], "kind": "hold", "step_id": step_id,
+                                             "claimed_by": mid, "output.decided": "approve"}))
 
     def _did_before(self, run: dict, step_id: str, mid: str) -> bool:
         """A record's earlier passes (``run.previous``: a CAPA reopened, a change order sent back) are one piece of
@@ -2434,7 +2444,7 @@ class Engine:
             run = self.hub.db.runs.get(prev)
             if run is None:
                 return False
-            if (run["ctx"].get(step_id) or {}).get("by") == mid:
+            if self._answered(run["ctx"].get(step_id), mid) or self._approved(run, step_id, mid):
                 return True
             for row in self.hub.db.items.find({"run_id": run["id"], "kind": {"$nin": ["notice", "hold"]}},
                                               fields=["history"]):
@@ -3462,7 +3472,8 @@ class Engine:
         seq = hub.track.append(member, "hold.decided", f"item:{hold['id']}", run_id=run["id"], cause=hold["cause"],
                                data={"step": step.id, "outcome": outcome, "comment": comment or "", "agent": agent["id"]},
                                signed=signed)
-        hub.db.items.set(hold["id"], {"status": "done", "claimed_by": member["id"], "updated_at": utcnow()})
+        hub.db.items.set(hold["id"], {"status": "done", "claimed_by": member["id"],
+                                      "output": {**hold["output"], "decided": outcome}, "updated_at": utcnow()})
         if outcome == "approve":
             self._finish(agent, held, run, step, held["output"], action=hold["output"]["action"],
                          attested=attested, cause=seq, approved_by=member["id"], signature=seq)
@@ -3498,6 +3509,7 @@ class Engine:
                                data=data, signed=signed)
         run = self.run(run["id"])
         answer = {**values, "by": member["id"], "by_kind": member["kind"], "event": seq,
+                  **({"approved_by": approved_by} if approved_by else {}),
                   # a signature keeps what it meant: a note filed from it names its signer's meaning
                   **({"signature": seq, "meaning": signed.get("meaning") or ""} if signed
                      else {"signature": signature} if signature else {})}

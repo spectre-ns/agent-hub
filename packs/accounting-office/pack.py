@@ -924,15 +924,29 @@ def guard_slip_extract(values, ctxview, hub=None):
         if year is not None and not re.search(rf"\b{int(year)}\b", text):
             problems.append(f"the year {year} is not in the document's text; copy it as printed, or escalate")
     kind = values.get("slip_type")  # the main and tax boxes are the amount and the tax deducted, not other boxes
-    boxes = {re.sub(r"(?i)^box\s*", "", k): v for k, v in parse_boxes(values.get("boxes")).items()}
+    boxes = {box_id(k): v for k, v in parse_boxes(values.get("boxes")).items()}
+    photo_t4 = agent and kind == "T4" and typed and not own  # checked box by box below, against its words
+    problems += box_problems(kind, values.get("boxes"), "" if photo_t4 else text)
+    tax = _dec(values.get("tax_deducted"))
+    if text and tax and not photo_t4 and not any(f in text for f in (f"{abs(tax):.2f}", _plain(abs(tax)))):
+        problems.append(f"the income tax deducted {values.get('tax_deducted')} is not in the document's text; copy "
+                        f"it as printed")
     for box, field, what in ((MAIN_BOX.get(kind), "amount", "its amount"),
                              (TAX_BOX.get(kind), "tax_deducted", "the income tax deducted")):
         if box in boxes and _dec(values.get(field)) != _dec(boxes[box]):
             have = _money(values.get(field)) if _dec(values.get(field)) is not None else "empty"
             problems.append(f"box {box} of a {kind} is {what}: {field} is {have} but box {box} reads "
                             f"{_money(boxes[box])}; put it in {field}")
-    if agent and kind == "T4" and typed and not own:
-        problems += t4_read_problems(values, typed, hub)
+    if photo_t4:
+        got = t4_read_problems(values, typed, hub)
+        if got and _read_for_it(hub, ctxview):  # its boxes were read for it: asked again, it has nothing to change
+            got = [p if p.startswith(FOR_A_PERSON) else FOR_A_PERSON + p for p in got]
+        problems += got
+    elif kind == "T4" and text:  # read from its own words: an amount over the year's maximum is the slip's, for a person
+        problems += [FOR_A_PERSON + p for p in t4_limit_problems(
+            {b: v for b, v in slip_boxes({**values, "boxes": values.get("boxes")}).items() if isinstance(v, Decimal)},
+            t4_rates(hub, values.get("year")), values.get("year"),
+            "a person checks the slip (with its employer if it is wrong)")]
     if agent and hub is not None and not problems:
         problems += slip_person_problems(values, slip, text, hub)
     return problems
@@ -1127,9 +1141,7 @@ def t4_read_problems(values, words, hub=None) -> list[str]:
         if abs(g("18") - want) > tol:
             problems.append(f"box 18 (EI) is {g('18'):.2f}, but box 24 ({b['24']:.2f}) gives {_cents(want):.2f} "
                             f"at {year}'s rate; {misread}")
-    for box, cap in (("16", cpp_max), ("16A", cpp2_max), ("18", ei_max), ("24", mie), ("26", yampe)):
-        if g(box) > _cents(cap) + CENT / 2:
-            problems.append(f"box {box} is {g(box):.2f}, over {year}'s maximum of {_cents(cap):.2f}; {misread}")
+    problems += t4_limit_problems(b, rates, year, misread)
     if b.get("14") is not None:  # what a T4 usually is; one that is not goes to a person, who may find it right
         for box in ("24", "26"):
             if g(box) > b["14"] + tol:
@@ -1144,6 +1156,33 @@ def t4_read_problems(values, words, hub=None) -> list[str]:
     elif g("20") > g("52") + tol:
         problems.append(f"box 20 ({g('20'):.2f}) is more than box 52 ({g('52'):.2f}); {misread}")
     return problems
+
+
+def t4_limit_problems(b: dict, rates, year, then: str) -> list[str]:
+    """A T4's boxes (``b``: box -> Decimal) over the year's maxima (CPP, CPP2, EI, and their earnings), by the firm's
+    rates (none on file: nothing to check here). ``then``: what to do about one."""
+    if not rates:
+        return []
+    cpp, cpp2, ei = rates["cpp"], rates["cpp2"], rates["ei"]
+    ympe, yampe, mie = _dec(cpp["max_earnings"]), _dec(cpp2["max_earnings"]), _dec(ei["max_earnings"])
+    cpp_max = _dec(cpp["rate"]) * (ympe - _dec(cpp.get("basic_amount"), Decimal(0)))
+    caps = (("16", cpp_max), ("16A", _dec(cpp2["rate"]) * (yampe - ympe)), ("18", _dec(ei["rate"]) * mie),
+            ("24", mie), ("26", yampe))
+    return [f"box {box} is {b[box]:.2f}, over {year}'s maximum of {_cents(cap):.2f}; {then}"
+            for box, cap in caps if (b.get(box) or Decimal(0)) > _cents(cap) + CENT / 2]
+
+
+def _read_for_it(hub, ctxview) -> bool:
+    """Whether the answering agent's boxes were read for it, by its model for reading documents (a photo's T4 boxes
+    are filled from that reading, as read): asked again, it would have nothing of its own to change."""
+    by = (ctxview.get("by") or {}).get("id")
+    file = ((ctxview.get("context") or {}).get("file:file") or {})
+    if hub is None or not by or not file.get("picture"):
+        return False
+    try:
+        return bool(((hub.member(by) or {}).get("profile") or {}).get("reading_model"))
+    except Exception:  # noqa: BLE001 - not a member here
+        return False
 
 
 def _practice_slips(hub) -> dict:
@@ -1236,6 +1275,151 @@ SLIP_PATTERNS = [
 MAIN_BOX = {"T4": "14", "T5": "13", "T4A": "16", "T4A-P": "20", "T4A-OAS": "18", "T4E": "14", "T3": "26",
             "T5008": "21"}
 TAX_BOX = {k: "22" for k in ("T4", "T4A", "T4E", "T4A-P", "T4A-OAS")}  # income tax deducted
+
+# The boxes each slip has, by number (a receipt's and a notice's by name too), what each holds and how it is written:
+# an amount ("money", as printed, with its cents), a count of months, a date (YYYY-MM-DD) or words ("text": a
+# province, a code, a registration number). A reading of a closed slip names only the boxes it has; an open one (a
+# trust's T3, a notice) may print others, read as amounts when they are numbers. A type not here (business income,
+# other) has whatever boxes it prints. A box is named without its leading zeros (a T4A's 016 is box 16), and any slip
+# may carry its date. The return is worked out from these (T1 CALCULATION), never from the words.
+M, MONTHS, DATED, WORDS = "money", "months", "date", "text"
+
+
+def _money_boxes(**named):
+    return {k.removeprefix("b"): (v, M) for k, v in named.items()}
+
+
+SLIP_BOXES = {
+    "T4": {"open": False, "boxes": {
+        **{str(c): (f"other information, code {c}", M) for c in range(30, 90)},
+        **_money_boxes(b14="employment income", b16="CPP contributions", b16A="CPP2 contributions",
+                       b17="QPP contributions", b17A="second QPP contributions", b18="EI premiums",
+                       b20="RPP contributions", b22="income tax deducted", b24="EI insurable earnings",
+                       b26="CPP or QPP pensionable earnings", b44="union dues", b46="charitable donations",
+                       b52="pension adjustment", b55="PPIP premiums", b56="PPIP insurable earnings"),
+        "10": ("province of employment", WORDS), "28": ("exempt from CPP or QPP, EI, PPIP", WORDS),
+        "29": ("employment code", WORDS), "45": ("employer-offered dental benefits", WORDS),
+        "50": ("RPP or DPSP registration number", WORDS)}},
+    "T4A": {"open": False, "boxes": {
+        **{str(c): (f"other information, code {c:03d}", M) for c in range(100, 211)},
+        **_money_boxes(b16="pension or superannuation", b18="lump-sum payments", b20="self-employed commissions",
+                       b22="income tax deducted", b24="annuities", b26="eligible retiring allowances",
+                       b27="non-eligible retiring allowances", b28="other income", b30="patronage allocations",
+                       b32="RPP contributions (past service)", b34="pension adjustment",
+                       b40="RESP accumulated income payments", b42="RESP educational assistance payments",
+                       b46="charitable donations", b48="fees for services"),
+        "36": ("plan registration number", WORDS)}},
+    "T4A-P": {"open": True, "boxes": {
+        **_money_boxes(b16="retirement benefit", b17="survivor benefit", b18="child benefit", b19="disability benefit",
+                       b20="taxable CPP benefits", b22="income tax deducted", b23="lump-sum benefit",
+                       b25="child benefit for a child in your care"),
+        "14": ("date of entitlement", WORDS), "15": ("type of benefit", WORDS),
+        "21": ("months of disability benefits", MONTHS), "24": ("year of the lump-sum benefit", WORDS)}},
+    "T4A-OAS": {"open": False, "boxes": _money_boxes(
+        b18="taxable pension paid", b19="gross pension paid", b20="overpayment recovered", b21="net supplements paid",
+        b22="income tax deducted")},
+    "T4E": {"open": True, "boxes": _money_boxes(
+        b14="total benefits paid", b15="regular and other benefits paid", b17="employment benefits and support "
+        "measures", b18="tax-exempt benefits", b20="taxable tuition assistance", b21="non-taxable tuition assistance",
+        b22="income tax deducted", b23="Quebec income tax deducted", b30="benefits repaid")},
+    "T5": {"open": False, "boxes": {
+        **_money_boxes(b10="actual dividends other than eligible", b11="taxable dividends other than eligible",
+                       b12="dividend tax credit, other than eligible", b13="interest from Canadian sources",
+                       b14="other income from Canadian sources", b15="foreign income", b16="foreign tax paid",
+                       b17="royalties from Canadian sources", b18="capital gains dividends",
+                       b19="accrued income: annuities", b24="actual eligible dividends",
+                       b25="taxable eligible dividends", b26="dividend tax credit, eligible"),
+        "21": ("report code", WORDS), "22": ("recipient identification number", WORDS),
+        "23": ("recipient type", WORDS), "27": ("foreign currency", WORDS)}},
+    "T3": {"open": True, "boxes": _money_boxes(
+        b21="capital gains", b22="lump-sum pension benefits", b23="actual dividends other than eligible",
+        b24="foreign business income", b25="foreign non-business income", b26="other income",
+        b30="capital gains eligible for deduction", b31="qualifying pension income",
+        b32="taxable dividends other than eligible", b33="foreign business income tax paid",
+        b34="foreign non-business income tax paid", b39="dividend tax credit, other than eligible",
+        b42="amount resulting in cost base adjustment", b48="eligible charitable donations",
+        b49="actual eligible dividends", b50="taxable eligible dividends", b51="dividend tax credit, eligible")},
+    "T5008": {"open": True, "boxes": {
+        **_money_boxes(b20="cost or book value", b21="proceeds of disposition or settlement amount"),
+        "15": ("type code of securities", WORDS), "16": ("quantity of securities", WORDS),
+        "17": ("identification of securities", WORDS), "18": ("ISIN or CUSIP number", WORDS)}},
+    "T2202": {"open": True, "boxes": {"24": ("eligible tuition fees", M), "25": ("months part-time", MONTHS),
+                                      "26": ("months full-time", MONTHS)}},
+    "RRSP": {"open": True, "boxes": {"spousal": ("a spousal plan: the spouse's name", WORDS)}},
+    "donation": {"open": True, "boxes": {"eligible": ("eligible amount of the gift", M),
+                                         "advantage": ("advantage received", M),
+                                         "registration": ("charity registration number", WORDS)}},
+    "medical": {"open": True, "boxes": {"patient": ("whose care it was", WORDS)}},
+    "childcare": {"open": True, "boxes": {"child": ("the child cared for", WORDS),
+                                          "weeks": ("weeks of care", WORDS)}},
+    "NOA": {"open": True, "boxes": {
+        **_money_boxes(b15000="total income", b26000="taxable income", b43500="total payable",
+                       b48400="refund", b48500="balance owing"),
+        "rrsp_limit": ("RRSP deduction limit for the year after", M),
+        "unused_rrsp": ("unused RRSP contributions", M),
+        "tuition_carryforward": ("unused tuition amount carried forward", M),
+        "capital_losses": ("net capital losses carried forward", M)}},
+}
+
+
+def box_id(key) -> str:
+    """A box as a reading names it, plainly: ``Box 016`` is ``16``, ``16a`` is ``16A``, ``28 CPP`` is ``28`` (its plan
+    marked), a receipt's ``Eligible`` is ``eligible``."""
+    tok = (re.sub(r"(?i)^box\s*", "", str(key).strip()).split() or [""])[0]
+    if re.fullmatch(r"\d+[A-Za-z]?", tok):
+        num = re.match(r"\d+", tok).group(0)
+        return (num.lstrip("0") or "0") + tok[len(num):].upper()
+    return tok.lower()
+
+
+def slip_boxes(slip: dict) -> dict:
+    """A slip's boxes by :func:`box_id`: an amount (money, months) as a Decimal, words as they are; its main box and
+    income tax deducted are its amount and tax_deducted (:data:`MAIN_BOX`, :data:`TAX_BOX`)."""
+    out = {box_id(k): v for k, v in parse_boxes(slip.get("boxes")).items()}
+    kind = slip.get("slip_type")
+    for box, field in ((MAIN_BOX.get(kind), "amount"), (TAX_BOX.get(kind), "tax_deducted")):
+        if box and _dec(slip.get(field)) is not None:
+            out[box] = _dec(slip[field])
+    return out
+
+
+def box_problems(kind, boxes, text="") -> list[str]:
+    """What is wrong with a reading's other boxes for its slip (:data:`SLIP_BOXES`): a box the slip does not have,
+    one not written as it holds, and (``text``: the document's words, read here) an amount not printed in them."""
+    spec = SLIP_BOXES.get(kind)
+    out = []
+    words = str(text or "").replace(",", "")
+    for key, sep, v in (line.partition(":") for line in str(boxes or "").splitlines()):
+        key, v = key.strip(), v.strip()
+        if not sep or not key:
+            continue
+        box = box_id(key)
+        label, how = (spec or {}).get("boxes", {}).get(box) or (("its date", DATED) if box == "date" else (None, None))
+        if spec and label is None and not spec["open"]:
+            named = ", ".join(sorted((b for b, (what, _) in spec["boxes"].items()
+                                      if not what.startswith("other information")), key=_box_order))
+            out.append(f"box {key} is not a box of a {kind} (its boxes: {named}, and the codes of other "
+                       f"information); read only the boxes printed on it")
+            continue
+        plain = v.replace(",", "").replace("$", "").replace(" ", "")
+        if how is None:
+            how = M if re.fullmatch(r"-?\d+(\.\d+)?", plain) else WORDS
+        if how == M and not re.fullmatch(r"-?\d+(\.\d{1,2})?", plain):
+            out.append(f"box {key} of a {kind} is an amount ({label or 'as printed'}): write its digits as printed, "
+                       f"with its cents, not {v!r}")
+        elif how == MONTHS and not (plain.isdigit() and int(plain) <= 12):
+            out.append(f"box {key} of a {kind} is a number of months ({label}), 0 to 12, not {v!r}")
+        elif how == DATED and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+            out.append(f"box {key} of a {kind} is a date: write it YYYY-MM-DD, not {v!r}")
+        elif how == M and words and _dec(plain) and not any(
+                f in words for f in (f"{abs(_dec(plain)):.2f}", _plain(abs(_dec(plain))))):
+            out.append(f"box {key} of a {kind} reads {v}, which is not in the document's text; copy it as printed")
+    return out
+
+
+def _box_order(b: str):
+    m = re.match(r"\d+", b)
+    return (0, int(m.group(0)), b) if m else (1, 0, b)
 
 
 def parse_boxes(text) -> dict:
@@ -1796,11 +1980,29 @@ def upgrade_documents_agent_sorts(hub, actor):
     return {"profiles_proposed": 1}
 
 
+def upgrade_senior_sponsors_tax_agent(hub, actor):
+    """1.14: the tax agent's sponsor is the senior accountant (who would draft the return by hand), not the manager:
+    whoever approves its draft over the risk line answers for the draft and does not review the return, and the
+    manager is the one who reviews. Moved only where the firm kept the pack's sponsor (the manager, ``rob``) and the
+    senior (``priya``) is here, active and reaches what the agent does; otherwise kept, and named."""
+    row, senior = hub.db.members.get("tax-agent"), hub.db.members.get("priya")
+    if row is None or row.get("sponsor") != "rob":
+        return {"sponsor_moved": 0}
+    if senior is None or senior.get("status") != "active" or actor.get("id") == "priya" or hub.reach_beyond(
+            hub.member("priya"), "tax-agent"):
+        return {"sponsor_moved": 0, "sponsor_kept": "the senior accountant cannot sponsor the tax agent here: "
+                                                   "a member admin names another sponsor than its reviewer"}
+    hub._move_sponsor(actor, "tax-agent", "priya", "Accounting office 1.14: whoever approves the agent's draft over "
+                                                   "the risk line does not review the return, so the manager is free to")
+    return {"sponsor_moved": 1}
+
+
 UPGRADES = {"1.7-rates-are-records": upgrade_rates_are_records, "1.8-clients-by-kind": upgrade_clients_by_kind,
             "1.9-documents-agent-sees": upgrade_documents_agent_sees,
             "1.10-documents-agent-reads": upgrade_documents_agent_reads,
             "1.12-agents-work-with-claude": upgrade_agents_work_with_claude,
-            "1.13-documents-agent-sorts": upgrade_documents_agent_sorts}
+            "1.13-documents-agent-sorts": upgrade_documents_agent_sorts,
+            "1.14-senior-sponsors-tax-agent": upgrade_senior_sponsors_tax_agent}
 
 
 def summarize(rec: dict, is_a=None) -> str | None:
@@ -2040,13 +2242,14 @@ def _upload(hub, name, year, slips, *, only=None):
 
 
 def _approve_holds(hub, ref):
-    """The sponsor approves what the agent drafted over the risk line (they read the flags)."""
-    rob = hub.member("rob")
-    for row in hub.db.items.find({"kind": "hold", "status": "open", "assignee": "rob"}):
+    """The agent's sponsor (the senior, for the tax agent) approves what it drafted over the risk line (they read the
+    flags); the manager, who reviews the return, did not."""
+    for row in hub.db.items.find({"kind": "hold", "status": "open"}):
         held = hub.db.items.get(row["output"]["holds"]) or {}
         run = hub.engine.run(held.get("run_id")) if held.get("run_id") else None
         if run and run.get("record") == ref:
-            hub.engine.decide(rob, row["id"], "approve", "Read the flags; the draft explains each.")
+            hub.engine.decide(hub.member(row["assignee"]), row["id"], "approve",
+                              "Read the flags; the draft explains each.")
     _agents_work(hub)
 
 

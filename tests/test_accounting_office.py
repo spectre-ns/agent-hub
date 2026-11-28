@@ -113,9 +113,9 @@ def test_a_t1_walks_from_organizer_to_assessed_agents_doing_the_routine_and_peop
     assert (slip["status"], slip["slip_type"], slip["amount"]) == ("extracted", "T4", 64500.0)
     assert _by(firm, f"TaxSlip/{slip['id']}", "slip-intake", "extract") == "documents-agent"
     # a refund change over the risk line: the draft is held for the agent's sponsor, who approves it
-    hold = firm.db.items.find_one({"kind": "hold", "status": "open", "assignee": "rob"})
+    hold = firm.db.items.find_one({"kind": "hold", "status": "open", "assignee": "priya"})
     assert hold is not None
-    firm.engine.decide(rob, hold["id"], "approve", "Checked the T4 against last year.")
+    firm.engine.decide(firm.member("priya"), hold["id"], "approve", "Checked the T4 against last year.")
     run_all_local(firm, log=quiet)
     run = _run_on(firm, ref, "t1-return")
     assert run["steps"]["draft-flagged"]["by"] == "tax-agent"
@@ -196,8 +196,8 @@ def _the_return(firm, cref):
 def _draft(firm, cref):
     """The agents draft what is on file; the sponsor lets a draft over the risk line through. To in-review."""
     run_all_local(firm, log=quiet)
-    for hold in firm.db.items.find({"kind": "hold", "status": "open", "assignee": "rob"}):
-        firm.engine.decide(firm.member("rob"), hold["id"], "approve", "Read the flags.")
+    for hold in firm.db.items.find({"kind": "hold", "status": "open", "assignee": "priya"}):
+        firm.engine.decide(firm.member("priya"), hold["id"], "approve", "Read the flags.")
     run_all_local(firm, log=quiet)
     ret = _the_return(firm, cref)
     assert ret["status"] == "in-review", ret["status"]
@@ -817,6 +817,50 @@ def test_a_slip_s_main_and_tax_boxes_are_its_amount_and_tax_deducted_never_left_
         "box 14 of a T4 is its amount: amount is $64,500.00 but box 14 reads $6,450.00; put it in amount"]
 
 
+def test_a_slip_s_boxes_are_the_boxes_its_type_has_each_written_as_it_holds_and_printed_on_it(firm):
+    """Each slip type names its boxes (SLIP_BOXES): what each holds, and how. A reading of a closed slip (a T4, a T5)
+    names no box it has not; an amount is written with its cents; a T2202's months are 0 to 12; a date is YYYY-MM-DD.
+    Every amount read from a document with words of its own is printed in them. A box is named plainly: a T4A's 016 is
+    box 16. A T4 over the year's maximum CPP, CPP2 or EI is the slip's: a person checks it, with its employer."""
+    mod, guard = firm.pack.module, firm.pack.guards["slip-extract"]
+    agent = {"id": "documents-agent", "kind": "agent"}
+    view = lambda text: {"context": {"record:client-documents": [{"text": text}]}, "by": agent}  # noqa: E731
+    t4 = {"slip_type": "T4", "year": 2025, "issuer": "Harbour Logistics Ltd.", "amount": Decimal("64500.00"),
+          "tax_deducted": Decimal("12400.00"), "boxes": "14: 64500.00\n22: 12400.00"}
+    words = T4 + "\nBox 16: 3,629.50\nBox 44: 600.00"
+    assert guard({**t4, "boxes": t4["boxes"] + "\n16: 3,629.50\n44: 600.00"}, view(words)) == []
+    assert guard({**t4, "boxes": t4["boxes"] + "\n16: 3,692.50"}, view(words)) == [
+        "box 16 of a T4 reads 3,692.50, which is not in the document's text; copy it as printed"]
+    assert guard({**t4, "boxes": t4["boxes"] + "\n99: 10.00"}, view(words + "\n99 10.00"))[0].startswith(
+        "box 99 is not a box of a T4 (its boxes: 10, 14, 16, 16A, 17, 17A, 18, 20, 22, 24, 26, 28, 29, 44, 45, 46,")
+    assert guard({**t4, "boxes": t4["boxes"] + "\n44: six hundred"}, view(words)) == [
+        "box 44 of a T4 is an amount (union dues): write its digits as printed, with its cents, not 'six hundred'"]
+    assert guard({**t4, "tax_deducted": Decimal("12300.00"), "boxes": "14: 64500.00"}, view(words)) == [
+        "the income tax deducted 12300.00 is not in the document's text; copy it as printed"]
+    # a T4 printed with more CPP than a year can have: the slip's, not the reading's
+    over = T4 + "\nBox 16: 4,629.50"
+    (got,) = guard({**t4, "boxes": t4["boxes"] + "\n16: 4,629.50"}, view(over), hub=firm)
+    assert got.startswith(mod.FOR_A_PERSON + "box 16 is 4629.50, over 2025's maximum of ")
+    assert got.endswith("; a person checks the slip (with its employer if it is wrong)")
+    # a T4A's pension, in box 016; a T2202's months; a receipt's date
+    t4a = "T4A Statement of Pension, Retirement, Annuity, and Other Income\nYear: 2025\nPayer: Nova Pension Plan\n" \
+          "Box 016: 18,400.00\nBox 022: 2,760.00"
+    pension = {"slip_type": "T4A", "year": 2025, "issuer": "Nova Pension Plan", "amount": Decimal("18400.00"),
+               "tax_deducted": Decimal("2760.00"), "boxes": "016: 18,400.00\n022: 2,760.00"}
+    assert guard(pension, view(t4a)) == []
+    assert mod.slip_boxes(pension) == {"16": Decimal("18400.00"), "22": Decimal("2760.00")}
+    tuition = "T2202 Tuition and Enrolment Certificate\nYear: 2025\nInstitution: Dalhousie University\n" \
+              "Box 24: 6,800.00\nBox 25: 0\nBox 26: 8"
+    t2202 = {"slip_type": "T2202", "year": 2025, "issuer": "Dalhousie University", "amount": Decimal("6800.00"),
+             "boxes": "24: 6,800.00\n25: 0\n26: 8"}
+    assert guard(t2202, view(tuition)) == []
+    assert guard({**t2202, "boxes": "24: 6,800.00\n26: 14"}, view(tuition)) == [
+        "box 26 of a T2202 is a number of months (months full-time), 0 to 12, not '14'"]
+    assert mod.box_problems("RRSP", "date: March 1, 2026") == [
+        "box date of a RRSP is a date: write it YYYY-MM-DD, not 'March 1, 2026'"]
+    assert mod.box_problems("business-income", "sales: 12,000.00\nnote: cash") == []  # no boxes of its own
+
+
 def test_filing_waits_for_the_client_s_authorisation_and_never_writes_it(firm):
     """The client's T183 is a precondition of the filing move, not something it asks for: the filing cannot record
     one, nor overwrite the one on the return."""
@@ -1087,14 +1131,15 @@ def test_an_upgrade_to_1_7_enters_the_rates_the_pack_had_in_its_code_once(monkey
     hub.db.set_setting("pack_upgrades_done", [])  # as a hub on 1.6 has it
     # and 1.8's, which finds no client to move, and 1.9's and 1.10's, the agent having the models for pictures the
     # pack names, and the CPP2 rates entered with the rest; 1.12's proposes the agents' models off the premises; 1.13's
-    # finds the documents agent sorting already
-    done, clients, sees, reads, claude, sorts = hub.run_pack_upgrades()
+    # finds the documents agent sorting already; 1.14's finds the tax agent with the senior as its sponsor
+    done, clients, sees, reads, claude, sorts, senior, *later = hub.run_pack_upgrades()
     assert (done["upgrade"], clients["upgrade"], clients["clients_moved"]) == \
         ("1.7-rates-are-records", "1.8-clients-by-kind", 0)
     assert sees == {"upgrade": "1.9-documents-agent-sees", "profiles_proposed": 0}
     assert reads == {"upgrade": "1.10-documents-agent-reads", "profiles_proposed": 0, "rates_made": 0}
     assert claude == {"upgrade": "1.12-agents-work-with-claude", "profiles_proposed": 2}
     assert sorts == {"upgrade": "1.13-documents-agent-sorts", "profiles_proposed": 0}
+    assert senior == {"upgrade": "1.14-senior-sponsors-tax-agent", "sponsor_moved": 0}
     assert len(hub.records.search("TaxRate", limit=None)) == len(hub.pack.module.SEED_RATES)
     assert hub.run_pack_upgrades() == [] and hub.pack.module.seed_rates(hub, IMPORTER) == []
 
@@ -1127,10 +1172,8 @@ def test_an_upgrade_to_1_8_moves_each_client_to_its_kind_keeping_its_key_and_num
     what named it names it, and the other kind's fields, and kind, go."""
     now = firm.record_type("Client").source
     assert not _in_force(firm, _client_as_1_7(firm)).abstract
-    # as a hub on 1.7 has it (1.9's, 1.10's and 1.12's, which are not about clients, done)
-    firm.db.set_setting("pack_upgrades_done", ["1.7-rates-are-records", "1.9-documents-agent-sees",
-                                               "1.10-documents-agent-reads", "1.12-agents-work-with-claude",
-                                               "1.13-documents-agent-sorts"])
+    # as a hub on 1.7 has it (the later upgrades, which are not about clients, done)
+    firm.db.set_setting("pack_upgrades_done", [u for u in firm.pack.upgrades if u != "1.8-clients-by-kind"])
     person = firm.create_record(IMPORTER, "Client", {"kind": "person", "name": "Sarah MacNeil", "birth_date": "1980-02-03",
                                                      "sin": "046454286", "services": ["t1"]})
     company = firm.create_record(IMPORTER, "Client", {"kind": "business", "name": "Harbourview Bakery Ltd.",
@@ -1576,8 +1619,9 @@ def test_a_scanned_t4_is_read_page_by_page_here_and_filed_when_its_boxes_hold_to
 
 def test_a_t4_photo_whose_boxes_do_not_hold_together_goes_to_a_person(firm):
     """The reading model read the slip's EI premiums as box 16 and its CPP as box 18. Each amount is printed on the
-    slip, but neither is what the 2025 rates give from its earnings: the answer is refused, with why, the agent
-    answers again from the same reading, and the slip goes to a person, who reads the photo. Nothing of it is filed."""
+    slip, but neither is what the 2025 rates give from its earnings: the answer is refused, with why, and the slip goes
+    to a person at once, who reads the photo. Its boxes were read for the agent (by its reading model), so asking it
+    again would only give the same boxes back. Nothing of it is filed."""
     from practicehub.models import ModelGateway
     mod = firm.pack.module
     _answers_on_ollama(firm)
@@ -1588,13 +1632,13 @@ def test_a_t4_photo_whose_boxes_do_not_hold_together_goes_to_a_person(firm):
     gw = ModelGateway(firm)
     gw.backends["ollama"] = r
     run_all_local(firm, gw, log=quiet)
-    assert len(r.asked) == 2 and "box 16 (CPP) is 1057.80, but box 26 (64500.00) gives 3629.50" in r.asked[1][1]
-    assert len(r.reads) == 2  # read once: the second answer is given what the first was
+    assert len(r.asked) == 1 and len(r.reads) == 2  # read once (its words, its fields), answered once: not again
     slip = firm.records.read(*sref.split("/"))
     assert slip["status"] == "received" and slip.get("amount") is None and not slip.get("text")
     item = firm.db.items.find_one({"run_id": _run_on(firm, sref, "slip-intake")["id"], "step_id": "extract",
                                    "status": {"$in": ["open", "claimed"]}})
-    assert item["persons_only"] and item["note"].startswith("answer refused twice") and "box 18 (EI)" in item["note"]
+    assert item["persons_only"] and "box 16 (CPP) is 1057.80, but box 26 (64500.00) gives 3629.50" in item["note"]
+    assert "box 18 (EI)" in item["note"]
     assert "046" not in item["note"]  # a SIN is never repeated in why
 
 
@@ -1603,11 +1647,17 @@ def test_a_t4_read_from_a_photo_is_checked_against_its_words_and_its_own_arithme
     printed in its words with its cents, and each printed is in some box; CPP, CPP2 and EI are what the year's rates
     (the firm's TaxRate records) give from its earnings boxes, within a dollar, and none is over the year's maximum;
     its other boxes are as a T4's usually are; a SIN on it passes its check digit. A Quebec slip, or one for a year
-    with no rates on file, goes to a person; so does a part year's CPP, at a firm that holds its T4s to a full year."""
-    guard = firm.pack.guards["slip-extract"]
+    with no rates on file, goes to a person; so does a part year's CPP, at a firm that holds its T4s to a full year.
+    Each problem goes to a person at once: the boxes were read for the agent by its reading model, so it would give
+    the same back if asked again."""
+    guard, mark = firm.pack.guards["slip-extract"], firm.pack.module.FOR_A_PERSON
     pic = {"context": {"record:client-documents": [{"text": ""}], "file:file": {"picture": "image/png"}},
            "by": {"id": "documents-agent", "kind": "agent"}}
-    check = lambda words=T4_PHOTO, **v: guard({**T4_READ, "text": words, **v}, pic, hub=firm)  # noqa: E731
+
+    def check(words=T4_PHOTO, **v):
+        got = guard({**T4_READ, "text": words, **v}, pic, hub=firm)
+        assert all(p.startswith(mark) for p in got), got
+        return [p.removeprefix(mark) for p in got]
     read = {"10": "NS", "16": "3,629.50", "18": "1,057.80", "24": "64,500.00", "26": "64,500.00"}
     boxes = lambda **kv: "\n".join(f"{k}: {v}" for k, v in {**read, **kv}.items() if v)  # noqa: E731
     assert check() == []
@@ -1708,9 +1758,10 @@ def test_an_upgrade_to_1_9_proposes_the_documents_agent_s_model_for_pictures_and
     want, reads = "ollama/qwen3.5:4b", "ollama/glm-ocr"
     firm.propose_agent_profile(firm.member("sophie"), "documents-agent",
                                {"vision_model": "", "reading_model": ""})  # as 1.8 had it
-    # a hub on 1.8 (1.12's, which moves the agents off the premises, aside: its own test has it)
-    firm.db.set_setting("pack_upgrades_done", ["1.7-rates-are-records", "1.8-clients-by-kind",
-                                               "1.12-agents-work-with-claude", "1.13-documents-agent-sorts"])
+    # a hub on 1.8 (the later upgrades, which move the agents off the premises and more, aside: their own tests have
+    # them)
+    firm.db.set_setting("pack_upgrades_done", [u for u in firm.pack.upgrades
+                                               if u not in ("1.9-documents-agent-sees", "1.10-documents-agent-reads")])
     assert firm.run_pack_upgrades() == [{"upgrade": "1.9-documents-agent-sees", "profiles_proposed": 1},
                                         {"upgrade": "1.10-documents-agent-reads", "profiles_proposed": 1,
                                          "rates_made": 0}]
@@ -1739,9 +1790,7 @@ def test_an_upgrade_to_1_10_proposes_the_reading_model_and_enters_the_cpp2_rates
     own = {**next(r for r in mod.SEED_RATES if r["kind"] == "cpp2" and r["year"] == 2024), "max_earnings": 73200}
     hub.create_record(IMPORTER, "TaxRate", own)  # the firm entered 2024's itself
     hub.propose_agent_profile(hub.member("sophie"), "documents-agent", {"reading_model": ""})  # as 1.9 had it
-    hub.db.set_setting("pack_upgrades_done", ["1.7-rates-are-records", "1.8-clients-by-kind",
-                                              "1.9-documents-agent-sees", "1.12-agents-work-with-claude",
-                                              "1.13-documents-agent-sorts"])
+    hub.db.set_setting("pack_upgrades_done", [u for u in hub.pack.upgrades if u != "1.10-documents-agent-reads"])
     assert hub.run_pack_upgrades() == [{"upgrade": "1.10-documents-agent-reads", "profiles_proposed": 1,
                                         "rates_made": 1}]
     cpp2 = sorted((r["year"], r["max_earnings"]) for r in hub.records.search("TaxRate", limit=None)
@@ -1763,7 +1812,7 @@ def test_an_upgrade_to_1_12_proposes_the_agents_models_off_the_premises_and_noth
     an agent proposes nothing for it."""
     import dataclasses
     opus = "anthropic/claude-opus-5-5"
-    firm.propose_agent_profile(firm.member("rob"), "tax-agent", {"max_risk": "medium"})
+    firm.propose_agent_profile(firm.member("priya"), "tax-agent", {"max_risk": "medium"})
     firm.db.set_setting("pack_upgrades_done", [u for u in firm.pack.upgrades if u != "1.12-agents-work-with-claude"])
     assert firm.run_pack_upgrades() == [{"upgrade": "1.12-agents-work-with-claude", "profiles_proposed": 2}]
     tax = firm.agent_profile_proposal("tax-agent")

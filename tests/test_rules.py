@@ -464,13 +464,17 @@ def test_litellm_backend_sends_a_schema_and_trace_metadata(hub):
 
 
 # ----------------------------------------------------------------------------------------------- risk tiers
-def _high_risk_renewal(hub):
-    """Make renewal preparation high risk (through change control) and let the agent take high-risk work."""
+def _high_risk_renewal(hub, decide_not_by: bool = False):
+    """Make renewal preparation high risk (through change control) and let the agent take high-risk work.
+    ``decide_not_by``: the decision is kept from whoever prepared the renewal (``not_by = ["prepare"]``)."""
     src = hub.workflow("prescription-renewal")[1]["source"]
     i = src.index('id = "prepare"')
     j = src.index('risk = "', i)
     k = src.index('"', j + 8)
     src = src[:j] + 'risk = "high"' + src[k + 1:]
+    if decide_not_by:
+        i = src.index('role = "physician"', src.index('id = "decide"'))
+        src = src[:i] + 'not_by = ["prepare"]\n' + src[i:]
     out = hub.propose_workflow(M(hub, "jo"), src, "renewal prep is high risk here")
     hub.approve_workflow(M(hub, "rana"), "prescription-renewal", out["version"])
     agent = M(hub, "clinical-admin-agent")
@@ -507,6 +511,22 @@ def test_high_risk_agent_work_waits_for_the_sponsor(hub):
     assert done["data"]["approved_by"] == "dr-amara"
     assert hub.track.chain(done["seq"])[-2]["action"] == "hold.decided"  # caused by the approval
     assert hub.track.verify()["ok"]
+
+
+def test_whoever_approves_an_agents_held_answer_did_that_step_for_separation_of_duties(hub):
+    """Rule: approving an agent's high-risk answer, held for its sponsor, is doing that step for ``not_by``: the
+    sponsor who let it through answers for it, and does not take a step kept from whoever did it. Another may."""
+    run, hold = _high_risk_renewal(hub, decide_not_by=True)
+    amara = M(hub, "dr-amara")
+    hub.engine.decide(amara, hold, "approve", "fine")
+    r = hub.engine.run(run["id"])
+    assert r["steps"]["prepare"]["by"] == "clinical-admin-agent" and r["ctx"]["prepare"]["approved_by"] == "dr-amara"
+    it = hub.engine.item(item_for(hub, run, "decide"))
+    ok, why = hub.engine.eligibility(amara, it)
+    assert not ok and why, why
+    assert hub.engine.eligibility(M(hub, "dr-liam"), it)[0]
+    with pytest.raises(Denied):
+        hub.engine.claim(amara, it["id"])
 
 
 def test_a_rejected_high_risk_answer_goes_to_people(hub):

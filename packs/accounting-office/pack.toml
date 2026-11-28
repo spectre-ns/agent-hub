@@ -91,7 +91,11 @@
 #  theirs, is for a year the firm has no return for (or one not over), or is already on file. Ten more files at
 #  once, and a hundred a day. The upgrade proposes the sorting skill for the documents agent, for a policy owner to
 #  approve (1.13-documents-agent-sorts).
-version = "1.13"
+# 1.14: whoever lets an agent's draft over the risk line through answers for it, as if they had drafted it, so they do
+#  not review that return (separation of duties counts the approval). The tax agent's sponsor is the senior
+#  accountant, who would draft the return by hand, so the manager stays free to review it: the upgrade hands the
+#  agent from the manager to the senior where the firm kept the pack's sponsor (1.14-senior-sponsors-tax-agent).
+version = "1.14"
 
 # The models off the premises the firm has decided its data may be sent to, and the agents that may use them: a
 # profile naming one for any other agent is refused, and nothing is sent unless the hub's server allows it too.
@@ -505,7 +509,9 @@ id = "tax-agent"
 kind = "agent"
 name = "Tax preparation agent"
 title = "Drafts returns and client letters for review"
-sponsor = "rob"
+# the senior, who would draft a return by hand, answers for the agent's drafts over the risk line (approving one is
+# doing it, for separation of duties): the manager reviews them
+sponsor = "priya"
 roles = ["tax-preparer"]
 profile = { max_risk = "high", skills = ["t1-draft", "t1-client-letter"] }
 
