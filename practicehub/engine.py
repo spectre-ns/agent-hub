@@ -2807,8 +2807,9 @@ class Engine:
 
     def model_used(self, member: dict, item_id: str, data: dict) -> int:
         """On the track (``item.model_used``): what an agent's model off the premises was sent for the item the agent
-        holds, as its runner says it sent it: the model asked and the one that served it, the files it was shown
-        (names, types and sizes, never their bytes), the tokens it used, what it was doing (answering the step,
+        holds, as its runner says it sent it: the model asked and the one that served it, any file a runner says it
+        sent (names, types and sizes, never their bytes: none goes from a runner that holds to the rule that a file
+        stays on the premises, and one that does not is written all the same), the tokens it used, what it was doing (answering the step,
         reading a picture, replying to a mention) and how that ended. Who runs the model and where is the
         practice's pack's to say (``[[models.hosted]]``), not the runner's; a model the pack does not list for the
         agent is written all the same (``listed`` false): what left the premises is said whatever it was. Returns
@@ -2840,8 +2841,8 @@ class Engine:
         entry = {"step": item["step_id"], "spec": spec, "served_by": said(data.get("served_by"), 200),
                  "provider": where.get("provider"), "region": where.get("region"), "listed": bool(where),
                  "what": what, "outcome": outcome, "attempt": attempt,
-                 "files": [{"name": said(f.get("name"), 200), "contentType": said(f.get("contentType"), 100),
-                            "size": count(f.get("size"))} for f in files],
+                 **({"files": [{"name": said(f.get("name"), 200), "contentType": said(f.get("contentType"), 100),
+                                "size": count(f.get("size"))} for f in files]} if files else {}),
                  "usage": {k: count(usage[k]) for k in self.USAGE_KEYS if k in usage}}
         if data.get("error"):
             entry["error"] = said(data["error"], 300)
@@ -3203,11 +3204,12 @@ class Engine:
 
     def _file_context(self, member: dict, run: dict, step, name: str) -> dict | None:
         """``file:<field>``: the file in that attachment field of the run's record, as the member may read it: what
-        it is, its words (``filetext.text_of``), whether it is a picture a model that can see is shown, and whether it
-        is a document (a PDF) a model that reads documents may be shown whole. No bytes:
-        an agent fetches those through the record (``Hub.read_file``), on the track. Only a record of a data class
-        the step reads (``record:<class>`` beside it): what the step's answer carries stays what the workflow says.
-        None: no such file."""
+        it is, its words (``filetext.text_of``), whether it is a picture a model that can see is shown, and, for a
+        scan (a PDF with no words), how many of its pages are pictures (``pages``: a model that can see is shown
+        each, ``filetext.page_pictures``). No bytes: an agent fetches those through the record (``Hub.read_file``),
+        on the track. For an agent answered off the premises, what the file is and nothing it says
+        (``models.files_withheld``). Only a record of a data class the step reads (``record:<class>`` beside it):
+        what the step's answer carries stays what the workflow says. None: no such file."""
         from . import filetext
         hub, ref = self.hub, run.get("record")
         rtype = (ref or "").split("/", 1)[0]
@@ -3222,10 +3224,15 @@ class Engine:
             return None
         data, meta = got
         ctype = att.get("contentType") or meta.get("contentType") or ""
+        facts = {"ref": ref, "field": name, "blob": att["blob"], "name": att.get("name") or "", "contentType": ctype,
+                 "size": len(data)}
+        if hub.answers_off_premises(member):
+            from .models import WITHHELD
+            return {**facts, "withheld": WITHHELD}
         hub.note_view(member, ref, how="file")
-        return {"ref": ref, "field": name, "blob": att["blob"], "name": att.get("name") or "", "contentType": ctype,
-                "size": len(data), "text": filetext.text_of(data, att.get("name") or "", ctype),
-                "picture": filetext.picture_type(data, ctype), "document": filetext.document_type(data)}
+        text = filetext.text_of(data, att.get("name") or "", ctype)
+        pages = filetext.scanned_pages(data) if text is None else 0
+        return {**facts, "text": text, "picture": filetext.picture_type(data, ctype), **({"pages": pages} if pages else {})}
 
     def meaning_for(self, member: dict, run: dict, step, outcome: str | None = None) -> str:
         """What signing this gate says for this member: a ``meanings_if_did`` meaning when they did that earlier

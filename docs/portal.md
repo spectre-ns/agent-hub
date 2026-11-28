@@ -333,8 +333,8 @@ name is named `file-<n>.<ext>` by what it is.
 the track all apply. The record's subject is the signed-in person; the person cannot name another one.
 
 **A notice read once.** An upload with a `notice` shows it above the files, with a box to tick ("I have read this.",
-`wording.noticed`). This is how the practice says, for example, that the documents are read by a model off the
-premises.
+`wording.noticed`). This is how the practice says, for example, that the figures read from the documents are worked on
+by a model off the premises (the documents themselves are read here, and never sent).
 
 - **Until the box is ticked**, nothing is kept, and the page says `notice_first`.
 - **Once it is ticked**, `portal.notice_read` goes on the track: the person, the upload, and the SHA-256 of the

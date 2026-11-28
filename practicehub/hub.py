@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import threading
+import time
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -2656,6 +2657,24 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         external = getattr(self.models, "external", None)
         return bool(external(spec)) if external else str(spec or "").startswith("anthropic/")
 
+    OFF_PREMISES_FOR = 60  # seconds the hub keeps what it found of whether a model is off the premises
+
+    def answers_off_premises(self, member: dict | None) -> bool:
+        """Whether what this member is given goes to a model off the premises: an agent whose profile's ``model`` is
+        one. Such an agent is given no file: not its bytes (:meth:`read_file`), not its words or pictures (a step's
+        ``file:<field>`` entry names it alone), not a field filled from it (``from_file``: ``visibility.redact``).
+        It answers from the values an agent on the premises read from the file."""
+        if not member or member.get("kind") != "agent":
+            return False
+        spec = str((member.get("profile") or {}).get("model") or "")
+        if not spec or spec == "standin":
+            return False
+        cache = self.__dict__.setdefault("_off_premises", {})
+        got = cache.get(spec)
+        if got is None or time.monotonic() - got[0] >= self.OFF_PREMISES_FOR:  # asked again now and then (DNS)
+            got = cache[spec] = (time.monotonic(), self.off_premises(spec))
+        return got[1]
+
     def _check_profile(self, profile: dict, mid: str | None = None) -> dict:
         """A profile as it is kept, checked. For an agent (``mid``), each model it names off the premises is one
         the practice's pack lists for that agent: no profile puts an agent's work where the practice has not said
@@ -2687,14 +2706,25 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         unknown = [x for x in out["skills"] if self.pack and x not in self.pack.skills and x not in prompts]
         if unknown:
             raise Invalid(f"there is no skill or prompt block {', '.join(unknown)}")
+        # a document is read on the premises: the models that see or read one are here, and an agent answered off
+        # the premises reads none (it is given what an agent here read from it)
+        for k in ("vision_model", "reading_model"):
+            if out.get(k) and self.off_premises(out[k]):
+                raise Invalid(f"{out[k]} is off the premises, and a document is read on the premises: a "
+                              f"{k.replace('_', ' ')} is a model here")
+        if out.get("model") and self.off_premises(out["model"]):
+            named = [k.replace("_", " ") for k in ("vision_model", "reading_model") if out.get(k)]
+            if named:
+                raise Invalid(f"{out['model']} is off the premises, so this agent is shown no document: it names no "
+                              f"{' or '.join(named)} (an agent on the premises reads the documents, and this one "
+                              f"answers from what was read)")
         if mid is not None:
             listed = self.hosted_models(mid)
-            for k in ("model", "vision_model", "reading_model"):
-                spec = out.get(k)
-                if spec and spec not in listed and self.off_premises(spec):
-                    raise Invalid(f"{spec} sends practice data off the premises, and the practice's pack does not "
-                                  f"list it for {mid or 'this agent'} ([[models.hosted]]): only a reviewed upgrade "
-                                  f"of the pack adds a model there")
+            spec = out.get("model")
+            if spec and spec not in listed and self.off_premises(spec):
+                raise Invalid(f"{spec} sends practice data off the premises, and the practice's pack does not "
+                              f"list it for {mid or 'this agent'} ([[models.hosted]]): only a reviewed upgrade "
+                              f"of the pack adds a model there")
         return out
 
     @staticmethod
@@ -3197,9 +3227,15 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def read_file(self, member: dict, ref: str, blob: str) -> tuple[bytes, dict]:
         """A file a record names (now or in an earlier version), for a member who may read that record. Reading it
-        is a view of the record, on the track like opening it."""
+        is a view of the record, on the track like opening it. An agent answered off the premises reads no file
+        (:meth:`answers_off_premises`)."""
         rtype, _, rid = ref.partition("/")
         self.require(member, "reader", f"data_class:{self.class_of(rtype)}", f"read {rtype} records")
+        if self.answers_off_premises(member):
+            self.track.append(member, "access.denied", ref, data={
+                "relation": "reader", "what": "read a file: its model is off the premises, and a file stays here"})
+            raise Denied(f"{member.get('name') or member['id']} answers with a model off the premises: a file stays "
+                         f"on the premises, read here by an agent whose models are")
         if not _SHA256.fullmatch(blob or ""):
             raise NotFound("there is no such file")
         named = None
@@ -3223,7 +3259,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         version of it, as a subject's directive lets them see it, names the file (``read_file``'s rule)."""
         rtype, _, rid = ref.partition("/")
         dc = self.class_or_none(rtype)
-        if not rid or dc is None or not self.can(member, "reader", f"data_class:{dc}"):
+        if not rid or dc is None or not self.can(member, "reader", f"data_class:{dc}") \
+                or self.answers_off_premises(member):
             return False
         cur = self.records.read(rtype, rid)
         if cur is None:

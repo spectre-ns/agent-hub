@@ -18,7 +18,15 @@ and the practice's pack names each such model, who runs it and where, and the ag
 (``[[models.hosted]]``, pinned like the rest of its configuration: changed only by a reviewed upgrade). A model off the
 premises is refused unless both say so, for that agent; a profile naming one the pack does not list for it is refused
 when it is proposed. Each call that sends a step off the premises is written on the track (``item.model_used``: the
-model, who served it and where, the files it was shown, the tokens it used), so the practice can say what went where.
+model, who served it and where, the tokens it used), so the practice can say what went where.
+
+What goes off the premises is a record's values, never a file. Documents are read here, by models on the premises:
+an agent whose profile's ``model`` is off the premises names no ``vision_model`` or ``reading_model`` (one that does
+is refused when it is proposed), and the hub gives it no file's words or pictures (``Hub.answers_off_premises``: no
+file to fetch, no words in a ``file:<field>`` entry, no field filled from a file). A model off the premises answers
+from the figures an agent on the premises read from the documents (a slip's type, year, issuer and boxes), never the
+documents themselves. The gateway holds to the same rule on its own side: a model off the premises is shown no
+picture and reads none (:meth:`ModelGateway.takes` is empty for it), and a step's files reach it as names alone.
 
 An agent added without a model is given the hub's default, ``PRACTICEHUB_DEFAULT_MODEL``
 (``ollama/qwen3.5:4b`` when unset), written into its profile when it is added: what an agent answers with is
@@ -35,8 +43,8 @@ an object of arguments, which the chat checks before anything is run.
 A step that carries a picture (a photo of a document, in a ``file:<field>`` context entry) is answered by the model
 the profile names as ``vision_model``, which is shown the picture. An agent whose profile names none is told there is
 a picture it cannot see, and answers with what else it has (or escalates): a picture is never sent to a model the
-practice did not approve for it. A PDF is shown whole the same way to a vision model that reads documents (Claude:
-:attr:`Anthropic.takes`), scanned pages and all; any other model has only its words, in the context, as before.
+practice did not approve for it. A scanned PDF's pages are pictures the same way (the runner takes each page's picture
+out of the file: ``filetext.page_pictures``); a PDF with words is read as its words, in the context.
 
 A step whose skill says how its pictures are read (``[reading]``, :func:`practicehub.pack.parse_reading`) is answered
 in two goes when the profile names a ``reading_model`` (a model made to read documents): that model reads the
@@ -82,8 +90,7 @@ ANTHROPIC_SUMMARIZED = ("claude-fable-5", "claude-mythos-5", "claude-opus-5", "c
 ANSWER_TOKENS = 32000  # the room a step's answer has on Claude, its thinking included
 
 PICTURE_TYPES = frozenset({"image/png", "image/jpeg", "image/webp"})
-DOCUMENT_TYPE = "application/pdf"
-MAX_SHOWN = 20 * 1024 * 1024  # bytes of files shown with one step, all told (sent as base64, a third more)
+MAX_SHOWN = 20 * 1024 * 1024  # bytes of pictures shown with one step, all told (sent as base64, a third more)
 # LiteLLM providers that run on the machine they are named on: a route to one that names no server stays here
 LOCAL_PROVIDERS = frozenset({"ollama", "ollama_chat", "hosted_vllm", "vllm", "lm_studio", "llamafile"})
 
@@ -392,21 +399,16 @@ def build_prompt(agent: dict, ctx: dict, practice: str = "the practice", rules=(
         parts.append("<draft>\n" + json.dumps(ctx["draft"], indent=1, default=str) + "\n</draft>")
     names = lambda ps: ", ".join(f"{p.get('name') or 'a file'} ({p.get('contentType')})" for p in ps)
     if shown:
-        docs = sum(p.get("contentType") == DOCUMENT_TYPE for p in shown)
-        what = ("picture" if not docs else "document" if docs == len(shown) else "file") + "s" * (len(shown) > 1)
-        parts.append(f"You are shown {len(shown)} {what} with this step, in order: "
-                     f"{names(shown)}. Read only what is there; anything you cannot make out, leave empty or escalate."
-                     + (" A document is shown page by page as it is, scanned pages too; its words in the context, "
-                        "where it has any, were taken from it by a program and may miss what a scan holds."
-                        if docs else ""))
+        parts.append(f"You are shown {len(shown)} picture{'s' * (len(shown) > 1)} with this step, in order: "
+                     f"{names(shown)}. Read only what is there; anything you cannot make out, leave empty or escalate.")
     if unseen:
         parts.append(f"The step carries {'a picture' if len(unseen) == 1 else 'pictures'} you cannot see: "
                      f"{names(unseen)}. You have only what the context says beside it. If the step needs what the "
                      f"picture shows, escalate.")
     if read:
         one = len(read) == 1
-        parts.append(f"{'A picture' if one else 'Pictures'} the step carries {'was' if one else 'were'} "
-                     f"read for you: {names(read)}. What was read is its file's `reading` in the context: its "
+        parts.append(f"{'A file' if one else 'Files'} the step carries {'was' if one else 'were'} "
+                     f"read for you, here: {names(read)}. What was read is its file's `reading` in the context: its "
                      f"`words`, as read, and the `fields` read from it, each named for what it holds (empty or "
                      f"missing: not read). Answer from them, copying each value exactly; what they do not say was "
                      f"not read: leave it empty, or escalate if the step needs it. A field the reading gives the "
@@ -456,24 +458,81 @@ def without_field(ctx: dict, name: str) -> dict:
                        "required": [k for k in schema.get("required") or [] if k != name]}}
 
 
+FILE_FACTS = ("ref", "field", "blob", "name", "contentType", "size")  # what a file in a step's context is, not what it says
+
+
+def files_withheld(ctx: dict) -> dict:
+    """``ctx`` with each of the step's files (its ``file:<field>`` entries) as what it is, its name and kind, and
+    nothing it says: no words, no picture, nothing read from it. What a model off the premises is given of a file."""
+    got = ctx.get("context") or {}
+    if not any(k.startswith("file:") for k in got):
+        return ctx
+    return {**ctx, "context": {k: ({f: v[f] for f in FILE_FACTS if f in v} | {"withheld": WITHHELD})
+                               if k.startswith("file:") and isinstance(v, dict) else v for k, v in got.items()}}
+
+
+WITHHELD = "what it says stays on the premises: answer from the record's values, read from it here"
+
+
 def read_files(ctx: dict) -> dict:
     """The step's files that were read for it: ``{context key: entry}``, each with its ``reading``."""
     return {k: v for k, v in (ctx.get("context") or {}).items()
             if k.startswith("file:") and isinstance(v, dict) and v.get("reading")}
 
 
+def _amount(value) -> bool:
+    try:
+        decimals.to_decimal(value)
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
+def labels_of(key: str) -> list[str]:
+    """The printed labels a form field's key names: its parts with a digit (``box_16A_second_cpp``: ``16A``)."""
+    return [p for p in key.split("_") if any(c.isdigit() for c in p)]
+
+
+def read_elsewhere(key: str, value: str, keys) -> bool:
+    """Whether a value read for ``key`` starts with another of the form's fields' labels, and not its own: read
+    from that box (box 16A read as ``16 3,629.50``), not from its own."""
+    mine = {x.lower() for x in labels_of(key)}
+    first = (value.split() or [""])[0].lower()
+    return (len(value.split()) > 1 and first not in mine and not _amount(value)
+            and any(first == x.lower() for k in keys if k != key for x in labels_of(k)))
+
+
+def unechoed(key: str, value: str) -> str:
+    """A form field's value as read, without the field's own label written again before it: a reading model that
+    copies a box's printed number with what is in it (box 14 read as ``14 64,500.00``, box 10 as ``10 NS``) has the
+    number dropped. Only a number the key itself names (``box_14_...``), followed by a space, and never from a value
+    that is an amount whole."""
+    if _amount(value):
+        return value
+    for label in labels_of(key):
+        m = re.match(rf"{re.escape(label)}\s+(\S.*)$", value, re.I | re.S)
+        if m:
+            return m.group(1).strip()
+    return value
+
+
 def read_answer(ctx: dict, read: dict) -> tuple[dict, list[str]]:
     """What the step's answer is given as read, by the forms its files were read as (their ``answer``,
-    :func:`practicehub.pack.parse_reading`): ``({field: value, or None when it was not read}, [each required field
-    that was not read])``. A field takes its form field's value; a text field of lines takes ``label: value`` for each
-    of its form fields that was read. Only fields the step asks are given."""
+    :func:`practicehub.pack.parse_reading`): ``({field: value, or None when it was not read}, [each field that cannot
+    be given: required and not read, or a number read as something that is not one])``. A field takes its form field's
+    value; a text field of lines takes ``label: value`` for each of its form fields that was read. A value is taken
+    without its own label written before it (:func:`unechoed`), and one that starts with another field's label was
+    read from that field's box, not its own, and is not taken (:func:`read_elsewhere`). Only fields the step asks are
+    given."""
     from .pack import reading_form
     reading = (ctx.get("skill") or {}).get("reading")
     asked = {f["name"]: f for f in ctx.get("fields") or []}
     given, src = {}, {}
     for entry in read.values():
-        fields = entry["reading"].get("fields") or {}
-        for name, key in ((reading_form(reading, entry["reading"]["words"]) or {}).get("answer") or {}).items():
+        form = reading_form(reading, entry["reading"]["words"]) or {}
+        raw = entry["reading"].get("fields") or {}
+        fields = {k: unechoed(k, v) for k, v in raw.items() if not read_elsewhere(k, v, form.get("fields") or raw)}
+        for name, key in (form.get("answer") or {}).items():
             if name not in asked:
                 continue
             if isinstance(key, dict):
@@ -484,6 +543,9 @@ def read_answer(ctx: dict, read: dict) -> tuple[dict, list[str]]:
                 given[name], src[name] = fields.get(key) or None, key
     unread = [f"{asked[n].get('label') or n} is read from the picture's {src[n]}, which was not read"
               for n, v in given.items() if v is None and asked[n].get("required")]
+    unread += [f"{asked[n].get('label') or n} is read from the picture's {src[n]}, read as {v!r}, which is not a "
+               f"number" for n, v in given.items()
+               if v is not None and asked[n].get("type") in ("number", "decimal") and not _amount(v)]
     return given, unread
 
 
@@ -589,7 +651,7 @@ class Standin:
     """Deterministic answers from the pack's STANDINS, keyed by ``block:<id>``, skill id or ``gate:<step id>``."""
 
     external = False
-    takes = PICTURE_TYPES | {DOCUMENT_TYPE}  # what it is told it was shown: their names, never their bytes
+    takes = PICTURE_TYPES  # what it is told it was shown: their names, never their bytes
 
     def __init__(self, standins: dict, is_a=None):
         self.standins = standins
@@ -842,9 +904,9 @@ class Anthropic:
 
     An answer streams: what the model thinks (summarised, on the models that show it) goes to the step's thinking as
     it comes, and a long answer is not lost to a connection that waits too long with nothing on it. Structured output
-    (``output_config.format``) makes the reply valid JSON for the schema. A PDF goes as a document block, which
-    Claude reads page by page, scanned pages too; a picture as an image block; both before the words. Files go in the
-    request and nowhere else (no Files API), so nothing is stored at Anthropic for later. The effort is always said
+    (``output_config.format``) makes the reply valid JSON for the schema. It is sent words alone: no file, picture or
+    document block (:attr:`takes` is empty; a document is read on the premises, and Claude is given what was read
+    from it, as the record's values). The effort is always said
     (each model's own default, unless ``PRACTICEHUB_MODEL_EFFORT`` says), and thinking is never turned off, which
     the newest models refuse. A refusal goes to people: there is no fallback to another model, which the practice's
     list of hosted models might not name. Each answer says which model served it and what it used (``served_by``,
@@ -852,7 +914,7 @@ class Anthropic:
     """
 
     external = True
-    takes = PICTURE_TYPES | {DOCUMENT_TYPE}
+    takes = frozenset()  # shown no file: what leaves the premises is words, a record's values
 
     def __init__(self, api_key: str | None = None, base_url: str | None = None, timeout: float | None = None,
                  effort: str | None = None):
@@ -881,20 +943,6 @@ class Anthropic:
         """Adaptive thinking, shown summarised, on the models that show it; nothing said to the others (each thinks
         as it does by default). Never ``disabled``."""
         return {"type": "adaptive", "display": "summarized"} if model.startswith(ANTHROPIC_SUMMARIZED) else None
-
-    @staticmethod
-    def _files(files) -> list[dict]:
-        """Content blocks for the files a model is shown: a PDF as a document (titled with its name), a picture as an
-        image."""
-        out = []
-        for f in files:
-            source = {"type": "base64", "media_type": f["contentType"], "data": base64.b64encode(f["data"]).decode()}
-            if f["contentType"] == DOCUMENT_TYPE:
-                out.append({"type": "document", "source": source,
-                            **({"title": str(f["name"])[:200]} if f.get("name") else {})})
-            else:
-                out.append({"type": "image", "source": source})
-        return out
 
     def _message(self, body: dict, thinking=None) -> dict:
         """One streamed call to ``/v1/messages``, put back together as the message the API sends whole: its
@@ -938,10 +986,12 @@ class Anthropic:
         return {**msg, "content": [blocks[i] for i in sorted(blocks)]}
 
     def __call__(self, model, system, prompt, schema, ctx, pictures=(), thinking=None):
+        if pictures:
+            raise NotAllowed("a file is not sent off the premises: it is read here, and Claude given what was read")
         model = model or DEFAULT_ANTHROPIC_MODEL
         body = {"model": model, "max_tokens": ANSWER_TOKENS,
                 "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-                "messages": [{"role": "user", "content": self._files(pictures) + [{"type": "text", "text": prompt}]}],
+                "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
                 "output_config": {"effort": self.effort_for(model),
                                   "format": {"type": "json_schema", "schema": schema}}}
         if self.thinking_for(model):
@@ -955,16 +1005,6 @@ class Anthropic:
             raise ModelError("the model ran out of tokens before finishing its answer")
         text = "".join(b.get("text", "") for b in resp.get("content") or [] if b.get("type") == "text")
         return {**parse_answer(text), **used}
-
-    def read(self, model, prompt, pictures, ctx) -> str:
-        model = model or DEFAULT_ANTHROPIC_MODEL
-        resp = self._message({"model": model, "max_tokens": ANSWER_TOKENS,
-                              "messages": [{"role": "user", "content": self._files(pictures)
-                                            + [{"type": "text", "text": prompt}]}],
-                              "output_config": {"effort": self.effort_for(model)}})
-        if resp.get("stop_reason") in ("max_tokens", "refusal"):
-            raise ModelError(f"the reading stopped short ({resp['stop_reason']})")
-        return "".join(b.get("text", "") for b in resp.get("content") or [] if b.get("type") == "text")
 
     def chat(self, model, system, rs, tools, ctx, thinking=None) -> dict:
         model = model or DEFAULT_ANTHROPIC_MODEL
@@ -1044,10 +1084,13 @@ class ModelGateway:
         return {k: v for k, v in ((agent or {}).get("hosted_models") or {}).items() if isinstance(v, dict)}
 
     def takes(self, spec: str) -> frozenset:
-        """The kinds of file (content types) a model may be shown whole: pictures, and PDFs for one that reads them."""
+        """The kinds of picture (content types) a model may be shown: none for a model off the premises, whatever its
+        backend could take (a file is read on the premises)."""
         name = (spec or "standin").partition("/")[0]
         if name == "standin":
             return frozenset(Standin.takes)
+        if self.external(spec):
+            return frozenset()
         b = self.backends.get(name)
         return frozenset(getattr(b, "takes", PICTURE_TYPES)) if b is not None else frozenset()
 
@@ -1104,15 +1147,13 @@ class ModelGateway:
                                  f"list it for {(agent or {}).get('id') or 'this agent'} ([[models.hosted]])")
         return b, model
 
-    def _sent(self, spec: str, agent: dict | None, files=()) -> dict | None:
+    def _sent(self, spec: str, agent: dict | None) -> dict | None:
         """What the track is told of a call that sends a step off the premises (None for one that stays here): the
-        model, who runs it and where (by the pack, not by the runner's say), and the files it was shown."""
+        model, and who runs it and where (by the pack, not by the runner's say). No file goes with one."""
         if not self.external(spec):
             return None
         where = self.hosted(agent).get(spec) or {}
-        return {"spec": spec, "provider": where.get("provider"), "region": where.get("region"),
-                "files": [{"name": f.get("name"), "contentType": f.get("contentType"), "size": len(f.get("data") or b"")}
-                          for f in files]}
+        return {"spec": spec, "provider": where.get("provider"), "region": where.get("region")}
 
     @staticmethod
     def _told(audit, sent: dict | None, what: str, out: dict | None = None, error: Exception | None = None) -> None:
@@ -1129,38 +1170,46 @@ class ModelGateway:
         a form the skill knows (:func:`practicehub.pack.reading_form`), the fields it names (:data:`READ_FIELDS`)
         go in its file's ``reading`` ({by, words, fields}), and it leaves ``pictures``: the step is then answered
         from what was read, by the profile's ``model``. Nothing is read without a reading model, a skill that says
-        how, or a picture fetched for it (``data``, and ``of``: its context key). A model that cannot read it
-        raises :class:`ModelError`: nothing is answered from a picture half read. ``audit``: called with what was
-        sent, for each reading by a model off the premises."""
+        how, or a picture fetched for it (``data``, and ``of``: its context key). The pages of one file (a scan's,
+        each a picture with its ``page``) are read one by one: its words are theirs, page after page, and its form
+        the first page read as one. A model that cannot read it raises :class:`ModelError`: nothing is answered from
+        a picture half read. A reading model off the premises is refused (:class:`NotAllowed`), and nothing is read
+        for an agent answered off the premises: what is read would go where its file may not."""
         from .pack import reading_form
         profile = agent.get("profile") or {}
         reading = (ctx.get("skill") or {}).get("reading")
         spec = "standin" if self.scripted else profile.get("reading_model")
         todo = [p for p in pictures if p.get("data") and p.get("of") in (ctx.get("context") or {})
-                and p.get("contentType") in PICTURE_TYPES]  # a reading model reads pictures; a PDF is shown whole
-        if not (profile.get("reading_model") and reading and todo):
+                and p.get("contentType") in PICTURE_TYPES]
+        if not (profile.get("reading_model") and reading and todo) or self.external(profile.get("model") or ""):
             return ctx, list(pictures)
+        if self.external(profile["reading_model"]):
+            raise NotAllowed(f"{profile['reading_model']} is off the premises: a document is read here")
         backend, model = self.backend(spec, agent)
         if not hasattr(backend, "read"):
             raise ModelError(f"{spec} does not read pictures")
-        files, call = dict(ctx["context"]), {**ctx, "agent": agent.get("id", "")}
+        files, call, got = dict(ctx["context"]), {**ctx, "agent": agent.get("id", "")}, {}
         for p in todo:
-            sent = self._sent(spec, agent, [p])
-            try:
-                words = backend.read(model, READ_WORDS, [p], {**call, "keys": None}).strip()
-                if not words:
-                    raise ModelError(f"{spec} read no words in {p.get('name') or 'the picture'}")
-                form, fields = reading_form(reading, words), {}
-                if form:
-                    template = json.dumps({k: "" for k in form["fields"]}, indent=4, ensure_ascii=False)
-                    fields = read_fields(backend.read(model, READ_FIELDS + template, [p],
-                                                      {**call, "keys": form["fields"]}), form["fields"])
-            except ModelError as exc:
-                self._told(audit, sent, "read", error=exc)
-                raise
-            self._told(audit, sent, "read")
-            files[p["of"]] = {**files[p["of"]], "reading": {"by": spec, "words": words, "fields": fields}}
+            words = backend.read(model, READ_WORDS, [p], {**call, "keys": None}).strip()
+            if not words:
+                raise ModelError(f"{spec} read no words in {p.get('name') or 'the picture'}")
+            was = got.setdefault(p["of"], {"by": spec, "words": [], "fields": {}, "form": None})
+            was["words"].append(words)
+            form = None if was["form"] else reading_form(reading, words)
+            if form:
+                was["fields"], was["form"] = self._read_form(backend, model, p, call, form["fields"]), form
+                again = [k for k in form.get("always") or () if k not in was["fields"]]
+                if again:  # left out with the rest: asked alone, it is read (asked all it left, it invents boxes)
+                    was["fields"] = {**was["fields"], **self._read_form(backend, model, p, call, again)}
+        for of, was in got.items():
+            files[of] = {**files[of], "reading": {"by": was["by"], "words": "\n\n".join(was["words"]),
+                                                  "fields": was["fields"]}}
         return {**ctx, "context": files}, [p for p in pictures if not any(p is t for t in todo)]
+
+    @staticmethod
+    def _read_form(backend, model, picture, call, keys) -> dict:
+        template = json.dumps({k: "" for k in keys}, indent=4, ensure_ascii=False)
+        return read_fields(backend.read(model, READ_FIELDS + template, [picture], {**call, "keys": keys}), keys)
 
     def answer(self, agent: dict, ctx: dict, practice: str = "the practice", pictures=(), thinking=None,
                audit=None) -> dict:
@@ -1175,11 +1224,13 @@ class ModelGateway:
         is off the premises (:meth:`_sent`).
 
         The vision model is shown what it takes (:meth:`takes`), up to :data:`MAX_SHOWN` bytes in all; a picture
-        beyond that is one it is told it cannot see, and a PDF it does not take is left to its words, in the
-        context."""
+        beyond that is one it is told it cannot see. A model off the premises is shown nothing and given nothing read
+        from a file: the step's files reach it as their names alone (:func:`files_withheld`)."""
         profile = agent.get("profile") or {}
         # a profile that names no model is an agent added before the hub gave one: it answers as it always did
         spec = profile.get("model") or "standin"
+        if self.external(spec):  # the hub gives such an agent no file's words; nor does the gateway, whatever it has
+            ctx, pictures = files_withheld(ctx), ()
         shown, room = [], MAX_SHOWN
         if profile.get("vision_model"):
             took = self.takes("standin" if self.scripted else profile["vision_model"])
@@ -1187,7 +1238,7 @@ class ModelGateway:
                 if p.get("data") and p.get("contentType") in took and len(p["data"]) <= room:
                     shown.append(p)
                     room -= len(p["data"])
-        unseen = [p for p in pictures if not any(p is s for s in shown) and p.get("contentType") != DOCUMENT_TYPE]
+        unseen = [p for p in pictures if not any(p is s for s in shown)]
         read = read_files(ctx)
         words = ((ctx.get("skill") or {}).get("reading") or {}).get("words") if read else None
         given, unread = read_answer(ctx, read) if read else ({}, [])
@@ -1205,11 +1256,12 @@ class ModelGateway:
         pack = getattr(self.hub, "pack", None)
         rules = (pack.practice.get("agent_rules") if pack else None) or []
         system, prompt = build_prompt(agent, ctx, practice, rules, shown=shown, unseen=unseen,
-                                      read=[{"name": v.get("name"), "contentType": v.get("picture")}
+                                      read=[{"name": v.get("name"),
+                                             "contentType": v.get("picture") or v.get("contentType")}
                                             for v in read.values()])
         if thinking is not None:
             thinking.model = spec
-        sent = self._sent(spec, agent, shown)
+        sent = self._sent(spec, agent)
         try:
             out = backend(model, system, prompt, envelope(ctx["schema"]), {**ctx, "agent": agent.get("id", "")},
                           pictures=shown, thinking=thinking)

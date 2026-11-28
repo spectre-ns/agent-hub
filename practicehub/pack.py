@@ -256,8 +256,10 @@ def parse_reading(r, output: list) -> tuple[dict | None, list[str]]:
     (each a key the reading model fills, named for what it holds: ``box_14_employment_income``). Its ``answer``: the
     output fields given as read, which the answering model is not asked: an output takes one field's value
     (``amount = "box_14_employment_income"``), and a text output takes a line, ``label: value``, for each of its
-    fields that was read (``boxes = { "16" = "box_16_cpp" }``). A picture whose words are no form's is answered from
-    its words alone. ``(reading, problems)``."""
+    fields that was read (``boxes = { "16" = "box_16_cpp" }``). Its ``always``: the fields every document of the form
+    has (a T4's boxes 24 and 26), each of which, not read with the rest, is asked for again, alone (a reading model
+    asked many keys at once leaves some out; asked again for all it left out, it fills boxes the document does not
+    have). A picture whose words are no form's is answered from its words alone. ``(reading, problems)``."""
     if r is None:
         return None, []
     if not isinstance(r, dict):
@@ -274,8 +276,8 @@ def parse_reading(r, output: list) -> tuple[dict | None, list[str]]:
     for i, f in enumerate(r.get("form") or []):
         says = f.get("says") if isinstance(f, dict) else None
         keys = f.get("fields") if isinstance(f, dict) else None
-        if not isinstance(f, dict) or sorted(set(f) - {"says", "fields", "answer"}):
-            problems.append(f"reading.form {i + 1}: says, fields and answer, nothing else")
+        if not isinstance(f, dict) or sorted(set(f) - {"says", "fields", "answer", "always"}):
+            problems.append(f"reading.form {i + 1}: says, fields, answer and always, nothing else")
             continue
         if not says or not isinstance(says, list) or not all(isinstance(w, str) and w.strip() for w in says):
             problems.append(f"reading.form {i + 1}: says is a list of the words a document of this form has")
@@ -300,9 +302,13 @@ def parse_reading(r, output: list) -> tuple[dict | None, list[str]]:
             else:
                 problems.append(f"reading.form {i + 1}: answer.{name} names one of the form's fields, or (a text "
                                 f"field) its lines, each label naming one")
+        always = f.get("always") or []
+        if not isinstance(always, list) or not all(isinstance(k, str) and k in keys for k in always):
+            problems.append(f"reading.form {i + 1}: always lists some of its fields, the ones every such document has")
         if len(problems) == before:
             forms.append({"says": [w.strip() for w in says], "fields": list(keys),
-                          "answer": {k: (dict(v) if isinstance(v, dict) else v) for k, v in answer.items()}})
+                          "answer": {k: (dict(v) if isinstance(v, dict) else v) for k, v in answer.items()},
+                          **({"always": list(always)} if always else {})})
     if not words and not forms and not problems:
         problems.append("reading: name the field its words go in (words), a form to read, or both")
     return ({"words": str(words) if words else None, "forms": forms} if not problems else None), problems
@@ -619,18 +625,26 @@ def hosted_for(models: dict | None, agent_id: str) -> dict[str, dict]:
 
 def _check_hosted_agents(pack: Pack) -> None:
     """An agent the practice adds (or a module adds) that names a Claude model is one ``[[models.hosted]]`` lists for
-    it: a pack does not put an agent on a model off the premises without saying so."""
+    it: a pack does not put an agent on a model off the premises without saying so. A document is read on the
+    premises: no agent's vision or reading model is Claude, and one answered by Claude names neither."""
     for part in pack.all_parts():
         for m in part.members:
             if m.get("kind") != "agent":
                 continue
-            allowed = hosted_for(pack.models, m.get("id", ""))
-            for key in ("model", "vision_model", "reading_model"):
-                spec = str((m.get("profile") or {}).get(key) or "")
-                if spec.startswith("anthropic/") and spec not in allowed:
-                    raise ValueError(f"the practice {pack.dir.name}: the agent {m.get('id')} names {spec} as its "
-                                     f"{key}, which sends practice data off the premises: list it for the agent in "
-                                     "[[models.hosted]]")
+            allowed, profile = hosted_for(pack.models, m.get("id", "")), m.get("profile") or {}
+            where = f"the practice {pack.dir.name}: the agent {m.get('id')}"
+            for key in ("vision_model", "reading_model"):
+                spec = str(profile.get(key) or "")
+                if spec.startswith("anthropic/"):
+                    raise ValueError(f"{where} names {spec} as its {key}: a document is read on the premises, by a "
+                                     "model here")
+            spec = str(profile.get("model") or "")
+            if spec.startswith("anthropic/") and spec not in allowed:
+                raise ValueError(f"{where} names {spec} as its model, which sends practice data off the premises: "
+                                 "list it for the agent in [[models.hosted]]")
+            if spec.startswith("anthropic/") and (profile.get("vision_model") or profile.get("reading_model")):
+                raise ValueError(f"{where} is answered by {spec}, off the premises, so it is shown no document: it "
+                                 "names no vision_model or reading_model")
 
 
 REQUIRE = re.compile(r"\s*([a-z][a-z0-9-]*)\s*(?:>=\s*(\d+(?:\.\d+)*))?\s*")

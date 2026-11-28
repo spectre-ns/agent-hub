@@ -30,21 +30,25 @@ def test_a_pack_lists_which_agents_may_use_a_model_off_the_premises_and_says_whe
             _models(bad, "pack.toml")
 
 
-def test_a_pack_does_not_put_an_agent_on_a_model_off_the_premises_without_listing_it():
-    def pack(listed):
-        member = {"id": "tax-agent", "kind": "agent", "profile": {"model": "ollama/qwen3.5:4b",
-                                                                  "vision_model": "anthropic/claude-sonnet-5-5"}}
+def test_a_pack_does_not_put_an_agent_on_a_model_off_the_premises_without_listing_it_nor_read_a_document_there():
+    def pack(listed, profile):
+        member = {"id": "tax-agent", "kind": "agent", "profile": profile}
         return SimpleNamespace(models=listed, dir=SimpleNamespace(name="acct"),
                                all_parts=lambda: [SimpleNamespace(members=[member, {"id": "kim", "kind": "person"}])])
 
-    _check_hosted_agents(pack(_models({"hosted": [ENTRY]}, "x")))
-    with pytest.raises(ValueError, match="tax-agent names anthropic/claude-sonnet-5-5 as its vision_model"):
-        _check_hosted_agents(pack({}))
+    sonnet, listed = "anthropic/claude-sonnet-5-5", _models({"hosted": [ENTRY]}, "x")
+    _check_hosted_agents(pack(listed, {"model": sonnet}))
+    with pytest.raises(ValueError, match="tax-agent names anthropic/claude-sonnet-5-5 as its model.*list it"):
+        _check_hosted_agents(pack({}, {"model": sonnet}))
+    with pytest.raises(ValueError, match="as its vision_model: a document is read on the premises"):
+        _check_hosted_agents(pack(listed, {"model": "ollama/qwen3.5:4b", "vision_model": sonnet}))
+    with pytest.raises(ValueError, match="is answered by anthropic/claude-sonnet-5-5.*names no vision_model"):
+        _check_hosted_agents(pack(listed, {"model": sonnet, "reading_model": "ollama/glm-ocr"}))
 
 
-def test_a_model_is_shown_only_the_files_it_takes_and_no_more_than_it_can_be_sent(monkeypatch):
-    """The vision model is shown the pictures and PDFs it takes, up to MAX_SHOWN bytes in all; a picture past that,
-    or one it does not take, is one it is told it cannot see; a PDF it does not take is left to its words."""
+def test_a_model_is_shown_only_the_pictures_it_takes_and_no_more_than_it_can_be_sent(monkeypatch):
+    """The vision model is shown the pictures it takes, up to MAX_SHOWN bytes in all; a picture past that, or a file
+    it does not take, is one it is told it cannot see."""
     seen = {}
 
     class Eyes:
@@ -68,8 +72,37 @@ def test_a_model_is_shown_only_the_files_it_takes_and_no_more_than_it_can_be_sen
     gw.answer(agent, ctx, pictures=files)
     assert seen["model"] == "eyes" and seen["shown"] == ["a.png", "e.webp"]  # d.jpg would pass 100 bytes
     assert "c.heic (image/heic)" in seen["prompt"] and "d.jpg (image/jpeg)" in seen["prompt"]
-    assert "b.pdf" not in seen["prompt"]  # its words are the step's, in the context
-    Eyes.takes = models.PICTURE_TYPES | {models.DOCUMENT_TYPE}
-    gw.answer(agent, ctx, pictures=files)
-    assert seen["shown"] == ["a.png", "b.pdf"]
-    assert "You are shown 2 files with this step" in seen["prompt"] and "page by page" in seen["prompt"]
+    assert "b.pdf" in seen["prompt"]  # a PDF that is no picture is one it is told it is not shown
+
+
+def test_a_model_off_the_premises_is_shown_no_picture_and_given_nothing_read_from_a_file():
+    """Whatever a step carries, a model off the premises is shown no picture and reads none, and the step's files
+    reach it as what they are (name, kind, size), not what they say: words, pictures and readings stay here."""
+    seen = {}
+
+    class Hosted:
+        external, takes = True, models.PICTURE_TYPES  # it could take them; it is not given them
+
+        def __call__(self, model, system, prompt, schema, ctx, pictures=(), thinking=None):
+            seen.update(prompt=prompt, shown=list(pictures), ctx=ctx)
+            return {"answer": {}, "escalate": True, "reason": "looked", "served_by": model, "usage": {}}
+
+    gw = models.ModelGateway(None, allow_external=True)
+    gw.backends["anthropic"] = Hosted()
+    sonnet = "anthropic/claude-sonnet-5-5"
+    agent = {"id": "tax-agent", "name": "Tax", "profile": {"model": sonnet, "vision_model": "anthropic/x"},
+             "hosted_models": {sonnet: {"provider": "Anthropic", "region": "outside Canada"}}}
+    slip = {"ref": "TaxSlip/1", "field": "file", "blob": "b1", "name": "t4.pdf", "contentType": "application/pdf",
+            "size": 900, "text": "Box 14 Employment income 61,250.00", "pages": 1,
+            "reading": {"by": "ollama/glm-ocr", "words": "Box 22 9,180.00", "fields": {"22": "9,180.00"}}}
+    ctx = {"run": {"title": "Draft"}, "step": {"id": "draft", "title": "Draft", "kind": "task", "risk": "low"},
+           "fields": [], "schema": {"type": "object", "properties": {}},
+           "context": {"file:file": slip, "record:slips": [{"type": "T4", "box_14": "61250.00"}]}}
+    assert gw.takes(sonnet) == frozenset() and gw.takes("anthropic/x") == frozenset()
+    assert gw.read(agent, ctx, [{"name": "t4.pdf, page 1", "contentType": "image/png", "data": b"x", "of": "file:file"}]) \
+        == (ctx, [{"name": "t4.pdf, page 1", "contentType": "image/png", "data": b"x", "of": "file:file"}])
+    gw.answer(agent, ctx, pictures=[{"name": "t4.png", "contentType": "image/png", "data": b"x" * 9, "of": "file:file"}])
+    assert seen["shown"] == [] and "61,250.00" not in seen["prompt"] and "9,180.00" not in seen["prompt"]
+    assert seen["ctx"]["context"]["file:file"] == {**{k: slip[k] for k in models.FILE_FACTS},
+                                                   "withheld": models.WITHHELD}
+    assert seen["ctx"]["context"]["record:slips"] == [{"type": "T4", "box_14": "61250.00"}]  # a record's values go

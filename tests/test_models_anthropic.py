@@ -127,18 +127,16 @@ def test_each_model_is_asked_for_its_own_effort_and_thinking_is_never_turned_off
     assert all((b.get("thinking") or {}).get("type") != "disabled" for _, _, b in api.sent)
 
 
-def test_a_pdf_is_a_document_block_and_a_picture_an_image_block_before_the_words(api):
+def test_claude_is_sent_words_alone_and_never_a_file(api):
+    """A document is read on the premises: Claude is sent the prompt as words, and a call that would send it a file
+    or a picture is refused before anything is sent."""
+    api.claude()("claude-sonnet-5-5", "sys", "prompt", {"type": "object"}, {})
+    assert api.sent[0][2]["messages"][0]["content"] == [{"type": "text", "text": "prompt"}]
+    assert models.Anthropic.takes == frozenset() and not hasattr(models.Anthropic, "read")
     pdf = {"name": "T4-2025.pdf", "contentType": "application/pdf", "data": b"%PDF-1.7\n..."}
-    pic = {"name": "slip.png", "contentType": "image/png", "data": b"\x89PNG\r\n\x1a\n..."}
-    api.claude()("claude-sonnet-5-5", "sys", "prompt", {"type": "object"}, {}, pictures=[pdf, pic])
-    content = api.sent[0][2]["messages"][0]["content"]
-    assert content[0] == {"type": "document", "title": "T4-2025.pdf",
-                          "source": {"type": "base64", "media_type": "application/pdf",
-                                     "data": base64.b64encode(pdf["data"]).decode()}}
-    assert content[1] == {"type": "image", "source": {"type": "base64", "media_type": "image/png",
-                                                       "data": base64.b64encode(pic["data"]).decode()}}
-    assert content[2] == {"type": "text", "text": "prompt"} and len(content) == 3
-    assert "citations" not in content[0]  # citations and structured output do not go together
+    with pytest.raises(models.NotAllowed, match="not sent off the premises"):
+        api.claude()("claude-sonnet-5-5", "sys", "prompt", {"type": "object"}, {}, pictures=[pdf])
+    assert len(api.sent) == 1
 
 
 def test_a_refusal_escalates_to_people_and_a_cut_off_answer_is_an_error(api):

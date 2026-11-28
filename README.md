@@ -198,7 +198,8 @@ These rules are enforced in code and each one has a test (`tests/test_rules.py`)
   - A model off the premises (Claude, a hosted Ollama model, a LiteLLM route elsewhere) is refused unless the
     server sets `PRACTICEHUB_ALLOW_EXTERNAL_MODELS=1` and the practice's pack lists it for that agent
     (`[[models.hosted]]`, changed only by a reviewed pack upgrade). What each call sent, and to whom, is on the
-    track (`item.model_used`, `chat.model_used`).
+    track (`item.model_used`, `chat.model_used`). A file never goes: an agent off the premises is given a
+    record's values, read here from the file by an agent whose models are on the premises.
   - A pack says what its agents must never do (`agent_rules` in `[practice]`), and every agent of the practice is
     told so in its system prompt.
 

@@ -209,6 +209,8 @@ the file in ``field`` it is about, when it is about a file rather than the field
         out = {"field": field, "name": name, "available": False, "text": "", "why": "text not available"}
         if not f or f["type"] != "attachment":
             return out
+        if self.hub.answers_off_premises(member):
+            return {**out, "why": "a file's words stay on the premises: this agent's model is not here"}
         rec = rec if rec is not None else self.hub.read_record(member, ref)
         a = self.attachment_named(rec, f["path"], name)
         if not a:

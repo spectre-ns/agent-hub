@@ -25,7 +25,8 @@ import time
 import urllib.error
 import urllib.request
 
-from ..models import DOCUMENT_TYPE, Looped, ModelError, ModelGateway, Thinking, read_files
+from .. import filetext
+from ..models import Looped, ModelError, ModelGateway, Thinking, read_files
 from .. import decimals
 
 
@@ -287,26 +288,37 @@ class AgentRunner:
         return "declined"
 
     def _pictures(self, me: dict, ctx: dict) -> list[dict]:
-        """The pictures the step's context names (``file:<field>`` entries that are pictures; ``of``: the entry's
-        key), and its PDFs when the profile's vision model reads them whole. For an agent whose profile names a
-        model that can see or read them, each is fetched as the agent (``data``); one it may not read, or any for
-        another agent, goes without, and the model is told there is a picture it is not shown. A PDF for any other
-        model is not fetched: its words are in the context."""
+        """The pictures the step's context names (``file:<field>`` entries that are pictures, or scans whose pages
+        are: ``pages``; ``of``: the entry's key). For an agent whose profile names a model that can see or read them,
+        each is fetched as the agent (``data``), a scan's pages taken out of it here (``filetext.page_pictures``),
+        each a picture of its own (``page``); one it may not read, a page whose picture is in a form read nowhere
+        here, or any for another agent, goes without, and the model is told there is a picture it is not shown."""
         profile = me.get("profile") or {}
-        vision = profile.get("vision_model")
-        documents = bool(vision) and DOCUMENT_TYPE in self.gateway.takes(vision)
         found = [(k, v) for k, v in (ctx.get("context") or {}).items()
-                 if k.startswith("file:") and isinstance(v, dict) and (v.get("picture") or documents and v.get("document"))]
-        sees = bool(vision or profile.get("reading_model"))
+                 if k.startswith("file:") and isinstance(v, dict) and (v.get("picture") or v.get("pages"))]
+        sees = bool(profile.get("vision_model") or profile.get("reading_model"))
         out = []
         for k, v in found:
-            p = {"name": v.get("name"), "contentType": v.get("picture") or v["document"], "size": v.get("size"), "of": k}
+            p = {"name": v.get("name"), "contentType": v.get("picture") or "image/png", "size": v.get("size"), "of": k}
+            data = None
             if sees:
                 try:
-                    p["data"] = self.client.file(v["ref"], v["blob"])
+                    data = self.client.file(v["ref"], v["blob"])
                 except (Refused, Rejected, ModelError) as exc:
                     self.log(f"[{me['id']}] could not read {v.get('name')}: {exc}")
-            out.append(p)
+            if v.get("picture"):
+                out.append({**p, **({"data": data} if data is not None else {})})
+                continue
+            pages, unread = filetext.page_pictures(data) if data is not None else ([], [])
+            for pg in pages:
+                out.append({**p, "name": f"{v.get('name') or 'the scan'}, page {pg['page']}", "page": pg["page"],
+                            "contentType": pg["contentType"], "size": len(pg["data"]), "data": pg["data"]})
+            for n in unread or ([] if pages else ["?"]):
+                out.append({**p, "name": f"{v.get('name') or 'the scan'}, page {n}", **(
+                    {"page": n} if n != "?" else {})})
+            if unread:
+                self.log(f"[{me['id']}] {v.get('name')}: page(s) {', '.join(map(str, unread))} cannot be shown "
+                         f"from here (a fax's, JBIG2 or JPEG 2000 picture)")
         return out
 
     def handle(self, me: dict, item: dict) -> str:

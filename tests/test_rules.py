@@ -14,7 +14,7 @@ from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the a
 from practicehub.agents.runner import AgentRunner, LocalClient, Refused
 from practicehub.hub import Denied, Invalid, NotFound, member_ref
 from practicehub import decimals, visibility
-from practicehub.models import DOCUMENT_TYPE, PICTURE_TYPES, ModelError, ModelGateway, default_model
+from practicehub.models import PICTURE_TYPES, ModelError, ModelGateway, default_model
 
 
 # ------------------------------------------------------------------------------------------- agents are members
@@ -10316,18 +10316,20 @@ HOSTED = {"hosted": [{"provider": "Anthropic", "region": "outside Canada", "agen
                       "models": ["anthropic/claude-sonnet-5-5"]}]}
 
 
-def test_a_pdf_is_shown_whole_only_to_a_hosted_model_the_pack_lists_and_the_track_says_what_went_where(
+def test_a_hosted_model_answers_only_for_an_agent_the_pack_lists_is_given_no_file_and_the_track_says_what_went_where(
         hub, monkeypatch):
     """Rule: a model off the premises answers only for an agent the practice's pack lists it for, on a server that
-    allows such models; it is shown a PDF whole (scanned pages too), and each call is written on the track: the
-    model, who served it, who runs it and where (the pack's words), the files it was shown (never their bytes), the
-    tokens it used. A model on the premises is not sent the PDF: it has the PDF's words, as before."""
+    allows such models, and each call is written on the track: the model, who served it, who runs it and where (the
+    pack's words), the tokens it used. A file stays on the premises: such an agent is given what a step's file is
+    (its name, kind and size) and nothing it says, fetches no file, and reads no field filled from one; it answers
+    from the values an agent on the premises read. The same agent answered here has the file's words, as before."""
     _filed_letters(hub)
     monkeypatch.setattr(hub.pack, "models", HOSTED)
     jo, rana, amara, agent = M(hub, "jo"), M(hub, "rana"), M(hub, "dr-amara"), "scheduling-agent"
     hub.approve_workflow(rana, "letter-look", hub.propose_workflow(jo, LOOK, "a look")["version"])
-    pdf = hub.add_file(jo, "Letter", PDF_BYTES, "letter.pdf", "application/pdf")
-    ref = "Letter/" + hub.create_record(jo, "Letter", {"subject": "Referral", "file": pdf})["id"]
+    words = b"Dear Dr. Okafor, please see Mr. Zebrafinch."
+    blob = hub.add_file(jo, "Letter", words, "letter.txt", "text/plain")
+    ref = "Letter/" + hub.create_record(jo, "Letter", {"subject": "Referral", "file": blob})["id"]
     asked = []
 
     class Local:  # stands for Ollama
@@ -10338,9 +10340,9 @@ def test_a_pdf_is_shown_whole_only_to_a_hosted_model_the_pack_lists_and_the_trac
                 asked.append((model, prompt, list(pictures)))
             return {"answer": {}, "escalate": True, "reason": "looked"}
 
-    class Hosted(Local):  # stands for Claude: off the premises, and reads a PDF whole
+    class Hosted(Local):  # stands for Claude: off the premises, and shown no file
         external = True
-        takes = PICTURE_TYPES | {DOCUMENT_TYPE}
+        takes = frozenset()
 
         def __call__(self, model, *a, **kw):
             return {**super().__call__(model, *a, **kw), "served_by": model + "-20261101",
@@ -10360,22 +10362,27 @@ def test_a_pdf_is_shown_whole_only_to_a_hosted_model_the_pack_lists_and_the_trac
     hub.approve_agent_profile(amara, agent, hub.propose_agent_profile(
         rana, agent, {"model": "ollama/words", "vision_model": "ollama/eyes"})["version"])
     item, (model, prompt, shown) = look()
-    # a local model for pictures does not read a PDF: the step is the text model's, from the PDF's words, as before
-    assert model == "words" and shown == [] and "cannot see" not in prompt
-    assert used() == []
+    assert model == "words" and "Zebrafinch" in prompt and used() == []  # answered here: the file's words
+    # a model off the premises sees or reads no document, and an agent answered off them names no model that does
+    for change, says in (({"vision_model": "anthropic/claude-sonnet-5-5"}, "a document is read on the premises"),
+                         ({"model": "anthropic/claude-sonnet-5-5"}, "names no vision model")):
+        with pytest.raises(Invalid, match=says):
+            hub.propose_agent_profile(rana, agent, change)
     hub.approve_agent_profile(amara, agent, hub.propose_agent_profile(
-        rana, agent, {"vision_model": "anthropic/claude-sonnet-5-5"})["version"])
+        rana, agent, {"model": "anthropic/claude-sonnet-5-5", "vision_model": ""})["version"])
     item, (model, prompt, shown) = look()
-    assert model == "claude-sonnet-5-5" and [p["data"] for p in shown] == [PDF_BYTES]
-    assert "You are shown 1 document with this step, in order: letter.pdf (application/pdf)" in prompt
-    assert '"record:visits"' not in prompt  # as for a picture: what the step asks, and what its files are
+    assert model == "claude-sonnet-5-5" and shown == []
+    assert "Zebrafinch" not in prompt and "letter.txt" in prompt and "stays on the premises" in prompt
     assert used() == [{"step": "look", "spec": "anthropic/claude-sonnet-5-5", "served_by": "claude-sonnet-5-5-20261101",
                        "provider": "Anthropic", "region": "outside Canada", "listed": True, "what": "answer",
-                       "outcome": "escalated", "attempt": 1,
-                       "files": [{"name": "letter.pdf", "contentType": "application/pdf", "size": len(PDF_BYTES)}],
-                       "usage": {"input_tokens": 3000, "output_tokens": 200}}]
+                       "outcome": "escalated", "attempt": 1, "usage": {"input_tokens": 3000, "output_tokens": 200}}]
     ev = hub.db.events.find_one({"action": "item.model_used"})
     assert ev["actor"] == agent and ev["subject"] == f"item:{item['id']}" and hub.track.verify()["ok"]
+    # nor does it fetch the file, or read the field filled from it
+    with pytest.raises(Refused, match="a file stays on the premises"):
+        LocalClient(hub, agent).file(ref, blob)
+    assert hub.db.events.exists({"action": "access.denied", "actor": agent, "subject": ref})
+    assert "words" not in hub.read_record(M(hub, agent), ref) and hub.read_record(jo, ref)["words"]
     # the server says no: nothing is sent, and a person has the work
     gw.allow_external = False
     n = len(asked)
@@ -10400,10 +10407,10 @@ def test_a_profile_names_a_model_off_the_premises_only_for_an_agent_the_pack_lis
     the hub says of the agent."""
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
     monkeypatch.setattr(hub.pack, "models", HOSTED)
-    for mid, changes in (("intake-agent", {"model": "anthropic/claude-sonnet-5-5"}),
-                         ("scheduling-agent", {"vision_model": "anthropic/claude-opus-5-5"})):
-        with pytest.raises(Invalid, match=f"off the premises.*does not list it for {mid}"):
-            hub.propose_agent_profile(rana, mid, changes)
+    with pytest.raises(Invalid, match="off the premises.*does not list it for intake-agent"):
+        hub.propose_agent_profile(rana, "intake-agent", {"model": "anthropic/claude-sonnet-5-5"})
+    with pytest.raises(Invalid, match="a document is read on the premises: a vision model is a model here"):
+        hub.propose_agent_profile(rana, "scheduling-agent", {"vision_model": "anthropic/claude-opus-5-5"})
     out = hub.propose_agent_profile(rana, "scheduling-agent", {"model": "anthropic/claude-sonnet-5-5"})
     monkeypatch.setattr(hub.pack, "models", {})  # taken off the list while it waited
     with pytest.raises(Invalid, match="no longer checks.*off the premises"):
@@ -10440,7 +10447,7 @@ def test_work_sent_off_the_premises_goes_to_people_when_the_track_cannot_say_so(
 
     class Hosted:
         external = True
-        takes = PICTURE_TYPES | {DOCUMENT_TYPE}
+        takes = frozenset()
 
         def __call__(self, model, *a, **kw):
             return {"answer": {}, "escalate": False, "reason": "fine", "served_by": model, "usage": {}}
@@ -10548,7 +10555,7 @@ def test_a_skill_s_reading_names_the_field_its_words_go_in_and_the_forms_it_know
         assert bad({"words": "text", "form": [{"says": ["X"], "fields": keys}]}) == [
             "reading.form 1: fields is a list of keys (letters, digits and _), each once"]
     assert bad({"words": "text", "form": [{"says": ["X"], "fields": ["a"], "more": 1}]}) == [
-        "reading.form 1: says, fields and answer, nothing else"]
+        "reading.form 1: says, fields, answer and always, nothing else"]
     gives = lambda answer: bad({"words": "text", "form": [{"says": ["X"], "fields": ["a"], "answer": answer}]})  # noqa
     assert gives({"who": "a"}) == ["reading.form 1: answer.who is not a field of the skill's output"]
     assert gives({"text": "a"}) == ["reading.form 1: answer.text is not a field of the skill's output (its words go "
@@ -10618,7 +10625,7 @@ def test_a_picture_is_read_first_by_the_reading_model_and_the_step_answered_from
     model, prompt, shown, props = asked[-1]
     assert model == "words" and shown == [] and "slot" in props and "why" in props
     assert not {"text", "patient", "seen"} & set(props) and "A field the reading gives the answer as read" in prompt
-    assert "read for you: letter.png (image/png)" in prompt and "a picture you cannot see" not in prompt
+    assert "read for you, here: letter.png (image/png)" in prompt and "a picture you cannot see" not in prompt
     assert '"words": "Referral\\nPatient: Mr. Lee"' in prompt
     assert '"fields": {\n    "patient_name": "Mr. Lee"\n' in prompt
     assert '"record:visits"' not in prompt and '"provider:free-slots"' not in prompt

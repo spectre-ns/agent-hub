@@ -966,8 +966,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return "".join(parts)
 
     def _read_off_premises(self) -> list[str]:
-        """Who reads practice data off the premises, and where, by the practice's pack (``[[models.hosted]]``, a
-        reviewed setting): "Anthropic, outside Canada", once each."""
+        """Who works on practice data off the premises, and where, by the practice's pack (``[[models.hosted]]``, a
+        reviewed setting): "Anthropic, outside Canada", once each. A record's values go there, never a file."""
         rows = ((self.hub.pack.models if self.hub.pack else None) or {}).get("hosted") or []
         return list(dict.fromkeys(f"{r['provider']}, {r['region']}" for r in rows if r.get("agents")))
 
@@ -976,14 +976,15 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if not away:
             return [("Data stays in", p.get("data_residency"))]
         return [("Data is kept in", p.get("data_residency")),
-                ("Read off the premises by", "; ".join(away) + " (the agents its pack lists)")]
+                ("Worked on off the premises by", "; ".join(away) + " (the agents its pack lists: a record's values, "
+                                                                     "never a file, which is read here)")]
 
     def _residency_line(self, p: dict) -> str:
         where = p.get("data_residency") or "the practice"
         away = self._read_off_premises()
         if not away:
             return f"data stays in {where}"
-        return f"data is kept in {where}; some is read by " + "; ".join(away)
+        return f"data is kept in {where}; some values are worked on by " + "; ".join(away)
 
     def _may_read(self, me, rtype) -> bool:
         try:

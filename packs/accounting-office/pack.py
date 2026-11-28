@@ -1408,17 +1408,15 @@ def upgrade_documents_agent_reads(hub, actor):
 
 
 # 1.12: the models the firm's agents move to, off the premises (the pack's [[models.hosted]] lists them for these
-# agents): the documents agent reads a document whole with Sonnet (no reading model first: Claude reads a scan as it
-# is); the tax and bookkeeping agents work with Opus. Proposed, never put in force by the pack alone.
+# agents): the tax and bookkeeping agents work with Opus, from the figures the documents agent reads here (it keeps
+# its models on the premises: a document never leaves). Proposed, never put in force by the pack alone.
 CLAUDE_PROFILES = {
-    "documents-agent": {"model": "anthropic/claude-sonnet-5-5", "vision_model": "anthropic/claude-sonnet-5-5",
-                        "reading_model": ""},
     "tax-agent": {"model": "anthropic/claude-opus-5-5"},
     "bookkeeping-agent": {"model": "anthropic/claude-opus-5-5"},
 }
 
 
-def upgrade_agents_read_with_claude(hub, actor):
+def upgrade_agents_work_with_claude(hub, actor):
     """1.12: each agent ``CLAUDE_PROFILES`` names is proposed its model off the premises, for a policy owner to
     approve (another than whoever accepts the upgrade may, as for any profile): only where the firm's pinned
     settings list it for that agent, the agent is here, and neither its profile nor a proposal waiting has it already.
@@ -1437,9 +1435,9 @@ def upgrade_agents_read_with_claude(hub, actor):
         if all((waiting or have).get(k, "") == v for k, v in change.items()):
             continue
         hub.propose_agent_profile(actor, mid, {**waiting, **change},
-                                  "Accounting office 1.12: documents are read whole by Anthropic's Claude, outside "
-                                  "Canada, and returns and books are worked with it; people review and a partner "
-                                  "signs every return, as before")
+                                  "Accounting office 1.12: returns and books are worked with Anthropic's Claude, "
+                                  "outside Canada, from the figures read here from the documents (which stay here); "
+                                  "people review and a partner signs every return, as before")
         proposed.append(mid)
     return {"profiles_proposed": len(proposed), **({"not_listed": unlisted} if unlisted else {})}
 
@@ -1447,7 +1445,7 @@ def upgrade_agents_read_with_claude(hub, actor):
 UPGRADES = {"1.7-rates-are-records": upgrade_rates_are_records, "1.8-clients-by-kind": upgrade_clients_by_kind,
             "1.9-documents-agent-sees": upgrade_documents_agent_sees,
             "1.10-documents-agent-reads": upgrade_documents_agent_reads,
-            "1.12-agents-read-with-claude": upgrade_agents_read_with_claude}
+            "1.12-agents-work-with-claude": upgrade_agents_work_with_claude}
 
 
 def summarize(rec: dict, is_a=None) -> str | None:

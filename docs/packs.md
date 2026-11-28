@@ -95,10 +95,24 @@ An agent uses one only when both of these hold:
 ```toml
 [[models.hosted]]
 provider = "Anthropic"
-region = "outside Canada"              # where it reads the data, as the pages say it
-models = ["anthropic/claude-sonnet-5-5"]
-agents = ["documents-agent"]
+region = "outside Canada"              # where it works on the data, as the pages say it
+models = ["anthropic/claude-opus-5-5"]
+agents = ["tax-agent", "bookkeeping-agent"]
 ```
+
+**A file stays on the premises.** What goes off the premises is a record's values, never a file. An agent answered by
+a model off the premises:
+
+- is given, for each file its step carries, what the file is (its name, type and size) and nothing it says: no
+  bytes, no words, no picture, nothing read from it;
+- reads no field filled from a file (`from_file`), on a record or in a step;
+- is refused a file's bytes, through the API too (`access.denied` on the track), and a mention gives it no file's
+  words.
+
+A document is read here: an agent whose models are on the premises (its `reading_model`, then its `model`) reads it,
+and writes what it read into the record's fields; the agent off the premises works from those values. So a vision or
+reading model off the premises is refused, and so is a profile whose `model` is off the premises and that names a
+vision or reading model: a pack that does either does not load.
 
 **Who can change the list.** The list is part of the pack's pinned settings, so only a reviewed upgrade of the pack
 changes it.
@@ -125,7 +139,6 @@ Anthropic, outside Canada"). With the server's switch off:
   - the step;
   - the model asked and the model that served the call;
   - the provider and region the pack gives for it;
-  - each file shown: its name, type and size, never its bytes;
   - the tokens used;
   - how the call ended.
 - If that event cannot be written, the item goes to people.
@@ -134,8 +147,9 @@ Anthropic, outside Canada"). With the server's switch off:
 **The residency wording.** `data_residency` stays where the practice keeps its data. When the pack lists a model off
 the premises, the pages no longer say "Data stays in Canada":
 
-- The practice's facts say **Data is kept in** Canada and **Read off the premises by** Anthropic, outside Canada.
-- The sidebar says "data is kept in Canada; some is read by Anthropic, outside Canada".
+- The practice's facts say **Data is kept in** Canada and **Worked on off the premises by** Anthropic, outside
+  Canada (a record's values, never a file).
+- The sidebar says "data is kept in Canada; some values are worked on by Anthropic, outside Canada".
 
 A client hears it on the portal through its privacy text and an upload's `notice` ([portal.md](portal.md)).
 
@@ -520,6 +534,7 @@ words = "text"            # the text output field its words go in, as read: the 
 [[reading.form]]          # a kind of document, and the fields read from a picture of one
 says = ["Statement of Remuneration Paid", "T4"]   # known by any of these words, whole, in any case
 fields = ["year", "box_14_employment_income", "box_16_cpp", "box_22_income_tax_deducted"]   # named for what they hold
+always = ["year", "box_14_employment_income"]    # every such document has these: one left out is asked again, alone
 
 [reading.form.answer]     # output fields filled as read: the answering model is not asked them
 amount = "box_14_employment_income"              # takes that field's value
@@ -527,7 +542,10 @@ boxes = { "16" = "box_16_cpp", "22" = "box_22_income_tax_deducted" }   # a text 
 ```
 
 The reading model is asked for each field by its key, so a key says what it holds; it reads best the fields it is
-asked first. A picture whose words are no form's is answered from its words alone. What the form's `answer` names goes
+asked first. A key that names the box's printed number (`box_14_...`) lets the hub check where a value was read
+from: the number written before a value is dropped, and a value that starts with another box's number is not taken
+([workflows.md](workflows.md#context-what-work-reads)). A picture whose words are no form's is answered from its words
+alone. What the form's `answer` names goes
 in the answer as read, whatever the answering model would have written, so a small model cannot copy a value into
 the wrong field; one the step requires that was not read sends the step to a person, unasked. The skill's
 instructions tell the answering model it answers the rest from the file's `reading` (`words`, `fields`), and a guard

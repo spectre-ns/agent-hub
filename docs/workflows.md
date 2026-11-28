@@ -711,8 +711,13 @@ second policy owner, as a change of its model is.
 (`MAX_SHOWN`).
 
 - **Pictures.** A picture the model does not take, or one past the 20 MB, is named to it as one it cannot see.
-- **PDFs.** Claude takes a PDF whole and reads each page, scanned pages included. A model that does not take PDFs is
-  given their words, as the step's context has them, and the PDF is not named to it.
+- **PDFs.** A PDF with words is given as its words, as the step's context has them. A scan (a PDF whose pages are
+  pictures, with no words) has each page's picture taken out of it here (`filetext.page_pictures`: a JPEG as it is,
+  a gray, colour, palette or mask picture as a PNG), and each page is a picture, as above, named `<file>, page <n>`.
+  A page whose picture cannot be taken out here (a fax's, JBIG2, JPEG 2000 or CMYK) is named as one the model cannot
+  see, and the runner says so.
+- **Models off the premises.** A model off the premises is shown no file, and nothing is read for it: it is given
+  what each file is (name, type, size) and works from the record's values ([packs.md](packs.md#models-off-the-premises-modelshosted)).
 
 A picture can be read first instead, by a model made to read documents: the one the agent's profile names as
 `reading_model` (GLM-OCR through Ollama, `ollama/glm-ocr`, for one), where the step's skill says how (`[reading]`, in
@@ -721,7 +726,22 @@ for each of the form's fields by name, and what it read goes in the file's `read
 step is then answered by the profile's `model` from what was read, shown neither the picture nor anything else the
 step reads; the picture's words go in the skill's `words` field as read, never as the answering model would have
 them, and so do the fields the form gives the answer (its `answer`): the answering model is not asked them, and one
-the step requires that was not read sends the step to a person without asking it. A picture is read once, before the first answer: an answer refused and given again is given the same reading.
+the step requires that was not read sends the step to a person without asking it. A picture is read once, before the
+first answer: an answer refused and given again is given the same reading. A scan's pages are read one by one: the
+file's words are its pages', page after page, and its form's fields are read from the first page that is the form.
+
+What a reading model writes is held to the form, in code:
+
+- **Fields every such document has** (the form's `always`) that it left out with the rest are asked for again,
+  alone. Asked again for everything it left out, a reading model fills boxes the document does not have.
+- **A box's own number written before its value** (box 14 read as `14 64,500.00`) is dropped, unless the value is
+  an amount whole.
+- **A value that starts with another box's number** (box 16A read as `16 3,629.50`) was read from that box, and is
+  not taken.
+- **A number read as something that is not one** sends the step to a person, saying what was read, without asking
+  the answering model: a value given as read would be refused again however often it answered.
+
+The file's `reading` keeps what the reading model wrote, as it wrote it.
 A reading model that reads no words, or does not read pictures, sends the step to a person. A picture the skill says
 how to read goes to the reading model only; one it does not goes to the model for pictures, as above. Setting or
 changing `reading_model` is approved by a second policy owner too.
