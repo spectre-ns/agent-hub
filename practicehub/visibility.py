@@ -102,14 +102,24 @@ def strip(rec: dict, fields: list[dict]) -> dict:
     return out
 
 
+def from_files(hub, member: dict | None, rt) -> list[dict]:
+    """The fields of ``rt`` filled with a file's words (``from_file``) when the member is an agent answered by a model
+    off the premises (``Hub.answers_off_premises``): a file's words stay here, as the file does."""
+    if rt is None or not member or member.get("kind") != "agent":
+        return []
+    got = [f for f in rt.fields if f.get("from_file")]
+    return got if got and hub.answers_off_premises(member) else []
+
+
 def redact(hub, member: dict | None, rec: dict | None) -> dict | None:
-    """What the member may see of a record: without the fields whose data class they may not read, and without what
-    a restriction of its subject withholds from them (``practicehub/restrictions.py``: a record it masks becomes a
-    stub saying so, ``meta.withheld``)."""
+    """What the member may see of a record: without the fields whose data class they may not read, without the words
+    of its files for an agent answered off the premises (:func:`from_files`), and without what a restriction of its
+    subject withholds from them (``practicehub/restrictions.py``: a record it masks becomes a stub saying so,
+    ``meta.withheld``)."""
     if not rec or not isinstance(rec, dict):
         return rec
     rt = hub.record_type_for_reading(rec.get("resourceType") or "")
-    hidden = hidden_fields(hub, member, rt)
+    hidden = hidden_fields(hub, member, rt) + from_files(hub, member, rt)
     out = strip(rec, hidden) if hidden else rec
     return hub.restrictions.apply(member, out) if hasattr(hub, "restrictions") else out
 

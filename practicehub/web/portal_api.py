@@ -114,7 +114,7 @@ def op_code(p: Portal, data: dict) -> dict:
 
 def op_session(p: Portal, data: dict) -> dict:
     row = _session(p, data)
-    return {"form": row["form"], "expires_at": row["expires_at"]}
+    return {"form": row["form"], "expires_at": row["expires_at"], "notices": p.notices_due(row["record"])}
 
 
 def op_sign_out(p: Portal, data: dict) -> dict:
@@ -181,7 +181,9 @@ def op_upload(p: Portal, data: dict) -> dict:
         except (binascii.Error, ValueError):
             raise Invalid("A file did not arrive whole. Send it again.") from None
         files.append((str(f.get("name") or "")[:200], blob))
-    return {"done": p.once(row["record"], _s(data, "submit"), "upload", lambda: p.upload(row["record"], uid, files))}
+    noticed = data.get("noticed") is True
+    return {"done": p.once(row["record"], _s(data, "submit"), "upload",
+                           lambda: p.upload(row["record"], uid, files, noticed=noticed))}
 
 
 def op_register(p: Portal, data: dict) -> dict:

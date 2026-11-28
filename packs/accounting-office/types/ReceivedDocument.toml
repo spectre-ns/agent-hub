@@ -1,0 +1,108 @@
+# A file a client sent the firm, as it came: a PDF of one slip or of many, a statement, a photo. It is part of the
+# client. The document-intake workflow sorts it here, by its pages: one already on file is a duplicate and is
+# rejected; each slip, receipt or notice in it becomes a slip of its own (TaxSlip, of its own pages of the file),
+# which slip-intake reads; a bank or card statement is kept, sorted, for the books. Its pages are read on the
+# premises: by their words when the PDF has them, by the documents agent's reading model when it is a scan.
+id = "ReceivedDocument"
+key = "RCVD"
+label = "Document received"
+plural = "Documents received"
+data_class = "client-documents"
+strict = true
+title = "{file}[ · {pages} pages]"
+date = "received_on"
+part_of = "client"
+order = 19
+summary = "A file a client sent, sorted into the slips and statements in it."
+workflow = { id = "document-intake", when = "record.status == 'received'" }
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["received", "sorting", "by-hand", "sorted", "rejected"]
+required = true
+
+[[field]]
+name = "file"
+label = "File"
+type = "attachment"
+required = true
+help = "A PDF (one slip, or many) or a photo of a page"
+
+[[field]]
+name = "text"
+label = "Text of the document"
+type = "text"
+from_file = "file"
+advanced = true
+help = "The file's words, read when it is attached (a PDF's text)"
+
+[[field]]
+name = "pages"
+label = "Pages"
+type = "number"
+min = 1
+
+[[field]]
+name = "parts"
+label = "What is in it"
+type = "text"
+help = "Each part, one a line: its pages and what they are (1-2: T4), and the slip made of them"
+
+[[field]]
+name = "slips"
+label = "Slips made from it"
+type = "reference"
+target = ["TaxSlip"]
+list = true
+
+[[field]]
+name = "duplicate_of"
+label = "Already on file as"
+type = "reference"
+target = ["ReceivedDocument", "TaxSlip"]
+
+[[field]]
+name = "source"
+label = "How it came"
+type = "choice"
+choices = ["portal", "email", "upload", "mail"]
+
+[[field]]
+name = "received_on"
+label = "Received"
+type = "date"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[field]]
+name = "rejected_because"
+label = "Why it was rejected"
+type = "text"
+help = "Whose it is, or what it is, if not the client's tax document"
+
+[lifecycle]
+field = "status"
+initial = "received"
+locked = ["sorted", "rejected"]
+abandoned = { received = "rejected", sorting = "rejected", by-hand = "rejected" }
+
+# The workflow rejects a duplicate; a person rejects one the agent could not sort (someone else's, not a tax document).
+[[lifecycle.transition]]
+from = ["sorting", "by-hand"]
+to = "rejected"
+label = "Reject (not the client's, or not a tax document)"
+asks = ["rejected_because"]
+requires = ["rejected_because"]

@@ -130,6 +130,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         R("GET", r"/api/items/(?P<iid>[\w-]+)/context", self.api_context)
         R("POST", r"/api/items/(?P<iid>[\w-]+)/(?P<verb>claim|complete|decide|release|ack|take-over)", self.api_item_verb)
         R("POST", r"/api/items/(?P<iid>[\w-]+)/thinking", self.api_item_thinking)
+        R("POST", r"/api/items/(?P<iid>[\w-]+)/model", self.api_item_model)
         R("GET", r"/api/runs", self.api_runs)
         R("POST", r"/api/runs", self.api_start)
         R("GET", r"/api/runs/(?P<rid>[\w-]+)", self.api_run)
@@ -437,7 +438,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
     # ================================================================================================ API
     def api_me(self, req):
         me = req["me"]
-        return {**me, "practice": self.hub.practice.get("name"), "pack": self.hub.pack.id if self.hub.pack else None}
+        return {**me, "practice": self.hub.practice.get("name"), "pack": self.hub.pack.id if self.hub.pack else None,
+                "hosted_models": self.hub.hosted_models(me["id"])}
 
     def api_inbox(self, req):
         return {"items": self.hub.engine.inbox(req["me"], include_ineligible=req["query"].get("all") == "1")}
@@ -470,6 +472,10 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         """The agent's model's thinking on the item it holds, so far (Engine.think)."""
         b = self.body_json(req)
         return self.hub.engine.think(req["me"], iid, b.get("attempt"), b.get("text"), b.get("end"), b.get("model"))
+
+    def api_item_model(self, req, iid):
+        """What the agent's model off the premises was sent for the item it holds (Engine.model_used)."""
+        return {"seq": self.hub.engine.model_used(req["me"], iid, self.body_json(req))}
 
     def api_runs(self, req):
         q = req["query"]
@@ -804,7 +810,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                             f'<b>{e(w)}</b><span class="muted">{e(d)}</span></a></li>' for h, w, d, ic in links)
                         + "</ul></section>")
         facts = [("Name", p.get("name")), ("Kind", (p.get("kind") or "").replace("-", " ")),
-                 ("Privacy law", p.get("privacy_law")), ("Data stays in", p.get("data_residency"))]
+                 ("Privacy law", p.get("privacy_law")), *self._residency_facts(p)]
         rows = "".join(f"<tr><th>{e(k)}</th><td>{e(v)}</td></tr>" for k, v in facts if v)
         if rows:
             edit = (' <a href="/settings/practice">Change the practice\'s settings</a>'
@@ -854,7 +860,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         chips = "".join(chip(t.id, t.plural) for t in types)
         starts = "".join(chip("start:" + w.id, w.title or w.id) for w in (x["workflow"] for x in self.hub.workflows()))
         fixed = [("Kind", (p.get("kind") or "").replace("-", " ")), ("Jurisdiction", p.get("jurisdiction")),
-                 ("Privacy law", p.get("privacy_law")), ("Data stays in", p.get("data_residency"))]
+                 ("Privacy law", p.get("privacy_law")), *self._residency_facts(p)]
         rows = "".join(f"<tr><th>{e(k)}</th><td>{e(v)}</td></tr>" for k, v in fixed if v)
         body = (f'{ok}{err}<form method="post" action="/settings/practice" class="card settings stack" style="max-width:760px">'
                 f'<h2>The practice</h2>{"".join(inputs)}<datalist id="tz-list">{tzs}</datalist>'
@@ -955,9 +961,30 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             parts.append('<div class="sec">Views</div>')
             parts += [nav(f"/views/{v.id}", v.title, "board") for v in views]
         parts += ['</nav>',  # set up and audit live in the practice menu, top left (and /settings)
-                  f'<p class="legal">{e(p.get("privacy_law", ""))}{" · " if p.get("privacy_law") else ""}data stays in '
-                  f'{e(p.get("data_residency", "the practice"))}</p></aside>']
+                  f'<p class="legal">{e(p.get("privacy_law", ""))}{" · " if p.get("privacy_law") else ""}'
+                  f'{e(self._residency_line(p))}</p></aside>']
         return "".join(parts)
+
+    def _read_off_premises(self) -> list[str]:
+        """Who works on practice data off the premises, and where, by the practice's pack (``[[models.hosted]]``, a
+        reviewed setting): "Anthropic, outside Canada", once each. A record's values go there, never a file."""
+        rows = ((self.hub.pack.models if self.hub.pack else None) or {}).get("hosted") or []
+        return list(dict.fromkeys(f"{r['provider']}, {r['region']}" for r in rows if r.get("agents")))
+
+    def _residency_facts(self, p: dict) -> list[tuple[str, str]]:
+        away = self._read_off_premises()
+        if not away:
+            return [("Data stays in", p.get("data_residency"))]
+        return [("Data is kept in", p.get("data_residency")),
+                ("Worked on off the premises by", "; ".join(away) + " (the agents its pack lists: a record's values, "
+                                                                     "never a file, which is read here)")]
+
+    def _residency_line(self, p: dict) -> str:
+        where = p.get("data_residency") or "the practice"
+        away = self._read_off_premises()
+        if not away:
+            return f"data stays in {where}"
+        return f"data is kept in {where}; some values are worked on by " + "; ".join(away)
 
     def _may_read(self, me, rtype) -> bool:
         try:
@@ -4140,15 +4167,20 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
     def _model_picks(self, mid: str, prof: dict) -> str:
         """The profile form's two model dropdowns, of the models the hub can reach now (``ModelGateway.offered``):
         any for its words, one that takes pictures for a photo or scan. The agent's own stays offered when it is not
-        among them (its server down, the model removed), so changing something else does not change its model."""
-        got = self.hub.models.offered()
+        among them (its server down, the model removed), so changing something else does not change its model. A
+        model off the premises is offered only to an agent the practice's pack lists for it, and says where its work
+        goes."""
+        got = dict(self.hub.models.offered())
+        got["models"] = [r for r in got["models"] if not r.get("hosted") or mid in r["hosted"].get("agents", ())]
         default = default_model()
         down = ", ".join(self.GROUPS.get(b, b).split(": ")[-1] for b in got["unreached"])
 
         def label(r, marks):
             name = r["spec"].partition("/")[2] or "Stand-ins: the pack's fixed answers"
+            where = r.get("hosted")
             return (name + (" · sees pictures" if marks and r["sees"] else "")
-                    + (" · the hub's default" if r["spec"] == default else ""))
+                    + (" · the hub's default" if r["spec"] == default else "")
+                    + (f" · leaves the premises: {where['provider']}, {where['region']}" if where else ""))
 
         def options(rows, current, none, marks):
             out = f'<option value=""{" selected" if not current else ""}>{none}</option>' if none else ""
@@ -4156,9 +4188,12 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 out += f'<option value="{e(current)}" selected>{e(current)} (not reachable now)</option>'
             groups: dict[str, list] = {}
             for r in rows:
-                groups.setdefault(r["spec"].partition("/")[0], []).append(r)
+                b = r["spec"].partition("/")[0]
+                where = r.get("hosted")
+                groups.setdefault(f"Off the premises: {where['provider']}" if where else self.GROUPS.get(b, b),
+                                  []).append(r)
             for b, rs in groups.items():
-                out += f'<optgroup label="{e(self.GROUPS.get(b, b))}">' + "".join(
+                out += f'<optgroup label="{e(b)}">' + "".join(
                     f'<option value="{e(r["spec"])}"{" selected" if r["spec"] == current else ""}>'
                     f'{e(label(r, marks))}</option>' for r in rs) + "</optgroup>"
             return out

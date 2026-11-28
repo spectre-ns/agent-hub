@@ -88,6 +88,13 @@ type = "attachment"
 help = "A PDF or a photo of the slip"
 
 [[field]]
+name = "document"
+label = "From the document"
+type = "reference"
+target = ["ReceivedDocument"]
+help = "The file the client sent that this slip is pages of (its pages are in the note)"
+
+[[field]]
 name = "text"
 label = "Text of the document"
 type = "text"

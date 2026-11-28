@@ -77,7 +77,31 @@
 # 1.11: a client sends slips and receipts on the portal (Send us a slip or receipt: a PDF, or a photo of each page).
 #  Each file is a slip of theirs, received from the portal that day, and the documents agent reads it as it reads any
 #  slip received; what is not a PDF or a photo is refused, file by file, before anything is kept.
-version = "1.11"
+# 1.12: returns and books are worked with Anthropic's Claude, outside Canada, from the figures read from a client's
+#  documents; the documents themselves are read here and stay in Canada. The pack lists the models and the agents
+#  that may use them ([[models.hosted]]), the portal says so before a client first sends a document, and the agents'
+#  new models are proposed for a policy owner to approve (1.12-agents-work-with-claude). The hub sends nothing off
+#  the premises unless its server allows it too (PRACTICEHUB_ALLOW_EXTERNAL_MODELS=1).
+# 1.13: a client sends everything at once. Each file sent on the portal is a document received (ReceivedDocument),
+#  sorted by its pages (document-intake): one already on file is rejected as a duplicate; each slip, receipt or notice
+#  in it becomes a slip of its own, of its own pages, which the documents agent reads as before; a statement is kept
+#  for the books. A PDF whose pages have words is sorted from them, in code; a scan of several pages by the documents
+#  agent (document-sort), whose models read each page here; what neither can read here goes to a person. A slip the
+#  agent reads is held for a person when it does not name the client or their family, carries a SIN that is not
+#  theirs, is for a year the firm has no return for (or one not over), or is already on file. Ten more files at
+#  once, and a hundred a day. The upgrade proposes the sorting skill for the documents agent, for a policy owner to
+#  approve (1.13-documents-agent-sorts).
+version = "1.13"
+
+# The models off the premises the firm has decided its data may be sent to, and the agents that may use them: a
+# profile naming one for any other agent is refused, and nothing is sent unless the hub's server allows it too.
+# Returns and books are worked by Opus, from the figures the documents agent reads here (its models are on the
+# premises: a document, its pictures and its words never leave). People review and a partner signs every return.
+[[models.hosted]]
+provider = "Anthropic"
+region = "outside Canada"
+models = ["anthropic/claude-opus-5-5"]
+agents = ["bookkeeping-agent", "tax-agent"]
 
 [practice]
 requires_core = "1.1"
@@ -334,13 +358,20 @@ who = "everyone"
 [portal]
 member = "client-portal"
 title = "Tidewater CPA: client portal"
-welcome = "Send us your slips and receipts, approve your tax return, or sign this year's engagement."
-privacy = "What you give here is used only to prepare and file your returns with Tidewater CPA, under PIPEDA, and it stays in Canada."
+welcome = "Send us everything for your return (slips, receipts, statements), approve your return, or sign this year's engagement."
+privacy = "What you give here is used only to prepare and file your returns with Tidewater CPA, under PIPEDA. It is kept in Canada, and the documents you send are read here; the figures read from them (amounts, dates, who issued them) are also worked on for us by Anthropic's Claude, outside Canada."
 contact_line = "For anything else, call the office at 902-555-0140."
 
 [portal.wording]
 requested = "Thank you: we have your answer. If you asked a question, we will contact you within one working day."
 request_next = "We will contact you within one working day."
+front = "Client portal"
+home = "Your page"
+coming_up = "Appointments"
+nothing_coming = "None booked. To meet with us, call the office."
+choose = "Approve or sign"
+sign_in = "Sign in to approve your return or sign your engagement"
+sign_in_send = "Sign in to send us your documents, approve your return or sign your engagement"
 
 [portal.identity]
 type = "Individual"           # individuals sign in (a business has no date of birth); registering online makes one
@@ -373,14 +404,22 @@ about = { type = "Engagement", when = "record.status in ['proposed', 'overdue'] 
 questions = [{ input = "answer", label = "Your answer", choices = { approve = "I have read the engagement letter and accept it", question = "I have a question first" } }]
 max_upcoming = 3
 
-# What a client sends: each file a slip of theirs, received from the portal today, which slip-intake reads.
+# What a client sends: each file a document of theirs, received from the portal today, which document-intake sorts
+# into the slips in it (each read by slip-intake) and the statements kept for the books.
 [portal.uploads.slips]
-label = "Send us a slip or receipt"
-description = "A PDF, or a photo of each page: T4s, T5s, RRSP and donation receipts, your notice of assessment."
-type = "TaxSlip"
+label = "Send us your documents"
+description = "Everything for your return, as PDFs or photos: T4s, T5s and other slips, RRSP, donation, medical and childcare receipts, bank and investment statements, your notice of assessment. Several slips scanned together in one PDF are fine: we sort them."
+type = "ReceivedDocument"
 file = "file"
 values = { status = "received", source = "portal" }
 today = ["received_on"]
+max_files = 20
+per_day = 100
+notice = """Tidewater CPA keeps what you send in Canada, and reads it here. To prepare your return, the figures read \
+from your slips, receipts and statements (amounts, dates, who issued them) are worked on for us by Anthropic's Claude, \
+an AI service outside Canada; the documents themselves are not sent. A person at the firm checks every return, and a \
+partner signs it. If you would rather nothing about your return were worked on outside Canada, call the office \
+instead of sending them here."""
 
 [record_labels]
 Client = "Client"
@@ -388,6 +427,7 @@ Individual = "Individual"
 Business = "Business"
 Relationship = "Relationship"
 Engagement = "Engagement"
+ReceivedDocument = "Document received"
 TaxSlip = "Slip or document"
 T1Return = "T1 return"
 Invoice = "Invoice"
@@ -458,7 +498,7 @@ roles = ["document-clerk"]
 # a slip that is a photo is read first by a model made to read documents (GLM-OCR reads its words, and a T4's boxes),
 # and answered from what it read; with no reading model it is shown to a model that can see it (qwen3.5:4b). Anything
 # else is read with the hub's default model
-profile = { max_risk = "low", skills = ["engagement-letter", "t1-organizer", "slip-extract", "slip-chase"], vision_model = "ollama/qwen3.5:4b", reading_model = "ollama/glm-ocr" }
+profile = { max_risk = "low", skills = ["engagement-letter", "t1-organizer", "document-sort", "slip-extract", "slip-chase"], vision_model = "ollama/qwen3.5:4b", reading_model = "ollama/glm-ocr" }
 
 [[members]]
 id = "tax-agent"

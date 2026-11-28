@@ -27,7 +27,7 @@ Notes for anyone, human or agent, changing this code.
 | Sponsors, kill switch, tokens, change control | `practicehub/hub.py` |
 | Hash chain and signatures | `practicehub/track.py` |
 | Collections, document shapes, indexes; transactions and files | `practicehub/db.py`, `practicehub/store.py` |
-| Answer validation | `practicehub/fields.py`, plus the pack's `GUARDS`; a guard whose code is not running fails closed (`Hub.code_not_running`, checked in `Engine._complete`) |
+| Answer validation | `practicehub/fields.py`, plus the pack's `GUARDS`; a guard whose code is not running fails closed (`Hub.code_not_running`, checked in `Engine._complete`); a problem that is for a person (`FOR_A_PERSON`: not the model's to fix) sends the work to one at once, the model not asked again (`AgentRunner.handle`) |
 | What an agent may write outside its work (nothing, unless its profile has `direct_writes`) | `Hub.writes_directly`, `Hub.require_writer` in `practicehub/hub.py` |
 | Which files a record may name, and who reads a file | `Hub._check_files_named`, `Hub.read_file` in `practicehub/hub.py` |
 | Which files' words the hub reads (a PDF's text layer, office and text files; never a picture), and which field they fill (`from_file`, not over the writer's own words) | `filetext.text_of` in `practicehub/filetext.py`; `Hub._fill_from_files` in `practicehub/hub.py` |

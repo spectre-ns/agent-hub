@@ -3,7 +3,8 @@
 This takes a fresh clone to a running demo practice with agents working in it. It needs Python 3.12 or later, Docker for
 the database (or a MongoDB 7 replica set of your own), and [Ollama](https://ollama.com) with `qwen3.5:4b` pulled for
 the agents to answer with (`ollama pull qwen3.5:4b`; step 3 says how to do without). It sees pictures too: the
-accounting office's documents agent reads photos of slips with it.
+accounting office's documents agent reads photos of slips with it, and sorts scanned PDFs of many slips with
+`glm-ocr` (`ollama pull glm-ocr`) reading the pages.
 
 ## 1. Get the code
 
@@ -108,7 +109,7 @@ An agent's profile names its model as `<backend>/<model>`:
 | `ollama/<model>` | a local model through Ollama (`OLLAMA_URL`, default `http://localhost:11434`). A new agent is given `PRACTICEHUB_DEFAULT_MODEL`, else `ollama/qwen3.5:4b`. Every call asks Ollama for a 32k-token window (`OLLAMA_NUM_CTX`). The hub sets no temperature or other sampling, so each model answers with the settings it ships with: greedy decoding (temperature 0) makes a model that thinks repeat itself. A model thinks before it answers only with `OLLAMA_THINK=1`; its thinking is shown as it comes, folded under the agent's work in the record's History and under each answer in the chat, and a call whose thinking goes round in a loop is stopped |
 | `standin` | the pack's fixed answers, with no model |
 | `litellm/<model>` | a model behind your LiteLLM proxy (`LITELLM_URL`, `LITELLM_API_KEY`) |
-| `anthropic/<model>` | Claude through the Anthropic API (`ANTHROPIC_API_KEY`). It sends data off the premises, so it is refused unless `PRACTICEHUB_ALLOW_EXTERNAL_MODELS=1` |
+| `anthropic/<model>` | Claude through the Anthropic API (`ANTHROPIC_API_KEY`). It sends data off the premises, so it is refused unless the server sets `PRACTICEHUB_ALLOW_EXTERNAL_MODELS=1` and the practice's pack lists it for that agent ([packs.md](packs.md#models-off-the-premises-modelshosted)). It is sent words alone: a file stays on the premises, read here, and Claude is given the values read from it |
 
 On a GPU with 8 GB, Ollama keeps more of a model on the GPU when its context cache is 8-bit: start the Ollama server
 with `OLLAMA_KV_CACHE_TYPE=q8_0` (it needs flash attention, which Ollama turns on for the models that support it). With

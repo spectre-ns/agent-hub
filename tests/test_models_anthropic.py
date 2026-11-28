@@ -1,45 +1,177 @@
-"""The Anthropic backend's request shape (no network: the HTTP call is replaced)."""
+"""The Anthropic backend against a fake Messages API on this machine: what is sent, and how a streamed answer is put
+back together. Nothing reaches Anthropic."""
+import base64
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
 from practicehub import models
 
-
-def _capture(monkeypatch):
-    sent = {}
-
-    def fake_post(url, body, headers, timeout):
-        sent.update(url=url, body=body, headers=headers)
-        return {"stop_reason": "end_turn", "content": [{"type": "text", "text": '{"answer": {}, "escalate": false}'}]}
-
-    monkeypatch.setattr(models, "_post", fake_post)
-    return sent
+ANSWER = '{"answer": {"type": "T4"}, "escalate": false, "reason": "read the slip"}'
 
 
-def test_haiku_gets_no_refusal_fallback(monkeypatch):
-    sent = _capture(monkeypatch)
-    models.Anthropic(api_key="test")("claude-haiku-5-5", "sys", "prompt", {"type": "object"}, {})
-    assert "fallbacks" not in sent["body"] and "anthropic-beta" not in sent["headers"]
-    assert sent["body"]["output_config"]["format"]["type"] == "json_schema"
-    assert "temperature" not in sent["body"]
+def events(text=ANSWER, *, thinking="", stop="end_turn", model="claude-opus-5-5-20261101", tool=None):
+    """A streamed message as the API sends it: thinking (if any), the text in pieces, a tool call (if any)."""
+    out = [{"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant",
+                                                 "model": model, "content": [], "stop_reason": None,
+                                                 "usage": {"input_tokens": 1200, "output_tokens": 1,
+                                                           "cache_read_input_tokens": 900}}},
+           {"type": "ping"}]
+    n = 0
+    if thinking:
+        out += [{"type": "content_block_start", "index": n, "content_block": {"type": "thinking", "thinking": ""}},
+                *({"type": "content_block_delta", "index": n,
+                   "delta": {"type": "thinking_delta", "thinking": thinking[i:i + 40]}}
+                  for i in range(0, len(thinking), 40)),
+                {"type": "content_block_delta", "index": n, "delta": {"type": "signature_delta", "signature": "sig"}},
+                {"type": "content_block_stop", "index": n}]
+        n += 1
+    if text:
+        out += [{"type": "content_block_start", "index": n, "content_block": {"type": "text", "text": ""}},
+                *({"type": "content_block_delta", "index": n, "delta": {"type": "text_delta", "text": text[i:i + 7]}}
+                  for i in range(0, len(text), 7)),
+                {"type": "content_block_stop", "index": n}]
+        n += 1
+    if tool:
+        args = json.dumps(tool["input"])
+        out += [{"type": "content_block_start", "index": n,
+                 "content_block": {"type": "tool_use", "id": tool["id"], "name": tool["name"], "input": {}}},
+                *({"type": "content_block_delta", "index": n,
+                   "delta": {"type": "input_json_delta", "partial_json": args[i:i + 5]}} for i in range(0, len(args), 5)),
+                {"type": "content_block_stop", "index": n}]
+    return out + [{"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None},
+                   "usage": {"output_tokens": 345}},
+                  {"type": "message_stop"}]
 
 
-def test_opus_gets_the_server_side_fallback(monkeypatch):
-    sent = _capture(monkeypatch)
-    models.Anthropic(api_key="test")("claude-opus-5-5", "sys", "prompt", {"type": "object"}, {})
-    assert sent["body"]["fallbacks"] == "default"
-    assert sent["headers"]["anthropic-beta"] == "server-side-fallback-2026-07-01"
+@pytest.fixture
+def api():
+    """A Messages API on 127.0.0.1: ``api.said`` is what the next call streams back (a list of events), or
+    ``(status, body)`` for an error; ``api.sent`` holds each request as ``(path, headers, body)``."""
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            api.sent.append((self.path, {k.lower(): v for k, v in self.headers.items()}, body))
+            said = api.said
+            if isinstance(said, tuple):
+                self.send_response(said[0])
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(said[1]).encode())
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            try:
+                for ev in said:
+                    self.wfile.write(f"event: {ev['type']}\ndata: {json.dumps(ev)}\n\n".encode())
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the client stopped reading (a loop in the thinking): the call is over
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    class Api:
+        sent: list = []
+        said = events()
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+
+        def claude(self, **kw):
+            return models.Anthropic(api_key="test-key", base_url=self.url, **kw)
+
+    api = Api()
+    api.sent = []
+    yield api
+    server.shutdown()
 
 
-def test_a_refusal_escalates_to_people(monkeypatch):
-    monkeypatch.setattr(models, "_post", lambda *a: {"stop_reason": "refusal", "content": []})
-    out = models.Anthropic(api_key="test")("claude-haiku-5-5", "sys", "prompt", {"type": "object"}, {})
-    assert out["escalate"] is True
+def test_a_step_streams_and_its_answer_says_who_served_it_and_what_it_used(api, monkeypatch):
+    monkeypatch.delenv("PRACTICEHUB_MODEL_EFFORT", raising=False)
+    api.said = events(thinking="The slip is a T4 for 2025, issued to the client.")
+    seen = []
+    thinking = models.Thinking(lambda t: seen.append(t.text))
+    out = api.claude()("claude-opus-5-5", "sys", "prompt", {"type": "object"}, {}, thinking=thinking)
+    assert out["answer"] == {"type": "T4"} and out["escalate"] is False and out["reason"] == "read the slip"
+    assert out["served_by"] == "claude-opus-5-5-20261101"
+    assert out["usage"] == {"input_tokens": 1200, "output_tokens": 345, "cache_read_input_tokens": 900}
+    assert thinking.text == "The slip is a T4 for 2025, issued to the client." and len(seen) == 2
+    path, headers, body = api.sent[0]
+    assert path == "/v1/messages" and headers["x-api-key"] == "test-key"
+    assert headers["anthropic-version"] == models.ANTHROPIC_VERSION and "anthropic-beta" not in headers
+    assert headers["accept"] == "text/event-stream" and body["stream"] is True
+    assert body["system"] == [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}]
+    assert body["output_config"] == {"effort": "medium",
+                                     "format": {"type": "json_schema", "schema": {"type": "object"}}}
+    assert body["thinking"] == {"type": "adaptive", "display": "summarized"}
+    assert body["max_tokens"] == models.ANSWER_TOKENS
+    assert not {"fallbacks", "temperature", "top_p", "top_k"} & set(body)
 
 
-def test_a_picture_is_an_image_block_before_the_words(monkeypatch):
-    import base64
-    sent = _capture(monkeypatch)
-    pic = {"name": "slip.png", "contentType": "image/png", "data": b"\x89PNG\r\n\x1a\n..."}
-    models.Anthropic(api_key="test")("claude-haiku-5-5", "sys", "prompt", {"type": "object"}, {}, pictures=[pic])
-    content = sent["body"]["messages"][0]["content"]
-    assert content[0] == {"type": "image", "source": {"type": "base64", "media_type": "image/png",
-                                                       "data": base64.b64encode(pic["data"]).decode()}}
-    assert content[1] == {"type": "text", "text": "prompt"}
+def test_each_model_is_asked_for_its_own_effort_and_thinking_is_never_turned_off(api, monkeypatch):
+    monkeypatch.delenv("PRACTICEHUB_MODEL_EFFORT", raising=False)
+    for model in ("claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-some-older-model"):
+        api.claude()(model, "sys", "prompt", {"type": "object"}, {})
+    bodies = [b for _, _, b in api.sent]
+    assert [b["output_config"]["effort"] for b in bodies] == ["high", "medium", "high", "medium"]
+    assert [b.get("thinking") for b in bodies] == [{"type": "adaptive", "display": "summarized"}] * 3 + [None]
+    monkeypatch.setenv("PRACTICEHUB_MODEL_EFFORT", "low")
+    api.claude()("claude-sonnet-5-5", "sys", "prompt", {"type": "object"}, {})
+    api.claude().chat("claude-sonnet-5-5", "sys", [{"role": "user", "text": "hi"}], [], {})
+    assert [b["output_config"]["effort"] for _, _, b in api.sent[-2:]] == ["low", "low"]
+    assert all((b.get("thinking") or {}).get("type") != "disabled" for _, _, b in api.sent)
+
+
+def test_claude_is_sent_words_alone_and_never_a_file(api):
+    """A document is read on the premises: Claude is sent the prompt as words, and a call that would send it a file
+    or a picture is refused before anything is sent."""
+    api.claude()("claude-sonnet-5-5", "sys", "prompt", {"type": "object"}, {})
+    assert api.sent[0][2]["messages"][0]["content"] == [{"type": "text", "text": "prompt"}]
+    assert models.Anthropic.takes == frozenset() and not hasattr(models.Anthropic, "read")
+    pdf = {"name": "T4-2025.pdf", "contentType": "application/pdf", "data": b"%PDF-1.7\n..."}
+    with pytest.raises(models.NotAllowed, match="not sent off the premises"):
+        api.claude()("claude-sonnet-5-5", "sys", "prompt", {"type": "object"}, {}, pictures=[pdf])
+    assert len(api.sent) == 1
+
+
+def test_a_refusal_escalates_to_people_and_a_cut_off_answer_is_an_error(api):
+    api.said = events("", stop="refusal")
+    out = api.claude()("claude-sonnet-5-5", "sys", "prompt", {"type": "object"}, {})
+    assert out["escalate"] is True and out["answer"] == {} and out["served_by"] == "claude-opus-5-5-20261101"
+    api.said = events('{"answer": {"type": "T', stop="max_tokens")
+    with pytest.raises(models.ModelError, match="ran out of tokens"):
+        api.claude()("claude-sonnet-5-5", "sys", "prompt", {"type": "object"}, {})
+
+
+def test_an_error_in_the_stream_or_a_refused_request_is_a_model_error(api):
+    api.said = events()[:3] + [{"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}]
+    with pytest.raises(models.ModelError, match="overloaded_error: Overloaded"):
+        api.claude()("claude-sonnet-5-5", "sys", "prompt", {"type": "object"}, {})
+    api.said = (400, {"type": "error", "error": {"type": "invalid_request_error", "message": "bad schema"}})
+    with pytest.raises(models.ModelError, match="answered 400.*bad schema"):
+        api.claude()("claude-sonnet-5-5", "sys", "prompt", {"type": "object"}, {})
+
+
+def test_a_chat_turn_puts_a_streamed_tool_call_back_together(api):
+    api.said = events("Let me look that up.", tool={"id": "toolu_1", "name": "find_record",
+                                                    "input": {"type": "Client", "q": "Mei Chen"}}, stop="tool_use")
+    out = api.claude().chat("claude-opus-5-5", "sys", [{"role": "user", "text": "Who is TW-0004?"}],
+                            [{"name": "find_record", "description": "Find a record", "schema": {"type": "object"}}], {})
+    assert out["text"] == "Let me look that up."
+    assert out["calls"] == [{"id": "toolu_1", "name": "find_record", "args": {"type": "Client", "q": "Mei Chen"}}]
+    assert out["served_by"] == "claude-opus-5-5-20261101" and out["usage"]["output_tokens"] == 345
+    body = api.sent[0][2]
+    assert body["tools"][0] == {"name": "find_record", "description": "Find a record",
+                                "input_schema": {"type": "object"}}
+    assert body["system"][0]["cache_control"] == {"type": "ephemeral"} and "format" not in body["output_config"]
+
+
+def test_thinking_that_loops_stops_the_stream(api):
+    api.said = events(thinking="Box 14 is employment income, so I check box 14 again. " * 400)
+    with pytest.raises(models.Looped):
+        api.claude()("claude-opus-5-5", "sys", "prompt", {"type": "object"}, {}, thinking=models.Thinking())

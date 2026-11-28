@@ -48,7 +48,9 @@ ABOUT_KEYS = {"type", "when", "input"}
 ABOUT_LIMIT = 50           # the person's records of the kind's type a choice is made from, newest first
 TOP_KEYS = {"member", "title", "welcome", "privacy", "contact_line", "wording", "identity", "code", "register",
             "intake_workflow", "session_minutes", "kinds", "public_origin", "per_minute", "over_limit", "uploads"}
-UPLOAD_KEYS = {"label", "description", "type", "file", "values", "today", "max_files", "per_day", "accept"}
+UPLOAD_KEYS = {"label", "description", "type", "file", "values", "today", "max_files", "per_day", "accept",
+               "notice"}
+NOTICE_MAX = 1200          # characters of an upload's notice
 ACCEPT = {"pdf": "a PDF", "picture": "a photo (JPEG, PNG or WebP)"}  # what an upload may take, by its first bytes
 MAX_FILES = 5              # files sent at once, unless the upload's max_files says
 PER_DAY = 20               # files one person may send of one upload in a day, unless its per_day says
@@ -110,6 +112,15 @@ WORDING = {  # what the pages say, unless [portal.wording] says otherwise
     "upload_limit": "You have sent as many files today as can be sent online. Send the rest tomorrow, or call the "
                     "practice.",
     "choose_files": "Choose a file to send.",
+    "notice_first": "Nothing was sent. Read what happens to what you send, and tick that you have.",
+    "noticed": "I have read this.",
+    "front": "Book online",                 # the first page's title
+    "home": "Your bookings",                # the person's own page, and the way back to it
+    "coming_up": "Coming up",
+    "nothing_coming": "Nothing booked.",
+    "choose": "Book",                       # over what may be asked for
+    "sign_in": "Sign in to book",
+    "sign_in_send": "Sign in to book or send documents",  # when there is something to send
 }
 
 
@@ -458,13 +469,19 @@ def upload_problems(w: str, u, pack, up: list[str], roles: set[str], mid) -> lis
     that takes in what is sent (its ``workflow``) and whose data class the portal's member may write (``roles``,
     its roles); ``file``: its attachment field for one file; ``values``: the fields each record gets as they are;
     ``today``: its date fields set to the day it was sent; ``accept``: ``pdf``, ``picture`` or both; ``max_files``
-    at once and ``per_day``, files a person may send of it in a day."""
+    at once and ``per_day``, files a person may send of it in a day; ``notice``: what a person is told before they
+    first send one (where what they send goes, who reads it), which they tick that they have read, once for each
+    wording of it (``Portal.notices_due``)."""
     if not isinstance(u, dict):
         return [f"{w}: a table"]
     out = [f"{w}.{x}: not a setting of an upload (settings: {', '.join(sorted(UPLOAD_KEYS))})"
            for x in sorted(set(u) - UPLOAD_KEYS)]
     if not str(u.get("label") or "").strip():
         out.append(f"{w}.label: what a person sees it as")
+    if "notice" in u and (not isinstance(u["notice"], str) or not u["notice"].strip()
+                          or len(u["notice"]) > NOTICE_MAX):
+        out.append(f"{w}.notice: what a person is told before they first send one, in at most {NOTICE_MAX} "
+                   f"characters")
     for key, lo, hi, dflt in (("max_files", 1, 20, MAX_FILES), ("per_day", 1, 500, PER_DAY)):
         v = u.get(key, dflt)
         if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
@@ -1139,7 +1156,24 @@ class Portal:
         return sum(int((r.get("result") or {}).get("count") or 0) for r in rows
                    if (r.get("result") or {}).get("upload") == uid and str(r.get("created_at") or "") >= since)
 
-    def upload(self, person: str, uid: str, files: list[tuple[str, bytes]]) -> dict:
+    @staticmethod
+    def _notice_digest(text: str) -> str:
+        import hashlib
+        return hashlib.sha256(" ".join(text.split()).encode()).hexdigest()
+
+    def notices_due(self, person: str) -> dict[str, str]:
+        """``{upload: notice}``: the notices this person is to read before they send one of these, as each is worded
+        now: one they ticked (``portal.notice_read`` on the track, for that wording) is not asked again; one
+        reworded is."""
+        due = {}
+        for uid, u in self.uploads().items():
+            text = str(u.get("notice") or "").strip()
+            if text and not self.hub.db.events.exists({"action": "portal.notice_read", "subject": person,
+                                                       "data.upload": uid, "data.notice": self._notice_digest(text)}):
+                due[uid] = text
+        return due
+
+    def upload(self, person: str, uid: str, files: list[tuple[str, bytes]], noticed: bool = False) -> dict:
         """What a person sends (an upload, ``[portal.uploads.<id>]``): each file a record of the upload's type about
         them, with its values and the day (``_sent``), written as the portal's member, so the type's own workflow
         takes each in as it does any record made. A file is what the upload accepts by its own first bytes (never
@@ -1152,6 +1186,9 @@ class Portal:
         files = [(re.sub(r"[\x00-\x1f\x7f]", "", str(n or "")).strip()[:200], d) for n, d in files if d]
         if not files:
             raise Invalid(self.say("choose_files"))
+        notice = self.notices_due(person).get(uid)
+        if notice and not noticed:  # what is done with what they send is said before they first send it
+            raise Invalid(self.say("notice_first"), [self.say("notice_first")])
         most = int(u.get("max_files", MAX_FILES))
         if len(files) > most:
             raise Invalid(f"Send at most {most} files at a time.")
@@ -1173,6 +1210,9 @@ class Portal:
         if problems:
             raise Invalid("; ".join(problems), problems)
         member = self.member
+        if notice:
+            self.hub.track.append(member, "portal.notice_read", person,
+                                  data={"upload": uid, "notice": self._notice_digest(notice)})
         for name, data, ctype in kept:
             att = self.hub.add_file(member, rt.id, data, name, ctype)
             self.hub.create_record(member, rt.id, self._sent(rt, u, person, att))

@@ -13,6 +13,10 @@ from . import decimals
 from .expr import lookup
 
 TYPES = {"text", "string", "number", "decimal", "boolean", "choice", "list", "date", "datetime", "member", "reference"}
+# A step's check (a pack's guard) says a problem is for a person by starting it with this: it is not the answerer's
+# to fix (the slip is someone else's, or already on file), so an agent's answer refused for it is not asked again,
+# and the work goes to a person at once, with why. A person's own answer is never checked for such things.
+FOR_A_PERSON = "for a person: "
 REF = re.compile(r"[A-Za-z][A-Za-z0-9_]*/[A-Za-z0-9_.-]+")
 
 

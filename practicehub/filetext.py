@@ -6,24 +6,32 @@ here, and a field ``from_file`` an attachment is filled with it. OpenDocument (`
 ``.csv``, ``.md``, any ``text/*``) is its own text; a PDF's words are its text layer, read with pypdf (the one place
 the hub uses it), from at most :data:`MAX_PAGES` pages. A PDF with no text layer (a scan) and a picture have no text
 here: :func:`text_of` returns None and the caller says "text not available". A picture is for a model that can see
-(:func:`picture_type`).
+(:func:`picture_type`), and so are a scan's pages (:func:`page_pictures`): each page's picture taken out of the PDF as
+it is kept there (a JPEG as it is, other pixels made into a PNG here), for a model on the premises to read. Nothing
+here renders a page: a picture in an encoding read nowhere here (a fax's, JBIG2, JPEG 2000) is a page no model reads,
+and the caller says so.
 
 Nothing here runs or follows what a file says: no entities, no external references (a file declaring a DTD is not
 read), and no more than :data:`MAX_XML` bytes of XML are inflated, so a small archive cannot grow without end. A PDF
-is only read for its text: no scripts, forms or attachments in it are opened, and any error reading it is "no text".
+is only read for its text and its pages' pictures: no scripts, forms or attachments in it are opened, and any error
+reading it is "no text" (or "no pages").
 """
 
 from __future__ import annotations
 
 import io
 import re
+import struct
 import zipfile
+import zlib
 import xml.etree.ElementTree as ET
 
 MAX_XML = 20 * 1024 * 1024  # bytes of XML inflated from one archive
 MAX_TEXT = 200_000  # characters handed on; the rest is cut, and said to be
 MAX_PAGES = 50  # pages of a PDF read for their words
 MAX_PICTURE = 10 * 1024 * 1024  # bytes of a picture shown to a model
+MAX_PIXELS = 40_000_000  # pixels of one page's picture made into a PNG here (a page scanned at 600 dpi is 34 million)
+PDF = "application/pdf"
 PICTURES = (("image/png", b"\x89PNG\r\n\x1a\n"), ("image/jpeg", b"\xff\xd8\xff"))
 PLAIN = {"txt", "csv", "tsv", "md", "markdown", "text"}
 ODF = {"odt", "ods", "odp", "odg"}
@@ -113,14 +121,10 @@ def _docx_text(root) -> str:
 def _pdf_text(data: bytes) -> str | None:
     """The text layer of the first :data:`MAX_PAGES` pages, page after page; None for a scan or a file pypdf cannot
     read (a password, a broken file)."""
-    import logging
-    from pypdf import PdfReader
-
-    logging.getLogger("pypdf").setLevel(logging.ERROR)  # a malformed file is "no text", not a log of warnings
+    reader = _pdf(data)  # a malformed file is "no text", not a log of warnings
+    if reader is None:
+        return None
     try:
-        reader = PdfReader(io.BytesIO(data))
-        if reader.is_encrypted and not reader.decrypt(""):
-            return None
         pages = [p.extract_text() or "" for p in reader.pages[:MAX_PAGES]]
     except Exception:  # pypdf raises many kinds for a file it cannot read: each is "this file has no text here"
         return None
@@ -139,6 +143,194 @@ def picture_type(data: bytes, content_type: str = "") -> str | None:
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp"
     return None
+
+
+def _pdf(data: bytes):
+    """A pypdf reader for the file, or None for one it cannot open (a password, a broken file, not a PDF)."""
+    import logging
+    from pypdf import PdfReader
+
+    logging.getLogger("pypdf").setLevel(logging.ERROR)
+    if not data or data[:5] != b"%PDF-":
+        return None
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted and not reader.decrypt(""):
+            return None
+        return reader
+    except Exception:
+        return None
+
+
+def _png(width: int, height: int, depth: int, color: int, pixels: bytes, palette: bytes = b"") -> bytes:
+    """A PNG of rows of pixels as a PDF keeps them (each row whole bytes, no filter): gray (0), RGB (2) or a palette
+    (3)."""
+    row = (width * {0: 1, 2: 3, 3: 1}[color] * depth + 7) // 8
+    raw = b"".join(b"\x00" + pixels[i * row:(i + 1) * row] for i in range(height))
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+    return (PICTURES[0][1] + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, depth, color, 0, 0, 0))
+            + (chunk(b"PLTE", palette) if palette else b"") + chunk(b"IDAT", zlib.compress(raw, 6))
+            + chunk(b"IEND", b""))
+
+
+def _space(cs):
+    """``(color type, palette)`` for a PNG of pixels in this colour space: gray, RGB, or a palette of either; None for
+    another (CMYK, Lab, a separation)."""
+    cs = cs.get_object() if hasattr(cs, "get_object") else cs
+    if cs in ("/DeviceGray", "/CalGray"):
+        return 0, b""
+    if cs in ("/DeviceRGB", "/CalRGB"):
+        return 2, b""
+    if isinstance(cs, list) and cs:
+        kind = cs[0]
+        if kind == "/ICCBased" and len(cs) > 1:
+            n = int(cs[1].get_object().get("/N", 0))
+            return {1: (0, b""), 3: (2, b"")}.get(n)
+        if kind in ("/CalGray", "/CalRGB"):
+            return _space(kind)
+        if kind == "/Indexed" and len(cs) == 4:
+            base = _space(cs[1])
+            table = cs[3].get_object()
+            # a stream, or a string kept as its bytes (pypdf may have read a string as words)
+            table = table.get_data() if hasattr(table, "get_data") else getattr(table, "original_bytes", None) \
+                or (bytes(table) if isinstance(table, bytes) else b"")
+            n = int(cs[2]) + 1
+            if base == (2, b"") and len(table) >= 3 * n:
+                return 3, table[:3 * n]
+            if base == (0, b"") and len(table) >= n:
+                return 3, b"".join(bytes((b, b, b)) for b in table[:n])
+    return None
+
+
+def _picture_of(x) -> tuple[str, bytes] | None:
+    """``(content type, bytes)`` of one image of a PDF, as a model is shown a picture; None for one no model is shown
+    from here."""
+    filters = x.get("/Filter")
+    filters = [str(f) for f in (filters if isinstance(filters, list) else [filters] if filters else [])]
+    width, height = int(x.get("/Width", 0)), int(x.get("/Height", 0))
+    if width <= 0 or height <= 0:
+        return None
+    if filters and filters[-1] == "/DCTDecode":
+        data = x.get_data()  # a JPEG, as it was scanned
+        return ("image/jpeg", data) if data[:3] == b"\xff\xd8\xff" else None
+    if any(f in ("/CCITTFaxDecode", "/JBIG2Decode", "/JPXDecode") for f in filters) or width * height > MAX_PIXELS:
+        return None
+    depth = 1 if x.get("/ImageMask") else int(x.get("/BitsPerComponent", 8))
+    space = (0, b"") if x.get("/ImageMask") else _space(x.get("/ColorSpace", "/DeviceGray"))
+    if space is None or depth not in (1, 2, 4, 8, 16) or (space[0] == 2 and depth < 8) or (space[0] == 3 and depth > 8):
+        return None
+    color, palette = space
+    pixels = x.get_data()
+    row = (width * (3 if color == 2 else 1) * depth + 7) // 8
+    if len(pixels) < row * height:
+        return None
+    decode = [float(v) for v in x.get("/Decode") or []]
+    if color == 0 and decode[:2] == [1.0, 0.0]:  # drawn the other way round: white is 0
+        pixels = bytes(255 - b for b in pixels[:row * height]) if depth == 8 else bytes(
+            b ^ 0xFF for b in pixels[:row * height])
+    return "image/png", _png(width, height, depth, color, pixels, palette)
+
+
+def _images(resources, seen: set, depth: int = 0) -> list:
+    """The images a page draws, and those in the forms it draws (a scanner may wrap its page in one)."""
+    out = []
+    xobjects = (resources or {}).get("/XObject") if resources else None
+    for ref in (xobjects.get_object() if xobjects is not None else {}).values():
+        x = ref.get_object()
+        if id(x) in seen:
+            continue
+        seen.add(id(x))
+        if x.get("/Subtype") == "/Image":
+            out.append(x)
+        elif x.get("/Subtype") == "/Form" and depth < 3:
+            out += _images(x.get("/Resources"), seen, depth + 1)
+    return out
+
+
+def pdf_pages(data: bytes) -> list[str] | None:
+    """Each page's words (its text layer; ``""`` for a scan's page or a blank one), of a PDF's first
+    :data:`MAX_PAGES` pages: as many as it has, up to that. None for a file that is not a PDF, or one pypdf cannot
+    read (a password, a broken file)."""
+    reader = _pdf(data) if data[:5] == b"%PDF-" else None
+    if reader is None:
+        return None
+    try:
+        return [(p.extract_text() or "").strip() for p in reader.pages[:MAX_PAGES]]
+    except Exception:  # pypdf raises many kinds for a file it cannot read
+        return None
+
+
+def pdf_page_count(data: bytes) -> int | None:
+    """How many pages a PDF has (all of them, not only those read here); None for another file, or one pypdf cannot
+    read."""
+    reader = _pdf(data) if data[:5] == b"%PDF-" else None
+    try:
+        return len(reader.pages) if reader is not None else None
+    except Exception:
+        return None
+
+
+def pdf_part(data: bytes, first: int, last: int) -> bytes:
+    """A PDF of pages ``first`` to ``last`` (from 1) of this one, as they are: their words and pictures are not
+    changed. A range the file does not have raises ValueError."""
+    from pypdf import PdfWriter
+    reader = _pdf(data)
+    if reader is None or not 1 <= first <= last <= len(reader.pages):
+        raise ValueError(f"the file has no pages {first} to {last}")
+    writer = PdfWriter()
+    for page in reader.pages[first - 1:last]:
+        writer.add_page(page)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def scanned_pages(data: bytes) -> int:
+    """How many of a PDF's first :data:`MAX_PAGES` pages are pictures with no words (a scan's); 0 for a file that is
+    not a PDF or cannot be read. Nothing is decoded: :func:`page_pictures` takes the pictures out."""
+    reader = _pdf(data)
+    n = 0
+    try:
+        for page in (reader.pages[:MAX_PAGES] if reader is not None else ()):
+            if not (page.extract_text() or "").strip() and _images(page.get("/Resources"), set()):
+                n += 1
+    except Exception:
+        pass
+    return n
+
+
+def page_pictures(data: bytes) -> tuple[list[dict], list[int]]:
+    """``(pictures, unread)``: the pages of a PDF that have no words of their own (a scan's), each as the picture it
+    is (the largest on the page): ``{"page", "contentType", "data"}``, for a model on the premises that reads
+    pictures; ``unread``, the numbers of those pages whose picture cannot be shown from here (an encoding read nowhere
+    here, a colour space other than gray or RGB, over :data:`MAX_PICTURE`). Pages from 1, of the first
+    :data:`MAX_PAGES`. A file that is not a PDF, or one pypdf cannot read, has none."""
+    reader = _pdf(data)
+    if reader is None:
+        return [], []
+    pictures, unread = [], []
+    try:
+        for n, page in enumerate(reader.pages[:MAX_PAGES], 1):
+            if (page.extract_text() or "").strip():
+                continue  # a page of words is read as words
+            images = _images(page.get("/Resources"), set())
+            if not images:
+                continue  # a blank page
+            x = max(images, key=lambda i: int(i.get("/Width", 0)) * int(i.get("/Height", 0)))
+            try:
+                got = _picture_of(x)
+            except Exception:
+                got = None
+            if got is None or len(got[1]) > MAX_PICTURE:
+                unread.append(n)
+            else:
+                pictures.append({"page": n, "contentType": got[0], "data": got[1]})
+    except Exception:  # a page pypdf cannot read: what was read so far stands
+        pass
+    return pictures, unread
 
 
 def text_of(data: bytes, name: str = "", content_type: str = "") -> str | None:

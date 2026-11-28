@@ -78,6 +78,81 @@ later change of the default moves no agent. `model = "standin"` answers from the
 `vision_model` names the model a picture is shown to, and `reading_model` the one a picture is read with first
 ([workflows.md](workflows.md#context-what-work-reads)).
 
+### Models off the premises (`[[models.hosted]]`)
+
+Some models send what they are given off the premises:
+
+- Claude, through the Anthropic API (`anthropic/<model>`);
+- an Ollama model whose name ends in `cloud`, or an Ollama server that is not on the premises;
+- a LiteLLM route that does not go to a server on the premises. The hub asks the proxy's `/model/info` where each
+  route goes; a route it cannot place counts as off the premises.
+
+An agent uses one only when both of these hold:
+
+1. The hub's server allows it: `PRACTICEHUB_ALLOW_EXTERNAL_MODELS=1`.
+2. The practice's pack lists it for that agent:
+
+```toml
+[[models.hosted]]
+provider = "Anthropic"
+region = "outside Canada"              # where it works on the data, as the pages say it
+models = ["anthropic/claude-opus-5-5"]
+agents = ["tax-agent", "bookkeeping-agent"]
+```
+
+**A file stays on the premises.** What goes off the premises is a record's values, never a file. An agent answered by
+a model off the premises:
+
+- is given, for each file its step carries, what the file is (its name, type and size) and nothing it says: no
+  bytes, no words, no picture, nothing read from it;
+- reads no field filled from a file (`from_file`), on a record or in a step;
+- is refused a file's bytes, through the API too (`access.denied` on the track), and a mention gives it no file's
+  words.
+
+A document is read here: an agent whose models are on the premises (its `reading_model`, then its `model`) reads it,
+and writes what it read into the record's fields; the agent off the premises works from those values. So a vision or
+reading model off the premises is refused, and so is a profile whose `model` is off the premises and that names a
+vision or reading model: a pack that does either does not load.
+
+**Who can change the list.** The list is part of the pack's pinned settings, so only a reviewed upgrade of the pack
+changes it.
+
+**What is refused.** Each of these is refused, whoever asks:
+
+- a profile naming a model off the premises for an agent the pack does not list;
+- a pack whose own agents name an unlisted model.
+
+A new agent added on a model off the premises starts on the hub's local default. The model it asked for is proposed,
+for a second policy owner to approve, like the skills and risk it asked for.
+
+**On the pages.** The agent's page under **Team** offers a listed model with where it goes ("leaves the premises:
+Anthropic, outside Canada"). With the server's switch off:
+
+- the listed model is not offered;
+- a step for an agent on it goes to people, saying why;
+- a chat with it says why it cannot answer.
+
+**On the track.** Each call to a model off the premises is written down:
+
+- For a step, the runner writes `item.model_used` before it gives its answer, through
+  `POST /api/items/<item>/model` as the agent holding the item. The event holds:
+  - the step;
+  - the model asked and the model that served the call;
+  - the provider and region the pack gives for it;
+  - the tokens used;
+  - how the call ended.
+- If that event cannot be written, the item goes to people.
+- For a chat turn, the chat writes `chat.model_used`.
+
+**The residency wording.** `data_residency` stays where the practice keeps its data. When the pack lists a model off
+the premises, the pages no longer say "Data stays in Canada":
+
+- The practice's facts say **Data is kept in** Canada and **Worked on off the premises by** Anthropic, outside
+  Canada (a record's values, never a file).
+- The sidebar says "data is kept in Canada; some values are worked on by Anthropic, outside Canada".
+
+A client hears it on the portal through its privacy text and an upload's `notice` ([portal.md](portal.md)).
+
 **Design the data classes first.** They decide what each agent can ever see. Give every agent the narrowest grants
 that let it do its job. A scheduling agent needs demographics and appointments, nothing else.
 
@@ -459,6 +534,7 @@ words = "text"            # the text output field its words go in, as read: the 
 [[reading.form]]          # a kind of document, and the fields read from a picture of one
 says = ["Statement of Remuneration Paid", "T4"]   # known by any of these words, whole, in any case
 fields = ["year", "box_14_employment_income", "box_16_cpp", "box_22_income_tax_deducted"]   # named for what they hold
+always = ["year", "box_14_employment_income"]    # every such document has these: one left out is asked again, alone
 
 [reading.form.answer]     # output fields filled as read: the answering model is not asked them
 amount = "box_14_employment_income"              # takes that field's value
@@ -466,7 +542,10 @@ boxes = { "16" = "box_16_cpp", "22" = "box_22_income_tax_deducted" }   # a text 
 ```
 
 The reading model is asked for each field by its key, so a key says what it holds; it reads best the fields it is
-asked first. A picture whose words are no form's is answered from its words alone. What the form's `answer` names goes
+asked first. A key that names the box's printed number (`box_14_...`) lets the hub check where a value was read
+from: the number written before a value is dropped, and a value that starts with another box's number is not taken
+([workflows.md](workflows.md#context-what-work-reads)). A picture whose words are no form's is answered from its words
+alone. What the form's `answer` names goes
 in the answer as read, whatever the answering model would have written, so a small model cannot copy a value into
 the wrong field; one the step requires that was not read sends the step to a person, unasked. The skill's
 instructions tell the answering model it answers the rest from the file's `reading` (`words`, `fields`), and a guard

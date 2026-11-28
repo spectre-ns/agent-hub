@@ -93,6 +93,10 @@ fields = ["year", "employer_name", "employee_last_name", "employee_first_name", 
           "other_information_box_40_amount", "other_information_box_85_amount", "box_10_province_of_employment",
           "box_28_exempt_cpp_qpp", "box_28_exempt_ei", "box_28_exempt_ppip", "box_29_employment_code",
           "box_50_rpp_registration_number"]
+# Every T4 has these: one left out with the rest is asked for again, alone (asked again for all it left out, a reading
+# model fills boxes the slip does not have).
+always = ["year", "employer_name", "box_14_employment_income", "box_24_ei_insurable_earnings",
+          "box_26_cpp_pensionable_earnings"]
 
 [reading.form.answer]
 year = "year"

@@ -104,6 +104,7 @@ class Pack:
     requires_version: dict = field(default_factory=dict)  # the least version of each it needs ("inventory>=6"): id → "6"
     extensions: dict = field(default_factory=dict)  # (kind, id) -> TOML that adds to another part's type or view
     portal: dict = field(default_factory=dict)      # [portal]: the online booking portal (``practicehub/portal.py``)
+    models: dict = field(default_factory=dict)      # [[models.hosted]]: models off the premises, and who may use them
 
     @property
     def name(self) -> str:
@@ -255,8 +256,10 @@ def parse_reading(r, output: list) -> tuple[dict | None, list[str]]:
     (each a key the reading model fills, named for what it holds: ``box_14_employment_income``). Its ``answer``: the
     output fields given as read, which the answering model is not asked: an output takes one field's value
     (``amount = "box_14_employment_income"``), and a text output takes a line, ``label: value``, for each of its
-    fields that was read (``boxes = { "16" = "box_16_cpp" }``). A picture whose words are no form's is answered from
-    its words alone. ``(reading, problems)``."""
+    fields that was read (``boxes = { "16" = "box_16_cpp" }``). Its ``always``: the fields every document of the form
+    has (a T4's boxes 24 and 26), each of which, not read with the rest, is asked for again, alone (a reading model
+    asked many keys at once leaves some out; asked again for all it left out, it fills boxes the document does not
+    have). A picture whose words are no form's is answered from its words alone. ``(reading, problems)``."""
     if r is None:
         return None, []
     if not isinstance(r, dict):
@@ -273,8 +276,8 @@ def parse_reading(r, output: list) -> tuple[dict | None, list[str]]:
     for i, f in enumerate(r.get("form") or []):
         says = f.get("says") if isinstance(f, dict) else None
         keys = f.get("fields") if isinstance(f, dict) else None
-        if not isinstance(f, dict) or sorted(set(f) - {"says", "fields", "answer"}):
-            problems.append(f"reading.form {i + 1}: says, fields and answer, nothing else")
+        if not isinstance(f, dict) or sorted(set(f) - {"says", "fields", "answer", "always"}):
+            problems.append(f"reading.form {i + 1}: says, fields, answer and always, nothing else")
             continue
         if not says or not isinstance(says, list) or not all(isinstance(w, str) and w.strip() for w in says):
             problems.append(f"reading.form {i + 1}: says is a list of the words a document of this form has")
@@ -299,9 +302,13 @@ def parse_reading(r, output: list) -> tuple[dict | None, list[str]]:
             else:
                 problems.append(f"reading.form {i + 1}: answer.{name} names one of the form's fields, or (a text "
                                 f"field) its lines, each label naming one")
+        always = f.get("always") or []
+        if not isinstance(always, list) or not all(isinstance(k, str) and k in keys for k in always):
+            problems.append(f"reading.form {i + 1}: always lists some of its fields, the ones every such document has")
         if len(problems) == before:
             forms.append({"says": [w.strip() for w in says], "fields": list(keys),
-                          "answer": {k: (dict(v) if isinstance(v, dict) else v) for k, v in answer.items()}})
+                          "answer": {k: (dict(v) if isinstance(v, dict) else v) for k, v in answer.items()},
+                          **({"always": list(always)} if always else {})})
     if not words and not forms and not problems:
         problems.append("reading: name the field its words go in (words), a form to read, or both")
     return ({"words": str(words) if words else None, "forms": forms} if not problems else None), problems
@@ -532,7 +539,8 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
                 events=list(doc.get("events", [])), version=str(doc.get("version") or doc["practice"].get("version", "0")),
                 kind=kind, module_sha256=mod_sha, digest=digest(pack_dir), requires=[r for r, _ in needs],
                 requires_version={r: v for r, v in needs if v},
-                extensions=_merged_ext(layers), portal=dict(doc.get("portal") or {}))
+                extensions=_merged_ext(layers), portal=dict(doc.get("portal") or {}),
+                models=_models(doc.get("models"), f"the {kind} {pack_dir.name}"))
     if any(r.get("id") == "everyone" for r in pack.roles):
         raise ValueError("roles: 'everyone' is reserved: [grants.everyone] gives every member read access")
     if set(pack.grants.get("everyone", {})) - {"read"}:
@@ -564,7 +572,79 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         problems = check_config(pack)
         if problems:
             raise ValueError(f"the practice {pack_dir.name}: [portal]: " + "; ".join(problems))
+        _check_hosted_agents(pack)
     return pack
+
+
+HOSTED_BACKENDS = ("anthropic", "litellm", "ollama")  # a backend whose models may be listed as hosted
+
+
+def _models(doc, where: str) -> dict:
+    """``[[models.hosted]]``: the models off the premises the practice has decided its data may be sent to, and the
+    agents that may use each. Each names its ``provider`` and ``region`` (shown wherever the model is picked), its
+    ``models`` (``backend/name``, as a profile names them) and its ``agents`` (member ids). A model off the premises
+    that no entry lists for an agent is refused for it, in its profile and when it is used, whatever the hub's
+    ``PRACTICEHUB_ALLOW_EXTERNAL_MODELS`` says: both must allow it. It is pinned with the pack's other settings, so
+    it changes only by a reviewed pack upgrade."""
+    if doc is None:
+        return {}
+    if not isinstance(doc, dict) or set(doc) - {"hosted"}:
+        raise ValueError(f"{where}: [models] holds only [[models.hosted]] entries")
+    hosted, seen = [], {}
+    for n, e in enumerate(doc.get("hosted") or [], 1):
+        at = f"{where}: models.hosted entry {n}"
+        if not isinstance(e, dict) or set(e) - {"provider", "region", "models", "agents"}:
+            raise ValueError(f"{at}: an entry names provider, region, models and agents, nothing else")
+        provider, region = str(e.get("provider") or "").strip(), str(e.get("region") or "").strip()
+        if not provider or not region:
+            raise ValueError(f"{at}: say who the provider is and where it reads the data (provider, region)")
+        specs, agents = e.get("models") or [], e.get("agents") or []
+        if not isinstance(specs, list) or not specs or not all(isinstance(x, str) for x in specs):
+            raise ValueError(f"{at}: models is a list of the models it allows (backend/name)")
+        if not isinstance(agents, list) or not all(isinstance(x, str) and x.strip() for x in agents):
+            raise ValueError(f"{at}: agents is a list of the agents (member ids) that may use them")
+        for spec in specs:
+            backend, _, name = spec.partition("/")
+            if backend not in HOSTED_BACKENDS or not name:
+                raise ValueError(f"{at}: {spec!r} is not a model (backend/name; backend is "
+                                 f"{', '.join(HOSTED_BACKENDS)})")
+            if spec in seen:
+                raise ValueError(f"{at}: {spec} is listed already, in entry {seen[spec]}")
+            seen[spec] = n
+        hosted.append({"provider": provider, "region": region, "models": list(specs),
+                       "agents": sorted({a.strip() for a in agents})})
+    return {"hosted": hosted} if hosted else {}
+
+
+def hosted_for(models: dict | None, agent_id: str) -> dict[str, dict]:
+    """The models off the premises an agent may use, by the practice's ``[[models.hosted]]``: ``{spec: {provider,
+    region}}``. None for one it does not list."""
+    return {spec: {"provider": e["provider"], "region": e["region"]}
+            for e in (models or {}).get("hosted") or [] if agent_id in e["agents"] for spec in e["models"]}
+
+
+def _check_hosted_agents(pack: Pack) -> None:
+    """An agent the practice adds (or a module adds) that names a Claude model is one ``[[models.hosted]]`` lists for
+    it: a pack does not put an agent on a model off the premises without saying so. A document is read on the
+    premises: no agent's vision or reading model is Claude, and one answered by Claude names neither."""
+    for part in pack.all_parts():
+        for m in part.members:
+            if m.get("kind") != "agent":
+                continue
+            allowed, profile = hosted_for(pack.models, m.get("id", "")), m.get("profile") or {}
+            where = f"the practice {pack.dir.name}: the agent {m.get('id')}"
+            for key in ("vision_model", "reading_model"):
+                spec = str(profile.get(key) or "")
+                if spec.startswith("anthropic/"):
+                    raise ValueError(f"{where} names {spec} as its {key}: a document is read on the premises, by a "
+                                     "model here")
+            spec = str(profile.get("model") or "")
+            if spec.startswith("anthropic/") and spec not in allowed:
+                raise ValueError(f"{where} names {spec} as its model, which sends practice data off the premises: "
+                                 "list it for the agent in [[models.hosted]]")
+            if spec.startswith("anthropic/") and (profile.get("vision_model") or profile.get("reading_model")):
+                raise ValueError(f"{where} is answered by {spec}, off the premises, so it is shown no document: it "
+                                 "names no vision_model or reading_model")
 
 
 REQUIRE = re.compile(r"\s*([a-z][a-z0-9-]*)\s*(?:>=\s*(\d+(?:\.\d+)*))?\s*")

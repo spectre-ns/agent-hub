@@ -23,6 +23,8 @@ import re
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
+from practicehub.fields import FOR_A_PERSON  # a check's problem that is a person's to see to, not the model's
+
 # =====================================================================================================================
 # FOUNDATION
 # =====================================================================================================================
@@ -866,8 +868,10 @@ def guard_t1_draft(values, ctxview):
 
 
 # words an agent writing a picture's words uses about what it saw, never printed on a slip: a transcription that says
-# the picture was hard to read is not a reading anyone can check, and goes to a person
-UNSURE = re.compile(r"\[[^\]\n]*\]|\b(?:blurr(?:y|ed)|unclear|illegible|unreadable|faded|smudged|legible enough|"
+# the picture was hard to read is not a reading anyone can check, and goes to a person (a scan's [page N] lines are
+# the hub's, where its pages begin)
+UNSURE = re.compile(r"\[(?!page \d+\])[^\]\n]*\]|"
+                    r"\b(?:blurr(?:y|ed)|unclear|illegible|unreadable|faded|smudged|legible enough|"
                     r"hard to (?:read|make out|see)|difficult to (?:read|make out|see)|can(?:not|'t) (?:read|make out|see)|"
                     r"partly|partially|not (?:sure|certain)|uncertain|possibly|probably|appears? to (?:be|read|say)|"
                     r"seems? to (?:be|read|say)|i think)\b", re.I)
@@ -929,6 +933,88 @@ def guard_slip_extract(values, ctxview, hub=None):
                             f"{_money(boxes[box])}; put it in {field}")
     if agent and kind == "T4" and typed and not own:
         problems += t4_read_problems(values, typed, hub)
+    if agent and hub is not None and not problems:
+        problems += slip_person_problems(values, slip, text, hub)
+    return problems
+
+
+# What an agent's reading of a slip is held to that is not the reading's to fix: whose the slip is, whether the client
+# already has it, and whether it is for a year the firm is doing. Each is for a person (FOR_A_PERSON): asked again, a
+# model would only change what it read to get past it. A slip issued to a person names them (a receipt for medical
+# care or a donation may be a family member's, and is not checked); a year is checked on a slip that is the year's
+# income or its notice (a receipt is claimed in another year often: an RRSP's first 60 days, a donation carried): it
+# is the year just ended (whose slips come before its return is open), or one the firm has a return for.
+ISSUED = {"T4", "T4A", "T4A-P", "T4A-OAS", "T4E", "T5", "T3", "T5008", "T2202", "NOA"}
+NAMED = ISSUED | {"RRSP"}
+FAMILY = {"spouse", "common-law-partner", "dependant"}
+
+
+def _family(hub, client_ref) -> list[dict]:
+    """The client and the people of their family the firm has on file (spouse, partner, dependants), as clients."""
+    out, seen = [], {client_ref}
+    for r in hub.records.search("Relationship", limit=None):
+        if r.get("kind") not in FAMILY or r.get("ended"):
+            continue
+        ends = {_ref(r.get("client")), _ref(r.get("other"))}
+        if client_ref in ends:
+            for other in ends - seen:
+                seen.add(other)
+                rec = _read(hub, other)
+                if rec:
+                    out.append(rec)
+    return [c for c in [_read(hub, client_ref)] if c] + out
+
+
+def _named(words: str, name: str) -> bool:
+    toks = [t for t in re.findall(r"[^\W\d_]+(?:['-][^\W\d_]+)*", name) if len(t) > 1]
+    found = [bool(re.search(rf"(?<![^\W\d_]){re.escape(t)}(?![^\W\d_])", words, re.I)) for t in toks]
+    return bool(toks) and (found[-1] or all(found))  # the surname, or every part of the name
+
+
+def slip_person_problems(values, slip, words, hub) -> list[str]:
+    """Whose the slip is, whether it is on file already, and its year (see :data:`ISSUED`): [] when nothing is for a
+    person."""
+    client_ref, kind, year = _ref(slip.get("client")), values.get("slip_type"), values.get("year")
+    client = _read(hub, client_ref)
+    if not client or _kind(client, hub.is_a) == "Business":
+        return []
+    problems = []
+    family = _family(hub, client_ref)
+    if kind in NAMED and words and not any(_named(words, str(c.get("name") or "")) for c in family):
+        problems.append(f"{FOR_A_PERSON}the {kind} does not name {client.get('name')} (or their family on file): it "
+                        f"may be someone else's; a person sees whose it is")
+    sins = {re.sub(r"\D", "", str(c.get("sin") or "")) for c in family} - {""}
+    if sins and words and re.search(r"social insurance|\bSIN\b", words, re.I):
+        bns = [m.span() for m in BN.finditer(words)]
+        for m in SIN.finditer(words):
+            digits = re.sub(r"\D", "", m.group(0))
+            if _luhn(digits) and digits not in sins and not any(a <= m.start() < b for a, b in bns):
+                problems.append(f"{FOR_A_PERSON}the {kind or 'slip'} carries a social insurance number that is not "
+                                f"{client.get('name')}'s (nor their family's on file): a person sees whose it is")
+                break
+    try:
+        this_year = hub.engine.now().year
+    except Exception:  # noqa: BLE001 - no clock to say what is the future
+        this_year = None
+    if year is not None and this_year is not None and int(year) > this_year:
+        problems.append(f"{FOR_A_PERSON}the slip is for {year}, which has not ended: a person sees what it is")
+    elif year is not None and kind in ISSUED and (this_year is None or int(year) != this_year - 1):
+        years = sorted({r.get("year") for r in _client_records(hub, client_ref, "T1Return")
+                        if r.get("status") != "withdrawn" and r.get("year") is not None})
+        if years and int(year) not in years:
+            problems.append(f"{FOR_A_PERSON}the {kind} is for {year}, and the firm has no {year} return for "
+                            f"{client.get('name')} (it has {', '.join(map(str, years))}): a person sees to it")
+    if kind in ISSUED and year is not None and _dec(values.get("amount")) is not None:
+        issuer = str(values.get("issuer") or "").strip().casefold()
+        for s in _client_records(hub, client_ref, "TaxSlip"):
+            if s.get("id") != slip.get("id") and s.get("status") == "extracted" and s.get("slip_type") == kind \
+                    and s.get("year") == year and str(s.get("issuer") or "").strip().casefold() == issuer \
+                    and _dec(s.get("amount")) == _dec(values.get("amount")):
+                other = f"TaxSlip/{s['id']}"
+                problems.append(f"{FOR_A_PERSON}the client already has this {kind} on file: "
+                                f"{hub.key_of(other) or other} ({slip_key(s)} {year}, {_money(s.get('amount'))}); a "
+                                f"person sees whether it is the same slip sent twice")
+                break
     return problems
 
 
@@ -1115,7 +1201,9 @@ def standin_t1_organizer(ctx, is_a=None):
     lines = "\n".join(f"- {k}" for k in expected) or "- every slip and receipt you received for the year"
     body = (f"Hello {_first_name(client, is_a)},\n\nIt is time to prepare your {year} return. Last year we had:\n{lines}\n\n"
             "Please send this year's, and anything new: a new job, investments, a property sold, RRSP contributions, "
-            "childcare, medical expenses or donations. Upload them on our portal or reply to this email.\n\n"
+            "childcare, medical expenses or donations, and your bank and investment statements. Send them all on "
+            "our client portal, as PDFs or photos (several scanned together in one PDF are fine: we sort them), or "
+            "bring them to the office.\n\n"
             f"Your filing deadline is {ret.get('due_date') or 'April 30'}.\n\n{FIRM}")
     return {"expected_slips": expected, "missing_slips": missing, "subject": f"Your {year} tax organizer",
             "body": body, "summary": f"Organizer for {year}: {len(expected)} slip(s) expected from last year, "
@@ -1288,6 +1376,253 @@ T1_SUMMARIES = {"T1Return": _summary_t1, "TaxSlip": _summary_slip}
 
 
 # =====================================================================================================================
+# DOCUMENTS: a file a client sent, sorted by its pages into the slips in it (document-intake)
+# =====================================================================================================================
+# What a part of a document can be: a slip, receipt or notice (a TaxSlip of that kind), or a statement (a bank, card or
+# investment statement, kept for the books, not a slip). ``document``: a part the hub did not sort (a photo, a page of
+# one), read as a slip, whose reading says what it is.
+SORT_KINDS = ("T4", "T4A", "T4A-P", "T4A-OAS", "T4E", "T5", "T3", "T5008", "T2202", "RRSP", "donation", "medical",
+              "childcare", "business-income", "NOA", "statement", "other")
+PART_KINDS = (*SORT_KINDS, "document")
+STATEMENT = re.compile(r"\b(?:opening|closing|previous|new|ending|beginning) balance\b|\bbalance forward\b|"
+                       r"\bstatement period\b|\baccount statement\b|\bstatement of account\b", re.I)
+CONTINUES = {"statement", "NOA", "business-income"}  # kinds whose next page, of the same kind, is more of the same
+PART = re.compile(r"^\s*(\d+)(?:\s*-\s*(\d+))?\s*:\s*([A-Za-z0-9-]+)\s*$")
+
+
+def parse_parts(parts) -> tuple[list[tuple[int, int, str]], list[str]]:
+    """``(parts, problems)``: a document's parts, each ``first-last: kind`` (or ``page: kind``) as
+    ``(first, last, kind)``, and what is wrong with how they are written."""
+    lines = parts if isinstance(parts, list) else str(parts or "").splitlines()
+    out, problems = [], []
+    for line in (str(x).strip() for x in lines):
+        if not line:
+            continue
+        m = PART.match(line.split("→", 1)[0])
+        kind = next((k for k in PART_KINDS if m and k.lower() == m.group(3).lower()), None)
+        if not m:
+            problems.append(f"{line!r} is not a part: write its pages, then what they are (1: T4, 2-3: statement)")
+        elif not kind:
+            problems.append(f"{line!r}: {m.group(3)!r} is not a kind of part; it is one of {', '.join(SORT_KINDS)}")
+        else:
+            first, last = int(m.group(1)), int(m.group(2) or m.group(1))
+            if last < first:
+                problems.append(f"{line!r}: its pages run backwards")
+            else:
+                out.append((first, last, kind))
+    return out, problems
+
+
+def parts_problems(parts: list[tuple[int, int, str]], pages: int | None) -> list[str]:
+    """What is wrong with how a document's pages are parted: every page in one part, in order, from 1 to the last."""
+    if not parts:
+        return ["say what is on which pages: one part a line (1: T4)"]
+    problems, at = [], 1
+    for first, last, kind in parts:
+        if first > at:
+            problems.append(f"{_page_word(at, first - 1)} in no part: every page is in one")
+        elif first < at:
+            problems.append(f"page {first} is in two parts: each page is in one, in order")
+        at = max(at, last + 1)
+    if pages and at - 1 > pages:
+        problems.append(f"the document has {pages} page(s), and the parts go to page {at - 1}")
+    elif pages and at - 1 < pages:
+        problems.append(f"{_page_word(at, pages)} in no part: every page is in one, to the last")
+    return problems
+
+
+def _pages(first, last) -> str:
+    return f"{first}" if first == last else f"{first}-{last}"
+
+
+def _page_word(first, last) -> str:
+    return f"page {first} is" if first == last else f"pages {first}-{last} are"
+
+
+def _page_kind(words: str) -> str | None:
+    """What a page is by its words alone: a notice of assessment, a statement, a slip or receipt, or None."""
+    if SLIP_PATTERNS[0][1].search(words):  # a notice of assessment speaks of balances too
+        return "NOA"
+    if STATEMENT.search(words):
+        return "statement"
+    return next((k for k, rx in SLIP_PATTERNS if rx.search(words)), None)
+
+
+def sort_by_words(pages: list[str]) -> list[tuple[int, int, str]] | None:
+    """The parts of a PDF whose pages have words, from those words, or None when a page leaves it unsure (a page
+    with amounts on it that says nothing of what it is), for the documents agent to sort. A page that says what it is
+    starts a part, unless it is more of a part of its kind (a statement's next page, a slip's back, with no amounts);
+    a page that says nothing, and has no amounts on it (instructions, a blank back), goes on from the one before."""
+    parts: list[list] = []
+    for n, words in enumerate(pages, 1):
+        kind, amounts = _page_kind(words), bool(MONEY.search(words))
+        if parts and (kind is None and not amounts or kind == parts[-1][2] and (kind in CONTINUES or not amounts)):
+            parts[-1][1] = n  # more of the part before
+        elif kind is None:
+            return None  # a first page that says nothing, or amounts that say nothing of what they are
+        else:
+            parts.append([n, n, kind])
+    return [tuple(p) for p in parts] or None
+
+
+def _doc_file(hub, doc) -> tuple[bytes, dict] | None:
+    att = doc.get("file") if isinstance(doc.get("file"), dict) else None
+    got = hub.db.get_file(att["blob"]) if att and att.get("blob") else None
+    return (got[0], att) if got else None
+
+
+def act_t1_document_check(engine, run, step, params, actor):
+    """t1.document_check (a document's run, as it is received): whether it is new, how many pages it has, and what is
+    on which, when its words say so. A file the client already sent (the same bytes, on another of their documents
+    or slips) is a duplicate (``duplicate_of``), and goes no further. A photo, or a single page, is one part, read as
+    a slip. A PDF whose every page has words is sorted from them, here (:func:`sort_by_words`); when they leave it
+    unsure, its words are written on the document page by page, each after [page N], and the documents agent sorts it.
+    A scan of several pages is sorted by the documents agent, whose models read its pages on the premises. One with
+    pages of words and pages that are pictures, or one too long or locked to read here, is sorted by a person
+    (``by_hand``: why)."""
+    from practicehub import filetext
+    hub, ref = engine.hub, run["record"]
+    doc = _read(hub, ref)
+    got = _doc_file(hub, doc)
+    if got is None:
+        raise ValueError(f"{hub.key_of(ref) or ref} has no file to sort")
+    data, att = got
+    client = _ref(doc.get("client"))
+    for rtype in ("ReceivedDocument", "TaxSlip"):  # the same bytes, sent before
+        for r in _client_records(hub, client, rtype):
+            other = f"{rtype}/{r['id']}"
+            if other != ref and r.get("status") != "rejected" and (r.get("file") or {}).get("blob") == att["blob"]:
+                note = f"The same file as {hub.key_of(other) or other}, already on file: not sorted again."
+                _set(hub, actor, ref, run, duplicate_of=other, note=note)
+                return {"duplicate_of": other, "parts": None, "by_hand": None, "pages": None, "summary": note}
+    words = filetext.pdf_pages(data)
+    pages = filetext.pdf_page_count(data) or 1
+    parts = by_hand = None
+    if words is None:  # a photo, or a file of words that is not a PDF: one part
+        if data[:5] == b"%PDF-":
+            by_hand = "the PDF cannot be read here (locked or broken): a person sorts it"
+        else:
+            kind = _page_kind(filetext.text_of(data, att.get("name") or "", att.get("contentType") or "") or "")
+            parts = [f"1: {kind or 'document'}"]
+    elif pages > filetext.MAX_PAGES:
+        by_hand = f"it has {pages} pages, more than the {filetext.MAX_PAGES} read here: a person sorts it"
+    elif all(not w for w in words):  # a scan
+        parts = ["1: document"] if pages == 1 else None
+    elif any(not w for w in words) and filetext.scanned_pages(data):
+        scans = [str(n) for n, w in enumerate(words, 1) if not w]
+        by_hand = (f"page{'s' if len(scans) > 1 else ''} {', '.join(scans)} {'are' if len(scans) > 1 else 'is a'} "
+                   f"picture{'s' if len(scans) > 1 else ''}, and the rest have words: a person sorts it")
+    else:
+        sorted_ = [(1, 1, _page_kind(words[0]) or "document")] if pages == 1 else sort_by_words(words)
+        parts = [f"{_pages(a, b)}: {k}" for a, b, k in sorted_] if sorted_ else None
+    extra = {}
+    if parts is None and not by_hand and words and any(words):  # the agent sorts it from its words, page by page
+        extra["text"] = "\n\n".join(f"[page {n}]\n{w}" for n, w in enumerate(words, 1))
+    if by_hand:
+        extra["note"] = f"To sort by hand: {by_hand}."
+    _set(hub, actor, ref, run, pages=pages, **extra)  # the edge out moves it on: the workflow says where
+    summary = (f"To sort by hand: {by_hand}." if by_hand else
+               f"{pages} page(s): " + ", ".join(parts) + "." if parts else
+               f"{pages} pages, for the documents agent to sort.")
+    return {"duplicate_of": None, "parts": parts, "by_hand": by_hand, "pages": pages, "summary": summary}
+
+
+def act_t1_document_split(engine, run, step, params, actor):
+    """t1.document_split: each part of a sorted document that is a slip, receipt or notice becomes a slip of its own
+    (a TaxSlip of the client, of those pages of the file, ``document`` naming where it came from), which slip-intake
+    reads; a statement is kept on the document, for the books. The document then says what is in it, and which slip
+    was made of which pages (``parts``, ``slips``). ``words``: what was read of a scan's pages, kept on the document."""
+    from practicehub import filetext
+    hub, ref = engine.hub, run["record"]
+    doc = _read(hub, ref)
+    got = _doc_file(hub, doc)
+    parts, problems = parse_parts(params.get("parts"))
+    problems += parts_problems(parts, doc.get("pages")) if not problems else []
+    if got is None or problems:
+        raise ValueError(f"{hub.key_of(ref) or ref} cannot be split: " + ("; ".join(problems) or "it has no file"))
+    data, att = got
+    key = hub.key_of(ref) or ref
+    stem = re.sub(r"\.[A-Za-z0-9]{1,5}$", "", att.get("name") or "document")
+    whole = len(parts) == 1
+    lines, slips = [], []
+    for first, last, kind in parts:
+        pages = _pages(first, last)
+        if kind == "statement":
+            lines.append(f"{pages}: statement (kept for the books)")
+            continue
+        what = "The whole of" if whole else f"Page{'s' if first != last else ''} {pages} of"
+        if whole:
+            part = att
+        else:
+            part = hub.add_file(actor, "TaxSlip", filetext.pdf_part(data, first, last), f"{stem} p{pages}.pdf",
+                                "application/pdf")
+        slip = hub.create_record(actor, "TaxSlip", {
+            "client": doc["client"], "status": "received", "source": doc.get("source") or "upload",
+            "received_on": doc.get("received_on") or _today(engine).isoformat(), "file": part, "document": ref,
+            "note": f"{what} {key}, sorted as {kind}."}, run_id=run["id"])
+        sref = f"TaxSlip/{slip['id']}"
+        slips.append(sref)
+        lines.append(f"{pages}: {kind} → {hub.key_of(sref) or sref}")
+    extra = {}
+    words = str(params.get("words") or "").strip()
+    if words and not str(doc.get("text") or "").strip():
+        extra["text"] = words
+    _set(hub, actor, ref, run, parts="\n".join(lines), slips=slips, **extra)
+    held = sum(1 for p in parts if p[2] == "statement")
+    return {"slips": slips, "summary": f"{len(slips)} slip(s) made of {key}"
+                                       + (f"; {held} statement(s) kept for the books" if held else "") + "."}
+
+
+def guard_document_sort(values, ctxview, hub=None):
+    """The parts are written as parts (``1: T4``, ``2-3: statement``), each of a kind a part is, and every page of the
+    document is in one, in order, to the last. An agent sorts what it read: each page of a scan was read (its words
+    are after [page N]); a page that was not is for a person, who sees the file."""
+    ctx = ctxview.get("context") or {}
+    doc = next(iter(ctx.get("record:client-documents") or []), {})
+    pages = doc.get("pages")
+    parts, problems = parse_parts(values.get("parts"))
+    agent = (ctxview.get("by") or {}).get("kind") == "agent"
+    if agent:
+        problems += [f"{k!r} is the hub's word for a part it did not sort; say what it is ({', '.join(SORT_KINDS)})"
+                     for _, _, k in parts if k == "document"]
+    if not problems:
+        problems += parts_problems(parts, pages)
+    words = str(values.get("text") or "") + "\n" + str(doc.get("text") or "")
+    if agent and pages:
+        unread = [str(n) for n in range(1, int(pages) + 1) if not re.search(rf"^\[page {n}\]$", words, re.M)]
+        if unread:
+            problems.append(f"{FOR_A_PERSON}page{'s' if len(unread) > 1 else ''} {', '.join(unread)} of "
+                            f"{pages} could not be read here, so the document is sorted by a person, who sees the file")
+    return problems
+
+
+def standin_document_sort(ctx):
+    """Stands in for the documents agent sorting a document: by each page's words, as the hub would."""
+    doc = next(iter(_recs(ctx, "client-documents", "ReceivedDocument")), None) or {}
+    text = str(doc.get("text") or "")
+    pages = re.split(r"^\[page \d+\]\n?", text, flags=re.M)[1:]
+    got = sort_by_words([p.strip() for p in pages]) if pages else None
+    if not got:
+        return {"answer": {}, "escalate": True, "reason": "what is on which page is not clear from its words: a "
+                                                          "person sorts it, from the file"}
+    parts = [f"{_pages(a, b)}: {k}" for a, b, k in got]
+    return {"parts": parts, "summary": f"{len(parts)} part(s): {', '.join(parts)}."}
+
+
+def _summary_doc(rec):
+    if rec.get("status") == "rejected":
+        return "already on file" if rec.get("duplicate_of") else None
+    n = len(rec.get("slips") or [])
+    return f"{n} slip(s) made of it" if rec.get("status") == "sorted" else None
+
+
+DOC_ACTIONS = {"t1.document_check": act_t1_document_check, "t1.document_split": act_t1_document_split}
+DOC_GUARDS = {"document-sort": guard_document_sort}
+DOC_STANDINS = {"document-sort": standin_document_sort}
+DOC_SUMMARIES = {"ReceivedDocument": _summary_doc}
+
+
+# =====================================================================================================================
 # BOOKS: monthly bookkeeping (placeholder: the bookkeeping section adds its own registries here)
 # =====================================================================================================================
 BOOKS_ACTIONS: dict = {}
@@ -1320,11 +1655,13 @@ GST_PAYROLL_SUMMARIES: dict = {}
 # =====================================================================================================================
 # What the hub reads: every section's registries, merged
 # =====================================================================================================================
-ACTIONS = {**FOUNDATION_ACTIONS, **T1_ACTIONS, **BOOKS_ACTIONS, **T2_ACTIONS, **GST_PAYROLL_ACTIONS}
+ACTIONS = {**FOUNDATION_ACTIONS, **T1_ACTIONS, **DOC_ACTIONS, **BOOKS_ACTIONS, **T2_ACTIONS, **GST_PAYROLL_ACTIONS}
 PROVIDERS = {**FOUNDATION_PROVIDERS, **T1_PROVIDERS, **BOOKS_PROVIDERS, **T2_PROVIDERS, **GST_PAYROLL_PROVIDERS}
-GUARDS = {**FOUNDATION_GUARDS, **T1_GUARDS, **BOOKS_GUARDS, **T2_GUARDS, **GST_PAYROLL_GUARDS}
-STANDINS = {**FOUNDATION_STANDINS, **T1_STANDINS, **BOOKS_STANDINS, **T2_STANDINS, **GST_PAYROLL_STANDINS}
-SUMMARIES = {**FOUNDATION_SUMMARIES, **T1_SUMMARIES, **BOOKS_SUMMARIES, **T2_SUMMARIES, **GST_PAYROLL_SUMMARIES}
+GUARDS = {**FOUNDATION_GUARDS, **T1_GUARDS, **DOC_GUARDS, **BOOKS_GUARDS, **T2_GUARDS, **GST_PAYROLL_GUARDS}
+STANDINS = {**FOUNDATION_STANDINS, **T1_STANDINS, **DOC_STANDINS, **BOOKS_STANDINS, **T2_STANDINS,
+            **GST_PAYROLL_STANDINS}
+SUMMARIES = {**FOUNDATION_SUMMARIES, **T1_SUMMARIES, **DOC_SUMMARIES, **BOOKS_SUMMARIES, **T2_SUMMARIES,
+             **GST_PAYROLL_SUMMARIES}
 def upgrade_rates_are_records(hub, actor):
     """1.7: the rates the pack had in its code (the 2025 brackets, CPP, EI and HST) are TaxRate records, so a hub the
     pack upgrades has the rates its returns and invoices are worked out with. None until the TaxRate type is in
@@ -1407,9 +1744,63 @@ def upgrade_documents_agent_reads(hub, actor):
             "rates_made": seed_rates(hub, actor, kinds={"cpp2"})}
 
 
+# 1.12: the models the firm's agents move to, off the premises (the pack's [[models.hosted]] lists them for these
+# agents): the tax and bookkeeping agents work with Opus, from the figures the documents agent reads here (it keeps
+# its models on the premises: a document never leaves). Proposed, never put in force by the pack alone.
+CLAUDE_PROFILES = {
+    "tax-agent": {"model": "anthropic/claude-opus-5-5"},
+    "bookkeeping-agent": {"model": "anthropic/claude-opus-5-5"},
+}
+
+
+def upgrade_agents_work_with_claude(hub, actor):
+    """1.12: each agent ``CLAUDE_PROFILES`` names is proposed its model off the premises, for a policy owner to
+    approve (another than whoever accepts the upgrade may, as for any profile): only where the firm's pinned
+    settings list it for that agent, the agent is here, and neither its profile nor a proposal waiting has it already.
+    A proposal waiting keeps what else it changes. Nothing is sent anywhere until the hub's server allows it too."""
+    proposed, unlisted = [], []
+    for mid, change in CLAUDE_PROFILES.items():
+        row = hub.db.members.get(mid)
+        if row is None:
+            continue
+        listed = hub.hosted_models(mid)
+        if any(v and v not in listed for v in change.values()):
+            unlisted.append(mid)
+            continue
+        have = row.get("profile") or {}
+        waiting = (hub.agent_profile_proposal(mid) or {}).get("profile") or {}
+        if all((waiting or have).get(k, "") == v for k, v in change.items()):
+            continue
+        hub.propose_agent_profile(actor, mid, {**waiting, **change},
+                                  "Accounting office 1.12: returns and books are worked with Anthropic's Claude, "
+                                  "outside Canada, from the figures read here from the documents (which stay here); "
+                                  "people review and a partner signs every return, as before")
+        proposed.append(mid)
+    return {"profiles_proposed": len(proposed), **({"not_listed": unlisted} if unlisted else {})}
+
+
+def upgrade_documents_agent_sorts(hub, actor):
+    """1.13: the documents agent sorts the pages of a document a client sent (``document-sort``): the skill is
+    proposed for a policy owner to approve, beside the skills it has (or a proposal waiting gives it), where the agent
+    is here and has it in neither. A document it cannot sort goes to a person until then."""
+    row = hub.db.members.get("documents-agent")
+    if row is None or hub.pack.skills.get("document-sort") is None:
+        return {"profiles_proposed": 0}
+    waiting = (hub.agent_profile_proposal("documents-agent") or {}).get("profile") or {}
+    skills = list(waiting.get("skills") or (row.get("profile") or {}).get("skills") or [])
+    if "document-sort" in skills:
+        return {"profiles_proposed": 0}
+    hub.propose_agent_profile(actor, "documents-agent", {**waiting, "skills": [*skills, "document-sort"]},
+                              "Accounting office 1.13: the documents agent sorts the pages of a document a client "
+                              "sent into the slips in it, from the words read from them here")
+    return {"profiles_proposed": 1}
+
+
 UPGRADES = {"1.7-rates-are-records": upgrade_rates_are_records, "1.8-clients-by-kind": upgrade_clients_by_kind,
             "1.9-documents-agent-sees": upgrade_documents_agent_sees,
-            "1.10-documents-agent-reads": upgrade_documents_agent_reads}
+            "1.10-documents-agent-reads": upgrade_documents_agent_reads,
+            "1.12-agents-work-with-claude": upgrade_agents_work_with_claude,
+            "1.13-documents-agent-sorts": upgrade_documents_agent_sorts}
 
 
 def summarize(rec: dict, is_a=None) -> str | None:
@@ -1523,24 +1914,26 @@ def blurred_photo(w: int = 96, h: int = 64) -> bytes:
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
-def slip_text(kind: str, year: int, issuer: str, amount: float, tax: float = 0.0) -> str:
-    """The text of a slip as a scanner reads it (what the documents agent reads)."""
-    head = {"T4": ("T4 Statement of Remuneration Paid", "Employer", "14"),
-            "T5": ("T5 Statement of Investment Income", "Payer", "13"),
-            "T4A-P": ("T4A(P) Statement of Canada Pension Plan Benefits", "Issued by", "20"),
-            "T4A-OAS": ("T4A(OAS) Statement of Old Age Security", "Issued by", "18"),
-            "T4E": ("T4E Statement of Employment Insurance Benefits", "Issued by", "14"),
-            "T5008": ("T5008 Statement of Securities Transactions", "Payer", "21")}
+def slip_text(kind: str, year: int, issuer: str, amount: float, tax: float = 0.0, name: str = "") -> str:
+    """The text of a slip as a scanner reads it (what the documents agent reads); ``name``: whom it was issued to."""
+    head = {"T4": ("T4 Statement of Remuneration Paid", "Employer", "14", "Employee"),
+            "T5": ("T5 Statement of Investment Income", "Payer", "13", "Recipient"),
+            "T4A-P": ("T4A(P) Statement of Canada Pension Plan Benefits", "Issued by", "20", "Recipient"),
+            "T4A-OAS": ("T4A(OAS) Statement of Old Age Security", "Issued by", "18", "Recipient"),
+            "T4E": ("T4E Statement of Employment Insurance Benefits", "Issued by", "14", "Recipient"),
+            "T5008": ("T5008 Statement of Securities Transactions", "Payer", "21", "Recipient")}
     if kind in head:
-        title, who, box = head[kind]
-        lines = [title, f"Year: {year}", f"{who}: {issuer}", f"Box {box}: {amount:,.2f}"]
+        title, who, box, to = head[kind]
+        lines = [title, f"Year: {year}", f"{who}: {issuer}", *([f"{to}: {name}"] if name else []),
+                 f"Box {box}: {amount:,.2f}"]
         if tax:
             lines.append(f"Box 22: {tax:,.2f}")
         return "\n".join(lines)
     title = {"RRSP": "RRSP contribution receipt", "donation": "Official receipt for income tax purposes (donation)",
              "medical": "Pharmacy receipt for medical expenses", "childcare": "Child care receipt",
              "business-income": "Statement of business activities (T2125)"}[kind]
-    return "\n".join([title, f"Year: {year}", f"Issued by: {issuer}", f"Amount: {amount:,.2f}"])
+    return "\n".join([title, f"Year: {year}", f"Issued by: {issuer}", *([f"Issued to: {name}"] if name else []),
+                      f"Amount: {amount:,.2f}"])
 
 
 # client -> [(slip type, issuer, amount last year, tax last year, amount this year (None: did not come), tax)]
@@ -1574,8 +1967,8 @@ def _prior_year(hub, name, year, slips):
         if amount is None:
             continue
         s = {"client": cref, "year": year, "status": "extracted", "slip_type": kind, "issuer": issuer,
-             "amount": amount, "tax_deducted": tax or 0.0, "source": "portal", "text": slip_text(kind, year, issuer,
-                                                                                                  amount, tax or 0.0),
+             "amount": amount, "tax_deducted": tax or 0.0, "source": "portal",
+             "text": slip_text(kind, year, issuer, amount, tax or 0.0, name),
              "received_on": f"{year + 1}-03-0{1 + len(made) % 8}", "resourceType": "TaxSlip"}
         hub.create_record(IMPORTER, "TaxSlip", {k: v for k, v in s.items() if k != "resourceType"})
         made.append(s)
@@ -1631,8 +2024,8 @@ def _engage(hub, name, year, previous=None, *, sign=True, answer="approve"):
 
 
 def _upload(hub, name, year, slips, *, only=None):
-    """The client sends this year's slips on the portal (Send us a slip or receipt); the documents agent reads
-    each."""
+    """The client sends this year's slips on the portal (Send us your documents), having read what is done with
+    them (the upload's notice); the documents agent reads each."""
     from practicehub.portal import Portal
     portal = Portal(hub)
     # what the organizer did not expect first: the return is drafted as soon as the expected ones are all in
@@ -1640,7 +2033,9 @@ def _upload(hub, name, year, slips, *, only=None):
         if amount is None or (only is not None and kind not in only):
             continue
         portal.upload(DEMO_CLIENTS[name], "slips",
-                      [(f"{kind.lower()}-{year}.pdf", slip_pdf(slip_text(kind, year, issuer, amount, tax or 0.0)))])
+                      [(f"{kind.lower()}-{year}.pdf",
+                        slip_pdf(slip_text(kind, year, issuer, amount, tax or 0.0, name)))],
+                      noticed=True)
     _agents_work(hub)
 
 
@@ -1686,7 +2081,7 @@ def _file(hub, ref):
 def _notice(hub, name, year, refund, taxable, date_on):
     portal = hub.member("client-portal")
     text = "\n".join(["Notice of Assessment", f"Tax year: {year}", "Issued by: Canada Revenue Agency",
-                      f"Date: {date_on}",
+                      f"Taxpayer: {name}", f"Date: {date_on}",
                       f"Refund: {refund:.2f}" if refund >= 0 else f"Balance owing: {-refund:.2f}",
                       f"Box 26000: {taxable:.2f}"])
     f = hub.add_file(portal, "TaxSlip", slip_pdf(text), f"notice-of-assessment-{year}.pdf", "application/pdf")

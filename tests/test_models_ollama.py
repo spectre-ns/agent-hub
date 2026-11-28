@@ -110,8 +110,9 @@ def test_ollama_lists_its_installed_models_and_which_see(monkeypatch):
 
 
 def test_the_gateway_offers_what_its_servers_serve_and_names_one_that_does_not_answer(monkeypatch):
-    """Ollama's models, LiteLLM's only when its proxy is configured, Claude's only when the practice allows models off
-    the premises, and always ``standin``: what an agent's profile form offers."""
+    """Ollama's models, LiteLLM's only when its proxy is configured, a model off the premises only when the server
+    allows them and the practice's pack lists it (saying for whom, and where it goes), and always ``standin``: what an
+    agent's profile form offers. An Ollama cloud model is off the premises, however near its server."""
     class Served:
         def __init__(self, external, names):
             self.external, self.names = external, names
@@ -121,9 +122,19 @@ def test_the_gateway_offers_what_its_servers_serve_and_names_one_that_does_not_a
                 raise models.ModelError("cannot reach it")
             return [{"name": n, "sees": True} for n in self.names]
 
-    gw = models.ModelGateway(allow_external=False)
-    gw.backends = {"ollama": Served(False, ["gemma4:12b-it-qat"]), "litellm": Served(False, None),
-                   "anthropic": Served(True, ["claude-opus-5-5"])}
+        def is_external(self, model):  # as Ollama says of its cloud models
+            return self.external or model.endswith("cloud")
+
+    class Pack:
+        models = {"hosted": [{"provider": "Anthropic", "region": "outside Canada", "agents": ["documents-agent"],
+                              "models": ["anthropic/claude-opus-5-5"]}]}
+
+    class Hub:
+        pack = Pack()
+
+    gw = models.ModelGateway(Hub(), allow_external=False)
+    gw.backends = {"ollama": Served(False, ["gemma4:12b-it-qat", "gpt-oss:120b-cloud"]),
+                   "litellm": Served(False, None), "anthropic": Served(True, ["claude-opus-5-5", "claude-haiku-5-5"])}
     got = gw.offered()
     assert [m["spec"] for m in got["models"]] == ["ollama/gemma4:12b-it-qat", "standin"]
     assert got["unreached"] == {"litellm": "cannot reach it"}
@@ -131,9 +142,61 @@ def test_the_gateway_offers_what_its_servers_serve_and_names_one_that_does_not_a
     assert gw.offered() is got  # kept a while: a page is not held up asking
     monkeypatch.setattr(gw, "OFFERED_FOR", 0)
     gw.allow_external = True
-    assert [m["spec"] for m in gw.offered()["models"]] == ["ollama/qwen3:14b", "anthropic/claude-opus-5-5", "standin"]
+    got = gw.offered()["models"]
+    assert [m["spec"] for m in got] == ["ollama/qwen3:14b", "anthropic/claude-opus-5-5", "standin"]
+    assert got[1]["hosted"] == {"provider": "Anthropic", "region": "outside Canada", "agents": ["documents-agent"]}
+    Pack.models = {}
+    assert [m["spec"] for m in gw.offered()["models"]] == ["ollama/qwen3:14b", "standin"]  # listed for no one
     monkeypatch.delenv("LITELLM_URL", raising=False)
     assert models.LiteLLM().models() == []  # no proxy configured: nothing asked, nothing offered
+
+
+def test_an_ollama_server_or_model_off_the_premises_is_external(monkeypatch):
+    """A server on the practice's network (loopback, a private address, a name that resolves only to those) is on the
+    premises; one elsewhere, or a name that does not resolve, is not; nor is an Ollama cloud model, wherever its
+    server is."""
+    import socket
+    assert not models.Ollama(url="http://127.0.0.1:11434").is_external("qwen3.5:4b")
+    assert not models.Ollama(url="http://192.168.1.20:11434").is_external("qwen3.5:4b")
+    assert models.Ollama(url="http://127.0.0.1:11434").is_external("gpt-oss:120b-cloud")
+    assert models.Ollama(url="http://8.8.8.8:11434").is_external("qwen3.5:4b")
+    names = {"gpu-box": ["10.0.0.7"], "mixed": ["10.0.0.7", "34.1.2.3"]}
+
+    def resolve(host, port, *a, **kw):
+        if host not in names:
+            raise socket.gaierror("no such name")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, 0)) for a in names[host]]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    assert models.on_premises("http://gpu-box:11434")
+    assert not models.on_premises("http://mixed:11434") and not models.on_premises("http://nowhere.invalid:11434")
+
+
+def test_a_litellm_route_is_external_unless_it_goes_to_a_server_on_the_premises(monkeypatch):
+    """By what the proxy says of its routes (``/model/info``): a route to an Ollama or vLLM server here is on the
+    premises; one to a hosted provider, a name the proxy does not list, or a proxy that does not answer, is not."""
+    asked = []
+    routes = {"data": [
+        {"model_name": "gp-local", "litellm_params": {"model": "ollama_chat/qwen3.5:4b",
+                                                      "api_base": "http://127.0.0.1:11434"}},
+        {"model_name": "gp-vllm", "litellm_params": {"model": "hosted_vllm/qwen3", "api_base": "http://10.0.0.8:8000"}},
+        {"model_name": "gp-claude", "litellm_params": {"model": "anthropic/claude-sonnet-5-5"}},
+        {"model_name": "gp-mixed", "litellm_params": {"model": "ollama/qwen3.5:4b", "api_base": "http://127.0.0.1:1"}},
+        {"model_name": "gp-mixed", "litellm_params": {"model": "openai/gpt-5"}}]}
+
+    def get(url, headers, timeout):
+        asked.append((url, headers))
+        if routes is None:
+            raise models.ModelError("cannot reach it")
+        return routes
+
+    monkeypatch.setattr(models, "_get", get)
+    proxy = models.LiteLLM(url="http://127.0.0.1:4000", key="sk-local")
+    assert not proxy.is_external("gp-local") and not proxy.is_external("gp-vllm")
+    assert proxy.is_external("gp-claude") and proxy.is_external("gp-mixed") and proxy.is_external("not-listed")
+    assert asked == [("http://127.0.0.1:4000/model/info", {"Authorization": "Bearer sk-local"})]  # asked once a while
+    routes = None
+    assert models.LiteLLM(url="http://127.0.0.1:4000").is_external("gp-local")
 
 
 def test_a_model_is_given_as_long_as_it_takes(monkeypatch):
@@ -155,7 +218,14 @@ def test_a_model_is_given_as_long_as_it_takes(monkeypatch):
             self.close()
 
     def urlopen(req, timeout):
-        waited.setdefault(req.full_url.split("/", 3)[3], []).append(timeout)
+        path = req.full_url.split("/", 3)[3]
+        waited.setdefault(path, []).append(timeout)
+        if path == "v1/messages":  # Claude streams
+            return Said(b"".join(b"data: " + json.dumps(ev).encode() + b"\n\n" for ev in (
+                {"type": "message_start", "message": {"model": "claude", "usage": {}}},
+                {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": answer}},
+                {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {}},
+                {"type": "message_stop"})))
         return Said(json.dumps(said).encode())
 
     monkeypatch.setattr(models.urllib.request, "urlopen", urlopen)

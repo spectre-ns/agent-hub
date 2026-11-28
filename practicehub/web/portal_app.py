@@ -71,6 +71,11 @@ PORTAL_CSS = """
 .portal .dob>div{flex:1}
 .portal .dob>div.month{flex:2}
 .portal .btn{min-height:44px}
+.portal .notice{border:1px solid var(--line,#ccc);border-left:4px solid var(--brand);border-radius:6px;
+  padding:12px 14px;margin:16px 0}
+.portal .notice p{margin:0 0 10px}
+.portal .notice label.check{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:600}
+.portal .notice input[type=checkbox]{width:22px;height:22px;flex:none}
 .portal .linkish{background:none;border:0;padding:8px 4px;min-height:44px;color:var(--link,var(--brand));
   text-decoration:underline;font:inherit;font-size:16px;cursor:pointer}
 .portal .hero{padding:20px;border-radius:10px;border:2px solid var(--success-fg);background:var(--success-bg);
@@ -475,11 +480,11 @@ class PortalApp:
             f'{f" <span class=muted>{e(u["description"])}</span>" if u.get("description") else ""}</li>'
             for u in ups) + '</ul>') if ups else ""
         if self.me(req):
-            act = '<p><a class="btn primary" href="/me">Your bookings</a></p>'
+            act = f'<p><a class="btn primary" href="/me">{e(self.say("home"))}</a></p>'
         else:
-            act = (f'<p><a class="btn primary" href="/sign-in">Sign in to book'
-                   f'{" or send documents" if ups else ""}</a></p>')
-        return self.page(req, "Book online", f'<p>{e(cfg.get("welcome", ""))}</p><ul>{kinds}</ul>{send}{act}{new}')
+            act = (f'<p><a class="btn primary" href="/sign-in">'
+                   f'{e(self.say("sign_in_send" if ups else "sign_in"))}</a></p>')
+        return self.page(req, self.say("front"), f'<p>{e(cfg.get("welcome", ""))}</p><ul>{kinds}</ul>{send}{act}{new}')
 
     # --- signing in
     def sign_in_form(self, req, problems=(), values=None) -> str:
@@ -582,7 +587,8 @@ class PortalApp:
             rows.append(f'<li class="booking"><p class="when">{e(b["when"])}</p>'
                         f'<p>{e(b["kind"])}{" with " + e(", ".join(b["with"])) if b["with"] else ""}{state}</p>'
                         f'{f"<p>{e(b["next"])}</p>" if b.get("next") else ""}{act}</li>')
-        upcoming = f'<ul class="bookings">{"".join(rows)}</ul>' if rows else '<p class="muted">Nothing booked.</p>'
+        upcoming = (f'<ul class="bookings">{"".join(rows)}</ul>' if rows
+                    else f'<p class="muted">{e(self.say("nothing_coming"))}</p>')
         reqs = got["requests"]
         open_ = ('<h2>Open requests</h2><ul class="bookings">' + "".join(
             f'<li class="booking"><p class="when">{e(r["what"])}</p><p>Sent {e(r["since"])}.</p>'
@@ -602,8 +608,9 @@ class PortalApp:
             f'<li><a href="/send/{e(u["id"])}">{e(u["label"])}</a>'
             f'{f" <span class=muted>{e(u["description"])}</span>" if u.get("description") else ""}</li>'
             for u in ups) + '</ul>') if ups else ""
-        return self.page(req, "Your bookings",
-                         f'<h2>Coming up</h2>{upcoming}{open_}<h2>Book</h2><ul>{kinds}</ul>{send}')
+        return self.page(req, self.say("home"),
+                         f'<h2>{e(self.say("coming_up"))}</h2>{upcoming}{open_}<h2>{e(self.say("choose"))}</h2>'
+                         f'<ul>{kinds}</ul>{send}')
 
     def cancel_form(self, req) -> str:
         got = self.call(req, "me")
@@ -611,8 +618,9 @@ class PortalApp:
         ref = req["query"].get("booking", "")
         b = next((x for x in got["upcoming"] if x["ref"] == ref and x["can_cancel"]), None)
         if b is None:
-            return self.page(req, "Not possible here", '<p class="warn">That visit cannot be cancelled online. Call '
-                                                       'the practice.</p><p><a href="/me">Your bookings</a></p>')
+            return self.page(req, "Not possible here",
+                             '<p class="warn">That visit cannot be cancelled online. Call the practice.</p>'
+                             f'<p><a href="/me">{e(self.say("home"))}</a></p>')
         return self.page(req, "Cancel this visit?", (
             f'<p>{e(b["kind"])} on <strong>{e(b["when"])}</strong>'
             f'{" with " + e(", ".join(b["with"])) if b["with"] else ""}.</p>'
@@ -769,6 +777,10 @@ class PortalApp:
                 f' Each page of a paper document may be a photo of its own.')
         desc = f'<p>{e(u["description"])}</p>' if u.get("description") else ""
         again = '<p class="warn">Nothing was sent. Choose your files again.</p>' if problems else ""
+        notice = (s.get("notices") or {}).get(uid)
+        ask = (f'<div class="notice" role="note"><p id="notice-text">{e(notice)}</p>'
+               f'<label class="check"><input type="checkbox" name="noticed" value="yes" required '
+               f'aria-describedby="notice-text"> {e(self.say("noticed"))}</label></div>') if notice else ""
         return self.page(req, u["label"], desc + self._problems(problems) + again + (
             f'<form method="post" action="/send/{e(uid)}" enctype="multipart/form-data" class="card">'
             f'<input type="hidden" name="_form" value="{e(s["form"])}">'
@@ -776,7 +788,7 @@ class PortalApp:
             f'{self._label("files", "Files", True)}<span class="help" id="files-help">{e(help)}</span>'
             f'<input type="file" id="files" name="files" required aria-describedby="files-help"'
             f'{" multiple" if most > 1 else ""} accept="{e(",".join(MIME[a] for a in accept))}">'
-            f'<p><button class="btn primary">Send to the practice</button></p></form>'
+            f'{ask}<p><button class="btn primary">Send to the practice</button></p></form>'
             f'<p><a href="/me">Back to your bookings</a></p>'))
 
     def send(self, req, uid: str) -> str:
@@ -796,7 +808,7 @@ class PortalApp:
         form, submit = f.get("_form"), f.get("_submit")
         try:
             got = self.call(req, "upload", form=form if isinstance(form, str) else "", upload=uid, files=files,
-                            submit=submit if isinstance(submit, str) else "")
+                            submit=submit if isinstance(submit, str) else "", noticed=f.get("noticed") == "yes")
         except HubSaid as exc:
             if exc.status == 422:
                 raise _Page(422, self.send_form(req, uid, exc.data.get("problems") or [str(exc)])) from None
@@ -813,7 +825,7 @@ class PortalApp:
         more = f'<a class="btn" href="/send/{e(str(r.get("upload") or ""))}">Send more</a> ' if r.get("upload") else ""
         return self.page(req, "Sent", f'<p class="ok" role="status">{e(self.say("uploaded"))}</p>'
                          f'{f"<ul class=sent>{names}</ul>" if names else ""}'
-                         f'<p>{more}<a class="btn primary" href="/me">Your bookings</a></p>')
+                         f'<p>{more}<a class="btn primary" href="/me">{e(self.say("home"))}</a></p>')
 
     def done_page(self, req, done: str) -> str:
         """What a form got, after the redirect: the same page however often it is sent or reloaded. A booking's
@@ -831,9 +843,9 @@ class PortalApp:
                 head='<meta http-equiv="refresh" content="2">')
         r = got.get("result") or {}
         if got["what"] == "cancel":
-            return self.page(req, "Cancelled", f'<p class="ok" role="status">'
-                                                     f'{e(self.say("cancelled", when=r.get("when", "")))}</p>'
-                                                     f'<p><a class="btn primary" href="/me">Your bookings</a></p>')
+            return self.page(req, "Cancelled",
+                             f'<p class="ok" role="status">{e(self.say("cancelled", when=r.get("when", "")))}</p>'
+                             f'<p><a class="btn primary" href="/me">{e(self.say("home"))}</a></p>')
         if got["what"] == "register":
             return self.page(req, "Request sent", f'<p class="ok" role="status">{e(self.say("registered"))}</p>')
         text = r.get("advice") or self.say("emergency")
@@ -853,7 +865,7 @@ class PortalApp:
                 parts.append(f'<p>{e(sent)}</p>')
             if r.get("when"):
                 parts.append(f'<p>{e(self.say("booked", when=r["when"], **{"with": r.get("with") or ""}))}</p>')
-            parts.append('<p><a class="btn" href="/me">Your bookings</a></p>')
+            parts.append(f'<p><a class="btn" href="/me">{e(self.say("home"))}</a></p>')
             return self.page(req, "Your message needs attention today", "".join(parts))
         if r.get("when") and not r.get("over_limit"):
             hero = (f'<div class="hero" role="status"><p class="big">You are booked</p>'
@@ -861,7 +873,7 @@ class PortalApp:
                     f'{" with " + e(r["with"]) if r.get("with") else ""}</p>'
                     f'<p>{e(self.say("visit_next"))}</p></div>')
             return self.page(req, "Booked", hero + f'<div class="advice calm">{e(text)}</div>'
-                             '<p><a class="btn primary" href="/me">Your bookings</a></p>')
+                             f'<p><a class="btn primary" href="/me">{e(self.say("home"))}</a></p>')
         parts = [f'<div class="advice" role="alert">{e(text)}</div>']
         if closed and not r.get("when"):
             parts.append(f'<p>The practice is closed now. Someone reads your request after it opens '
@@ -878,7 +890,7 @@ class PortalApp:
         else:
             title = "Request sent"
             parts.append(f'<p class="ok">{e(self.say("requested"))}</p>')
-        parts.append('<p><a class="btn primary" href="/me">Your bookings</a></p>')
+        parts.append(f'<p><a class="btn primary" href="/me">{e(self.say("home"))}</a></p>')
         return self.page(req, title, "".join(parts))
 
     # --- someone new
