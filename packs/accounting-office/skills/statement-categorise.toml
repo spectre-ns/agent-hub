@@ -1,0 +1,46 @@
+id = "statement-categorise"
+title = "Put each line of a client's statement on their return"
+instructions = """
+If the statement has a note (a bookkeeper sent it back to be categorised again), do what it says first.
+
+A client's bank or card statement, read line by line (the Statement's `lines`: n, date, description, amount; money
+in is positive, money out negative). The client is self-employed, has a rental, or both (`check.schedules`; what
+the business is, in `check.business`). Put every line on one category, in `categories`, one a line: its number, then
+the category, then why in a few words, as `12: office (printer paper at Staples)`. Every line is placed once.
+
+Categories: for a business (T2125) sales, other-income, advertising, meals, bad-debts, insurance, interest,
+bank-charges, business-taxes, office, supplies, professional, management, rent, repairs, salaries, travel, utilities,
+fuel, delivery, vehicle, other; the home office (heat, utilities, insurance, maintenance, mortgage interest, property
+tax of the home it is in) home-heat, home-utilities, home-insurance, home-maintenance, home-mortgage-interest,
+home-property-tax; something bought to keep and use for years capital-8 (furniture, equipment), capital-10 (a
+vehicle), capital-10.1 (a passenger vehicle over $38,000), capital-12 (tools, software, small items), capital-50
+(computers). For a rental (T776) rent-received, rental-advertising, rental-insurance, rental-interest, rental-office,
+rental-professional, rental-management, rental-repairs, rental-property-tax, rental-utilities, rental-salaries,
+rental-other, rental-capital-1 (the building), rental-capital-8 (appliances). Also gst-hst (GST/HST paid to or
+refunded by the CRA), transfer (between the client's own accounts, a card payment), personal (groceries, their own
+spending, their pay into the account), and ask (you cannot tell what it was for).
+
+Use only the categories of the client's schedules (no business: none of the business or home ones). A line you
+cannot place from its description is ask: write the question for it in `questions`, one a line, as `12: what was
+this payment to J. Smith for?`, without its date or amount (they are added to it). Write no amounts and no
+account or SIN numbers. Look at how this client's earlier statements' lines were placed, and place the same payee
+the same way unless its description says otherwise.
+"""
+
+[[output]]
+name = "categories"
+label = "Where each line goes"
+type = "list"
+required = true
+help = "one line each: its number, its category, and why (12: office (printer paper))"
+
+[[output]]
+name = "questions"
+label = "Questions for the client"
+type = "list"
+help = "one for each line put on ask: its number, then the question (12: what was this for?)"
+
+[[output]]
+name = "summary"
+type = "text"
+required = true

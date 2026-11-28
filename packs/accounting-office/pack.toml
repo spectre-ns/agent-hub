@@ -246,7 +246,7 @@ record_types = ["T1Return"]
 [[data_classes]]
 id = "books"
 name = "Clients' books: transactions, reconciliations, month-ends"
-record_types = []
+record_types = ["Statement"]
 
 [[data_classes]]
 id = "payroll"
@@ -408,6 +408,52 @@ about = { type = "Engagement", when = "record.status in ['proposed', 'overdue'] 
 questions = [{ input = "answer", label = "Your answer", choices = { approve = "I have read the engagement letter and accept it", question = "I have a question first" } }]
 max_upcoming = 3
 
+# The questions about the client's year that the return needs beyond their slips: answered once a year, for a return
+# still gathering. Each is a choice, a figure or a date (nothing in their own words, so nothing to screen); what they
+# do not know they leave blank, and the office asks.
+[portal.kinds.tax-questions]
+label = "Answer the questions about your year"
+description = "A few questions your return needs beyond your slips: your family, where you lived, a business or a rental, a home office. Leave blank what does not apply or you do not know."
+mode = "request"
+slot = "none"
+workflow = "t1-questions"
+about = { type = "T1Return", when = "record.status in ['organizer', 'gathering', 'chasing', 'reminded', 'slips-missing'] and record.questions_answered_on == null", input = "about" }
+max_upcoming = 3
+questions = [
+  { input = "marital_status", label = "Your marital status on December 31", choices = { single = "Single", married = "Married", common-law = "Living common-law", separated = "Separated", divorced = "Divorced", widowed = "Widowed" } },
+  { input = "spouse_net_income", label = "Your spouse's or partner's net income for the year (line 23600 of their return), if you know it" },
+  { input = "children_under_7", label = "How many of your children were under 7 at the end of the year" },
+  { input = "children_7_to_16", label = "How many were 7 to 16" },
+  { input = "young_child_months", label = "For each child under 6, the months of the year they were under 6, added up (12 for each child under 6 all year)" },
+  { input = "province", label = "Where you lived on December 31", choices = { NS = "Nova Scotia", other = "Another province or territory" } },
+  { input = "moved", label = "Did you move to or from another province during the year?", choices = { no = "No", yes = "Yes" } },
+  { input = "resident", label = "Did you live in Canada all year?", choices = { yes = "Yes", no = "No" } },
+  { input = "self_employed", label = "Were you self-employed, or did you run a business on the side?", choices = { no = "No", yes = "Yes" } },
+  { input = "home_office", label = "If so, did you work from an office at home?", choices = { no = "No", yes = "Yes" } },
+  { input = "office_area", label = "The office's area (square feet)" },
+  { input = "home_area", label = "Your whole home's area (square feet)" },
+  { input = "vehicle_business_km", label = "Kilometres you drove for the business" },
+  { input = "vehicle_total_km", label = "Kilometres you drove in all in the year" },
+  { input = "rental", label = "Did you rent out a property (a home, an apartment, a room)?", choices = { no = "No", yes = "Yes" } },
+  { input = "rental_share", label = "Your share of the rental, as a percentage (100 if it is all yours)" },
+  { input = "rrsp_limit", label = "Your RRSP deduction limit (on last year's notice of assessment)" },
+  { input = "instalments_paid", label = "Tax instalments you paid for the year, if any" },
+  { input = "foreign_property", label = "Did you own property outside Canada costing over $100,000 in all, at any time in the year?", choices = { no = "No", yes = "Yes" } },
+  { input = "foreign_income", label = "Did you have income from outside Canada?", choices = { no = "No", yes = "Yes" } },
+  { input = "sold_property", label = "Did you sell a home, land or other property (not shares in an investment account)?", choices = { no = "No", yes = "Yes" } },
+  { input = "pension_split", label = "Do you and your spouse want to split pension income?", choices = { no = "No", yes = "Yes" } },
+]
+
+# What a client still has to send or answer for a return being gathered, on their page: the hub keeps the list as
+# their slips, statements and answers come in (refresh_still_needed).
+[portal.checklists.needed]
+type = "T1Return"
+label = "Still needed for your return"
+items = "still_needed"
+when = "record.status in ['organizer', 'gathering', 'chasing', 'reminded', 'slips-missing']"
+intro = "What we still need from you. Send documents with \"Send us your documents\", and answer questions with \"Answer the questions about your year\"."
+done = "We have everything we asked for. Thank you: we will tell you when your return is ready to approve."
+
 # What a client sends: each file a document of theirs, received from the portal today, which document-intake sorts
 # into the slips in it (each read by slip-intake) and the statements kept for the books.
 [portal.uploads.slips]
@@ -434,6 +480,7 @@ Relationship = "Relationship"
 Engagement = "Engagement"
 ReceivedDocument = "Document received"
 TaxSlip = "Slip or document"
+Statement = "Statement"
 T1Return = "T1 return"
 Invoice = "Invoice"
 Communication = "Message"
@@ -525,7 +572,7 @@ name = "Bookkeeping agent"
 title = "Categorises transactions and proposes reconciliations"
 sponsor = "colleen"
 roles = ["bookkeeping-assistant"]
-profile = { max_risk = "medium", skills = [] }
+profile = { max_risk = "medium", skills = ["statement-categorise"] }
 
 # T2 agents: none yet.
 

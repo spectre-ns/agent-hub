@@ -7060,8 +7060,9 @@ def test_a_portal_token_opens_the_portals_api_and_nothing_else(hub):
 
 
 def test_a_file_sent_on_the_portal_is_kept_only_as_the_document_its_bytes_show_and_each_is_taken_in(firm):
-    """Rule: a file a signed-in person sends on the portal is kept only when its own first bytes are a PDF or a
-    picture its upload takes (never its name, nor what the browser called it), at most ``UPLOAD_FILE``; every file
+    """Rule: a file a signed-in person sends on the portal is kept only when its own bytes are a PDF, a picture, a
+    CSV table or an OFX file its upload takes (never its name, nor what the browser called it), at most
+    ``UPLOAD_FILE``; every file
     is checked before any is kept, so one refused keeps none; each one kept is a record of the upload's type about
     the person, made by the portal's member, that its type's own workflow takes in; and the portal reads a large
     body only from a signed-in person posting from its own pages to /send/."""
@@ -7078,8 +7079,12 @@ def test_a_file_sent_on_the_portal_is_kept_only_as_the_document_its_bytes_show_a
     with pytest.raises(Invalid) as got:
         p.upload(cref, "slips", [("t5.pdf", pdf), ("photo.png", b"%!PS-Adobe a print file, named a photo")],
                  noticed=True)
-    assert got.value.problems == ["photo.png: not a PDF or a photo (JPEG, PNG or WebP)."]
+    assert got.value.problems == ["photo.png: not a PDF, a photo (JPEG, PNG or WebP), a CSV file or an OFX or QFX "
+                                  "file."]
     assert firm.records.search("ReceivedDocument", subject=cref, limit=None) == []
+    for odd in (b"just one line, of words", b"OFX is a word here\nand here", b"a,b\n\x00\x01,\x02"):
+        with pytest.raises(Invalid):  # a line of words, words naming OFX, bytes not text: none is a statement
+            p.upload(cref, "slips", [("statement.csv", odd)], noticed=True)
     p.upload(cref, "slips", [("t5.pdf", pdf), ("IMG_1.jpg", mod.blurred_photo())], noticed=True)
     docs = firm.records.search("ReceivedDocument", subject=cref, limit=None)
     assert sorted(d["file"]["contentType"] for d in docs) == ["application/pdf", "image/png"]

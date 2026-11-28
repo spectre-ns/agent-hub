@@ -2106,7 +2106,8 @@ def test_the_pages_walk_a_client_from_sign_in_to_their_slips_sent(firm):
     assert b.go("GET", "/send/nothing-here")[0] == 404
     status, _, page = b.go("GET", "/send/slips")
     assert status == 200 and 'enctype="multipart/form-data"' in page and 'name="files"' in page
-    assert " multiple " in page and 'accept="application/pdf,image/jpeg,image/png,image/webp"' in page
+    assert " multiple " in page
+    assert 'accept="application/pdf,image/jpeg,image/png,image/webp,text/csv,.csv,application/x-ofx,.ofx,.qfx"' in page
     assert "Up to 20 files at a time, each at most 10 MB" in page
     # before they first send one, what is done with it: its figures worked on off the premises, by whom; a tick
     assert 'role="note"' in page and "Anthropic&#x27;s Claude, an AI service outside Canada" in page

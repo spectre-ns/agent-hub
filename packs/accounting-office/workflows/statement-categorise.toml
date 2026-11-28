@@ -1,0 +1,86 @@
+id = "statement-categorise"
+title = "Put a statement's lines on the return"
+record = "Statement"
+summary = """
+A bank or card statement a client sent as their bank exports it, read line by line in code (document-intake). When the
+client is self-employed or has a rental, the bookkeeping agent puts each line on a line of their statement of business
+activities (T2125) or of rental income (T776), or on personal, a transfer between their accounts, or "ask the client";
+the code checks every line was placed once, and the return totals them (t1.compare). What the client is asked goes to
+them on the portal. A statement of a client with neither is kept, read, for nothing on their return.
+"""
+
+[trigger]
+starters = ["partner", "manager", "senior", "staff", "bookkeeper", "admin", "client-portal"]
+
+# Written as the statement's states and the edges between them (see practicehub/states.py). Received, it is checked
+# (t1.statement_check, in code): a client with no business or rental keeps it, read. Otherwise the bookkeeping agent
+# places its lines (a bookkeeper, when the agent cannot), and the placing is written on the statement
+# (t1.statement_categorised): the client's questions are sent, and a return already drafted is drafted again.
+[start]
+to = "received"
+label = "Received"
+
+[[state]]
+id = "received"
+label = "Received"
+tone = "waiting"
+
+[[state.work]]
+id = "check"
+title = "Check what the client's return needs of it"
+kind = "automation"
+action = "t1.statement_check"
+
+[[edge]]
+id = "kept"
+label = "Nothing on the return"
+from = "received"
+to = "kept"
+when = "check.keep == true"
+
+[[edge]]
+id = "to-categorise"
+label = "To categorise"
+from = "received"
+to = "categorising"
+
+[[state]]
+id = "categorising"
+label = "Categorising"
+tone = "active"
+
+[[state.work]]
+id = "categorise"
+title = "Put each line on the return"
+kind = "task"
+role = "bookkeeping-assistant"
+skill = "statement-categorise"
+risk = "medium"
+due = "2d"
+people_role = "bookkeeper"
+context = ["record:books", "check"]
+
+[[edge]]
+id = "categorised"
+label = "Categorised"
+from = "categorising"
+to = "categorised"
+
+[[edge.do]]
+id = "write"
+title = "Write where each line goes, and ask the client"
+action = "t1.statement_categorised"
+[edge.do.params]
+categories = "{{categorise.categories}}"
+questions = "{{categorise.questions}}"
+drafted_by = "{{categorise.by}}"
+
+[[state]]
+id = "categorised"
+label = "Categorised"
+tone = "done"
+
+[[state]]
+id = "kept"
+label = "Kept"
+tone = "done"

@@ -668,6 +668,7 @@ def act_t1_organizer_sent(engine, run, step, params, actor):
     missing = [str(x) for x in params.get("missing") or []]
     _set(hub, actor, ref, run, expected_slips=expected, missing_slips=missing,
          slips_complete=bool(expected) and not missing)
+    refresh_still_needed(hub, actor, run, ref)
     out = act_client_message(engine, run, step, {"channel": "email", "subject": params.get("subject"),
                                                  "body": params.get("body"), "drafted_by": params.get("drafted_by")},
                              actor)
@@ -710,6 +711,7 @@ def act_t1_slip_filed(engine, run, step, params, actor):
         # as it would have from waiting (the call's ``moves`` lets this through, and the call is withdrawn)
         on = {"status": "comparing"} if complete and ret.get("status") == "slips-missing" else {}
         _set(hub, actor, ref, run, missing_slips=missing, slips_complete=complete, **on)
+        refresh_still_needed(hub, actor, run, ref)
         return {"return": ref, "missing": missing, "summary": f"{slip_key(slip)} counted on {ref}; "
                 + (f"still missing: {', '.join(missing)}." if missing else "nothing expected is missing.")
                 + (" It goes on to be compared and drafted." if on else "")}
@@ -1649,6 +1651,293 @@ def sort_by_words(pages: list[str]) -> list[tuple[int, int, str]] | None:
     return [tuple(p) for p in parts] or None
 
 
+# --------------------------------------------------------------------------------------- statements: CSV and OFX
+# A bank's own export of a statement (a CSV or an OFX/QFX file) is read here, in code, line by line: no model reads
+# it. A statement whose lines do not hold together with its balances, or whose columns cannot be told, is not read
+# (it goes to a person). Its account number is kept as its last four digits only.
+STATEMENT_LINES = 1000  # lines of one statement (a table holds at most so many): a longer one is sent as several
+HEADINGS = {
+    "date": ("date", "transaction date", "trans date", "trans. date", "posted date", "posting date", "date posted",
+             "value date", "transaction posted date"),
+    "description": ("description", "description 1", "description 2", "details", "transaction details",
+                    "transaction", "memo", "payee", "name", "merchant", "merchant name", "narrative"),
+    "amount": ("cad$", "amount", "transaction amount", "amount (cad)", "cad", "amount ($)"),
+    "debit": ("debit", "debits", "withdrawal", "withdrawals", "withdrawals ($)", "money out", "paid out",
+              "debit amount", "charges"),
+    "credit": ("credit", "credits", "deposit", "deposits", "deposits ($)", "money in", "paid in", "credit amount",
+               "payments"),
+    "balance": ("balance", "running balance", "balance ($)", "account balance"),
+    "account": ("account number", "account", "card number", "account #", "card #"),
+    "foreign": ("usd$", "usd", "amount (usd)"),
+}
+MONTH_NUMBERS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
+                                             "nov", "dec"), 1)}
+
+
+def _statement_amount(raw: str, comma_cents: bool = False) -> Decimal | None:
+    """An amount as a bank writes it: $1,250.00, (182.40) or 182.40 DR for money out, -182.40, 182.40 CR; with
+    ``comma_cents`` (a file whose values are split by semicolons or tabs), 2150,00. None for an empty cell; a cell
+    that is not an amount raises ValueError."""
+    s = str(raw or "").strip().replace("−", "-")
+    if not s:
+        return None
+    neg = False
+    if s.startswith("(") and s.endswith(")"):
+        neg, s = True, s[1:-1]
+    m = re.fullmatch(r"(.*?)\s*\b(DR|CR)\.?", s, re.I)
+    if m:
+        s, neg = m.group(1), neg or m.group(2).upper() == "DR"
+    s = s.replace("$", "").replace(" ", "").replace(" ", "").replace("CAD", "")
+    if s.startswith("-"):
+        neg, s = not neg, s[1:]
+    elif s.startswith("+"):
+        s = s[1:]
+    if comma_cents and re.fullmatch(r"\d{1,3}(?:[.\s]\d{3})*,\d{2}|\d+,\d{2}", s):
+        s = s.replace(".", "").replace(",", ".")
+    s = s.replace(",", "")
+    if not re.fullmatch(r"\d+(?:\.\d{1,2})?|\.\d{1,2}", s):
+        raise ValueError(f"{raw!r} is not an amount")
+    v = Decimal(s)
+    return -v if neg else v
+
+
+def _statement_date(raw: str, order: str = "mdy") -> date:
+    """A date as a bank writes it: 2025-01-03, 2025/01/03, 20250103, 01/03/2025 (``order`` says month or day
+    first), Jan 3, 2025, 03-Jan-2025, 3 Jan 2025; a time after it is let go."""
+    s = str(raw or "").strip().split("T")[0]
+    s = re.sub(r"\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?$", "", s, flags=re.I).strip()
+    if m := re.fullmatch(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", s):
+        return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    if m := re.fullmatch(r"(\d{4})(\d{2})(\d{2})(?:\d{6})?(?:\.\d+)?(?:\[.*\])?", s):
+        return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    if m := re.fullmatch(r"(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})", s):
+        a, b, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        y = y + 2000 if y < 100 else y
+        return date(y, a, b) if order == "mdy" else date(y, b, a)
+    if m := re.fullmatch(r"([A-Za-z]{3})[A-Za-z]*\.?\s+(\d{1,2}),?\s+(\d{4})", s):
+        return date(int(m.group(3)), MONTH_NUMBERS[m.group(1).lower()], int(m.group(2)))
+    if m := re.fullmatch(r"(\d{1,2})[-\s]([A-Za-z]{3})[A-Za-z]*\.?[-\s,]+(\d{2}|\d{4})", s):
+        y = int(m.group(3))
+        return date(y + 2000 if y < 100 else y, MONTH_NUMBERS[m.group(2).lower()], int(m.group(1)))
+    raise ValueError(f"{raw!r} is not a date")
+
+
+def _date_order(cells: list[str]) -> tuple[str, bool]:
+    """Whether dates written a/b/year are month first or day first, by the ones that can only be read one way:
+    ``(order, sure)``. None says which: month first (as Canadian banks export them), and not sure."""
+    firsts = seconds = 0
+    for c in cells:
+        m = re.fullmatch(r"\s*(\d{1,2})[-/.](\d{1,2})[-/.]\d{2,4}.*", str(c or ""))
+        if m:
+            firsts = max(firsts, int(m.group(1)))
+            seconds = max(seconds, int(m.group(2)))
+    if firsts > 12:
+        return "dmy", True
+    return "mdy", seconds > 12 or not firsts
+
+
+def _last_four(raw) -> str | None:
+    digits = re.sub(r"\D", "", str(raw or ""))
+    return f"…{digits[-4:]}" if len(digits) >= 4 else None
+
+
+def _csv_rows(text: str) -> tuple[list[list[str]], str]:
+    import csv
+    rows = [r for r in text.splitlines() if r.strip()]
+    best = (",", -1)
+    for sep in (",", ";", "\t"):
+        widths = [len(r) for r in csv.reader(rows[:200], delimiter=sep)]
+        same = sum(w == widths[0] for w in widths) if widths and widths[0] >= 2 else -1
+        if same > best[1]:
+            best = (sep, same)
+    return [[c.strip() for c in r] for r in csv.reader(rows, delimiter=best[0])], best[0]
+
+
+def _headings(row: list[str]) -> dict[str, list[int]] | None:
+    """Which column is which, by a first row of headings; None when the row is not headings (its first cell a date)."""
+    cols: dict[str, list[int]] = {}
+    for i, cell in enumerate(row):
+        name = re.sub(r"\s+", " ", cell.strip().strip('"').lower())
+        for what, words in HEADINGS.items():
+            if name in words:
+                cols.setdefault(what, []).append(i)
+                break
+    return cols if "date" in cols and ({"amount", "debit", "credit"} & set(cols)) else None
+
+
+def _no_headings(rows: list[list[str]]) -> dict[str, list[int]] | None:
+    """The columns of a bank's export with no headings, by its width: date, description, then money out, money in
+    and the balance (TD, five), or a card's number after them (CIBC, five with no balance), or money out and in
+    (four), or one amount (three)."""
+    width = len(rows[0])
+    try:
+        _statement_date(rows[0][0])
+    except ValueError:
+        return None
+    last = [r[-1] for r in rows if len(r) == width]
+    card = width == 5 and all(re.fullmatch(r"[\d*xX\s-]{8,}", c or "") for c in last)
+    return {3: {"date": [0], "description": [1], "amount": [2]},
+            4: {"date": [0], "description": [1], "debit": [2], "credit": [3]},
+            5: {"date": [0], "description": [1], "debit": [2], "credit": [3],
+                **({"account": [4]} if card else {"balance": [4]})}}.get(width)
+
+
+def _read_csv_statement(text: str) -> dict:
+    rows, sep = _csv_rows(text)
+    cols = _headings(rows[0])
+    body = rows[1:] if cols else rows
+    cols = cols or _no_headings(rows)
+    if not cols:
+        raise ValueError("its columns cannot be told: none is headed as a date and an amount, and it is not laid "
+                         "out as a bank's export with no headings is")
+    order, sure = _date_order([r[cols["date"][0]] for r in body if len(r) > cols["date"][0]])
+    comma = sep != ","
+    out, account, foreign = [], None, 0
+    for n, r in enumerate(body, 1 if body is rows else 2):
+        def cell(what, r=r):
+            return " ".join(r[i] for i in cols.get(what, []) if i < len(r) and r[i]).strip()
+        if not any(c.strip() for c in r):
+            continue
+        try:
+            when = _statement_date(cell("date"), order)
+            if "amount" in cols and cell("amount"):
+                amount = _statement_amount(cell("amount"), comma)
+            else:
+                out_, in_ = _statement_amount(cell("debit"), comma), _statement_amount(cell("credit"), comma)
+                if out_ is None and in_ is None and cols.get("foreign") and cell("foreign"):
+                    foreign += 1
+                    continue
+                amount = (in_ or 0) - abs(out_ or 0)
+            if amount is None:
+                if cols.get("foreign") and cell("foreign"):
+                    foreign += 1
+                    continue
+                raise ValueError("it has no amount")
+            bal = _statement_amount(cell("balance"), comma) if "balance" in cols else None
+        except (ValueError, KeyError) as exc:
+            raise ValueError(f"row {n}: {exc}") from None
+        account = account or _last_four(cell("account"))
+        out.append({"date": when, "description": cell("description")[:200], "amount": amount, "balance": bal})
+    return {"lines": out, "account": account, "order_sure": sure, "order": order, "foreign": foreign}
+
+
+OFX_TAG = re.compile(r"<([A-Z0-9.]+)>([^<\r\n]*)", re.I)
+
+
+def _read_ofx_statement(text: str) -> dict:
+    """An OFX (or QFX) file's transactions, its account (last four digits), bank and ledger balance. Its SGML or
+    XML is read by its tags, in code: nothing in it is followed or run."""
+    card = bool(re.search(r"<CREDITCARDMSGSRSV1>|<CCSTMTRS>", text, re.I))
+    out = []
+    for n, block in enumerate(re.findall(r"<STMTTRN>(.*?)(?:</STMTTRN>|(?=<STMTTRN>)|</BANKTRANLIST>)", text,
+                                         re.S | re.I), 1):
+        tags = {k.upper(): v.strip() for k, v in OFX_TAG.findall(block)}
+        try:
+            when = _statement_date(tags.get("DTPOSTED", "")[:8])
+            amount = _statement_amount(tags.get("TRNAMT", ""))
+        except ValueError as exc:
+            raise ValueError(f"transaction {n}: {exc}") from None
+        if amount is None:
+            raise ValueError(f"transaction {n}: it has no amount")
+        name, memo = tags.get("NAME") or "", tags.get("MEMO") or ""
+        words = f"{name} {memo}".strip() if memo and memo != name else name or memo
+        out.append({"date": when, "description": words[:200], "amount": amount, "balance": None})
+    tags = {k.upper(): v.strip() for k, v in OFX_TAG.findall(text)}
+    ledger = re.search(r"<LEDGERBAL>(.*?)(?:</LEDGERBAL>|<AVAILBAL>|$)", text, re.S | re.I)
+    closing = None
+    if ledger:
+        lt = {k.upper(): v.strip() for k, v in OFX_TAG.findall(ledger.group(1))}
+        closing = _statement_amount(lt.get("BALAMT", "")) if lt.get("BALAMT") else None
+    return {"lines": out, "account": _last_four(tags.get("ACCTID")), "institution": tags.get("ORG") or None,
+            "card": card, "closing": closing, "start": tags.get("DTSTART"), "end": tags.get("DTEND")}
+
+
+def _balances(lines: list[dict]) -> tuple[str | None, str | None]:
+    """How the balances run: ``("bank", None)`` when each line's is the one before plus its amount, ``("card",
+    None)`` when it is the one before less it (what is owed on a card), ``(None, None)`` with no balances; ``(None,
+    why)`` when they do not hold together."""
+    bals = [ln["balance"] for ln in lines]
+    if not lines or all(b is None for b in bals):
+        return None, None
+    if any(b is None for b in bals):
+        return None, "some lines have a balance and some do not"
+    for kind, sign in (("bank", 1), ("card", -1)):
+        if all(bals[i] == bals[i - 1] + sign * lines[i]["amount"] for i in range(1, len(lines))):
+            return kind, None
+    bad = next(i for i in range(1, len(lines)) if bals[i] != bals[i - 1] + lines[i]["amount"])
+    return None, (f"line {bad + 1} ({lines[bad]['date']}, {_money(lines[bad]['amount'])}) does not take the balance "
+                  f"from {_money(bals[bad - 1])} to {_money(bals[bad])}")
+
+
+def parse_statement(data: bytes, name: str = "") -> dict:
+    """A bank's export of a statement, read line by line: ``{institution, account, account_kind, period_from,
+    period_to, opening_balance, closing_balance, year, lines, checked, problems}``. ``lines``: oldest first, each
+    ``{n, date, description, amount, balance}``, money in positive and money out negative (a card's charges are
+    negative). ``problems``: why it cannot be read (then nothing else is to be relied on)."""
+    from practicehub import filetext
+    text = filetext._plain_text(data)
+    if text is None:
+        return {"problems": ["it is not a statement's text (a CSV or OFX file)"], "lines": []}
+    is_ofx = bool(filetext.ofx_type(data))
+    try:
+        got = _read_ofx_statement(text) if is_ofx else _read_csv_statement(text)
+    except ValueError as exc:
+        return {"problems": [str(exc)], "lines": []}
+    lines = got["lines"]
+    if not lines:
+        return {"problems": ["it has no lines"], "lines": []}
+    if len(lines) > STATEMENT_LINES:
+        return {"problems": [f"it has {len(lines)} lines, more than the {STATEMENT_LINES} of one statement: send it "
+                             f"as several, a few months each"], "lines": []}
+    if lines[0]["date"] > lines[-1]["date"]:
+        lines = lines[::-1]  # newest first, as many banks export them
+    kind, why = _balances(lines)  # in the bank's own order: its balances run in it
+    if not kind:
+        lines = sorted(lines, key=lambda ln: ln["date"])  # no balances to keep the order of: by date
+    if why:
+        return {"problems": [f"its lines do not hold together with its balances: {why}"], "lines": []}
+    card = got.get("card") or kind == "card"
+    checked = []
+    opening = closing = None
+    if kind:
+        sign = 1 if kind == "bank" else -1
+        opening, closing = lines[0]["balance"] - sign * lines[0]["amount"], lines[-1]["balance"]
+        checked.append(f"Each of its {len(lines)} lines takes the balance from the one before"
+                       + (" (what is owed on the card)" if kind == "card" else "")
+                       + f": from {_money(opening)} to {_money(closing)}.")
+    elif is_ofx and got.get("closing") is not None:
+        closing = got["closing"]
+        checked.append(f"Its {len(lines)} lines, and the bank's closing balance {_money(closing)}; an OFX file gives "
+                       f"no opening balance to add them up from.")
+    else:
+        checked.append(f"Its {len(lines)} lines as the bank gave them: it has no balances to check them against.")
+    if not is_ofx and not got.get("order_sure"):
+        checked.append("Its dates were read month first: none of them says which comes first.")
+    if got.get("foreign"):
+        checked.append(f"{got['foreign']} line(s) in US dollars only were left out: a person enters them.")
+    span = [_statement_date(str(got.get(k) or "")[:8]) for k in ("start", "end") if got.get(k)]
+    years: dict[int, int] = {}
+    for ln in lines:
+        years[ln["date"].year] = years.get(ln["date"].year, 0) + 1
+    stem = re.sub(r"\.[A-Za-z0-9]{1,5}$", "", name or "")
+    bank = got.get("institution") or next((b for b in ("TD", "RBC", "Scotiabank", "BMO", "CIBC", "Tangerine",
+                                                       "Desjardins", "National Bank", "Simplii", "EQ Bank", "Amex")
+                                          if re.search(rf"\b{re.escape(b)}\b", stem, re.I)), None)
+    return {"institution": bank, "account": got.get("account"), "account_kind": "card" if card else "bank",
+            "period_from": (span[0] if len(span) == 2 else lines[0]["date"]).isoformat(),
+            "period_to": (span[1] if len(span) == 2 else lines[-1]["date"]).isoformat(),
+            "opening_balance": opening, "closing_balance": closing, "year": max(years, key=years.get),
+            "lines": [{"n": n, "date": ln["date"].isoformat(), "description": ln["description"],
+                       "amount": ln["amount"], "balance": ln["balance"]} for n, ln in enumerate(lines, 1)],
+            "checked": "\n".join(checked), "problems": []}
+
+
+def statement_file(data: bytes) -> bool:
+    """Whether a document's file is a bank's export of a statement (a CSV or an OFX/QFX file), by its bytes."""
+    from practicehub import filetext
+    return bool(filetext.ofx_type(data) or filetext.csv_type(data))
+
+
 def _doc_file(hub, doc) -> tuple[bytes, dict] | None:
     att = doc.get("file") if isinstance(doc.get("file"), dict) else None
     got = hub.db.get_file(att["blob"]) if att and att.get("blob") else None
@@ -1679,6 +1968,17 @@ def act_t1_document_check(engine, run, step, params, actor):
                 note = f"The same file as {hub.key_of(other) or other}, already on file: not sorted again."
                 _set(hub, actor, ref, run, duplicate_of=other, note=note)
                 return {"duplicate_of": other, "parts": None, "by_hand": None, "pages": None, "summary": note}
+    if data[:5] != b"%PDF-" and statement_file(data):  # a bank's own export: read here, in code, line by line
+        read = parse_statement(data, att.get("name") or "")
+        if read["problems"]:
+            by_hand = (f"it is a bank's export of a statement whose lines cannot be read here ({read['problems'][0]}): "
+                       f"a person sorts it")
+            _set(hub, actor, ref, run, pages=1, note=f"To sort by hand: {by_hand}.")
+            return {"duplicate_of": None, "parts": None, "by_hand": by_hand, "pages": 1,
+                    "summary": f"To sort by hand: {by_hand}."}
+        _set(hub, actor, ref, run, pages=1)
+        return {"duplicate_of": None, "parts": ["1: statement"], "by_hand": None, "pages": 1,
+                "summary": f"A bank's export of a statement: {len(read['lines'])} lines, read here."}
     words = filetext.pdf_pages(data)
     pages = filetext.pdf_page_count(data) or 1
     parts = by_hand = None
@@ -1729,10 +2029,15 @@ def act_t1_document_split(engine, run, step, params, actor):
     stem = re.sub(r"\.[A-Za-z0-9]{1,5}$", "", att.get("name") or "document")
     whole = len(parts) == 1
     lines, slips = [], []
+    made = []
     for first, last, kind in parts:
         pages = _pages(first, last)
         if kind == "statement":
-            lines.append(f"{pages}: statement (kept for the books)")
+            sref = _statement_of(hub, actor, run, doc, ref, data, att) if whole and data[:5] != b"%PDF-" else None
+            if sref:
+                made.append(sref)
+            lines.append(f"{pages}: statement → {hub.key_of(sref) or sref}" if sref else
+                         f"{pages}: statement (kept for the books)")
             continue
         what = "The whole of" if whole else f"Page{'s' if first != last else ''} {pages} of"
         if whole:
@@ -1751,10 +2056,50 @@ def act_t1_document_split(engine, run, step, params, actor):
     words = str(params.get("words") or "").strip()
     if words and not str(doc.get("text") or "").strip():
         extra["text"] = words
-    _set(hub, actor, ref, run, parts="\n".join(lines), slips=slips, **extra)
-    held = sum(1 for p in parts if p[2] == "statement")
-    return {"slips": slips, "summary": f"{len(slips)} slip(s) made of {key}"
-                                       + (f"; {held} statement(s) kept for the books" if held else "") + "."}
+    _set(hub, actor, ref, run, parts="\n".join(lines), slips=slips, **({"statements": made} if made else {}), **extra)
+    held = sum(1 for p in parts if p[2] == "statement") - len(made)
+    return {"slips": slips, "statements": made,
+            "summary": f"{len(slips)} slip(s) made of {key}"
+                       + (f"; {len(made)} statement(s) read line by line" if made else "")
+                       + (f"; {held} statement(s) kept for the books" if held else "") + "."}
+
+
+def _statement_of(hub, actor, run, doc, ref, data, att) -> str | None:
+    """The statement a bank's export is (a Statement of the client, its lines read here), or None when the file is
+    not one that can be read (it is kept for the books, as a PDF statement is). A line already on another of the
+    client's statements of the same account (the same day, amount and words: statements sent that overlap) is left
+    out, and the statement says so."""
+    if not statement_file(data):
+        return None
+    read = parse_statement(data, att.get("name") or "")
+    if read["problems"]:
+        return None
+    client = _ref(doc.get("client"))
+    seen: dict[tuple, int] = {}
+    for other in _client_records(hub, client, "Statement"):
+        if read["account"] and other.get("account") == read["account"]:
+            for ln in other.get("lines") or []:
+                k = (str(ln.get("date")), _cents(ln.get("amount")), str(ln.get("description") or ""))
+                seen[k] = seen.get(k, 0) + 1
+    kept, dropped = [], 0
+    for ln in read["lines"]:
+        k = (ln["date"], _cents(ln["amount"]), ln["description"])
+        if seen.get(k):
+            seen[k] -= 1
+            dropped += 1
+            continue
+        kept.append({**ln, "n": len(kept) + 1})
+    if not kept:
+        return None
+    checked = read["checked"] + (f"\n{dropped} line(s) already on another statement of this account (the same day, "
+                                 f"amount and words) were left out." if dropped else "")
+    rec = hub.create_record(actor, "Statement", {
+        "client": doc["client"], "status": "received", "document": ref, "year": read["year"],
+        "institution": read["institution"], "account": read["account"], "account_kind": read["account_kind"],
+        "period_from": read["period_from"], "period_to": read["period_to"],
+        "opening_balance": read["opening_balance"], "closing_balance": read["closing_balance"],
+        "checked": checked, "lines": kept}, run_id=run["id"])
+    return f"Statement/{rec['id']}"
 
 
 def guard_document_sort(values, ctxview, hub=None):
@@ -1807,13 +2152,417 @@ DOC_SUMMARIES = {"ReceivedDocument": _summary_doc}
 
 
 # =====================================================================================================================
-# BOOKS: monthly bookkeeping (placeholder: the bookkeeping section adds its own registries here)
+# BOOKS: a client's statements, each line placed on their return
 # =====================================================================================================================
-BOOKS_ACTIONS: dict = {}
+# Where a statement's line goes, by its category (the Statement's ``category`` column): a line of the statement of
+# business activities (T2125), of rental income (T776), the home the business is run from (business use of home,
+# its share by area), a class of capital property (CCA), or nothing on the return.
+T2125_LINES = {"sales": "8000", "other-income": "8230", "advertising": "8521", "meals": "8523", "bad-debts": "8590",
+               "insurance": "8690", "interest": "8710", "bank-charges": "8710", "business-taxes": "8760",
+               "office": "8810", "supplies": "8811", "professional": "8860", "management": "8871", "rent": "8910",
+               "repairs": "8960", "salaries": "9060", "travel": "9200", "utilities": "9220", "fuel": "9224",
+               "delivery": "9275", "vehicle": "9281", "other": "9270"}
+HOME_COSTS = ("home-heat", "home-utilities", "home-insurance", "home-maintenance", "home-mortgage-interest",
+              "home-property-tax")
+T776_LINES = {"rent-received": "8141", "rental-advertising": "8521", "rental-insurance": "8690",
+              "rental-interest": "8710", "rental-office": "8810", "rental-professional": "8860",
+              "rental-management": "8871", "rental-repairs": "8960", "rental-property-tax": "9180",
+              "rental-utilities": "9220", "rental-salaries": "9060", "rental-other": "9270"}
+CAPITAL = {"capital-8": ("business", "8"), "capital-10": ("business", "10"), "capital-10.1": ("business", "10.1"),
+           "capital-12": ("business", "12"), "capital-50": ("business", "50"), "rental-capital-1": ("rental", "1"),
+           "rental-capital-8": ("rental", "8")}
+NOT_ON_RETURN = ("gst-hst", "transfer", "personal", "ask")
+SCHEDULE_CATEGORIES = {
+    "business": (*T2125_LINES, *HOME_COSTS, *(c for c, (s, _) in CAPITAL.items() if s == "business")),
+    "rental": (*T776_LINES, *(c for c, (s, _) in CAPITAL.items() if s == "rental")),
+}
+CATEGORIES = (*SCHEDULE_CATEGORIES["business"], *SCHEDULE_CATEGORIES["rental"], *NOT_ON_RETURN)
+SCHEDULE_WORDS = {"business": "self-employed (T2125)", "rental": "a rental (T776)"}
+
+PLACED = re.compile(r"^\s*#?(\d+)\s*[:.)\-–]\s*([A-Za-z][A-Za-z0-9.\-]*)\s*(.*)$", re.S)
+MONEY_WRITTEN = re.compile(r"\$\s?\d|\b\d[\d,]*\.\d{2}\b")
+LONG_NUMBER = re.compile(r"\b\d{7,}\b")
+
+
+def _rows(v) -> list[str]:
+    """A list output as its rows (a model may give them as one text, a line each)."""
+    if isinstance(v, str):
+        v = v.splitlines()
+    return [str(x).strip() for x in v or [] if str(x).strip()]
+
+
+def parse_categories(rows) -> tuple[dict[int, tuple[str, str]], list[str]]:
+    """``12: office (printer paper)`` a row: each line's number to its category and why; and what is not so."""
+    out: dict[int, tuple[str, str]] = {}
+    problems = []
+    for raw in _rows(rows):
+        m = PLACED.match(raw)
+        if not m:
+            problems.append(f"{raw[:80]!r} is not a line's number, its category and why (12: office (paper))")
+            continue
+        n, cat, why = int(m[1]), m[2].lower(), m[3].strip()
+        why = why[1:-1].strip() if why.startswith("(") and why.endswith(")") else why.lstrip("-–—: ").strip()
+        if n in out:
+            problems.append(f"line {n} is placed twice")
+        out[n] = (cat, why)
+    return out, problems
+
+
+def parse_questions(rows) -> tuple[dict[int, str], list[str]]:
+    """``12: what was this for?`` a row: each line's number to the question asked about it."""
+    out: dict[int, str] = {}
+    problems = []
+    for raw in _rows(rows):
+        m = re.match(r"^\s*#?(\d+)\s*[:.)\-–]\s*(.+)$", raw, re.S)
+        if not m:
+            problems.append(f"{raw[:80]!r} is not a line's number and its question (12: what was this for?)")
+            continue
+        out[int(m[1])] = m[2].strip()
+    return out, problems
+
+
+def _schedules(hub, client_ref, year) -> tuple[list[str], dict | None]:
+    """The schedules a client's return for ``year`` has (business, rental), from their file and that return, and the
+    return (None when none is open)."""
+    client = _read(hub, client_ref) or {}
+    ret = next((r for r in _client_records(hub, client_ref, "T1Return")
+                if r.get("year") == year and r.get("status") != "withdrawn"), None)
+    out = []
+    if client.get("self_employed") or (ret or {}).get("self_employed"):
+        out.append("business")
+    if (ret or {}).get("rental"):
+        out.append("rental")
+    return out, ret
+
+
+def act_t1_statement_check(engine, run, step, params, actor):
+    """t1.statement_check: what the client's return needs of a statement (``schedules``): a client who is
+    self-employed or has a rental has its lines placed; one with neither keeps it (``keep``), read, for nothing on
+    their return."""
+    hub = engine.hub
+    st = _read(hub, run["record"])
+    schedules, ret = _schedules(hub, _ref(st.get("client")), st.get("year"))
+    words = " and ".join(SCHEDULE_WORDS[s] for s in schedules)
+    if ret and ret.get("status") in T1_GATHERING:
+        refresh_still_needed(hub, actor, run, f"T1Return/{ret['id']}")
+    return {"keep": not schedules, "schedules": schedules, "lines": len(st.get("lines") or []),
+            "return": f"T1Return/{ret['id']}" if ret else None,
+            "business": str((ret or {}).get("business_kind") or "") or None,
+            "summary": (f"The client is {words}: each of its {len(st.get('lines') or [])} lines is placed."
+                        if schedules else "The client is neither self-employed nor has a rental: kept, read.")}
+
+
+def _statement_in(ctxview) -> dict:
+    return next((r for r in (ctxview.get("context") or {}).get("record:books") or []
+                 if r.get("resourceType") == "Statement"), {})
+
+
+def guard_statement_categorise(values, ctxview, hub=None):
+    """Every line of the statement is placed once, on a category of the client's schedules (``check.schedules``), and
+    each line put on ``ask`` has its question, and no other. What an agent writes names no amount (the code adds each
+    line's date and amount to its question), no account or card number and no SIN."""
+    ctx = ctxview.get("context") or {}
+    st = _statement_in(ctxview)
+    numbers = [int(ln["n"]) for ln in st.get("lines") or [] if ln.get("n") is not None]
+    placed, problems = parse_categories(values.get("categories"))
+    asked, more = parse_questions(values.get("questions"))
+    problems += more
+    allowed = {c for s in (ctx.get("check") or {}).get("schedules") or [] for c in SCHEDULE_CATEGORIES.get(s, ())}
+    allowed |= set(NOT_ON_RETURN)
+    for n, (cat, _) in sorted(placed.items()):
+        if n not in numbers:
+            problems.append(f"line {n} is not on the statement (its lines are 1 to {len(numbers)})")
+        elif cat not in CATEGORIES:
+            problems.append(f"line {n}: {cat!r} is not a category ({', '.join(CATEGORIES)})")
+        elif cat not in allowed:
+            theirs = " and ".join(SCHEDULE_WORDS[s] for s in (ctx.get("check") or {}).get("schedules") or [])
+            problems.append(f"line {n}: {cat} is not on this client's return (they are {theirs or 'neither'}): use "
+                            f"one of {', '.join(sorted(allowed))}")
+    unplaced = [str(n) for n in numbers if n not in placed]
+    if unplaced:
+        problems.append(f"line{'s' if len(unplaced) > 1 else ''} {', '.join(unplaced[:20])}"
+                        f"{' …' if len(unplaced) > 20 else ''} {'are' if len(unplaced) > 1 else 'is'} not placed: "
+                        f"place every line once")
+    for n, (cat, _) in sorted(placed.items()):
+        if cat == "ask" and not asked.get(n):
+            problems.append(f"line {n} is put on ask: write its question in questions ({n}: what was this for?)")
+    problems += [f"question {n} is about a line not put on ask" for n in sorted(asked)
+                 if placed.get(n, ("",))[0] != "ask"]
+    if (ctxview.get("by") or {}).get("kind") == "agent":
+        written = [*(w for _, w in placed.values()), *asked.values()]
+        if any(MONEY_WRITTEN.search(w) for w in written):
+            problems.append("write no amounts: each line's date and amount are added to its question here")
+        if any(LONG_NUMBER.search(w) for w in written):
+            problems.append("write no account or card numbers")
+    return problems + guard_no_identifiers({"categories": "\n".join(_rows(values.get("categories"))),
+                                            "questions": "\n".join(_rows(values.get("questions")))}, ctxview)
+
+
+# What the stand-in puts a line on from its words (the first rule whose words are in it, for a schedule the client
+# has): a model places lines in earnest, from the client's earlier statements too.
+STANDIN_RULES = [
+    (("payment - thank you", "payment thank you", "transfer to", "transfer from", "tfr", "online banking transfer",
+      "visa payment", "mastercard payment", "credit card payment"), {"*": "transfer"}),
+    (("gst", "hst"), {"*": "gst-hst"}),
+    (("rent from", "tenant", "rent received", "rent payment from"), {"rental": "rent-received"}),
+    (("stripe", "square", "shopify", "invoice", "e-transfer from", "client payment", "deposit from"),
+     {"business": "sales"}),
+    (("service charge", "monthly fee", "account fee", "bank fee", "nsf", "overdraft"), {"business": "bank-charges"}),
+    (("staples", "grand & toy", "office depot", "adobe", "microsoft", "google workspace", "dropbox", "zoom.us"),
+     {"business": "office", "rental": "rental-office"}),
+    (("home depot", "kent building", "rona", "plumbing", "electric ltd", "handyman"),
+     {"rental": "rental-repairs", "business": "repairs"}),
+    (("insurance", "intact", "aviva", "wawanesa"), {"rental": "rental-insurance", "business": "insurance"}),
+    (("property tax", "hrm tax", "municipal tax", "tax bill"), {"rental": "rental-property-tax"}),
+    (("property management", "management fee"), {"rental": "rental-management", "business": "management"}),
+    (("nova scotia power", "ns power", "halifax water", "heritage gas"), {"rental": "rental-utilities"}),
+    (("bell", "rogers", "telus", "eastlink", "fido", "koodo"), {"business": "utilities"}),
+    (("esso", "irving", "shell", "petro-canada", "petro canada", "ultramar", "parking", "car wash"),
+     {"business": "vehicle"}),
+    (("restaurant", "tim hortons", "starbucks", "cafe", "café", "pub", "grill", "bistro"), {"business": "meals"}),
+    (("air canada", "westjet", "porter", "via rail", "hotel", "marriott", "hilton", "airbnb"), {"business": "travel"}),
+    (("canada post", "purolator", "fedex", "ups store"), {"business": "delivery"}),
+    (("cpa", "accounting", "law office", "barristers", "legal"), {"business": "professional",
+                                                                 "rental": "rental-professional"}),
+    (("google ads", "facebook ads", "meta ads", "linkedin ads"), {"business": "advertising"}),
+    (("sobeys", "superstore", "loblaws", "walmart", "costco", "netflix", "spotify", "nslc", "pharmacy", "shoppers",
+      "payroll deposit", "pay deposit", "salary"), {"*": "personal"}),
+]
+
+
+def standin_statement_categorise(ctx):
+    """Stands in for the bookkeeping agent: each line by the words in its description (STANDIN_RULES), and ask when
+    none fits."""
+    st = next(iter(_recs(ctx, "books", "Statement")), None)
+    schedules = (ctx["context"].get("check") or {}).get("schedules") or []
+    if not st or not st.get("lines"):
+        return {"answer": {}, "escalate": True, "reason": "the statement's lines are not readable"}
+    cats, questions = [], []
+    for ln in st["lines"]:
+        words = str(ln.get("description") or "").lower()
+        cat = next((rule.get("*") or next((rule[s] for s in schedules if s in rule), None)
+                    for keys, rule in STANDIN_RULES if any(k in words for k in keys)
+                    if rule.get("*") or any(s in rule for s in schedules)), "ask")
+        why = "from its description" if cat != "ask" else "not clear from its description"
+        cats.append(f"{ln['n']}: {cat} ({why})")
+        if cat == "ask":
+            what = "deposit" if _dec(ln.get("amount"), Decimal(0)) > 0 else "payment"
+            questions.append(f"{ln['n']}: what was this {what} for, and was it for your "
+                             f"{' or '.join({'business': 'business', 'rental': 'rental'}[s] for s in schedules)}?")
+    n_ask = len(questions)
+    return {"categories": cats, "questions": questions,
+            "summary": f"{len(cats)} line(s) placed; {n_ask} to ask the client about." if n_ask else
+                       f"{len(cats)} line(s) placed."}
+
+
+def _reopen_drafted(engine, hub, actor, run, ret: dict, why: str) -> bool:
+    """A return drafted and not filed yet is sent back to be compared and drafted again (``why`` its review point),
+    its client's authorisation (T183) cleared; one filed is flagged for a person. False for one not drafted yet."""
+    ref = f"T1Return/{ret['id']}"
+    if ret.get("status") in T1_DRAFTED:
+        note = "\n".join(b for b in (str(ret.get("note") or "").strip(),
+                                     f"Reopened {_today(engine).isoformat()}: {why}.") if b)
+        _set(hub, actor, ref, run, status="comparing", t183_signed_on=None, t183_how=None, note=note,
+             attention=f"Reopened: {why}", review_points=f"Count what came after the draft: {why}.")
+        return True
+    if ret.get("status") not in T1_BEFORE_DRAFT:
+        _set(hub, actor, ref, run, attention=f"{why[:1].upper()}{why[1:]}, after the return was filed. It may need "
+                                             f"an adjustment (T1-ADJ).")
+    return False
+
+
+def act_t1_statement_categorised(engine, run, step, params, actor):
+    """t1.statement_categorised: where each line goes is written on the statement (its ``category`` and why), and
+    the client is asked, on the portal, about each line no one could place (its date, words and amount, added here,
+    and the question). A return of the year already drafted is drafted again with the statement in it."""
+    hub, ref = engine.hub, run["record"]
+    st = _read(hub, ref)
+    placed, _ = parse_categories(params.get("categories"))
+    asked, _ = parse_questions(params.get("questions"))
+    lines, counts, qs = [], {}, []
+    for ln in st.get("lines") or []:
+        cat, why = placed.get(int(ln["n"]), ("ask", "not placed"))
+        lines.append({**ln, "category": cat, "note": why[:200] or None})
+        counts[cat] = counts.get(cat, 0) + 1
+        if cat == "ask":
+            qs.append(f"{ln['date']} · {ln.get('description') or ''} · {_money(ln.get('amount'))}: "
+                      f"{asked.get(int(ln['n'])) or 'what was this for?'}")
+    _set(hub, actor, ref, run, lines=lines, questions="\n".join(qs) or None)
+    client = _ref(st.get("client"))
+    out = {"placed": len(lines) - counts.get("ask", 0), "asked": len(qs)}
+    if qs:
+        what = " ".join(b for b in (st.get("institution") or "", st.get("account") or "") if b) or "bank"
+        body = (f"Hello,\n\nWe went through your {what} statement"
+                + (f" to {st['period_to']}" if st.get("period_to") else "")
+                + ". We could not tell what these were for. Please reply here with a word on each (and whether it was "
+                  "for your business or rental, or personal):\n\n" + "\n".join(f"- {q}" for q in qs)
+                + f"\n\n{FIRM}")
+        sent = _communication(engine, run, actor, client, step=step, channel="portal", about=ref,
+                              subject=f"A few questions about your {what} statement", body=body,
+                              drafted_by=params.get("drafted_by"))
+        out["communication"] = sent["communication"]
+    _, ret = _schedules(hub, client, st.get("year"))
+    reopened = bool(ret) and _reopen_drafted(engine, hub, actor, run, ret, f"a statement was categorised: "
+                                                                          f"{hub.key_of(ref) or ref}")
+    if ret and ret.get("status") in T1_GATHERING:
+        refresh_still_needed(hub, actor, run, f"T1Return/{ret['id']}")
+    out["reopened"] = reopened
+    out["summary"] = (f"{out['placed']} line(s) placed" + (f"; the client was asked about {len(qs)}" if qs else "")
+                      + ("; the return goes back to be drafted with it" if reopened else "") + ".")
+    return out
+
+
+# ---- what the client tells us about their year (t1-questions), and what their return still needs from them
+YES_NO = {"yes": True, "no": False}
+# each question's input, the return's field it fills, and how its answer is kept
+QUESTIONS = (("marital_status", "marital_status", str), ("spouse_net_income", "spouse_net_income", "decimal"),
+             ("children_under_7", "children_under_7", int), ("children_7_to_16", "children_7_to_16", int),
+             ("young_child_months", "young_child_months", int), ("province", "province_dec31", str),
+             ("moved", "moved_province", "yes"), ("resident", "resident_all_year", "yes"),
+             ("home_office", "home_office", "yes"), ("office_area", "office_area", "decimal"),
+             ("home_area", "home_area", "decimal"), ("vehicle_business_km", "vehicle_business_km", int),
+             ("vehicle_total_km", "vehicle_total_km", int), ("rental", "rental", "yes"),
+             ("rental_share", "rental_share", "decimal"), ("rrsp_limit", "rrsp_limit", "decimal"),
+             ("instalments_paid", "instalments_paid", "decimal"), ("foreign_property", "foreign_property", "yes"),
+             ("foreign_income", "foreign_income", "yes"), ("sold_property", "sold_property", "yes"),
+             ("pension_split", "pension_split", "yes"))
+
+
+def _answer(raw, how):
+    """One answer as the return keeps it, or None for one left blank."""
+    if raw is None or str(raw).strip() == "":
+        return None
+    if how == "yes":
+        return YES_NO.get(str(raw).strip().lower())
+    if how == "decimal":
+        return _dec(str(raw).replace("$", "").replace(",", "").strip())
+    if how is int:
+        return int(_dec(str(raw).replace(",", "").strip()))
+    return str(raw).strip()
+
+
+def act_t1_questions(engine, run, step, params, actor):
+    """t1.questions: the client's answers about their year (marital status, children, where they lived, a business,
+    a rental, a home office, a vehicle, foreign property), written on the one return of theirs they answered for
+    (``about``), if it is theirs and still gathering; otherwise nothing is written (``written`` false), and the
+    answers go to the office. An answer left blank leaves the field as it was. A client who says they are
+    self-employed has a business schedule, and the later filing deadline. The return then lists what it still needs
+    from them (refresh_still_needed)."""
+    hub = engine.hub
+    client = _subject_of_run(engine, run)
+    ref = _ref(params.get("about"))
+    if ref.split("/", 1)[0] != "T1Return":
+        raise ValueError(f"t1.questions: the questions are about a T1 return, not {ref!r}")
+    name = (_read(hub, client) or {}).get("name") or "The client"
+    rec = _read(hub, ref) or {}
+    if not rec or _ref(rec.get("client")) != client:
+        return {"written": False, "summary": f"{name} answered the questions for {ref}, which is not theirs: nothing "
+                                             f"was written."}
+    if rec.get("status") not in T1_GATHERING:
+        return {"written": False, "summary": f"{name} answered the questions for {hub.key_of(ref) or ref}, which is "
+                                             f"not gathering any more ({rec.get('status')}): nothing was written."}
+    values = {}
+    for name_in, field, how in QUESTIONS:
+        got = _answer(params.get(name_in), how)
+        if got is not None:
+            values[field] = got
+    if values.get("rental") and values.get("rental_share") is None and rec.get("rental_share") is None:
+        values["rental_share"] = Decimal(100)
+    said = _answer(params.get("self_employed"), "yes")
+    notes = []
+    if said:
+        values["self_employed"] = True
+        if not rec.get("self_employed"):
+            values.update(_due_dates(hub.pack, int(rec["year"]), True))
+    elif said is False and rec.get("self_employed"):
+        notes.append("the client said they were not self-employed, but the return is kept as self-employed: check "
+                     "with them")
+    today = _today(engine).isoformat()
+    _set(hub, actor, ref, run, questions_answered_on=today, **values,
+         **({"attention": "; ".join(notes)[:2000]} if notes else {}))
+    _communication(engine, run, actor, client, channel="portal", direction="in", about=ref,
+                   subject="Answered the questions about my year",
+                   body=f"{name} answered the questions about their {rec.get('year')} year on {today}.")
+    needed = refresh_still_needed(hub, actor, run, ref)
+    return {"written": True, "record": ref, "still_needed": needed,
+            "summary": f"{name}'s answers are on {hub.key_of(ref) or ref}"
+                       + (f"; still needed: {'; '.join(needed)}." if needed else "; nothing more is needed from them.")}
+
+
+def _slip_words(key: str) -> str:
+    kind, _, issuer = key.partition(" · ")
+    return f"Your {kind} slip" + (f" from {issuer}" if issuer else "") + \
+        (f" ({SLIP_WORDS[kind]})" if kind in SLIP_WORDS else "")
+
+
+def still_needed(hub, ret: dict) -> list[str]:
+    """What a return still needs from its client, in their words, for their portal page: each slip it expects and
+    has not got, answers to the questions about their year, statements for a business or rental, last year's notice
+    of assessment when an RRSP contribution came and the limit is not known, and answers about statement lines no one
+    could place."""
+    client, year = _ref(ret.get("client")), ret.get("year")
+    out = [_slip_words(k) for k in ret.get("missing_slips") or []]
+    if not ret.get("questions_answered_on"):
+        out.append("Answers to the questions about your year")
+    schedules, _ = _schedules(hub, client, year)
+    statements = [s for s in _client_records(hub, client, "Statement") if s.get("year") == year]
+    if "business" in schedules and not statements:
+        out.append(f"Your business's bank and credit card statements for {year} (download them from your bank's "
+                   f"website as CSV or OFX files)")
+    if "rental" in schedules and not statements:
+        out.append(f"The bank statements your rental's rent and expenses go through for {year} (CSV or OFX files)")
+    slips = _client_records(hub, client, "TaxSlip")
+    if ret.get("rrsp_limit") is None and any(s.get("slip_type") == "RRSP" for s in _year_slips(slips, year)) \
+            and not _noa_limit(slips, year):
+        out.append(f"Your notice of assessment for {(year or 0) - 1} (it gives your RRSP deduction limit)")
+    for st in statements:
+        asked = sum(1 for ln in st.get("lines") or [] if ln.get("category") == "ask")
+        if asked:
+            what = " ".join(b for b in (st.get("institution") or "", st.get("account") or "") if b) or "bank"
+            out.append(f"Answers about {asked} line{'s' if asked > 1 else ''} of your {what} statement (see your "
+                       f"messages)")
+    return out
+
+
+def _noa_limit(slips, year):
+    """The RRSP deduction limit on the notice of assessment for the year before ``year``, or None."""
+    for s in slips:
+        if s.get("resourceType") == "TaxSlip" and s.get("slip_type") == "NOA" and s.get("year") == (year or 0) - 1 \
+                and s.get("status") == "extracted":
+            got = _dec(slip_boxes(s).get("rrsp_limit"))
+            if got is not None:
+                return got
+    return None
+
+
+def refresh_still_needed(hub, actor, run, ret_ref: str) -> list[str]:
+    """The return's ``still_needed`` brought up to date (while it is gathering), as its slips, statements and the
+    client's answers come in: the list on the client's portal page."""
+    ret = _read(hub, ret_ref) or {}
+    if ret.get("status") not in T1_GATHERING:
+        return []
+    needed = still_needed(hub, ret)
+    if list(ret.get("still_needed") or []) != needed:
+        _set(hub, actor, ret_ref, run, still_needed=needed or None)
+    return needed
+
+
+def _summary_statement(rec):
+    lines = rec.get("lines") or []
+    if not lines:
+        return None
+    asked = sum(1 for ln in lines if ln.get("category") == "ask")
+    bits = [f"{len(lines)} lines", _money(rec.get("closing_balance")) if rec.get("closing_balance") is not None else "",
+            f"{asked} asked" if asked else ""]
+    return " · ".join(b for b in bits if b)
+
+
+BOOKS_ACTIONS = {"t1.statement_check": act_t1_statement_check,
+                 "t1.statement_categorised": act_t1_statement_categorised, "t1.questions": act_t1_questions}
 BOOKS_PROVIDERS: dict = {}
-BOOKS_GUARDS: dict = {}
-BOOKS_STANDINS: dict = {}
-BOOKS_SUMMARIES: dict = {}
+BOOKS_GUARDS = {"statement-categorise": guard_statement_categorise}
+BOOKS_STANDINS = {"statement-categorise": standin_statement_categorise}
+BOOKS_SUMMARIES = {"Statement": _summary_statement}
 
 
 # =====================================================================================================================
@@ -1997,12 +2746,30 @@ def upgrade_senior_sponsors_tax_agent(hub, actor):
     return {"sponsor_moved": 1}
 
 
+def upgrade_bookkeeping_agent_categorises(hub, actor):
+    """1.15: the bookkeeping agent puts each line of a client's bank or card statement on their return
+    (``statement-categorise``): proposed for a policy owner to approve, beside the skills it has (or a proposal
+    waiting gives it), where the agent is here and has it in neither. Until then a bookkeeper places the lines."""
+    row = hub.db.members.get("bookkeeping-agent")
+    if row is None or hub.pack.skills.get("statement-categorise") is None:
+        return {"profiles_proposed": 0}
+    waiting = (hub.agent_profile_proposal("bookkeeping-agent") or {}).get("profile") or {}
+    skills = list(waiting.get("skills") or (row.get("profile") or {}).get("skills") or [])
+    if "statement-categorise" in skills:
+        return {"profiles_proposed": 0}
+    hub.propose_agent_profile(actor, "bookkeeping-agent", {**waiting, "skills": [*skills, "statement-categorise"]},
+                              "Accounting office 1.15: the bookkeeping agent puts each line of a client's bank or "
+                              "card statement on their business or rental schedule, checked in code")
+    return {"profiles_proposed": 1}
+
+
 UPGRADES = {"1.7-rates-are-records": upgrade_rates_are_records, "1.8-clients-by-kind": upgrade_clients_by_kind,
             "1.9-documents-agent-sees": upgrade_documents_agent_sees,
             "1.10-documents-agent-reads": upgrade_documents_agent_reads,
             "1.12-agents-work-with-claude": upgrade_agents_work_with_claude,
             "1.13-documents-agent-sorts": upgrade_documents_agent_sorts,
-            "1.14-senior-sponsors-tax-agent": upgrade_senior_sponsors_tax_agent}
+            "1.14-senior-sponsors-tax-agent": upgrade_senior_sponsors_tax_agent,
+            "1.15-bookkeeping-agent-categorises": upgrade_bookkeeping_agent_categorises}
 
 
 def summarize(rec: dict, is_a=None) -> str | None:

@@ -326,8 +326,10 @@ When the hub starts the portal, it also checks the upload against the hub's own 
 exist, and a record sent with its `values` must start the type's workflow (its `workflow.when` holds).
 
 **What is kept.** The hub reads what each file is from its own first bytes, never from its name or what the
-browser called it. A PDF starts `%PDF-`; a picture is PNG, JPEG or WebP (`filetext.picture_type`). Each file may be
-at most 10 MB (`UPLOAD_FILE`, what the hub reads and a model is shown whole). Every file is checked before any is
+browser called it. A PDF starts `%PDF-`; a picture is PNG, JPEG or WebP (`filetext.picture_type`); a bank's export
+is a CSV table (text, at least two rows as wide as the first: `filetext.csv_type`) or an OFX/QFX file (its
+`OFXHEADER:` or an XML `<OFX>`: `filetext.ofx_type`), each taken only by an upload whose `accept` names it.
+Each file may be at most 10 MB (`UPLOAD_FILE`, what the hub reads and a model is shown whole). Every file is checked before any is
 kept: a file that is not a document the upload takes, or is too large, is named on the page with what is wrong,
 the page says "Nothing was sent. Choose your files again.", and no file of that send is kept. A file sent with no
 name is named `file-<n>.<ext>` by what it is.
