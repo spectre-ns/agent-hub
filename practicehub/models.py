@@ -458,7 +458,8 @@ def without_field(ctx: dict, name: str) -> dict:
                        "required": [k for k in schema.get("required") or [] if k != name]}}
 
 
-FILE_FACTS = ("ref", "field", "blob", "name", "contentType", "size")  # what a file in a step's context is, not what it says
+# what a file in a step's context is, not what it says
+FILE_FACTS = ("ref", "field", "blob", "name", "contentType", "size")
 
 
 def files_withheld(ctx: dict) -> dict:
@@ -1171,10 +1172,11 @@ class ModelGateway:
         go in its file's ``reading`` ({by, words, fields}), and it leaves ``pictures``: the step is then answered
         from what was read, by the profile's ``model``. Nothing is read without a reading model, a skill that says
         how, or a picture fetched for it (``data``, and ``of``: its context key). The pages of one file (a scan's,
-        each a picture with its ``page``) are read one by one: its words are theirs, page after page, and its form
-        the first page read as one. A model that cannot read it raises :class:`ModelError`: nothing is answered from
-        a picture half read. A reading model off the premises is refused (:class:`NotAllowed`), and nothing is read
-        for an agent answered off the premises: what is read would go where its file may not."""
+        each a picture with its ``page``) are read one by one: its words are theirs, page after page (each after a
+        line ``[page N]``), and its form the first page read as one. A model that cannot read it raises
+        :class:`ModelError`: nothing is answered from a picture half read. A reading model off the premises is
+        refused (:class:`NotAllowed`), and nothing is read for an agent answered off the premises: what is read would
+        go where its file may not."""
         from .pack import reading_form
         profile = agent.get("profile") or {}
         reading = (ctx.get("skill") or {}).get("reading")
@@ -1194,16 +1196,17 @@ class ModelGateway:
             if not words:
                 raise ModelError(f"{spec} read no words in {p.get('name') or 'the picture'}")
             was = got.setdefault(p["of"], {"by": spec, "words": [], "fields": {}, "form": None})
-            was["words"].append(words)
+            was["words"].append((p.get("page"), words))
             form = None if was["form"] else reading_form(reading, words)
             if form:
                 was["fields"], was["form"] = self._read_form(backend, model, p, call, form["fields"]), form
                 again = [k for k in form.get("always") or () if k not in was["fields"]]
                 if again:  # left out with the rest: asked alone, it is read (asked all it left, it invents boxes)
                     was["fields"] = {**was["fields"], **self._read_form(backend, model, p, call, again)}
-        for of, was in got.items():
-            files[of] = {**files[of], "reading": {"by": was["by"], "words": "\n\n".join(was["words"]),
-                                                  "fields": was["fields"]}}
+        for of, was in got.items():  # a scan's pages each after a line [page N], so the words say which page is which
+            paged = len(was["words"]) > 1 and all(pg for pg, _ in was["words"])
+            words = "\n\n".join(f"[page {pg}]\n{w}" if paged else w for pg, w in was["words"])
+            files[of] = {**files[of], "reading": {"by": was["by"], "words": words, "fields": was["fields"]}}
         return {**ctx, "context": files}, [p for p in pictures if not any(p is t for t in todo)]
 
     @staticmethod
@@ -1290,7 +1293,8 @@ class ModelGateway:
         try:
             out = backend(model, system, prompt, envelope(REPLY_SCHEMA),
                           {**ctx, "agent": agent.get("id", ""), "feedback": list(feedback),
-                           "step": {"id": "mention", "kind": "mention", "skill": "mention", "title": "Answer a mention"},
+                           "step": {"id": "mention", "kind": "mention", "skill": "mention",
+                                    "title": "Answer a mention"},
                            "run": {"id": mid}, "item": {"id": mid}}, thinking=thinking)
         except ModelError as exc:
             self._told(audit, sent, "reply", error=exc)

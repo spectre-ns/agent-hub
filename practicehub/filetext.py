@@ -172,7 +172,8 @@ def _png(width: int, height: int, depth: int, color: int, pixels: bytes, palette
         return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
 
     return (PICTURES[0][1] + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, depth, color, 0, 0, 0))
-            + (chunk(b"PLTE", palette) if palette else b"") + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+            + (chunk(b"PLTE", palette) if palette else b"") + chunk(b"IDAT", zlib.compress(raw, 6))
+            + chunk(b"IEND", b""))
 
 
 def _space(cs):
@@ -247,6 +248,44 @@ def _images(resources, seen: set, depth: int = 0) -> list:
         elif x.get("/Subtype") == "/Form" and depth < 3:
             out += _images(x.get("/Resources"), seen, depth + 1)
     return out
+
+
+def pdf_pages(data: bytes) -> list[str] | None:
+    """Each page's words (its text layer; ``""`` for a scan's page or a blank one), of a PDF's first
+    :data:`MAX_PAGES` pages: as many as it has, up to that. None for a file that is not a PDF, or one pypdf cannot
+    read (a password, a broken file)."""
+    reader = _pdf(data) if data[:5] == b"%PDF-" else None
+    if reader is None:
+        return None
+    try:
+        return [(p.extract_text() or "").strip() for p in reader.pages[:MAX_PAGES]]
+    except Exception:  # pypdf raises many kinds for a file it cannot read
+        return None
+
+
+def pdf_page_count(data: bytes) -> int | None:
+    """How many pages a PDF has (all of them, not only those read here); None for another file, or one pypdf cannot
+    read."""
+    reader = _pdf(data) if data[:5] == b"%PDF-" else None
+    try:
+        return len(reader.pages) if reader is not None else None
+    except Exception:
+        return None
+
+
+def pdf_part(data: bytes, first: int, last: int) -> bytes:
+    """A PDF of pages ``first`` to ``last`` (from 1) of this one, as they are: their words and pictures are not
+    changed. A range the file does not have raises ValueError."""
+    from pypdf import PdfWriter
+    reader = _pdf(data)
+    if reader is None or not 1 <= first <= last <= len(reader.pages):
+        raise ValueError(f"the file has no pages {first} to {last}")
+    writer = PdfWriter()
+    for page in reader.pages[first - 1:last]:
+        writer.add_page(page)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
 
 
 def scanned_pages(data: bytes) -> int:

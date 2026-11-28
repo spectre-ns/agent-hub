@@ -107,7 +107,8 @@ READING = {"forms": [{"says": ["T4"], "fields": ["14", "22"]}]}
 
 def test_a_scan_s_pages_are_read_one_by_one_and_its_words_and_form_are_the_file_s():
     """The gateway reads each page's picture with the reading model: the file's words are its pages', page after
-    page, and its form's fields are read from the first page that is the form."""
+    page, each after a line [page N] (so what is read says which page is which), and its form's fields are read from
+    the first page that is the form."""
     asked = []
 
     class Reader:
@@ -130,8 +131,8 @@ def test_a_scan_s_pages_are_read_one_by_one_and_its_words_and_form_are_the_file_
             for n in (1, 2, 3)]
     got, left = gw.read(agent, ctx, pics)
     reading = got["context"]["file:file"]["reading"]
-    assert reading["words"] == ("Cover letter from Acme\n\nT4 2025 Box 14 61,250.00 Box 22 9,180.00\n\n"
-                                "T4 page two, Box 14 again")
+    assert reading["words"] == ("[page 1]\nCover letter from Acme\n\n[page 2]\nT4 2025 Box 14 61,250.00 Box 22 "
+                                "9,180.00\n\n[page 3]\nT4 page two, Box 14 again")
     assert reading["fields"] == {"14": "61,250.00", "22": "9,180.00"} and reading["by"] == "ollama/glm-ocr"
     assert asked == [(1, None), (2, None), (2, ["14", "22"]), (3, None)]  # the form read once, from page 2
     assert left == []

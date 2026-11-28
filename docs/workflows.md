@@ -728,7 +728,8 @@ step reads; the picture's words go in the skill's `words` field as read, never a
 them, and so do the fields the form gives the answer (its `answer`): the answering model is not asked them, and one
 the step requires that was not read sends the step to a person without asking it. A picture is read once, before the
 first answer: an answer refused and given again is given the same reading. A scan's pages are read one by one: the
-file's words are its pages', page after page, and its form's fields are read from the first page that is the form.
+file's words are its pages', page after page, each after a `[page <n>]` line (so a step can say which pages are
+what), and its form's fields are read from the first page that is the form.
 
 What a reading model writes is held to the form, in code:
 

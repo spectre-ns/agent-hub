@@ -105,7 +105,8 @@ def test_a_t1_walks_from_organizer_to_assessed_agents_doing_the_routine_and_peop
     # the T4 arrives on the portal: the documents agent reads it; the tax agent drafts the return
     firm.create_record(portal, "TaxSlip", {"client": cref, "status": "received", "source": "portal",
                                            "text": "T4 Statement of Remuneration Paid\nYear: 2025\n"
-                                                   "Employer: Harbour Logistics Ltd.\nBox 14: 64,500.00\n"
+                                                   "Employer: Harbour Logistics Ltd.\nEmployee: Sarah MacNeil\n"
+                                                   "Box 14: 64,500.00\n"
                                                    "Box 22: 12,400.00"})
     run_all_local(firm, log=quiet)
     slip = next(s for s in firm.records.search("TaxSlip", subject=cref, limit=None) if s.get("year") == 2025)
@@ -159,7 +160,8 @@ def test_a_t1_walks_from_organizer_to_assessed_agents_doing_the_routine_and_peop
     # the notice of assessment agrees: assessed as filed, and the engagement closes
     firm.create_record(portal, "TaxSlip", {"client": cref, "status": "received", "source": "portal",
                                            "text": f"Notice of Assessment\nTax year: 2025\nIssued by: Canada Revenue "
-                                                   f"Agency\nDate: 2026-05-20\nRefund: {ret['net_refund']:.2f}\n"
+                                                   f"Agency\nTaxpayer: Sarah MacNeil\nDate: 2026-05-20\n"
+                                                   f"Refund: {ret['net_refund']:.2f}\n"
                                                    f"Box 26000: {ret['taxable_income']:.2f}"})
     run_all_local(firm, log=quiet)
     ret = firm.records.read("T1Return", ret["id"])
@@ -180,9 +182,10 @@ def test_the_filing_check_refuses_a_return_no_partner_signed_for_filing(firm):
         mod.act_t1_filing_recorded(firm.engine, run, None, {}, firm.engine.automation_actor(run))
 
 
-T4 = ("T4 Statement of Remuneration Paid\nYear: 2025\nEmployer: Harbour Logistics Ltd.\nBox 14: 64,500.00\n"
-      "Box 22: 12,400.00")
-LATE_T5 = "T5 Statement of Investment Income\nYear: 2025\nPayer: Scotiabank\nBox 13: 8,000.00"
+T4 = ("T4 Statement of Remuneration Paid\nYear: 2025\nEmployer: Harbour Logistics Ltd.\nEmployee: Sarah MacNeil\n"
+      "Box 14: 64,500.00\nBox 22: 12,400.00")
+LATE_T5 = ("T5 Statement of Investment Income\nYear: 2025\nPayer: Scotiabank\nRecipient: Sarah MacNeil\n"
+           "Box 13: 8,000.00")
 FILED = {"efile_confirmation": "CRA-7K2M9Q41", "filed_on": "2026-04-21"}
 
 
@@ -471,7 +474,9 @@ def test_a_first_year_client_s_organizer_expects_no_slips_and_the_return_waits_f
     assert "every slip and receipt" in sent["body"]
     # the first income slip is what it was waiting for
     firm.create_record(firm.member("client-portal"), "TaxSlip", {"client": cref, "status": "received",
-                                                                 "source": "portal", "text": T4})
+                                                                 "source": "portal",
+                                                                 "text": T4.replace("Sarah MacNeil",
+                                                                                    "Daniel Boudreau")})
     run_all_local(firm, log=quiet)
     assert _the_return(firm, cref)["status"] in ("preparing", "in-review")
 
@@ -1081,13 +1086,15 @@ def test_an_upgrade_to_1_7_enters_the_rates_the_pack_had_in_its_code_once(monkey
     assert not hub.records.search("TaxRate", limit=None)  # a firm installing the pack enters its own
     hub.db.set_setting("pack_upgrades_done", [])  # as a hub on 1.6 has it
     # and 1.8's, which finds no client to move, and 1.9's and 1.10's, the agent having the models for pictures the
-    # pack names, and the CPP2 rates entered with the rest; 1.12's proposes the agents' models off the premises
-    done, clients, sees, reads, claude = hub.run_pack_upgrades()
+    # pack names, and the CPP2 rates entered with the rest; 1.12's proposes the agents' models off the premises; 1.13's
+    # finds the documents agent sorting already
+    done, clients, sees, reads, claude, sorts = hub.run_pack_upgrades()
     assert (done["upgrade"], clients["upgrade"], clients["clients_moved"]) == \
         ("1.7-rates-are-records", "1.8-clients-by-kind", 0)
     assert sees == {"upgrade": "1.9-documents-agent-sees", "profiles_proposed": 0}
     assert reads == {"upgrade": "1.10-documents-agent-reads", "profiles_proposed": 0, "rates_made": 0}
     assert claude == {"upgrade": "1.12-agents-work-with-claude", "profiles_proposed": 2}
+    assert sorts == {"upgrade": "1.13-documents-agent-sorts", "profiles_proposed": 0}
     assert len(hub.records.search("TaxRate", limit=None)) == len(hub.pack.module.SEED_RATES)
     assert hub.run_pack_upgrades() == [] and hub.pack.module.seed_rates(hub, IMPORTER) == []
 
@@ -1122,7 +1129,8 @@ def test_an_upgrade_to_1_8_moves_each_client_to_its_kind_keeping_its_key_and_num
     assert not _in_force(firm, _client_as_1_7(firm)).abstract
     # as a hub on 1.7 has it (1.9's, 1.10's and 1.12's, which are not about clients, done)
     firm.db.set_setting("pack_upgrades_done", ["1.7-rates-are-records", "1.9-documents-agent-sees",
-                                               "1.10-documents-agent-reads", "1.12-agents-work-with-claude"])
+                                               "1.10-documents-agent-reads", "1.12-agents-work-with-claude",
+                                               "1.13-documents-agent-sorts"])
     person = firm.create_record(IMPORTER, "Client", {"kind": "person", "name": "Sarah MacNeil", "birth_date": "1980-02-03",
                                                      "sin": "046454286", "services": ["t1"]})
     company = firm.create_record(IMPORTER, "Client", {"kind": "business", "name": "Harbourview Bakery Ltd.",
@@ -1288,7 +1296,8 @@ def test_a_slip_uploaded_as_a_pdf_is_read_from_its_words_and_the_return_goes_on(
 
 
 T4_PHOTO = ("T4 Statement of Remuneration Paid\nYear 2025\nEmployer's name HARBOUR LOGISTICS LTD.\n"
-            "Social insurance number 046 454 286\nProvince of employment 10 NS\nEmployment income 14 64,500.00\n"
+            "Employee's name MACNEIL SARAH\nSocial insurance number 046 454 286\nProvince of employment 10 NS\n"
+            "Employment income 14 64,500.00\n"
             "Income tax deducted 22 12,400.00\nEmployee's CPP contributions 16 3,629.50\n"
             "EI insurable earnings 24 64,500.00\nCPP pensionable earnings 26 64,500.00\n"
             "Employee's EI premiums 18 1,057.80")
@@ -1447,7 +1456,8 @@ def test_a_photo_s_reading_names_its_issuer_in_its_own_field(firm):
     _sees_without_reading(firm)
     cref = _signed_up(firm)
     sref = _slip_from(firm, firm.member("client-portal"), cref, mod.blurred_photo(), "IMG_0414.png", "image/png")
-    words = "T5 Statement of Investment Income\nYear\n2025\nPayer\nScotiabank\nBox 13\n325.40"
+    words = ("T5 Statement of Investment Income\nYear\n2025\nPayer\nScotiabank\nRecipient\nSarah MacNeil\n"
+             "Box 13\n325.40")
     read = {"slip_type": "T5", "year": 2025, "amount": 325.40, "tax_deducted": 0, "summary": "T5 2025.", "text": words}
     tries = []
 
@@ -1482,7 +1492,8 @@ def test_a_reading_the_slip_would_refuse_is_sent_back_to_the_agent(firm):
     _sees_without_reading(firm)
     cref = _signed_up(firm)
     sref = _slip_from(firm, firm.member("client-portal"), cref, mod.blurred_photo(), "IMG_0415.png", "image/png")
-    words = "T5 Statement of Investment Income\nYear: 2025\nPayer: Scotiabank\nBox 13: 325.40"
+    words = ("T5 Statement of Investment Income\nYear: 2025\nPayer: Scotiabank\nRecipient: Sarah MacNeil\n"
+             "Box 13: 325.40")
     read = {"slip_type": "T5", "year": 2025, "issuer": "Scotiabank", "amount": 325.40, "text": words,
             "summary": "T5 2025."}
     tries = []
@@ -1527,7 +1538,8 @@ def test_a_t4_photo_is_read_by_the_reading_model_and_filed_when_its_boxes_hold_t
             "box_50_rpp_registration_number"} <= set(keys)
     (model, prompt, shown, props), = r.asked
     assert model == "qwen3.5:4b" and shown == [] and set(props) == {"slip_type", "summary"}
-    assert "read for you, here: IMG_0412.png (image/png)" in prompt and '"box_14_employment_income": "64,500.00"' in prompt
+    assert "read for you, here: IMG_0412.png (image/png)" in prompt
+    assert '"box_14_employment_income": "64,500.00"' in prompt
     assert "record:client-documents" not in prompt
     slip = firm.records.read(*sref.split("/"))
     assert (slip["status"], slip["year"], slip["issuer"], slip["amount"], slip["tax_deducted"], slip["text"]) == \
@@ -1698,7 +1710,7 @@ def test_an_upgrade_to_1_9_proposes_the_documents_agent_s_model_for_pictures_and
                                {"vision_model": "", "reading_model": ""})  # as 1.8 had it
     # a hub on 1.8 (1.12's, which moves the agents off the premises, aside: its own test has it)
     firm.db.set_setting("pack_upgrades_done", ["1.7-rates-are-records", "1.8-clients-by-kind",
-                                               "1.12-agents-work-with-claude"])
+                                               "1.12-agents-work-with-claude", "1.13-documents-agent-sorts"])
     assert firm.run_pack_upgrades() == [{"upgrade": "1.9-documents-agent-sees", "profiles_proposed": 1},
                                         {"upgrade": "1.10-documents-agent-reads", "profiles_proposed": 1,
                                          "rates_made": 0}]
@@ -1728,7 +1740,8 @@ def test_an_upgrade_to_1_10_proposes_the_reading_model_and_enters_the_cpp2_rates
     hub.create_record(IMPORTER, "TaxRate", own)  # the firm entered 2024's itself
     hub.propose_agent_profile(hub.member("sophie"), "documents-agent", {"reading_model": ""})  # as 1.9 had it
     hub.db.set_setting("pack_upgrades_done", ["1.7-rates-are-records", "1.8-clients-by-kind",
-                                              "1.9-documents-agent-sees", "1.12-agents-work-with-claude"])
+                                              "1.9-documents-agent-sees", "1.12-agents-work-with-claude",
+                                              "1.13-documents-agent-sorts"])
     assert hub.run_pack_upgrades() == [{"upgrade": "1.10-documents-agent-reads", "profiles_proposed": 1,
                                         "rates_made": 1}]
     cpp2 = sorted((r["year"], r["max_earnings"]) for r in hub.records.search("TaxRate", limit=None)
@@ -1741,7 +1754,7 @@ def test_an_upgrade_to_1_10_proposes_the_reading_model_and_enters_the_cpp2_rates
     assert hub.run_pack_upgrades() == []
 
 
-def test_an_upgrade_to_1_12_proposes_the_agents_models_off_the_premises_the_pack_lists_and_nothing_is_sent_till_approved(
+def test_an_upgrade_to_1_12_proposes_the_agents_models_off_the_premises_and_nothing_is_sent_till_approved(
         firm, monkeypatch):
     """A 1.11 hub's agents work with models on the premises. 1.12 proposes, in the hub's name, Opus for the tax and
     bookkeeping agents, which the pack's [[models.hosted]] lists for them; a proposal waiting keeps what else it
@@ -1795,13 +1808,18 @@ def _slips_of(firm, cref):
     return {s["id"]: s for s in firm.records.search("TaxSlip", subject=cref, limit=None)}
 
 
-def test_the_firm_s_portal_takes_slips_as_pdfs_and_photos(firm):
+def _docs_of(firm, cref):
+    """The documents the client sent (accounting 1.13: each file sent on the portal is one, sorted into its slips)."""
+    return {d["id"]: d for d in firm.records.search("ReceivedDocument", subject=cref, limit=None)}
+
+
+def test_the_firm_s_portal_takes_documents_as_pdfs_and_photos(firm):
     from practicehub.portal import UPLOAD_FILE, Portal, check_config
     assert check_config(firm.pack) == []
     got = Portal(firm).public()["uploads"]
     assert [(u["id"], u["accept"], u["max_files"], u["max_bytes"]) for u in got] == [
-        ("slips", ["pdf", "picture"], 5, UPLOAD_FILE)]
-    assert "T4s, T5s" in got[0]["description"]
+        ("slips", ["pdf", "picture"], 20, UPLOAD_FILE)]
+    assert "T4s, T5s" in got[0]["description"] and "statements" in got[0]["description"]
 
 
 @pytest.mark.parametrize("change,says", [
@@ -1838,37 +1856,46 @@ def test_an_upload_the_portal_s_member_may_not_write_or_whose_type_reads_nothing
     grants = {r: dict(g) for r, g in pack.grants.items()}
     grants["client-portal"]["write"] = [c for c in grants["client-portal"]["write"] if c != "client-documents"]
     assert any("may not write client-documents" in p for p in check_config(dataclasses.replace(pack, grants=grants)))
-    pack.portal["uploads"]["slips"]["values"] = {"status": "extracted", "source": "portal"}
-    assert check_config(pack) == []  # the pack is well formed; this hub's TaxSlip would not take it in
+    pack.portal["uploads"]["slips"]["values"] = {"status": "sorted", "source": "portal"}
+    assert check_config(pack) == []  # the pack is well formed; this hub's ReceivedDocument would not take it in
     monkeypatch.setattr(firm, "pack", pack)
     with pytest.raises(ValueError, match="starts no workflow"):
         Portal(firm)
 
 
-def test_each_file_a_client_sends_is_a_slip_of_theirs_that_slip_intake_takes_in(firm):
-    """The client sends their T4 as a PDF and a photo at once: each is a slip about them, made by the portal's
-    member, received from the portal today, its file as the hub read it from its bytes (not its name), and
-    slip-intake starts on each; the PDF's words are read from it and the documents agent reads the slip."""
+def test_each_file_a_client_sends_is_a_document_of_theirs_sorted_into_the_slips_in_it(firm):
+    """The client sends their T4 as a PDF and a photo at once: each is a document received about them, made by the
+    portal's member, received from the portal today, its file as the hub read it from its bytes (not its name), and
+    document-intake sorts each. The PDF's words say it is a T4, and the photo is one page: each is a slip of theirs,
+    of the same file, which slip-intake takes in; the documents agent reads the PDF's."""
     from practicehub.portal import Portal
     mod = firm.pack.module
     cref = _signed_up(firm)
-    before = set(_slips_of(firm, cref))
+    before, slips = set(_docs_of(firm, cref)), set(_slips_of(firm, cref))
     got = Portal(firm).upload(cref, "slips", [("t4-2025.pdf", mod.slip_pdf(T4)), ("", mod.blurred_photo()),
                                               ("empty.pdf", b"")], noticed=True)
     assert got == {"upload": "slips", "count": 2, "names": ["t4-2025.pdf", "file-2.png"]}
-    new = [s for i, s in _slips_of(firm, cref).items() if i not in before]
-    assert sorted((s["file"]["name"], s["file"]["contentType"]) for s in new) == [
+    new = [d for i, d in _docs_of(firm, cref).items() if i not in before]
+    assert sorted((d["file"]["name"], d["file"]["contentType"]) for d in new) == [
         ("file-2.png", "image/png"), ("t4-2025.pdf", "application/pdf")]
-    for s in new:
-        assert (s["status"], s["source"], s["received_on"]) == ("received", "portal", _today(firm))
-        assert _run_on(firm, f"TaxSlip/{s['id']}", "slip-intake") is not None
-    pdf = next(s for s in new if s["file"]["contentType"] == "application/pdf")
+    for d in new:
+        assert (d["source"], d["received_on"]) == ("portal", _today(firm))
+        assert _run_on(firm, f"ReceivedDocument/{d['id']}", "document-intake") is not None
+        assert firm.db.events.find_one({"action": "record.created", "subject": f"ReceivedDocument/{d['id']}"})[
+            "actor"] == "client-portal"
+    pdf = next(d for d in new if d["file"]["contentType"] == "application/pdf")
     assert "Employer: Harbour Logistics Ltd." in pdf["text"]
-    for s in new:
-        assert firm.db.events.find_one({"action": "record.created", "subject": f"TaxSlip/{s['id']}"})["actor"] == \
-            "client-portal"
     run_all_local(firm, log=quiet)
-    assert firm.records.read("TaxSlip", pdf["id"])["status"] == "extracted"
+    made = {i: s for i, s in _slips_of(firm, cref).items() if i not in slips}
+    for d in new:
+        d = firm.records.read("ReceivedDocument", d["id"])
+        (sref,) = d["slips"]
+        slip = made[sref.split("/")[1]]
+        assert (d["status"], d["pages"], slip["file"], mod._ref(slip["document"]), slip["source"]) == \
+            ("sorted", 1, d["file"], f"ReceivedDocument/{d['id']}", "portal")
+        assert _run_on(firm, sref, "slip-intake") is not None
+    (sref,) = firm.records.read("ReceivedDocument", pdf["id"])["slips"]
+    assert firm.records.read(*sref.split("/"))["status"] == "extracted"
 
 
 def test_a_file_that_is_not_a_document_is_refused_by_its_bytes_and_then_nothing_is_kept(firm):
@@ -1878,27 +1905,27 @@ def test_a_file_that_is_not_a_document_is_refused_by_its_bytes_and_then_nothing_
     mod = firm.pack.module
     cref = _signed_up(firm)
     p = Portal(firm)
-    before = set(_slips_of(firm, cref))
+    before = set(_docs_of(firm, cref))
     files = firm.db.file_ids()
     with pytest.raises(Invalid) as got:
         p.upload(cref, "slips", [("t4.pdf", mod.slip_pdf(T4)), ("t5.pdf", b"MZ\x90\x00 a program, named a PDF"),
                                  ("big.png", b"\x89PNG\r\n\x1a\n" + b"\0" * UPLOAD_FILE)], noticed=True)
     assert got.value.problems == ["t5.pdf: not a PDF or a photo (JPEG, PNG or WebP).",
                                   "big.png: larger than 10 MB. Send a smaller copy."]
-    assert set(_slips_of(firm, cref)) == before, "one file refused: none is kept"
+    assert set(_docs_of(firm, cref)) == before, "one file refused: none is kept"
     assert firm.db.file_ids() == files, "nor any file's bytes"
     with pytest.raises(Invalid, match="Choose a file"):
         p.upload(cref, "slips", [("nothing.pdf", b"")])
-    with pytest.raises(Invalid, match="at most 5 files"):
-        p.upload(cref, "slips", [(f"t4-{i}.pdf", mod.slip_pdf(T4)) for i in range(6)], noticed=True)
-    assert set(_slips_of(firm, cref)) == before
+    with pytest.raises(Invalid, match="at most 20 files"):
+        p.upload(cref, "slips", [(f"t4-{i}.pdf", mod.slip_pdf(T4)) for i in range(21)], noticed=True)
+    assert set(_docs_of(firm, cref)) == before
 
 
 def test_a_client_reads_what_is_done_with_what_they_send_once_and_again_once_it_is_reworded(firm, monkeypatch):
     """Accounting 1.12: the figures read here from what a client sends are worked on by Anthropic's Claude,
-    outside Canada (the documents are not sent), and the portal says so before they first send a slip. Until they tick that they read it, nothing is kept; their tick is on the track,
-    for that wording, and they are not asked again; once the firm rewords it (a reviewed upgrade of its pack), they
-    are."""
+    outside Canada (the documents are not sent), and the portal says so before they first send a slip. Until they
+    tick that they read it, nothing is kept; their tick is on the track, for that wording, and they are not asked
+    again; once the firm rewords it (a reviewed upgrade of its pack), they are."""
     from practicehub.portal import Portal
     mod = firm.pack.module
     cref = _signed_up(firm)
@@ -1909,17 +1936,17 @@ def test_a_client_reads_what_is_done_with_what_they_send_once_and_again_once_it_
     assert "the documents you send are read here" in firm.pack.portal["privacy"]
     assert "worked on for us by Anthropic's Claude, outside Canada" in firm.pack.portal["privacy"]
     assert p.notices_due(cref) == {"slips": notice}
-    before = set(_slips_of(firm, cref))
+    before = set(_docs_of(firm, cref))
     with pytest.raises(Invalid, match="tick that you have"):
         p.upload(cref, "slips", [("t4.pdf", mod.slip_pdf(T4))])
-    assert set(_slips_of(firm, cref)) == before and p.notices_due(cref) == {"slips": notice}
+    assert set(_docs_of(firm, cref)) == before and p.notices_due(cref) == {"slips": notice}
     p.upload(cref, "slips", [("t4.pdf", mod.slip_pdf(T4))], noticed=True)
     read = firm.db.events.find({"action": "portal.notice_read", "subject": cref})
     assert [(e["actor"], e["data"]["upload"], e["data"]["notice"]) for e in read] == [
         ("client-portal", "slips", Portal._notice_digest(notice))]
     assert p.notices_due(cref) == {}
     p.upload(cref, "slips", [("t5.pdf", mod.slip_pdf(T4))])  # read once: not asked again
-    assert len(set(_slips_of(firm, cref)) - before) == 2
+    assert len(set(_docs_of(firm, cref)) - before) == 2
     other = firm.create_record(firm.member("sophie"), "Individual", {
         "name": "Ada Lane", "email": "ada@example.ca", "birth_date": "1990-02-03", "services": ["t1"],
         "partner_in_charge": "anne"})
@@ -1954,13 +1981,14 @@ def test_a_client_sends_so_many_files_a_day_and_the_same_form_twice_is_one_answe
     answer; past the upload's files a day the portal says so and keeps nothing; a file that did not arrive whole,
     or a stranger's, is refused."""
     import base64
-    from practicehub import portal as portal_mod
     mod = firm.pack.module
-    monkeypatch.setattr(portal_mod, "PER_DAY", 2)
+    pack = _upload_pack(firm)
+    pack.portal["uploads"]["slips"]["per_day"] = 2
+    monkeypatch.setattr(firm, "pack", pack)
     cref = _signed_up(firm)
     sid, form = _client_session(firm, cref)
     pdf = base64.b64encode(mod.slip_pdf(T4)).decode()
-    before = set(_slips_of(firm, cref))
+    before = set(_docs_of(firm, cref))
 
     def send(submit, files=None, **extra):
         return _firm_api(firm, "upload", {"session": sid, "form": form, "upload": "slips", "submit": submit,
@@ -1968,13 +1996,13 @@ def test_a_client_sends_so_many_files_a_day_and_the_same_form_twice_is_one_answe
                                           **extra})
     first = send("a" * 20)
     assert first[0] == 200 and send("a" * 20) == first
-    assert len(set(_slips_of(firm, cref)) - before) == 1
+    assert len(set(_docs_of(firm, cref)) - before) == 1
     status, got = _firm_api(firm, "done", {"session": sid, "id": first[1]["done"]})
     assert status == 200 and got["what"] == "upload" and got["result"]["names"] == ["t4.pdf"]
     assert send("b" * 20)[0] == 200
     status, got = send("c" * 20)
     assert status == 422 and "as many files today" in got["says"]
-    assert len(set(_slips_of(firm, cref)) - before) == 2
+    assert len(set(_docs_of(firm, cref)) - before) == 2
     status, got = send("d" * 20, files=[{"name": "t4.pdf", "data": "not base64!"}])
     assert status == 422 and "did not arrive whole" in got["says"]
     assert send("e" * 20, session="forged")[0] == 401
@@ -2022,31 +2050,31 @@ def test_the_pages_walk_a_client_from_sign_in_to_their_slips_sent(firm):
     app = _firm_portal(firm)
     b = Browser(app)
     status, _, page = b.go("GET", "/")
-    assert "Send us documents" in page and "Sign in to book or send documents" in page and "<script" not in page
+    assert "Send us documents" in page and "Sign in to send us your documents" in page and "<script" not in page
     _browser_signs_in(firm, b, cref)
     page = b.go("GET", "/me")[2]
-    assert '<a href="/send/slips">Send us a slip or receipt</a>' in page
+    assert '<a href="/send/slips">Send us your documents</a>' in page
     assert b.go("GET", "/send/nothing-here")[0] == 404
     status, _, page = b.go("GET", "/send/slips")
     assert status == 200 and 'enctype="multipart/form-data"' in page and 'name="files"' in page
     assert " multiple " in page and 'accept="application/pdf,image/jpeg,image/png,image/webp"' in page
-    assert "Up to 5 files at a time, each at most 10 MB" in page
+    assert "Up to 20 files at a time, each at most 10 MB" in page
     # before they first send one, what is done with it: its figures worked on off the premises, by whom; a tick
     assert 'role="note"' in page and "Anthropic&#x27;s Claude, an AI service outside Canada" in page
     assert 'type="checkbox" name="noticed" value="yes" required' in page
     form = re.search(r'name="_form" value="([^"]+)"', page).group(1)
     submit = re.search(r'name="_submit" value="([^"]+)"', page).group(1)
-    before = set(_slips_of(firm, cref))
+    before = set(_docs_of(firm, cref))
     hd, body = _multipart({"_form": form, "_submit": submit}, [("t4.pdf", "application/pdf", mod.slip_pdf(T4))])
     status, _, page = b.go("POST", "/send/slips", headers=hd, raw=body)
     assert status == 422 and "Read what happens to what you send, and tick that you have." in page
-    assert set(_slips_of(firm, cref)) == before
+    assert set(_docs_of(firm, cref)) == before
     hd, body = _multipart({"_form": form, "_submit": submit, "noticed": "yes"},
                           [("t4.pdf", "application/pdf", mod.slip_pdf(T4)),
                            ("notes.txt", "application/pdf", b"just some words")])
     status, _, page = b.go("POST", "/send/slips", headers=hd, raw=body)
     assert status == 422 and "notes.txt: not a PDF or a photo" in page and "Nothing was sent" in page
-    assert set(_slips_of(firm, cref)) == before
+    assert set(_docs_of(firm, cref)) == before
     hd, body = _multipart({"_form": form, "_submit": submit, "noticed": "yes"},
                           [("t4.pdf", "application/pdf", mod.slip_pdf(T4)),
                            ("receipt.jpg", "image/jpeg", mod.blurred_photo())])
@@ -2054,7 +2082,7 @@ def test_the_pages_walk_a_client_from_sign_in_to_their_slips_sent(firm):
     assert status == 303 and h["Location"].startswith("/done/")
     again = b.go("POST", "/send/slips", headers=hd, raw=body)
     assert again[0] == 303 and again[1]["Location"] == h["Location"], "the same form twice: the same answer"
-    new = [s for i, s in _slips_of(firm, cref).items() if i not in before]
+    new = [s for i, s in _docs_of(firm, cref).items() if i not in before]
     assert sorted(s["file"]["contentType"] for s in new) == ["application/pdf", "image/png"], \
         "a photo is what its bytes are, whatever the browser called it"
     status, _, page = b.go("GET", h["Location"])

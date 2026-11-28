@@ -11,7 +11,7 @@ from bson import json_util
 
 from conftest import M, claim_run, item_for, quiet, run_of, snapshot_onto, visit_run
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
-from practicehub.agents.runner import AgentRunner, LocalClient, Refused
+from practicehub.agents.runner import AgentRunner, LocalClient, Refused, run_all_local
 from practicehub.hub import Denied, Invalid, NotFound, member_ref
 from practicehub import decimals, visibility
 from practicehub.models import PICTURE_TYPES, ModelError, ModelGateway, default_model
@@ -381,6 +381,30 @@ def test_an_unsure_agent_escalates_to_people(hub):
     assert it["persons_only"] and it["status"] == "open" and "not here" in it["note"]
     assert not hub.engine.eligibility(M(hub, "scheduling-agent"), it)[0]
     assert hub.engine.eligibility(jo, it)[0]
+
+
+def test_a_check_that_is_for_a_person_sends_the_work_to_one_at_once_and_the_model_is_not_asked_again(firm):
+    """A guard's problem that is not the model's to fix (``FOR_A_PERSON``: whose a slip is, whether it is on file)
+    sends the work to a person at once, with why: asked again, a model would only change what it read to get past
+    the check. Any other problem is the model's to fix, and it is asked once more."""
+    from test_accounting_office import T4, _run_on, _signed_up
+    mod = firm.pack.module
+    asked = []
+
+    def reads(ctx):
+        asked.append(ctx["step"]["id"])
+        return mod.standin_slip_extract(ctx)
+    cref = _signed_up(firm)
+    sref = "TaxSlip/" + firm.create_record(firm.member("client-portal"), "TaxSlip", {
+        "client": cref, "status": "received", "source": "portal",
+        "text": T4.replace("Sarah MacNeil", "John Doucette")})["id"]
+    gw = ModelGateway(firm, standins={**mod.STANDINS, "slip-extract": reads})
+    run_all_local(firm, gw, log=quiet)
+    assert asked == ["extract"], "asked once"
+    item = firm.db.items.find_one({"run_id": _run_on(firm, sref, "slip-intake")["id"], "step_id": "extract"})
+    assert item["status"] == "open" and item["persons_only"]
+    assert item["note"] == ("the T4 does not name Sarah MacNeil (or their family on file): it may be someone else's; "
+                            "a person sees whose it is")
 
 
 def test_litellm_backend_sends_a_schema_and_trace_metadata(hub):
@@ -7035,14 +7059,14 @@ def test_a_file_sent_on_the_portal_is_kept_only_as_the_document_its_bytes_show_a
         p.upload(cref, "slips", [("t5.pdf", pdf), ("photo.png", b"%!PS-Adobe a print file, named a photo")],
                  noticed=True)
     assert got.value.problems == ["photo.png: not a PDF or a photo (JPEG, PNG or WebP)."]
-    assert firm.records.search("TaxSlip", subject=cref, limit=None) == []
+    assert firm.records.search("ReceivedDocument", subject=cref, limit=None) == []
     p.upload(cref, "slips", [("t5.pdf", pdf), ("IMG_1.jpg", mod.blurred_photo())], noticed=True)
-    slips = firm.records.search("TaxSlip", subject=cref, limit=None)
-    assert sorted(s["file"]["contentType"] for s in slips) == ["application/pdf", "image/png"]
-    for s in slips:
-        ref = f"TaxSlip/{s['id']}"
+    docs = firm.records.search("ReceivedDocument", subject=cref, limit=None)
+    assert sorted(d["file"]["contentType"] for d in docs) == ["application/pdf", "image/png"]
+    for d in docs:
+        ref = f"ReceivedDocument/{d['id']}"
         assert firm.db.events.find_one({"action": "record.created", "subject": ref})["actor"] == p.member["id"]
-        assert firm.db.runs.find_one({"workflow_id": "slip-intake", "record": ref}), "nothing sent lies unread"
+        assert firm.db.runs.find_one({"workflow_id": "document-intake", "record": ref}), "nothing sent lies unread"
     app = PortalApp(LocalClient(App(firm, dev=True), firm.issue_token(M(firm, "sophie"), "client-portal", "portal",
                                                                       scope="portal")), dev=True)
     assert app.body_limit("POST", "/send/slips", {"host": "127.0.0.1:8210"}) == MAX_FORM, "a stranger's: a form's"

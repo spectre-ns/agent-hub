@@ -114,6 +114,13 @@ WORDING = {  # what the pages say, unless [portal.wording] says otherwise
     "choose_files": "Choose a file to send.",
     "notice_first": "Nothing was sent. Read what happens to what you send, and tick that you have.",
     "noticed": "I have read this.",
+    "front": "Book online",                 # the first page's title
+    "home": "Your bookings",                # the person's own page, and the way back to it
+    "coming_up": "Coming up",
+    "nothing_coming": "Nothing booked.",
+    "choose": "Book",                       # over what may be asked for
+    "sign_in": "Sign in to book",
+    "sign_in_send": "Sign in to book or send documents",  # when there is something to send
 }
 
 

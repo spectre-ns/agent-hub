@@ -3,7 +3,8 @@
 This takes a fresh clone to a running demo practice with agents working in it. It needs Python 3.12 or later, Docker for
 the database (or a MongoDB 7 replica set of your own), and [Ollama](https://ollama.com) with `qwen3.5:4b` pulled for
 the agents to answer with (`ollama pull qwen3.5:4b`; step 3 says how to do without). It sees pictures too: the
-accounting office's documents agent reads photos of slips with it.
+accounting office's documents agent reads photos of slips with it, and sorts scanned PDFs of many slips with
+`glm-ocr` (`ollama pull glm-ocr`) reading the pages.
 
 ## 1. Get the code
 

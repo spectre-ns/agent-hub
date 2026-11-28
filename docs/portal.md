@@ -110,7 +110,8 @@ details, intake, messages and visits, and reads no clinical record. It makes onl
   starts about it.
 - **A file a person sends** becomes a record of the upload's type about them (`Portal.upload`), made through
   `hub.create_record`, so its type's own workflow takes it in as it does any record made. In the accounting office
-  each file is a `TaxSlip`, and `slip-intake` reads it.
+  each file is a `ReceivedDocument`: `document-intake` sorts it into the slips in it (a `TaxSlip` each, which
+  `slip-intake` reads) and the statements kept for the books.
 
 The code makes and cancels bookings in exactly one place each: `Portal._book` and `Portal._cancel` in
 `practicehub/portal.py`.
@@ -205,7 +206,7 @@ It is checked when the pack loads, and a mistake stops the load with a clear pro
 | `privacy` | required; shown on every page |
 | `public_origin` | the https address people use (behind a proxy) |
 | `per_minute` | sign-ins and registrations from everyone in a minute (default 60) |
-| `wording.*` | `booking sent no_match duplicate clash requested booked registered cancelled emergency working too_many at_limit over_limit safety busy failed closed visit_next request_next no_cancel_soon no_cancel about choose_about nothing_about uploaded upload_limit choose_files notice_first noticed` |
+| `wording.*` | `booking sent no_match duplicate clash requested booked registered cancelled emergency working too_many at_limit over_limit safety busy failed closed visit_next request_next no_cancel_soon no_cancel about choose_about nothing_about uploaded upload_limit choose_files notice_first noticed front home coming_up nothing_coming choose sign_in sign_in_send` |
 | `over_limit.workflow`, `over_limit.input` | what takes a person's own words once they are at a kind's limit (below) |
 | `identity.type` | the type whose records sign in: the practice's subject type (the default) or a type under it, such as `Individual` under `Client`. Records of every type under it sign in too, each as its own type, and a person who registers online is made as this type, so it may be abstract only when no one registers online |
 | `identity.born`, `born_label`, `identifier_label`, `inputmode` | the date-of-birth field (of that type, or of a type above it); the labels; `numeric` for a number card |
@@ -299,12 +300,14 @@ unread, because the hub refuses an upload whose type starts no workflow.
 
 ```toml
 [portal.uploads.slips]
-label = "Send us a slip or receipt"
-description = "A PDF, or a photo of each page: T4s, T5s, RRSP and donation receipts, your notice of assessment."
-type = "TaxSlip"
+label = "Send us your documents"
+description = "Everything for your return, as PDFs or photos. Several slips scanned together in one PDF are fine."
+type = "ReceivedDocument"
 file = "file"
 values = { status = "received", source = "portal" }
 today = ["received_on"]
+max_files = 20
+per_day = 100
 ```
 
 | Key | |

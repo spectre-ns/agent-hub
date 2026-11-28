@@ -28,6 +28,7 @@ import urllib.request
 from .. import filetext
 from ..models import Looped, ModelError, ModelGateway, Thinking, read_files
 from .. import decimals
+from ..fields import FOR_A_PERSON
 
 
 class Refused(Exception):
@@ -369,6 +370,10 @@ class AgentRunner:
             except Rejected as exc:
                 feedback = exc.problems or [str(exc)]
                 self.log(f"[{me['id']}] answer refused (attempt {attempt}): {'; '.join(feedback)}")
+                person = [str(p)[len(FOR_A_PERSON):] for p in feedback if str(p).startswith(FOR_A_PERSON)]
+                if person:  # not the model's to fix: asked again, it would only change its reading to get past it
+                    thought.save("escalated")
+                    return self._escalate(me, iid, "; ".join(person))
         return self._escalate(me, iid, "answer refused twice: " + "; ".join(feedback or []))
 
     def _escalate(self, me, iid, why):
