@@ -5388,22 +5388,29 @@ def test_every_shipped_type_fits_its_workflow_and_lists_only_values_a_record_can
     workflow leaves in ``abandoned``). Every state of that workflow is a value of the type's state field, so where a
     record is, is on the record (the engine still lets a run keep a stop of its own; nothing shipped does). And every
     value a state field lists is one a record can come to be in: where it starts, where a move, an edge, a signature
-    or ``abandoned`` puts it, or what a workflow writes; a standard's own codes aside (``STANDARD_CODES``)."""
+    or ``abandoned`` puts it, or what a workflow writes; a standard's own codes aside (``STANDARD_CODES``). A pack is
+    read as the hub reads it, so a custom overlay's types and workflows are read with its base's."""
     from practicehub import pack as packmod, schema
     from practicehub.catalog import lifecycle_fit
     from practicehub.workflows import parse
-    types, flows = {}, {}
+    types, flows = [], {}  # each type with the workflows read beside it; every workflow shipped, by id
     for part in sorted(d for top in (packmod.PACKS_DIR, packmod.MODULES_DIR) for d in top.iterdir() if d.is_dir()):
-        types.update(schema.parse_all({f.name: f.read_text() for f in sorted(part.glob("types/*.toml"))}))
-        for f in sorted(part.glob("workflows/*.toml")):
-            wf = parse(f.read_text())
-            flows[wf.id] = wf
+        if part.parent == packmod.PACKS_DIR:
+            p = packmod.load(str(part), run_code=False)
+            type_src, flow_src = p.type_sources, list(p.workflow_sources.values())
+        else:
+            type_src = {f.name: f.read_text() for f in sorted(part.glob("types/*.toml"))}
+            flow_src = [f.read_text() for f in sorted(part.glob("workflows/*.toml"))]
+        beside = {wf.id: wf for wf in map(parse, flow_src)}
+        types += [(tid, rt, beside) for tid, rt in schema.parse_all(type_src).items()]
+        flows.update(beside)
     walked = 0
-    for tid, rt in types.items():
+    for tid, rt, beside in types:
         lc = rt.lifecycle
         if not lc:
             continue
-        own = flows.get((rt.workflow or {}).get("id"))
+        wf_id = (rt.workflow or {}).get("id")
+        own = beside.get(wf_id) or flows.get(wf_id)
         assert not rt.workflow or (own is not None and own.record == tid), f"{tid} names a workflow that is not its own"
         reached = {lc["initial"], *lc["starts"], *lc["abandoned"].values(), *(t["to"] for t in lc["transition"]),
                    *(g["moves_to"] for g in rt.signatures if g.get("moves_to"))}
@@ -5419,7 +5426,7 @@ def test_every_shipped_type_fits_its_workflow_and_lists_only_values_a_record_can
             reached |= set(_writes(wf.new_record, lc["field"])) if wf.record == tid else set()
         never = set(lc["states"]) - reached
         assert never == STANDARD_CODES.get(tid, set()), f"{tid}: nothing reaches {sorted(never)}"
-    assert walked >= 20 and set(STANDARD_CODES) <= set(types)
+    assert walked >= 20 and set(STANDARD_CODES) <= {tid for tid, _, _ in types}
 
 
 # ------------------------------------------------------------------------------------------- the calendar

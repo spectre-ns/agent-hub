@@ -196,12 +196,20 @@ def test_every_shipped_type_has_a_key_no_other_shipped_type_has():
     """Shipped types set their keys, unlike in any pack and module they may be installed beside: a module installs
     into any practice. (Two packs are never in one hub, so a pack's type may share a key with another pack's.) A type
     under one of its own pack's types shares its parent's key, as a family does (an Individual is a CLI, as a Business
-    is)."""
+    is). A custom overlay's type may be a kind of one of its base's types, as the hub reads an overlay with its base."""
     import tomllib
+
+    def parent_of(p, doc):
+        part = Path(p).parent.parent
+        base = tomllib.loads((part / "pack.toml").read_text()).get("base") if (part / "pack.toml").exists() else None
+        for d in [part] + ([ROOT / "packs" / base] if base else []):
+            if (d / "types" / f"{doc.get('extends')}.toml").exists():
+                return d / "types" / f"{doc.get('extends')}.toml"
+        return Path(p).parent / f"{doc.get('extends')}.toml"
     owners = {}
     for p in sorted(glob.glob(str(ROOT / "packs/*/types/*.toml")) + glob.glob(str(ROOT / "modules/*/types/*.toml"))):
         doc = tomllib.loads(Path(p).read_text())
-        parent = Path(p).parent / f"{doc.get('extends')}.toml"
+        parent = parent_of(p, doc)
         if "key" not in doc and parent.exists():
             assert tomllib.loads(parent.read_text()).get("key") or "extends" in tomllib.loads(parent.read_text()), p
             continue

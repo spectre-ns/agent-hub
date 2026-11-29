@@ -1,6 +1,6 @@
 ---
 name: add-pack
-description: Add a practice pack or a client overlay to Practice Hub (packs/<name>). Covers choosing between an overlay, a module and a full pack; writing pack.toml, types, workflows, skills and pack.py; installing it into a scratch database; running its agents; verifying the track; testing it; and updating the docs. Use when asked to add, create, scaffold or set up a pack, an overlay, a new practice, clinic, firm, office or kind of business on Practice Hub.
+description: Add a practice pack to Practice Hub (packs/<kind>), a kind of business no shipped pack fits. Covers choosing between an overlay, a module and a full pack; writing pack.toml, types, workflows, skills and pack.py; installing it into a scratch database; running its agents; verifying the track; testing it; and updating the docs. Use when asked to add, create or scaffold a pack or a new kind of business (a law firm, a dental office, a repair shop) on Practice Hub. For one clinic, office or firm on a pack that already ships (a custom overlay), use add-overlay instead.
 ---
 
 # Adding a pack to Practice Hub
@@ -20,7 +20,7 @@ often, so read them each time instead of trusting a summary here:
 
 | The ask | Write | Where |
 |---|---|---|
-| One clinic or office on a pack that already ships (its name, people, modules, a few types or workflows of its own) | an **overlay** | `packs/<client>/pack.toml` with `base = "<pack>"` |
+| One clinic or office on a pack that already ships (its name, people, modules, a few types or workflows of its own) | an **overlay**: the `add-overlay` skill | `packs/<client>/pack.toml` with `base = "<pack>"` |
 | A capability any kind of practice could install (a visitor log, stock, document control) | a **module**, not a pack | `modules/<id>/module.toml` (customizing.md section 5) |
 | A kind of business no shipped pack fits (a law firm, a dental office, a repair shop) | a **pack** | `packs/<kind>/pack.toml`, types, workflows, skills, `pack.py` |
 
@@ -41,6 +41,9 @@ Do all the work there. Other sessions may be working in the main checkout.
 
 ## 3a. An overlay
 
+The `add-overlay` skill covers overlays in full: what replaces the base's whole, an overlay with people of its own,
+a kind of a base type, and a script that checks one end to end. In short:
+
 ```toml
 # packs/<client>/pack.toml
 # <Client name>: the <base> pack with ... (say what this practice is and what it changes). Fictional.
@@ -57,7 +60,8 @@ How the loader merges it (`_layers` and `_overlaid` in `practicehub/pack.py`):
 
 - `[practice]` keys replace the base's one at a time. Write only what differs.
 - Any other top-level key replaces the base's whole. If you write `[[members]]`, you write every member. The same
-  goes for `[[roles]]`, `[[data_classes]]` and each `[grants.*]`.
+  goes for `[[roles]]`, `[[data_classes]]` and `[grants]`: one `[grants.staff]` replaces every role's grants, not only
+  staff's.
 - A file in `types/`, `workflows/`, `skills/`, `blocks/` or `views/` replaces the base's file with the same `id`. A
   new id is added.
 - A new type may be a kind of one of the base's types (`extends = "Individual"`). It only adds or narrows.
