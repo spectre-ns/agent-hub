@@ -1,0 +1,156 @@
+# An order for stock from one supplier: what is ordered (its lines) and what the supplier must meet (its purchasing
+# requirements, ISO 13485 7.4.2). It names the inventory-purchase workflow: submitting it checks it (the supplier and
+# the parts may be bought, under the policy in force) and freezes its lines; under a policy that orders through
+# approved orders (regulated), someone other than its author approves it; then it is placed, and the goods receipts
+# against its lines count what has come in. It completes when every line has come in, or is closed short.
+id = "PurchaseOrder"
+key = "PO"
+label = "Purchase order"
+plural = "Purchase orders"
+data_class = "inventory"
+title = "Order[ from {supplier_name}][, expected {expected}]"
+date = "ordered"
+flag = "status"
+order = 48
+workflow = { id = "inventory-purchase", when = "record.status in ['draft', 'in-approval', 'approved', 'placed']" }
+summary = "Stock ordered from a supplier: the lines, the purchasing requirements, and what has come in."
+
+[[field]]
+name = "supplier"
+type = "reference"
+target = ["Supplier"]
+rel = "ordered-from"
+required = true
+
+[[field]]
+name = "supplier_name"
+label = "Supplier's name"
+max_length = 200
+by = "workflow"
+help = "as it was when the order was submitted"
+
+[[field]]
+name = "lines"
+type = "table"
+help = "what is ordered; each goods receipt names the line it delivers"
+
+[[field.column]]
+name = "part"
+type = "reference"
+target = ["Part"]
+rel = "orders-part"
+required = true
+
+[[field.column]]
+name = "quantity"
+label = "Ordered"
+type = "decimal"
+scale = 3
+required = true
+above = 0
+help = "in the part's own unit"
+
+[[field.column]]
+name = "received"
+type = "decimal"
+scale = 3
+help = "counted by the goods receipts against the line (set to nothing when the order is submitted)"
+
+[[field.column]]
+name = "unit_price"
+label = "Unit price"
+type = "decimal"
+scale = 4
+min = 0
+
+[[field.column]]
+name = "note"
+label = "Line note"
+max_length = 200
+
+[[field]]
+name = "requirements"
+label = "Purchasing requirements"
+type = "text"
+help = "what the supplier must meet: the specification or drawing, a certificate of conformance, the quality agreement, packaging and labelling"
+
+[[field]]
+name = "expected"
+label = "Expected by"
+type = "date"
+
+[[field]]
+name = "supplier_reference"
+label = "Supplier's reference"
+max_length = 80
+by = "workflow"
+help = "the supplier's confirmation of the order, as it was placed"
+
+[[field]]
+name = "ordered"
+label = "Placed on"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "total"
+type = "decimal"
+scale = 2
+by = "workflow"
+help = "the lines' quantities at their unit prices, as it was submitted"
+
+[[field]]
+name = "open_lines"
+label = "Lines still to come"
+type = "number"
+by = "workflow"
+
+[[field]]
+name = "return_reason"
+label = "Why it was sent back"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "close_reason"
+label = "Why it was closed short"
+type = "text"
+
+[[field]]
+name = "cancel_reason"
+label = "Why it was cancelled"
+type = "text"
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["draft", "in-approval", "approved", "placed", "complete", "closed-short", "cancelled"]
+
+[lifecycle]
+field = "status"
+initial = "draft"
+locked = ["in-approval", "approved", "placed"]
+final = ["complete", "closed-short", "cancelled"]
+abandoned = { "in-approval" = "draft", approved = "draft" }
+
+[[lifecycle.transition]]
+from = ["draft"]
+to = "in-approval"
+label = "Submit"
+
+# The moves its workflow makes (approve, send back, place, complete) are the inventory-purchase workflow's edges; only
+# the moves people make by hand are listed here.
+
+[[lifecycle.transition]]
+from = ["draft"]
+to = "cancelled"
+label = "Cancel the order"
+asks = ["cancel_reason"]
+requires = ["cancel_reason"]
+
+[[lifecycle.transition]]
+from = ["placed"]
+to = "closed-short"
+label = "Close short"
+asks = ["close_reason"]
+requires = ["close_reason"]

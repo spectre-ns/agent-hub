@@ -1,0 +1,94 @@
+# Where a part is bought: one supplier's offer of it (InvenTree's supplier part, with its manufacturer part folded
+# in). It is part of the part. When the policy buys from approved suppliers only, a supplier is approved for the
+# parts its sources list as it is proposed; a source added later waits for the supplier's next approval.
+id = "SupplierPart"
+key = "SRC"
+label = "Source"
+plural = "Sources"
+data_class = "inventory"
+title = "{supplier_code}[ {mpn}]"
+part_of = "part"
+flag = "status"
+order = 47
+active = "record.status == 'active'"
+summary = "Where a part is bought: the supplier, its code for it, the manufacturer and the lead time."
+
+[[field]]
+name = "part"
+type = "reference"
+target = ["Part"]
+rel = "source-of"
+required = true
+
+[[field]]
+name = "supplier"
+type = "reference"
+target = ["Supplier"]
+rel = "sourced-from"
+required = true
+
+[[field]]
+name = "supplier_code"
+label = "Supplier's code"
+required = true
+max_length = 80
+help = "what the supplier calls it: the code its catalogue and invoices use"
+
+[[field]]
+name = "manufacturer"
+max_length = 200
+help = "who makes it, when the supplier only sells it"
+
+[[field]]
+name = "mpn"
+label = "Manufacturer's part number"
+max_length = 80
+
+[[field]]
+name = "pack_size"
+label = "Pack size"
+type = "decimal"
+scale = 3
+above = 0
+help = "how many of the part's own unit one of the supplier's comes to"
+
+[[field]]
+name = "lead_time_days"
+label = "Lead time (days)"
+type = "number"
+min = 0
+
+[[field]]
+name = "unit_price"
+label = "Unit price"
+type = "decimal"
+scale = 4
+min = 0
+
+[[field]]
+name = "primary"
+label = "Usual source"
+type = "boolean"
+
+[[field]]
+name = "notes"
+type = "text"
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["active", "inactive"]
+
+[lifecycle]
+field = "status"
+initial = "active"
+
+[[lifecycle.transition]]
+from = ["active"]
+to = "inactive"
+label = "Stop buying here"
+
+[[lifecycle.transition]]
+from = ["inactive"]
+to = "active"
+label = "Buy here again"

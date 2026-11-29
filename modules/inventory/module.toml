@@ -13,17 +13,22 @@ name = "Inventory"
 # 6: Quantities are kept exactly, to 3 places (decimals, not floats), and tolerances to 2; a move's ledger lines are a
 #  table, each lot's line linking the lot, its part and its places, so a lot's history is found by its links.
 # 7: assemblies. A part's bill of materials, and builds that make an assembly's stock from its components' lots.
-version = "7"
-changes = """Assemblies: a part may have a bill of materials (the parts that go into one, and how many), approved with
-the part. A build makes an assembly's lot or serials from component stock, posted through the same ledger and
-sign-off as a stock move, and each lot it makes knows what went into it: a component lot traces forward to every unit
-it went into, and a unit back to everything in it; a lot split from another traces through the split. What a build
-makes expires no later than the first of what went into it. Under the regulated level a build making several serials
-says which each component serial goes into (exact genealogy, a switch on the policy). Parts also gain a description, an
-owner and the documents that specify them. Nothing is removed: version 6's records carry over."""
+# 8: purchasing. Suppliers (approved by quality for a scope, the parts listed and a date, and reviewed before that
+#  date lapses), the sources a part is bought from, and purchase orders, approved before they are placed when the
+#  policy asks for it.
+version = "8"
+changes = """Purchasing: suppliers, the sources a part is bought from (the supplier's code, the manufacturer and its
+part number, the lead time), and purchase orders (their lines, and what the supplier must meet). Under a policy that
+buys from approved suppliers only (regulated), quality approves a supplier for what it supplies, the parts listed and
+until a date, by someone other than whoever wrote it; sixty days before that date a purchaser evaluates it and quality
+renews it or suspends it. A purchase order submitted is checked (its supplier approved, in date, for each part; its
+purchasing requirements written) and, when the policy orders through approved orders, approved by someone other than
+its author before a purchaser places it; it completes when every line has come in, or is closed short. At the basic
+and tracked levels none of this is asked: a supplier is just listed and an order is placed as written. Nothing is
+removed: version 7's records carry over."""
 summary = "Parts and what they are made of, the lots that hold them, where they are kept, and the moves and builds that change them."
 requires = []
-shortcuts = ["Part", "StockMove", "Build"]
+shortcuts = ["Part", "StockMove", "Build", "PurchaseOrder"]
 
 [[roles]]
 id = "stock-keeper"
@@ -33,22 +38,22 @@ description = "Receives deliveries, issues stock, moves and counts it, builds as
 [[roles]]
 id = "purchaser"
 name = "Purchaser"
-description = "Orders stock when a part runs low."
+description = "Orders stock when a part runs low: writes and places purchase orders, keeps the sources a part is bought from, and evaluates a supplier before its approval lapses."
 
 [[roles]]
 id = "inventory-manager"
 name = "Inventory manager"
-description = "Signs adjustments, write-offs, returns, releases, counts beyond tolerance and builds (when the policy inspects), and the inventory policy. Under a policy that asks for a second person, never the one who wrote it."
+description = "Signs adjustments, write-offs, returns, releases, counts beyond tolerance and builds (when the policy inspects), purchase orders (when the policy orders through approved orders), and the inventory policy. Under a policy that asks for a second person, never the one who wrote it."
 
 [[roles]]
 id = "stock-quality"
 name = "Stock quality"
-description = "Approves parts for use (when the policy asks for it). A practice with a quality manager gives them this role."
+description = "Approves parts and suppliers for use, and renews or suspends a supplier at its review (when the policy asks for it). A practice with a quality manager gives them this role."
 
 [[data_classes]]
 id = "inventory"
 name = "Inventory"
-description = "Parts, storage locations, stock moves, builds and the inventory policy. No patient information."
+description = "Parts, storage locations, suppliers, purchase orders, stock moves, builds and the inventory policy. No patient information."
 
 [[data_classes]]
 id = "stock-ledger"

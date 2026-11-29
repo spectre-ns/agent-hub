@@ -877,9 +877,153 @@ def act_expire(engine, run, step, params, actor):
     return {"move": mref}
 
 
+# ------------------------------------------------------------------ purchasing
+def supplier_in_use(hub, sup: dict) -> dict | None:
+    """The supplier as it is approved now: approved, or (while it is revised: listed or proposed again) its last
+    approved version, unless it was suspended or disqualified since. None when it is not approved (under a policy that
+    buys from approved suppliers only, nothing is ordered or received from it)."""
+    st = sup.get("status")
+    if st == "approved":
+        return sup
+    if st in ("listed", "proposed"):
+        for v in _versions(hub, f"Supplier/{sup['id']}"):
+            if v.get("status") in ("suspended", "disqualified"):
+                return None
+            if v.get("status") == "approved":
+                return {**v, "id": sup["id"]}
+    return None
+
+
+def supplier_problem(hub, sup: dict, parts: list[dict], pol: dict, today: str, done: str) -> str | None:
+    """Why stock may not be ``done`` (ordered, received) from ``sup`` for ``parts`` now, or None. A supplier
+    suspended or disqualified never; under a policy that buys from approved suppliers only, only one approved, in
+    date, for each of the parts."""
+    name, st = sup.get("name") or "the supplier", sup.get("status")
+    if st in ("suspended", "disqualified"):
+        return f"{name} is {st}: nothing is {done} from it"
+    if not pol.get("approved_suppliers_only"):
+        return None
+    use = supplier_in_use(hub, sup)
+    if use is None:
+        return (f"{name} is not an approved supplier: under the policy in force stock is {done} only from a supplier "
+                "quality has approved")
+    until = str(use.get("approved_until") or "")
+    if not until or until < today:
+        return (f"{name}'s approval lapsed{' on ' + until if until else ''}: it is reviewed and approved again before "
+                f"more is {done} from it")
+    listed = {_ref_text(r.get("part")) for r in use.get("approved_parts") or []}
+    for part in parts:
+        if f"Part/{part['id']}" not in listed:
+            return (f"{name} is not approved to supply {_name(part)}: add it as a source of the part and propose the "
+                    "supplier for approval again")
+    return None
+
+
+def _sources(hub, sup_ref: str) -> list[dict]:
+    """The active sources (supplier parts) that name a supplier."""
+    refs = [row["from_ref"] for row in hub.db.links.find({"to_ref": sup_ref, "rel": "sourced-from"},
+                                                         fields=["from_ref"])]
+    got = hub.records.read_many(refs)
+    return [got[r] for r in refs if r in got and got[r].get("status", "active") == "active"]
+
+
+def act_supplier_check(engine, run, step, params, actor):
+    """inventory.supplier-check: whether a supplier proposed for approval may be approved as it is (it says what it is
+    approved for and until when, a day not yet past), and the parts its sources list written on it, for whoever signs
+    to read. ``ok``, ``problem`` (also written on it), ``parts`` (how many)."""
+    hub = engine.hub
+    ref = str(params.get("supplier") or run["record"])
+    sup, today = _read(hub, ref, "Supplier", "supplier"), _today(hub)
+    problems = []
+    if not str(sup.get("scope") or "").strip():
+        problems.append("say what it is approved for (its scope)")
+    until = str(sup.get("approved_until") or "")
+    if not until:
+        problems.append("say until when it is approved")
+    elif until < today:
+        problems.append(f"it would be approved until {until}, which has passed")
+    if problems:
+        why = "; ".join(problems)
+        hub.update_record(actor, ref, {"return_reason": why}, run_id=run["id"])
+        return {"ok": False, "problem": why, "parts": 0}
+    rows, seen = [], set()
+    for src in sorted(_sources(hub, ref), key=lambda r: (str(r.get("supplier_code") or ""), r["id"])):
+        part = _ref_text(src.get("part"))
+        if part and part not in seen:
+            seen.add(part)
+            rows.append({"part": part, "supplier_code": src.get("supplier_code") or ""})
+    hub.update_record(actor, ref, {"approved_parts": rows, "return_reason": ""}, run_id=run["id"])
+    return {"ok": True, "problem": "", "parts": len(rows)}
+
+
+def _order_parts(hub, po: dict) -> list[dict]:
+    """An order's lines' parts, in order, each in use (or Refused)."""
+    lines = po.get("lines") or []
+    if not lines:
+        raise Refused("say what is ordered: at least one line")
+    out = []
+    for i, row in enumerate(lines, 1):
+        part = _read(hub, _ref_text(row.get("part")), "Part", f"part on line {i}")
+        if part_in_use(hub, part) is None:
+            raise Refused(f"line {i}: {_name(part)} is {part.get('status')}: only a part in use is ordered")
+        out.append(part)
+    return out
+
+
+def act_order_check(engine, run, step, params, actor):
+    """inventory.order-check: whether a purchase order submitted may go to its supplier (at least one line, each part
+    in use; the supplier neither suspended nor disqualified and, under a policy that buys from approved suppliers only,
+    approved in date for each part; the purchasing requirements written when the policy asks for them). Its lines are
+    frozen with nothing received yet, its total and its supplier's name written. ``ok``, ``problem`` (also written
+    on it as why it was sent back)."""
+    hub = engine.hub
+    ref = str(params.get("order") or run["record"])
+    po, pol, today = _read(hub, ref, "PurchaseOrder", "purchase order"), policy_in_force(hub), _today(hub)
+    try:
+        parts = _order_parts(hub, po)
+        sup = _read(hub, _ref_text(po.get("supplier")), "Supplier", "supplier")
+        why = supplier_problem(hub, sup, parts, pol, today, "ordered")
+        if why:
+            raise Refused(why)
+        if pol.get("po_required") and not str(po.get("requirements") or "").strip():
+            raise Refused("under the policy in force an order says its purchasing requirements: what the supplier "
+                          "must meet")
+    except Refused as r:
+        hub.update_record(actor, ref, {"return_reason": str(r)}, run_id=run["id"])
+        return {"ok": False, "problem": str(r)}
+    lines = [{**row, "received": ZERO} for row in po.get("lines") or []]
+    priced = [_qty(r.get("quantity")) * _dec(r["unit_price"]) for r in lines if r.get("unit_price") not in (None, "")]
+    total = sum(priced, Decimal(0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if priced else None
+    hub.update_record(actor, ref, {"lines": lines, "open_lines": len(lines), "supplier_name": sup.get("name") or "",
+                                   "total": total, "return_reason": ""}, run_id=run["id"])
+    return {"ok": True, "problem": ""}
+
+
+def act_order_place(engine, run, step, params, actor):
+    """inventory.order-place: the order goes to its supplier: checked again (its supplier may have been suspended, or
+    its approval lapsed, since the order was approved), and the day it was placed and the supplier's reference
+    written. ``ok``, ``problem`` (also written on it as why it was sent back)."""
+    hub = engine.hub
+    ref = str(params.get("order") or run["record"])
+    po, pol, today = _read(hub, ref, "PurchaseOrder", "purchase order"), policy_in_force(hub), _today(hub)
+    try:
+        parts = _order_parts(hub, po)
+        sup = _read(hub, _ref_text(po.get("supplier")), "Supplier", "supplier")
+        why = supplier_problem(hub, sup, parts, pol, today, "ordered")
+        if why:
+            raise Refused(why)
+    except Refused as r:
+        hub.update_record(actor, ref, {"return_reason": str(r)}, run_id=run["id"])
+        return {"ok": False, "problem": str(r)}
+    hub.update_record(actor, ref, {"ordered": today, "supplier_reference": str(params.get("supplier_reference") or ""),
+                                   "return_reason": ""}, run_id=run["id"])
+    return {"ok": True, "problem": ""}
+
+
 ACTIONS = {"inventory.policy": act_policy, "inventory.check": act_check, "inventory.post": act_post,
            "inventory.policy-check": act_policy_check, "inventory.policy-in-force": act_policy_in_force,
-           "inventory.expire": act_expire}
+           "inventory.expire": act_expire, "inventory.supplier-check": act_supplier_check,
+           "inventory.order-check": act_order_check, "inventory.order-place": act_order_place}
 
 
 def summarize(rec: dict) -> str:
@@ -899,6 +1043,15 @@ def summarize(rec: dict) -> str:
         return f"Storage location: {rec.get('name', '')}"
     if t == "InventoryPolicy":
         return f"Inventory policy: {rec.get('level', '')} ({rec.get('status', '')})"
+    if t == "Supplier":
+        until = f", approved until {rec['approved_until']}" if rec.get("approved_until") else ""
+        return f"Supplier: {rec.get('name', '')} ({rec.get('status', '')}{until})"
+    if t == "SupplierPart":
+        return f"Source: {rec.get('supplier_code', '')} ({rec.get('status', '')})"
+    if t == "PurchaseOrder":
+        lines = rec.get("lines") or []
+        return (f"Purchase order{' from ' + rec['supplier_name'] if rec.get('supplier_name') else ''}: "
+                f"{len(lines)} line{'' if len(lines) == 1 else 's'} ({rec.get('status', '')})")
     return ""
 
 
@@ -954,3 +1107,15 @@ def demo(hub) -> None:
     build = hub.create_record(me, "Build", {"part": f"Part/{kit['id']}", "quantity": 5, "lot_number": "DK0001",
                                             "location": f"Location/{room['id']}", "note": "the week's dressing kits"})
     hub.update_record(me, f"Build/{build['id']}", {"status": "submitted"})
+    # a supplier the gloves and gauze are bought from (listed: the basic policy approves no supplier), and an order
+    # for gauze written and not yet submitted
+    sup = hub.create_record(me, "Supplier", {
+        "name": "Northline Medical Supply", "contact": "Order desk", "phone": "555-0140",
+        "scope": "Clinical consumables: gloves, dressings and syringes"})
+    for code, number, maker, mpn, days, price in (("GL-M", "NL-44120", "Kestrel Gloves", "KG-NIT-M", 5, "8.50"),
+                                                  ("GZ-10", "NL-20310", "Linwood Textiles", "LW-G1010", 10, "1.20")):
+        hub.create_record(me, "SupplierPart", {"part": parts[code], "supplier": f"Supplier/{sup['id']}",
+                                               "supplier_code": number, "manufacturer": maker, "mpn": mpn,
+                                               "lead_time_days": days, "unit_price": price, "primary": True})
+    hub.create_record(me, "PurchaseOrder", {"supplier": f"Supplier/{sup['id']}",
+                                            "lines": [{"part": parts["GZ-10"], "quantity": 50, "unit_price": "1.20"}]})
