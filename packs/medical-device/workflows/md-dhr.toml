@@ -1,0 +1,101 @@
+id = "md-dhr"
+title = "Device history record"
+record = "DeviceHistoryRecord"
+summary = """A lot or serial from its build to its release (ISO 13485 7.5.1, 8.2.6; 21 CFR 820 as the QMSR keeps
+it). Whoever built it completes its device history record: the acceptance tests and their results, the label's UDI,
+and any deviation from the master record. It goes for release only when every acceptance test passed. Quality, who
+did not build it or write its record, reviews it and releases the lot for distribution, or rejects it, with a
+signature either way."""
+
+[trigger]
+starters = ["production"]
+
+[start]
+to = "in-production"
+label = "Built"
+
+[[start.do]]
+id = "from-release-review"
+title = "Walk it from its release review"
+when = "record.status == 'release-review'"
+to = "release-review"
+
+[[state]]
+id = "in-production"
+label = "In production"
+tone = "active"
+
+[[state.work]]
+id = "complete"
+title = "Complete the device history record"
+kind = "task"
+role = "production"
+assign_to = "{{record.builder}}"
+persons_only = true
+due = "3d"
+context = ["record:production", "record:devices", "record:documents"]
+instructions = """Complete the lot's record on its page: every acceptance test with its result and the equipment used
+(in calibration), the UDI on its label, and every deviation from the master record with who approved it (none, if
+there were none). A failed test is not passed here: record the nonconformance, and rework or reject the lot. Then
+submit it for release."""
+[[state.work.fields]]
+name = "summary"
+label = "What was built"
+type = "text"
+required = true
+help = "what was built, and anything that did not go to plan"
+
+[[edge]]
+id = "submit"
+label = "Submit for release"
+from = "in-production"
+to = "release-review"
+
+[[state]]
+id = "release-review"
+label = "Release review"
+tone = "attention"
+
+[[state.work]]
+id = "release-check"
+title = "Review the lot for release"
+kind = "gate"
+signer = "person"
+role = "quality-manager"
+not_by = ["record.builder", "record.editors", "complete"]
+due = "3d"
+escalate_to = "management"
+meaning = "I reviewed this lot's device history record: it is complete, every acceptance test passed, and the lot is released for distribution"
+meanings = { reject = "I reviewed this lot's device history record: the lot is rejected" }
+context = ["record:production", "record:devices", "record:documents"]
+instructions = """Review the lot's record against the master record: every acceptance test done and passed, with
+equipment in calibration; the label and its UDI right; every deviation approved. Release the lot, or reject it and
+say why."""
+
+[[edge]]
+id = "release"
+label = "Release"
+from = "release-review"
+to = "released"
+
+[[edge]]
+id = "reject"
+label = "Reject"
+from = "release-review"
+to = "rejected"
+[[edge.do]]
+id = "note-rejected"
+title = "Say why it was rejected"
+action = "record.update"
+[edge.do.params.set]
+rejected_because = "{{release-check.comment}}"
+
+[[state]]
+id = "released"
+label = "Released"
+tone = "done"
+
+[[state]]
+id = "rejected"
+label = "Rejected"
+tone = "done"

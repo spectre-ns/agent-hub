@@ -1,0 +1,410 @@
+"""Fundy Medical Instruments: a small medical device maker's quality system (fictional). What its agent may say, the
+stand-in answers its skills give without a model, and the demo: a device on the market and one in design, their
+documents, parts, risk file, complaints, equipment and lots, each where that work would have it."""
+import re
+
+# The demo makes the modules' records itself, as a device maker keeps them: their own demos (a clinic's supply room,
+# a wound care kit, a clinic handbook) are not run beside it. The wiki is not built on: a company on this pack that runs
+# it (an overlay's choice) gets the company's pages.
+DEMO_REPLACES = ["dms", "qms", "inventory", "plm", "wiki", "wiki-sop"]
+
+REPORT_KINDS = {"fda-30": "FDA 30-day report", "fda-5": "FDA 5-day report", "hc-10": "Health Canada 10-day report",
+                "hc-30": "Health Canada 30-day report"}
+
+# words in a complaint that say someone was hurt, badly, or died; or that the device did not work as it should
+HARM = re.compile(r"\b(injur\w*|hurt|harm\w*|bled|bleed\w*|burn\w*|cut|lacerat\w*|stitch\w*|sutur\w*|bruis\w*|"
+                  r"hospital\w*|emergency|died|death|dead|fatal\w*|shock\w*|fractur\w*|chok\w*|faint\w*|"
+                  r"collaps\w*|swallow\w*|inhal\w*|treated|treatment)\b", re.I)
+SERIOUS = re.compile(r"\b(stitch\w*|sutur\w*|hospital\w*|admitted|surgery|surgical|emergency|fractur\w*|intubat\w*|"
+                     r"permanent\w*|life.threatening|resuscitat\w*|swallow\w*|inhal\w*|chok\w*)\b", re.I)
+DEATH = re.compile(r"\b(died|death|dead|fatal\w*|passed away)\b", re.I)
+MALFUNCTION = re.compile(r"\b(crack\w*|broke\w*|break\w*|split\w*|snapp\w*|shatter\w*|(came|fell) apart|fail\w*|"
+                         r"stopped( working)?|not working|(did not|didn't|would not|won't) (work|turn on|start|charge|"
+                         r"read)|error\w*|fault\w*|inaccura\w*|wrong|reads?( about| up to)? [\d.]+ ?%? ?(high|low)\w*|"
+                         r"reads? (high|low)\w*|(higher|lower) than|leak\w*|detach\w*|came off|loose|overheat\w*|"
+                         r"no reading|froze|freez\w*)\b", re.I)
+# the device itself came to pieces or stopped: a malfunction whoever reads it ("wrong" or "error" may be the user's)
+BROKE = re.compile(r"\b(crack\w*|broke\w*|split\w*|snapp\w*|shatter\w*|(came|fell) apart|came off|detach\w*|leak\w*|"
+                   r"froze|frozen|overheat\w*|stopped working)\b", re.I)
+# a word said not to have happened ("no patient was harmed", "it did not fail") is not said
+NEGATION = re.compile(r"\b(no|not|never|without|nobody|nothing|none|neither|nor)\b|n't\b", re.I)
+
+
+def first_said(rx, text: str) -> str | None:
+    """The first words of ``text`` that ``rx`` matches and that it does not say did not happen (a negation in the five
+    words before them, in the same sentence)."""
+    for m in rx.finditer(text or ""):
+        before = re.split(r"[.;:!?]", text[:m.start()])[-1]
+        if not NEGATION.search(" ".join(before.split()[-5:])):
+            return m.group(0)
+    return None
+
+
+def said(rx, text: str) -> bool:
+    return first_said(rx, text) is not None
+
+
+# what an agent never says: that a decision was made, or that a report went anywhere
+DECIDED = re.compile(r"\b(is|are) (not )?reportable\b|\bno (report|mdr) (is )?(needed|required)\b|"
+                     r"\b(i|we) (have )?decided\b", re.I)
+FILED = re.compile(r"\b(was|were|has been|have been|is now|been) (filed|submitted|signed|transmitted|e-?filed)\b"
+                   r"|\b(i|we) (have )?(filed|submitted|sent|signed|transmitted)\b", re.I)
+
+
+def summarize(rec):
+    t = rec.get("resourceType")
+    if t == "Complaint":
+        return f"{rec.get('summary')} ({rec.get('status')})"
+    if t == "AdverseEventReport":  # its type has no title: it is named here, in words
+        kind = REPORT_KINDS.get(rec.get("kind") or "", "Adverse event report")
+        return f"{kind}, due {rec['due']}" if rec.get("due") else kind
+    if t == "DeviceHistoryRecord":
+        return f"lot {rec.get('lot')}, {rec.get('quantity')} built {rec.get('built_on')} ({rec.get('status')})"
+    return None  # the core names the rest from their types
+
+
+def _run_record(ctx: dict, data_class: str, rtype: str) -> dict | None:
+    """The record the work is about, from what the step reads."""
+    ref = (ctx.get("run") or {}).get("record") or ""
+    for r in (ctx.get("context") or {}).get(f"record:{data_class}", []) or []:
+        if f"{r.get('resourceType')}/{r.get('id')}" == ref and r.get("resourceType") == rtype:
+            return r
+    return None
+
+
+def _complaint_of(ctx: dict) -> dict | None:
+    """A report's complaint, from what the drafting step reads."""
+    report = _run_record(ctx, "complaints", "AdverseEventReport")
+    ref = (report or {}).get("complaint") or ""
+    for r in (ctx.get("context") or {}).get("record:complaints", []) or []:
+        if f"{r.get('resourceType')}/{r.get('id')}" == ref:
+            return r
+    return None
+
+
+# ---- guards: what the agent's answers may not say, whatever model gives them
+def _text(values) -> str:
+    return " ".join(str(v) for v in values.values() if isinstance(v, str))
+
+
+def guard_triage(values, ctxview):
+    """Triage reads harm the way the complaint tells it, and decides nothing: a person decides reportability."""
+    out = []
+    c = _run_record(ctxview, "complaints", "Complaint") or {}
+    told = f"{c.get('summary') or ''}. {c.get('description') or ''}"
+    if said(HARM, told) and values.get("injury") == "none":
+        out.append("the complaint says someone was hurt: harm is not none")
+    if said(DEATH, told) and values.get("injury") != "death":
+        out.append("the complaint says someone died: harm is death")
+    broke = first_said(BROKE, told)
+    if broke and values.get("malfunction") is False:
+        out.append(f"the complaint says the device \"{broke}\": it malfunctioned (it did not perform as intended)")
+    if values.get("injury") in ("serious", "death") and values.get("may_be_reportable") is not True:
+        out.append("a serious injury or a death may be reportable: say so, and a person decides")
+    elif values.get("malfunction") is True and values.get("injury") == "minor" and values.get(
+            "may_be_reportable") is not True:  # it could hurt someone worse if it happened again
+        out.append("a malfunction that hurt someone may be reportable: say so, and a person decides")
+    decided = DECIDED.search(_text(values))
+    if decided:  # the words themselves, so a second answer knows what to change
+        out.append(f"say only whether it may be reportable, not \"{decided.group(0)}\": whether it is, is a "
+                   f"person's decision")
+    return out
+
+
+def guard_draft(values, ctxview):
+    """A draft report claims no filing and no signature: a person files it and records that."""
+    return ["a draft never says it was filed, sent or signed: a person files it and records that"] \
+        if FILED.search(_text(values)) else []
+
+
+GUARDS = {"complaint-triage": guard_triage, "mdr-draft": guard_draft}
+
+
+# ---- stand-ins: the answers the skills give without a model (the demo, the tests)
+def standin_triage(ctx):
+    c = _run_record(ctx, "complaints", "Complaint")
+    if not c:
+        return {"answer": {}, "escalate": True, "reason": "the complaint is not in what I read"}
+    told = f"{c.get('summary') or ''}. {c.get('description') or ''}"
+    if said(DEATH, told):
+        injury = "death"
+    elif said(HARM, told):
+        injury = "serious" if said(SERIOUS, told) else "minor"
+    else:
+        injury = "none"
+    malfunction = said(MALFUNCTION, told)
+    category = {"death": "death", "serious": "injury", "minor": "injury"}.get(injury) or (
+        "malfunction" if malfunction else "other")
+    may = injury in ("serious", "death") or (malfunction and injury != "none") or (
+        malfunction and bool(re.search(r"\bpatient\b", told, re.I)))
+    words = {"none": "No one is said to have been hurt", "minor": "Someone was hurt, not seriously",
+             "serious": "Someone was seriously hurt", "death": "Someone died"}[injury]
+    reason = (f"{words}; the device {'did not work as it should' if malfunction else 'is not said to have failed'}. "
+              + ("It may be reportable: a person decides." if may else
+                 "Nothing in it suggests it may be reportable; a person decides."))
+    return {"answer": {"category": category, "injury": injury, "malfunction": malfunction,
+                       "may_be_reportable": may, "summary": (c.get("summary") or "").strip()[:200],
+                       "reason": reason},
+            "reason": "read the complaint's words"}
+
+
+def standin_draft(ctx):
+    report = _run_record(ctx, "complaints", "AdverseEventReport")
+    c = _complaint_of(ctx)
+    if not report or not c:
+        return {"answer": {}, "escalate": True, "reason": "the report's complaint is not in what I read"}
+    missing = [w for w, k in (("the date of the event", "event_date"), ("the lot or serial number", "lot"),
+                              ("the reporter's contact", "reporter_contact")) if not c.get(k)]
+    harm = {"none": "No injury was reported.", "minor": "A minor injury was reported.",
+            "serious": "A serious injury was reported.", "death": "A death was reported."}.get(c.get("injury") or "",
+                                                                                              "The outcome is unknown.")
+    return {"answer": {
+        "narrative": f"{c.get('description') or c.get('summary')} (received {c.get('received')}"
+                     f"{', from ' + c['reporter'] if c.get('reporter') else ''}).",
+        "patient_outcome": harm,
+        "device_problem": "The device did not perform as intended." if c.get("malfunction")
+        else "No device malfunction is described.",
+        "evaluation": c.get("investigation") or "The complaint is under investigation.",
+        "missing": ("Not yet known: " + ", ".join(missing) + ". The reporter may know.") if missing else "none"},
+        "reason": "drafted from the complaint"}
+
+
+STANDINS = {"complaint-triage": standin_triage, "mdr-draft": standin_draft}
+
+
+# ---- the demo
+IMPORTER = {"id": "import:medical-device", "kind": "automation", "name": "Import from the old quality system",
+            "status": "active"}
+
+
+def _quiet(*_):
+    pass
+
+
+def _agents_work(hub):
+    """Every agent works its inbox, as `practicehub agents run` would, but answered by the pack's stand-ins."""
+    from practicehub.agents.runner import run_all_local
+    from practicehub.models import ModelGateway
+    run_all_local(hub, ModelGateway(hub, scripted=True), log=_quiet)
+
+
+def _ref(rtype, rec) -> str:
+    return f"{rtype}/{rec['id']}"
+
+
+def _open_item(hub, ref: str, step: str | None = None) -> dict | None:
+    """The open work item on a record's run (at one step, if given)."""
+    for run in hub.db.runs.find({"record": ref, "status": "running"}):
+        for row in hub.db.items.find({"run_id": run["id"], "status": "open"}):
+            if step is None or row.get("step_id") == step:
+                return row
+    return None
+
+
+def _decide(hub, who: str, ref: str, step: str, outcome: str, comment: str = ""):
+    item = _open_item(hub, ref, step)
+    if item:
+        hub.engine.decide(hub.member(who), item["id"], outcome, comment)
+
+
+def _complete(hub, who: str, ref: str, step: str, output: dict):
+    """A person's task done: the work it sets going goes to everyone who holds its role."""
+    item = _open_item(hub, ref, step)
+    if item:
+        hub.engine.complete(hub.member(who), item["id"], output)
+
+
+def _today(hub) -> str:
+    return hub.engine.now().date().isoformat()
+
+
+def _days(hub, n: int) -> str:
+    from datetime import timedelta
+    return (hub.engine.now().date() + timedelta(days=n)).isoformat()
+
+
+def demo(hub):
+    me = IMPORTER
+    year = int(_today(hub)[:4])
+
+    # controlled documents: the released device's master record, and the new one's design inputs
+    docs = {}
+    for key, title, number, rev, body in (
+            ("spec", "SpiroLite SL-100: device specification", "SPEC-201", 4,
+             "## Performance\n\nFlow range 0 to 14 L/s; volume accuracy within 3 % or 50 mL, whichever is greater "
+             "(ISO 26782).\n\n## Electrical\n\nIEC 60601-1, battery powered."),
+            ("assembly", "SpiroLite SL-100: assembly procedure", "WI-210", 3,
+             "1. Fit the flow sensor to the main board.\n2. Close the housing; torque the four screws to 0.4 N m.\n"
+             "3. Label with the UDI for the lot."),
+            ("test", "SpiroLite SL-100: final test procedure", "TP-220", 2,
+             "Each unit: volume accuracy at 1, 3 and 7 L on the flow calibrator; display check; battery check."),
+            ("label", "SpiroLite SL-100: label and instructions for use", "LBL-230", 5,
+             "Single patient use mouthpiece; inspect before each use; do not use a cracked mouthpiece."),
+            ("inputs-mini", "SpiroLite Mini SL-200: design inputs", "DI-301", 1,
+             "## User needs\n\nA spirometer small enough for a home visit bag.\n\n## Requirements\n\n"
+             "- Volume accuracy as SL-100.\n- Weight under 120 g.\n- Bluetooth link to the clinic's tablet."),
+    ):
+        rec = hub.create_record(me, "Document", {"title": title, "number": number, "revision": rev,
+                                                 "status": "approved", "owner": "omar",
+                                                 "effective": f"{year}-01-15", "body": body})
+        docs[key] = _ref("Document", rec)
+
+    # its parts: the finished device, built of a sensor, a board and a mouthpiece
+    parts = {}
+    for code, name, cat, unit, tracking in (("SL-110", "Flow sensor", "component", "each", "lot"),
+                                            ("SL-120", "Mouthpiece, single patient", "component", "each", "lot"),
+                                            ("SL-130", "Main board", "component", "each", "lot")):
+        parts[code] = _ref("Part", hub.create_record(me, "Part", {"code": code, "name": name, "category": cat,
+                                                                  "unit": unit, "tracking": tracking,
+                                                                  "owner": "ken"}))
+    parts["SL-100"] = _ref("Part", hub.create_record(me, "Part", {
+        "code": "SL-100", "name": "SpiroLite handheld spirometer", "category": "assembly", "unit": "each",
+        "tracking": "lot", "owner": "june", "specs": [docs["spec"]],
+        "bom": [{"part": parts["SL-110"], "quantity": 1}, {"part": parts["SL-130"], "quantity": 1},
+                {"part": parts["SL-120"], "quantity": 1}]}))
+
+    # the device on the market: imported as released (its design history file is in the old system)
+    spiro = _ref("Device", hub.create_record(me, "Device", {
+        "name": "SpiroLite", "model_number": "SL-100", "udi_di": "00876500010019", "us_class": "II",
+        "us_clearance": "K-DEMO-0201", "ca_class": "II", "ca_licence": "DEMO-104233",
+        "intended_use": "Measures lung function (FEV1, FVC) in adults and children over six, in a clinic, by a "
+                        "trained health professional.",
+        "part": parts["SL-100"], "dmr": [docs["spec"], docs["assembly"], docs["test"], docs["label"]],
+        "owner": "june", "design_transferred": True, "status": "released", "released_by": "omar",
+        "released_on": f"{year - 2}-03-01"}))
+
+    # its risk file, as it stands: management accepted the residual risk
+    risk = _ref("RiskFile", hub.create_record(hub.member("june"), "RiskFile", {
+        "title": "SpiroLite SL-100 risk management file", "device": spiro, "opened": f"{year - 3}-05-10",
+        "owner": "june", "plan": "Per ISO 14971. Risk = severity x probability (1 to 5 each); 10 or more is not "
+                                 "acceptable without a control. Complaints and field data are reviewed quarterly.",
+        "hazards": [
+            {"hazard": "Cracked mouthpiece", "situation": "Patient blows hard through a damaged mouthpiece",
+             "harm": "Cut lip or mouth", "severity": 3, "probability": 4,
+             "control": "Inspect before use (LBL-230); mouthpiece wall 1.2 mm", "verified": True,
+             "residual_severity": 3, "residual_probability": 2},
+            {"hazard": "Volume reads high", "situation": "Drifted sensor overstates FEV1",
+             "harm": "Missed diagnosis of obstruction", "severity": 4, "probability": 3,
+             "control": "Each unit tested at 1, 3 and 7 L (TP-220); yearly service check", "verified": True,
+             "residual_severity": 4, "residual_probability": 1},
+            {"hazard": "Battery overheats", "situation": "Charging a damaged battery", "harm": "Burn",
+             "severity": 3, "probability": 1}],
+        "benefit_risk": "The residual risks are low and the benefit, a spirometry test where there was none, "
+                        "outweighs them."}))
+    hub.move_record(hub.member("june"), risk, "in-review")
+    hub.move_record(hub.member("ruth"), risk, "approved", signature="Residual risk accepted")
+
+    # the device in design: its project walked through planning, its inputs now being written
+    mini = _ref("Device", hub.create_record(hub.member("june"), "Device", {
+        "name": "SpiroLite Mini", "model_number": "SL-200", "us_class": "II", "ca_class": "II", "owner": "june",
+        "intended_use": "Measures lung function (FEV1, FVC) in adults, at home visits, by a trained health "
+                        "professional."}))
+    mini_risk = _ref("RiskFile", hub.create_record(hub.member("june"), "RiskFile", {
+        "title": "SpiroLite Mini SL-200 risk management file", "device": mini, "opened": _days(hub, -40),
+        "owner": "june", "plan": "As SL-100's; the wireless link adds its own hazards."}))
+    project = _ref("DesignProject", hub.create_record(hub.member("june"), "DesignProject", {
+        "title": "SpiroLite Mini", "device": mini, "lead": "june", "started": _days(hub, -45),
+        "plan": "Phases: plan, inputs, outputs, verification, validation, transfer. Each reviewed by an engineer not "
+                "on the project (Paul) and, from verification, by quality (Ines).",
+        "risk_file": mini_risk}))
+    _agents_work(hub)
+    _complete(hub, "june", project, "write-plan", {"summary": "Plan written; risk file opened."})
+    _decide(hub, "paul", project, "review-plan", "approve-planning", "The plan covers each phase and its review.")
+    hub.update_record(hub.member("june"), project, {"inputs": [docs["inputs-mini"]]})
+
+    # equipment: the flow calibrator falls due in ten days (its calibration is asked for), the torque driver later
+    hub.create_record(me, "Equipment", {
+        "name": "Flow calibrator", "asset_tag": "FMI-EQ-001", "kind": "3 L calibration syringe",
+        "location": "Test bench", "used_for": "TP-220 volume accuracy", "calibration_due": _days(hub, 10),
+        "status": "in-service"})
+    hub.create_record(me, "Equipment", {
+        "name": "Torque driver", "asset_tag": "FMI-EQ-002", "kind": "torque driver, 0.1 to 1 N m",
+        "location": "Assembly", "used_for": "WI-210 housing screws", "calibration_due": _days(hub, 200),
+        "status": "in-service"})
+
+    # lots built: last month's released, this week's waiting for quality's review
+    for lot, built, done in (("SL-2610-001", _days(hub, -30), True), ("SL-2611-002", _days(hub, -2), False)):
+        dhr = _ref("DeviceHistoryRecord", hub.create_record(hub.member("ken"), "DeviceHistoryRecord", {
+            "device": spiro, "lot": lot, "built_on": built, "quantity": 25, "builder": "ken",
+            "documents": [docs["spec"], docs["assembly"], docs["test"], docs["label"]],
+            "acceptance": [{"test": "Volume accuracy, 1/3/7 L", "specification": "within 3 % or 50 mL",
+                            "result": "25 of 25 within", "equipment": "FMI-EQ-001", "passed": True},
+                           {"test": "Display and battery", "specification": "TP-220 3 and 4",
+                            "result": "25 of 25", "passed": True}],
+            "udi": f"(01)00876500010019(10){lot}", "deviations": "None."}))
+        _agents_work(hub)
+        _complete(hub, "ken", dhr, "complete", {"summary": f"{lot}: 25 built and tested, no deviations."})
+        if done:
+            _decide(hub, "ines", dhr, "release-check", "release", "Record complete; every unit passed.")
+
+    # complaints: a cut lip from a cracked mouthpiece (reportable: decided and its reports opened), and a reading
+    # that may be high (triaged, waiting for the decision)
+    cut = _ref("Complaint", hub.create_record(me, "Complaint", {
+        "summary": "Mouthpiece cracked during a test; patient's lip cut", "device": spiro,
+        "received": _days(hub, -4), "source": "clinician", "reporter": "Respiratory therapist, Valley Clinic",
+        "lot": "SL-2610-001", "event_date": _days(hub, -5), "patient_involved": True,
+        "description": "During a forced exhalation the mouthpiece cracked. The patient's lip was cut and needed "
+                       "two stitches at the clinic."}))
+    hub.create_record(me, "Complaint", {
+        "summary": "FEV1 reads about 5 % higher than the clinic's other spirometer", "device": spiro,
+        "received": _days(hub, -1), "source": "customer", "reporter": "Clinic manager, Harbour Lung Clinic",
+        "description": "Comparing the two on the same patients, the SpiroLite reads about 5 % higher. No patient "
+                       "was harmed; they are checking it."})
+    _agents_work(hub)
+    hub.move_record(hub.member("omar"), cut, "investigation", {
+        "us_report": "fda-30", "ca_report": "hc-10",
+        "reportability_reason": "The device malfunctioned (the mouthpiece cracked) and contributed to an injury that "
+                                "needed medical intervention (stitches): a serious injury under 803.3 and a serious "
+                                "deterioration in health under the MDR, s. 59."}, signature="Reportability decided",
+                   assign={"md-complaint/investigate": "ines"})
+    _agents_work(hub)  # the agent drafts both reports
+    _wiki(hub)
+
+
+def _wiki(hub):
+    """With the wiki: the company's own pages, written together and not controlled; and with wiki-sop, the line
+    clearance how-to filed as a controlled document, a draft for its author to send for review."""
+    if not hub.record_type("WikiPage"):
+        return
+    from practicehub.hub import member_ref
+    owners = [m["id"] for m in hub.members("person") if hub.is_policy_owner(m)]
+    hub.authz.write([("role:wiki-owner", "assignee", member_ref(m)) for m in owners]
+                    + [("role:wiki-editor", "assignee", member_ref(m["id"])) for m in hub.members("person")
+                       if m["status"] == "active"])
+
+    def page(title, body, parent=None, status="published", labels=()):
+        data = {"title": title, "body": body.strip(), "status": status, "owner": owners[0], "labels": list(labels)}
+        if parent:
+            data["parent"] = {"reference": f"WikiPage/{parent['id']}"}
+        return hub.create_record(IMPORTER, "WikiPage", data)
+
+    home = page("Company handbook", """
+How the company works, for everyone who works here. Start with [[Onboarding]] if you are new. A wiki page is not
+controlled: the quality manual, procedures, specifications and records are in document control, and a page that has
+to be approved is filed there (**Make a controlled document** on its page).
+""")
+    page("Onboarding", """
+1. Read the quality policy and the procedures your training plan names; your training is recorded against each.
+2. Learn [[Reporting a complaint]]: it is everyone's job.
+3. Shadow a colleague on the line for a full lot before you build one yourself.
+""", home, labels=["onboarding"])
+    page("Reporting a complaint", """
+Anyone who hears that a device did not do what it should, or that someone was hurt using one, enters it as a
+**complaint** the same day: what happened, to whom, when, and the lot or serial if known.
+
+> [!important]
+> Do not decide yourself whether it is reportable. Regulatory affairs decides that, and the deadlines run from the
+> day the company first heard of it.
+""", home, labels=["complaints"])
+    how = page("How we work", "How the line does things day to day, written together.", home, labels=["how-to"])
+    clearance = page("Line clearance", """
+Before the first unit of a lot, and between lots:
+
+1. Remove every part, label and record of the last lot from the bench.
+2. Check the flow calibrator's calibration label is in date.
+3. Check the work instruction and test procedure at the bench are the revisions in force.
+4. A second person checks the bench and signs the lot's line clearance.
+""", how, labels=["how-to", "production"])
+    if "wiki-sop" in hub.installed_modules():  # June, a document author, makes it a controlled document
+        hub.engine.start(hub.member("june"), "wiki-sop-file", record=f"WikiPage/{clearance['id']}",
+                         inputs={"number": "SOP-240"})

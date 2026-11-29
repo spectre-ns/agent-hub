@@ -1,0 +1,16 @@
+# Ironbound Medical Devices: the medical-device pack for a small maker in Newark, New Jersey, with the company wiki and
+# its procedures filed from it into document control. A custom overlay: it changes only what it says here, and its
+# version is its base's. Fictional: the company is made up (its demo people and devices are the base's), and nothing
+# here is regulatory advice.
+base = "medical-device"
+
+# the wiki, and wiki pages filed as controlled documents: installed with the practice, on top of what the pack builds
+# on (dms, qms, inventory and plm, installed with it whatever this list says)
+modules = ["wiki", "wiki-sop"]
+
+[practice]
+id = "ironbound"
+name = "Ironbound Medical Devices"
+jurisdiction = "New Jersey, United States"
+data_residency = "United States"
+timezone = "America/New_York"

@@ -1,0 +1,357 @@
+id = "md-complaint"
+title = "Complaint handling"
+record = "Complaint"
+summary = """A complaint from the day it is received to its close (ISO 13485 8.2.2, 8.2.3; 21 CFR 820.35(a) and 803;
+Canada's Medical Devices Regulations, sections 57 to 61.1). The complaint agent reads it first:
+what happened, whether anyone was hurt, whether the device malfunctioned, and whether it may have to be reported. A
+person in regulatory affairs then decides, for each regulator, whether it is reportable and how soon, and signs that
+decision on the complaint's page: the agent's reading informs it, never makes it. Each report decided on is opened as
+an adverse event report of its own, its deadline counted from the day the complaint was received, and drafted by the
+agent for a person to review and file. A complaint handler investigates (or records why no investigation is needed,
+and who decided). Quality closes it once every report is filed, with a corrective action if one is needed, or sends
+it back to be decided again when the investigation found something that changes reportability."""
+
+[trigger]
+starters = ["complaint-handler", "regulatory-affairs", "management"]
+
+[start]
+to = "triage"
+label = "Received"
+
+# a complaint sent back (or its work cancelled) is walked again from where it is
+[[start.do]]
+id = "from-reportability"
+title = "Walk it from the reportability decision"
+when = "record.status == 'reportability'"
+to = "reportability"
+[[start.do]]
+id = "from-investigation"
+title = "Walk it from its investigation"
+when = "record.status == 'investigation'"
+to = "investigation"
+[[start.do]]
+id = "from-reporting"
+title = "Walk it from its reports"
+when = "record.status == 'reporting'"
+to = "reporting"
+[[start.do]]
+id = "from-closing"
+title = "Walk it from its close"
+when = "record.status == 'closing'"
+to = "closing"
+
+# ---------------------------------------------------------------------------------------------------------- triage
+[[state]]
+id = "triage"
+label = "Triage"
+tone = "active"
+
+[[state.work]]
+id = "read"
+title = "Read the complaint"
+kind = "task"
+role = "complaint-intake"
+skill = "complaint-triage"
+risk = "medium"
+people_role = "complaint-handler"
+due = "1d"
+context = ["record:complaints", "record:devices"]
+instructions = """Read the complaint as the reporter told it. Say what kind of problem it is, whether anyone was harmed
+and how badly, whether the device failed to work as intended, and whether it may have to be reported to a regulator.
+When in doubt, say it may be reportable: a person decides, and a report missed is worse than one considered."""
+
+[[edge]]
+id = "triaged"
+label = "Triaged"
+from = "triage"
+to = "reportability"
+[[edge.do]]
+id = "write-triage"
+title = "Write what triage read"
+action = "record.update"
+[edge.do.params.set]
+category = "{{read.category}}"
+injury = "{{read.injury}}"
+malfunction = "{{read.malfunction}}"
+may_be_reportable = "{{read.may_be_reportable}}"
+triage_note = "{{read.summary}}\n\n{{read.reason}}"
+
+# --------------------------------------------------------------------------------------------------- reportability
+[[state]]
+id = "reportability"
+label = "Reportability"
+tone = "attention"
+
+[[state.work]]
+id = "decide"
+title = "Decide whether it is reportable"
+kind = "task"
+role = "regulatory-affairs"
+persons_only = true
+due = "2d"
+escalate_to = "management"
+context = ["record:complaints", "record:devices"]
+instructions = """Decide, for each regulator, whether the complaint is reportable and how soon, and sign that decision
+on the complaint's page. To the FDA (21 CFR 803): a 30-day report when the device may have caused or contributed to a
+death or serious injury, or malfunctioned in a way that would be likely to cause one if it recurred; a 5-day report
+when it needs remedial action to prevent an unreasonable risk of substantial harm, or the FDA asked for one. To Health
+Canada (Medical Devices Regulations, s. 59 to 61): a 10-day report for a death or serious deterioration in health; a
+30-day report for an incident that could cause one if it recurred. Read the triage, but decide yourself: say why, for
+each. A complaint that is not reportable says why not, in a way an inspector would accept."""
+[[state.work.fields]]
+name = "us_report"
+label = "Report to the FDA"
+type = "choice"
+choices = ["none", "fda-30", "fda-5"]
+required = true
+[[state.work.fields]]
+name = "ca_report"
+label = "Report to Health Canada"
+type = "choice"
+choices = ["none", "hc-10", "hc-30"]
+required = true
+[[state.work.fields]]
+name = "reportability_reason"
+label = "Why"
+type = "text"
+required = true
+
+# the decision opens a report for each regulator it is reportable to, due as its rule says counting from the day the
+# complaint was received (the FDA's five days are work days: five calendar days is never later)
+[[edge]]
+id = "decided"
+label = "Reportability decided"
+from = "reportability"
+to = "investigation"
+[[edge.do]]
+id = "open-fda-30"
+title = "Open the FDA 30-day report"
+action = "record.create"
+when = "record.us_report == 'fda-30' and not record.fda_report"
+[edge.do.params]
+type = "AdverseEventReport"
+[edge.do.params.data]
+complaint = "{{run.record}}"
+device = "{{record.device}}"
+regulator = "fda"
+kind = "fda-30"
+aware_on = "{{record.received}}"
+due = "{{record.received + 30d}}"
+[[edge.do]]
+id = "link-fda-30"
+title = "File it under the complaint"
+action = "record.update"
+when = "record.us_report == 'fda-30' and not record.fda_report"
+[edge.do.params]
+set = { fda_report = "{{open-fda-30.reference}}" }
+append = { reports = "{{open-fda-30.reference}}" }
+[[edge.do]]
+id = "open-fda-5"
+title = "Open the FDA 5-day report"
+action = "record.create"
+when = "record.us_report == 'fda-5' and not record.fda_report"
+[edge.do.params]
+type = "AdverseEventReport"
+[edge.do.params.data]
+complaint = "{{run.record}}"
+device = "{{record.device}}"
+regulator = "fda"
+kind = "fda-5"
+aware_on = "{{record.received}}"
+due = "{{record.received + 5d}}"
+[[edge.do]]
+id = "link-fda-5"
+title = "File it under the complaint"
+action = "record.update"
+when = "record.us_report == 'fda-5' and not record.fda_report"
+[edge.do.params]
+set = { fda_report = "{{open-fda-5.reference}}" }
+append = { reports = "{{open-fda-5.reference}}" }
+[[edge.do]]
+id = "open-hc-10"
+title = "Open the Health Canada 10-day report"
+action = "record.create"
+when = "record.ca_report == 'hc-10' and not record.hc_report"
+[edge.do.params]
+type = "AdverseEventReport"
+[edge.do.params.data]
+complaint = "{{run.record}}"
+device = "{{record.device}}"
+regulator = "health-canada"
+kind = "hc-10"
+aware_on = "{{record.received}}"
+due = "{{record.received + 10d}}"
+[[edge.do]]
+id = "link-hc-10"
+title = "File it under the complaint"
+action = "record.update"
+when = "record.ca_report == 'hc-10' and not record.hc_report"
+[edge.do.params]
+set = { hc_report = "{{open-hc-10.reference}}" }
+append = { reports = "{{open-hc-10.reference}}" }
+[[edge.do]]
+id = "open-hc-30"
+title = "Open the Health Canada 30-day report"
+action = "record.create"
+when = "record.ca_report == 'hc-30' and not record.hc_report"
+[edge.do.params]
+type = "AdverseEventReport"
+[edge.do.params.data]
+complaint = "{{run.record}}"
+device = "{{record.device}}"
+regulator = "health-canada"
+kind = "hc-30"
+aware_on = "{{record.received}}"
+due = "{{record.received + 30d}}"
+[[edge.do]]
+id = "link-hc-30"
+title = "File it under the complaint"
+action = "record.update"
+when = "record.ca_report == 'hc-30' and not record.hc_report"
+[edge.do.params]
+set = { hc_report = "{{open-hc-30.reference}}" }
+append = { reports = "{{open-hc-30.reference}}" }
+
+# --------------------------------------------------------------------------------------------------- investigation
+[[state]]
+id = "investigation"
+label = "Investigation"
+tone = "active"
+
+[[state.work]]
+id = "investigate"
+title = "Investigate the complaint"
+kind = "task"
+role = "complaint-handler"
+persons_only = true
+due = "30d"
+escalate_to = "regulatory-affairs"
+context = ["record:complaints", "record:devices", "record:production"]
+instructions = """Investigate: whether the device failed to meet its specifications, whether it was being used to treat
+or diagnose a patient, and how it relates to the harm reported (a complaint that is reportable is always
+investigated). Look at the lot's or serial's device history record and at other complaints about the device. Say what
+was done and what it found, and its root cause if one was found. A complaint that needs no investigation (the same
+problem investigated already) says why, and whose decision that was. Say whether a corrective action is needed, and what the complainant was told."""
+[[state.work.fields]]
+name = "investigation"
+label = "What was done and found"
+type = "text"
+required = true
+[[state.work.fields]]
+name = "root_cause"
+label = "Root cause"
+type = "text"
+[[state.work.fields]]
+name = "capa_needed"
+label = "Corrective action needed"
+type = "boolean"
+[[state.work.fields]]
+name = "reply"
+label = "Reply to the complainant"
+type = "text"
+help = "what the complainant was told, and when (none yet: say so)"
+
+[[edge]]
+id = "investigated"
+label = "Investigated"
+from = "investigation"
+to = "closing"
+[[edge.do]]
+id = "write-investigation"
+title = "Write the investigation"
+action = "record.update"
+[edge.do.params.set]
+investigation = "{{investigate.investigation}}"
+root_cause = "{{investigate.root_cause}}"
+capa_needed = "{{investigate.capa_needed}}"
+reply = "{{investigate.reply}}"
+# a complaint reported to a regulator waits for its reports to be filed (or withdrawn) before it is closed
+[[edge.do]]
+id = "to-reporting"
+title = "Wait for its reports"
+when = "count(record.reports.*) > 0"
+to = "reporting"
+
+# ------------------------------------------------------------------------------------------------------- reporting
+[[state]]
+id = "reporting"
+label = "Reporting"
+tone = "active"
+
+[[state.work]]
+id = "reports-filed"
+title = "Wait until every report is filed"
+kind = "wait"
+role = "regulatory-affairs"
+for_each = "{{record.reports}}"
+until = "each_record.status == 'submitted' or each_record.status == 'withdrawn'"
+instructions = "Each adverse event report is drafted, reviewed and filed in its own work."
+
+[[edge]]
+id = "reported"
+label = "Reports filed"
+from = "reporting"
+to = "closing"
+
+# --------------------------------------------------------------------------------------------------------- closing
+[[state]]
+id = "closing"
+label = "Closing"
+tone = "attention"
+
+[[state.work]]
+id = "close-review"
+title = "Review the complaint for closing"
+kind = "gate"
+signer = "person"
+role = "quality-manager"
+due = "7d"
+escalate_to = "management"
+not_by = ["investigate"]
+meaning = "I reviewed this complaint's record and it is complete: closed"
+meanings = { "close-with-capa" = "I reviewed this complaint's record and it is complete: closed, with a corrective action opened", reconsider = "This complaint's investigation changes whether it is reportable: decide it again" }
+context = ["record:complaints", "record:devices", "record:production"]
+instructions = """Read the complaint's whole record: the triage, the reportability decision and its reasons, the
+investigation, and every report filed. Close it when it is complete. Open a corrective action when the investigation
+found a cause that is not yet being corrected. Send it back to be decided again when what the investigation found
+changes whether it is reportable."""
+
+[[edge]]
+id = "close"
+label = "Close"
+from = "closing"
+to = "closed"
+
+[[edge]]
+id = "close-with-capa"
+label = "Close, with a corrective action"
+from = "closing"
+to = "closed"
+[[edge.do]]
+id = "open-capa"
+title = "Open a corrective action"
+action = "record.create"
+[edge.do.params]
+type = "CAPA"
+[edge.do.params.data]
+title = "From complaint: {{record.summary}}"
+kind = "corrective"
+opened = "{{run.today}}"
+problem = "{{record.description}} Investigation: {{record.investigation}} Root cause: {{record.root_cause}}"
+[[edge.do]]
+id = "link-capa"
+title = "File it under the complaint"
+action = "record.update"
+[edge.do.params.set]
+capa = "{{open-capa.reference}}"
+
+[[edge]]
+id = "reconsider"
+label = "Decide reportability again"
+from = "closing"
+to = "reportability"
+
+[[state]]
+id = "closed"
+label = "Closed"
+tone = "done"

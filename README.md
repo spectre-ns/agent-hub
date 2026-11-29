@@ -661,8 +661,9 @@ owner switch servers on and off, which is tracked. For clients that start a comm
 practicehub/          the core: hub, engine, workflows, blocks, sandbox, backends, track, authz, records, models, web, cli
   agents/runner.py    an agent's loop: inbox → context → model → answer (or escalate)
   integrations/       Keycloak; Collabora (discovery, proof keys, blank documents) and its WOPI host
-packs/                practice packs (general-practice, accounting-office): roles, data classes, grants, members,
-                      workflows, skills, blocks, stand-in answers; and an overlay on one of them (harbourview)
+packs/                practice packs (general-practice, accounting-office, medical-device): roles, data classes,
+                      grants, members, workflows, skills, blocks, stand-in answers; and overlays on them (harbourview,
+                      ironbound)
 modules/              dms (document control), qms (quality), plm, wiki, wiki-sop, inventory, crm
 tests/                rules, web (real HTTP), a practice of another kind
 deploy/               docker compose, Helm chart, LiteLLM config, env example

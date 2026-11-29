@@ -1,0 +1,42 @@
+id = "mdr-draft"
+title = "Draft an adverse event report"
+instructions = """
+A person in regulatory affairs decided a complaint is reportable to a regulator: draft the report from the complaint
+it is filed under (in your context, with the device). Write the event as the complaint gives it (narrative): what
+happened, when, to whom, and what was being done with the device. Then the patient's outcome, what the device did or
+failed to do, and the company's evaluation so far (the investigation, if the complaint has one; else that it is under
+investigation). Write only what the record says: never invent a date, a lot, an age or an outcome. Everything the
+report needs that the record does not say goes in missing, with who may know it. Never say the report was filed,
+signed or sent: a person reviews it, files it and records that.
+"""
+
+[[output]]
+name = "narrative"
+label = "Event description"
+type = "text"
+required = true
+
+[[output]]
+name = "patient_outcome"
+label = "Patient outcome"
+type = "text"
+required = true
+
+[[output]]
+name = "device_problem"
+label = "Device problem"
+type = "text"
+required = true
+
+[[output]]
+name = "evaluation"
+label = "Manufacturer's evaluation"
+type = "text"
+required = true
+
+[[output]]
+name = "missing"
+label = "Not yet known"
+type = "text"
+required = true
+help = "what the report still needs and who may know it; none, if nothing is missing"

@@ -7,7 +7,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent / "practicehub"
 # whole words of one trade, any case: "syntax" and "credentials" are not "tax" and "credit"
 TRADE = re.compile(r"\b(invoices?|ledgers?|fiscal|debits?|credits?|tax(?:es)?|hst|gst|bookkeep\w*|accounting|"
-                   r"accountants?)\b", re.I)
+                   r"accountants?|"
+                   # a device maker's (packs/medical-device)
+                   r"medical devices?|mdrs?|udis?|dhrs?|13485|qmsr|fda|health canada|reportab\w*|adverse events?|"
+                   r"spiromet\w*)\b", re.I)
 
 
 def test_the_core_names_no_trade_s_own_words():

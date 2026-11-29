@@ -1,0 +1,164 @@
+# A small medical device manufacturer's quality system, to ISO 13485:2016 and 21 CFR 820 (the Quality Management
+# System Regulation, which takes in ISO 13485 by reference), with the post-market rules it sells under: 21 CFR 803
+# (medical device reports) and 806 (corrections and removals) in the United States, and the Medical Devices
+# Regulations' mandatory problem reports and recalls in Canada. Fictional: the company, its people and its devices
+# are made up, and nothing here is regulatory advice. docs/medical-device.md maps each clause to what does it.
+#
+# It is written on modules, installed with it ([practice] requires): dms (controlled documents and training), qms
+# (CAPA), inventory (parts, lots and serials, builds and their genealogy) and plm (change orders and requirements).
+# Its own types are the device's:
+#   - the device itself, the practice's subject: its classes, its intended use and its master record's documents;
+#   - its design project (the design history file), each phase reviewed by someone not responsible for it;
+#   - its risk management file (ISO 14971), approved by management;
+#   - complaints, the adverse event reports and the field actions they lead to;
+#   - the equipment that measures it, calibrated when it falls due;
+#   - the device history record of each lot or serial built, released by quality.
+#
+# How the work is split: an agent reads each complaint as it comes in (what happened, whether anyone was hurt, whether
+# it may have to be reported) and drafts the adverse event report a person decided to make. People make every decision
+# the regulations put on a person: whether a complaint is reportable, each design review, the risk acceptance, a
+# lot's release, a field action. Each is an electronic signature (21 CFR 11) with its meaning, never an agent's. The hub
+# sends nothing to a regulator: a person files the report and records the acknowledgement.
+version = "1"
+
+[practice]
+requires_core = "1.2"
+id = "fundy-medical"
+kind = "medical-device"
+name = "Fundy Medical Instruments"
+jurisdiction = "Nova Scotia, Canada"
+data_residency = "Canada"
+timezone = "America/Halifax"
+escalation_role = "regulatory-affairs"
+# the modules its own types and workflows are written on: installed with it, first, and not removed while it runs
+requires = ["dms", "qms", "inventory>=7", "plm"]
+
+[subject]
+type = "Device"
+label = "Device"
+plural = "Devices"
+path = "devices"
+registered_event = "device.registered"
+register_label = "Add a device"
+
+[[roles]]
+id = "management"
+name = "Management"
+description = "Top management (ISO 13485 5): sets the quality policy, accepts the residual risk of a device, and decides on a field action."
+
+[[roles]]
+id = "regulatory-affairs"
+name = "Regulatory affairs"
+description = "Decides whether a complaint is reportable, files adverse event reports and field action reports with the regulators, and releases a device for sale."
+
+[[roles]]
+id = "design-engineer"
+name = "Design engineer"
+description = "Leads a device's design and development, and reviews the phases of designs they are not responsible for."
+
+[[roles]]
+id = "production"
+name = "Production"
+description = "Builds the devices, completes each lot's device history record, and calibrates the measuring equipment."
+
+[[roles]]
+id = "complaint-handler"
+name = "Complaint handler"
+description = "Investigates complaints (ISO 13485 8.2.2; complaint records, 21 CFR 820.35(a))."
+
+[[roles]]
+id = "complaint-intake"
+name = "Complaint intake"
+description = "Reads a complaint as it comes in and drafts the adverse event report a person decided to make. The complaint agent's role: it decides nothing."
+
+[[data_classes]]
+id = "devices"
+name = "Device and design records"
+description = "Each device's master record, design history file and risk management file. No patient information."
+record_types = ["Device", "DesignProject", "RiskFile"]
+
+[[data_classes]]
+id = "complaints"
+name = "Complaints and post-market records"
+description = "Complaints, adverse event reports and field actions. They may name a patient or a reporter."
+record_types = ["Complaint", "AdverseEventReport", "FieldAction"]
+
+[[data_classes]]
+id = "production"
+name = "Production and equipment records"
+description = "Device history records, the measuring equipment and its calibrations. No patient information."
+record_types = ["DeviceHistoryRecord", "Equipment", "Calibration"]
+
+[grants.everyone]   # everyone who works here may see what the company makes
+read = ["devices"]
+
+[grants.management]
+read = ["devices", "complaints", "production", "quality", "documents", "products", "inventory", "stock-ledger"]
+write = ["devices", "complaints", "production"]
+policy_owner = true
+member_admin = true
+
+[grants.regulatory-affairs]
+read = ["devices", "complaints", "production", "quality", "documents", "products", "inventory", "stock-ledger"]
+write = ["devices", "complaints"]
+policy_owner = true
+
+[grants.design-engineer]
+read = ["devices", "complaints", "production", "documents", "products", "inventory"]
+write = ["devices"]
+
+[grants.production]
+read = ["devices", "production", "documents", "inventory", "stock-ledger"]
+write = ["production"]
+
+[grants.complaint-handler]
+read = ["devices", "complaints", "production", "quality", "inventory", "stock-ledger"]
+write = ["complaints"]
+
+[grants.complaint-intake]   # reads the complaint and the device; its answers are written by the workflow
+read = ["devices", "complaints"]
+
+[[members]]
+id = "ruth"
+name = "Ruth Comeau"
+title = "President"
+roles = ["management", "change-board"]
+owner = true
+
+[[members]]
+id = "omar"
+name = "Omar Haddad"
+title = "Regulatory and quality manager"
+roles = ["regulatory-affairs", "quality-manager", "document-controller", "change-board"]
+
+[[members]]
+id = "june"
+name = "June Pyke"
+title = "Design engineer"
+roles = ["design-engineer", "product-owner", "document-author"]
+
+[[members]]
+id = "paul"
+name = "Paul LeBlanc"
+title = "Design engineer"
+roles = ["design-engineer", "document-author"]
+
+[[members]]
+id = "ken"
+name = "Ken Boudreau"
+title = "Production lead"
+roles = ["production", "stock-keeper"]
+
+[[members]]
+id = "ines"
+name = "Ines Doucet"
+title = "Quality engineer"
+roles = ["quality-manager", "complaint-handler", "stock-quality", "inventory-manager"]
+
+[[members]]
+id = "complaint-agent"
+kind = "agent"
+name = "Complaint agent"
+sponsor = "omar"
+roles = ["complaint-intake"]
+profile = { max_risk = "medium", skills = ["complaint-triage", "mdr-draft"] }

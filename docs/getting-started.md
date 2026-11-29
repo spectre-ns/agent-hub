@@ -89,7 +89,16 @@ PRACTICEHUB_DATABASE_NAME=harbourview practicehub --state state-harbourview init
 
 # an accounting office: personal tax, bookkeeping, corporate year-end, GST/HST and payroll
 PRACTICEHUB_DATABASE_NAME=accounting practicehub --state state-accounting init --pack accounting-office --demo
+
+# a medical device maker's quality system (ISO 13485, 21 CFR 820); ironbound is the same with the company wiki
+PRACTICEHUB_DATABASE_NAME=devices practicehub --state state-devices init --pack medical-device --demo
 ```
+
+At the device maker, an agent reads each complaint as it comes in (what happened, whether anyone was hurt, whether it
+may have to be reported) and drafts the adverse event reports a person decided to make, each due as its regulator's
+rule says. People make every decision the regulations put on a person, each signed: whether a complaint is reportable,
+each design review, the acceptance of residual risk, a lot's release, a recall. The hub sends nothing to a regulator.
+[medical-device.md](medical-device.md) maps each clause to what does it.
 
 In the accounting office, a client's T1 is worked out line by line in code (the pack's `t1_calculate`, with the year's
 rates as records): from the slips read, their bank statements' lines as the bookkeeping agent placed them, and the

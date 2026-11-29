@@ -1,0 +1,162 @@
+id = "md-calibration-due"
+title = "Calibrate equipment that is due"
+record = "Equipment"
+summary = """Equipment in service whose calibration falls due within two weeks goes to production: calibrate it
+and record what was found. One found out of tolerance goes to quality, who says what that meant for what it accepted
+since its last good calibration (ISO 13485 7.6) before the calibration is recorded. Its states are this run's, not
+the equipment's."""
+
+[trigger]
+schedule = "daily 06:30"
+for_each = "Equipment"
+where = "record.status == 'in-service' and record.calibration_due and record.calibration_due <= run.today + 14d and record.calibration_asked != record.calibration_due"
+
+[start]
+to = "due"
+label = "Calibration due"
+
+[[start.do]]
+id = "asked"
+title = "Note that its calibration was asked for"
+action = "record.update"
+[start.do.params]
+ref = "{{run.record}}"
+[start.do.params.set]
+calibration_asked = "{{record.calibration_due}}"
+
+[[state]]
+id = "due"
+label = "Calibration due"
+tone = "attention"
+
+[[state.work]]
+id = "calibrate"
+title = "Calibrate it"
+kind = "task"
+role = "production"
+persons_only = true
+due = "14d"
+escalate_to = "quality-manager"
+context = ["record:production"]
+instructions = """Calibrate the equipment against a standard traceable to a national one (or have the laboratory do
+it), before its due date. Record what it was found as, before any adjustment: out of tolerance as found means quality
+looks at what it accepted since its last calibration, even when it was adjusted back."""
+[[state.work.fields]]
+name = "calibrated_on"
+label = "Calibrated on"
+type = "date"
+required = true
+[[state.work.fields]]
+name = "result"
+label = "As found"
+type = "choice"
+choices = ["in-tolerance", "out-of-tolerance"]
+required = true
+[[state.work.fields]]
+name = "standard"
+label = "Against"
+type = "string"
+[[state.work.fields]]
+name = "readings"
+label = "Readings, as found and as left"
+type = "text"
+[[state.work.fields]]
+name = "next_due"
+label = "Next due"
+type = "date"
+required = true
+
+[[edge]]
+id = "calibrated"
+label = "Calibrated"
+from = "due"
+to = "recorded"
+[[edge.do]]
+id = "to-impact"
+title = "Out of tolerance: quality looks at what it accepted"
+when = "calibrate.result == 'out-of-tolerance'"
+to = "impact"
+[[edge.do]]
+id = "record-calibration"
+title = "Record the calibration"
+action = "record.create"
+when = "calibrate.result == 'in-tolerance'"
+[edge.do.params]
+type = "Calibration"
+[edge.do.params.data]
+equipment = "{{run.record}}"
+calibrated_on = "{{calibrate.calibrated_on}}"
+calibrated_by = "{{calibrate.by}}"
+standard = "{{calibrate.standard}}"
+result = "in-tolerance"
+readings = "{{calibrate.readings}}"
+next_due = "{{calibrate.next_due}}"
+[[edge.do]]
+id = "next-due"
+title = "Set its next calibration"
+action = "record.update"
+when = "calibrate.result == 'in-tolerance'"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+last_calibrated = "{{calibrate.calibrated_on}}"
+calibration_due = "{{calibrate.next_due}}"
+
+[[state]]
+id = "impact"
+label = "Out of tolerance"
+tone = "attention"
+
+[[state.work]]
+id = "assess"
+title = "Assess what it accepted"
+kind = "task"
+role = "quality-manager"
+persons_only = true
+due = "7d"
+escalate_to = "management"
+context = ["record:production", "record:devices"]
+instructions = """The equipment was found out of tolerance. Find what it accepted since its last good calibration (the
+device history records that name it) and judge whether those results still hold. Say what you found and what was done:
+lots retested, a nonconformance, a field action. Take the equipment out of service on its page if it cannot be
+trusted as left."""
+[[state.work.fields]]
+name = "impact"
+label = "Impact on what it accepted"
+type = "text"
+required = true
+
+[[edge]]
+id = "assessed"
+label = "Assessed"
+from = "impact"
+to = "recorded"
+[[edge.do]]
+id = "record-out-of-tolerance"
+title = "Record the calibration"
+action = "record.create"
+[edge.do.params]
+type = "Calibration"
+[edge.do.params.data]
+equipment = "{{run.record}}"
+calibrated_on = "{{calibrate.calibrated_on}}"
+calibrated_by = "{{calibrate.by}}"
+standard = "{{calibrate.standard}}"
+result = "out-of-tolerance"
+readings = "{{calibrate.readings}}"
+impact = "{{assess.impact}}"
+next_due = "{{calibrate.next_due}}"
+[[edge.do]]
+id = "next-due-after-impact"
+title = "Set its next calibration"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+last_calibrated = "{{calibrate.calibrated_on}}"
+calibration_due = "{{calibrate.next_due}}"
+
+[[state]]
+id = "recorded"
+label = "Recorded"
+tone = "done"

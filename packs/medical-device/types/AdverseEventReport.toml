@@ -1,0 +1,195 @@
+# A report of an adverse event to a regulator: a medical device report to the FDA (21 CFR 803) or a mandatory problem
+# report to Health Canada (Medical Devices Regulations, s. 59 to 61). Each is opened by a signed decision on a
+# complaint that it is reportable, with its deadline counted from the day the complaint was received. The complaint
+# agent drafts it from the complaint and the investigation so far; a person in regulatory affairs reviews the draft,
+# files it with the regulator (the hub transmits nothing: eMDR or Health Canada's form, outside the hub) and records
+# the date it was filed and the regulator's acknowledgement, with their signature. A report filed late says why.
+id = "AdverseEventReport"
+key = "AER"
+label = "Adverse event report"
+plural = "Adverse event reports"
+data_class = "complaints"
+strict = true
+date = "due"
+flag = "status"
+order = 41
+alert = true   # an open report shows on its device's page until it is filed
+workflow = { id = "md-adverse-event", when = "not (record.status in ['submitted', 'withdrawn'])" }
+summary = "A report of an adverse event to the FDA or Health Canada: drafted, reviewed, and filed by a person."
+
+[[field]]
+name = "complaint"
+type = "reference"
+target = ["Complaint"]
+rel = "reports"
+required = true
+
+[[field]]
+name = "device"
+type = "reference"
+target = ["Device"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "regulator"
+type = "choice"
+choices = ["fda", "health-canada"]
+labels = { fda = "FDA", "health-canada" = "Health Canada" }
+required = true
+
+[[field]]
+name = "kind"
+type = "choice"
+choices = ["fda-30", "fda-5", "hc-10", "hc-30"]
+labels = { "fda-30" = "FDA 30-day", "fda-5" = "FDA 5-day", "hc-10" = "Health Canada 10-day", "hc-30" = "Health Canada 30-day" }
+required = true
+
+[[field]]
+name = "aware_on"
+label = "Became aware on"
+type = "date"
+required = true
+help = "the day anyone at the company first had information that the event may be reportable: the deadline counts from it"
+
+[[field]]
+name = "due"
+label = "Due"
+type = "date"
+required = true
+
+# the agent's draft, written by the workflow and reviewed by a person
+[[field]]
+name = "narrative"
+label = "Event description"
+type = "text"
+by = "workflow"
+show = true
+
+[[field]]
+name = "patient_outcome"
+label = "Patient outcome"
+type = "text"
+by = "workflow"
+show = true
+
+[[field]]
+name = "device_problem"
+label = "Device problem"
+type = "text"
+by = "workflow"
+show = true
+
+[[field]]
+name = "evaluation"
+label = "Manufacturer's evaluation"
+type = "text"
+by = "workflow"
+show = true
+
+[[field]]
+name = "missing"
+label = "Not yet known"
+type = "text"
+by = "workflow"
+show = true
+help = "what the report still needs and who may know it: a follow-up report gives it once known"
+
+[[field]]
+name = "reviews"
+label = "Reviews of the draft"
+type = "list"
+by = "workflow"
+show = true
+
+# what the person who filed it records
+[[field]]
+name = "submitted_on"
+label = "Filed on"
+type = "date"
+
+[[field]]
+name = "regulator_reference"
+label = "Regulator's acknowledgement"
+max_length = 80
+help = "the acknowledgement or report number the regulator gave, copied from its reply: the hub never makes one up"
+
+[[field]]
+name = "late_because"
+label = "Why it was filed late"
+type = "text"
+
+[[field]]
+name = "submitted_by"
+label = "Filed by"
+type = "member"
+
+[[field]]
+name = "withdrawn_because"
+label = "Why it was withdrawn"
+type = "text"
+show = true
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["drafting", "review", "filing", "submitted", "withdrawn"]
+
+# each regulator's own reports, due no later than its rule
+[[check]]
+must = "record.regulator == 'fda' or not (record.kind in ['fda-30', 'fda-5'])"
+message = "an FDA report is made to the FDA"
+[[check]]
+must = "record.regulator == 'health-canada' or not (record.kind in ['hc-10', 'hc-30'])"
+message = "a Health Canada report is made to Health Canada"
+[[check]]
+must = "not (record.kind in ['fda-30', 'hc-30']) or record.due <= record.aware_on + 30d"
+message = "a 30-day report is due no more than 30 days after the company became aware"
+[[check]]
+must = "record.kind != 'hc-10' or record.due <= record.aware_on + 10d"
+message = "a 10-day report is due no more than 10 days after the company became aware"
+[[check]]
+must = "record.kind != 'fda-5' or record.due <= record.aware_on + 7d"
+message = "a 5-day report is due no more than five work days after the company became aware"
+[[check]]
+when = "record.status == 'submitted' and record.submitted_on > record.due"
+must = "record.late_because"
+message = "a report filed after its due date says why"
+
+[lifecycle]
+field = "status"
+initial = "drafting"
+locked = ["review", "filing", "submitted", "withdrawn"]
+final = ["submitted", "withdrawn"]
+abandoned = { drafting = "drafting", review = "drafting", filing = "filing" }
+
+# The hub transmits nothing: the person files the report outside it first, then records it here.
+[[lifecycle.transition]]
+from = ["filing"]
+to = "submitted"
+label = "Record the filing"
+sign = "Filed with the regulator"
+asks = ["submitted_on", "regulator_reference", "late_because"]
+requires = ["submitted_on", "regulator_reference"]
+stamp = ["submitted_by"]
+confirm = "The hub sends nothing to a regulator. Sign only once the report was filed (eMDR, or Health Canada's form) and acknowledged: you are recording the date it was filed and the regulator's acknowledgement."
+[[lifecycle.transition.check]]
+must = "record.submitted_on <= today"
+message = "a report is recorded once it was filed: the date it was filed is not in the future"
+
+# a report decided on in error (what was known changed before it was filed): withdrawn with the reason, signed
+[[lifecycle.transition]]
+from = ["drafting", "review", "filing"]
+to = "withdrawn"
+label = "Withdraw the report"
+sign = "Report withdrawn"
+asks = ["withdrawn_because"]
+requires = ["withdrawn_because"]
+
+[[signature]]
+meaning = "Filed with the regulator"
+roles = ["regulatory-affairs"]
+
+[[signature]]
+meaning = "Report withdrawn"
+roles = ["regulatory-affairs"]

@@ -52,13 +52,15 @@ reference for what a workflow can say.
 
 ## 2. Your own practice on a shipped pack: an overlay
 
-A **pack** makes a hub a kind of practice. Three ship in `packs/`:
+A **pack** makes a hub a kind of practice. Five ship in `packs/`:
 
 | Pack | What it is |
 |---|---|
 | `general-practice` | a family medicine clinic: visits, lab results, renewals, referrals, claims |
 | `accounting-office` | an accounting office: personal tax, bookkeeping, corporate year-end, GST/HST, payroll |
+| `medical-device` | a medical device maker's quality system (ISO 13485, 21 CFR 820): design, risk, production, complaints, adverse event reports, recalls ([medical-device.md](medical-device.md)) |
 | `harbourview` | an overlay on `general-practice`: one clinic's choice of modules |
+| `ironbound` | an overlay on `medical-device`: a device maker in New Jersey, with the company wiki |
 
 An **overlay** is a pack that names another as its base. It is how one clinic or one office gets its own name,
 people and modules without copying the shared pack. This is a complete overlay:
@@ -540,6 +542,10 @@ A module that builds on a version of another names it (`requires = ["inventory>=
 refused until that module is at least that version, and upgrading that module down below what an installed module
 needs is refused too. An upgrade is refused when it would remove a record type that still has records, or a workflow
 with work under way. Finish the work, then remove the module (its records stay readable) and install it again.
+
+A practice pack whose own types and workflows are written on modules names them the same way, in `[practice]`
+(`requires = ["dms", "qms", "inventory>=7"]`): they are installed with it, before the modules its overlay names,
+and none of them is removed while the practice runs. A shared pack otherwise names no modules.
 
 ## A checklist for a new practice
 

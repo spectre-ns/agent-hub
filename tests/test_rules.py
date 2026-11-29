@@ -1834,6 +1834,53 @@ def test_pack_data_classes_and_roles_are_under_change_control(tmp_path, monkeypa
     assert hub.pack.data_classes == before
 
 
+def _building_on(tmp_path, monkeypatch, requires: str, code: str = ""):
+    """A copy of the small accounting pack whose own work is written on modules: ``[practice] requires``."""
+    import shutil
+    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    copy = tmp_path / "packs" / "accounting"
+    shutil.copytree(Path(__file__).parent / "packs" / "accounting", copy, ignore=shutil.ignore_patterns("__pycache__"))
+    toml = copy / "pack.toml"
+    toml.write_text(toml.read_text().replace('escalation_role = "partner"',
+                                             f'escalation_role = "partner"\nrequires = {requires}', 1))
+    if code:
+        (copy / "pack.py").write_text((copy / "pack.py").read_text() + "\n" + code + "\n")
+    return copy
+
+
+def test_a_practice_that_builds_on_modules_is_installed_with_them_and_none_is_removed_while_it_runs(
+        tmp_path, monkeypatch):
+    """Rule: a practice whose own types and workflows are written on modules names them (``[practice] requires``,
+    with a least version as a module names one): they are installed with it though its ``modules`` lists none, a
+    version older than the one it names is refused, and none of them is removed while the practice runs."""
+    from practicehub import pack as packmod
+    from practicehub.hub import Hub
+    with pytest.raises(ValueError, match=r"the practice accounting builds on dms \d+ \(needs 99 or later\)"):
+        packmod.load(str(_building_on(tmp_path / "old", monkeypatch, '["dms>=99"]')))
+    copy = _building_on(tmp_path, monkeypatch, '["dms"]')
+    assert [m.id for m in packmod.load(str(copy)).modules] == ["dms"]
+    state = tmp_path / "state"
+    Hub(state, pack=str(copy)).install(str(copy), demo=True)
+    hub = Hub(state)
+    assert hub.pack_problem is None and "dms" in hub.installed_modules()
+    assert [d["title"] for d in hub.records.search("Document")] == ["Handling a critical lab result"]  # its demo too
+    with pytest.raises(Invalid, match="the practice \\(Lighthouse Accounting\\) builds on dms: it is not removed"):
+        hub.uninstall_module(M(hub, "lee"), "dms")
+    assert "dms" in hub.installed_modules()
+
+
+def test_a_practice_whose_demo_makes_a_modules_records_itself_does_not_run_that_modules_demo(tmp_path, monkeypatch):
+    """Rule: a module's demo is written for any practice; a practice whose own demo makes that module's records as it
+    keeps them says so (``DEMO_REPLACES`` in its pack.py), and the module's demo is not run beside it."""
+    from practicehub.hub import Hub
+    copy = _building_on(tmp_path, monkeypatch, '["dms"]', 'DEMO_REPLACES = ["dms"]\n\n\ndef demo(hub):\n'
+                        '    hub.create_record({"id": "import:test", "kind": "automation", "name": "Import", '
+                        '"status": "active"}, "Document", {"title": "Engagement letter", "status": "draft"})')
+    state = tmp_path / "state"
+    Hub(state, pack=str(copy)).install(str(copy), demo=True)
+    assert [d["title"] for d in Hub(state).records.search("Document")] == ["Engagement letter"]
+
+
 def test_a_reviewed_pack_upgrade_takes_break_glass_away(tmp_path, monkeypatch):
     """Overriding a patient's directive is a grant like any other: a pack that no longer gives it takes it away."""
     import shutil
@@ -7726,6 +7773,22 @@ def test_the_move_a_step_makes_is_the_step_and_doing_the_step_makes_the_move(hub
     hub.engine.complete(amara, i, {"filed": True})
     assert hub.records.read(*ref2.split("/"))["status"] == "done"
     assert hub.engine.run(run2["id"])["status"] == "completed"
+
+
+def test_a_move_that_does_a_step_gives_the_work_it_sets_going_to_the_people_its_mover_chose(hub):
+    """Rule: the people chosen for a move's new work (``move_record(..., assign=)``, the transition dialog's picks)
+    are kept while the move does the open step: finishing that step, which names no one itself, does not drop them,
+    so the work the move sets going goes to the person chosen, not to everyone who holds its role."""
+    _jobs(hub)
+    amara = M(hub, "dr-amara")
+    ref, run = _job(hub)
+    hub.move_record(amara, ref, "doing")  # a move the step lets people make: the step stays open
+    assert [n["key"] for n in hub.move_assignments(ref, "done")] == ["job-flow/file"]
+    hub.move_record(amara, ref, "done", {"outcome": "New seal fitted"}, assign={"job-flow/file": "dr-liam"},
+                    assign_required=True)
+    run = hub.engine.run(run["id"])
+    assert run["steps"]["work"]["state"] == "done"
+    assert hub.engine.item(item_for(hub, run, "file"))["assignee"] == "dr-liam"
 
 
 def test_a_move_that_does_a_step_is_judged_on_the_record_it_found_not_on_what_its_own_write_fills(hub):

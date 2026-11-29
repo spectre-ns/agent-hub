@@ -1,0 +1,159 @@
+# The device history record of one lot or serial built (ISO 13485 7.5.1, 7.5.8, 7.5.9, 8.2.6; 21 CFR 820 as the QMSR
+# keeps it): what was built, when and how many, which build made it (its genealogy is the build's: inventory), the
+# master record's documents as they stood, every acceptance test and its result, the label and UDI, and any deviation.
+# Production completes it; quality, who did not build it, releases the lot or rejects it. A lot is released only when
+# every acceptance test passed.
+id = "DeviceHistoryRecord"
+key = "DHR"
+label = "Device history record"
+plural = "Device history records"
+data_class = "production"
+strict = true
+title = "{number}[, lot {lot}]"
+date = "built_on"
+flag = "status"
+order = 50
+workflow = { id = "md-dhr", when = "not (record.status in ['released', 'rejected'])" }
+summary = "The record of one lot or serial built: its acceptance results, its label, and quality's release."
+
+[number]
+field = "number"
+pattern = "DHR-{year}-{seq:04}"
+date = "built_on"
+
+[[field]]
+name = "number"
+label = "Record number"
+type = "string"
+
+[[field]]
+name = "device"
+type = "reference"
+target = ["Device"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "lot"
+label = "Lot or serial"
+required = true
+max_length = 40
+match = true
+
+[[field]]
+name = "build"
+type = "reference"
+target = ["Build"]
+rel = "built-by"
+help = "the inventory build that made it: what went into it, lot by lot"
+
+[[field]]
+name = "built_on"
+label = "Built on"
+type = "date"
+required = true
+
+[[field]]
+name = "quantity"
+type = "number"
+min = 1
+required = true
+
+[[field]]
+name = "builder"
+label = "Built by"
+type = "member"
+required = true
+
+[[field]]
+name = "documents"
+label = "Master record documents used"
+type = "reference"
+list = true
+target = ["Document"]
+rel = "built-to"
+pin = true
+help = "the documents it was built and accepted by, at the revision they were in when it was built"
+
+[[field]]
+name = "acceptance"
+label = "Acceptance tests"
+type = "table"
+[[field.column]]
+name = "test"
+required = true
+[[field.column]]
+name = "specification"
+[[field.column]]
+name = "result"
+[[field.column]]
+name = "equipment"
+label = "Equipment used"
+[[field.column]]
+name = "passed"
+type = "boolean"
+
+[[field]]
+name = "udi"
+label = "UDI on the label"
+max_length = 80
+help = "the UDI printed on its label: its device identifier and the lot or serial"
+
+[[field]]
+name = "deviations"
+type = "text"
+help = "every departure from the master record, and who approved it; none, if there were none"
+
+[[field]]
+name = "released_by"
+label = "Released by"
+type = "member"
+
+[[field]]
+name = "released_on"
+label = "Released on"
+type = "date"
+
+[[field]]
+name = "rejected_because"
+label = "Why it was rejected"
+type = "text"
+by = "workflow"
+show = true
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["in-production", "release-review", "released", "rejected"]
+
+[lifecycle]
+field = "status"
+initial = "in-production"
+locked = ["release-review", "released", "rejected"]
+final = ["released", "rejected"]
+abandoned = { "in-production" = "in-production", "release-review" = "in-production" }
+
+# what goes for release: every acceptance test recorded and passed, the label's UDI, the deviations said
+[[lifecycle.transition]]
+from = ["in-production"]
+to = "release-review"
+by = "workflow"
+label = "Submit for release"
+requires = ["udi", "deviations"]
+[[lifecycle.transition.check]]
+must = "count(record.acceptance.*) > 0"
+message = "it records no acceptance tests"
+[[lifecycle.transition.check]]
+must = "count(record.acceptance.*, not it.passed) == 0"
+message = "a lot with a failed acceptance test is not submitted for release: record the nonconformance and rework or reject it"
+[[lifecycle.transition.check]]
+must = "count(record.documents.*) > 0"
+message = "name the master record documents it was built to"
+
+# released by quality's signed decision (md-dhr): whoever signed it is stamped as its releaser
+[[lifecycle.transition]]
+from = ["release-review"]
+to = "released"
+by = "workflow"
+label = "Release"
+stamp = ["released_by", "released_on"]

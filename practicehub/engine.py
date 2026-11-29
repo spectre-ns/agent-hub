@@ -3291,15 +3291,18 @@ class Engine:
             return self._complete(member, item_id, out)
 
     def _picking(self, item_id: str, outcome: str, assign: dict | None, required: bool):
-        """While a transition is made: the people chosen for the work it sets going, checked, for ``_route``."""
+        """While a transition is made: the people chosen for the work it sets going, checked, for ``_route``. A step
+        finished with no choice of its own inside a transition already being made (a move on the record's page that
+        does the open step) keeps that transition's choices: they are for the work the same move sets going."""
+        if assign is None and not required:
+            return contextlib.nullcontext()
         picks = {}
-        if assign is not None or required:
-            item = self.item(item_id)
-            if item["kind"] in ("task", "gate"):
-                run, _, step = self.step_of(item)
-                picks = self.check_picks(run, step, outcome, assign or {}, required=required)
-            else:
-                self.pick_problems([], assign)
+        item = self.item(item_id)
+        if item["kind"] in ("task", "gate"):
+            run, _, step = self.step_of(item)
+            picks = self.check_picks(run, step, outcome, assign or {}, required=required)
+        else:
+            self.pick_problems([], assign)
         return self.holding(picks)
 
     def _complete(self, member: dict, item_id: str, output: dict) -> dict:

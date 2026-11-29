@@ -1,0 +1,281 @@
+# A complaint about a device the company sold (ISO 13485 8.2.2; complaint records, 21 CFR 820.35(a)): any word,
+# written or spoken, that it failed to meet its identity, quality, durability, reliability, usability, safety or
+# performance. Every complaint is read (triage), decided for reporting to the regulators by a person who signs that
+# decision, investigated, and closed by quality. A decision to report opens the adverse event reports it needs, each
+# with its regulator's deadline counted from the day the complaint was received.
+id = "Complaint"
+key = "CMP"
+label = "Complaint"
+plural = "Complaints"
+data_class = "complaints"
+strict = true
+title = "{summary}"
+date = "received"
+flag = "status"
+order = 40
+workflow = { id = "md-complaint", when = "record.status != 'closed'" }
+summary = "A complaint about a device: triaged, decided for reporting, investigated and closed."
+
+[[field]]
+name = "summary"
+required = true
+max_length = 200
+help = "a line: what went wrong, with which device"
+
+[[field]]
+name = "device"
+type = "reference"
+target = ["Device"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "received"
+label = "Received on"
+type = "date"
+required = true
+help = "the day anyone at the company first heard of it: the regulators' clocks start here"
+
+[[field]]
+name = "source"
+type = "choice"
+choices = ["customer", "distributor", "clinician", "patient", "field-service", "sales", "literature", "other"]
+
+[[field]]
+name = "reporter"
+help = "who told us, and their organization"
+
+[[field]]
+name = "reporter_contact"
+label = "Reporter's contact"
+
+[[field]]
+name = "lot"
+label = "Lot number"
+max_length = 40
+
+[[field]]
+name = "serial"
+label = "Serial number"
+max_length = 40
+
+[[field]]
+name = "udi"
+label = "UDI"
+max_length = 120
+help = "the unique device identifier (or UPC) on the device or its label, as the reporter gave it"
+
+[[field]]
+name = "event_date"
+label = "When it happened"
+type = "date"
+
+[[field]]
+name = "description"
+label = "What happened"
+type = "text"
+required = true
+help = "as the reporter told it: what the device did, what was being done with it, and what happened to the patient or user"
+
+[[field]]
+name = "patient_involved"
+label = "A patient was involved"
+type = "boolean"
+
+# what triage read in it (the complaint agent's answer, written by the workflow)
+[[field]]
+name = "category"
+type = "choice"
+choices = ["malfunction", "injury", "death", "labeling", "packaging", "use-error", "performance", "other"]
+by = "workflow"
+
+[[field]]
+name = "injury"
+label = "Harm"
+type = "choice"
+choices = ["none", "minor", "serious", "death"]
+by = "workflow"
+help = "serious: life-threatening, a permanent impairment, or one that needed medical or surgical intervention to prevent it"
+
+[[field]]
+name = "malfunction"
+type = "boolean"
+by = "workflow"
+
+[[field]]
+name = "may_be_reportable"
+label = "May be reportable"
+type = "boolean"
+by = "workflow"
+
+[[field]]
+name = "triage_note"
+label = "Triage"
+type = "text"
+by = "workflow"
+show = true
+
+# the reportability decision: a person's, signed
+[[field]]
+name = "us_report"
+label = "Report to the FDA"
+type = "choice"
+choices = ["none", "fda-30", "fda-5"]
+labels = { none = "Not reportable", "fda-30" = "30-day report (803.50)", "fda-5" = "5-day report (803.53)" }
+
+[[field]]
+name = "ca_report"
+label = "Report to Health Canada"
+type = "choice"
+choices = ["none", "hc-10", "hc-30"]
+labels = { none = "Not reportable", "hc-10" = "10-day report (death or serious deterioration)", "hc-30" = "30-day report (could cause one if it recurred)" }
+
+[[field]]
+name = "reportability_reason"
+label = "Why"
+type = "text"
+help = "why it is or is not reportable to each: what the device did or may have done, and the harm"
+
+[[field]]
+name = "reportability_by"
+label = "Reportability decided by"
+type = "member"
+
+[[field]]
+name = "reportability_on"
+label = "Reportability decided on"
+type = "date"
+
+[[field]]
+name = "reports"
+label = "Adverse event reports"
+type = "list"
+by = "workflow"
+
+[[field]]
+name = "report"
+label = "Adverse event report"
+path = "reports.*"
+type = "reference"
+target = ["AdverseEventReport"]
+rel = "reported-as"
+
+# the open report to each regulator: a complaint decided again (its investigation changed what was known) opens a
+# report only to a regulator it has none open with; a supplemental report is filed under the report itself
+[[field]]
+name = "fda_report"
+label = "FDA report"
+type = "reference"
+target = ["AdverseEventReport"]
+by = "workflow"
+
+[[field]]
+name = "hc_report"
+label = "Health Canada report"
+type = "reference"
+target = ["AdverseEventReport"]
+by = "workflow"
+
+# the investigation
+[[field]]
+name = "investigation"
+type = "text"
+by = "workflow"
+help = "what was done and what it found; or why no investigation was needed, and who decided that"
+
+[[field]]
+name = "root_cause"
+label = "Root cause"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "capa_needed"
+label = "Corrective action needed"
+type = "boolean"
+by = "workflow"
+
+[[field]]
+name = "capa"
+label = "Corrective action"
+type = "reference"
+target = ["CAPA"]
+rel = "led-to"
+by = "workflow"
+
+[[field]]
+name = "reply"
+label = "Reply to the complainant"
+type = "text"
+by = "workflow"
+help = "what the complainant was told, and when"
+
+[[field]]
+name = "investigated_by"
+label = "Investigated by"
+type = "member"
+
+[[field]]
+name = "investigated_on"
+label = "Investigated on"
+type = "date"
+
+[[field]]
+name = "closed_by"
+label = "Closed by"
+type = "member"
+
+[[field]]
+name = "closed_on"
+label = "Closed on"
+type = "date"
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["triage", "reportability", "investigation", "reporting", "closing", "closed"]
+
+[lifecycle]
+field = "status"
+initial = "triage"
+locked = ["investigation", "reporting", "closing", "closed"]
+# its work cancelled, a complaint stays where it is: every complaint is worked to its close (a run started on it walks
+# it from there)
+abandoned = { triage = "triage", reportability = "reportability", investigation = "investigation", reporting = "reporting", closing = "closing" }
+
+# decided on the complaint's page, with the deciding person's signature: the decision and its reasons are what is
+# signed, and nobody changes them by hand after (the states past it are locked)
+[[lifecycle.transition]]
+from = ["reportability"]
+to = "investigation"
+label = "Decide reportability"
+asks = ["us_report", "ca_report", "reportability_reason"]
+requires = ["us_report", "ca_report", "reportability_reason"]
+sign = "Reportability decided"
+stamp = ["reportability_by", "reportability_on"]
+
+# who investigated it and when: to its close, or to wait for its reports
+[[lifecycle.transition]]
+from = ["investigation"]
+to = "closing"
+by = "workflow"
+label = "Investigated"
+stamp = ["investigated_by", "investigated_on"]
+
+[[lifecycle.transition]]
+from = ["investigation"]
+to = "reporting"
+by = "workflow"
+label = "Investigated"
+stamp = ["investigated_by", "investigated_on"]
+
+[[lifecycle.transition]]
+from = ["closing"]
+to = "closed"
+by = "workflow"
+label = "Close"
+stamp = ["closed_by", "closed_on"]
+
+[[signature]]
+meaning = "Reportability decided"
+roles = ["regulatory-affairs"]

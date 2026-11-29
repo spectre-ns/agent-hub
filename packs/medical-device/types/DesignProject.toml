@@ -1,0 +1,183 @@
+# A device's design and development, and its design history file (ISO 13485 7.3, 4.2.5; 21 CFR 820 as the QMSR
+# keeps it). One project takes a design from its plan through its inputs, its outputs, their verification and
+# validation, to its transfer into production. Each phase ends in a design review by someone with no direct
+# responsibility for it (7.3.5): not its lead, and not anyone who wrote the project as it stands. A review that asks
+# for more work sends the phase back. What the project says it did is checked as it moves: inputs and outputs named,
+# every requirement verified, the validation and the transfer written down. A change to a design once it is in
+# production is a change order (plm), not a new phase here.
+id = "DesignProject"
+key = "DP"
+label = "Design project"
+plural = "Design projects"
+data_class = "devices"
+strict = true
+title = "{title}"
+date = "started"
+flag = "status"
+order = 20
+workflow = { id = "md-design", when = "not (record.status in ['transferred', 'cancelled'])" }
+summary = "A device's design and development, phase by phase, each reviewed by someone not responsible for it."
+
+[[field]]
+name = "title"
+required = true
+max_length = 200
+
+[[field]]
+name = "device"
+type = "reference"
+target = ["Device"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "lead"
+label = "Design lead"
+type = "member"
+required = true
+help = "who is responsible for the design; never one of its reviewers"
+
+[[field]]
+name = "started"
+type = "date"
+
+[[field]]
+name = "plan"
+label = "Design and development plan"
+type = "markdown"
+help = "its phases and their reviews, who is responsible for what, and how the teams involved work together (7.3.2)"
+
+[[field]]
+name = "risk_file"
+label = "Risk management file"
+type = "reference"
+target = ["RiskFile"]
+rel = "risk-file"
+
+[[field]]
+name = "inputs"
+label = "Design inputs"
+type = "list"
+help = "the controlled documents that hold its inputs: functional, performance, usability and safety requirements, the standards and regulations it meets, and the risk controls it carries (7.3.3)"
+
+[[field]]
+name = "input_document"
+label = "Design input document"
+path = "inputs.*"
+type = "reference"
+target = ["Document"]
+rel = "design-input"
+
+[[field]]
+name = "outputs"
+label = "Design outputs"
+type = "list"
+help = "the drawings, specifications, software and procedures that make the design, each a controlled document (7.3.4)"
+
+[[field]]
+name = "output_document"
+label = "Design output document"
+path = "outputs.*"
+type = "reference"
+target = ["Document"]
+rel = "design-output"
+
+[[field]]
+name = "verification"
+label = "Verification"
+type = "text"
+help = "how each output was shown to meet its inputs, and where the results are (7.3.6)"
+
+[[field]]
+name = "validation"
+label = "Validation"
+type = "text"
+help = "how the device was shown to meet its intended use, on production units or their equivalent: clinical evaluation, usability (7.3.7)"
+
+[[field]]
+name = "transfer"
+label = "Transfer to production"
+type = "text"
+help = "how the outputs were shown fit for production before it starts: process validation, first builds (7.3.8)"
+
+[[field]]
+name = "reviews"
+label = "Design reviews"
+type = "list"
+by = "workflow"   # one entry per review: when, by whom, the phase, and what they found
+show = true
+
+[[field]]
+name = "cancel_reason"
+label = "Why it was cancelled"
+type = "text"
+show = true
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["planning", "plan-review", "inputs", "inputs-review", "outputs", "outputs-review", "verification",
+           "verification-review", "validation", "validation-review", "transfer", "transfer-review", "transferred",
+           "cancelled"]
+
+[lifecycle]
+field = "status"
+initial = "planning"
+# under review, what is reviewed is what was submitted: people change nothing but the state
+locked = ["plan-review", "inputs-review", "outputs-review", "verification-review", "validation-review",
+          "transfer-review", "transferred", "cancelled"]
+abandoned = { "plan-review" = "planning", "inputs-review" = "inputs", "outputs-review" = "outputs", "verification-review" = "verification", "validation-review" = "validation", "transfer-review" = "transfer" }
+
+# what each phase must have written down before its review
+[[lifecycle.transition]]
+from = ["planning"]
+to = "plan-review"
+by = "workflow"
+requires = ["plan", "risk_file"]
+label = "Submit the plan for review"
+
+[[lifecycle.transition]]
+from = ["inputs"]
+to = "inputs-review"
+by = "workflow"
+label = "Submit the inputs for review"
+[[lifecycle.transition.check]]
+must = "count(record.inputs.*) > 0"
+message = "name the controlled documents that hold the design inputs"
+
+[[lifecycle.transition]]
+from = ["outputs"]
+to = "outputs-review"
+by = "workflow"
+label = "Submit the outputs for review"
+[[lifecycle.transition.check]]
+must = "count(record.outputs.*) > 0"
+message = "name the controlled documents that hold the design outputs"
+
+[[lifecycle.transition]]
+from = ["verification"]
+to = "verification-review"
+by = "workflow"
+requires = ["verification"]
+label = "Submit the verification for review"
+
+[[lifecycle.transition]]
+from = ["validation"]
+to = "validation-review"
+by = "workflow"
+requires = ["validation"]
+label = "Submit the validation for review"
+
+[[lifecycle.transition]]
+from = ["transfer"]
+to = "transfer-review"
+by = "workflow"
+requires = ["transfer"]
+label = "Submit the transfer for review"
+
+[[lifecycle.transition]]
+from = ["planning", "inputs", "outputs", "verification", "validation", "transfer"]
+to = "cancelled"
+label = "Cancel the project"
+asks = ["cancel_reason"]
+requires = ["cancel_reason"]

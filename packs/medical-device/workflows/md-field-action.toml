@@ -1,0 +1,210 @@
+id = "md-field-action"
+title = "Field action"
+record = "FieldAction"
+summary = """A correction or removal from its assessment to its close. Regulatory affairs assesses the health hazard,
+the lots and who has them, and how to reach them. Management decides, signed, whether to act. Regulatory affairs
+reports it (to the FDA within ten working days under 806.10 when it is done to reduce a risk to health; to Health
+Canada on or before the day it starts) and tells the consignees, outside the hub, and records what was told to whom.
+Quality judges whether it was effective (every consignee reached, every device accounted for) and closes it, or sends
+it back for more."""
+
+[trigger]
+starters = ["regulatory-affairs", "management"]
+
+[deadline]
+within = "60d"
+escalate_to = "management"
+
+[start]
+to = "evaluation"
+label = "Opened"
+
+[[start.do]]
+id = "from-notifying"
+title = "Walk it from its notices"
+when = "record.status == 'notifying'"
+to = "notifying"
+
+[[state]]
+id = "evaluation"
+label = "Evaluation"
+tone = "active"
+
+[[state.work]]
+id = "assess"
+title = "Assess the health hazard"
+kind = "task"
+role = "regulatory-affairs"
+persons_only = true
+priority = "urgent"
+due = "3d"
+escalate_to = "management"
+context = ["record:complaints", "record:devices", "record:production"]
+instructions = """Assess the health hazard the problem presents: who could be harmed, how, how likely and how badly, and
+whether the action is to reduce a risk to health. Name the lots affected on the field action's page, who has them
+(from the distribution records), and how they will be reached and what they will be asked to do."""
+[[state.work.fields]]
+name = "health_hazard"
+label = "Health hazard"
+type = "text"
+required = true
+[[state.work.fields]]
+name = "to_reduce_risk"
+label = "Done to reduce a risk to health"
+type = "boolean"
+[[state.work.fields]]
+name = "consignees"
+label = "Who has them"
+type = "text"
+required = true
+[[state.work.fields]]
+name = "strategy"
+label = "How they will be reached, and what they are asked to do"
+type = "text"
+required = true
+
+[[edge]]
+id = "assessed"
+label = "Assessed"
+from = "evaluation"
+to = "decision"
+[[edge.do]]
+id = "write-assessment"
+title = "Write the assessment"
+action = "record.update"
+[edge.do.params.set]
+health_hazard = "{{assess.health_hazard}}"
+to_reduce_risk = "{{assess.to_reduce_risk}}"
+consignees = "{{assess.consignees}}"
+strategy = "{{assess.strategy}}"
+
+[[state]]
+id = "decision"
+label = "Decision"
+tone = "attention"
+
+[[state.work]]
+id = "decide"
+title = "Decide on the field action"
+kind = "gate"
+signer = "person"
+role = "management"
+priority = "urgent"
+due = "2d"
+escalate_to = "regulatory-affairs"
+meaning = "I decided this field action goes ahead as assessed"
+meanings = { "no-action" = "I decided no field action is needed, for the reason given" }
+context = ["record:complaints", "record:devices", "record:production"]
+instructions = """Read the health hazard assessment and the strategy. Decide whether the action goes ahead. A decision
+not to act says why, in a way an inspector would accept: a correction or removal not reported is still recorded
+(806.20)."""
+
+[[edge]]
+id = "proceed"
+label = "Go ahead"
+from = "decision"
+to = "notifying"
+
+[[edge]]
+id = "no-action"
+label = "No action"
+from = "decision"
+to = "no-action"
+
+[[state]]
+id = "notifying"
+label = "Notifying"
+tone = "active"
+
+[[state.work]]
+id = "notify"
+title = "Report it and tell the consignees"
+kind = "task"
+role = "regulatory-affairs"
+persons_only = true
+priority = "urgent"
+due = "10d"
+escalate_to = "management"
+context = ["record:complaints", "record:devices", "record:production"]
+instructions = """The hub sends nothing. Report the action to the regulators (the FDA within ten working days under
+806.10 when it is done to reduce a risk to health; Health Canada on or before the day it starts) and tell each consignee,
+as the strategy says. Record the regulators' references, and who was told what and when."""
+[[state.work.fields]]
+name = "fda_reference"
+label = "FDA report (806)"
+type = "string"
+[[state.work.fields]]
+name = "hc_reference"
+label = "Health Canada recall report"
+type = "string"
+[[state.work.fields]]
+name = "told"
+label = "Who was told what, and when"
+type = "text"
+required = true
+
+[[edge]]
+id = "notified"
+label = "Notified"
+from = "notifying"
+to = "effectiveness"
+[[edge.do]]
+id = "write-notices"
+title = "Write what was told"
+action = "record.update"
+[edge.do.params]
+append = { notified = "{{run.today}}, {{notify.by}}: {{notify.told}}" }
+
+[[state]]
+id = "effectiveness"
+label = "Effectiveness"
+tone = "attention"
+
+[[state.work]]
+id = "check-effective"
+title = "Check that it was effective"
+kind = "gate"
+signer = "person"
+role = "quality-manager"
+not_by = ["notify"]
+due = "30d"
+escalate_to = "management"
+meaning = "I checked this field action: every consignee was reached and every device accounted for; closed"
+meanings = { more = "This field action is not yet effective: more is needed" }
+context = ["record:complaints", "record:devices", "record:production"]
+instructions = """Check that the action did what it set out to: every consignee reached, every affected device
+corrected or returned (or accounted for), and the regulators told. Close it, or send it back with what is missing."""
+
+[[edge]]
+id = "effective"
+label = "Effective: close"
+from = "effectiveness"
+to = "closed"
+[[edge.do]]
+id = "note-effective"
+title = "Note the check"
+action = "record.update"
+[edge.do.params]
+append = { effectiveness = "{{run.today}}, {{check-effective.by}}: effective. {{check-effective.comment}}" }
+
+[[edge]]
+id = "more"
+label = "More is needed"
+from = "effectiveness"
+to = "notifying"
+[[edge.do]]
+id = "note-more"
+title = "Note what is missing"
+action = "record.update"
+[edge.do.params]
+append = { effectiveness = "{{run.today}}, {{check-effective.by}}: not yet effective. {{check-effective.comment}}" }
+
+[[state]]
+id = "closed"
+label = "Closed"
+tone = "done"
+
+[[state]]
+id = "no-action"
+label = "No action"
+tone = "done"

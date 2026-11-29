@@ -1062,15 +1062,24 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     self.authz.write([("practice:main", "owner", member_ref(m["id"]))])
             # every part's types first: a practice's type may extend a module's, and each is checked with all in
             self._install_types(installer, [(p, ""), *((m, m.id) for m in p.modules)], root)
+            # the modules the practice builds on (``[practice] requires``) before its own workflows, which may start
+            # theirs; then the practice; then the rest
+            first = [m for m in p.modules if m.id in p.requires]
+            for m in first:
+                self._install_definitions(installer, m, m.id, root, types=False)
             self._install_definitions(installer, p, "", root, types=False)
             for m in p.modules:
-                self._install_definitions(installer, m, m.id, root, types=False)
+                if m not in first:
+                    self._install_definitions(installer, m, m.id, root, types=False)
             self._modules_changed()
         self._modules_noted()
         if demo and p.module is not None and hasattr(p.module, "demo"):
             p.module.demo(self)
+        # a practice whose demo makes the records of modules it runs says so (``DEMO_REPLACES`` in its pack.py): their
+        # own demos, written for any practice, are not run beside it
+        replaced = set(getattr(p.module, "DEMO_REPLACES", ()) or ())
         for m in p.modules:
-            if demo and m.module is not None and hasattr(m.module, "demo"):
+            if demo and m.id not in replaced and m.module is not None and hasattr(m.module, "demo"):
                 m.module.demo(self)
 
     def approve_module_code(self, actor: dict, name: str) -> dict:
@@ -1551,6 +1560,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if users:
             raise Invalid(f"{', '.join(users)} build{'s' if len(users) == 1 else ''} on {name}: remove "
                           f"{'it' if len(users) == 1 else 'them'} first")
+        if name in self.pack.requires:  # the practice's own types and workflows are written on it
+            raise Invalid(f"the practice ({self.pack.practice.get('name') or self.pack.id}) builds on {name}: it is "
+                          f"not removed")
         owned = {}
         for kind, (table, col) in self.KINDS.items():
             owned[kind] = [r[col] for r in self.db[table].find({"module": name, "version": 1}, sort=[(col, ASC)])]

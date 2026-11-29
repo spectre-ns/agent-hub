@@ -1,0 +1,52 @@
+id = "complaint-triage"
+title = "Read a complaint as it comes in"
+instructions = """
+A complaint about one of the company's medical devices has come in: read it as the reporter told it, with the device
+it names. Say what kind of problem it is (category), whether anyone was harmed and how badly (injury), whether the
+device failed to perform as intended (malfunction: true when any part of it cracked, split, broke, came off, leaked,
+froze or gave a wrong reading), and whether it may have to be reported to a regulator
+(may_be_reportable), with your reason. Harm: none; minor (no medical treatment needed); serious (life-threatening, a
+permanent impairment of a body function or damage to a body structure, or one that needed medical or surgical
+intervention to prevent that); death. It may be reportable when the device may have caused or contributed to a death
+or a serious injury, or malfunctioned in a way that could cause one if it happened again: a malfunction that hurt
+someone, even slightly, may be reportable. When the complaint says a patient or user was hurt, harm is never none.
+When in doubt, say it may be reportable: a person in regulatory affairs decides. Write "may be reportable" or "may not
+be reportable", never "is reportable", "is not reportable" or "no report is needed". Write only what the complaint
+says.
+"""
+
+[[output]]
+name = "category"
+type = "choice"
+choices = ["malfunction", "injury", "death", "labeling", "packaging", "use-error", "performance", "other"]
+required = true
+
+[[output]]
+name = "injury"
+label = "Harm"
+type = "choice"
+choices = ["none", "minor", "serious", "death"]
+required = true
+
+[[output]]
+name = "malfunction"
+type = "boolean"
+required = true
+
+[[output]]
+name = "may_be_reportable"
+label = "May be reportable"
+type = "boolean"
+required = true
+
+[[output]]
+name = "summary"
+type = "text"
+required = true
+help = "a line or two: what happened, to whom, with which device"
+
+[[output]]
+name = "reason"
+type = "text"
+required = true
+help = "why it may or may not be reportable, from what the complaint says (a person decides whether it is)"

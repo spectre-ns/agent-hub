@@ -1,0 +1,587 @@
+id = "md-design"
+title = "Design and development"
+summary = """A device's design project, phase by phase: its lead writes each phase down on the project, and someone
+with no direct responsibility for it reviews it (ISO 13485 7.3.5). Approved, it goes on to the next phase; sent back,
+its lead works on it again. The last review transfers the design to production."""
+record = "DesignProject"
+
+# The DesignProject type names this workflow: making a project starts it, and the project's status is its position.
+# Written as the project's states and edges (practicehub/states.py). Each phase is a state with its lead's task and a
+# review state with its gate; a review reads the project as submitted (it is locked under review). Whoever wrote the
+# project, its lead, and whoever did the phase's task never review it. A run started on a project nothing walks (one
+# whose run was cancelled) is walked from where it is.
+[trigger]
+starters = ["design-engineer"]
+
+[start]
+to = "planning"
+label = "Project opened"
+
+[[start.do]]
+id = "from-inputs"
+title = "Walk it from design inputs"
+when = "record.status == 'inputs'"
+to = "inputs"
+
+[[start.do]]
+id = "from-outputs"
+title = "Walk it from design outputs"
+when = "record.status == 'outputs'"
+to = "outputs"
+
+[[start.do]]
+id = "from-verification"
+title = "Walk it from verification"
+when = "record.status == 'verification'"
+to = "verification"
+
+[[start.do]]
+id = "from-validation"
+title = "Walk it from validation"
+when = "record.status == 'validation'"
+to = "validation"
+
+[[start.do]]
+id = "from-transfer"
+title = "Walk it from transfer"
+when = "record.status == 'transfer'"
+to = "transfer"
+
+[[start.do]]
+id = "from-planning-review"
+title = "Walk it from the planning review"
+when = "record.status == 'plan-review'"
+to = "plan-review"
+
+[[start.do]]
+id = "from-inputs-review"
+title = "Walk it from the design inputs review"
+when = "record.status == 'inputs-review'"
+to = "inputs-review"
+
+[[start.do]]
+id = "from-outputs-review"
+title = "Walk it from the design outputs review"
+when = "record.status == 'outputs-review'"
+to = "outputs-review"
+
+[[start.do]]
+id = "from-verification-review"
+title = "Walk it from the verification review"
+when = "record.status == 'verification-review'"
+to = "verification-review"
+
+[[start.do]]
+id = "from-validation-review"
+title = "Walk it from the validation review"
+when = "record.status == 'validation-review'"
+to = "validation-review"
+
+[[start.do]]
+id = "from-transfer-review"
+title = "Walk it from the transfer review"
+when = "record.status == 'transfer-review'"
+to = "transfer-review"
+
+# ---------------------------------------------------------------- planning
+[[state]]
+id = "planning"
+label = "Planning"
+tone = "active"
+
+[[state.work]]
+id = "write-plan"
+title = "Write the design and development plan"
+kind = "task"
+role = "design-engineer"
+assign_to = "{{record.lead}}"
+persons_only = true
+moves = ["cancelled"]   # its lead may cancel the project here (saying why); that ends the work
+context = ["record:devices", "record:documents"]
+instructions = """Write the plan on the project (Design and development plan): its phases and their reviews, who is responsible
+for what, how the teams involved work together, and how the design is verified, validated and transferred. Open the
+device's risk management file and name it here. Then submit the plan for review: choose who reviews it, someone who is
+not responsible for this design."""
+[[state.work.fields]]
+name = "summary"
+label = "What the reviewer should look at"
+type = "text"
+required = true
+
+[[edge]]
+id = "submit-planning"
+label = "Submit for review"
+from = "planning"
+to = "plan-review"
+
+[[state]]
+id = "plan-review"
+label = "Planning review"
+tone = "attention"
+
+[[state.work]]
+id = "review-plan"
+title = "Review the design and development plan"
+kind = "gate"
+role = "design-engineer"
+signer = "person"
+meaning = "I have reviewed the design and development plan and approve it"
+meanings = { "rework-planning" = "I have reviewed the design and development plan and it needs more work" }
+not_by = ["record.lead", "record.editors", "write-plan"]   # no one directly responsible for it (7.3.5)
+context = ["record:devices", "record:documents"]
+due = "14d"
+escalate_to = "management"
+instructions = """Read the plan. Approve it only if its phases, reviews, responsibilities and interfaces are clear and the risk
+management file is opened. Otherwise send it back, saying what is missing in your comment."""
+
+[[edge]]
+id = "approve-planning"
+label = "Approve"
+from = "plan-review"
+to = "inputs"
+
+[[edge.do]]
+id = "note-planning-approved"
+title = "Write the review into the project"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.append]
+reviews = "{{run.today}}, {{review-plan.by}}: the design and development plan approved. {{review-plan.comment}}"
+
+[[edge]]
+id = "rework-planning"
+label = "Needs more work"
+from = "plan-review"
+to = "planning"
+
+[[edge.do]]
+id = "note-planning-rework"
+title = "Write the review into the project"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.append]
+reviews = "{{run.today}}, {{review-plan.by}}: the design and development plan sent back. {{review-plan.comment}}"
+
+# ---------------------------------------------------------------- design inputs
+[[state]]
+id = "inputs"
+label = "Design inputs"
+tone = "active"
+
+[[state.work]]
+id = "define-inputs"
+title = "Define the design inputs"
+kind = "task"
+role = "design-engineer"
+assign_to = "{{record.lead}}"
+persons_only = true
+moves = ["cancelled"]   # its lead may cancel the project here (saying why); that ends the work
+context = ["record:devices", "record:documents"]
+instructions = """Write the design inputs as controlled documents and name them on the project (Design inputs): the functional,
+performance, usability and safety requirements from the intended use, the standards and regulations it meets, and the
+risk controls from the risk management file. Each requirement is complete, unambiguous, verifiable and does not
+conflict with another. Then submit them for review."""
+[[state.work.fields]]
+name = "summary"
+label = "What the reviewer should look at"
+type = "text"
+required = true
+
+[[edge]]
+id = "submit-inputs"
+label = "Submit for review"
+from = "inputs"
+to = "inputs-review"
+
+[[state]]
+id = "inputs-review"
+label = "Design inputs review"
+tone = "attention"
+
+[[state.work]]
+id = "review-inputs"
+title = "Review the design inputs"
+kind = "gate"
+role = "design-engineer"
+signer = "person"
+meaning = "I have reviewed the design inputs and approve it"
+meanings = { "rework-inputs" = "I have reviewed the design inputs and it needs more work" }
+not_by = ["record.lead", "record.editors", "define-inputs"]   # no one directly responsible for it (7.3.5)
+context = ["record:devices", "record:documents"]
+due = "14d"
+escalate_to = "management"
+instructions = """Check that the inputs are complete, unambiguous, verifiable and not in conflict, and that they cover the
+intended use, the applicable standards and the risk controls. Approve, or send them back with what is missing."""
+
+[[edge]]
+id = "approve-inputs"
+label = "Approve"
+from = "inputs-review"
+to = "outputs"
+
+[[edge.do]]
+id = "note-inputs-approved"
+title = "Write the review into the project"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.append]
+reviews = "{{run.today}}, {{review-inputs.by}}: the design inputs approved. {{review-inputs.comment}}"
+
+[[edge]]
+id = "rework-inputs"
+label = "Needs more work"
+from = "inputs-review"
+to = "inputs"
+
+[[edge.do]]
+id = "note-inputs-rework"
+title = "Write the review into the project"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.append]
+reviews = "{{run.today}}, {{review-inputs.by}}: the design inputs sent back. {{review-inputs.comment}}"
+
+# ---------------------------------------------------------------- design outputs
+[[state]]
+id = "outputs"
+label = "Design outputs"
+tone = "active"
+
+[[state.work]]
+id = "make-outputs"
+title = "Produce the design outputs"
+kind = "task"
+role = "design-engineer"
+assign_to = "{{record.lead}}"
+persons_only = true
+moves = ["cancelled"]   # its lead may cancel the project here (saying why); that ends the work
+context = ["record:devices", "record:documents"]
+instructions = """Name the design outputs on the project (Design outputs): the drawings, specifications, software and
+procedures that make the device, each a controlled document. They meet the inputs, give what purchasing, production
+and service need, name the acceptance criteria, and say which characteristics are essential to safe use. Then submit
+them for review."""
+[[state.work.fields]]
+name = "summary"
+label = "What the reviewer should look at"
+type = "text"
+required = true
+
+[[edge]]
+id = "submit-outputs"
+label = "Submit for review"
+from = "outputs"
+to = "outputs-review"
+
+[[state]]
+id = "outputs-review"
+label = "Design outputs review"
+tone = "attention"
+
+[[state.work]]
+id = "review-outputs"
+title = "Review the design outputs"
+kind = "gate"
+role = "design-engineer"
+signer = "person"
+meaning = "I have reviewed the design outputs and approve it"
+meanings = { "rework-outputs" = "I have reviewed the design outputs and it needs more work" }
+not_by = ["record.lead", "record.editors", "make-outputs"]   # no one directly responsible for it (7.3.5)
+context = ["record:devices", "record:documents"]
+due = "14d"
+escalate_to = "management"
+instructions = """Check that each output traces to the inputs it meets, gives its acceptance criteria, and marks the
+characteristics essential to safe and proper use. Approve, or send them back with what is missing."""
+
+[[edge]]
+id = "approve-outputs"
+label = "Approve"
+from = "outputs-review"
+to = "verification"
+
+[[edge.do]]
+id = "note-outputs-approved"
+title = "Write the review into the project"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.append]
+reviews = "{{run.today}}, {{review-outputs.by}}: the design outputs approved. {{review-outputs.comment}}"
+
+[[edge]]
+id = "rework-outputs"
+label = "Needs more work"
+from = "outputs-review"
+to = "outputs"
+
+[[edge.do]]
+id = "note-outputs-rework"
+title = "Write the review into the project"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.append]
+reviews = "{{run.today}}, {{review-outputs.by}}: the design outputs sent back. {{review-outputs.comment}}"
+
+# ---------------------------------------------------------------- verification
+[[state]]
+id = "verification"
+label = "Verification"
+tone = "active"
+
+[[state.work]]
+id = "verify"
+title = "Verify the design"
+kind = "task"
+role = "design-engineer"
+assign_to = "{{record.lead}}"
+persons_only = true
+moves = ["cancelled"]   # its lead may cancel the project here (saying why); that ends the work
+context = ["record:devices", "record:documents"]
+instructions = """Verify that the outputs meet the inputs: by test, inspection or analysis, to the plan, with the methods and
+acceptance criteria written down. Say on the project (Verification) how each requirement was verified and where its
+results are. Then submit it for review."""
+[[state.work.fields]]
+name = "summary"
+label = "What the reviewer should look at"
+type = "text"
+required = true
+
+[[edge]]
+id = "submit-verification"
+label = "Submit for review"
+from = "verification"
+to = "verification-review"
+
+[[state]]
+id = "verification-review"
+label = "Verification review"
+tone = "attention"
+
+[[state.work]]
+id = "review-verification"
+title = "Review the design verification"
+kind = "gate"
+role = "quality-manager"
+signer = "person"
+meaning = "I have reviewed the design verification and approve it"
+meanings = { "rework-verification" = "I have reviewed the design verification and it needs more work" }
+not_by = ["record.lead", "record.editors", "verify"]   # no one directly responsible for it (7.3.5)
+context = ["record:devices", "record:documents"]
+due = "14d"
+escalate_to = "management"
+instructions = """Check that every input has been verified, that each result met its acceptance criteria, and that any failure
+was resolved. Approve, or send it back with what is missing."""
+
+[[edge]]
+id = "approve-verification"
+label = "Approve"
+from = "verification-review"
+to = "validation"
+
+[[edge.do]]
+id = "note-verification-approved"
+title = "Write the review into the project"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.append]
+reviews = "{{run.today}}, {{review-verification.by}}: the design verification approved. {{review-verification.comment}}"
+
+[[edge]]
+id = "rework-verification"
+label = "Needs more work"
+from = "verification-review"
+to = "verification"
+
+[[edge.do]]
+id = "note-verification-rework"
+title = "Write the review into the project"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.append]
+reviews = "{{run.today}}, {{review-verification.by}}: the design verification sent back. {{review-verification.comment}}"
+
+# ---------------------------------------------------------------- validation
+[[state]]
+id = "validation"
+label = "Validation"
+tone = "active"
+
+[[state.work]]
+id = "validate"
+title = "Validate the design"
+kind = "task"
+role = "design-engineer"
+assign_to = "{{record.lead}}"
+persons_only = true
+moves = ["cancelled"]   # its lead may cancel the project here (saying why); that ends the work
+context = ["record:devices", "record:documents"]
+instructions = """Validate that the device meets its intended use, on initial production units or their equivalent: the
+clinical evaluation, the usability (human factors) validation, and anything the regulations ask for. Say on the project
+(Validation) what was done, on which units, and what it found. Then submit it for review."""
+[[state.work.fields]]
+name = "summary"
+label = "What the reviewer should look at"
+type = "text"
+required = true
+
+[[edge]]
+id = "submit-validation"
+label = "Submit for review"
+from = "validation"
+to = "validation-review"
+
+[[state]]
+id = "validation-review"
+label = "Validation review"
+tone = "attention"
+
+[[state.work]]
+id = "review-validation"
+title = "Review the design validation"
+kind = "gate"
+role = "quality-manager"
+signer = "person"
+meaning = "I have reviewed the design validation and approve it"
+meanings = { "rework-validation" = "I have reviewed the design validation and it needs more work" }
+not_by = ["record.lead", "record.editors", "validate"]   # no one directly responsible for it (7.3.5)
+context = ["record:devices", "record:documents"]
+due = "14d"
+escalate_to = "management"
+instructions = """Check that the validation was done on production units or their equivalent, against the intended use and the
+user needs, and that it passed. Approve, or send it back with what is missing."""
+
+[[edge]]
+id = "approve-validation"
+label = "Approve"
+from = "validation-review"
+to = "transfer"
+
+[[edge.do]]
+id = "note-validation-approved"
+title = "Write the review into the project"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.append]
+reviews = "{{run.today}}, {{review-validation.by}}: the design validation approved. {{review-validation.comment}}"
+
+[[edge]]
+id = "rework-validation"
+label = "Needs more work"
+from = "validation-review"
+to = "validation"
+
+[[edge.do]]
+id = "note-validation-rework"
+title = "Write the review into the project"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.append]
+reviews = "{{run.today}}, {{review-validation.by}}: the design validation sent back. {{review-validation.comment}}"
+
+# ---------------------------------------------------------------- transfer
+[[state]]
+id = "transfer"
+label = "Transfer"
+tone = "active"
+
+[[state.work]]
+id = "transfer-design"
+title = "Transfer the design to production"
+kind = "task"
+role = "design-engineer"
+assign_to = "{{record.lead}}"
+persons_only = true
+moves = ["cancelled"]   # its lead may cancel the project here (saying why); that ends the work
+context = ["record:devices", "record:documents"]
+instructions = """Show that the outputs are fit for production before it starts: the processes validated, the first builds
+made to the device master record, the inspections in place. Say on the project (Transfer to production) what was
+done. Then submit it for review; approved, the device's design is transferred and it may be released for sale."""
+[[state.work.fields]]
+name = "summary"
+label = "What the reviewer should look at"
+type = "text"
+required = true
+
+[[edge]]
+id = "submit-transfer"
+label = "Submit for review"
+from = "transfer"
+to = "transfer-review"
+
+[[state]]
+id = "transfer-review"
+label = "Transfer review"
+tone = "attention"
+
+[[state.work]]
+id = "review-transfer"
+title = "Review the transfer to production"
+kind = "gate"
+role = "quality-manager"
+signer = "person"
+meaning = "I have reviewed the transfer to production and approve it"
+meanings = { "rework-transfer" = "I have reviewed the transfer to production and it needs more work" }
+not_by = ["record.lead", "record.editors", "transfer-design"]   # no one directly responsible for it (7.3.5)
+context = ["record:devices", "record:documents"]
+due = "14d"
+escalate_to = "management"
+instructions = """Check that production can make the device to its master record: processes validated, inspections and
+acceptance criteria in place, first builds made. Approved, the device's design is marked transferred."""
+
+[[edge]]
+id = "approve-transfer"
+label = "Approve"
+from = "transfer-review"
+to = "transferred"
+
+[[edge.do]]
+id = "note-transfer-approved"
+title = "Write the review into the project"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.append]
+reviews = "{{run.today}}, {{review-transfer.by}}: the transfer to production approved. {{review-transfer.comment}}"
+
+[[edge.do]]
+id = "mark-transferred"
+title = "Mark the device's design transferred"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.subject}}"
+[edge.do.params.set]
+design_transferred = true
+
+[[edge]]
+id = "rework-transfer"
+label = "Needs more work"
+from = "transfer-review"
+to = "transfer"
+
+[[edge.do]]
+id = "note-transfer-rework"
+title = "Write the review into the project"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.append]
+reviews = "{{run.today}}, {{review-transfer.by}}: the transfer to production sent back. {{review-transfer.comment}}"
+
+# ---------------------------------------------------------------- the end
+[[state]]
+id = "transferred"
+label = "Transferred"
+tone = "done"
+
+[[state]]
+id = "cancelled"
+label = "Cancelled"
+tone = "done"

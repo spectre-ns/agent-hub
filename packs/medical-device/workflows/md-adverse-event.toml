@@ -1,0 +1,151 @@
+id = "md-adverse-event"
+title = "Adverse event report"
+record = "AdverseEventReport"
+summary = """A report a person decided to make, from its draft to its filing. The complaint agent drafts it from the
+complaint, the device and the investigation so far, saying what is not yet known rather than guessing. A person in
+regulatory affairs reviews the draft and sends it back or approves it for filing; then files it with the regulator,
+outside the hub, and records the date and the regulator's acknowledgement on the report's page with their signature.
+Every step is urgent: the regulator's clock runs from the day the complaint was received."""
+
+[trigger]
+starters = ["regulatory-affairs"]
+
+[deadline]
+within = "25d"
+escalate_to = "management"
+
+[start]
+to = "drafting"
+label = "Opened"
+
+[[start.do]]
+id = "from-filing"
+title = "Walk it from its filing"
+when = "record.status == 'filing'"
+to = "filing"
+
+[[state]]
+id = "drafting"
+label = "Drafting"
+tone = "active"
+
+[[state.work]]
+id = "draft"
+title = "Draft the report"
+kind = "task"
+role = "complaint-intake"
+skill = "mdr-draft"
+risk = "medium"
+people_role = "regulatory-affairs"
+priority = "urgent"
+due = "1d"
+context = ["record:complaints", "record:devices"]
+instructions = """Draft the report from the complaint it is filed under and the device: what happened, to whom and with
+what outcome, what the device did or failed to do, and the company's evaluation so far. Write only what the record
+says. What it does not say goes in what is not yet known, with who may know it. Never say the report was filed or
+signed: a person reviews it, files it and records that."""
+
+[[edge]]
+id = "drafted"
+label = "Drafted"
+from = "drafting"
+to = "review"
+[[edge.do]]
+id = "write-draft"
+title = "Write the draft"
+action = "record.update"
+[edge.do.params.set]
+narrative = "{{draft.narrative}}"
+patient_outcome = "{{draft.patient_outcome}}"
+device_problem = "{{draft.device_problem}}"
+evaluation = "{{draft.evaluation}}"
+missing = "{{draft.missing}}"
+
+[[state]]
+id = "review"
+label = "Review"
+tone = "attention"
+
+[[state.work]]
+id = "check-draft"
+title = "Review the draft report"
+kind = "gate"
+signer = "person"
+role = "regulatory-affairs"
+priority = "urgent"
+due = "2d"
+escalate_to = "management"
+meaning = "I reviewed this report: it is accurate and complete as far as is known, and ready to file"
+meanings = { redraft = "This report's draft needs more work before it is filed" }
+context = ["record:complaints", "record:devices", "record:production"]
+instructions = """Check the draft against the complaint and what is known: nothing in it that the record does not say,
+nothing the regulator needs left out. Approve it for filing, or send it back with what to change."""
+
+[[edge]]
+id = "approve"
+label = "Ready to file"
+from = "review"
+to = "filing"
+[[edge.do]]
+id = "note-approved"
+title = "Note the review"
+action = "record.update"
+[edge.do.params]
+append = { reviews = "{{run.today}}, {{check-draft.by}}: ready to file. {{check-draft.comment}}" }
+
+[[edge]]
+id = "redraft"
+label = "Send back"
+from = "review"
+to = "drafting"
+[[edge.do]]
+id = "note-redraft"
+title = "Note what to change"
+action = "record.update"
+[edge.do.params]
+append = { reviews = "{{run.today}}, {{check-draft.by}}: sent back. {{check-draft.comment}}" }
+
+[[state]]
+id = "filing"
+label = "Filing"
+tone = "attention"
+
+[[state.work]]
+id = "file"
+title = "File the report and record it"
+kind = "task"
+role = "regulatory-affairs"
+persons_only = true
+priority = "urgent"
+due = "2d"
+escalate_to = "management"
+context = ["record:complaints", "record:devices"]
+instructions = """The hub sends nothing to a regulator. File the report as it was reviewed: to the FDA through eMDR, to
+Health Canada on its mandatory problem report form. Once the regulator acknowledges it, record that on the report's
+page: the date it was filed and the regulator's acknowledgement, with your signature. A report filed after its due
+date says why."""
+[[state.work.fields]]
+name = "submitted_on"
+label = "Filed on"
+type = "date"
+required = true
+[[state.work.fields]]
+name = "regulator_reference"
+label = "Regulator's acknowledgement"
+type = "string"
+required = true
+[[state.work.fields]]
+name = "late_because"
+label = "Why it was filed late"
+type = "text"
+
+[[edge]]
+id = "filed"
+label = "Record the filing"
+from = "filing"
+to = "submitted"
+
+[[state]]
+id = "submitted"
+label = "Filed"
+tone = "done"

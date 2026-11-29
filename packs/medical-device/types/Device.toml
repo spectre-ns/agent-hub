@@ -1,0 +1,174 @@
+# A device the company makes, and its device master record (ISO 13485 4.2.3, the medical device file; 21 CFR 820 as
+# the QMSR keeps it): what it is for, its classes in each market, the part it is built as, and the controlled
+# documents that say how it is made, inspected, labelled and serviced. Everything about a device is filed under it:
+# its design project, its risk file, its complaints and the history records of what was built.
+id = "Device"
+extends = "Subject"
+key = "DEV"
+label = "Device"
+plural = "Devices"
+data_class = "devices"
+strict = true
+title = "{name}[ ({model_number})]"
+short_title = "{name}"
+flag = "status"
+summary = "A device the company makes, with its classes, intended use and device master record."
+
+[base]
+identifier = "model_number"
+contact = false
+responsible = "owner"
+
+[[field]]
+name = "name"
+required = true
+max_length = 200
+match = true
+
+[[field]]
+name = "model_number"
+label = "Model number"
+required = true
+max_length = 40
+fact = true
+match = true
+
+[[field]]
+name = "udi_di"
+label = "UDI device identifier"
+help = "the device identifier (DI) of its unique device identifier, as the issuing agency gave it (GS1 GTIN, HIBCC)"
+max_length = 40
+fact = true
+
+[[field]]
+name = "us_class"
+label = "FDA class"
+type = "choice"
+choices = ["I", "II", "III"]
+fact = true
+
+[[field]]
+name = "product_code"
+label = "FDA product code"
+max_length = 3
+help = "three letters, from the FDA's product classification database"
+
+[[field]]
+name = "us_clearance"
+label = "FDA clearance"
+help = "its 510(k), De Novo or PMA number; 'exempt' when its class and product code are exempt"
+max_length = 40
+
+[[field]]
+name = "ca_class"
+label = "Health Canada class"
+type = "choice"
+choices = ["I", "II", "III", "IV"]
+fact = true
+
+[[field]]
+name = "ca_licence"
+label = "Medical device licence"
+help = "the Health Canada licence number (class II and up); class I is sold under an establishment licence"
+max_length = 40
+
+[[field]]
+name = "intended_use"
+label = "Intended use"
+type = "text"
+help = "what the device is for, who uses it and on whom: what its design is validated against"
+
+[[field]]
+name = "part"
+label = "Built as"
+type = "reference"
+target = ["Part"]
+rel = "built-as"
+help = "the finished device's part, whose bill of materials and builds make it"
+
+[[field]]
+name = "dmr"
+label = "Device master record"
+type = "list"
+help = "the controlled documents that specify it and say how it is made, inspected, labelled, packed and serviced"
+
+[[field]]
+name = "dmr_document"
+label = "Master record document"
+path = "dmr.*"
+type = "reference"
+target = ["Document"]
+rel = "specified-by"
+
+[[field]]
+name = "owner"
+type = "member"
+help = "who answers for the device"
+
+[[field]]
+name = "design_transferred"
+label = "Design transferred"
+type = "boolean"
+by = "workflow"   # set by its design project's last review: the design is in production's hands
+show = true
+
+[[field]]
+name = "discontinued_because"
+label = "Why it was discontinued"
+type = "text"
+show = true
+
+[[field]]
+name = "released_by"
+label = "Released by"
+type = "member"
+
+[[field]]
+name = "released_on"
+label = "Released on"
+type = "date"
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["development", "released", "discontinued"]
+
+[lifecycle]
+field = "status"
+initial = "development"
+
+[[lifecycle.transition]]
+from = ["development"]
+to = "released"
+label = "Release for sale"
+sign = "Released for sale"
+requires = ["intended_use", "us_class", "ca_class", "part"]
+stamp = ["released_by", "released_on"]
+[[lifecycle.transition.check]]
+must = "record.design_transferred"
+message = "its design is not yet transferred to production: its design project's transfer review approves that"
+[[lifecycle.transition.check]]
+must = "count(record.dmr.*) > 0"
+message = "its device master record names no documents"
+[[lifecycle.transition.check]]
+must = "record.us_class == 'I' or record.us_clearance"
+message = "a class II or III device is sold in the United States only once cleared: give its clearance number"
+[[lifecycle.transition.check]]
+must = "record.ca_class == 'I' or record.ca_licence"
+message = "a class II, III or IV device is sold in Canada only under a medical device licence: give its number"
+
+[[lifecycle.transition]]
+from = ["released"]
+to = "discontinued"
+label = "Discontinue"
+sign = "Discontinued"
+asks = ["discontinued_because"]
+requires = ["discontinued_because"]
+
+[[signature]]
+meaning = "Released for sale"
+roles = ["regulatory-affairs"]
+
+[[signature]]
+meaning = "Discontinued"
+roles = ["management"]

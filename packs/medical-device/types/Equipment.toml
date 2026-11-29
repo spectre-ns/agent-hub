@@ -1,0 +1,104 @@
+# Measuring and test equipment (ISO 13485 7.6; 21 CFR 820 as the QMSR keeps it): each gauge, fixture or instrument used
+# to accept a device, with when its calibration falls due. Equipment in service is always calibrated: when its date
+# comes, its calibration is asked for (md-calibration-due). One found out of tolerance is taken out of service and quality
+# judges what it measured since its last good calibration.
+id = "Equipment"
+key = "EQ"
+label = "Equipment"
+plural = "Equipment"
+data_class = "production"
+strict = true
+title = "{name}[ ({asset_tag})]"
+short_title = "{name}"
+date = "calibration_due"
+flag = "status"
+order = 60
+summary = "A gauge, fixture or instrument used to accept devices, calibrated when it falls due."
+
+[[field]]
+name = "name"
+required = true
+max_length = 120
+match = true
+
+[[field]]
+name = "asset_tag"
+label = "Asset tag"
+required = true
+max_length = 40
+match = true
+
+[[field]]
+name = "kind"
+max_length = 80
+help = "what it is: a torque driver, a leak tester, a scale, a caliper"
+
+[[field]]
+name = "location"
+max_length = 80
+
+[[field]]
+name = "used_for"
+label = "Used for"
+type = "text"
+help = "which inspections and tests it accepts devices by"
+
+[[field]]
+name = "calibration_due"
+label = "Calibration due"
+type = "date"
+
+[[field]]
+name = "calibration_asked"
+label = "Calibration asked for"
+type = "date"
+by = "workflow"   # the due date a calibration was last asked for: asked once per due date
+
+[[field]]
+name = "last_calibrated"
+label = "Last calibrated"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "out_of_service_because"
+label = "Why it is out of service"
+type = "text"
+show = true
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["in-service", "out-of-service", "retired"]
+
+[[check]]
+when = "record.status == 'in-service'"
+must = "record.calibration_due"
+message = "equipment in service has a calibration due date"
+
+[lifecycle]
+field = "status"
+initial = "in-service"
+final = ["retired"]
+
+[[lifecycle.transition]]
+from = ["in-service"]
+to = "out-of-service"
+label = "Take out of service"
+asks = ["out_of_service_because"]
+requires = ["out_of_service_because"]
+
+[[lifecycle.transition]]
+from = ["out-of-service"]
+to = "in-service"
+label = "Return to service"
+asks = ["calibration_due"]
+requires = ["calibration_due"]
+[[lifecycle.transition.check]]
+must = "record.calibration_due > today"
+message = "equipment returns to service calibrated: its next calibration is after today"
+
+[[lifecycle.transition]]
+from = ["in-service", "out-of-service"]
+to = "retired"
+label = "Retire"

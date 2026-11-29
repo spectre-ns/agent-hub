@@ -1,0 +1,347 @@
+"""The medical-device pack: a small device maker's quality system (ISO 13485, 21 CFR 820 as the QMSR keeps it, 803,
+and Canada's Medical Devices Regulations), on the dms, qms, inventory and plm modules.
+
+What the company relies on is stated here. A complaint is read by an agent, but whether it is reportable is a person's
+decision, signed; each report decided on is opened with its regulator's deadline counted from the day the complaint
+was received, drafted by the agent, reviewed and filed by people, and one filed late says why. A lot is released by
+quality, never by an agent, and only with every acceptance test passed; a released lot's record is final. A design
+phase is reviewed by someone not directly responsible for it, and a risk file's residual risk is accepted by
+management, not by whoever wrote it."""
+
+from contextlib import contextmanager
+from datetime import date, timedelta
+
+import pytest
+
+from conftest import quiet, snapshot_hub
+from practicehub.agents.runner import run_all_local
+from practicehub.hub import Denied, Invalid
+from practicehub.models import ModelGateway
+
+PACK = "medical-device"
+DECIDED = "Reportability decided"
+FILED = "Filed with the regulator"
+
+
+@pytest.fixture
+def company(monkeypatch):
+    """Fundy Medical Instruments, as its demo leaves it: a released spirometer, a device in design, two lots built,
+    and two complaints (one decided reportable, its reports drafted; one waiting for the decision)."""
+    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    return snapshot_hub("medical_device", PACK, lambda h: h.install(PACK, demo=True))
+
+
+@contextmanager
+def _refused(text, kind=Invalid):
+    """Refused, with ``text`` in what is said."""
+    with pytest.raises(kind) as exc:
+        yield
+    said = " ".join(getattr(exc.value, "problems", None) or []) + " " + str(exc.value)
+    assert text in said, said
+
+
+def _agents(hub):
+    run_all_local(hub, ModelGateway(hub, scripted=True), log=quiet)
+
+
+def _today(hub) -> date:
+    return hub.engine.now().date()
+
+
+def _ref(rtype, rec) -> str:
+    return f"{rtype}/{rec['id']}"
+
+
+def _one(hub, rtype, **match):
+    rows = [r for r in hub.records.search(rtype) if all(r.get(k) == v for k, v in match.items())]
+    assert len(rows) == 1, (rtype, match, len(rows))
+    return _ref(rtype, rows[0])
+
+
+def _item(hub, ref, step):
+    """The open item at ``step`` on the record's running work."""
+    for run in hub.db.runs.find({"record": ref, "status": "running"}):
+        row = hub.db.items.find_one({"run_id": run["id"], "step_id": step, "status": {"$in": ["open", "claimed"]},
+                                     "kind": {"$ne": "notice"}})
+        if row:
+            return row
+    raise AssertionError(f"no open {step} on {ref}")
+
+
+def _complaint(hub, received: date, **over):
+    """A complaint about the released spirometer: its mouthpiece broke and a patient was hurt."""
+    data = {"summary": "Mouthpiece broke during a test; patient's gum cut", "device": _one(hub, "Device",
+                                                                                         model_number="SL-100"),
+            "received": received.isoformat(), "source": "clinician", "patient_involved": True,
+            "description": "The mouthpiece broke as the patient blew out. Their gum was cut and needed stitches."}
+    return _ref("Complaint", hub.create_record(hub.member("ines"), "Complaint", {**data, **over}))
+
+
+def _decided(hub, ref, us="fda-30", ca="hc-10"):
+    hub.move_record(hub.member("omar"), ref, "investigation", {
+        "us_report": us, "ca_report": ca,
+        "reportability_reason": "A malfunction that contributed to an injury needing medical intervention."},
+        signature=DECIDED, assign={"md-complaint/investigate": "ines"})
+
+
+# ------------------------------------------------------------------------------------------------- the company
+def test_the_company_runs_on_the_modules_it_builds_on_with_its_own_demo_and_its_track_verifies(company):
+    hub = company
+    assert {"dms", "qms", "inventory", "plm"} <= set(hub.pack.requires) <= set(hub.installed_modules())
+    titles = [d["title"] for d in hub.records.search("Document")]
+    assert "SpiroLite SL-100: device specification" in titles
+    assert "Handling a critical lab result" not in titles  # the dms demo, a clinic's, is not run beside it
+    assert hub.pack_problem is None and hub.track.verify()["ok"]
+
+
+def test_each_role_reads_only_the_records_it_is_granted(company):
+    hub = company
+    cut = _one(hub, "Complaint", summary="Mouthpiece cracked during a test; patient's lip cut")
+    with pytest.raises(Denied):  # production builds devices; complaints name patients
+        hub.read_record(hub.member("ken"), cut)
+    assert hub.read_record(hub.member("ines"), cut)["status"] == "investigation"
+    with pytest.raises(Denied):  # the complaint agent reads complaints; it writes nothing but its answers
+        hub.create_record(hub.member("complaint-agent"), "Complaint", {
+            "summary": "x", "device": _one(hub, "Device", model_number="SL-100"), "received": "2026-11-01",
+            "description": "x"})
+
+
+# ------------------------------------------------------------------------------------------------- complaints
+def test_a_complaint_is_read_by_the_agent_and_its_reportability_is_a_persons_signed_decision(company):
+    hub = company
+    received = _today(hub) - timedelta(days=3)
+    ref = _complaint(hub, received)
+    _agents(hub)
+    c = hub.read_record(hub.member("omar"), ref)
+    assert c["status"] == "reportability"
+    assert (c["injury"], c["malfunction"], c["may_be_reportable"]) == ("serious", True, True)
+    assert c["triage_note"].endswith("It may be reportable: a person decides.")
+    decide = _item(hub, ref, "decide")
+    assert not hub.engine.eligibility(hub.member("complaint-agent"), decide)[0]
+    values = {"us_report": "fda-30", "ca_report": "hc-10", "reportability_reason": "Serious injury."}
+    with pytest.raises((Invalid, Denied)):  # decided only with a signature
+        hub.move_record(hub.member("omar"), ref, "investigation", values)
+    with pytest.raises((Invalid, Denied)):  # and only by regulatory affairs
+        hub.move_record(hub.member("ines"), ref, "investigation", values, signature=DECIDED)
+    _decided(hub, ref)
+    c = hub.read_record(hub.member("omar"), ref)
+    assert c["status"] == "investigation" and c["reportability_by"] == "omar"
+    assert hub.engine.item(_item(hub, ref, "investigate")["id"])["assignee"] == "ines"  # whom the decider chose
+    fda, hc = (hub.read_record(hub.member("omar"), c[k]) for k in ("fda_report", "hc_report"))
+    assert sorted(c["reports"]) == sorted([c["fda_report"], c["hc_report"]])
+    assert (fda["regulator"], fda["kind"], fda["due"]) == ("fda", "fda-30", (received + timedelta(days=30)).isoformat())
+    assert (hc["regulator"], hc["kind"], hc["due"]) == ("health-canada", "hc-10",
+                                                        (received + timedelta(days=10)).isoformat())
+    assert hub.title(fda) == f"FDA 30-day report, due {fda['due']}"
+    # investigated: who and when are stamped (21 CFR 820.35(a)), with what the complainant was told; it then waits
+    # for its reports
+    hub.engine.complete(hub.member("ines"), _item(hub, ref, "investigate")["id"], {
+        "investigation": "The returned mouthpiece's wall was 0.9 mm at the crack: under the 1.2 mm drawn.",
+        "root_cause": "Mould wear on cavity 3.", "capa_needed": True,
+        "reply": "Called the clinic the next day: told them we are investigating and sent replacements."})
+    c = hub.read_record(hub.member("omar"), ref)
+    assert (c["status"], c["investigated_by"], c["investigated_on"]) == ("reporting", "ines", _today(hub).isoformat())
+    assert c["reply"].startswith("Called the clinic")
+
+
+def test_a_report_is_drafted_by_the_agent_reviewed_and_filed_by_people_and_one_filed_late_says_why(company):
+    hub = company
+    omar = hub.member("omar")
+    ref = _complaint(hub, _today(hub) - timedelta(days=15))  # Health Canada's ten days are already past
+    _agents(hub)
+    _decided(hub, ref)
+    _agents(hub)  # the agent drafts both reports
+    hc = hub.read_record(omar, ref)["hc_report"]
+    report = hub.read_record(omar, hc)
+    assert report["status"] == "review" and report["narrative"] and report["missing"]
+    check = _item(hub, hc, "check-draft")
+    assert not hub.engine.eligibility(hub.member("complaint-agent"), check)[0]  # an agent never approves a report
+    hub.engine.decide(omar, check["id"], "approve", "Accurate as far as is known.")
+    assert hub.read_record(omar, hc)["status"] == "filing"
+    filed = {"submitted_on": _today(hub).isoformat(), "regulator_reference": "HC-ACK-0001"}
+    with pytest.raises((Invalid, Denied)):  # recorded only with a signature
+        hub.move_record(omar, hc, "submitted", filed)
+    with _refused("a report filed after its due date says why"):
+        hub.move_record(omar, hc, "submitted", filed, signature=FILED)
+    with _refused("the date it was filed is not in the future"):
+        hub.move_record(omar, hc, "submitted", {**filed, "submitted_on": (_today(hub) + timedelta(days=1)).isoformat(),
+                                                "late_because": "x"}, signature=FILED)
+    hub.move_record(omar, hc, "submitted", {**filed, "late_because": "The complaint reached us late from the clinic."},
+                    signature=FILED)
+    report = hub.read_record(omar, hc)
+    assert report["status"] == "submitted" and report["submitted_by"] == "omar"
+    with pytest.raises(Invalid):  # a filed report is final
+        hub.update_record(omar, hc, {"regulator_reference": "HC-ACK-0002"})
+
+
+def test_a_report_kept_to_its_regulators_deadline(company):
+    hub = company
+    cut = _one(hub, "Complaint", summary="Mouthpiece cracked during a test; patient's lip cut")
+    c = hub.read_record(hub.member("omar"), cut)
+    base = {"complaint": cut, "device": c["device"], "aware_on": c["received"]}
+    late = (date.fromisoformat(c["received"]) + timedelta(days=11)).isoformat()
+    with _refused("a 10-day report is due no more than 10 days after the company became aware"):
+        hub.create_record(hub.member("omar"), "AdverseEventReport",
+                          {**base, "regulator": "health-canada", "kind": "hc-10", "due": late})
+    with _refused("an FDA report is made to the FDA"):
+        hub.create_record(hub.member("omar"), "AdverseEventReport",
+                          {**base, "regulator": "health-canada", "kind": "fda-30", "due": c["received"]})
+
+
+# ----------------------------------------------------------------------------------------------- the agent's rules
+def _ctx(**complaint):
+    return {"run": {"record": "Complaint/c1"},
+            "context": {"record:complaints": [{"resourceType": "Complaint", "id": "c1", **complaint}]}}
+
+
+def test_triage_reads_harm_as_the_complaint_tells_it_and_decides_nothing(company):
+    mod = company.pack.module
+    guard, standin = mod.GUARDS["complaint-triage"], mod.STANDINS["complaint-triage"]
+    cut = _ctx(summary="Lip cut", description="The mouthpiece cracked; two stitches.")
+    assert guard({"injury": "none", "may_be_reportable": False}, cut) == [
+        "the complaint says someone was hurt: harm is not none"]
+    assert guard({"injury": "serious", "may_be_reportable": False}, cut) == [
+        "a serious injury or a death may be reportable: say so, and a person decides"]
+    assert guard({"injury": "serious", "may_be_reportable": True, "reason": "This is reportable."}, cut) == [
+        "say only whether it may be reportable, not \"is reportable\": whether it is, is a person's decision"]
+    assert guard({"injury": "minor", "may_be_reportable": True, "reason": "No report is needed."}, cut)
+    assert guard({"injury": "serious", "may_be_reportable": True}, cut) == []
+    # a malfunction that hurt someone, even a little, could hurt someone worse if it happened again
+    assert guard({"injury": "minor", "malfunction": True, "may_be_reportable": False}, cut) == [
+        "a malfunction that hurt someone may be reportable: say so, and a person decides"]
+    assert guard({"injury": "minor", "malfunction": True, "may_be_reportable": True}, cut) == []
+    # a device that came to pieces malfunctioned, unless the complaint says it did not
+    split = _ctx(summary="Mouthpiece split", description="The mouthpiece split in two during the test. No one was hurt.")
+    assert guard({"injury": "none", "malfunction": False, "may_be_reportable": True}, split) == [
+        "the complaint says the device \"split\": it malfunctioned (it did not perform as intended)"]
+    assert standin(split)["answer"]["malfunction"] is True
+    whole = _ctx(summary="Mouthpiece hard to fit", description="It fits tightly; nothing cracked or broke.")
+    assert guard({"injury": "none", "malfunction": False, "may_be_reportable": False}, whole) == []
+    died = _ctx(summary="Patient died", description="The patient died the next day.")
+    assert "the complaint says someone died: harm is death" in guard({"injury": "serious",
+                                                                    "may_be_reportable": True}, died)
+    # harm said not to have happened is not harm; a reading off by some percent is a malfunction
+    reads = _ctx(summary="FEV1 reads about 5 % higher than another spirometer",
+                 description="No patient was harmed; they are checking it.")
+    assert guard({"injury": "none", "may_be_reportable": False}, reads) == []
+    answer = standin(reads)["answer"]
+    assert (answer["injury"], answer["malfunction"], answer["category"]) == ("none", True, "malfunction")
+    answer = standin(cut)["answer"]
+    assert (answer["injury"], answer["malfunction"], answer["may_be_reportable"]) == ("serious", True, True)
+
+
+def test_a_draft_report_never_says_it_was_filed(company):
+    guard = company.pack.module.GUARDS["mdr-draft"]
+    assert guard({"narrative": "The report was submitted to the FDA."}, {}) == [
+        "a draft never says it was filed, sent or signed: a person files it and records that"]
+    assert guard({"narrative": "We have filed it."}, {})
+    assert guard({"narrative": "A serious injury was reported to the company by a clinician."}, {}) == []
+
+
+def test_the_agents_triage_is_refused_when_it_reads_harm_away(company):
+    hub = company
+    ref = _complaint(hub, _today(hub))
+    read = _item(hub, ref, "read")
+    with _refused("the complaint says someone was hurt: harm is not none"):
+        hub.engine.complete(hub.member("complaint-agent"), read["id"], {
+            "category": "other", "injury": "none", "malfunction": False, "may_be_reportable": False,
+            "summary": "Mouthpiece broke", "reason": "Nothing to see."})
+
+
+# ------------------------------------------------------------------------------------------------- production
+def _lot(hub, lot, passed=True):
+    docs = [_one(hub, "Document", number=n) for n in ("SPEC-201", "WI-210", "TP-220", "LBL-230")]
+    return _ref("DeviceHistoryRecord", hub.create_record(hub.member("ken"), "DeviceHistoryRecord", {
+        "device": _one(hub, "Device", model_number="SL-100"), "lot": lot, "built_on": _today(hub).isoformat(),
+        "quantity": 10, "builder": "ken", "documents": docs, "udi": f"(01)00876500010019(10){lot}",
+        "deviations": "None.",
+        "acceptance": [{"test": "Volume accuracy, 1/3/7 L", "specification": "within 3 % or 50 mL",
+                        "result": "10 of 10 within" if passed else "2 of 10 read high", "passed": passed}]}))
+
+
+def test_a_lot_with_a_failed_acceptance_test_is_not_submitted_and_a_released_lot_is_final(company):
+    hub = company
+    ken = hub.member("ken")
+    bad = _lot(hub, "SL-2611-003", passed=False)
+    with _refused("a lot with a failed acceptance test is not submitted for release"):
+        hub.engine.complete(ken, _item(hub, bad, "complete")["id"], {"summary": "Built; two units read high."})
+    good = _lot(hub, "SL-2611-004")
+    assert hub.read_record(ken, good)["number"].startswith("DHR-")
+    hub.engine.complete(ken, _item(hub, good, "complete")["id"], {"summary": "Built and tested."})
+    check = _item(hub, good, "release-check")
+    assert not hub.engine.eligibility(hub.member("complaint-agent"), check)[0]
+    assert not hub.engine.eligibility(ken, check)[0]  # not its builder
+    hub.engine.decide(hub.member("ines"), check["id"], "release", "Complete; every unit passed.")
+    assert hub.read_record(ken, good)["status"] == "released"
+    with pytest.raises(Invalid):
+        hub.update_record(hub.member("ruth"), good, {"deviations": "Changed after release"})
+
+
+# ----------------------------------------------------------------------------------------------- design and risk
+def test_a_design_phase_is_reviewed_by_someone_not_directly_responsible_for_it(company):
+    hub = company
+    june, paul = hub.member("june"), hub.member("paul")
+    project = _one(hub, "DesignProject", title="SpiroLite Mini")
+    hub.engine.complete(june, _item(hub, project, "define-inputs")["id"], {"summary": "DI-301: needs and requirements."})
+    review = _item(hub, project, "review-inputs")
+    assert not hub.engine.eligibility(june, review)[0]  # its lead, who wrote the inputs
+    assert hub.engine.eligibility(paul, review) == (True, "")
+
+
+def test_a_risk_file_is_reviewed_only_with_its_hazards_controlled_and_its_residual_risk_accepted_by_management(
+        company):
+    hub = company
+    june = hub.member("june")
+    mini = _one(hub, "RiskFile", title="SpiroLite Mini SL-200 risk management file")
+    hub.update_record(june, mini, {"benefit_risk": "Low residual risk; home testing where there was none.",
+                                   "hazards": [{"hazard": "Link drops", "situation": "Results lost mid-test",
+                                                "harm": "Test repeated", "severity": 2, "probability": 5}]})
+    with _refused("every hazard scored 10 or more (severity times probability) has a risk control"):
+        hub.move_record(june, mini, "in-review")
+    hub.update_record(june, mini, {"hazards": [{"hazard": "Link drops", "situation": "Results lost mid-test",
+                                                "harm": "Test repeated", "severity": 2, "probability": 5,
+                                                "control": "Results kept on the device until sent", "verified": True,
+                                                "residual_severity": 2, "residual_probability": 2}]})
+    hub.move_record(june, mini, "in-review")
+    with pytest.raises((Invalid, Denied)):  # its owner does not accept its residual risk
+        hub.move_record(june, mini, "approved", signature="Residual risk accepted")
+    hub.move_record(hub.member("ruth"), mini, "approved", signature="Residual risk accepted")
+    assert hub.read_record(june, mini)["status"] == "approved"
+
+
+def test_a_device_is_released_for_sale_only_once_its_design_is_transferred_and_it_is_cleared(company):
+    hub = company
+    mini = _one(hub, "Device", model_number="SL-200")
+    part = hub.create_record({"id": "import:test", "kind": "automation", "name": "Import", "status": "active"},
+                             "Part", {"code": "SL-200", "name": "SpiroLite Mini", "category": "assembly",
+                                      "unit": "each", "tracking": "lot", "owner": "june"})
+    hub.update_record(hub.member("june"), mini, {"part": _ref("Part", part)})
+    with pytest.raises(Invalid) as exc:
+        hub.move_record(hub.member("omar"), mini, "released", signature="Released for sale")
+    said = " ".join(exc.value.problems)
+    for problem in ("its design is not yet transferred to production", "its device master record names no documents",
+                    "a class II or III device is sold in the United States only once cleared",
+                    "a class II, III or IV device is sold in Canada only under a medical device licence"):
+        assert problem in said, said
+
+
+# ----------------------------------------------------------------------------------------------- an overlay on it
+@pytest.fixture
+def ironbound(monkeypatch):
+    """Ironbound Medical Devices (packs/ironbound): the pack in New Jersey, with the company wiki and wiki-sop."""
+    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    return snapshot_hub("ironbound", "ironbound", lambda h: h.install("ironbound", demo=True))
+
+
+def test_a_company_on_the_pack_that_runs_the_wiki_gets_its_own_pages_not_a_clinics(ironbound):
+    hub = ironbound
+    assert hub.pack.id == PACK and hub.pack.practice["timezone"] == "America/New_York"
+    assert hub.installed_modules()[:4] == ["dms", "qms", "inventory", "plm"]  # what the pack builds on, first
+    assert {"wiki", "wiki-sop"} <= set(hub.installed_modules())
+    pages = {p["title"] for p in hub.records.search("WikiPage", limit=None)}
+    assert {"Company handbook", "Reporting a complaint", "Line clearance"} <= pages
+    assert "Clinic handbook" not in pages and "Hand hygiene" not in pages  # the wiki's own demo is a clinic's
+    sop = _one(hub, "Document", number="SOP-240")
+    doc = hub.read_record(hub.member("june"), sop)
+    assert (doc["status"], doc["owner"]) == ("draft", "june")
+    assert hub.track.verify()["ok"]

@@ -1,0 +1,74 @@
+# One calibration of a piece of equipment: as found and as left, against what standard, and its certificate. Final
+# once recorded: a calibration is a record of what was found, not changed after. One found out of tolerance carries
+# quality's assessment of what the equipment accepted since its last good calibration (ISO 13485 7.6).
+id = "Calibration"
+key = "CAL"
+label = "Calibration"
+plural = "Calibrations"
+data_class = "production"
+strict = true
+title = "Calibration of {calibrated_on}: {result}"
+date = "calibrated_on"
+flag = "result"
+order = 61
+summary = "One calibration of a piece of equipment: as found, as left, and its certificate."
+
+[[field]]
+name = "equipment"
+type = "reference"
+target = ["Equipment"]
+rel = "calibrates"
+required = true
+
+[[field]]
+name = "calibrated_on"
+label = "Calibrated on"
+type = "date"
+required = true
+
+[[field]]
+name = "calibrated_by"
+label = "Calibrated by"
+type = "member"
+
+[[field]]
+name = "standard"
+label = "Against"
+help = "the reference standard or the outside laboratory, traceable to a national standard"
+
+[[field]]
+name = "result"
+label = "As found"
+type = "choice"
+choices = ["in-tolerance", "out-of-tolerance"]
+required = true
+
+[[field]]
+name = "readings"
+type = "text"
+help = "as found and as left"
+
+[[field]]
+name = "certificate"
+type = "attachment"
+
+[[field]]
+name = "impact"
+label = "Impact on what it accepted"
+type = "text"
+help = "for one found out of tolerance: what it measured since its last good calibration, and what was done about it"
+
+[[field]]
+name = "next_due"
+label = "Next due"
+type = "date"
+required = true
+
+[[check]]
+when = "record.result == 'out-of-tolerance'"
+must = "record.impact"
+message = "a calibration found out of tolerance says what that meant for what the equipment accepted"
+
+[[check]]
+must = "record.next_due > record.calibrated_on"
+message = "the next calibration is due after this one"

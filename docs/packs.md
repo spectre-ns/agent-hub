@@ -30,6 +30,9 @@ name = "Lighthouse Accounting"
 jurisdiction = "Nova Scotia, Canada"
 data_residency = "Canada"
 escalation_role = "partner"          # who gets items no one else can take
+# requires = ["dms", "qms"]          # modules its own types and workflows are written on: installed with it, first
+                                     # (an overlay's `modules` adds to them and never drops one), and not removed
+                                     # while it runs; "inventory>=7" also names the least version
 
 [subject]                            # who or what the work is about
 type = "Client"                      # the record type; a run's `record` points at one
@@ -634,6 +637,7 @@ Everything is optional. These module-level names are picked up:
 | `GUARDS = {"skill-id": fn(values, ctxview) -> [problems]}` | extra checks on any answer for that skill, from a person or an agent. `ctxview` is what the answerer was shown (`context`, `run`, `step`, `item`), and `by`: who answers (`id`, and `kind`, `person` or `agent`), for a rule that holds an agent only. A guard that takes `hub` is given the hub, to check against what the practice has on file (its rates, its settings); it reads, never writes. A prompt block is guarded by `"block:<id>"`, or by its `extends` skill's guard |
 | `STANDINS = {"skill-id": fn(ctx) -> {answer, escalate, reason}}` | deterministic answers, so tests and a demo's past need no model (`ModelGateway(hub, scripted=True)`). `"block:<id>"` answers a prompt block, `"mention"` an agent's reply where it is mentioned (`fn(ctx) -> {body}`; `ctx` is what it was given there: `mention`, `record`, `thread`), and `"chat"` an agent's next move in a chat (`fn(ctx) -> {text, calls: [{name, args}]}`; `ctx` has the chat's `messages`, the `tools` by name and the `system` prompt) |
 | `demo(hub)` | demo records and runs, for `init --demo` |
+| `DEMO_REPLACES = ["inventory", ...]` | modules whose own demos (written for any practice) are not run beside the practice's: its `demo` makes their records itself, as that practice keeps them |
 | `UPGRADES = {"id": fn(hub, actor) -> dict \| None}` | what a new version does to what an older one left, each once, in batches (`Hub.run_pack_upgrades`). It runs as the hub, and may also propose a change to an agent's profile (`hub.propose_agent_profile`): a policy owner approves it as any other, so a pack never puts more in an agent's hands by itself |
 
 `summarize`, `facts` and a stand-in may take more arguments by name, and are given those they name:

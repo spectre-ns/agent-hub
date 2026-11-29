@@ -1,0 +1,149 @@
+# A correction or removal of devices already distributed: a recall (21 CFR 806; Canada's Medical Devices Regulations,
+# s. 63 to 65.1; ISO 13485 8.3.3, the advisory notices). Regulatory affairs assesses the health hazard and which lots,
+# management decides whether to act, the regulators and the consignees are told, and quality closes it once it was
+# effective. A correction or removal done to reduce a risk to health is reported to the FDA within ten working days of
+# starting it (806.10), and a recall to Health Canada on or before the day it starts (s. 64).
+id = "FieldAction"
+key = "FA"
+label = "Field action"
+plural = "Field actions"
+data_class = "complaints"
+strict = true
+title = "{title}"
+date = "opened"
+flag = "status"
+order = 45
+alert = true
+workflow = { id = "md-field-action", when = "not (record.status in ['closed', 'no-action'])" }
+summary = "A correction or removal of distributed devices: assessed, decided by management, reported and closed."
+
+[[field]]
+name = "title"
+required = true
+max_length = 200
+
+[[field]]
+name = "device"
+type = "reference"
+target = ["Device"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "opened"
+type = "date"
+
+[[field]]
+name = "kind"
+type = "choice"
+choices = ["correction", "removal", "advisory"]
+labels = { correction = "Correction (in the field)", removal = "Removal (returned)", advisory = "Advisory notice" }
+required = true
+
+[[field]]
+name = "reason"
+label = "What is wrong"
+type = "text"
+required = true
+
+[[field]]
+name = "complaint"
+label = "From complaint"
+type = "reference"
+target = ["Complaint"]
+rel = "from-complaint"
+
+[[field]]
+name = "capa"
+label = "Corrective action"
+type = "reference"
+target = ["CAPA"]
+rel = "corrected-by"
+
+[[field]]
+name = "lots"
+label = "Lots affected"
+type = "list"
+
+[[field]]
+name = "lot"
+label = "Lot"
+path = "lots.*"
+type = "reference"
+target = ["DeviceHistoryRecord"]
+rel = "recalls"
+
+# regulatory affairs' assessment, written by the workflow
+[[field]]
+name = "health_hazard"
+label = "Health hazard"
+type = "text"
+by = "workflow"
+show = true
+
+[[field]]
+name = "to_reduce_risk"
+label = "Done to reduce a risk to health"
+type = "boolean"
+by = "workflow"
+help = "a correction or removal done to reduce a risk to health is reported to the FDA (806.10) and Health Canada"
+
+[[field]]
+name = "consignees"
+label = "Who has them"
+type = "text"
+by = "workflow"
+show = true
+
+[[field]]
+name = "strategy"
+type = "text"
+by = "workflow"
+show = true
+
+# what was told to whom
+[[field]]
+name = "notified"
+label = "Notified"
+type = "list"
+by = "workflow"
+show = true
+
+[[field]]
+name = "fda_reference"
+label = "FDA report (806)"
+max_length = 80
+
+[[field]]
+name = "hc_reference"
+label = "Health Canada recall report"
+max_length = 80
+
+[[field]]
+name = "effectiveness"
+type = "list"
+by = "workflow"
+show = true
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["evaluation", "decision", "notifying", "effectiveness", "closed", "no-action"]
+
+[lifecycle]
+field = "status"
+initial = "evaluation"
+locked = ["closed", "no-action"]
+final = ["closed", "no-action"]
+abandoned = { evaluation = "evaluation", decision = "evaluation", notifying = "notifying", effectiveness = "notifying" }
+
+# reported before it is checked: the regulators' references are asked for with the notices
+[[lifecycle.transition]]
+from = ["notifying"]
+to = "effectiveness"
+by = "workflow"
+label = "Notified"
+asks = ["fda_reference", "hc_reference"]
+[[lifecycle.transition.check]]
+must = "not record.to_reduce_risk or (record.fda_reference and record.hc_reference)"
+message = "a correction or removal done to reduce a risk to health is reported to the FDA and to Health Canada: give both references"

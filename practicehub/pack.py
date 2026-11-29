@@ -599,8 +599,14 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
     else:
         # ``run_modules=False``: the modules it lists are read, not run; the hub runs each one's code only if it is
         # the code that was signed in
+        # a pack that builds on modules says so (``[practice] requires``): they are installed with it, first, whether
+        # or not its ``modules`` (an overlay's) names them, so an overlay adds modules to them and never drops one
+        listed = [m for m in pack.requires if m not in doc.get("modules", [])] + list(doc.get("modules", []))
         pack.modules = [load_module(m, run_code=run_code if run_modules is None else run_modules and run_code)
-                        for m in doc.get("modules", [])]
+                        for m in listed]
+        old = too_old(pack, {m.id: m.version for m in pack.modules})
+        if old:
+            raise ValueError(f"the practice {pack_dir.name} builds on {', '.join(old)}")
     if mod is not None:
         pack.actions = dict(getattr(mod, "ACTIONS", {}))
         pack.providers = dict(getattr(mod, "PROVIDERS", {}))

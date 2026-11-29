@@ -1,0 +1,162 @@
+# A device's risk management file (ISO 14971:2019, which ISO 13485 7.1 asks for). It holds the plan and its criteria
+# for acceptable risk, and one row per hazard: the hazardous situation, the harm, how severe and how likely before any
+# control, the control, whether that control was verified, and the risk left after it. Scores are 1 to 5, and their
+# product is the risk. Under the plan's criteria a risk of 10 or more is not acceptable without a control, and every
+# control is verified before the file is approved. Management accepts the residual risk by signing the file, once its
+# benefits are weighed against it. A change after approval sends it back to draft and it is signed again.
+id = "RiskFile"
+key = "RISK"
+label = "Risk management file"
+plural = "Risk management files"
+data_class = "devices"
+strict = true
+title = "{title}"
+date = "opened"
+flag = "status"
+order = 30
+summary = "A device's hazards, their risks before and after control, and management's acceptance of what is left."
+
+[[field]]
+name = "title"
+required = true
+max_length = 200
+
+[[field]]
+name = "device"
+type = "reference"
+target = ["Device"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "opened"
+type = "date"
+
+[[field]]
+name = "owner"
+type = "member"
+help = "who keeps the file up to date"
+
+[[field]]
+name = "plan"
+label = "Risk management plan"
+type = "markdown"
+help = "its scope, who does what, the criteria for acceptable risk, and how production and post-production information comes back into it"
+
+[[field]]
+name = "hazards"
+label = "Hazards"
+type = "table"
+[[field.column]]
+name = "hazard"
+required = true
+[[field.column]]
+name = "situation"
+label = "Hazardous situation"
+type = "text"
+[[field.column]]
+name = "harm"
+[[field.column]]
+name = "severity"
+type = "number"
+min = 1
+max = 5
+required = true
+[[field.column]]
+name = "probability"
+type = "number"
+min = 1
+max = 5
+required = true
+[[field.column]]
+name = "control"
+label = "Risk control"
+type = "text"
+[[field.column]]
+name = "verified"
+label = "Control verified"
+type = "boolean"
+[[field.column]]
+name = "residual_severity"
+label = "Severity after control"
+type = "number"
+min = 1
+max = 5
+[[field.column]]
+name = "residual_probability"
+label = "Probability after control"
+type = "number"
+min = 1
+max = 5
+
+[[field]]
+name = "benefit_risk"
+label = "Benefit and overall residual risk"
+type = "text"
+help = "why the device's benefits outweigh the residual risk, all of it taken together"
+
+[[field]]
+name = "revise_because"
+label = "Why it is revised"
+type = "text"
+show = true
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["draft", "in-review", "approved"]
+
+# under the plan's criteria: 10 or more is not acceptable without a control that brings it under 10
+[[check]]
+when = "record.status != 'draft'"
+must = "count(record.hazards.*, it.severity * it.probability >= 10 and not it.control) == 0"
+message = "every hazard scored 10 or more (severity times probability) has a risk control"
+[[check]]
+when = "record.status != 'draft'"
+must = "count(record.hazards.*, it.control and not it.verified) == 0"
+message = "every risk control is verified before the file goes for review"
+[[check]]
+when = "record.status != 'draft'"
+must = "count(record.hazards.*, it.control and not (it.residual_severity and it.residual_probability)) == 0"
+message = "every controlled hazard has its severity and probability after the control"
+[[check]]
+when = "record.status != 'draft'"
+must = "count(record.hazards.*, it.residual_severity * it.residual_probability >= 10) == 0"
+message = "no hazard is left at 10 or more after its control"
+
+[lifecycle]
+field = "status"
+initial = "draft"
+locked = ["in-review", "approved"]
+
+[[lifecycle.transition]]
+from = ["draft"]
+to = "in-review"
+label = "Submit for approval"
+requires = ["plan", "benefit_risk"]
+[[lifecycle.transition.check]]
+must = "count(record.hazards.*) > 0"
+message = "the file lists no hazards"
+
+[[lifecycle.transition]]
+from = ["in-review"]
+to = "approved"
+label = "Accept the residual risk"
+sign = "Residual risk accepted"
+
+[[lifecycle.transition]]
+from = ["in-review"]
+to = "draft"
+label = "Send back"
+
+[[lifecycle.transition]]
+from = ["approved"]
+to = "draft"
+label = "Revise"
+asks = ["revise_because"]
+requires = ["revise_because"]
+
+[[signature]]
+meaning = "Residual risk accepted"
+roles = ["management"]
+not_by = ["record.editors", "record.owner"]
