@@ -37,6 +37,14 @@ name = "owner"
 type = "member"
 
 [[field]]
+name = "source"
+label = "Raised from"
+type = "reference"
+target = ["*"]
+rel = "raised from"
+help = "where the problem was found: the audit finding, complaint, review or other record that raised this CAPA"
+
+[[field]]
 name = "status"
 type = "choice"
 choices = ["open", "investigating", "further-action", "actions", "verification", "closed", "cancelled"]

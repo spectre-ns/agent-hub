@@ -1,0 +1,164 @@
+# A management review (ISO 13485 5.6, ISO 9001 9.3): top management's review of the quality system over a period,
+# what it reviewed (its inputs) and what it decided (its outputs), approved and signed by top management.
+id = "ManagementReview"
+key = "MR"
+label = "Management review"
+plural = "Management reviews"
+data_class = "quality"
+date = "held_on"
+flag = "status"
+order = 22
+# Every review is worked from preparing to approved by one workflow: its inputs gathered (and the quality records'
+# figures for its period counted), the meeting held and its outputs written, and those outputs approved by top
+# management. Its status is where that work is.
+workflow = { id = "qms-management-review", when = "record.status in ['preparing', 'held']" }
+summary = "A management review: the period it covers, what it reviewed, and what top management decided."
+
+[[field]]
+name = "title"
+required = true
+max_length = 200
+
+[[field]]
+name = "period_from"
+label = "Period from"
+type = "date"
+required = true
+
+[[field]]
+name = "period_through"
+label = "Period through"
+type = "date"
+required = true
+
+[[field]]
+name = "held_on"
+label = "Held on"
+type = "date"
+
+[[field]]
+name = "attendees"
+type = "member"
+list = true
+
+[[field]]
+name = "inputs"
+label = "Inputs reviewed"
+type = "table"
+help = "what the review looked at, one row per input: each topic the standard asks for, and what it showed"
+
+[[field.column]]
+name = "topic"
+type = "choice"
+choices = ["feedback", "complaints", "regulatory-reporting", "audits", "processes", "product", "corrective-action",
+           "preventive-action", "previous-reviews", "changes", "recommendations", "regulatory-requirements", "other"]
+labels = { feedback = "Feedback", complaints = "Complaint handling", regulatory-reporting = "Reporting to regulatory authorities", audits = "Audits", processes = "Monitoring and measurement of processes", product = "Monitoring and measurement of product", corrective-action = "Corrective action", preventive-action = "Preventive action", previous-reviews = "Follow-up from previous management reviews", changes = "Changes that could affect the quality system", recommendations = "Recommendations for improvement", regulatory-requirements = "New or revised regulatory requirements", other = "Other" }
+required = true
+
+[[field.column]]
+name = "summary"
+label = "What it showed"
+type = "text"
+required = true
+
+[[field]]
+name = "figures"
+label = "Figures for the period"
+type = "table"
+by = "workflow"   # counted from the quality records for the period as the review is prepared and as it is held
+show = true
+
+[[field.column]]
+name = "topic"
+type = "choice"
+choices = ["feedback", "complaints", "regulatory-reporting", "audits", "processes", "product", "corrective-action",
+           "preventive-action", "previous-reviews", "changes", "recommendations", "regulatory-requirements", "other"]
+labels = { feedback = "Feedback", complaints = "Complaint handling", regulatory-reporting = "Reporting to regulatory authorities", audits = "Audits", processes = "Monitoring and measurement of processes", product = "Monitoring and measurement of product", corrective-action = "Corrective action", preventive-action = "Preventive action", previous-reviews = "Follow-up from previous management reviews", changes = "Changes that could affect the quality system", recommendations = "Recommendations for improvement", regulatory-requirements = "New or revised regulatory requirements", other = "Other" }
+
+[[field.column]]
+name = "measure"
+label = "What is counted"
+max_length = 200
+
+[[field.column]]
+name = "count"
+type = "number"
+
+[[field]]
+name = "outputs"
+label = "Outputs and decisions"
+type = "table"
+help = "what the review decided, one row per decision or action: improvements, changes for regulatory requirements, resources"
+
+[[field.column]]
+name = "decision"
+label = "Decision or action"
+type = "text"
+required = true
+
+[[field.column]]
+name = "kind"
+type = "choice"
+choices = ["improvement", "regulatory-change", "resources"]
+labels = { improvement = "Improvement of the quality system or its processes", regulatory-change = "Change for new or revised regulatory requirements", resources = "Resources needed" }
+required = true
+
+[[field.column]]
+name = "owner"
+type = "member"
+
+[[field.column]]
+name = "due"
+type = "date"
+
+[[field]]
+name = "previous"
+label = "Previous review"
+type = "reference"
+target = ["ManagementReview"]
+rel = "follows"
+help = "the review before this one, whose actions this one follows up"
+
+[[field]]
+name = "returned_because"
+label = "Returned because"
+type = "text"
+by = "workflow"   # top management's comment when the outputs go back for more preparation
+show = true
+
+[[field]]
+name = "cancel_reason"
+label = "Why it was cancelled"
+type = "text"
+show = true
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["preparing", "held", "approved", "cancelled"]
+
+[[check]]
+when = "record.period_from != null and record.period_through != null"
+must = "record.period_through >= record.period_from"
+message = "the period ends on or after the day it starts"
+
+[lifecycle]
+field = "status"
+initial = "preparing"
+locked = ["held", "approved", "cancelled"]   # what top management approves is the review as it was held
+abandoned = { "held" = "preparing" }          # outputs not approved go back to preparing, which a person may cancel
+
+# the qms-management-review workflow's edges are its other moves; this one does its open work on the review's page
+[[lifecycle.transition]]
+from = ["preparing"]
+to = "held"
+label = "Record as held"
+asks = ["held_on", "attendees"]
+requires = ["held_on", "attendees", "inputs", "outputs"]
+
+[[lifecycle.transition]]
+from = ["preparing"]          # once it is held, its workflow approves it or a quality manager cancels the run
+to = "cancelled"
+label = "Cancel"
+asks = ["cancel_reason"]
+requires = ["cancel_reason"]

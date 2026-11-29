@@ -1,0 +1,59 @@
+id = "qms-audits"
+title = "Audits and reviews"
+summary = "Internal audits planned and under way, their findings, and management reviews."
+roles = ["quality-manager", "internal-auditor", "top-management"]
+
+[[widget]]
+kind = "board"
+title = "Planned and open audits"
+type = "Audit"
+where = "record.status in ['planned', 'in-progress', 'reporting']"
+group_by = "status"
+columns = ["title", "planned", "lead_auditor", "auditee"]
+
+[[widget]]
+kind = "count"
+title = "Findings in open audits"
+type = "Audit"
+rows = "findings"
+where = "record.status in ['in-progress', 'reporting']"
+
+[[widget]]
+kind = "count"
+title = "Nonconformities in open audits"
+type = "Audit"
+rows = "findings"
+where = "record.status in ['in-progress', 'reporting'] and it.grade in ['major', 'minor']"
+
+[[widget]]
+kind = "chart"
+title = "Findings by grade"
+type = "Audit"
+rows = "findings"
+group_by = "findings.*.grade"
+where = "record.status != 'cancelled'"
+
+[[widget]]
+kind = "table"
+title = "Audits closed"
+type = "Audit"
+where = "record.status == 'closed'"
+columns = ["title", "planned", "lead_auditor", "next_audit"]
+sort = "planned"
+descending = true
+limit = 20
+
+[[widget]]
+kind = "table"
+title = "Audit work open"
+source = "items"
+workflow = "qms-audit"
+status = ["open", "claimed"]
+
+[[widget]]
+kind = "board"
+title = "Management reviews"
+type = "ManagementReview"
+where = "record.status != 'cancelled'"
+group_by = "status"
+columns = ["title", "period_from", "period_through", "held_on"]
