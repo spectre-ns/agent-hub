@@ -1,0 +1,174 @@
+id = "qms-audit"
+title = "Internal audit"
+summary = """Prepare and carry out the audit, record its findings, and report them: the lead auditor, who is not the
+auditee, signs the report. Closing it opens a CAPA for each major or minor nonconformity it found, each linked back
+to the audit, and plans the next audit of the same scope when one is asked for."""
+record = "Audit"
+
+# The Audit type names this workflow: making an audit starts it, and the audit's status is its position. Written as
+# the audit's states and the edges between them (practicehub/states.py). A report sent back goes back to fieldwork,
+# which ends the pass; the next run walks the next one from where the audit is. A quality manager may also start it
+# by hand on an audit nothing walks (one whose work was cancelled).
+[trigger]
+starters = ["quality-manager"]
+
+[start]
+to = "planned"
+label = "Planned"
+
+# a pass after a report sent back (or one handed on part way) is walked from where the audit is
+[[start.do]]
+id = "from-in-progress"
+title = "Walk it from fieldwork"
+when = "record.status == 'in-progress'"
+to = "in-progress"
+
+[[start.do]]
+id = "from-reporting"
+title = "Walk it from its report"
+when = "record.status == 'reporting'"
+to = "reporting"
+
+[[state]]
+id = "planned"
+label = "Planned"
+tone = "active"
+
+[[state.work]]
+id = "prepare"
+title = "Prepare the audit"
+kind = "task"
+role = "internal-auditor"
+assign_to = "{{record.lead_auditor}}"   # its lead auditor, when one is named and holds the role
+when = "record.status == 'planned'"
+moves = ["in-progress", "cancelled"]    # started on its page (naming who leads it and whose work it audits), or cancelled
+context = ["record:quality", "record:documents"]
+instructions = """Agree the scope and the criteria (the controlled documents it audits against) with the auditee, and
+plan the audit. Start it on its page, naming the lead auditor and the auditee: auditors do not audit their own work."""
+[[state.work.fields]]
+name = "note"
+type = "text"
+help = "optional: anything the audit plan needs said"
+
+[[edge]]
+id = "start-audit"
+label = "Audit started"
+from = "planned"
+to = "in-progress"
+
+[[state]]
+id = "in-progress"
+label = "Fieldwork"
+tone = "active"
+
+[[state.work]]
+id = "fieldwork"
+title = "Carry out the audit and record its findings"
+kind = "task"
+role = "internal-auditor"
+assign_to = "{{record.lead_auditor}}"
+when = "record.status == 'in-progress'"
+moves = ["reporting", "cancelled"]      # reported on its page once its findings and summary are written
+context = ["record:quality", "record:documents"]
+due = "30d"
+escalate_to = "quality-manager"
+instructions = """Audit against the criteria, and write each finding on the audit: its clause, what was found, and its
+grade (a major or minor nonconformity opens a CAPA when the audit closes; an observation or an opportunity for
+improvement does not). Write the summary, then report the findings on its page."""
+[[state.work.fields]]
+name = "note"
+type = "text"
+help = "optional: anything the report needs said"
+
+[[edge]]
+id = "fieldwork-done"
+label = "Findings reported"
+from = "in-progress"
+to = "reporting"
+
+[[state]]
+id = "reporting"
+label = "Report"
+tone = "attention"
+
+[[state.work]]
+id = "report"
+title = "Sign the audit report"
+kind = "gate"
+role = "internal-auditor"
+assign_to = "{{record.lead_auditor}}"   # the lead auditor signs what the audit found
+due = "14d"
+escalate_to = "quality-manager"
+signer = "person"
+meaning = "I report the findings of this audit"
+meanings = { "return" = "I return this audit for more fieldwork" }
+not_by = ["record.auditee"]             # whoever's work was audited never signs its report
+context = ["record:quality", "record:documents"]
+instructions = """Check the findings and the summary as they are written on the audit: they are what you sign. Report
+and close: each major or minor nonconformity opens its own CAPA, linked back to this audit. More fieldwork is needed:
+say why in your comment; it is written on the audit."""
+
+[[edge]]
+id = "close"
+label = "Report and close"
+from = "reporting"
+to = "closed"
+
+[[edge.do]]
+id = "clear-return"
+title = "No longer returned"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+returned_because = ""
+
+[[edge.do]]
+id = "open-capas"
+title = "Open a CAPA for each nonconformity found"
+action = "record.create"
+for_each = "{{record.findings}}"
+where = "each.grade in ['major', 'minor']"   # an observation or an opportunity for improvement opens none
+[edge.do.params]
+type = "CAPA"
+[edge.do.params.data]
+title = "{{record.meta.key}} finding {{each.number}}: {{record.title}}"
+kind = "corrective"
+problem = "{{each.finding}} ({{each.grade}} nonconformity against {{each.clause}}, found by internal audit {{record.meta.key}})"
+opened = "{{run.today}}"
+source = "{{run.record}}"       # raised from this audit: its page lists the CAPAs it opened
+
+[[edge.do]]
+id = "plan-next"
+title = "Plan the next audit of the same scope"
+action = "record.create"
+when = "record.next_audit != null"
+[edge.do.params]
+type = "Audit"
+[edge.do.params.data]
+title = "{{record.title}}"
+scope = "{{record.scope}}"
+criteria = "{{record.criteria}}"
+planned = "{{record.next_audit}}"
+auditee = "{{record.auditee}}"
+previous = "{{run.record}}"
+
+[[edge]]
+id = "return"
+label = "More fieldwork"
+from = "reporting"
+to = "in-progress"            # the next pass is the next run's
+
+[[edge.do]]
+id = "returned"
+title = "Back to fieldwork, saying why"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+returned_because = "{{report.comment}}"
+
+[[state]]
+id = "closed"
+label = "Closed"
+tone = "done"

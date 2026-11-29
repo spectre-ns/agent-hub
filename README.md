@@ -394,6 +394,12 @@ policy owner reviews a module's code and another installs it (`practicehub modul
     or to ask for a revision, which the document's own workflow opens. Staff sign that they have read it.
 - **qms**, quality: corrective and preventive actions that send the documents they change back for review. It needs
   dms.
+  - **Internal audits:** an audit is planned against controlled documents, carried out by its lead auditor and
+    reported with its findings, each graded. The lead auditor signs the report, and the auditee never does. Closing
+    it opens a CAPA for each major or minor nonconformity, raised from the audit, and can plan the next one.
+  - **Management reviews:** a review counts the CAPAs and audits of its period, whichever the practice has. Its inputs
+    and its outputs (each decision with its owner and due date) are written on it, and top management signs to
+    approve them, or sends it back.
 - **plm**, product lifecycle: change control over the parts the practice makes, assembles or supplies. The item is
   inventory's part, with its bill of materials and the controlled documents that specify it. It needs inventory, qms
   and dms.

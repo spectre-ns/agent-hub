@@ -1,0 +1,114 @@
+id = "qms-management-review"
+title = "Management review"
+summary = """Gather the review's inputs, with the quality records' figures for its period counted; hold the meeting and
+write its outputs; top management approves and signs them. Sent back, the review is prepared again."""
+record = "ManagementReview"
+
+# The ManagementReview type names this workflow: making a review starts it, and the review's status is its position.
+# Outputs sent back go back to preparing, which ends the pass; the next run walks the next one from where the review
+# is. A quality manager may also start it by hand on a review nothing walks (one whose work was cancelled).
+[trigger]
+starters = ["quality-manager"]
+
+[start]
+to = "preparing"
+label = "Preparing"
+
+[[start.do]]
+id = "count"
+title = "Count the quality records for the period"
+action = "qms.review-figures"   # CAPAs and internal audits, whichever this practice has
+when = "record.status == 'preparing'"
+
+# a pass handed on part way is walked from where the review is
+[[start.do]]
+id = "from-held"
+title = "Walk it from its approval"
+when = "record.status == 'held'"
+to = "held"
+
+[[state]]
+id = "preparing"
+label = "Preparing"
+tone = "active"
+
+[[state.work]]
+id = "prepare"
+title = "Prepare the management review"
+kind = "task"
+role = "quality-manager"
+when = "record.status == 'preparing'"
+moves = ["held", "cancelled"]   # recorded as held on its page once it is held and its outputs written, or cancelled
+context = ["record:quality", "record:documents"]
+instructions = """Write each input the review looks at, and what it showed: the figures counted for the period are on
+the review. Hold the meeting with top management, write its outputs (each decision or action, with its owner and when
+it is due), and record it as held on its page, naming who attended: top management then approves the outputs."""
+[[state.work.fields]]
+name = "note"
+type = "text"
+help = "optional: anything top management needs said"
+
+[[edge]]
+id = "held"
+label = "Held"
+from = "preparing"
+to = "held"
+
+[[edge.do]]
+id = "count-again"
+title = "Count the quality records for the period again"
+action = "qms.review-figures"   # the figures it was held on, kept with the outputs that are approved
+
+[[state]]
+id = "held"
+label = "Approval"
+tone = "attention"
+
+[[state.work]]
+id = "approve"
+title = "Approve the outputs of the management review"
+kind = "gate"
+role = "top-management"
+due = "14d"
+escalate_to = "quality-manager"
+signer = "person"
+meaning = "I approve the outputs of this management review"
+meanings = { "return" = "I return this management review for more preparation" }
+context = ["record:quality", "record:documents"]
+instructions = """Check the inputs, the figures and the outputs as they are written on the review: they are what you
+sign. Approve them, or send the review back, saying why in your comment; it is written on the review."""
+
+[[edge]]
+id = "approve"
+label = "Approve"
+from = "held"
+to = "approved"
+
+[[edge.do]]
+id = "clear-return"
+title = "No longer returned"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+returned_because = ""
+
+[[edge]]
+id = "return"
+label = "Back to preparing"
+from = "held"
+to = "preparing"              # the next pass is the next run's
+
+[[edge.do]]
+id = "returned"
+title = "Back to preparing, saying why"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+returned_because = "{{approve.comment}}"
+
+[[state]]
+id = "approved"
+label = "Approved"
+tone = "done"

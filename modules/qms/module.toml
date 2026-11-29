@@ -1,5 +1,6 @@
-# Quality: corrective and preventive actions (CAPA). It builds on document control: a CAPA names the controlled
-# documents it affects, and sending a CAPA's actions out sends those documents for review in the dms module.
+# Quality: corrective and preventive actions (CAPA), internal audits and management reviews. It builds on document
+# control: a CAPA names the controlled documents it affects, and sending a CAPA's actions out sends those documents for
+# review in the dms module; an audit names the controlled documents it audits against.
 
 # 3: Root cause and plan are written by the CAPA's workflow and locked while it is in actions or verification. Every
 #  pass's action is kept under Actions taken. Found not effective, the verifier's comment is written on the CAPA
@@ -9,16 +10,27 @@
 #  CAPA type.
 
 [module]
-requires_core = "1.0"
+requires_core = "1.1"
 id = "qms"
 name = "Quality"
 # 5: each record is keyed in its type, as an issue is in its project (CAPA...): CAPA-12 is the 12th, and work on
 #  it shows that key.
-version = "5"
-changes = """The CAPA workflow is written as its states and edges; the moves it makes are its edges, no longer listed on the
-CAPA type."""
-summary = "Corrective and preventive actions, linked to the controlled documents they change."
-shortcuts = ["CAPA"]
+# 6: internal audits (Audit, AUD; ISO 13485 8.2.4) and management reviews (ManagementReview, MR; 5.6), each walked by
+#  its own workflow and signed by a person: the lead auditor, never the auditee, signs an audit's report, and closing
+#  it opens a CAPA for each major or minor nonconformity, linked back to it; top management approves a review's
+#  outputs. A CAPA says where it was raised from (source, optional). Roles internal-auditor and top-management. Their
+#  findings, inputs and outputs are tables, so the module needs core 1.1.
+version = "6"
+changes = """Internal audits and management reviews. An internal audit (AUD) has its scope, the controlled documents it
+audits against, its lead auditor and auditee (never the same person) and its findings, one row each, graded major,
+minor, observation or opportunity; the lead auditor signs its report, and closing it opens a CAPA for each major or
+minor nonconformity, linked back to the audit, and plans the next audit of its scope when one is asked for. A
+management review (MR) covers a period: its inputs, the CAPA and audit figures counted for that period, and its outputs
+(each decision with its owner and due date), approved and signed by top management. A CAPA gains an optional Raised
+from, naming the record it came from. New roles: internal auditor and top management; a new view, Audits and reviews.
+Nothing is removed: version 5's records carry over."""
+summary = "Corrective and preventive actions linked to the controlled documents they change, internal audits and management reviews."
+shortcuts = ["CAPA", "Audit", "ManagementReview"]
 requires = ["dms"]
 
 [[roles]]
@@ -26,10 +38,20 @@ id = "quality-manager"
 name = "Quality manager"
 description = "Owns corrective and preventive actions and signs that they worked."
 
+[[roles]]
+id = "internal-auditor"
+name = "Internal auditor"
+description = "Plans and carries out internal audits and, as an audit's lead auditor, signs its report."
+
+[[roles]]
+id = "top-management"
+name = "Top management"
+description = "Reviews the quality system and approves the outputs of each management review."
+
 [[data_classes]]
 id = "quality"
 name = "Quality records"
-description = "Corrective and preventive actions, incidents and their investigations."
+description = "Corrective and preventive actions, incidents and their investigations, internal audits and management reviews."
 
 [grants.quality-manager]
 write = ["quality", "documents"]
@@ -37,3 +59,11 @@ read = ["quality", "documents"]
 
 [grants.document-controller]
 read = ["quality"]
+
+[grants.internal-auditor]
+write = ["quality"]
+read = ["quality", "documents"]
+
+[grants.top-management]
+write = ["quality"]
+read = ["quality", "documents"]

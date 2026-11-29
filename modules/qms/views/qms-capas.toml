@@ -9,3 +9,12 @@ title = "By status"
 type = "CAPA"
 group_by = "status"
 columns = ["title", "kind", "opened"]
+
+[[widget]]
+kind = "table"
+title = "Raised from another record"
+type = "CAPA"
+where = "record.source != null and record.status != 'cancelled'"
+columns = ["title", "source", "opened", "status"]
+sort = "opened"
+descending = true
