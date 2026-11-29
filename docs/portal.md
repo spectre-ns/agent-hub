@@ -111,7 +111,9 @@ details, intake, messages and visits, and reads no clinical record. It makes onl
 - **A file a person sends** becomes a record of the upload's type about them (`Portal.upload`), made through
   `hub.create_record`, so its type's own workflow takes it in as it does any record made. In the accounting office
   each file is a `ReceivedDocument`: `document-intake` sorts it into the slips in it (a `TaxSlip` each, which
-  `slip-intake` reads) and the statements kept for the books.
+  `slip-intake` reads), the bank and card statements in it, each read line by line into a `Statement`, and the
+  receipts in it, each a `Receipt` that `receipt-intake` reads and places. A question about a receipt (what was it
+  for?) comes to the client as a message on the portal.
 
 The code makes and cancels bookings in exactly one place each: `Portal._book` and `Portal._cancel` in
 `practicehub/portal.py`.

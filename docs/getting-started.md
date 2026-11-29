@@ -93,10 +93,16 @@ PRACTICEHUB_DATABASE_NAME=accounting practicehub --state state-accounting init -
 
 In the accounting office, a client's T1 is worked out line by line in code (the pack's `t1_calculate`, with the year's
 rates as records): from the slips read, their bank statements' lines as the bookkeeping agent placed them, and the
-answers to the questions about their year on the portal. Each line on the return's page says how it was worked out
-and links the slip it came from; the agent writes the summary for the reviewer, never a figure. A return the
-calculation does not cover (another province, a property sold, foreign income) says what it left out and goes to a
-person. The CSV and PDF on the return are for keying into certified tax software: the hub files nothing.
+answers to the questions about their year on the portal. A statement is read line by line in code, from the bank's
+export (CSV or OFX) or its PDF, words printed or scanned, and kept only when its lines add up to its balances to the
+cent; a PDF that does not is asked for again as the bank exports it. A receipt the client sends (a store's or a
+supplier's) is read by the documents agent and matched in code to the statement line that paid it (its total to the
+cent, within a week, on the same card), so it counts once, on that line; one no statement has is placed by the
+bookkeeping agent from what was read of it, never as money in and only on the client's own schedules. Each line on the
+return's page says how it was worked out and links the slip it came from; the agent writes the summary for the reviewer,
+never a figure. A return the calculation does not cover (another province, a property sold, foreign income) says what it
+left out and goes to a person. The CSV and PDF on the return are for keying into certified tax software: the hub files
+nothing.
 
 Serve one by passing the same two settings to `serve`:
 
@@ -113,7 +119,7 @@ An agent's profile names its model as `<backend>/<model>`:
 
 | Model | What answers |
 |---|---|
-| `ollama/<model>` | a local model through Ollama (`OLLAMA_URL`, default `http://localhost:11434`). A new agent is given `PRACTICEHUB_DEFAULT_MODEL`, else `ollama/qwen3.5:4b`. Every call asks Ollama for a 32k-token window (`OLLAMA_NUM_CTX`). The hub sets no temperature or other sampling, so each model answers with the settings it ships with: greedy decoding (temperature 0) makes a model that thinks repeat itself. A model thinks before it answers only with `OLLAMA_THINK=1`; its thinking is shown as it comes, folded under the agent's work in the record's History and under each answer in the chat, and a call whose thinking goes round in a loop is stopped |
+| `ollama/<model>` | a local model through Ollama (`OLLAMA_URL`, default `http://localhost:11434`). A new agent is given `PRACTICEHUB_DEFAULT_MODEL`, else `ollama/qwen3.5:4b`. Every call asks Ollama for a 32k-token window (`OLLAMA_NUM_CTX`), and asks it to refuse a prompt the window does not hold rather than cut it: that work goes to a person. The hub sets no temperature or other sampling, so each model answers with the settings it ships with: greedy decoding (temperature 0) makes a model that thinks repeat itself. A model thinks before it answers only with `OLLAMA_THINK=1`; its thinking is shown as it comes, folded under the agent's work in the record's History and under each answer in the chat, and a call whose thinking goes round in a loop is stopped |
 | `standin` | the pack's fixed answers, with no model |
 | `litellm/<model>` | a model behind your LiteLLM proxy (`LITELLM_URL`, `LITELLM_API_KEY`) |
 | `anthropic/<model>` | Claude through the Anthropic API (`ANTHROPIC_API_KEY`). It sends data off the premises, so it is refused unless the server sets `PRACTICEHUB_ALLOW_EXTERNAL_MODELS=1` and the practice's pack lists it for that agent ([packs.md](packs.md#models-off-the-premises-modelshosted)). It is sent words alone: a file stays on the premises, read here, and Claude is given the values read from it |

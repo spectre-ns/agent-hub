@@ -1,0 +1,79 @@
+id = "receipt-read"
+title = "Read a receipt"
+instructions = """
+If the receipt has a note (a person sent it back to be read again), do what it says first.
+
+Read the receipt: a store's or a supplier's, for something the client bought. A PDF's words are read for you: they are
+its file's `text` in the context, and then your `text` is left empty. A photo may be read for you too: then its file's
+`reading` holds the words read from it, or the receipt has its words already (its own `text`, read when it came in
+as a slip), and your `text` is left empty. When a photo is not read for you (its file's `text` is null, it has no
+`reading` and the receipt has no `text`) and you are shown the picture, first write its words in your `text`, as
+printed, line by line, then read the receipt from what you wrote. Write only what is printed, nothing of your own.
+
+Read who it is from (`vendor`: the shop or supplier, as printed at its top), the day it was bought (`date`,
+YYYY-MM-DD), the total paid (`total`: the amount the client paid, with its tax, as printed: never a subtotal, and
+never one you add up), the GST or HST in it (`sales_tax`, as printed; empty when none is printed), how it was paid
+(`paid_by`: cash, debit, card for a credit card, cheque, e-transfer, or other) and the card's last four digits when
+they are printed (`card`, the four digits only: never more of the number), and what was bought (`items`, one a line,
+as printed, without prices). Copy numbers exactly as printed; never compute or guess one. A receipt you cannot read
+clearly (its total, its day or who it is from), or a document that is not a receipt, is escalated: a person reads it.
+"""
+
+[[output]]
+name = "text"
+label = "Words of the receipt"
+type = "text"
+help = "when you are shown the picture: its words as printed, line by line; when its file's text is given you, empty"
+
+[[output]]
+name = "vendor"
+label = "From"
+type = "string"
+required = true
+
+[[output]]
+name = "date"
+label = "Bought on"
+type = "date"
+required = true
+
+[[output]]
+name = "total"
+label = "Total paid"
+type = "decimal"
+scale = 2
+required = true
+
+[[output]]
+name = "sales_tax"
+label = "GST/HST"
+type = "decimal"
+scale = 2
+
+[[output]]
+name = "paid_by"
+label = "Paid by"
+type = "choice"
+choices = ["cash", "debit", "card", "cheque", "e-transfer", "other"]
+
+[[output]]
+name = "card"
+label = "Card"
+type = "string"
+help = "the card's last four digits, when printed (1234)"
+
+[[output]]
+name = "items"
+label = "What was bought"
+type = "text"
+help = "one a line, as printed, without prices"
+
+[[output]]
+name = "summary"
+type = "text"
+required = true
+
+# A photo is read first, when the agent has a model made to read documents (its profile's reading_model): its words go
+# in text, as read, and the receipt is read from them.
+[reading]
+words = "text"

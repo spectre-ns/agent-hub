@@ -58,7 +58,8 @@ skill = "statement-categorise"
 risk = "medium"
 due = "2d"
 people_role = "bookkeeper"
-context = ["record:books", "check"]
+context = ["record:books", "check", "provider:t1-placed-before"]
+own_record_only = true  # this statement alone: a client's others would not all fit what a model holds at once
 
 [[edge]]
 id = "categorised"

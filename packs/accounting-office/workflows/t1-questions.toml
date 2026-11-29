@@ -35,6 +35,13 @@ scale = 2
 min = 0
 
 [[input]]
+name = "spouse_working_income"
+label = "Spouse's working income"
+type = "decimal"
+scale = 2
+min = 0
+
+[[input]]
 name = "children_under_7"
 label = "Children under 7"
 type = "number"
@@ -54,6 +61,25 @@ label = "Months children were under 6"
 type = "number"
 min = 0
 max = 240
+
+[[input]]
+name = "eligible_dependant"
+label = "Supports a dependant"
+type = "choice"
+choices = ["no", "yes"]
+
+[[input]]
+name = "dependant_net_income"
+label = "Dependant's net income"
+type = "decimal"
+scale = 2
+min = 0
+
+[[input]]
+name = "dependant_special"
+label = "Support paid, shared custody or an impairment"
+type = "choice"
+choices = ["no", "yes"]
 
 [[input]]
 name = "province"
@@ -77,11 +103,23 @@ choices = ["yes", "no"]
 required = true
 
 [[input]]
+name = "full_time_student"
+label = "A full-time student"
+type = "choice"
+choices = ["no", "yes"]
+
+[[input]]
 name = "self_employed"
 label = "Self-employed"
 type = "choice"
 choices = ["no", "yes"]
 required = true
+
+[[input]]
+name = "business_income_type"
+label = "Kind of self-employment"
+type = "choice"
+choices = ["business", "professional", "commission"]
 
 [[input]]
 name = "home_office"
@@ -192,13 +230,19 @@ action = "t1.questions"
 about = "{{input.about}}"
 marital_status = "{{input.marital_status}}"
 spouse_net_income = "{{input.spouse_net_income}}"
+spouse_working_income = "{{input.spouse_working_income}}"
 children_under_7 = "{{input.children_under_7}}"
 children_7_to_16 = "{{input.children_7_to_16}}"
 young_child_months = "{{input.young_child_months}}"
+eligible_dependant = "{{input.eligible_dependant}}"
+dependant_net_income = "{{input.dependant_net_income}}"
+dependant_special = "{{input.dependant_special}}"
 province = "{{input.province}}"
 moved = "{{input.moved}}"
 resident = "{{input.resident}}"
+full_time_student = "{{input.full_time_student}}"
 self_employed = "{{input.self_employed}}"
+business_income_type = "{{input.business_income_type}}"
 home_office = "{{input.home_office}}"
 office_area = "{{input.office_area}}"
 home_area = "{{input.home_area}}"

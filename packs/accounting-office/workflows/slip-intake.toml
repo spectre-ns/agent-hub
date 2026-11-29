@@ -34,6 +34,7 @@ risk = "low"
 due = "1d"
 people_role = "staff"
 context = ["record:client-documents", "file:file"]
+own_record_only = true
 
 [[edge]]
 id = "read"

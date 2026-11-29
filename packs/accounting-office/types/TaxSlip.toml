@@ -33,8 +33,8 @@ required = true
 name = "slip_type"
 label = "Slip"
 type = "choice"
-choices = ["T4", "T4A", "T4A-P", "T4A-OAS", "T4E", "T5", "T3", "T5008", "T2202", "RRSP", "donation", "medical", "childcare", "business-income", "NOA", "other"]
-labels = { T4A-P = "T4A(P) CPP", T4A-OAS = "T4A(OAS)", T4E = "T4E EI", RRSP = "RRSP receipt", donation = "Donation receipt", medical = "Medical receipts", childcare = "Childcare receipts", business-income = "Business income statement", NOA = "Notice of assessment", other = "Other document" }
+choices = ["T4", "T4A", "T4A-P", "T4A-OAS", "T4E", "T5", "T3", "T5008", "T2202", "RRSP", "donation", "medical", "childcare", "business-income", "NOA", "receipt", "other"]
+labels = { T4A-P = "T4A(P) CPP", T4A-OAS = "T4A(OAS)", T4E = "T4E EI", RRSP = "RRSP receipt", donation = "Donation receipt", medical = "Medical receipts", childcare = "Childcare receipts", business-income = "Business income statement", NOA = "Notice of assessment", receipt = "A receipt (business or rental expense)", other = "Other document" }
 
 [[field]]
 name = "year"

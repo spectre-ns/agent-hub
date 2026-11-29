@@ -1,17 +1,18 @@
 id = "document-sort"
 title = "Sort the pages of a document a client sent"
 instructions = """
-A client sent a file of several pages: a stack of slips, receipts and statements, scanned or saved together. Each
-page's words are given you after a line [page N]: in the document's text, or, for a scan, in its file's `reading`
-(read for you, page by page, on the premises). Say what is on which pages, in `parts`, one part a line: the pages,
-then what they are, as `1: T4`, or `2-3: statement` for a part of several pages. Each slip, receipt or notice is a
-part of its own (two T4s are two parts, even from the same employer); a page that goes on from the one before (the
-second page of a statement, the back of a slip, a page of instructions) is in that part. Every page is in one part, in
-order, from page 1 to the last. What a part is: T4, T4A, T4A-P (CPP benefits), T4A-OAS, T4E (EI benefits), T5, T3,
-T5008, T2202 (tuition), RRSP (a contribution receipt), donation, medical, childcare, business-income, NOA (a notice of
-assessment), statement (a bank, credit card or investment statement), or other (a tax document that is none of
-these). Read it from the words printed on the page, never guess. A page for someone other than the client, one you
-cannot read, or one that is not about the client's taxes, is escalated to a person, who sees the file.
+A client sent a file of several pages: a stack of slips, receipts and statements, scanned or saved together. Each page's
+words are given you after a line [page N]: in the document's text, or, for a scan, in its file's `reading` (read for
+you, page by page, on the premises). Say what is on which pages, in `parts`, one part a line: the pages, then what they
+are, as `1: T4`, or `2-3: statement` for a part of several pages. Each slip, receipt or notice is a part of its own (two
+T4s are two parts, even from the same employer); a page that goes on from the one before (the second page of a
+statement, the back of a slip, a page of instructions) is in that part. Every page is in one part, in order, from page 1
+to the last. What a part is: T4, T4A, T4A-P (CPP benefits), T4A-OAS, T4E (EI benefits), T5, T3, T5008, T2202 (tuition),
+RRSP (a contribution receipt), donation, medical, childcare, business-income, NOA (a notice of assessment), statement (a
+bank, credit card or investment statement), receipt (a store's or a supplier's receipt or invoice for something bought,
+for a business or a rental: each receipt is a part of its own), or other (a tax document that is none of these). Read it
+from the words printed on the page, never guess. A page for someone other than the client, one you cannot read, or one
+that is not about the client's taxes, is escalated to a person, who sees the file.
 """
 
 [[output]]

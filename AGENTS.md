@@ -43,6 +43,7 @@ Notes for anyone, human or agent, changing this code.
 | What Python block code may do | `practicehub/sandbox.py` (static check and the child's audit hook) |
 | Which engine runs a block, and what it is sent | `practicehub/backends.py` |
 | What a model is asked for: every field of its step, in the step's order, one it may leave empty as null (a model's structured output writes the fields it must first, and a small model ends there) | `envelope`, `every_field` in `practicehub/models.py`; `fields.coerce` |
+| A local model is never given a prompt cut to fit: Ollama is asked to refuse one its window does not hold (`truncate`, `shift` false), and the work goes to a person | `WHOLE_OR_NOTHING`, `_too_large` in `practicehub/models.py`; `AgentRunner.handle` |
 | Which model an agent answers with (the one its profile names; a new agent is given the hub's default, a local Ollama model) | `ModelGateway.answer`, `default_model` in `practicehub/models.py`, `Hub._create_member` |
 | Consent to commercial messages (CASL: express, implied for 2 years, withdrawn), checked at queue and at delivery | `Hub.consent_problem` in `practicehub/outbox.py`, a type's `[consent]` (`practicehub/schema.py`) |
 | A record's key (its type's, given once, never reused by another type; a family of types shares one) and who is told what a key names | `LocalRecordStore.create` in `practicehub/records.py`, `CatalogMixin._key_problems` in `practicehub/catalog.py`, `Hub.find_key` |

@@ -54,6 +54,11 @@ that workflow alone moves the record's state: see ``Hub.state_move_refusal``.
 run per subject while its record is so. When the run ends with the record in a state only workflows move it out of,
 the type's ``lifecycle.abandoned`` says where it goes.
 
+A step's ``context`` names what it reads: ``record:<class>`` is the run's record, whose file it is, and the other
+records of that data class about the same subject. ``own_record_only = true`` leaves those others out, for a step
+about one record (one statement of many): it reads the run's record and whose file it is, and no more, and still
+needs the class to be read.
+
 Steps read the run's context: ``run`` (``run.record`` is the reference of the run's record), ``input``, each finished
 step's output by its id, and ``record``, the run's record as it is when the step runs (``record.documents``).
 
@@ -182,6 +187,7 @@ class Step:
     skill: str | None = None
     instructions: str = ""
     context: list[str] = field(default_factory=list)
+    own_record_only: bool = False  # record:<class> gives the run's record and its subject only, not the others
     fields: list[dict] = field(default_factory=list)
     review_of: str | None = None
     not_by: list[str] = field(default_factory=list)
@@ -393,7 +399,8 @@ def parse(source: str, catalog=None) -> Workflow:
             id=sid, title=str(raw.get("title") or sid), kind=kind, role=raw.get("role"),
             after=list(raw.get("after", []) or []), when=raw.get("when"), risk=raw.get("risk", "low"),
             skill=raw.get("skill"), instructions=str(raw.get("instructions", "")).strip(),
-            context=list(raw.get("context", []) or []), fields=flds, review_of=raw.get("review_of"),
+            context=list(raw.get("context", []) or []), own_record_only=bool(raw.get("own_record_only", False)),
+            fields=flds, review_of=raw.get("review_of"),
             not_by=list(raw.get("not_by", []) or []), outcomes=list(raw.get("outcomes", []) or []),
             signer=raw.get("signer", "any"), meaning=str(raw.get("meaning", "")).strip(),
             meanings={str(k): str(v).strip() for k, v in (raw.get("meanings") or {}).items()} if isinstance(raw.get("meanings"), dict) else {},
@@ -489,6 +496,8 @@ def parse(source: str, catalog=None) -> Workflow:
             problems.append(f"{where}: due is a duration like '30m', '4h', '2d' or '1w'")
         if (step.due or step.escalate_to or step.assign_to) and kind in ("automation", "wait"):
             problems.append(f"{where}: due, escalate_to and assign_to are for tasks and decisions")
+        if step.own_record_only and not any(c.startswith("record:") for c in step.context):
+            problems.append(f"{where}: own_record_only is about a step's record: context, and it has none")
         if step.people_role and kind != "task":
             problems.append(f"{where}: people_role is for tasks an agent may do")
         if step.priority not in ("normal", "urgent"):

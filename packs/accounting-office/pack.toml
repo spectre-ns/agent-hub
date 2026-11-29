@@ -105,7 +105,18 @@
 #  and a PDF of its lines for the partner to key into the firm's tax software, made before the review, so the review
 #  signs it. The rates carry the year's other amounts (the age amount, the medical floor, the CCA rates...), and 2025's
 #  federal lowest rate is 14.5% (15% to July, 14% after): the upgrade adds them and corrects it (1.15-rates-amounts).
-version = "1.15"
+# 1.16: the return also works out the Canada workers benefit (Schedule 6), the alternative minimum tax (T691), EI
+#  benefits repaid, the amount for an eligible dependant, a professional's or a salesperson's income on its own line
+#  and each class 10.1 car on its own, and the client is asked what these need. The rates take the amounts they are
+#  worked with (1.16-rates-amounts). A bank's PDF of a statement is read too, in code, from the words printed on it
+#  or those its scanned pages were read as on the premises, when its lines add up to its balances to the cent; one
+#  that does not is kept unread, and the client is asked for the bank's export of it. A long statement, or one of two
+#  years, is kept in parts; each is placed on its own, the bookkeeping agent seeing how the client's earlier lines
+#  were placed, and a line no one can place is asked about, never guessed. A receipt is a record of its own
+#  (Receipt, receipt-intake): the documents agent reads it, the code matches it to a statement's line (that line
+#  counts, never both), and the bookkeeping agent places one no statement has, shown only what was read of it; the
+#  return counts it. The upgrade proposes both skills, for a policy owner to approve (1.16-agents-read-receipts).
+version = "1.16"
 
 # The models off the premises the firm has decided its data may be sent to, and the agents that may use them: a
 # profile naming one for any other agent is refused, and nothing is sent unless the hub's server allows it too.
@@ -246,7 +257,7 @@ record_types = ["Client", "Relationship"]
 [[data_classes]]
 id = "client-documents"
 name = "Client documents: slips, receipts, notices of assessment"
-record_types = ["TaxSlip"]
+record_types = ["TaxSlip", "Receipt"]
 
 [[data_classes]]
 id = "tax"
@@ -432,13 +443,19 @@ max_upcoming = 3
 questions = [
   { input = "marital_status", label = "Your marital status on December 31", choices = { single = "Single", married = "Married", common-law = "Living common-law", separated = "Separated", divorced = "Divorced", widowed = "Widowed" } },
   { input = "spouse_net_income", label = "Your spouse's or partner's net income for the year (line 23600 of their return), if you know it" },
+  { input = "spouse_working_income", label = "Their income from work: employment, plus any self-employment profit" },
   { input = "children_under_7", label = "How many of your children were under 7 at the end of the year" },
   { input = "children_7_to_16", label = "How many were 7 to 16" },
   { input = "young_child_months", label = "For each child under 6, the months of the year they were under 6, added up (12 for each child under 6 all year)" },
+  { input = "eligible_dependant", label = "If you have no spouse or partner: do you support a child, parent or grandparent who lives with you?", choices = { no = "No", yes = "Yes" } },
+  { input = "dependant_net_income", label = "That dependant's net income for the year (0 if none)" },
+  { input = "dependant_special", label = "Do you pay support for them, share their custody, or do they have an impairment?", choices = { no = "No", yes = "Yes" } },
   { input = "province", label = "Where you lived on December 31", choices = { NS = "Nova Scotia", other = "Another province or territory" } },
   { input = "moved", label = "Did you move to or from another province during the year?", choices = { no = "No", yes = "Yes" } },
   { input = "resident", label = "Did you live in Canada all year?", choices = { yes = "Yes", no = "No" } },
+  { input = "full_time_student", label = "Were you a full-time student for more than 13 weeks of the year?", choices = { no = "No", yes = "Yes" } },
   { input = "self_employed", label = "Were you self-employed, or did you run a business on the side?", choices = { no = "No", yes = "Yes" } },
+  { input = "business_income_type", label = "If so, what kind of work is it?", choices = { business = "A business", professional = "A profession (doctor, lawyer, accountant, ...)", commission = "Commission sales" } },
   { input = "home_office", label = "If so, did you work from an office at home?", choices = { no = "No", yes = "Yes" } },
   { input = "office_area", label = "The office's area (square feet)" },
   { input = "home_area", label = "Your whole home's area (square feet)" },
@@ -465,10 +482,10 @@ intro = "What we still need from you. Send documents with \"Send us your documen
 done = "We have everything we asked for. Thank you: we will tell you when your return is ready to approve."
 
 # What a client sends: each file a document of theirs, received from the portal today, which document-intake sorts
-# into the slips in it (each read by slip-intake) and the statements kept for the books.
+# into the slips in it (each read by slip-intake) and the bank and card statements in it, read line by line.
 [portal.uploads.slips]
 label = "Send us your documents"
-description = "Everything for your return, as PDFs or photos: T4s, T5s and other slips, RRSP, donation, medical and childcare receipts, bank and investment statements, your notice of assessment. Several slips scanned together in one PDF are fine: we sort them. Bank and card statements are best downloaded from your bank as CSV or OFX (QFX) files: we read every line of those."
+description = "Everything for your return, as PDFs or photos: T4s, T5s and other slips, RRSP, donation, medical and childcare receipts, bank and investment statements, your notice of assessment. Several slips scanned together in one PDF are fine: we sort them. Bank and card statements can be the PDFs your bank gives you, or CSV or OFX (QFX) files downloaded from its website: we read every line of those."
 type = "ReceivedDocument"
 accept = ["pdf", "picture", "csv", "ofx"]
 file = "file"
@@ -490,6 +507,7 @@ Relationship = "Relationship"
 Engagement = "Engagement"
 ReceivedDocument = "Document received"
 TaxSlip = "Slip or document"
+Receipt = "Receipt"
 Statement = "Statement"
 T1Return = "T1 return"
 Invoice = "Invoice"
@@ -560,7 +578,7 @@ roles = ["document-clerk"]
 # a slip that is a photo is read first by a model made to read documents (GLM-OCR reads its words, and a T4's boxes),
 # and answered from what it read; with no reading model it is shown to a model that can see it (qwen3.5:4b). Anything
 # else is read with the hub's default model
-profile = { max_risk = "low", skills = ["engagement-letter", "t1-organizer", "document-sort", "slip-extract", "slip-chase"], vision_model = "ollama/qwen3.5:4b", reading_model = "ollama/glm-ocr" }
+profile = { max_risk = "low", skills = ["engagement-letter", "t1-organizer", "document-sort", "slip-extract", "receipt-read", "slip-chase"], vision_model = "ollama/qwen3.5:4b", reading_model = "ollama/glm-ocr" }
 
 [[members]]
 id = "tax-agent"
@@ -582,7 +600,7 @@ name = "Bookkeeping agent"
 title = "Categorises transactions and proposes reconciliations"
 sponsor = "colleen"
 roles = ["bookkeeping-assistant"]
-profile = { max_risk = "medium", skills = ["statement-categorise"] }
+profile = { max_risk = "medium", skills = ["statement-categorise", "receipt-categorise"] }
 
 # T2 agents: none yet.
 

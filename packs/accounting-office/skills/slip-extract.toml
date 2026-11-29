@@ -14,7 +14,8 @@ slip does not have (a T5 has no income tax deducted) is left empty: that is not 
 it is (T4, T5, an RRSP receipt, a notice of assessment...), the tax year, who issued it (the payer, employer or other
 issuer, as printed: every document names one), the main amount (employment income on a T4, box 14; interest on a T5,
 box 13; the contribution or donation; on a notice of assessment, the refund, negative if the client owes), the income
-tax deducted, and every other box by its number. On a T4 that is every box with an amount (16, 16A, 18, 20, 24, 26,
+tax deducted, and every other box by its number (a T4E's box 7 is its repayment rate, 30% or 0%: copy it,
+7: 30%). On a T4 that is every box with an amount (16, 16A, 18, 20, 24, 26,
 44, 46, 52, and each code in other information, such as 40), and also box 10 (the province of employment, as printed:
 10: NS), box 28 when an exemption is marked (28: CPP, 28: EI or 28: PPIP), box 29 (the employment code) and box 50 (the
 RPP registration number) when they are filled. Copy numbers exactly as printed; never compute or guess one. A T4 read
@@ -22,7 +23,10 @@ from a photo is checked against its own arithmetic (its CPP and EI against its e
 that does not add up was misread, and is escalated, never corrected by working a box out. The slip and the year are
 read from the text too, never guessed (the main box, and box 22 on a T4, T4A or T4E, the income tax deducted, go in
 the amount and the tax deducted, not in the other boxes): a document that does not say which slip it is, or for which
-year, one you cannot read, or one that is for someone else, is escalated to a person.
+year, one you cannot read, or one that is for someone else, is escalated to a person. A store's or a supplier's
+receipt or invoice for something bought (not an RRSP, donation, medical or childcare receipt, which are tax receipts)
+is receipt: its issuer is the shop, its main amount the total paid, its year the year it was bought. It goes to the
+books, where it is read again as a receipt.
 """
 
 [[output]]
@@ -35,7 +39,7 @@ help = "when you are shown the picture: its words as printed, line by line; when
 name = "slip_type"
 label = "Slip"
 type = "choice"
-choices = ["T4", "T4A", "T4A-P", "T4A-OAS", "T4E", "T5", "T3", "T5008", "T2202", "RRSP", "donation", "medical", "childcare", "business-income", "NOA", "other"]
+choices = ["T4", "T4A", "T4A-P", "T4A-OAS", "T4E", "T5", "T3", "T5008", "T2202", "RRSP", "donation", "medical", "childcare", "business-income", "NOA", "receipt", "other"]
 required = true
 
 [[output]]

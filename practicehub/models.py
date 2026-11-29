@@ -369,6 +369,28 @@ def picture_alone(ctx: dict) -> dict:
             "draft": None}
 
 
+def _bare(words: str) -> str:
+    """``words`` without where its lines and pages break, to tell two copies of the same words."""
+    return "".join(re.sub(r"(?m)^\[page \d+\]$", "", words).split())
+
+
+def _said_once(context: dict) -> dict:
+    """``context`` with a file's words that a record in it already holds (a field filled from the file, as it is or
+    page by page) said once: what a model holds at once is not spent on the same words twice."""
+    held = {}
+    for key, recs in context.items():
+        if key.startswith("record:"):
+            for r in recs or []:
+                held.update({_bare(v): f"{key}'s {name}" for name, v in r.items() if isinstance(v, str)
+                             and len(v) > 500})
+    out = dict(context)
+    for k, v in context.items():
+        words = str(v.get("text") or "") if k.startswith("file:") and isinstance(v, dict) else ""
+        if words and _bare(words) in held:
+            out[k] = {**v, "text": f"(the same words as {held[_bare(words)]}, above)"}
+    return out
+
+
 def build_prompt(agent: dict, ctx: dict, practice: str = "the practice", rules=(), shown=(),
                  unseen=(), read=()) -> tuple[str, str]:
     """The system prompt and the step prompt. ``rules`` are the practice's own (its pack's ``agent_rules``): what an
@@ -394,7 +416,8 @@ def build_prompt(agent: dict, ctx: dict, practice: str = "the practice", rules=(
     parts.append("Fields to fill:\n" + fields)
     if ctx.get("choices"):
         parts.append("Allowed values:\n" + json.dumps(ctx["choices"], indent=1, default=str))
-    parts.append("<context>\n" + json.dumps(ctx.get("context") or {}, indent=1, default=str) + "\n</context>")
+    parts.append("<context>\n" + json.dumps(_said_once(ctx.get("context") or {}), indent=1, default=str)
+                 + "\n</context>")
     if ctx.get("draft") is not None:
         parts.append("<draft>\n" + json.dumps(ctx["draft"], indent=1, default=str) + "\n</draft>")
     names = lambda ps: ", ".join(f"{p.get('name') or 'a file'} ({p.get('contentType')})" for p in ps)
@@ -557,6 +580,22 @@ def num_ctx() -> int:
     """The window every call to Ollama asks for: its own default (a few thousand tokens) would silently cut a long
     record off."""
     return int(os.environ.get("OLLAMA_NUM_CTX") or NUM_CTX)
+
+
+# What every call to Ollama also says: a request larger than the window is refused, never cut to fit (by default
+# Ollama drops the start of it and answers from what is left), and an answer that fills the window stops, rather
+# than dropping the request to go on.
+WHOLE_OR_NOTHING = {"truncate": False, "shift": False}
+
+
+def _too_large(exc: ModelError, model: str) -> ModelError:
+    """``exc``, said plainly when it is Ollama refusing a request the window does not hold."""
+    if "exceed_context_size" not in str(exc) and "exceeds the available context size" not in str(exc):
+        return exc
+    sizes = re.search(r"\((\d+) tokens\)", str(exc))
+    return ModelError(f"this is more than {model} holds at once ({sizes.group(1) + ' tokens, ' if sizes else ''}"
+                      f"its window is {num_ctx()}), and none of it is left out to make it fit: a person does it, or "
+                      f"the window is made larger (OLLAMA_NUM_CTX)")
 
 
 def _post(url: str, body: dict, headers: dict, timeout: float | None) -> dict:
@@ -746,6 +785,8 @@ class Ollama:
                 last = chunk
                 if chunk.get("done"):
                     break
+        except ModelError as exc:
+            raise _too_large(exc, body["model"]) from None
         finally:
             pieces.close()  # the connection closes now, not when the generator is collected: the model stops
         msg = {"role": "assistant", "content": "".join(content), "thinking": thinking.text}
@@ -762,7 +803,7 @@ class Ollama:
         user = {"role": "user", "content": prompt}
         if pictures:
             user["images"] = [base64.b64encode(p["data"]).decode() for p in pictures]
-        body = {"model": model, "format": schema,
+        body = {"model": model, "format": schema, **WHOLE_OR_NOTHING,
                 "options": {"num_ctx": num_ctx()},
                 "think": os.environ.get("OLLAMA_THINK") == "1",
                 "messages": [{"role": "system", "content": system}, user]}
@@ -778,10 +819,13 @@ class Ollama:
         prompt and no chat around it, as a document-reading model is run)."""
         if not self.sees(model):
             raise ModelError(f"{model} does not take pictures: name a model that reads them as the reading_model")
-        got = _post(self.url + "/api/generate",
-                    {"model": model, "prompt": prompt, "stream": False,
-                     "images": [base64.b64encode(p["data"]).decode() for p in pictures],
-                     "options": {"num_ctx": num_ctx(), "num_predict": READ_TOKENS}}, {}, self.timeout)
+        try:
+            got = _post(self.url + "/api/generate",
+                        {"model": model, "prompt": prompt, "stream": False, **WHOLE_OR_NOTHING,
+                         "images": [base64.b64encode(p["data"]).decode() for p in pictures],
+                         "options": {"num_ctx": num_ctx(), "num_predict": READ_TOKENS}}, {}, self.timeout)
+        except ModelError as exc:
+            raise _too_large(exc, model) from None
         if got.get("error"):
             raise ModelError(f"{self.url}/api/generate: {got['error']}")
         if got.get("done_reason") == "length":
@@ -789,7 +833,7 @@ class Ollama:
         return str(got.get("response") or "")
 
     def chat(self, model, system, rs, tools, ctx, thinking=None) -> dict:
-        body = {"model": model, "messages": _openai_messages(system, rs, ollama=True),
+        body = {"model": model, "messages": _openai_messages(system, rs, ollama=True), **WHOLE_OR_NOTHING,
                 "options": {"num_ctx": num_ctx()},
                 "think": os.environ.get("OLLAMA_THINK") == "1"}
         if tools:

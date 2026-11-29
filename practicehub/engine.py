@@ -3145,7 +3145,7 @@ class Engine:
                     if main and hub.class_or_none(rtype) == dc and ref not in seen:
                         recs.append(main)
                         seen.add(ref)
-                if about:
+                if about and not step.own_record_only:  # the others of that class about them
                     for r in hub.records.search(subject=about, limit=None):
                         ref = f"{r['resourceType']}/{r['id']}"
                         if hub.class_or_none(r["resourceType"]) == dc and ref not in seen:
