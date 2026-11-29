@@ -15,14 +15,23 @@ type says (two years), with its date and source on record, and not withdrawn. ``
 is checked when the message is queued and again when it is delivered, so a withdrawal in between stops it (the
 message is *refused*). A message to a record that declares consent must say its purpose; nothing is assumed.
 
+A message may go to someone outside the practice (a bank asked to confirm a balance): a record whose type names the
+field that holds its address (``contact``). The address is copied onto the message when it is queued, so the message
+says where it went, and a message to such a record with no address on the channel is refused. A message may carry
+files (``files``: a signed letter), read by the connector that claimed it while it sends it, or by a person who may
+deliver it by hand; each read is on the track. Such a message is about the client its work was about, not the
+outside party, so the client's directives still keep it from whom they keep the client's file.
+
 Deadlines and who delivers by hand come from the practice's ``[practice.outbox.<channel>]`` settings:
 ``deadline_minutes``, ``urgent``, ``deliver_role``, ``task`` (the work's wording; ``{to}`` is the recipient).
 """
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 
+from . import expr
 from .db import utcnow
 
 DEFAULTS = {
@@ -33,6 +42,7 @@ DEFAULTS = {
 LEASE = timedelta(minutes=10)  # a claim not finished in this time may be claimed again
 OPEN = ("queued", "sending", "failed")  # not delivered yet
 PURPOSES = ("commercial", "transactional")  # commercial: consent is checked; transactional: what they asked for, or owe
+SHA256 = re.compile(r"[0-9a-f]{64}")  # a kept file's name
 
 
 def _parse(stamp: str) -> datetime:
@@ -95,6 +105,75 @@ class OutboxMixin:
                 return f"{name}'s {kind} consent (given {given}) lapsed on {ends}"
         return None
 
+    # ------------------------------------------------------------------ outside parties
+    def message_address(self, recipient: str, channel: str) -> dict | None:
+        """Where a message on ``channel`` to ``recipient`` goes, when its type names the field that holds its address
+        (``contact``): ``{"address", "class"}``, the address as the record has it now and the data class it is kept
+        in. None when the recipient is no record, or its type names no address for the channel (the portal reaches a
+        subject by their record). A ValueError says why a message to it may not be queued: there is no such record,
+        or it has no address there."""
+        to = str(recipient or "")
+        if "/" not in to or to.startswith(("role:", "member:")):
+            return None
+        rt = self.record_type(to.split("/", 1)[0])
+        path = (rt.contact.get(channel) or rt.contact.get("*")) if rt is not None else None
+        if not path:
+            return None
+        own = self.resolve_ref(to)
+        rec = self.records.read(*own.split("/", 1)) if own else None
+        if rec is None:
+            raise ValueError(f"there is no {to}")
+        address = expr.lookup(rec, path)
+        if not isinstance(address, str) or not address.strip():
+            name = self.title(rec) or f"{rt.label} {to.split('/', 1)[1]}"
+            raise ValueError(f"{name} has no {channel} address on record")
+        return {"address": address.strip(), "class": self.class_of(own.split("/", 1)[0])}
+
+    def message_files(self, files) -> list[dict]:
+        """The files a message carries (``files``: one attachment or a list, as a record's attachment fields hold
+        them), each one kept: ``[{blob, name, contentType, size, data_class}]``. A ValueError names one that is
+        not a file or is not kept."""
+        if files in (None, "", []):
+            return []
+        out = []
+        for f in files if isinstance(files, list) else [files]:
+            blob = f.get("blob") if isinstance(f, dict) else None
+            meta = self.db.file_meta(blob) if isinstance(blob, str) and SHA256.fullmatch(blob) else None
+            if meta is None:
+                raise ValueError(f"files: {str(f)[:80]!r} is not a file the hub keeps (an attachment field's value)")
+            out.append({"blob": blob, "name": str(f.get("name") or blob[:12])[:200],
+                        "contentType": meta.get("contentType") or "application/octet-stream",
+                        "size": meta.get("size"), "data_class": meta.get("data_class")})
+        return out
+
+    def outbox_file(self, member: dict, oid, blob: str) -> tuple[bytes, dict]:
+        """A file a message carries (a signed letter), for the service that claimed the message while it sends it,
+        or for a person who may deliver it by hand. Reading it is on the track, and is a view of the file the message
+        is about."""
+        from .hub import Denied, NotFound
+        row = self._message(oid)
+        named = next((f for f in row.get("files") or [] if f.get("blob") == blob), None)
+        if named is None:
+            raise NotFound(f"message {row['id']} carries no such file")
+        sending = (member.get("kind") == "service" and row["status"] == "sending"
+                   and row.get("claimed_by") == member["id"] and self.may_read_message(member, row))
+        if not (sending or self.may_deliver_by_hand(member, row)):
+            self.track.append(member, "access.denied", f"outbox:{row['id']}",
+                              data={"what": "read a file a message carries"})
+            raise Denied(f"{member.get('name') or member['id']} may not read message {row['id']}'s files: they are "
+                         f"read by the service that claimed it while it sends it, or by a person who may deliver it")
+        got = self.db.get_file(blob)
+        if got is None:
+            raise NotFound(f"message {row['id']} carries no such file")
+        data, meta = got
+        with self.db:
+            self._outbox_event(member, "outbox.file_read", row, file=blob)
+        about = self.message_about(row)
+        if about:
+            self.note_view(member, about, how=f"outbox message {row['id']}")
+        return data, {"name": named.get("name") or blob[:12], "contentType": named.get("contentType")
+                      or meta.get("contentType") or "application/octet-stream", "size": len(data)}
+
     def _refuse_if_no_consent(self, member: dict, row: dict) -> None:
         """At delivery, a commercial message whose consent no longer holds is refused, not delivered."""
         from .hub import Invalid
@@ -128,14 +207,22 @@ class OutboxMixin:
         return list(row["classes"])
 
     def message_about(self, row: dict) -> str | None:
-        """Whose message it is (a patient's record): the record it is sent to, or for a page to a role or a member,
-        the record its run is about."""
+        """Whose message it is (a patient's record): the record it is sent to when that is a subject's or in one's
+        file; else the record its run is about (a page to a role or a member, a letter to an outside party such as a
+        bank asked to confirm a balance: the work was about the client, whose directives still hold); else the
+        record it is sent to."""
         to = row.get("recipient") or ""
-        about = to if "/" in to and not to.startswith(("role:", "member:")) else None
-        if about is None and row.get("run_id"):
-            run = self.db.runs.find_one({"_id": row["run_id"]}, fields=["record"])
-            about = run["record"] if run else None
-        return about
+        to_rec = to if "/" in to and not to.startswith(("role:", "member:")) else None
+        if to_rec and to_rec.split("/", 1)[0] in self.subject_types():
+            return to_rec
+        run = self.db.runs.find_one({"_id": row["run_id"]}, fields=["record"]) if row.get("run_id") else None
+        if to_rec and (not run or not run.get("record")):
+            return to_rec
+        if to_rec:
+            rec = self.records.read(*to_rec.split("/", 1))
+            if rec and self.subject_of(rec):
+                return to_rec
+        return run["record"] if run else to_rec
 
     def message_restricted(self, member: dict, row: dict) -> bool:
         """Whether a subject's directive (a lockbox) keeps this message from the member: it is about a file the
@@ -219,6 +306,10 @@ class OutboxMixin:
         out["classes"] = self.message_classes_of(r)
         if readable:
             out["body"] = r["body"]
+            if r.get("address"):
+                out["address"] = r["address"]
+            if r.get("files"):
+                out["files"] = [{k: f.get(k) for k in ("blob", "name", "contentType", "size")} for f in r["files"]]
         else:
             out["body"] = None
             out["withheld"] = sorted(c for c in out["classes"] if not self.can(member, "reader", f"data_class:{c}"))

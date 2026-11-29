@@ -79,6 +79,47 @@ scale = 2
 '''
 
 
+ENTRY = '''id = "Entry"
+key = "ENX"
+data_class = "clinical"
+[[field]]
+name = "memo"
+[[field]]
+name = "patient"
+type = "reference"
+target = ["Patient"]
+rel = "subject"
+[[field]]
+name = "on"
+type = "date"
+[[field]]
+name = "qty"
+type = "number"
+[[field]]
+name = "lines"
+type = "table"
+[[field.column]]
+name = "account"
+type = "reference"
+target = ["Account"]
+[[field.column]]
+name = "amount_in"
+type = "decimal"
+scale = 2
+unit = "CAD"
+[[field.column]]
+name = "amount_out"
+type = "decimal"
+scale = 2
+unit = "CAD"
+[[field.column]]
+name = "count"
+type = "number"
+[[field.column]]
+name = "note"
+'''
+
+
 # ---------------------------------------------------------------------------------------------- helpers
 def _type(hub, src, tid):
     hub.approve(M(hub, "dr-amara"), "type", tid, hub.propose("type", M(hub, "rana"), src)["version"])
@@ -118,6 +159,27 @@ def _sale(hub, who="dr-amara", **data):
             data[k] = {"reference": data[k]}
     rec = hub.create_record(M(hub, who), "Sale", data)
     return f"Sale/{rec['id']}"
+
+
+def _entry(hub, patient, on, *lines, memo="", who="dr-amara"):
+    """An entry of ``(account, amount_in, amount_out[, note])`` lines."""
+    rows = [{"account": {"reference": a}, **({"amount_in": i} if i else {}), **({"amount_out": o} if o else {}),
+             **({"note": rest[0]} if rest else {})} for a, i, o, *rest in lines]
+    rec = hub.create_record(M(hub, who), "Entry", {"memo": memo, "patient": {"reference": patient}, "on": on,
+                                                   "lines": rows})
+    return f"Entry/{rec['id']}"
+
+
+def _books(hub):
+    """Two accounts and three entries: cash in the east, sales in the west."""
+    _types(hub)
+    _type(hub, ENTRY, "Entry")
+    p1, p2 = _patients(hub)
+    cash, sales = _account(hub, p2, "east", "Cash"), _account(hub, p2, "west", "Sales")
+    _entry(hub, p1, "2026-01-05", (cash, "10.00", None), (sales, None, "10.00"), memo="first")
+    _entry(hub, p2, "2026-01-20", (cash, "2.50", None), (sales, None, "2.00"), (sales, None, "0.50"))
+    _entry(hub, p2, "2026-02-03", (sales, "1.00", None, "fix"), (cash, None, "1.00"))
+    return p1, p2, cash, sales
 
 
 def _widget(**kw):
@@ -366,6 +428,239 @@ def test_a_view_s_numbers_say_only_what_can_be_worked_out(hub):
     assert any("compares fields with values and today" in p
                for p in _problems(hub, kind="count", measure="sum(amount)", where="record.amount > record.qty + 1"))
     assert _problems(hub, kind="line", x="placed_on:year", series="account.region", measure="sum(lines.*.amount)") == []
+
+
+# ---------------------------------------------------------------------------------------------- a table's rows
+CASH, SALES = "Account (ACX-1)", "Account (ACX-2)"  # the accounts by their titles, as _books makes them
+
+
+def test_a_widget_counts_a_tables_rows_and_nets_two_of_its_columns(hub):
+    _books(hub)
+    rows = dict(type="Entry", rows="lines")
+    net = "sum(lines.*.amount_in - lines.*.amount_out)"
+    assert _show(hub, "dr-amara", kind="count", **rows)["number"] == 7
+    assert _show(hub, "dr-amara", kind="count", type="Entry")["total"] == 3  # without rows: the records
+    w = _show(hub, "dr-amara", kind="chart", group_by="lines.*.account", measure=net, **rows)
+    assert w["counts"] == {CASH: Decimal("11.50"), SALES: Decimal("-11.50")} and w["aside"] is None
+    assert w["texts"][CASH] == "11.50 CAD" and w["total"] == 7
+    by_region = _show(hub, "dr-amara", kind="chart", group_by="lines.*.account.region", measure=net, **rows)
+    assert by_region["counts"] == {"East": Decimal("11.50"), "West": Decimal("-11.50")}
+    assert _show(hub, "dr-amara", kind="count", measure=net, **rows)["number"] == Decimal("0.00")  # it balances
+    assert _show(hub, "dr-amara", kind="count", measure="sum(lines.*.amount_in)", where="record.on >= '2026-02-01'",
+                 **rows)["number"] == Decimal("1.00")
+    assert _show(hub, "dr-amara", kind="count", where="it.note == 'fix'", **rows)["number"] == 1
+    assert _show(hub, "dr-amara", kind="count", where="it.amount_out > 1 and record.memo == 'first'",
+                 **rows)["number"] == 1
+    assert _show(hub, "dr-amara", kind="count", measure="avg(lines.*.amount_in)", **rows)["number"] == \
+        Decimal("4.50")  # of the three rows with an amount in
+    line = _show(hub, "dr-amara", kind="line", x="on:month", series="lines.*.account", measure=net, **rows)["line"]
+    assert line["x"] == ["Jan 2026", "Feb 2026"]
+    assert {s["name"]: s["values"] for s in line["series"]} == {
+        CASH: [Decimal("12.50"), Decimal("-1.00")], SALES: [Decimal("-12.50"), Decimal("1.00")]}
+    # each row's projection, grouped in Python, gives the database's groups
+    one, _ = _widget(kind="chart", group_by="lines.*.account.region", measure=net, **rows)
+    rt = hub.record_type("Entry")
+    cols = vq.columns_of(hub.record_type, rt, one)
+    today = hub.engine.now().date().isoformat()
+
+    def pipe(**kw):
+        return vq.Pipeline(hub, M(hub, "dr-amara"), rt, today=today, rows=cols["rows"]).build(cols, None, **kw)
+    each = list(hub.db.records.aggregate(pipe(group=False)))
+    assert len(each) == 7 and all(set(r) == {"g", "s", "x", "m", "h"} for r in each)
+    assert _norm(vq.group_rows(each)) == _norm(list(hub.db.records.aggregate(pipe())))
+
+
+def test_the_rows_of_a_record_withheld_are_not_counted_and_the_widget_says_so(hub):
+    p1, _, cash, sales = _books(hub)
+    _lockbox(hub, p1, withhold_classes=["clinical"], allow_members=[{"reference": "Practitioner/dr-amara"}])
+    rows = dict(type="Entry", rows="lines", measure="sum(lines.*.amount_in - lines.*.amount_out)")
+    assert _show(hub, "dr-amara", kind="count", **rows)["aside"] is None
+    noor = _show(hub, "noor", kind="chart", group_by="lines.*.account", **rows)  # she reads no accounts: their ids
+    assert noor["counts"] == {cash: Decimal("1.50"), sales: Decimal("-1.50")} and noor["total"] == 5
+    assert noor["aside"] == "1 record withheld from you at its subject's request is not counted"
+    # what the condition reads of a withheld record is not shown either: it is still said, not counted
+    assert _show(hub, "dr-liam", kind="count", where="record.memo == 'first'", **rows)["number"] == Decimal("0.00")
+    assert _show(hub, "noor", kind="chart", group_by="lines.*.account.region", **rows)["note"] == \
+        "needs access to billing records"
+
+
+def test_a_widget_over_rows_says_what_it_cannot_count(hub):
+    _books(hub)
+    e = dict(type="Entry")
+    cases = [
+        (dict(kind="table", rows="lines"), "rows is for a number, a bar chart or a line chart of records"),
+        (dict(kind="count", rows=["lines"]), "rows is the name of one of the type's tables"),
+        (dict(kind="count", rows="memo"), "rows: Entry has no table 'memo' (its tables: lines)"),
+        (dict(kind="count", rows="lines", measure="sum(qty)"), "each row of Lines is counted once"),
+        (dict(kind="count", rows="lines", measure="avg(lines.*.amount_in - lines.*.amount_out)"),
+         "a net of two fields is summed"),
+        (dict(kind="count", rows="lines", measure="sum(lines.*.amount_in - lines.*.count)"),
+         "a net is of two decimal fields or two number fields"),
+        (dict(kind="count", measure="sum(lines.*.amount_in - lines.*.amount_out)"),
+         "a net of a table's columns is worked out row by row: say rows = 'lines'"),
+        (dict(kind="chart", group_by="lines.*.account.region"), "followed to the record it names row by row"),
+        (dict(kind="chart", rows="lines", group_by="lines.*.nothing"), "Lines has no column 'nothing'"),
+        (dict(kind="chart", rows="lines", group_by="lines.*.note.x"), "is a string column, not a reference"),
+        (dict(kind="count", where="it.note == 'x'"), "this widget counts no rows"),
+    ]
+    for kw, says in cases:
+        problems = _problems(hub, **e, **kw)
+        assert any(says in p for p in problems), (kw, problems)
+    assert _problems(hub, kind="line", rows="lines", x="lines.*.account", measure="sum(lines.*.count)", **e)
+    assert _problems(hub, kind="count", rows="lines", measure="sum(lines.*.count)", where="it.count > 1", **e) == []
+    src = '''id = "books"
+title = "Books"
+
+[[widget]]
+kind = "chart"
+type = "Entry"
+where = "it.note != 'fix'"
+rows = "lines"
+measure = "sum(lines.*.amount_in - lines.*.amount_out)"
+group_by = "lines.*.account"
+'''
+    assert viewmod.to_toml(viewmod.doc_of(src)) == src
+    assert viewmod.parse(src, hub).widgets[0]["rows_of"] == "lines"
+
+
+# ---------------------------------------------------------------------------------------------- one record, a period
+BOOKS_OF = '''id = "patient-books"
+title = "Books"
+of = "Patient"
+period = true
+
+[[widget]]
+kind = "chart"
+title = "Balances"
+type = "Entry"
+where = "record.on <= period.through"
+rows = "lines"
+measure = "sum(lines.*.amount_in - lines.*.amount_out)"
+group_by = "lines.*.account"
+
+[[widget]]
+kind = "count"
+title = "In before it"
+type = "Entry"
+where = "record.on <= period.before"
+rows = "lines"
+measure = "sum(lines.*.amount_in)"
+
+[[widget]]
+kind = "table"
+title = "Entries"
+type = "Entry"
+where = "record.on >= period.from and record.on <= period.through and record.memo != of.name"
+
+[[widget]]
+kind = "table"
+title = "Signed"
+source = "signatures"
+type = "Entry"
+'''
+
+HOUSEHOLD = '''id = "Household"
+extends = "Subject"
+key = "HHX"
+data_class = "clinical"
+[[field]]
+name = "name"
+'''
+NOTE = '''id = "Note"
+key = "NTX"
+data_class = "clinical"
+[[field]]
+name = "text"
+[[field]]
+name = "about"
+type = "reference"
+target = ["Household"]
+rel = "subject"
+'''
+NOTES_OF = '''id = "household-notes"
+title = "Notes"
+of = "Household"
+
+[[widget]]
+kind = "count"
+type = "Note"
+
+[[widget]]
+kind = "chart"
+type = "Note"
+group_by = "text"
+'''
+
+
+def test_a_view_of_one_record_counts_what_is_about_it_over_its_period(hub):
+    p1, p2, cash, sales = _books(hub)
+    amara = M(hub, "dr-amara")
+    feb = [e for e in hub.search_records(amara, "Entry", limit=None) if e["on"] == "2026-02-03"][0]
+    jan = [e for e in hub.search_records(amara, "Entry", limit=None) if e["on"] == "2026-01-05"][0]
+    hub.sign_record(amara, f"Entry/{feb['id']}", "checked")
+    hub.sign_record(amara, f"Entry/{jan['id']}", "checked")
+    v = viewmod.parse(BOOKS_OF, hub)
+    assert (v.of, v.period, v.nav) == ("Patient", True, False)  # it opens on a patient, in no sidebar
+    ctx = viewmod.context(hub, amara, v, p2, "2026-02-01", "2026-02-28")
+    assert ctx["period"] == {"from": "2026-02-01", "through": "2026-02-28", "before": "2026-01-31"}
+    bal, before, entries, signed = viewmod.compute(hub, amara, v, ctx)
+    assert bal["computed"] and bal["counts"] == {CASH: Decimal("1.50"), SALES: Decimal("-1.50")}  # p2's alone
+    assert before["number"] == Decimal("2.50")  # what came in before February
+    assert [r["on"] for r in entries["rows"]] == ["2026-02-03"]  # a table, filtered in Python, agrees
+    assert [r["record"] for r in signed["rows"]] == [f"Entry/{feb['id']}"]  # sign-offs on what is about p2
+    jan_bal = viewmod.compute(hub, amara, v, viewmod.context(hub, amara, v, p1, "2026-01-01", "2026-01-31"))[0]
+    assert jan_bal["counts"] == {CASH: Decimal("10.00"), SALES: Decimal("-10.00")}
+    # a view of a type is opened on a record of a type under it, named by either, in the database and in Python
+    _type(hub, HOUSEHOLD, "Household")
+    _type(hub, 'id = "Family"\nextends = "Household"\n', "Family")
+    fam, other = (f"Family/{hub.create_record(amara, 'Family', {'name': n})['id']}" for n in ("Okafor", "Fraser"))
+    _type(hub, NOTE, "Note")
+    for text, about in (("a", fam), ("b", fam), ("c", other)):
+        hub.create_record(amara, "Note", {"text": text, "about": {"reference": about}})
+    notes = viewmod.parse(NOTES_OF, hub)
+    ctx = viewmod.context(hub, amara, notes, "Household/" + fam.split("/")[1])  # named by the type above it
+    assert ctx["ref"] == fam and ctx["about"] == [fam, "Household/" + fam.split("/")[1], "Subject/" + fam.split("/")[1]]
+    listed, counted = viewmod.compute(hub, amara, notes, ctx)
+    assert listed["total"] == 2 and counted["counts"] == {"a": 1, "b": 1}
+    # opened for no record, each widget says to choose one; a record it is not of, or a day that is none, is refused
+    assert {w["note"] for w in viewmod.compute(hub, amara, v)} == {"it is of one patient: open it from that "
+                                                                  "patient's page"}
+    for of, a, b, says in [(cash, None, None, "this view is of one patient, and"),
+                           ("Patient/nobody", None, None, "there is no Patient/nobody"),
+                           (p1, "2026-02-30", None, "a period's days are dates"),
+                           (p1, "2026-03-01", "2026-02-01", "a period runs from a day to one on or after it")]:
+        with pytest.raises(ValueError, match=says):
+            viewmod.context(hub, amara, v, of, a, b)
+    year = viewmod.context(hub, amara, v, p1)["period"]  # left out: the year so far
+    today = hub.engine.now().date()
+    assert year == {"from": f"{today.year}-01-01", "through": today.isoformat(), "before": f"{today.year - 1}-12-31"}
+
+
+def test_a_view_of_one_record_says_what_it_cannot_show(hub):
+    _books(hub)
+    head = 'id = "x"\ntitle = "X"\n'
+    entry = '\n[[widget]]\nkind = "count"\ntype = "Entry"\n'
+    cases = [
+        (head + 'of = "Patient"\nnav = true\n' + entry, "nav: a view of one record opens on that record's page"),
+        (head + 'of = "Patient"\n\n[[widget]]\nkind = "count"\nsource = "items"\n',
+         "a view of one Patient shows records and sign-offs about it, not work items or runs"),
+        (head + entry + 'where = "of.name == record.memo"\n',
+         "of is the record a view is of, and this view is of none"),
+        (head + entry + 'where = "record.on >= period.from"\n', "period is the view's period, and this view has none"),
+        (head + 'period = true\n' + entry + 'where = "record.on >= period.start"\n',
+         "a period is read as period.from, period.through or period.before"),
+        (head + 'of = "Account"\n' + entry, "of: a view is of a record work is about (Patient); Account is not "
+                                            "one"),
+        (head + 'of = "Nothing"\n' + entry, "of: there is no record type 'Nothing'"),
+        (head + 'of = "Patient"\n' + entry + 'measure = "sum(qty)"\nwhere = "of"\n',
+         "compares of's fields with values, not of itself"),
+        (head + 'period = "yes"\n' + entry, "period: true or false"),
+    ]
+    for src, says in cases:
+        with pytest.raises(viewmod.DefinitionError) as exc:
+            viewmod.parse(src, hub)
+        assert any(says in p for p in exc.value.problems), (src, exc.value.problems)
+    assert viewmod.to_toml(viewmod.doc_of(BOOKS_OF)) == BOOKS_OF  # read and written back, it reads the same
 
 
 @pytest.mark.parametrize("unit,keys,labels", [

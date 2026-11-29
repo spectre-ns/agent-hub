@@ -567,9 +567,17 @@ def tools(hub, sid: str, member: dict) -> list[dict]:
     for v in _views(hub, sid):
         if v.roles and not mine & set(v.roles):
             continue
+        props, req = {}, []
+        if v.of:  # a view of one record: which, and (over a period) the days
+            props["of"] = {"type": "string", "description": f"the {v.of} it is of (Type/id)"}
+            req.append("of")
+        if v.period:
+            props["from"] = {"type": "string", "format": "date", "description": "the period's first day (left out: "
+                                                                                 "the first of the year)"}
+            props["through"] = {"type": "string", "format": "date", "description": "its last day (left out: today)"}
         add({"name": f"view_{slug(v.id)}", "title": v.title,
              "description": f"The {v.title} view: " + (v.summary or "its widgets, as you may see them") + ".",
-             "inputSchema": _obj({}), "annotations": {**READ, "title": v.title}, "_call": ("view", v.id)})
+             "inputSchema": _obj(props, req), "annotations": {**READ, "title": v.title}, "_call": ("view", v.id)})
     return out
 
 
@@ -874,7 +882,11 @@ def _run(hub, sid, member, what, target, a, seq, how) -> dict:
     if what == "view":
         v = hub.view(target)
         out = []
-        for w in viewmod.compute(hub, member, v):
+        try:
+            ctx = viewmod.context(hub, member, v, a.get("of"), a.get("from"), a.get("through"))
+        except ValueError as exc:
+            raise Refused(str(exc)) from None
+        for w in viewmod.compute(hub, member, v, ctx):
             d = {"title": w.get("title"), "kind": w["kind"], "source": w["source"], "total": w["total"],
                  "note": w.get("note")}
             rows = w.get("rows") or [r for g in (w.get("groups") or {}).values() for r in g]

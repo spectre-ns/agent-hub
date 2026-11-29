@@ -23,6 +23,9 @@ answer that becomes a record, an engine calling the API.
     when = ["sent"]               #   given by the write that puts the record in one of these states (default: when it
                                   #   is made). A numbered record keeps its number and is never converted into another
                                   #   type: no number is skipped or given twice
+    scope = "account"             #   optional: a required reference to one type; each record it names has a series of
+                                  #   its own, counting from 1. A numbered record keeps it. A number is then unique only
+                                  #   within its scope, so a record is found by its key, not by its number alone
     reverses = "reversal_of"      # a reference field to this same type: a record corrects one in a final state (below)
                                   #   by reversing it. It reverses one that is final, that nothing else reverses, and
                                   #   which one never changes. The core copies the record's values into the new one's
@@ -66,6 +69,9 @@ answer that becomes a record, an engine calling the API.
     source = "consent_source"     #   where it came from (empty: it was never recorded, so it does not hold);
     withdrawn = "consent_withdrawn"   # a date field: withdrawn on or before today, it no longer holds;
     lasts = { express = "", implied = "2y" }   # the kinds that count, and how long each lasts ("": until withdrawn)
+    contact = "email"             # a message sent to a record of it goes to this field's address (copied onto the
+                                  #   message when it is queued); a table names one per channel, { fax = "fax" }. A
+                                  #   message on such a channel to a record with no address there is refused
     layout = "page"               # "record" (the default) or "page": its formatted text is the page, read first, with
                                   #   the other fields and the controls in a bar above it, and edited in place
     alert = false                 # show active records of this type in a banner on the subject's page
@@ -250,7 +256,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from . import decimals, expr
-from .workflows import DefinitionError
+from .workflows import NAMED_EDITORS, NAMED_MEMBERS, DefinitionError
 
 TYPE_ID = re.compile(r"[A-Za-z][A-Za-z0-9\-]*")
 # A type's key: the start of its records' keys (T1-12, ENG-3), as a Jira project's key starts its issues'.
@@ -362,10 +368,12 @@ class RecordType:
     layout: str = "record"   # "page": its formatted text is the page, with its fields and controls in a bar above
     standard: str | None = None  # "fhir-r4": its records are FHIR R4 resources (exported as FHIR); None: its own shape
     consent: dict | None = None  # {"kind", "date", "source", "withdrawn": paths, "lasts": {kind: "2y" or ""}}
+    contact: dict = field(default_factory=dict)  # {channel or "*": path}: where a message to a record of it goes
     booking: dict = field(default_factory=dict)  # a Booking type's [booking]: see _check_booking
     workflow: dict | None = None  # {"id", "when"}: the workflow a new record of it starts, about it (_check_workflow)
     unique: list[list[str]] = field(default_factory=list)  # keys (field names) no two of its records share (_check_unique)
-    number: dict | None = None  # [number]: {field, path, pattern, date (a field's name, or None), when}: _check_number
+    number: dict | None = None  # [number]: {field, path, pattern, date (a field's name, or None), when, scope,
+    #   scope_path}: _check_number
     reverses: dict | None = None  # {field, path}: the reference to the final record of its type this one reverses
     covers: list[str] = field(default_factory=list)  # part types a signature on it covers, and its lock reaches
     period: dict | None = None  # [period]: {closed_by, date, path, scope, scope_path}: _check_period
@@ -486,7 +494,7 @@ KEYS = {
          "field", "lifecycle", "summary", "signature", "abstract", "extends", "base", "title", "short_title", "screen", "parent",
          "part_of", "slug", "link", "key",
          "navigator", "layout", "standard", "consent", "booking", "workflow", "unique", "number", "reverses", "covers",
-         "period", "closing", "check"},
+         "period", "closing", "check", "contact"},
     "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "labels", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
               "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph"},
@@ -495,13 +503,13 @@ KEYS = {
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
                    "check", "stamp"},
     "check": {"when", "must", "message"},
-    "signature": {"meaning", "roles", "states", "moves_to", "readers"},
+    "signature": {"meaning", "roles", "states", "moves_to", "readers", "not_by"},
     "link": {"rel", "label", "to", "many", "help", "back"},
     "screen": {"id", "on", "tab", "fields", "label"},
     "tab": {"label", "fields"},
     "navigator": {"tops", "hide"},
     "consent": {"kind", "date", "source", "withdrawn", "lasts"},
-    "number": {"field", "pattern", "date", "when"},
+    "number": {"field", "pattern", "date", "when", "scope"},
     "period": {"closed_by", "date", "scope"},
     "closing": {"through", "states", "scope"},
     "booking": {"marked", "overbook", "overbook_label", "overbook_reason", "overbook_priority", "request",
@@ -709,6 +717,30 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     if typ == "reference" and not f["rel"]:
         f["rel"] = name
     return f, []
+
+
+def _signature_not_by(meaning: str, raw, fields: list[dict], problems: list) -> list[str]:
+    """A signature's ``not_by``: who may not sign it, by the record's people (``Hub.not_by_refusal``):
+    ``record.editors``, ``record.<reference field>.editors``, ``record.<member field>``."""
+    names = [raw] if isinstance(raw, str) else raw if raw is not None else []
+    where = f"signature {meaning!r}: not_by"
+    if not _strings(names):
+        problems.append(f"{where} is a list of names")
+        return []
+    byname = {f["name"]: f for f in fields}
+    out = []
+    for n in names:
+        ed, mem = NAMED_EDITORS.fullmatch(n), NAMED_MEMBERS.fullmatch(n)
+        f = byname.get((ed or mem).group(1)) if (ed or mem) and n != "record.editors" else None
+        if n == "record.editors" or (ed and f and f["type"] == "reference") or (mem and f and f["type"] == "member"):
+            out.append(n)
+        elif ed or mem:
+            problems.append(f"{where}: {n} names {'no field' if not f else 'a ' + f['type'] + ' field'}; it is "
+                            f"record.<reference field>.editors or record.<member field>")
+        else:
+            problems.append(f"{where}: {n!r} is not one of record.editors, record.<reference field>.editors or "
+                            f"record.<member field> (run and a step's id are a workflow's)")
+    return out
 
 
 def _check_graphs(rt) -> list[str]:
@@ -1062,7 +1094,8 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
             if lc is not None and st not in lc["states"]:
                 problems.append(f"signature {meaning!r}: {st!r} is not one of its states")
         sigs.append({"meaning": meaning, "roles": list(roles), "states": list(states), "moves_to": g.get("moves_to"),
-                     "readers": g.get("readers") is True})  # readers: everyone who reads it is asked to sign it
+                     "readers": g.get("readers") is True,  # readers: everyone who reads it is asked to sign it
+                     "not_by": _signature_not_by(meaning, g.get("not_by"), fields, problems)})
         if "readers" in g and not isinstance(g["readers"], bool):
             problems.append(f"signature {meaning!r}: readers is true or false")
         if g.get("moves_to") and (lc is None or g["moves_to"] not in lc["states"]):
@@ -1157,6 +1190,8 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
         rt.layout = layout
     if doc.get("consent") is not None:
         problems += _check_consent(rt, doc["consent"])
+    if doc.get("contact") is not None:
+        problems += _check_contact(rt, doc["contact"])
     if doc.get("booking") is not None:
         problems += _check_booking(rt, doc["booking"])
     if doc.get("workflow") is not None:
@@ -1323,9 +1358,18 @@ def _check_number(rt: RecordType, raw) -> list[str]:
     for st in when if rt.lifecycle else []:
         if st not in states:
             out.append(f"number.when: {st!r} is not one of its states ({', '.join(states)})")
+    sf, more = _scope_of(rt, raw, "number")
+    out += more
+    if sf is not None and len(sf.get("target") or []) != 1:
+        out.append(f"number.scope: {sf['name']} refers to {' or '.join(sf.get('target') or ['any record'])}; a scope "
+                   f"names one type, whose records each have a series of their own")
+    elif sf is not None and not sf.get("required"):
+        out.append(f"number.scope: {sf['name']} is required: a record is numbered in its {sf['label'].lower()}'s "
+                   f"series, so it names one")
     if not out:
         f["by"] = "workflow"  # off every form and every tool's input: the hub alone writes it
-        rt.number = {"field": f["name"], "path": f["path"], "pattern": pattern, "date": dated, "when": list(when)}
+        rt.number = {"field": f["name"], "path": f["path"], "pattern": pattern, "date": dated, "when": list(when),
+                     "scope": sf["name"] if sf else None, "scope_path": sf["path"] if sf else None}
     return out
 
 
@@ -1690,6 +1734,29 @@ def _check_consent(rt: RecordType, c) -> list[str]:
             out.append(f"consent.lasts.{kind}: how long it lasts, like \"2y\" or \"6m\" (\"\" for until withdrawn)")
     if not out:
         rt.consent = {**paths, "lasts": dict(lasts)}
+    return out
+
+
+def _check_contact(rt: RecordType, c) -> list[str]:
+    """``contact``: the field a message to one of its records goes to, for every channel (a field's name) or one per
+    channel (a table of channel = field). Each is a string field holding one address. Sets ``rt.contact``."""
+    named = {"*": c} if isinstance(c, str) else c
+    if not isinstance(named, dict) or not named:
+        return ['contact: the field a message to one of its records goes to ("email"), or one per channel '
+                '({ fax = "fax", email = "email" })']
+    out, paths = [], {}
+    for ch, fname in named.items():
+        where = "contact" if ch == "*" else f"contact.{ch}"
+        if ch != "*" and not (isinstance(ch, str) and ch.replace("-", "").replace("_", "").isalnum()):
+            out.append(f"{where}: a channel is a name like fax or email: letters, digits, - and _")
+            continue
+        f = rt.field(str(fname or "")) if isinstance(fname, str) else None
+        if not f or f["type"] not in ("string", "text") or f.get("list") or "*" in f["path"]:
+            out.append(f"{where}: name the string field that holds its address ({fname!r} is not one)")
+        else:
+            paths[ch] = f["path"]
+    if not out:
+        rt.contact = paths
     return out
 
 

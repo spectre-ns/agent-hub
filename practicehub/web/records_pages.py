@@ -116,6 +116,9 @@ class RecordPages:
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/new", self.page_record_new)
         R("GET", r"/create", self.page_create)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/export", self.page_export_list)  # before a record's own page
+        R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/import", self.page_import)
+        R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/import", self.post_import)
+        R("POST", r"/api/records/(?P<rtype>[A-Za-z][\w]*)/(?:\$|%24)import", self.api_import)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/export", self.page_export_record)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/trace", self.get_trace)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)", self.page_record)
@@ -222,6 +225,116 @@ class RecordPages:
         return self._export_page(req, f"Export {self._lower(rt.plural)}", f"Export {what}, with the list's columns, "
                                  "id, status and dates:", picks,
                                  [("/records", "Records"), (f"/records/{rtype}", rt.plural), (None, "Export")])
+
+    # ------------------------------------------------------------------------------------------ import
+    # Records from a file, as a mapping says (practicehub/importer.py): every row checked as a form's write is, and
+    # nothing written if any row has a problem. A dry run first is the default.
+    def may_import(self, me, rtype) -> bool:
+        rt = self.hub.record_type(rtype)
+        return bool(rt and not rt.abstract and me.get("kind") != "agent" and rtype not in self.hub.member_types()
+                    and self.hub.may_write(me, rtype))
+
+    def _import_page(self, req, rtype, *, mapping: str | None = None, dry: bool = True, flash: str = "",
+                     code: int = 200) -> str:
+        from .server import Rendered
+        from .. import importer
+        me, hub = req["me"], self.hub
+        rt = hub.record_type(rtype)
+        if not rt or rt.abstract or rtype in hub.member_types():
+            raise NotFound(f"there is no record type {rtype} to import")
+        if not self.may_import(me, rtype):
+            raise Denied(f"{me['name']} may not import {rt.plural.lower()}")
+        text = importer.template(rt) if mapping is None else mapping
+        body = (f'<div data-modal-body>{flash}<form method="post" action="/records/{e(rtype)}/import" '
+                f'enctype="multipart/form-data" class="card stack" id="import">'
+                f'<p class="muted">Bring {e(self._lower(rt.plural))} in from a CSV file (or NDJSON, a JSON object a '
+                f'line). Each row is checked as a form\'s change is; if any row has a problem, nothing is written and '
+                f'each one is listed. A blank cell leaves its field as it is.</p>'
+                f'<label>Mapping <span class="muted">(which column fills which field, and how a row finds a '
+                f'{e(self._lower(rt.label))} already there)</span><textarea class="mono" name="mapping" '
+                f'rows="{min(18, text.count(chr(10)) + 2)}" spellcheck="false">{e(text)}</textarea></label>'
+                f'<label>File<input type="file" name="file" required accept=".csv,.ndjson,.jsonl,.txt,text/csv">'
+                f'</label><label class="check"><input type="checkbox" name="dry_run" value="1"'
+                f'{" checked" if dry else ""}> Check only: say what it would do, and write nothing</label>'
+                f'<div class="filters"><button class="primary">Import</button>'
+                f'<a class="btn secondary" href="/records/{e(rtype)}" data-modal-close>Cancel</a></div>'
+                f'</form></div>')
+        page = self.layout(req, f"Import {self._lower(rt.plural)}", body,
+                           crumbs=[("/records", "Records"), (f"/records/{rtype}", rt.plural), (None, "Import")])
+        if code != 200:
+            raise Rendered(code, page)
+        return page
+
+    def page_import(self, req, rtype):
+        return self._import_page(req, rtype)
+
+    @staticmethod
+    def _import_form(form: dict) -> tuple[str, bytes, str, bool]:
+        """The mapping (a field, or a file), the data file, its name, and whether it is a dry run."""
+        mapping = form.get("mapping")
+        if isinstance(mapping, tuple):
+            mapping = mapping[2].decode("utf-8", "replace")
+        f = form.get("file")
+        if not isinstance(f, tuple) or not f[2]:
+            raise Invalid("choose the file to import")
+        return str(mapping or ""), f[2], f[0] or "", str(form.get("dry_run") or "").lower() in ("1", "true", "on",
+                                                                                              "yes")
+
+    def post_import(self, req, rtype):
+        from .. import importer
+        me, hub = req["me"], self.hub
+        form = multipart(req)
+        mapping = form.get("mapping") if isinstance(form.get("mapping"), str) else None
+        try:
+            mapping, data, name, dry = self._import_form(form)
+            got = importer.run(hub, me, mapping, data, name=name, dry_run=dry, of=rtype)
+        except Invalid as exc:
+            said = [p for p in exc.problems or [] if p != str(exc)]
+            flash = (f'<div class="flash error" role="alert"><p>{e(str(exc))}</p>'
+                     + (f'<ul>{"".join(f"<li>{e(p)}</li>" for p in said)}</ul>' if said else "") + '</div>')
+            return self._import_page(req, rtype, mapping=mapping, dry=True, flash=flash, code=422)
+        rt = hub.record_type(rtype)
+        counts = ", ".join(f"{len(got[k])} {k}" for k in ("created", "updated", "unchanged", "skipped") if got[k])
+        rows = f"{got['rows']} row{'' if got['rows'] == 1 else 's'}"
+        if got["problems"]:
+            flash = (f'<div class="flash error" role="alert"><p>Nothing was imported: {len(got["problems"])} of '
+                     f'{got["records"]} {e(self._lower(rt.plural if got["records"] != 1 else rt.label))} have a '
+                     f'problem. Put them right in the file and try again.</p><ul>'
+                     + "".join(f"<li>{e(p)}</li>" for p in got["problems"]) + "</ul></div>")
+            return self._import_page(req, rtype, mapping=mapping, dry=dry, flash=flash, code=422)
+        if got["dry_run"]:
+            flash = (f'<div class="flash info" role="status"><p>Every row is in order: the {rows} would '
+                     f'give {e(counts or "no change")}. Nothing was written; choose the file again and clear '
+                     f'<b>Check only</b> to import it.</p></div>')
+            return self._import_page(req, rtype, mapping=mapping, dry=False, flash=flash)
+        def listed(k, words):
+            refs = got[k]
+            if not refs:
+                return ""
+            def title(r):
+                return hub.short_title(hub.redact(me, hub.records.read(*r.split("/", 1))) or {})
+            items = "".join(f'<li><a href="{e(self.record_href(r))}">{e(title(r))}</a></li>' for r in refs[:50])
+            more = f'<p class="muted">and {len(refs) - 50} more</p>' if len(refs) > 50 else ""
+            return f"<h2>{e(words)} ({len(refs)})</h2><ul>{items}</ul>{more}"
+        body = (f'<div class="flash info" role="status"><p>Import {got["import"]}: {rows} of '
+                f'{e(got["file"]["name"])} gave {e(counts or "no change")}. The file is kept with the import.</p></div>'
+                + listed("created", "Created") + listed("updated", "Changed")
+                + f'<p><a class="btn secondary" href="/records/{e(rtype)}">Back to {e(self._lower(rt.plural))}</a> '
+                  f'<a class="btn secondary" href="/records/{e(rtype)}/import">Import another file</a></p>')
+        return self.layout(req, f"Imported {self._lower(rt.plural)}", body,
+                           crumbs=[("/records", "Records"), (f"/records/{rtype}", rt.plural), (None, "Imported")])
+
+    def api_import(self, req, rtype):
+        """Records from a file: multipart/form-data with ``mapping`` (TOML, a field or a file; its type is this one
+        when it names none), ``file`` and ``dry_run`` (1: only check). What it did, or with any row's problem the
+        same report as a 422, nothing written (``importer.run``)."""
+        from .server import Rendered, _json
+        from .. import importer
+        mapping, data, name, dry = self._import_form(multipart(req))
+        got = importer.run(self.hub, req["me"], mapping, data, name=name, dry_run=dry, of=rtype)
+        if got["problems"]:
+            raise Rendered(422, _json(got).decode(), headers={"Content-Type": "application/json"})
+        return got
 
     def page_export_subject(self, req, pid):
         """A subject's whole file: what a person asks for under PHIA, or what goes to the clinic taking over care."""
@@ -1145,6 +1258,9 @@ class RecordPages:
         qs = f"?q={urllib.parse.quote(q)}" if q else ""
         export = (f'<a class="btn secondary" href="/records/{e(rtype)}/export{e(qs)}" data-modal>Export</a>'
                   if recs or hub.is_policy_owner(me) else "")
+        if not linked and self.may_import(me, rtype):
+            export += f'<a class="btn secondary" href="/records/{e(rtype)}/import" data-modal>Import</a>'
+
         if linked:
             owner = hub.short_title(hub.redact(me, hub.records.read(*linked.split("/", 1))) or {})
             title = f"{rt.plural} linked to {owner}"
@@ -1909,10 +2025,12 @@ class RecordPages:
                           + self._value_html(f, rec) for f in prose)
                 + (f"<details class='advanced'><summary>All values</summary><table class='kv'>{adv_rows}</table>"
                    f"</details>" if adv_rows else "")]
-        tabs = [("details", "Details"), ("signatures", "Signatures"), ("links", "Linked"), ("history", "History"),
-                ("work", "Work")]
+        of_views = {f"view-{v.id}": v for v in hub.record_views(me, rtype)} if not (gone and gone.get("whole")) else {}
+        tabs = [("details", "Details"), *((t, v.title) for t, v in of_views.items()), ("signatures", "Signatures"),
+                ("links", "Linked"), ("history", "History"), ("work", "Work")]
         main.insert(0, '<nav class="tabs" aria-label="Sections">' + "".join(
-            f'<a href="?tab={t}"{" aria-current=page" if t == tab else ""}>{e(lbl)}</a>' for t, lbl in tabs) + "</nav>")
+            f'<a href="?tab={e(t)}"{" aria-current=page" if t == tab else ""}>{e(lbl)}</a>' for t, lbl in tabs)
+            + "</nav>")
         main.insert(1, '<h2 class="visually-hidden">' + e(dict(tabs)[tab] if tab in dict(tabs) else "Details") + "</h2>")
         locked = bool(lc and st in lc.get("locked", []))
         # a part's actions are addressed under its owner, like its page
@@ -2003,6 +2121,8 @@ class RecordPages:
                     main.append('<p class="muted">Some records are kept from your role and are not shown.</p>')
                 if not is_page:  # a page's comments are with its text (``live_parts``)
                     main.append(self.comments_section(me, rt, rec, ref))
+        elif tab in of_views:
+            main.append(self.view_of_html(req, me, of_views[tab], ref, keep={"tab": tab}))
         elif tab == "signatures":
             main.append(self._signatures_panel(me, rt, rec, ref, st, None if typed else kept, error))
         elif tab == "links":
@@ -2240,11 +2360,17 @@ class RecordPages:
         if rt.signatures:
             open_ = [g for g in rt.signatures if (not g["states"] or st in g["states"])
                      and (not g["roles"] or set(g["roles"]) & set(me["roles"]))]
+            kept_off = [(g, hub.not_by_refusal(g.get("not_by"), me, ref)) for g in open_]  # who may not sign it
+            kept_off = [(g, why) for g, why in kept_off if why]
+            open_ = [g for g in open_ if g not in [k for k, _ in kept_off]]
+            off = "".join(f"<p class='muted'>You do not sign it “{e(g['meaning'])}”: {e(why)}.</p>"
+                          for g, why in kept_off)
             if not open_:
                 need = "; ".join(f'“{g["meaning"]}”' + (f' by {" or ".join(g["roles"])}' if g["roles"] else "")
                                  + (f' while {" or ".join(g["states"])}' if g["states"] else "") for g in rt.signatures)
-                out.append(f"<p class='muted'>You cannot sign it now. It is signed: {e(need)}.</p>")
+                out.append(off or f"<p class='muted'>You cannot sign it now. It is signed: {e(need)}.</p>")
                 return "".join(out)
+            out.append(off)
             choice = "".join(
                 f'<label class="radio"><input type="radio" class="opt-input" name="meaning" value="{e(g["meaning"])}" required'
                 f'{" checked" if len(open_) == 1 or kept.get("meaning") == g["meaning"] else ""}> “{e(g["meaning"])}”'
@@ -2623,17 +2749,56 @@ class RecordPages:
         if v is None:
             raise NotFound(f"there is no view {vid}")
         out = [f"<p class='muted'>{e(v.summary)}</p>"] if v.summary else []
-        out.append(self.view_widgets(req, me, v))
+        if v.of:  # a view of one record: which one, and over what days
+            out.append(self.view_of_html(req, me, v, req["query"].get("of") or None))
+        else:
+            out.append(self.view_widgets(req, me, v))
         owner = me["kind"] == "person" and hub.is_policy_owner(me)
         tree = next((w.get("type") for w in v.widgets if w.get("kind") == "tree"), None) if hasattr(v, "widgets") else None
         return self.layout(req, v.title, "".join(out), subnav=self.navigator(me, tree) if tree else "",
                            actions=f'<a class="btn" href="/define/views/{e(vid)}">Change this view</a>' if owner else "")
 
-    def view_widgets(self, req, me, v, *, live: bool = True) -> str:
-        """A view's widgets, computed for this member: on its grid when it has one (a widget without a place goes
-        below, in order), else one after another. ``live=False`` (the editor's preview): nothing in it moves records."""
+    def view_of_html(self, req, me, v, ref: str | None, *, keep: dict | None = None) -> str:
+        """A view of one record over a period: on the record's page (``keep``: what its address keeps, the tab),
+        its period to choose; on its own page, the record too (one of those the member reads)."""
         from .. import views as viewmod
-        computed = viewmod.compute(self.hub, me, v)
+        q = req["query"]
+        vt = self.hub.record_type(v.of)
+        label = vt.label if vt else v.of
+        ctx, problem = None, ""
+        try:
+            ctx = viewmod.context(self.hub, me, v, ref, q.get("from") or None, q.get("through") or None)
+        except (ValueError, Denied) as exc:
+            problem = str(exc)
+        fields = [f'<input type="hidden" name="{e(k)}" value="{e(x)}">' for k, x in (keep or {}).items()]
+        if keep is None and self.hub.may_read(me, v.of):
+            recs = self.hub.search_records(me, v.of, limit=200)
+            opts = "".join(f'<option value="{e(r["resourceType"])}/{e(r["id"])}"'
+                           + (" selected" if ctx and ctx.get("ref") == f"{r['resourceType']}/{r['id']}" else "")
+                           + f">{e(self.hub.short_title(r))}</option>" for r in recs)
+            fields.append(f'<label>{e(label)} <select name="of" required><option value="">Choose…</option>{opts}'
+                          f'</select></label>')
+        elif keep is None:
+            return f"<p class='muted'>This view is of one {e(label.lower())}, and you may not read them.</p>"
+        per = (ctx or {}).get("period") or {}
+        if v.period:
+            day = {k: per.get(k) or q.get(k, "") for k in ("from", "through")}
+            fields.append(f'<label>From <input type="date" name="from" value="{e(day["from"])}"></label>'
+                          f'<label>Through <input type="date" name="through" value="{e(day["through"])}"></label>')
+        form = (f'<form method="get" class="filters view-of" aria-label="What the view is of">{"".join(fields)}'
+                f'<button class="secondary">Show</button></form>') if v.period or keep is None else ""
+        flash = f'<div class="flash error" role="alert"><p>{e(problem)}</p></div>' if problem else ""
+        if ctx is None or not ctx.get("of"):
+            return form + flash + (f"<p class='muted'>Choose {e(a_an(label.lower()))} to see it.</p>" if not problem
+                                   else "")
+        return form + flash + self.view_widgets(req, me, v, ctx=ctx)
+
+    def view_widgets(self, req, me, v, *, live: bool = True, ctx: dict | None = None) -> str:
+        """A view's widgets, computed for this member: on its grid when it has one (a widget without a place goes
+        below, in order), else one after another. ``live=False`` (the editor's preview): nothing in it moves records.
+        ``ctx``: a view of one record over a period (``views.context``)."""
+        from .. import views as viewmod
+        computed = viewmod.compute(self.hub, me, v, ctx)
         if not any(w.get("grid") for w in computed):
             return "".join(self.view_widget(req, me, w, v.title, live=live) for w in computed)
         cells = []

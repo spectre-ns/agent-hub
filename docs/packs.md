@@ -14,6 +14,7 @@ skills/*.toml      what agents know how to do: instructions, and the shape of th
 blocks/*.toml      the first version of each block: python, prompt or engine steps workflows can reuse
 types/*.toml       the first version of each record type: fields, lifecycle, screens, signatures, key
 pack.py            optional Python: summaries, registration, actions, providers, guards, stand-in answers
+lib/*.py           optional, with pack.py: more of its code, a module a file
 ```
 
 Install a pack with `practicehub init --pack <name or path>`. Packs are looked up in `packs/`, or in
@@ -180,6 +181,7 @@ field = "number"                # a string field, not required: the hub writes i
 pattern = "INV-{year}-{seq:04}" # {seq} once ({seq:04}: at least four digits); {year}, {month}; letters, digits, - / . _
 date = "issued_on"              # the date it reads (default: the type's date); needed when the pattern names one
 when = ["sent"]                 # given by the move into one of these states (default: when the record is made)
+scope = "account"               # optional: a required reference to one type; each record it names counts from 1
 ```
 
 The number is the next in its series (each year or month the pattern names starts again at 1), taken in the write
@@ -187,6 +189,10 @@ that numbers the record, so a write that fails gives it back. It never changes, 
 that date, and a numbered record is never converted into another type: no number is skipped or given twice. A series
 goes on after the highest number its records already carry. Numbers are unique within the type, and find the record
 as its key does (not in the address). Only the hub's own record store numbers records.
+
+With `scope`, each record the scope names has a series of its own: an account's entries are numbered E-2026-0001
+on, and so are another account's. A numbered record keeps its scope. A number is then unique only within its scope,
+so it does not find a record alone; the record's key does.
 
 ### Words read from a file
 
@@ -443,6 +449,21 @@ or a tool (only an import that brings a record in as it was), so it always names
 form, it is not asked for, and it is one value (not a list, not the state). The move's checks read the record as
 stamped, so a check can keep two moves apart, as above.
 
+A signature may say who does not give it (`not_by`), by the record's own people: `record.editors` (whoever wrote the
+record as it stands), `record.<reference field>.editors` (whoever wrote a record it names) and `record.<member
+field>` (whoever that field names, one or a list):
+
+```toml
+[[signature]]
+meaning = "Reviewed"
+roles = ["manager", "partner"]
+not_by = ["record.editors", "record.prepared_by", "record.team"]
+```
+
+It holds wherever the signature is given: signing on the record page or the API, and a move that is signed with that
+meaning. The sign tab leaves out a meaning it keeps you from, and says why. A workflow step's `not_by` takes the same
+names.
+
 Conditions, here and everywhere, add, subtract, multiply and divide exactly (`0.1 + 0.2 == 0.3`), in brackets too;
 anything over a missing value or text is null, as is dividing by zero. `sum`, `min`, `max` and `count` read every
 item of a list (`sum(record.lines.*.amount)`), or a value or condition over each, `it` being the item
@@ -478,7 +499,8 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 | `where` | a condition over `record` (records) or `row` (the rest) |
 | `columns`, `sort`, `descending`, `limit` | a table's or list's columns, its order, and at most how many rows (25, up to 1000) |
 | `group_by` | a board's columns, a chart's bars |
-| `measure` | `sum(path)`, `avg(path)`, `min(path)` or `max(path)` (min and max also of a date); on a number, a chart or a line |
+| `measure` | `sum(path)`, `avg(path)`, `min(path)` or `max(path)` (min and max also of a date); on a number, a chart or a line; `sum(a - b)` a net of two |
+| `rows` | a table of the type (`"lines"`): a number, a chart or a line of records counts each of its rows once |
 | `x`, `series` | a line's date and what it draws a line for |
 | `workflow`, `role`, `status` | for work items and runs |
 | `links` | `[{ label, href }]` for `links` |
@@ -499,11 +521,58 @@ leaves it empty for the others. A value its subject withheld from the reader is 
 may not see (a hidden field, a type they may not read) shows "needs access to …" in place of a number. A hub whose
 records are kept in another store shows a note in place of these widgets.
 
+A widget with `rows = "lines"` counts each row of that table once, not each record; each row carries its record's
+fields. Its `group_by`, `x` and `series` may name a column of the table (`lines.*.account`) or a field one reference
+column reaches (`lines.*.account.group`), as well as the record's own fields, and its measure is a column of the
+rows: a field of the record is in each of its rows, so it is refused. `sum(lines.*.amount_in - lines.*.amount_out)`
+adds up the one less the other in each row, a missing side as 0 (two decimals or two numbers, in the same unit); a net
+of two fields of the record (`sum(paid - refunded)`) is summed the same way, and a net of a table's columns needs
+`rows`. In its `where`, `it` is the row and `record` the record it is in (`it.amount_out > 0 and record.on >=
+'2026-01-01'`). A record withheld from the reader as a whole adds none of its rows, and the widget says how many
+records it left out. One widget so gives the totals of an entry's lines by what each line names:
+
+```toml
+[[widget]]
+kind = "chart"
+type = "Entry"
+rows = "lines"
+group_by = "lines.*.account"
+measure = "sum(lines.*.amount_in - lines.*.amount_out)"
+```
+
 Sign-offs (`source = "signatures"`) list each signature on a record and each signed gate or hold decision: `at`,
 `by` (the person), `meaning`, `record`, `type`, `title`, `version`, `comment`, and, in a table or list, `current`
 (whether it still covers the record as it is now; not filtered or charted on). A chart or line of sign-offs counts
 them (`group_by = "by"`, `x = "at:month"`). The newest 5000 are read, and a record withheld from the reader as a
 whole is left out, with a note saying how many.
+
+### A view of one record, over a period
+
+A view may be of one record (`of`), a type work is about (a subject type), and may ask for a period (`period`):
+
+```toml
+id = "client-books"
+title = "Books"
+of = "Client"                 # a tab on each client's page; not in the sidebar
+period = true                 # From and Through to choose (left out: the year so far)
+
+[[widget]]
+kind = "chart"
+type = "Entry"
+rows = "lines"
+group_by = "lines.*.account"
+measure = "sum(lines.*.amount_in - lines.*.amount_out)"
+where = "record.on <= period.through"
+```
+
+It is a tab on the page of each record of that type, or a type under it, and its own page (`/views/client-books`)
+asks which one, the address naming it (`?of=Client/…&from=2026-01-01&through=2026-03-31`). Its widgets count only
+records about that one: those that name it (by its own type or one above it) in their `rel = "subject"` reference;
+its sign-offs are those on such records. In a `where`, `of` is the record as the reader may read it (`of.name`), and
+`period.from`, `period.through` and `period.before` (the day before it starts) are its days, as text compared with a
+date field. A view of one record shows records and sign-offs, not work items or runs, and it is in no sidebar
+(`nav = true` is refused). Opened for no record, each widget says to open it from one. Its tool (MCP) takes the
+record (`of`) and the days (`from`, `through`).
 
 ## Skills
 
@@ -575,8 +644,14 @@ Everything is optional. These module-level names are picked up:
   gives an age to any `Individual`, an overlay's `Farmer` under it included. Without it, the code sees only
   `rec["resourceType"]`.
 
+A pack whose code outgrows one file puts more of it in `lib/<name>.py`, a module a file. Each runs first, in name
+order, as a module of its own, and sees `pack` (pack.py's module, for its helpers, at call time) and `lib`. pack.py
+runs last and reaches them as `lib.<name>`, so its `ACTIONS` and `GUARDS` may name their functions
+(`"ledger.post": lib.ledger.post`). One hash covers pack.py and every `lib/` file. Only the bytes that were hashed
+run, and a change to any of them is reviewed as a change to pack.py is. A custom overlay brings neither.
+
 Guards are where a practice's hard rules live. A guard is code, and a pack's code runs only as reviewed: while a
-changed `pack.py` waits for its review and upgrade, the hub runs none of it, and every step whose skill or block came
+changed `pack.py` (or a `lib/` file) waits for its review and upgrade, the hub runs none of it, and every step whose skill or block came
 with that pack or module takes no answer until it does (its guard cannot run, so the answer is not taken unchecked).
 In the general-practice pack:
 

@@ -14,6 +14,10 @@ A pack is a directory:
                        A ``facts``, ``summarize`` or stand-in that takes an ``is_a`` argument is given the hub's
                        ``is_a(type, base)``, so it treats a record by its type's family (an overlay's own kind of a
                        pack's type is that type) rather than by its exact type
+    lib/*.py           optional, with pack.py: more of its code, a module a file (``lib/<name>.py``). Each runs first,
+                       in name order, as a module of its own that sees ``pack`` (pack.py's module) and ``lib`` (every
+                       one of them by name); pack.py then runs, seeing ``lib``. One hash covers pack.py and every one
+                       of them, and only the bytes that were hashed run (``code_sha256``)
 
 A **custom overlay** is a practice pack that names another as its ``base = "<pack>"``: one client's practice built on a
 shared pack. It gets the base's code and every definition, and replaces what it has itself: a ``[practice]`` key at a
@@ -39,6 +43,7 @@ import importlib.util
 import os
 import re
 import tomllib
+import types
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -322,16 +327,52 @@ def reading_form(reading: dict | None, words: str) -> dict | None:
     return None
 
 
-def _load_module(pack_dir: Path, pack_id: str, code: bytes | None = None):
-    """Run a pack's pack.py. ``code``: the bytes that were hashed, so what runs is exactly what was checked."""
-    path = pack_dir / "pack.py"
-    if code is None:
-        if not path.exists():
-            return None
-        code = path.read_bytes()
-    spec = importlib.util.spec_from_file_location(f"practicehub_pack_{pack_id.replace('-', '_')}", path)
-    mod = importlib.util.module_from_spec(spec)
-    exec(compile(code, str(path), "exec"), mod.__dict__)
+def _code(code_dir: Path) -> dict[str, bytes] | None:
+    """A pack's code, as bytes by path: ``pack.py``, and each ``lib/<name>.py`` (none without a pack.py)."""
+    libs = sorted((code_dir / "lib").glob("*.py")) if (code_dir / "lib").is_dir() else []
+    if not (code_dir / "pack.py").exists():
+        if libs:
+            raise ValueError(f"{code_dir.name}: lib/ holds more of a pack.py's code, and there is no pack.py")
+        return None
+    out = {"pack.py": (code_dir / "pack.py").read_bytes()}
+    for p in libs:
+        if not p.stem.isidentifier() or p.stem.startswith("_"):
+            raise ValueError(f"{code_dir.name}: lib/{p.name}: a module's name is a Python name, not starting with _")
+        out[f"lib/{p.name}"] = p.read_bytes()
+    return out
+
+
+def code_sha256(code: dict[str, bytes] | None) -> str:
+    """One hash over a pack's code: pack.py's own sha256 when it is the whole of it (so a pack that adds no lib/ keeps
+    the hash it was installed with), else over every file's path and bytes."""
+    if not code:
+        return ""
+    if list(code) == ["pack.py"]:
+        return hashlib.sha256(code["pack.py"]).hexdigest()
+    h = hashlib.sha256()
+    for path in sorted(code):
+        h.update(path.encode() + b"\0" + code[path] + b"\0")
+    return h.hexdigest()
+
+
+def _load_module(pack_dir: Path, pack_id: str, code: dict[str, bytes] | None = None):
+    """Run a pack's code. ``code``: the bytes that were hashed (``_code``), so what runs is exactly what was checked:
+    each ``lib/<name>.py`` first, in name order, then pack.py."""
+    code = _code(pack_dir) if code is None else code
+    if not code:
+        return None
+    name = f"practicehub_pack_{pack_id.replace('-', '_')}"
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_file_location(name, pack_dir / "pack.py"))
+    lib = types.SimpleNamespace()
+    for path in sorted(p for p in code if p != "pack.py"):
+        stem = path[len("lib/"):-len(".py")]
+        part = importlib.util.module_from_spec(importlib.util.spec_from_file_location(f"{name}_{stem}",
+                                                                                     pack_dir / path))
+        part.__dict__.update(pack=mod, lib=lib)
+        setattr(lib, stem, part)
+        exec(compile(code[path], str(pack_dir / path), "exec"), part.__dict__)
+    mod.__dict__["lib"] = lib
+    exec(compile(code["pack.py"], str(pack_dir / "pack.py"), "exec"), mod.__dict__)
     return mod
 
 
@@ -441,9 +482,9 @@ def _layers(pack_dir: Path, kind: str) -> list[Path]:
     if tomllib.loads((base_dir / "pack.toml").read_text()).get("base"):
         raise ValueError(f"the practice {pack_dir.name}: its base {base} is a custom overlay itself; build on the "
                          f"pack it is built on")
-    if (pack_dir / "pack.py").exists():
-        raise ValueError(f"the practice {pack_dir.name}: a custom overlay brings no pack.py; the code that runs is "
-                         f"its base's ({base})")
+    if (pack_dir / "pack.py").exists() or (pack_dir / "lib").exists():
+        raise ValueError(f"the practice {pack_dir.name}: a custom overlay brings no pack.py or lib/; the code that "
+                         f"runs is its base's ({base})")
     return [base_dir, pack_dir]
 
 
@@ -495,10 +536,11 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
           run_modules: bool | None = None) -> Pack:
     layers = _layers(pack_dir, kind)
     code_dir = layers[0]  # a custom overlay runs its base's code
-    code = (code_dir / "pack.py").read_bytes() if (code_dir / "pack.py").exists() else None
-    mod_sha = hashlib.sha256(code).hexdigest() if code is not None else ""
+    code = _code(code_dir)
+    mod_sha = code_sha256(code)
     if expect_sha256 is not None and mod_sha != expect_sha256:
-        raise ModuleChanged(f"{pack_dir.name}/pack.py is not the code that was installed (it was "
+        raise ModuleChanged(f"{pack_dir.name}/pack.py{' and lib/' if len(code or {}) > 1 else ''} is not the code that "
+                            f"was installed (it was "
                             f"{expect_sha256[:12] or 'absent'}, it is {mod_sha[:12] or 'absent'} now): it is not run "
                             f"until a policy owner upgrades the module")
     doc = _overlaid([tomllib.loads((d / ("pack.toml" if kind == "practice" else "module.toml")).read_text())

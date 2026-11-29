@@ -68,7 +68,7 @@ from .office_pages import OfficePages
 from .live_pages import LivePages
 from .chat_pages import ChatPages
 from .record_work import RecordWork
-from .records_pages import Download, RecordPages, a_an
+from .records_pages import Download, RecordPages, a_an, file_response
 from .journey_pages import JourneyPages
 from .. import decimals
 
@@ -167,6 +167,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
           self.api_member_change)
         R("GET", r"/api/outbox", self.api_outbox)
         R("POST", r"/api/outbox/(?P<oid>\d+)/(?P<verb>claim|sent|failed)", self.api_outbox_verb)
+        R("GET", r"/api/outbox/(?P<oid>\d+)/files/(?P<blob>[0-9a-f]{64})", self.api_outbox_file)
         # ---- pages
         R("GET", r"/login", self.page_login, auth=False)
         R("POST", r"/login", self.post_login, auth=False)
@@ -223,6 +224,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         R("GET", r"/track/(?P<seq>\d+)", self.page_chain)
         R("GET", r"/outbox", self.page_outbox)
         R("POST", r"/outbox/(?P<oid>\d+)/delivered", self.post_outbox_delivered)
+        R("GET", r"/outbox/(?P<oid>\d+)/files/(?P<blob>[0-9a-f]{64})", self.get_outbox_file)
         self.calendar_routes(R)
         self.live_routes(R)
         self.chat_routes(R)
@@ -3474,6 +3476,19 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         ref = self.subject_ref(pid)  # of its own type: a subject type's kinds are found by the id alone
         st = ref.split("/", 1)[0]
         p = self.hub.read_record(me, ref)
+        of_views = {v.id: v for v in self.hub.record_views(me, st)}  # the views of one of them: a tab each
+        shown = of_views.get(req["query"].get("view") or "")
+        here = f"/{self.subj['path']}/{pid}"
+        tabs = ('<nav class="tabs" aria-label="Views">' + f'<a href="{e(here)}"{"" if shown else " aria-current=page"}>'
+                f'File</a>' + "".join(f'<a href="?view={e(v.id)}"{" aria-current=page" if v is shown else ""}>'
+                                      f'{e(v.title)}</a>' for v in of_views.values()) + "</nav>") if of_views else ""
+        if shown:  # a view of them, over its period, in place of the file (which is not opened)
+            body = (self.subject_banner(me, ref, heading=True) + tabs + f"<h2>{e(shown.title)}</h2>"
+                    + (f"<p class='muted'>{e(shown.summary)}</p>" if shown.summary else "")
+                    + self.view_of_html(req, me, shown, ref, keep={"view": shown.id}))
+            return self.layout(req, f"{shown.title}: {self.hub.short_title(p)}", body, heading=False,
+                               crumbs=[(f"/{self.subj['path']}", self.subj["plural"]),
+                                       (here, self.hub.short_title(p)), (None, shown.title)])
         chart = self.hub.chart(me, ref)  # the view of the whole file, as the access report counts it
         sections, rail, hidden = self.owner_sections(me, ref)
         parts = [self.subject_banner(me, ref, heading=True), self.upcoming_section(me, ref), sections]
@@ -3503,7 +3518,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         about = self.hub.engine.runs(mentions=ref, status="running", limit=200)  # its results' reviews too
         band = self._urgent_band(me, self._record_urgent(me, ref, about), here=f"/{self.subj['path']}/{pid}", about=ref,
                                  records=self.urgent_records(me, ref))
-        body = parts[0] + band + "".join(parts[1:])
+        body = parts[0] + band + tabs + "".join(parts[1:])
         if panel:
             body += f'<div class="wp-inline wp-below" role="region" aria-label="Open work">{panel}</div>'
 
@@ -4643,6 +4658,20 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 f'<input name="note" required maxlength="2000" placeholder="how: who you reached, and when" '
                 f'aria-label="How it was delivered"><button class="secondary">Mark delivered by hand</button></form>')
 
+    def _message_carries(self, me, r, readable: bool) -> str:
+        """Where a message to an outside party goes (the address copied onto it), and the files it carries, linked
+        for a person who may deliver it by hand: shown with its words, to whoever reads them."""
+        if not readable:
+            return ""
+        out = f'<div class="muted">To {e(r["address"])}</div>' if r.get("address") else ""
+        files = r.get("files") or []
+        if files:
+            hand = self.hub.may_deliver_by_hand(me, r)
+            out += "<div>With " + ", ".join(
+                f'<a href="/outbox/{r["id"]}/files/{e(f["blob"])}">{e(f.get("name") or "a file")}</a>' if hand
+                else e(f.get("name") or "a file") for f in files) + "</div>"
+        return out
+
     def _message_card(self, me, oid) -> str:
         """The message a notice is about, with the way to mark it delivered by hand (for whoever reads it)."""
         try:
@@ -4653,7 +4682,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if readable and self._message_about(r):
             self.hub.note_view(me, self._message_about(r), how=f"outbox message {r['id']}")
         kept = self._message_kept(me, r)
-        words = (f'<p><b>{e(r["subject"])}</b></p><p>{e(r["body"])}</p>' if readable else
+        words = (f'<p><b>{e(r["subject"])}</b></p><p>{e(r["body"])}</p>{self._message_carries(me, r, True)}'
+                 if readable else
                  f'<p>The message is not shown. {kept}</p>' if kept else
                  '<p class="muted">The message is not shown: it holds information you do not read.</p>')
         why = f'<p class="muted">{e(r["note"])}</p>' if r.get("note") and not kept else ""
@@ -4675,7 +4705,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             if readable and about:
                 self.hub.note_view(me, about, how="outbox")
             kept = self._message_kept(me, r)
-            words = (f'<b>{e(r["subject"])}</b><div>{e(r["body"])}</div>' if readable else
+            words = (f'<b>{e(r["subject"])}</b><div>{e(r["body"])}</div>{self._message_carries(me, r, True)}'
+                     if readable else
                      f'<div>Not shown. {kept}</div>' if kept else
                      f'<b>{e(r["subject"])}</b><div class="muted">Not shown: it holds '
                      f'{e(", ".join(self._class_name(c) for c in classes if not self.hub.can(me, "reader", f"data_class:{c}")))} '
@@ -4707,6 +4738,21 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if me["kind"] != "service":
             raise Denied("the outbox API is for delivery connectors (services); people use the outbox page")
         return {"channels": self.hub.channels_of(me), "messages": self.hub.outbox_pending(me)}
+
+    def api_outbox_file(self, req, oid, blob):
+        """A file the message carries, for the connector that claimed it (``Hub.outbox_file``)."""
+        me = req["me"]
+        if me["kind"] != "service":
+            raise Denied("the outbox API is for delivery connectors (services); people use the outbox page")
+        return file_response(*self.hub.outbox_file(me, oid, blob))
+
+    def get_outbox_file(self, req, oid, blob):
+        """A file a message carries, for a person who may deliver it by hand."""
+        me = req["me"]
+        if not self._may_open_outbox(me):
+            raise Denied(f"the outbox holds messages to {self.subj['plural'].lower()}: it is read by members who read "
+                         f"correspondence")
+        return file_response(*self.hub.outbox_file(me, oid, blob))
 
     def api_outbox_verb(self, req, oid, verb):
         me = req["me"]

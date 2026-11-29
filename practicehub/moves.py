@@ -70,6 +70,9 @@ class MovesMixin:
             kind = rt.signature(t["sign"])
             if kind and kind["roles"] and not set(kind["roles"]) & set(actor.get("roles") or []):
                 return f"signing {t['sign']!r} needs the {' or '.join(kind['roles'])} role"
+            why = self.not_by_refusal(kind.get("not_by"), actor, ref, rec) if kind else None
+            if why:
+                return f"signing {t['sign']!r}: {why}"
         elif not self.may_write(actor, rt.id):
             return f"moving a {label} needs writing {rt.data_class} records"
         hidden = visibility.hidden_keys(self, actor, rt.id, write=True)

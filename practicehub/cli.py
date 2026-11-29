@@ -671,6 +671,27 @@ def _person(hub, mid):
         raise SystemExit(f"there is no member {mid}") from None
 
 
+def cmd_import(args):
+    """Records from a file (CSV or NDJSON) as a mapping (TOML) says, as a person or service: every row is checked as a
+    form's write is, and if any row has a problem nothing is written (``importer``). ``--dry-run``: the same run,
+    undone, to see what it would do."""
+    from . import importer
+    hub = build_hub(args)
+    me = _person(hub, args.as_member)
+    got = importer.run(hub, me, Path(args.mapping).read_text(encoding="utf-8"), Path(args.file).read_bytes(),
+                       name=Path(args.file).name, dry_run=args.dry_run)
+    counts = ", ".join(f"{len(got[k])} {k}" for k in ("created", "updated", "unchanged", "skipped") if got[k])
+    rows = f"{got['rows']} row{'' if got['rows'] == 1 else 's'}"
+    if got["problems"]:
+        raise SystemExit("\n".join([f"nothing was imported: {len(got['problems'])} of {got['records']} "
+                                     f"{got['type']} records have problems", *("  " + x for x in got["problems"])]))
+    if got["dry_run"]:
+        print(f"a dry run, so nothing was written: {rows} would make {counts or 'no change'}")
+        return
+    print(f"import {got['import']}: {rows} of {Path(args.file).name}: {counts or 'no change'} "
+          f"(the file is kept, {got['file']['blob'][:12]})")
+
+
 def cmd_export(args):
     """A bulk export, for a policy owner: every record of one type (``--type``), or of every type (``--all``), into
     files. Each record is a read on the track (how=export) and the export is an event (records.exported)."""
@@ -1029,6 +1050,14 @@ def main(argv=None):
                    "for a FHIR type), csv (the default otherwise), ods; --all takes ndjson or csv")
     p.add_argument("--out", required=True, help="the file to write (a directory with --all)")
     p.set_defaults(fn=cmd_export)
+    p = sub.add_parser("import", help="records from a CSV or NDJSON file, as a mapping says (nothing is written if "
+                                      "any row has a problem)")
+    p.add_argument("--as", dest="as_member", required=True, help="the person or service importing (not an agent)")
+    p.add_argument("--mapping", required=True, help="the mapping (TOML): type, format, match, on_match, group, [set], "
+                   "[columns]; see docs/records.md")
+    p.add_argument("--file", required=True, help="the data file")
+    p.add_argument("--dry-run", action="store_true", help="check every row and say what it would do; write nothing")
+    p.set_defaults(fn=cmd_import)
     p = sub.add_parser("verify", help="verify the track")
     p.set_defaults(fn=cmd_verify)
     tr = sub.add_parser("track", help="the track itself").add_subparsers(dest="sub", required=True)

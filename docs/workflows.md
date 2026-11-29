@@ -538,7 +538,8 @@ meaning = "I have reviewed this renewal and I am responsible for the decision"
 meanings = { decline = "I decline this prescription renewal" }   # by edge id: what signing that edge says
 signer = "person"                    # person: never an agent | any: agents too, within agent_criteria
 agent_criteria = "code.amount <= 80" # only with signer = "any": an agent may decide while this holds
-not_by = ["code"]                    # whoever did this earlier work may not decide (also "run", "record.editors")
+not_by = ["code"]                    # whoever did this earlier work may not decide (also "run", "record.editors",
+                                     #   "record.<reference field>.editors", "record.<member field>")
 meanings_if_did = { edit = "I am the author of this note and it is accurate" }
 ```
 
@@ -570,6 +571,40 @@ and never evaluated.
 An automation with `for_each = "{{record.documents}}"` runs its action once per item of the list, in order, all or
 nothing; `{{each}}` is the item and `each_record` the record it points at. `where = "each_record.status ==
 'approved'"` keeps only some items. Its output is `each` (one output per item that ran) and `passed_over`.
+
+#### message.send to someone outside the practice
+
+`message.send` puts a message in the outbox, where a delivery connector sends it. `to` is `role:<id>`,
+`member:<id>` or a record. A record whose type names its address field goes to that address:
+
+```toml
+# types/Lender.toml: a bank asked to confirm a balance
+contact = { fax = "fax", email = "email" }   # one field per channel; contact = "email" for every channel
+
+# the workflow
+[[edge.do]]
+id = "send-letter"
+action = "message.send"
+[edge.do.params]
+channel = "fax"
+to = "{{record.lender.reference}}"
+subject = "Please confirm the balance"
+body = "Please confirm the balance shown in the attached letter."
+files = "{{record.signed_letter}}"   # an attachment field's value: one file or a list
+```
+
+- **The address is copied onto the message when it is queued.** The message keeps where it went even if the record
+  changes later.
+- **A message is refused when the record has no address on that channel.** It is also refused when there is no such
+  record. A channel the type names no field for (the portal) goes to the record as before.
+- **Who reads the files:**
+  - the connector that claimed the message, while it sends it (`GET /api/outbox/<id>/files/<blob>`);
+  - a person who may deliver the message by hand, from the outbox page.
+
+  Each read is on the track (`outbox.file_read`). The files' data classes, and the address's, are added to the
+  message's. A reader of the message must read all of them.
+- **The client's directives still apply.** The message is about the record its work was about, not the outside
+  party. A directive on that client's file keeps the message from whomever it keeps the file from.
 
 ### wait
 

@@ -14,7 +14,8 @@ The same in every collection:
   field with nothing in it is ``None``.
 * A time is an ISO 8601 string in UTC (``store.utcnow``), named ``at`` or ``..._at``. The live editing collections
   (``live_*``) keep seconds since the epoch instead, since they only compare and subtract them.
-* Numbers in order come from ``store.next_seq(name)``: ``outbox.id`` ("outbox"), ``items.n`` ("items") and a
+* Numbers in order come from ``store.next_seq(name)``: ``outbox.id`` ("outbox"), ``items.n`` ("items"), an
+  import's number (``importer.run``, "imports"; named by its ``records.imported`` event) and a
   record's key, ``records.key`` (T1-12: its type's key and ``records.kn``, its number within that key, counted as
   "key:<type key>" and never reset; a type under another without a key of its own shares its parent's), and a
   record's own number (``records.number``, for a type with ``[number]``), counted per series as
@@ -38,7 +39,9 @@ record shows its record's key, work on no record the practice's code and ``n`` (
 ``records.key`` is the record's key (T1-12), kept in its data too (``meta.key``); a record of a type in another
 store (Medplum) has none. ``records.number`` is a numbered type's number (INV-2026-0012), the same as in its data,
 unique within its series' types (``records.number_of``, the type that numbers them). ``outbox.status`` is queued,
-sending, sent, delivered, failed, refused or withdrawn.
+sending, sent, delivered, failed, refused or withdrawn; ``outbox.address`` is where a message to an outside party's
+record went (its type's ``contact`` field, as it was when the message was queued; None otherwise), and
+``outbox.files`` the files it carries, ``[{blob, name, contentType, size}]``.
 ``records.words`` is every word of the record's values, folded (a search matches the start of one, by index);
 ``records.search_parts`` the same per data class, for a type with classed fields (the record without any of them as
 ``c = "_"``, then with only one class's), so a reader's search looks only where they may read; ``ix`` stamps what
@@ -115,7 +118,7 @@ SHAPES = {
     # what an agent's model thought before it answered a step, one attempt each (Engine.think): beside the track
     "thoughts": ('"item:attempt"', "item run_id step_id member attempt model text cut started_at at end tick"),
     "outbox": ("id", "id at channel recipient subject body run_id sent_by status classes purpose claimed_by "
-                     "claimed_at done_at done_by note escalated"),
+                     "claimed_at done_at done_by note escalated address files"),
     # the portal
     "portal_codes": ("a hash of the sign-in's token", "record code_hash identifier outbox attempts created_at "
                                                       "expires_at used_at"),
