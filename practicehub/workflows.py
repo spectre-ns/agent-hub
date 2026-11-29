@@ -85,7 +85,9 @@ A task or gate may have a deadline (``due = "2d"``, ``"4h"``, ``"30m"``); when i
 and ``record.editors`` (whoever wrote the record as it stands: created it or changed its fields since it was last in
 its lifecycle's ``in_use`` state; an author never approves their own revision, and an earlier one does not count).
 ``record.<field>.editors`` names the same of each record the run's record names in that reference field (a change
-order's ``parts``): whoever wrote a part as it now stands does not release it.
+order's ``parts``): whoever wrote a part as it now stands does not release it. ``record.<field>`` names whoever a
+member field of the run's record names, one or a list (an engagement's ``team``); a field its type does not have, as
+a member field, keeps everyone off the step until the workflow is mended.
 With ``escalate_to = "<role>"``, a notice goes to that role. When an agent's work on a task goes back to people
 (its sponsor rejected it, or the agent gave it up), it goes to ``people_role`` (to whoever started the run, if they
 hold it); with no ``people_role`` and no person holding the step's role, to whoever started the run. ``assign_to = "{{run.record.generalPractitioner}}"``
@@ -267,11 +269,13 @@ class Workflow:
 # not_by names, besides earlier steps: whoever started the run, and whoever created or changed the run's record
 NOT_BY_PEOPLE = ("run", "record.editors")
 NAMED_EDITORS = re.compile(r"record\.([A-Za-z_][A-Za-z0-9_]*)\.editors")  # whoever wrote the records a field names
+NAMED_MEMBERS = re.compile(r"record\.([A-Za-z_][A-Za-z0-9_]*)")  # whoever a member field of the record names
 
 
 def not_by_people(name: str) -> bool:
-    """Whether a not_by name is people, not an earlier step: ``run``, ``record.editors``, ``record.<field>.editors``."""
-    return name in NOT_BY_PEOPLE or bool(NAMED_EDITORS.fullmatch(name))
+    """Whether a not_by name is people, not an earlier step: ``run``, ``record.editors``, ``record.<field>.editors``,
+    ``record.<field>``."""
+    return name in NOT_BY_PEOPLE or bool(NAMED_EDITORS.fullmatch(name) or NAMED_MEMBERS.fullmatch(name))
 
 
 def parse(source: str, catalog=None) -> Workflow:

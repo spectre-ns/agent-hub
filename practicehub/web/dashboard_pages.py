@@ -66,7 +66,7 @@ class DashboardPages:
             cells = [{"name": c["path"], "label": f"{labels.get(c['table'], c['table'])} › {c['label']}",
                       "type": c["type"]} for c in rt.cells() if c["type"] in ("number", "decimal")]
             types.append({"id": tid, "label": rt.label, "plural": rt.plural, "fields": fields, "hops": hops,
-                          "cells": cells,
+                          "cells": cells, "tables": self._row_tables(rt),
                           "tree": bool(rt.parent), "lifecycle": (rt.lifecycle or {}).get("field")})
         flows = [{"id": w["workflow"].id, "title": w["workflow"].title} for w in hub.workflows()]
         roles = [{"id": r["id"], "name": r.get("name") or r["id"]} for r in hub.roles()]
@@ -76,6 +76,26 @@ class DashboardPages:
         pages += [{"label": "Inbox", "href": "/"}, {"label": "Board", "href": "/board"},
                   {"label": "Start work", "href": "/start"}, {"label": "Runs", "href": "/runs"}]
         return {"types": types, "workflows": flows, "roles": roles, "pages": pages}
+
+    def _row_tables(self, rt) -> list[dict]:
+        """A type's tables, for a widget that counts each row (``rows``): each one's columns, and the fields a
+        reference column reaches."""
+        out = []
+        for t in (f for f in rt.fields if f["type"] == "table"):
+            cols, hops = [], []
+            for c in (c for c in rt.cells() if c["table"] == t["name"]):
+                cols.append({"name": c["path"], "label": f"{t['label']} › {c['label']}", "type": c["type"],
+                             "choices": list(c.get("choices") or []), "unit": c.get("unit") or ""})
+                tgt = self.hub.record_type(c["target"][0]) if c["type"] == "reference" and len(
+                    c.get("target") or []) == 1 else None
+                for g in (tgt.fields if tgt else []):
+                    if g["type"] in ("list", "object", "json", "table", "markdown", "text", "attachment") or \
+                            g.get("list") or "*" in g["path"]:
+                        continue
+                    hops.append({"name": f"{c['path']}.{g['name']}", "label": f"{t['label']} › {c['label']} › "
+                                 f"{g['label']}", "type": g["type"], "choices": list(g.get("choices") or [])})
+            out.append({"name": t["name"], "label": t["label"], "columns": cols, "hops": hops})
+        return out
 
     # ------------------------------------------------------------------------------------------ the editor
     def page_dashboard_edit(self, req, did=None, *, source=None, note="", problems=None):

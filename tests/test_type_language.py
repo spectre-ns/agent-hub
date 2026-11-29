@@ -240,7 +240,7 @@ def test_a_number_names_a_string_field_a_sound_pattern_its_date_and_states():
     of its lifecycle. Its field leaves every form: the hub alone writes it."""
     rt = ok(numbered('field = "no"\npattern = "N-{year}{month}-{seq:05}"\ndate = "on"\nwhen = ["final"]\n'))
     assert rt.number == {"field": "no", "path": "no", "pattern": "N-{year}{month}-{seq:05}", "date": "on",
-                         "when": ["final"]}
+                         "when": ["final"], "scope": None, "scope_path": None}  # one series for all its records
     assert rt.field("no")["by"] == "workflow"
     assert ok(numbered('field = "no"\npattern = "N{seq}"\n')).number["when"] == []  # given when the record is made
     assert ok(HEAD + 'date = "on"\n[number]\nfield = "no"\npattern = "{year}/{seq}"\n' + NUMBERED + STATUS

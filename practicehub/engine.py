@@ -66,25 +66,35 @@ def act_message_send(engine, run, step, params, actor):
     why = hub.consent_problem(str(to), purpose)  # the CASL rule: a commercial message needs consent that holds
     if why:
         raise ValueError(f"message.send refused: {why}")
-    classes = message_classes(hub, run, step)
+    channel = params.get("channel", "message")
+    try:  # an outside party's record: its address, copied onto the message; none there, it is not sent
+        to_address = hub.message_address(str(to), channel)
+        files = hub.message_files(params.get("files"))
+    except ValueError as exc:
+        raise ValueError(f"message.send refused: {exc}") from None
+    classes = message_classes(hub, run, step) | {f["data_class"] for f in files if f.get("data_class")}
+    if to_address:
+        classes.add(to_address["class"])
     body = str(params.get("body", ""))
     gap = hub.restrictions.incomplete(run.get("record"), classes) if str(to) != run.get("record") else None
     if gap and gap not in body:  # a letter written from a file the patient limited says it is incomplete
         body = f"{body.rstrip()}\n\n{gap}"
     subject = str(params.get("subject", ""))
 
-    def put(recipient, subject, body, classes):
+    def put(recipient, subject, body, classes, files=()):
         oid = hub.db.next_seq("outbox")
-        hub.db.outbox.insert({"_id": oid, "id": oid, "at": utcnow(), "channel": params.get("channel", "message"),
+        hub.db.outbox.insert({"_id": oid, "id": oid, "at": utcnow(), "channel": channel,
                               "recipient": str(recipient), "subject": subject,
                               "body": body, "run_id": run["id"], "sent_by": actor["id"],
                               "status": "queued", "classes": sorted(classes), "claimed_by": None,
                               "claimed_at": None, "done_at": None, "done_by": None, "note": "", "escalated": 0,
-                              "purpose": purpose})
+                              "purpose": purpose, "address": to_address["address"] if to_address else None,
+                              "files": [{k: f[k] for k in ("blob", "name", "contentType", "size")} for f in files]})
         return oid
     split = _split_for_directive(hub, run, str(to))
     if split is None:
-        return {"message_id": put(to, subject, body, classes), "to": to}
+        out = {"message_id": put(to, subject, body, classes, files), "to": to}
+        return {**out, "address": to_address["address"]} if to_address else out
     # a message to a role about a file whose directive keeps it from some who hold the role: each holder gets their
     # own, and those it is kept from are told only that there is one, and to open it on the hub
     raw_subject = str((step.params or {}).get("subject", "")) if step else ""
@@ -95,7 +105,7 @@ def act_message_send(engine, run, step, params, actor):
         if kept:
             ids.append(put(f"member:{m['id']}", neutral_subject, NEUTRAL_BODY, base))
         else:
-            ids.append(put(f"member:{m['id']}", subject, body, classes))
+            ids.append(put(f"member:{m['id']}", subject, body, classes, files))
     return {"message_id": ids[0] if ids else None, "message_ids": ids, "to": to}
 
 
@@ -2641,16 +2651,11 @@ class Engine:
             if prior == "run":
                 if run["started_by"] == member["id"]:
                     return False, "whoever started this does not also do this step"
-            elif prior == "record.editors":
+            elif wfmod.not_by_people(prior):  # the run's record's people: shared with a signature's not_by
                 moved_in = (run["steps"].get(step.id) or {}).get("moved_in")
-                if run["record"] and member["id"] in hub.revision_authors(run["record"], before=moved_in):
-                    return False, "whoever wrote or changed this record does not also approve it"
-            elif wfmod.NAMED_EDITORS.fullmatch(prior):
-                name = wfmod.NAMED_EDITORS.fullmatch(prior).group(1)
-                wrote = [r for r in hub.named_refs(run["record"], name) if member["id"] in hub.revision_authors(r)]
-                if wrote:
-                    return False, (f"whoever wrote or changed {hub.title(hub.records.read(*wrote[0].split('/', 1)))} (in its "
-                                   f"{name.replace('_', ' ')}) does not also do this")
+                why = hub.not_by_refusal([prior], member, run["record"], before=moved_in)
+                if why:
+                    return False, why
             elif self._did(run, prior, member["id"]):  # who did which step: the run's step history
                 return False, f"whoever did '{wf.step(prior).title}' does not also do this"
         for c in step.context:

@@ -713,6 +713,14 @@ class CatalogMixin:
         for r in v.roles:
             if r not in roles:
                 problems.append(f"roles: there is no role {r!r}")
+        if v.of and v.of not in types:
+            problems.append(f"of: there is no record type {v.of!r}")
+        elif v.of and v.of not in self.subject_types():
+            problems.append(f"of: a view is of a record work is about ({', '.join(sorted(self.subject_types()))}); "
+                            f"{v.of} is not one")
+        fixed = {**({"of": {}} if v.of else {}),
+                 **({"period": {"from": "2000-01-01", "through": "2000-01-01", "before": "1999-12-31"}}
+                    if v.period else {})}
         for i, w in enumerate(v.widgets):
             where = f"widget {w['title'] or i + 1}"
             worked = views_query.computed(self, w)  # its numbers worked out in the database: every path resolved
@@ -746,7 +754,8 @@ class CatalogMixin:
                     problems.append(f"{where}: {exc}")
             if worked and w["source"] == "records" and w.get("where"):
                 try:
-                    views_query.Where("2000-01-01", lambda p: "$x").cond(expr.Parser(w["where"]).parse())
+                    views_query.Where("2000-01-01", lambda p: "$x", (lambda p: "$x") if w.get("rows_of") else None,
+                                      fixed).cond(expr.Parser(w["where"]).parse())
                 except views_query.Untranslatable as exc:
                     problems.append(f"{where}: where: {exc}")
                 except expr.ExprError:
@@ -769,6 +778,17 @@ class CatalogMixin:
             if v and v.nav and (not v.roles or mine & set(v.roles)):
                 out.append(v)
         return out
+
+    def record_views(self, member: dict, rtype: str) -> list[viewmod.View]:
+        """The views of one record (``of``) a member sees as tabs on the page of a record of ``rtype``: those of a type
+        it is, for the member's roles (what they count still needs read access)."""
+        mine = set(member.get("roles") or [])
+        out = []
+        for vid in self._def_ids("view"):
+            v = self.view(vid)
+            if v and v.of and self.is_a(rtype, v.of) and (not v.roles or mine & set(v.roles)):
+                out.append(v)
+        return sorted(out, key=lambda v: v.title.casefold())
 
     # ------------------------------------------------------------------ skills
     def skills_now(self) -> dict:

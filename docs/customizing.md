@@ -93,7 +93,7 @@ What an overlay may say:
   kind of individual: it has every field, check and lifecycle of `Individual` (and of `Client` above it), adds its
   own fields, and is filed, listed, searched and worked on wherever an individual is. See
   [A kind of another type](#a-kind-of-another-type).
-- **An overlay brings no `pack.py`.** The code that runs is the base's, reviewed with it.
+- **An overlay brings no `pack.py` or `lib/`.** The code that runs is the base's, reviewed with it.
 - **A base is not itself an overlay.** Build on the pack your base is built on.
 
 Packs are looked up in `packs/`, or in the directory `PRACTICEHUB_PACKS` names. `--pack` also takes a path, so your
@@ -471,9 +471,52 @@ needs something the core cannot do, add it to the core as something any practice
 | Let an agent or a tool use the hub | MCP: every module and the practice's own definitions are MCP servers at `/mcp/<server>`, generated from the definitions in force |
 | Run an agent as its own process | `practicehub agents run --agent <id> --url <hub> --token-file <file>`, with a token its sponsor issued |
 | Let the public book online | the booking portal: `[portal]` in the pack, and [The booking portal](portal.md) |
+| Bring records in from a file (a spreadsheet, another system's export) | **Import** on a type's list, `practicehub import`, or `POST /api/records/<Type>/$import`, with a mapping ([Importing records](#importing-records)) |
 | Let people send you documents | `[portal.uploads.<id>]`: each file a record of a type whose workflow takes it in ([Sending documents](portal.md#sending-documents-portaluploadsid)) |
 
 The README's "The stack" and "MCP" sections cover each of these.
+
+### Importing records
+
+An import reads a CSV file (or NDJSON: a JSON object a line) as a **mapping** says. The mapping is a few lines of
+TOML; the **Import** dialog on a type's list starts you with one that names each field by the column an export of
+that list uses:
+
+```toml
+type = "JournalEntry"
+match = ["client", "ref"]   # a unique key of the type, or "id" (a column of the records' ids, as an export has)
+on_match = "skip"           # skip | update | refuse (the default): what a row for a record already there does
+group = "Ref"               # rows with the same Ref are one record; each gives one row of its table
+[set]
+client = "Client/7f3a2b"    # the same in every record: a reference as Type/id, or a record's key
+[columns]
+ref = "Ref"
+date = "Date"
+"lines.*.account" = { column = "Account", by = "number", scope = "client" }   # found by its number, in the client's
+"lines.*.amount" = "Amount"
+```
+
+```sh
+practicehub import --as rana --mapping entries.toml --file january.csv --dry-run   # check every row; write nothing
+practicehub import --as rana --mapping entries.toml --file january.csv
+```
+
+What holds, whichever way you import:
+
+- Each record is written as a person's change through a form is, by the person or service importing: the type's
+  checks, unique keys, closed periods, starting states and numbers all apply, and a new record starts its type's
+  workflow. An agent does not import.
+- A mapping that names what the hub sets (a type's own number, a stamped field, a field the workflow sets, a file,
+  a whole table) is refused before the file is read.
+- If any row has a problem, nothing is written, and every row's problem is listed (`rows 4 and 5: Account: no
+  account has number '9999' within its client`). Put them right and import the file again. A dry run is the same
+  run, undone. A file has at most 2,000 rows; split a larger one.
+- A blank cell leaves its field as it is. A row for a record already there (`match`) changes only what differs, and
+  one that changes nothing writes nothing, so an exported list imports back as it was.
+- A cell is read as an export writes it: a reference as `Type/id`, `Title (Type/id)` or the record's key; a person
+  by id or name; yes/no; a list with `;` between its values; a decimal with its unit after it.
+- The file is kept, one `records.imported` event names it with the counts, and each record's own event names the
+  import and its row.
 
 ## 8. Change what is already installed
 

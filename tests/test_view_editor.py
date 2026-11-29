@@ -244,3 +244,24 @@ def test_the_editor_offers_the_fields_a_reference_reaches_and_a_table_s_columns(
     _, out = call(server, "POST", "/api/views/draft", token(hub, "rana"), body={"doc": doc})
     w = json.loads(out)["widgets"][0]
     assert w["note"] == "needs access to clinical records" and "line-chart" not in w["html"]
+
+
+def test_the_editor_offers_a_tables_rows_to_count_and_previews_a_net(hub, server):
+    from test_view_numbers import _books
+    _books(hub)
+    _, page = call(server, "GET", "/define/views/new", token(hub, "dr-amara"))
+    boot = json.loads(re.search(r'id="dz-boot">(.*?)</script>', page, re.S).group(1))
+    assert all("rows" in boot["spec"]["kinds"][k]["options"] for k in ("count", "chart", "line"))
+    entry = next(t for t in boot["catalog"]["types"] if t["id"] == "Entry")
+    lines = entry["tables"][0]
+    assert lines["name"] == "lines" and {"name": "lines.*.amount_in", "label": "Lines › Amount in",
+                                         "type": "decimal", "choices": [], "unit": "CAD"} in lines["columns"]
+    assert {"name": "lines.*.account.region", "label": "Lines › Account › Region", "type": "choice",
+            "choices": ["east", "west"]} in lines["hops"]
+    doc = {"id": "books", "title": "Books", "widget": [{
+        "kind": "chart", "title": "By region", "type": "Entry", "rows": "lines", "group_by": "lines.*.account.region",
+        "measure": "sum(lines.*.amount_in - lines.*.amount_out)"}]}
+    _, out = call(server, "POST", "/api/views/draft", token(hub, "dr-amara"), body={"doc": doc})
+    out = json.loads(out)
+    assert out["problems"] == [] and 'rows = "lines"' in out["source"]
+    assert "11.50 CAD" in out["widgets"][0]["html"] and "-11.50 CAD" in out["widgets"][0]["html"]

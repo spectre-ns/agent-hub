@@ -963,6 +963,36 @@ def test_a_connector_delivers_the_outbox_over_the_api(hub, server):
     assert call(server, "GET", "/api/outbox", pager)[1].count('"id"') == 0
 
 
+def test_a_message_to_an_outside_party_shows_its_address_and_its_files_go_to_whoever_delivers_it(hub, server):
+    """The connector reads a letter's file over the API once it has claimed the message; the outbox page shows where
+    it goes and links its file for a person who may deliver it by hand."""
+    from test_rules import LENDER, _connector, _type
+    from practicehub.engine import act_message_send
+    _type(hub, LENDER, "Lender")
+    run, _ = _page_message(hub)
+    run = hub.engine.run(run["id"])
+    amara = M(hub, "dr-amara")
+    bank = f"Lender/{hub.create_record(amara, 'Lender', {'name': 'Harbour Bank', 'fax': '+1 902 555 0100'})['id']}"
+    letter = hub.add_file(amara, "Lender", b"a signed letter", "letter.txt", "text/plain")
+    step = hub.workflow("lab-result-review", run["version"])[0].step("page")
+    oid = act_message_send(hub.engine, run, step, {"to": bank, "channel": "fax", "subject": "Please confirm",
+                                                   "body": "Your letter", "files": [letter]}, amara)["message_id"]
+    _connector(hub, "faxer", channels=("fax",))
+    faxer = token(hub, "faxer", by="dr-amara")
+    got = next(m for m in json.loads(call(server, "GET", "/api/outbox", faxer)[1])["messages"] if m["id"] == oid)
+    assert got["address"] == "+1 902 555 0100" and got["files"][0]["blob"] == letter["blob"]
+    where = f"/api/outbox/{oid}/files/{letter['blob']}"
+    assert call(server, "GET", where, faxer)[0] == 403  # claimed first
+    assert call(server, "POST", f"/api/outbox/{oid}/claim", faxer, body={})[0] == 200
+    assert call(server, "GET", where, faxer) == (200, "a signed letter")
+    assert call(server, "GET", where, token(hub, "dr-amara"))[0] == 403  # a person uses the page
+    code, page = call(server, "GET", "/outbox", token(hub, "dr-amara"))
+    link = f"/outbox/{oid}/files/{letter['blob']}"
+    assert code == 200 and "To +1 902 555 0100" in page and f'href="{link}"' in page
+    assert call(server, "GET", link, token(hub, "dr-amara")) == (200, "a signed letter")
+    assert call(server, "GET", link, token(hub, "jo"))[0] == 403  # the desk reads no clinical message
+
+
 def test_the_outbox_page_shows_status_and_a_reader_marks_a_message_delivered_by_hand(hub, server):
     from datetime import datetime, timedelta, timezone
     run, msg = _page_message(hub)
@@ -3179,3 +3209,38 @@ def test_an_agent_s_model_is_picked_from_the_models_the_hub_can_reach(hub, serve
     assert values(words) == ["ollama/gemma4:12b-it-qat", "standin"]
     assert 'value="ollama/gemma4:12b-it-qat" selected>ollama/gemma4:12b-it-qat (not reachable now)' in words
     assert "Ollama did not answer, so its models are not listed." in page
+
+
+def test_records_are_imported_from_their_list_and_over_the_api(hub, server):
+    """A list's Import opens a form with a mapping to start from (the type's fields, by the labels an export uses);
+    Check only says what the file would do and writes nothing; a file with a problem in a row says so for each row
+    and writes nothing; the API answers the same, a 422 with the report when a row has a problem."""
+    rana = _modules(hub, server)
+    assert 'href="/records/Document/import"' in call(server, "GET", "/records/Document", rana)[1]
+    form = call(server, "GET", "/records/Document/import", rana)[1]
+    assert 'name="mapping"' in form and "type = &quot;Document&quot;" in form and "title = &quot;Title&quot;" in form
+    assert "file =" not in form and "status =" not in form  # a file does not come in a cell; the state is moved
+    mapping = '[columns]\ntitle = "Title"\nowner = "Owner"\n'
+    data = f"Title,Owner\nIntake,rana\nTriage,{hub.member('rana')['name'].upper()}\n".encode()  # an id or a name
+
+    def send(path, fields, file_bytes):
+        body, ctype = _multipart(fields, ("docs.csv", "text/csv", file_bytes))
+        return raw(server, "POST", path, rana, body, {"Content-Type": ctype})
+    titles = lambda: {r["title"] for r in hub.records.search("Document", limit=None)}  # noqa: E731
+    before = titles()
+    code, _, out = send("/records/Document/import", {"mapping": mapping, "dry_run": "1"}, data)
+    assert code == 200 and b"would give 2 created" in out and titles() == before
+    code, _, out = send("/records/Document/import", {"mapping": mapping}, data.replace(b"Triage,", b"Triage,x"))
+    assert code == 422 and b"Nothing was imported" in out and b"row 3: " in out and titles() == before
+    code, _, out = send("/records/Document/import", {"mapping": mapping}, data)
+    assert code == 200 and b"Import 1: 2 rows of docs.csv gave 2 created" in out, out
+    assert {"Intake", "Triage"} <= titles()
+
+    code, _, out = send("/api/records/Document/$import", {"mapping": mapping}, b"Title,Owner\nAudit,nobody\n")
+    got = json.loads(out)
+    assert code == 422 and not got["written"] and got["problems"][0].startswith("row 2: "), got
+    code, _, out = send("/api/records/Document/$import", {"mapping": 'type = "Visit"\n' + mapping}, data)
+    assert code == 422 and "this import is of Document records" in json.loads(out)["error"]
+    code, _, out = send("/api/records/Document/$import", {"mapping": mapping}, b"Title,Owner\nAudit,rana\n")
+    got = json.loads(out)
+    assert code == 200 and got["written"] and got["import"] == 2 and len(got["created"]) == 1, got

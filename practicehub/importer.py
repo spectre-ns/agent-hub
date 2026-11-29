@@ -1,0 +1,645 @@
+"""Records brought in from a file (CSV or NDJSON), as a mapping says: which record type, which column fills which
+field, and how a row finds a record already there.
+
+A mapping is TOML (or the same as a dict)::
+
+    type = "Contact"
+    format = "csv"            # or "ndjson": a JSON object a line, whose keys are its columns
+    match = "email"           # a unique key of the type (a field, or a list of them), or "id" (the record's own):
+                              # a row whose values it already has is for that record
+    on_match = "update"       # skip | update | refuse (the default): what a row for a record already there does
+    group = "Entry"           # rows with the same value in this column are one record; the columns of a table
+                              # (lines.*.amount) give one row of it from each of them
+    [set]                     # the same value in every record (a reference as Type/id, or a record's key)
+    source = "imported"
+    [columns]                 # field = the column it comes from
+    name = "Name"
+    email = "E-mail"
+    "lines.*.amount" = "Amount"
+    "lines.*.item" = { column = "Item", by = "code", scope = "owner" }
+                              # a reference found by a field of the records it may name (their code is the cell),
+                              # among those whose owner is this record's owner
+
+A reference cell without ``by`` names its record as ``Type/id``, as an export words it (``Title (Type/id)``), or by
+the record's key (T1-12). A member cell is a member's id or their name; a list field's cell is its values with
+``;`` between them; a yes/no cell is yes, no, true, false, 1 or 0; a decimal's unit after it is dropped. A blank
+cell leaves its field as it is: an import fills fields and changes them, and clears none.
+
+What holds:
+
+* Every write is the hub's own ``create_record`` or ``update_record``, made as the person or service importing: the
+  type's checks, its unique keys, its closed periods, its lifecycle's starting states and its numbers all hold, and
+  the workflow a new record starts is started. An agent does not import.
+* What the hub sets is never mapped: a type's own number, a field a move stamps, a field the workflow sets, a file,
+  a table as a whole (its columns are). The mapping is refused for that before the file is read.
+* The whole file is one transaction and each record is written in a block of its own inside it, so every row's
+  problem is found and reported. If any row has one, nothing is written; a dry run is the same run, undone. A file
+  has at most ``MAX_ROWS`` rows, so the transaction stays within the database's limits.
+* A row for a record already there (``match``) updates it as it was when the import read it (``expected_version``);
+  a row that would change nothing writes nothing.
+* The file is kept (``Hub.add_file``) and one ``records.imported`` event names it, with the counts; the event of
+  each record it made or changed names the import and the row (``{"import": n, "row": "2"}``).
+* An exported list imports back as it was: a cell that starts with ``'`` and then ``=``, ``+``, ``-``, ``@``, a tab
+  or a return (which ``export.csv_cell`` adds so a spreadsheet does not read the cell as a formula) loses the ``'``.
+"""
+
+from __future__ import annotations
+
+import copy
+import csv
+import io
+import json
+import re
+import tomllib
+
+from . import decimals, schema
+from .hub import Conflict, Denied, HubError, Invalid, NotFound, _unique_value
+from .records import fold
+
+MAX_ROWS = 2000
+FORMATS = ("csv", "ndjson")
+ON_MATCH = ("skip", "update", "refuse")
+KEYS = {"type", "format", "match", "on_match", "group", "set", "columns"}
+COLUMN_KEYS = {"column", "by", "scope"}
+_FORMULA = ("=", "+", "-", "@", "\t", "\r")
+_IN_WORDS = re.compile(r"\(([A-Za-z][A-Za-z0-9_]*/[A-Za-z0-9_.-]+)\)\s*$")  # "Title (Type/id)", as an export has it
+_YES = {"yes": True, "y": True, "true": True, "1": True, "no": False, "n": False, "false": False, "0": False}
+MAX_PROBLEMS = 200
+
+
+class Mapping:
+    """A mapping, checked: the type, the fields each column fills and how a row finds its record."""
+
+    def __init__(self, rt, fmt: str, match: list[str] | None, on_match: str, group: str | None, fixed: dict,
+                 columns: list[dict]):
+        self.rt, self.format, self.match, self.on_match, self.group = rt, fmt, match, on_match, group
+        self.fixed = fixed        # {path: (field, value)}: [set]
+        self.columns = columns    # [{path, field, column, by, scope, cell}]
+
+    @property
+    def header(self) -> list[str]:
+        """The columns the file must have."""
+        return sorted({c["column"] for c in self.columns} | ({self.group} if self.group else set()))
+
+
+def _field(rt, key: str) -> dict | None:
+    """The field a mapping names: a field by its name or its path, a table's column at its path (lines.*.amount),
+    or ``id``, the record's own."""
+    if key == "id":
+        return {"name": "id", "path": "id", "type": "string", "label": "id"}
+    return next((f for f in rt.fields if key in (f["name"], f["path"])), None) or \
+        next((c for c in rt.cells() if c["path"] == key), None)
+
+
+def _unmappable(rt, f: dict) -> str | None:
+    """Why the hub, not an import, writes this field; None when an import may."""
+    n = rt.number
+    if n and f["name"] == n["field"] and not f.get("table"):
+        return f"{f['label']} is the {rt.label.lower()}'s own number, which the hub gives"
+    if not f.get("table") and f["name"] in schema.stamped(rt):
+        return f"{f['label']} is set by the move that stamps it"
+    if f.get("by") == "workflow":
+        return f"{f['label']} is set by the workflow"
+    if f["type"] == "table":
+        return f"{f['label']} is a table: map its columns ({f['path']}.*.<column>)"
+    if f["type"] == "attachment":
+        return f"{f['label']} holds a file, which does not come in a cell"
+    if "*" in f["path"] and not f.get("table"):
+        return f"{f['label']} is one of a list's values; map a field of its own"
+    return None
+
+
+def parse_mapping(hub, spec, of: str | None = None) -> Mapping:
+    """``spec`` (TOML text, or the same as a dict) checked against this hub's types: every problem, or the mapping.
+    ``of``: the type the import is for where it says (a page's, a route's): the mapping's, when it names none."""
+    if isinstance(spec, (bytes, str)):
+        try:
+            spec = tomllib.loads(spec.decode() if isinstance(spec, bytes) else spec)
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+            raise Invalid(f"the mapping is not TOML: {exc}")
+    if not isinstance(spec, dict):
+        raise Invalid("the mapping is a table of type, format, match, on_match, group, [set] and [columns]")
+    if of is not None and spec.get("type") in (None, ""):
+        spec = {**spec, "type": of}
+    elif of is not None and spec.get("type") != of:
+        raise Invalid(f"the mapping is for {spec.get('type')} records, and this import is of {of} records")
+    problems = [f"{k}: not a key of a mapping (it has {', '.join(sorted(KEYS))})" for k in sorted(set(spec) - KEYS)]
+    tid = spec.get("type")
+    rt = hub.record_type(tid) if isinstance(tid, str) and tid not in hub.member_types() else None
+    if rt is None:
+        raise Invalid("the mapping is not sound",
+                      problems + [f"type: {tid!r} is not a record type of this practice" if tid else
+                                  "type: the record type the rows are (type = \"Contact\")"])
+    if rt.abstract:
+        problems.append(f"type: {rt.label} is abstract; its records are of the types under it")
+    fmt = spec.get("format", "csv")
+    if fmt not in FORMATS:
+        problems.append(f"format: {fmt!r} is not csv or ndjson")
+    on_match = spec.get("on_match", "refuse")
+    if on_match not in ON_MATCH:
+        problems.append(f"on_match: {on_match!r} is not skip, update or refuse")
+    group = spec.get("group")
+    if group is not None and (not isinstance(group, str) or not group.strip()):
+        problems.append("group: the column whose value rows of one record share")
+        group = None
+
+    columns: list[dict] = []
+    raw = spec.get("columns")
+    if not isinstance(raw, dict) or not raw:
+        problems.append("columns: each field and the column it comes from ([columns] name = \"Name\")")
+        raw = {}
+    for key, v in raw.items():
+        f = _field(rt, key)
+        if f is None:
+            problems.append(f"columns: {key!r} is not a field of {rt.label}")
+            continue
+        why = _unmappable(rt, f) if key != "id" else None
+        if why:
+            problems.append(f"columns: {why}")
+            continue
+        if isinstance(v, str):
+            v = {"column": v}
+        if not isinstance(v, dict) or not isinstance(v.get("column"), str) or not v["column"].strip():
+            problems.append(f"columns: {key} = the column it comes from, or {{ column, by, scope }}")
+            continue
+        extra = sorted(set(v) - COLUMN_KEYS)
+        if extra:
+            problems.append(f"columns: {key}: {', '.join(extra)} is not column, by or scope")
+        col = {"path": f["path"], "field": f, "column": v["column"].strip(), "by": None, "scope": None,
+               "cell": bool(f.get("table"))}
+        if v.get("by") is not None or v.get("scope") is not None:
+            problems += _check_lookup(hub, rt, f, v, col)
+        columns.append(col)
+
+    fixed: dict = {}
+    sets = spec.get("set") or {}
+    if not isinstance(sets, dict):
+        problems.append("set: a table of field = value")
+        sets = {}
+    for key, v in sets.items():
+        f = _field(rt, key)
+        if f is None or key == "id" or f.get("table"):
+            problems.append(f"set: {key!r} is not a field of {rt.label} (a table's column comes from a column)")
+            continue
+        why = _unmappable(rt, f)
+        if why:
+            problems.append(f"set: {why}")
+        elif any(c["path"] == f["path"] for c in columns):
+            problems.append(f"set: {f['label']} comes from a column as well")
+        else:
+            fixed[f["path"]] = (f, v)
+
+    match = spec.get("match")
+    if match is not None:
+        names = [match] if isinstance(match, str) else match
+        if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+            problems.append("match: a unique key of the type (a field, or a list of them), or \"id\"")
+            match = None
+        elif names == ["id"]:
+            match = names
+            if not any(c["path"] == "id" for c in columns):
+                problems.append("match: id needs a column for it ([columns] id = \"id\")")
+        else:
+            keys = [list(k) for k in rt.unique or ()]
+            got = sorted(names)
+            key = next((k for k in keys if sorted(k) == got), None)
+            if key is None:
+                said = "; ".join(" and ".join(k) for k in keys) or "none"
+                problems.append(f"match: {' and '.join(names)} is not a unique key of {rt.label} (its keys: {said})")
+                match = None
+            else:
+                match = key
+                paths = {c["path"] for c in columns} | set(fixed)
+                for n in key:
+                    if rt.field(n)["path"] not in paths:
+                        problems.append(f"match: {rt.field(n)['label']} comes from no column and is not set")
+    elif spec.get("on_match") not in (None, "refuse"):
+        problems.append("on_match: needs match, the key a row finds its record by")
+    if group and not any(c["cell"] for c in columns):
+        problems.append("group: rows are grouped into one record to fill a table: map a table's columns")
+    if any(c["cell"] for c in columns) and len({c["field"]["table"] for c in columns if c["cell"]}) > 1:
+        problems.append("columns: one table's columns come from the rows of a group; map the columns of one table")
+    if problems:
+        raise Invalid("the mapping is not sound", problems)
+    return Mapping(rt, fmt, match, on_match, group, fixed, columns)
+
+
+def template(rt) -> str:
+    """A mapping to start from: each field a person fills, from a column named as a list's export names it (its
+    label); its tables' columns, and how a row finds a record already there, as lines to keep or take out."""
+    def q(s):
+        return json.dumps(s, ensure_ascii=False)
+    out = [f"type = {q(rt.id)}", 'format = "csv"']
+    keys = [list(k) for k in rt.unique or ()]
+    if keys:
+        k = keys[0]
+        out.append(f"match = {q(k[0]) if len(k) == 1 else json.dumps(k)}  # a row with these values is for the "
+                   "record that has them")
+    else:
+        out.append('# match = "id"  # a column of the records\' ids (an exported list has one) finds each')
+    out.append(f'on_match = "{"skip" if keys else "refuse"}"  # skip, update or refuse')
+    out.append("[columns]")
+    for f in schema.form_fields(rt):
+        if _unmappable(rt, f) is None:
+            out.append(f"{f['name'] if f['path'] == f['name'] else q(f['path'])} = {q(f['label'])}")
+    cells = [c for c in rt.cells() if _unmappable(rt, c) is None]
+    if cells:
+        out.append("# a table's rows: one a row, the rows of one record sharing a column named by group")
+        out.append('# group = "Ref"')
+        out += [f"# {q(c['path'])} = {q(c['label'])}" for c in cells]
+    return "\n".join(out) + "\n"
+
+
+def _check_lookup(hub, rt, f: dict, v: dict, col: dict) -> list[str]:
+    """``by`` and ``scope`` of a reference column: a field of the one type it names, and a reference field both
+    types have."""
+    where = f"columns: {f['path']}"
+    if f["type"] != "reference":
+        return [f"{where}: by and scope are for a reference: finding the record it names"]
+    targets = [t for t in f.get("target") or [] if t != "*"]
+    target = hub.record_type(targets[0]) if len(targets) == 1 and len(f.get("target") or []) == 1 else None
+    if target is None:
+        return [f"{where}: by finds a record of the one type it names; {f['label']} names "
+                f"{' or '.join(f.get('target') or ['any type'])}"]
+    by = v.get("by")
+    bf = target.field(by) if isinstance(by, str) else None
+    if bf is None or bf["type"] not in schema.SCALAR or bf.get("list") or "*" in bf["path"]:
+        return [f"{where}: by = a field of {target.label} holding one value ({by!r} is not one)"]
+    out = []
+    col.update(target=target, by=bf)
+    sc = v.get("scope")
+    if sc is not None:
+        mine, theirs = rt.field(sc) if isinstance(sc, str) else None, target.field(sc) if isinstance(sc, str) else None
+        if not (mine and theirs and mine["type"] == theirs["type"] == "reference" and "*" not in mine["path"]
+                and "*" not in theirs["path"]):
+            out.append(f"{where}: scope = a reference field both {rt.label} and {target.label} have ({sc!r} is not)")
+        else:
+            col["scope"] = (mine, theirs)
+    return out
+
+
+# --------------------------------------------------------------------------------------------- reading the file
+def read_rows(m: Mapping, data: bytes) -> list[tuple[str, dict]]:
+    """The file's rows, each ``(its number, {column: value})``: a CSV's numbered as a spreadsheet numbers them (its
+    header is row 1), an NDJSON file's by line. Refused whole: a file that is not the format, lacks a column the
+    mapping reads, or has more than ``MAX_ROWS`` rows."""
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise Invalid("the file is not UTF-8 text")
+    rows: list[tuple[str, dict]] = []
+    if m.format == "csv":
+        reader = csv.reader(io.StringIO(text, newline=""))
+        try:
+            header = [h.strip() for h in next(reader, [])]
+            if not any(header):
+                raise Invalid("the file is empty: a CSV starts with a row of its columns' names")
+            twice = sorted({h for h in header if h and header.count(h) > 1})
+            if twice:
+                raise Invalid(f"the file names {', '.join(map(repr, twice))} twice in its header")
+            for n, cells in enumerate(reader, 2):
+                if not any(c.strip() for c in cells):
+                    continue
+                if len(rows) >= MAX_ROWS:
+                    raise Invalid(f"the file has more than {MAX_ROWS} rows; import it in parts")
+                rows.append((str(n), {h: _unquoted(c) for h, c in zip(header, cells) if h}))
+        except csv.Error as exc:
+            raise Invalid(f"the file is not CSV: {exc}")
+    else:
+        header = set()
+        for n, line in enumerate(text.splitlines(), 1):
+            if not line.strip():
+                continue
+            try:
+                obj = json.loads(line, parse_float=str, parse_int=str)  # a number keeps its text: exact
+            except ValueError as exc:
+                raise Invalid(f"line {n} is not JSON: {exc}")
+            if not isinstance(obj, dict):
+                raise Invalid(f"line {n} is not a JSON object")
+            if len(rows) >= MAX_ROWS:
+                raise Invalid(f"the file has more than {MAX_ROWS} rows; import it in parts")
+            header |= set(obj)
+            rows.append((str(n), obj))
+        if not rows:
+            raise Invalid("the file has no rows")
+    missing = [c for c in m.header if c not in header]
+    if missing:
+        raise Invalid(f"the file has no column {', '.join(map(repr, missing))}"
+                      f" (it has {', '.join(map(repr, [h for h in header if h][:12]))})")
+    return rows
+
+
+def _unquoted(cell: str) -> str:
+    """A CSV cell as it was before an export kept a spreadsheet from reading it as a formula."""
+    return cell[1:] if cell[:1] == "'" and cell[1:2] in _FORMULA and cell[1:2] else cell
+
+
+def _blank(v) -> bool:
+    return v is None or (isinstance(v, str) and not v.strip()) or v in ([], {})
+
+
+# ---------------------------------------------------------------------------------------------- values
+class _Cells:
+    """Turns cells into field values for one import, finding the records and members they name (each once)."""
+
+    def __init__(self, hub, member):
+        self.hub, self.member = hub, member
+        self.found: dict = {}
+        self._members: tuple[dict, dict] | None = None
+
+    def value(self, f: dict, raw, rec: dict | None = None, col: dict | None = None):
+        if f.get("list") and not f.get("table"):
+            items = raw if isinstance(raw, list) else [x for x in str(raw).split(";") if x.strip()]
+            return [self.one(f, x, rec, col) for x in items if not _blank(x)]
+        return self.one(f, raw, rec, col)
+
+    def one(self, f: dict, raw, rec, col):
+        t, label = f["type"], f["label"]
+        text = raw.strip() if isinstance(raw, str) else raw
+        if t in ("string", "text", "markdown", "date", "datetime"):
+            return text if isinstance(text, str) else json.dumps(text) if isinstance(text, (dict, list)) else str(text)
+        if t == "number":
+            try:
+                n = float(str(text).replace(",", ""))
+            except ValueError:
+                raise Invalid(f"{label}: {str(raw)[:30]!r} is not a number")
+            return int(n) if n.is_integer() and re.fullmatch(r"-?[\d,]+", str(text)) else n
+        if t == "decimal":
+            s = str(text)
+            if f.get("unit") and s.endswith(" " + f["unit"]):
+                s = s[:-len(f["unit"]) - 1]
+            return decimals.to_decimal(s, f["scale"]) if _is_decimal(s, f["scale"]) else s  # else the check says why
+        if t == "boolean":
+            if isinstance(text, bool):
+                return text
+            got = _YES.get(str(text).casefold())
+            if got is None:
+                raise Invalid(f"{label}: {str(raw)[:30]!r} is not yes or no")
+            return got
+        if t == "choice":
+            return next((c for c in f["choices"] if str(c) == str(text)), str(text))
+        if t == "member":
+            return self.member_id(f, str(text))
+        if t == "reference":
+            if isinstance(text, dict):
+                text = schema.ref_of(text) or ""
+            return {"reference": self.lookup(f, str(text), rec, col) if col and col.get("by") else
+                    self.ref(f, str(text))}
+        return text  # json, object, list: an NDJSON value as it is
+
+    def member_id(self, f: dict, text: str) -> str:
+        if self._members is None:
+            people = self.hub.members()
+            names: dict = {}
+            for p in people:
+                names.setdefault(fold(p.get("name") or "").strip(), []).append(p["id"])
+            self._members = ({p["id"] for p in people}, names)
+        ids, names = self._members
+        mid = text.removeprefix("member:")
+        if mid in ids:
+            return mid
+        got = names.get(fold(text).strip()) or []
+        if len(got) == 1:
+            return got[0]
+        raise Invalid(f"{f['label']}: {text[:40]!r} is " +
+                      ("the name of several members; give the member's id" if got else "no member's id or name"))
+
+    def ref(self, f: dict, text: str) -> str:
+        """A record named as Type/id, as an export words it, or by its key."""
+        m = _IN_WORDS.search(text)
+        cand = m.group(1) if m else text
+        if schema.REF_TEXT.fullmatch(cand):
+            got = self.hub.resolve_ref(cand)
+            if got is None:
+                raise Invalid(f"{f['label']}: there is no {cand}")
+            return got
+        key = self.hub.find_key(self.member, text)
+        if key and key.get("ref"):
+            return key["ref"]
+        raise Invalid(f"{f['label']}: {text[:40]!r} names no record (give it as Type/id, or by its key)")
+
+    def lookup(self, f: dict, text: str, rec: dict | None, col: dict) -> str:
+        """The record of the column's type whose ``by`` field is the cell, within the record's ``scope``."""
+        target, bf = col["target"], col["by"]
+        want = self.one(bf, text, None, None) if bf["type"] != "reference" else text
+        within = None
+        if col.get("scope"):
+            mine, theirs = col["scope"]
+            within = self.hub.resolve_ref(schema.ref_of(schema.first(rec or {}, mine["path"])))
+            if within is None:
+                raise Invalid(f"{f['label']}: a {target.label.lower()} is found within the record's "
+                              f"{mine['label'].lower()}, and it has none")
+        k = (target.id, bf["name"], within, _unique_value(want, bf))
+        if k not in self.found:
+            words = str(want) if isinstance(want, (str, int, float)) and not isinstance(want, bool) else None
+            hits = [r for r in self.hub.search_records(self.member, target.id, text=words, limit=None)
+                    if _unique_value(schema.first(r, bf["path"]), bf) == _unique_value(want, bf)
+                    and (within is None or self.hub.resolve_ref(schema.ref_of(schema.first(r, theirs["path"])))
+                         == within)]
+            self.found[k] = [f"{r.get('resourceType') or target.id}/{r['id']}" for r in hits]
+        hits = self.found[k]
+        inside = f" within its {col['scope'][0]['label'].lower()}" if col.get("scope") else ""
+        if not hits:
+            raise Invalid(f"{f['label']}: no {target.label.lower()} has {bf['label'].lower()} {text[:40]!r}{inside}")
+        if len(hits) > 1:
+            raise Invalid(f"{f['label']}: {len(hits)} {target.plural.lower()} have {bf['label'].lower()} "
+                          f"{text[:40]!r}{inside} ({', '.join(hits[:3])})")
+        return hits[0]
+
+
+def _is_decimal(s: str, scale: int) -> bool:
+    try:
+        decimals.to_decimal(s, scale)
+        return True
+    except ValueError:
+        return False
+
+
+def _norm(v):
+    """A value as two writes of it are compared: a reference by the record it names (not its display or pin)."""
+    if isinstance(v, dict):
+        ref = v.get("reference")
+        if isinstance(ref, str):
+            return ("ref", ref)
+        return {k: _norm(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_norm(x) for x in v]
+    return v
+
+
+def _rows_words(nos: list[str]) -> str:
+    if len(nos) == 1:
+        return f"row {nos[0]}"
+    if len(nos) <= 3:
+        return f"rows {', '.join(nos[:-1])} and {nos[-1]}"
+    return f"rows {nos[0]}-{nos[-1]} ({len(nos)} rows)"
+
+
+# ------------------------------------------------------------------------------------------------ the import
+def _records(m: Mapping, rows: list[tuple[str, dict]], problems: list) -> list[tuple[list[str], list[dict]]]:
+    """The rows each record is made from: one each, or, with ``group``, those sharing its column's value."""
+    if not m.group:
+        return [([n], [r]) for n, r in rows]
+    groups: dict = {}
+    for n, r in rows:
+        g = r.get(m.group)
+        if _blank(g):
+            problems.append(f"row {n}: no {m.group} (the column rows are grouped by)")
+            continue
+        groups.setdefault(str(g).strip(), ([], []))
+        groups[str(g).strip()][0].append(n)
+        groups[str(g).strip()][1].append(r)
+    return list(groups.values())
+
+
+def _build(m: Mapping, cells: _Cells, nos: list[str], rows: list[dict]) -> dict:
+    """The fields one record's rows give it (``id`` among them, when mapped). Fields outside the table must agree
+    across the rows of a group."""
+    rt = m.rt
+    data: dict = {}
+    for path, (f, v) in m.fixed.items():
+        v = cells.value(f, v)
+        data = schema.set_in(data, schema.locate(data, path, f.get("with")).split("."), v, f.get("with"))
+    late = [c for c in m.columns if c["scope"] and not c["cell"]]  # found within a field the others fill
+    table: list[dict] = []
+    for c in [c for c in m.columns if not c["cell"] and not c["scope"]] + late:
+        f, got = c["field"], None
+        for n, r in zip(nos, rows):
+            raw = r.get(c["column"])
+            if _blank(raw):
+                continue
+            v = cells.value(f, raw, data, c)
+            if got is None:
+                got = (n, v)
+            elif _norm(v) != _norm(got[1]):
+                raise Invalid(f"{f['label']}: {str(raw)[:40]!r} in row {n}, but {got[1]!r} in row {got[0]} of the "
+                              f"same {m.group}")
+        if got is not None:
+            v = got[1]
+            if c["path"] == "id":
+                data["id"] = str(v)
+            else:
+                data = schema.set_in(data, schema.locate(data, c["path"], f.get("with")).split("."), v,
+                                     f.get("with"))
+    cols = [c for c in m.columns if c["cell"]]
+    if cols:
+        tpath = cols[0]["path"].split(".*.", 1)[0]
+        for r in rows:
+            row = {}
+            for c in cols:
+                raw = r.get(c["column"])
+                if not _blank(raw):
+                    row[c["field"]["name"]] = cells.value(c["field"], raw, data, c)
+            if row:
+                table.append(row)
+        if table:
+            data = schema.set_in(data, tpath.split("."), table)
+    return schema.exact(rt, data)
+
+
+def _existing(hub, m: Mapping, data: dict) -> dict | None:
+    if not m.match:
+        return None
+    if m.match == ["id"]:
+        ref = hub.resolve_ref(f"{m.rt.id}/{data['id']}") if data.get("id") else None
+        rtype, _, rid = (ref or "/").partition("/")
+        return hub.records.read(rtype, rid) if ref else None
+    return hub.unique_match(m.rt, data, m.match)
+
+
+def _changes(m: Mapping, before: dict, data: dict) -> dict:
+    """The top-level fields ``data`` changes in ``before``: each mapped value put in it, a table replaced whole."""
+    after = copy.deepcopy({k: v for k, v in before.items() if k != "meta"})
+    for k, v in data.items():
+        if k not in ("id", "resourceType"):
+            after[k] = v
+    after = schema.exact(m.rt, after)
+    return {k: after[k] for k in data if k not in ("id", "resourceType") and _norm(after[k]) != _norm(before.get(k))}
+
+
+class _Undone(Exception):
+    """The import's transaction is undone: a row had a problem, or it was a dry run."""
+
+    def __init__(self, report: dict):
+        self.report = report
+
+
+def run(hub, member: dict, spec, data: bytes, *, name: str = "", dry_run: bool = False,
+        of: str | None = None) -> dict:
+    """Import ``data`` (the file's bytes) as ``spec`` maps it, as ``member``. Returns what it did, or would have:
+    ``{type, rows, records, created, updated, unchanged, skipped, problems, dry_run, written, import, file}`` (refs
+    in the lists, of what the rows did or would have done; ``problems`` each row's, in the hub's words). ``written``
+    is whether it stands: with any problem nothing was written, nor in a dry run. ``of``: as for
+    :func:`parse_mapping`. A mapping that is not sound, a file that cannot be read, or a member who may not import
+    is refused at once."""
+    if member.get("kind") == "agent":
+        hub.db.surviving(lambda: hub.track.append(member, "access.denied", "records:import",
+                                                  data={"what": "import records", "why": "an agent"}))
+        raise Denied(f"{member['name']} may not import records: an agent changes records through the work it is "
+                     f"given, and a person or a service imports them")
+    m = parse_mapping(hub, spec, of)
+    hub.require_writer(member, m.rt, f"import {m.rt.id} records")
+    if not data:
+        raise Invalid("the file is empty")
+    if len(data) > hub.MAX_FILE:
+        raise Invalid(f"a file is at most {hub.MAX_FILE // (1024 * 1024)} MB")
+    rows = read_rows(m, data)
+
+    def body() -> dict:
+        report = {"type": m.rt.id, "rows": len(rows), "records": 0, "created": [], "updated": [], "unchanged": [],
+                  "skipped": [], "problems": [], "dry_run": dry_run, "written": False, "import": None,
+                  "file": None}
+        problems = report["problems"]
+        groups = _records(m, rows, problems)
+        report["records"] = len(groups)
+        n = hub.db.next_seq("imports")
+        cells = _Cells(hub, member)
+        for nos, grp in groups:
+            where = _rows_words(nos)
+            prov = {"import": n, "row": nos[0] if len(nos) == 1 else f"{nos[0]}-{nos[-1]}"}
+            try:
+                with hub.db:  # a block of its own: a row refused leaves nothing, and the next row is still tried
+                    rec = _build(m, cells, nos, grp)
+                    there = _existing(hub, m, rec)
+                    if there is None:
+                        made = hub.create_record(member, m.rt.id, rec, imported=prov)
+                        report["created"].append(f"{made.get('resourceType') or m.rt.id}/{made['id']}")
+                        continue
+                    ref = f"{there.get('resourceType') or m.rt.id}/{there['id']}"
+                    if m.on_match == "refuse":
+                        raise Invalid(f"there is a {m.rt.label.lower()} with that "
+                                      f"{' and '.join(m.rt.field(k)['label'] if k != 'id' else 'id' for k in m.match)}"
+                                      f" already ({hub.title(there) or ref}); on_match says skip or update for it")
+                    if m.on_match == "skip":
+                        report["skipped"].append(ref)
+                        continue
+                    change = _changes(m, there, rec)
+                    if not change:
+                        report["unchanged"].append(ref)
+                        continue
+                    hub.update_record(member, ref, change, imported=prov,
+                                      expected_version=str((there.get("meta") or {}).get("versionId", "")))
+                    report["updated"].append(ref)
+            except (Denied, NotFound, Conflict, Invalid) as exc:
+                said = [p for p in getattr(exc, "problems", None) or [str(exc)]]
+                lead = str(exc) if said != [str(exc)] else None
+                problems.append(f"{where}: " + "; ".join(([lead] if lead else []) + said))
+            except (HubError, ValueError) as exc:
+                problems.append(f"{where}: {exc}")
+        if len(problems) > MAX_PROBLEMS:
+            report["problems"] = problems[:MAX_PROBLEMS] + [f"and {len(problems) - MAX_PROBLEMS} more"]
+        if problems or dry_run:
+            raise _Undone(report)
+        f = hub.add_file(member, m.rt.id, data, name or f"import-{n}.{m.format}",
+                         "text/csv" if m.format == "csv" else "application/x-ndjson")
+        report["import"], report["file"], report["written"] = n, f, True
+        hub.track.append(member, "records.imported", f"records:{m.rt.id}",
+                         data={"import": n, "type": m.rt.id, "file": f["blob"], "name": f["name"],
+                               "rows": len(rows), "records": len(groups),
+                               **{k: len(report[k]) for k in ("created", "updated", "unchanged", "skipped")}})
+        return report
+
+    try:
+        return hub.db.atomic(body)
+    except _Undone as done:
+        return done.report

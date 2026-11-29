@@ -25,6 +25,13 @@ places. A number field's are floats, and compare in the database to 15 digits. A
 record, then over the records (its average is not said: of the lines, or of each record's total?). A computed
 widget's ``where`` compares fields with values and ``today``; arithmetic over a record's fields is for a table or a
 list. At most 1000 groups are shown.
+
+A widget may count a table's rows in place of its records (``rows = "lines"``): each row once, carrying its record's
+fields. Its paths may name the table's columns (``lines.*.account``) and follow one reference from a column
+(``lines.*.account.group``); its measure is a column of the table, or a net of two (``sum(lines.*.amount_in -
+lines.*.amount_out)``, a missing side as 0), and in its ``where`` ``it`` is the row. A record withheld from the reader
+as a whole is not counted, and the widget says how many were not. A net of two fields of a record is summed too
+(``sum(paid - refunded)``), the two being decimals or numbers alike.
 """
 
 from __future__ import annotations
@@ -73,15 +80,29 @@ def parse_path(text) -> tuple[str, str | None]:
     return path, bucket or None
 
 
+def measure_paths(body: str) -> list[str]:
+    """A measure's paths: one, or the two of a net (``amount_in - amount_out``: a minus between spaces)."""
+    return [p.strip() for p in re.split(r"\s+-\s+", body.strip())]
+
+
 def parse_measure(text) -> tuple[str, str]:
-    """``sum(total)`` as ``("sum", "total")``. Raises ValueError, in words."""
+    """``sum(total)`` as ``("sum", "total")``; a net, ``sum(paid - refunded)``, as ``("sum", "paid - refunded")``
+    (``measure_paths`` splits it). Raises ValueError, in words."""
     m = _MEASURE.fullmatch(text) if isinstance(text, str) else None
     if not m or m.group(1) not in MEASURES:
-        raise ValueError("measure is sum(field), avg(field), min(field) or max(field)")
-    path, bucket = parse_path(m.group(2))
-    if bucket:
-        raise ValueError(f"measure: {m.group(1)}() reads a field as it is, not by {bucket}")
-    return m.group(1), path
+        raise ValueError("measure is sum(field), avg(field), min(field) or max(field), or a net: sum(field - field)")
+    parts = measure_paths(m.group(2))
+    if len(parts) > 2:
+        raise ValueError("measure: a net is one field less another: sum(amount_in - amount_out)")
+    if len(parts) == 2 and m.group(1) != "sum":
+        raise ValueError(f"measure: a net of two fields is summed: sum({parts[0]} - {parts[1]})")
+    paths = []
+    for one in parts:
+        path, bucket = parse_path(one)
+        if bucket:
+            raise ValueError(f"measure: {m.group(1)}() reads a field as it is, not by {bucket}")
+        paths.append(path)
+    return m.group(1), " - ".join(paths)
 
 
 @dataclass
@@ -98,6 +119,8 @@ class Col:
     target: str | None = None
     table: bool = False      # a table's column: a value in each row
     many: bool = False       # more than one value in a record
+    row: bool = False        # read from each row the widget counts (``rows``), or through a reference in it
+    parts: tuple | None = None  # a net: the two columns, the second taken from the first
 
     @property
     def unit(self) -> str:
@@ -110,7 +133,52 @@ def _col(f: dict, rt, *, table: bool = False) -> Col:
                many=many)
 
 
-def _find(type_of, rt, path: str, hop: bool) -> Col:
+def table_of(rt, name) -> dict:
+    """The table a widget's ``rows`` names, by its name or path. Raises ValueError, in words."""
+    t = next((f for f in rt.fields if f["type"] == "table" and name in (f["name"], f["path"])), None)
+    if t is None:
+        tables = [f["name"] for f in rt.fields if f["type"] == "table"]
+        raise ValueError(f"rows: {rt.label} has no table {name!r}" + (f" (its tables: {', '.join(tables)})" if tables
+                                                                      else " (it has none)"))
+    return t
+
+
+def _row_col(type_of, rt, rows: dict, path: str) -> Col:
+    """A column of the rows a widget counts (``lines.*.account``), or one reference followed from one
+    (``lines.*.account.group``)."""
+    name, _, rest = path[len(rows["path"]) + 3:].partition(".")
+    cell = next((c for c in rt.cells() if c["table"] == rows["name"] and c["name"] == name), None)
+    if cell is None:
+        raise ValueError(f"{path!r}: {rows['label']} has no column {name!r} (its columns: "
+                         f"{', '.join(c['name'] for c in rows['columns'])})")
+    if not rest:
+        return Col(text=path, path=cell["path"], label=cell["label"], owner=rt.id, type=cell["type"], field=cell,
+                   row=True)
+    if cell["type"] != "reference":
+        raise ValueError(f"{path!r}: {cell['label']} is a {cell['type']} column, not a reference to follow")
+    target = type_of(cell["target"][0]) if len(cell.get("target") or []) == 1 else None
+    if target is None:
+        raise ValueError(f"{path!r}: {cell['label']} is followed only when it names one type")
+    if rest in ("reference", "display"):
+        return Col(text=path, path=f"{cell['path']}.{rest}", label=cell["label"], owner=rt.id, row=True)
+    inner = _find(type_of, target, rest, False)
+    if inner.table:
+        raise ValueError(f"{path!r}: a table's column is not read through a reference")
+    inner.hop, inner.target, inner.label, inner.row = cell, target.id, f"{cell['label']} › {inner.label}", True
+    return inner
+
+
+def _row_hop(rt, path: str) -> dict | None:
+    """The table whose reference column ``path`` follows (``lines.*.account.group``), or None."""
+    t = next((t for t in rt.fields if t["type"] == "table" and path.startswith(t["path"] + ".*.")), None)
+    name, _, rest = path[len(t["path"]) + 3:].partition(".") if t else ("", "", "")
+    ok = rest and any(c["table"] == t["name"] and c["name"] == name and c["type"] == "reference" for c in rt.cells())
+    return t if ok else None
+
+
+def _find(type_of, rt, path: str, hop: bool, rows: dict | None = None) -> Col:
+    if rows is not None and path.startswith(rows["path"] + ".*."):
+        return _row_col(type_of, rt, rows, path)
     f = next((f for f in rt.fields if path in (f["name"], f["path"])), None)
     if f is not None:
         return _col(f, rt)
@@ -119,6 +187,10 @@ def _find(type_of, rt, path: str, hop: bool) -> Col:
         return _col(c, rt, table=True)
     if path == "meta.lastUpdated":
         return Col(text=path, path=path, label="Last changed", owner=rt.id, type="datetime")
+    t = _row_hop(rt, path)
+    if t is not None and hop:  # lines.*.account.group: followed from each row
+        raise ValueError(f"{path!r}: a table's column is followed to the record it names row by row: say "
+                         f"rows = {t['name']!r}")
     head, _, rest = path.partition(".")
     ref = next((f for f in rt.fields if f["name"] == head and f["type"] == "reference"), None)
     if ref is not None and rest:
@@ -143,11 +215,11 @@ def _find(type_of, rt, path: str, hop: bool) -> Col:
                                                            f" (its fields: {', '.join(names)})"))
 
 
-def resolve(type_of, rt, text: str) -> Col:
-    """What a widget's path (``customer.owner``, ``placed_on:month``) reads of ``rt``'s records; ``type_of`` gives
-    a record type by its id. Raises ValueError, in words."""
+def resolve(type_of, rt, text: str, rows: dict | None = None) -> Col:
+    """What a widget's path (``customer.owner``, ``placed_on:month``) reads of ``rt``'s records, or of each of the
+    ``rows`` it counts (a table field); ``type_of`` gives a record type by its id. Raises ValueError, in words."""
     path, bucket = parse_path(text)
-    col = _find(type_of, rt, path, True)
+    col = _find(type_of, rt, path, True, rows)
     col.text, col.bucket = text, bucket
     if bucket and col.type not in DATES:
         raise ValueError(f"{text!r}: only a date or a time is grouped by {bucket} ({col.label} is "
@@ -156,26 +228,46 @@ def resolve(type_of, rt, text: str) -> Col:
 
 
 def columns_of(type_of, rt, w: dict) -> dict:
-    """A widget's paths, resolved: ``{"fn", "m", "g", "s", "x"}`` (a measure's function and column, the group's,
-    the series' and the x axis' columns, or None). Raises ValueError, in words."""
-    out = {"fn": None, "m": None, "g": None, "s": None, "x": None}
+    """A widget's paths, resolved: ``{"fn", "m", "g", "s", "x", "rows"}`` (a measure's function and column, the
+    group's, the series' and the x axis' columns, or None; the table whose rows it counts, or None). Raises
+    ValueError, in words."""
+    rows = table_of(rt, w["rows_of"]) if w.get("rows_of") else None
+    out = {"fn": None, "m": None, "g": None, "s": None, "x": None, "rows": rows}
     if w.get("measure"):
-        fn, p = parse_measure(w["measure"])
-        c = resolve(type_of, rt, p)
+        fn, body = parse_measure(w["measure"])
+        parts = [resolve(type_of, rt, p, rows) for p in measure_paths(body)]
         ok = NUMERIC + (DATES if fn in ("min", "max") else ())
-        if c.type not in ok:
-            raise ValueError(f"measure: {fn}() reads a {' or '.join(ok)} field; {c.label} is "
-                             f"{c.type or 'no field of ' + rt.label}")
-        if c.many and not c.table:
-            raise ValueError(f"measure: {c.label} holds a list; a measure reads one value of each record, or a "
-                             f"table's column")
-        if c.table and fn == "avg":
-            raise ValueError(f"measure: avg() over a table's column is not said (the average of the lines, or of "
-                             f"each record's total?): use sum(), or a field of the record")
+        for c in parts:
+            if c.type not in ok:
+                raise ValueError(f"measure: {fn}() reads a {' or '.join(ok)} field; {c.label} is "
+                                 f"{c.type or 'no field of ' + rt.label}")
+            if c.many and not c.table:
+                raise ValueError(f"measure: {c.label} holds a list; a measure reads one value of each record, or a "
+                                 f"table's column")
+            if rows is not None and not c.row:
+                raise ValueError(f"measure: each row of {rows['label']} is counted once, so the measure is one of "
+                                 f"its columns ({rows['path']}.*.<column>); {c.label} is in every row of its record")
+            if c.table and len(parts) == 2:
+                raise ValueError(f"measure: a net of a table's columns is worked out row by row: say "
+                                 f"rows = {c.field['table']!r}")
+            if c.table and fn == "avg":
+                raise ValueError(f"measure: avg() over a table's column is not said (the average of the lines, or "
+                                 f"of each record's total?): use sum(), or a field of the record")
+        c = parts[0]
+        if len(parts) == 2:
+            a, b = parts
+            if a.type != b.type:
+                raise ValueError(f"measure: a net is of two decimal fields or two number fields ({a.label} is "
+                                 f"{a.type}, {b.label} is {b.type})")
+            if a.unit and b.unit and a.unit != b.unit:
+                raise ValueError(f"measure: {a.label} is in {a.unit} and {b.label} in {b.unit}")
+            scale = max(int((x.field or {}).get("scale") or 0) for x in parts)
+            c = Col(text=body, path=a.path, label=f"{a.label} less {b.label}", owner=a.owner, type=a.type,
+                    field={"scale": scale, "unit": a.unit or b.unit}, row=a.row, parts=(a, b))
         out["fn"], out["m"] = fn, c
     for key, name in (("group_by", "g"), ("series", "s"), ("x", "x")):
         if w.get(key) and not (key == "group_by" and w["kind"] not in ("chart", "board")):
-            c = resolve(type_of, rt, w[key])
+            c = resolve(type_of, rt, w[key], rows)
             if c.many:
                 raise ValueError(f"{key}: {c.label} holds more than one value in a record; use a field that holds "
                                  f"one")
@@ -187,7 +279,7 @@ def computed(hub, w: dict) -> bool:
     """Whether the widget's numbers are worked out here, not by counting the rows it lists."""
     if w["kind"] not in ("count", "chart", "line") or w["source"] not in ("records", "signatures"):
         return False
-    if w["kind"] == "line" or w.get("measure") or w.get("series"):
+    if w["kind"] == "line" or w.get("measure") or w.get("series") or w.get("rows_of"):
         return True
     if w["source"] == "signatures":  # a chart of sign-offs: by who signed in their names, by record in its title
         return w["kind"] == "chart"
@@ -203,7 +295,8 @@ def computed(hub, w: dict) -> bool:
         return resolve(hub.record_type, rt, g).hop is not None
     except ValueError:  # a path through a reference that cannot be followed: worked out here, so it is said
         head, _, rest = g.partition(".")
-        return bool(rest) and any(f["name"] == head and f["type"] == "reference" for f in rt.fields)
+        return (bool(rest) and any(f["name"] == head and f["type"] == "reference" for f in rt.fields)) or \
+            _row_hop(rt, g) is not None
 
 
 # ============================================================================================ dates in buckets
@@ -331,15 +424,17 @@ def _paths_in(n) -> list[str]:
 
 
 def _reads_record(n) -> bool:
-    return any(p.split(".")[0] in ("record", "row") for p in _paths_in(n))
+    return any(p.split(".")[0] in ("record", "row", "it") for p in _paths_in(n))
 
 
 class Where:
     """A view's condition as a database expression that holds exactly where ``expr.holds`` would over the
-    member's records: ``column(path)`` gives the expression of ``record.<path>``. Raises Untranslatable."""
+    member's records: ``column(path)`` gives the expression of ``record.<path>``, ``it(path)`` of ``it.<path>`` (a
+    column of the row a widget with ``rows`` counts); ``fixed``, what a view of one record over a period reads as
+    values (``of``, ``period``: ``views.scope``). Raises Untranslatable."""
 
-    def __init__(self, today: str, column):
-        self.today, self.column = today, column
+    def __init__(self, today: str, column, it=None, fixed: dict | None = None):
+        self.today, self.column, self.it, self.fixed = today, column, it, fixed or {}
 
     def cond(self, n):
         op = n[0]
@@ -383,14 +478,24 @@ class Where:
                     raise Untranslatable("a computed widget's where compares fields with values and today, not "
                                          "the whole record")
                 return self.column(rest)
+            if root == "it" and self.it is not None:
+                if not rest:
+                    raise Untranslatable("a computed widget's where compares a row's columns with values, not the "
+                                         "whole row")
+                return self.it(rest)
             if root == "today":
                 return _lit(None if rest else self.today)
+            if root in self.fixed:
+                if not rest:
+                    raise Untranslatable(f"a computed widget's where compares {root}'s fields with values, not "
+                                         f"{root} itself")
+                return _lit(expr.evaluate(n, self.fixed))
             return _lit(None)  # nothing else is in a view's condition
         if op in ("shift", "arith", "neg", "call"):
             if _reads_record(n):
                 raise Untranslatable("a computed widget's where compares fields with values and today (a sum or a "
                                      "sum of fields is for a table or a list widget)")
-            return _lit(expr.evaluate(n, {"today": self.today}))
+            return _lit(expr.evaluate(n, {"today": self.today, **self.fixed}))
         return self.cond(n)
 
 
@@ -398,11 +503,17 @@ class Pipeline:
     """The aggregation that works out a widget's groups over the records of ``rt`` the member may see: of its type
     and every type under it (a widget reads the fields the named type has)."""
 
-    def __init__(self, hub, member, rt, *, today: str, tz: str = "UTC"):
-        self.hub, self.member, self.rt, self.today, self.tz = hub, member, rt, today, tz
+    def __init__(self, hub, member, rt, *, today: str, tz: str = "UTC", rows: dict | None = None,
+                 about: list[str] | None = None, fixed: dict | None = None):
+        self.hub, self.member, self.rt, self.today, self.tz, self.rows = hub, member, rt, today, tz, rows
+        self.fixed = fixed or {}
         self.coll = hub.db.records.c.name
         kin = hub.family(rt.id)
-        self.stages: list[dict] = [{"$match": {"type": kin[0] if len(kin) == 1 else {"$in": kin}}}]
+        first: dict = {"type": kin[0] if len(kin) == 1 else {"$in": kin}}
+        if about:  # a view of one record: the records about it, by its reference under any type it is
+            first["subject"] = {"$in": list(about)}
+        self.stages: list[dict] = [{"$match": first}]
+        self.after: list[dict] = []  # once the rows are unwound: the references followed from a row
         self.hops: dict[str, int] = {}
         self.where_cols: dict[str, tuple[str, dict]] = {}
         self._masks: dict[str, dict] = {}
@@ -426,15 +537,21 @@ class Pipeline:
         return _KEPT | {f["path"].split(".")[0] for f in rt.fields if f["type"] == "reference" and (
             f.get("rel") == "subject" or (rt.part_of or {}).get("field") == f["name"])}
 
+    def withheld(self, rt, subj: str, rid: str):
+        """Whether a record of ``rt`` is withheld from the member as a whole (at its subject's request), or false."""
+        mk, conds = self.masks(rt), []
+        if mk["subjects"]:
+            conds.append({"$and": [{"$in": [subj, sorted(mk["subjects"])]}, {"$ne": [rid, subj]}]})
+        if mk["records"]:
+            conds.append({"$in": [{"$concat": [rid, "|", {"$ifNull": [subj, ""]}]}, sorted(mk["records"])]})
+        return {"$or": conds} if conds else {"$literal": False}
+
     def masked(self, v, rt, path: str, subj: str, rid: str):
         """``v`` (the value at ``path`` of a record of ``rt``), or null where the member is not shown it."""
         from .visibility import _inside
         mk, conds = self.masks(rt), []
-        if path.split(".")[0] not in self._kept(rt):
-            if mk["subjects"]:
-                conds.append({"$and": [{"$in": [subj, sorted(mk["subjects"])]}, {"$ne": [rid, subj]}]})
-            if mk["records"]:
-                conds.append({"$in": [{"$concat": [rid, "|", {"$ifNull": [subj, ""]}]}, sorted(mk["records"])]})
+        if path.split(".")[0] not in self._kept(rt) and (mk["subjects"] or mk["records"]):
+            conds.append(self.withheld(rt, subj, rid))
         subs = sorted({s for fp, ss in mk["fields"].items()
                        if path == fp or _inside(path, fp) or _inside(fp, path) for s in ss})
         if subs:
@@ -442,22 +559,34 @@ class Pipeline:
         return {"$cond": [{"$or": conds}, None, v]} if conds else v
 
     # ---------------------------------------------------------------- values
-    def _hop(self, f: dict) -> int:
-        if f["name"] not in self.hops:
+    def _hop(self, f: dict, row: bool = False) -> int:
+        """The reference ``f`` followed (a column of the rows counted, ``row``: from each row)."""
+        if f["path"] not in self.hops:
             i = len(self.hops)
-            ref = self.masked(_ref(_walk("$data", f["path"])), self.rt, f["path"], "$subject", "$_id")
-            self.stages += [
+            at = _walk("$_rows", f["path"].rpartition(".*.")[2]) if row else _walk("$data", f["path"])
+            ref = self.masked(_ref(at), self.rt, f["path"], "$subject", "$_id")
+            (self.after if row else self.stages).extend([
                 {"$set": {f"r{i}": ref}},
                 {"$lookup": {"from": self.coll, "localField": f"r{i}", "foreignField": "_id",
                              "pipeline": [{"$project": {"type": 1, "subject": 1, "data": 1}}], "as": f"h{i}"}},
-                {"$set": {f"h{i}": {"$arrayElemAt": [f"$h{i}", 0]}}}]
-            self.hops[f["name"]] = i
-        return self.hops[f["name"]]
+                {"$set": {f"h{i}": {"$arrayElemAt": [f"$h{i}", 0]}}}])
+            self.hops[f["path"]] = i
+        return self.hops[f["path"]]
+
+    def unwind(self) -> list[dict]:
+        """Each of the table's rows as one document, carrying its record (``_rows``); a record withheld from the
+        member as a whole is one row of nothing, marked (``_h``) to be said and not counted."""
+        rows = _walk("$data", self.rows["path"])
+        return [{"$set": {"_h": self.withheld(self.rt, "$subject", "$_id")}},
+                {"$set": {"_rows": {"$cond": ["$_h", {"$literal": [None]}, {"$let": {"vars": {"t": rows}, "in": {
+                    "$cond": [{"$isArray": "$$t"}, "$$t", {"$literal": []}]}}}]}}},
+                {"$unwind": "$_rows"}]
 
     def read(self, col: Col):
-        """A column's value in each record (a table's column: its values in the record's rows), masked."""
+        """A column's value in each record (a table's column: its values in the record's rows; a column of the rows
+        counted: its value in the row), masked."""
         if col.hop:
-            i = self._hop(col.hop)
+            i = self._hop(col.hop, col.row)
             base = {"$cond": [{"$in": [f"$h{i}.type", self.hub.family(col.target)]}, f"$h{i}.data", None]}
             rt, subj, rid = self.hub.record_type(col.target), f"$h{i}.subject", f"$h{i}._id"
         else:
@@ -467,6 +596,10 @@ class Pipeline:
             rows = _walk(base, tpath)
             v = {"$map": {"input": {"$cond": [{"$isArray": rows}, rows, []]}, "as": "row",
                           "in": _walk("$$row", name)}}
+        elif col.row and not col.hop:
+            v = _walk("$_rows", col.path[len(self.rows["path"]) + 3:])
+            if col.type == "reference":
+                v = _ref(v)
         else:
             v = _walk(base, col.path)
             if col.type == "reference":
@@ -478,6 +611,11 @@ class Pipeline:
         return _bucket_expr(v, col.bucket, self.tz, col.type == "datetime") if col.bucket else v
 
     def measure(self, fn: str, col: Col):
+        if col.parts:  # a net: the first less the second, a missing one as 0; nothing when both are missing
+            a, b = (self.measure("sum", c) for c in col.parts)
+            return {"$let": {"vars": {"a": a, "b": b}, "in": {"$cond": [
+                {"$and": [{"$eq": ["$$a", None]}, {"$eq": ["$$b", None]}]}, None,
+                {"$subtract": [{"$ifNull": ["$$a", 0]}, {"$ifNull": ["$$b", 0]}]}]}}}
         v = self.read(col)
 
         def ok(x):
@@ -495,23 +633,38 @@ class Pipeline:
             self.where_cols[path] = (f"w{len(self.where_cols)}", v)
         return "$" + self.where_cols[path][0]
 
+    def it_col(self, path: str):
+        """``it.<path>`` in a condition: the column of the row counted."""
+        if "it." + path not in self.where_cols:
+            v = self.masked(_walk("$_rows", path, index=False), self.rt, f"{self.rows['path']}.*.{path}", "$subject",
+                            "$_id")
+            self.where_cols["it." + path] = (f"w{len(self.where_cols)}", v)
+        return "$" + self.where_cols["it." + path][0]
+
     # ---------------------------------------------------------------- the stages
     def build(self, cols: dict, node=None, *, group: bool = True) -> list[dict]:
-        """The pipeline; ``group=False``: each record's projected row (``g``, ``s``, ``x``, ``m``), for checking."""
+        """The pipeline; ``group=False``: each record's projected row (``g``, ``s``, ``x``, ``m``; counting rows,
+        ``h``: of a record withheld), for checking. Counting rows, a group's ``held`` is how many withheld records
+        it would have had, and its ``n`` leaves them out."""
         proj: dict = {"_id": 0}
         for k in ("g", "s", "x"):
             proj[k] = self.key(cols[k]) if cols.get(k) else {"$literal": None}
         proj["m"] = self.measure(cols["fn"], cols["m"]) if cols.get("m") else {"$literal": None}
-        match = Where(self.today, self.where_col).cond(node) if node is not None else None
+        match = Where(self.today, self.where_col, self.it_col if self.rows else None, self.fixed).cond(node) \
+            if node is not None else None
         for name, e in self.where_cols.values():
             proj[name] = e
-        out = [*self.stages, {"$project": proj}]
+        if self.rows:
+            proj["h"] = "$_h"
+        out = [*self.stages, *(self.unwind() + self.after if self.rows else []), {"$project": proj}]
         if match is not None:
-            out.append({"$match": {"$expr": match}})
+            out.append({"$match": {"$expr": {"$or": ["$h", match]} if self.rows else match}})
         if group:
-            out += [{"$group": {"_id": {"g": "$g", "s": "$s", "x": "$x"}, "n": {"$sum": 1}, "sum": {"$sum": "$m"},
+            n = {"$sum": {"$cond": ["$h", 0, 1]}} if self.rows else {"$sum": 1}
+            held = {"held": {"$sum": {"$cond": ["$h", 1, 0]}}} if self.rows else {}
+            out += [{"$group": {"_id": {"g": "$g", "s": "$s", "x": "$x"}, "n": n, "sum": {"$sum": "$m"},
                                 "c": {"$sum": {"$cond": [{"$isNumber": "$m"}, 1, 0]}},
-                                "lo": {"$min": "$m"}, "hi": {"$max": "$m"}}},
+                                "lo": {"$min": "$m"}, "hi": {"$max": "$m"}, **held}},
                     {"$sort": {"_id": 1}}, {"$limit": MAX_GROUPS + 1}]
         return out
 
@@ -550,7 +703,10 @@ def group_rows(rows) -> list[dict]:
     acc: dict = {}
     for r in rows:
         k = {"g": r.get("g"), "s": r.get("s"), "x": r.get("x")}
-        a = acc.setdefault(tuple(_hkey(k[x]) for x in ("g", "s", "x")), {"_id": k, "n": 0, "vals": []})
+        a = acc.setdefault(tuple(_hkey(k[x]) for x in ("g", "s", "x")), {"_id": k, "n": 0, "vals": [], "held": 0})
+        if r.get("h"):  # a row of a record withheld: said, not counted
+            a["held"] += 1
+            continue
         a["n"] += 1
         if r.get("m") is not None:
             a["vals"].append(r["m"])
@@ -558,7 +714,7 @@ def group_rows(rows) -> list[dict]:
     for a in acc.values():
         nums = [v for v in a["vals"] if decimals.number(v) is not None]
         out.append({"_id": a["_id"], "n": a["n"], "sum": _sum(nums), "c": len(nums),
-                    "lo": min(a["vals"], default=None), "hi": max(a["vals"], default=None)})
+                    "lo": min(a["vals"], default=None), "hi": max(a["vals"], default=None), "held": a["held"]})
     return out
 
 
@@ -764,9 +920,11 @@ def empty(note: str) -> dict:
 
 def _rights(hub, member, rt, cols: dict, where_paths: list[str]) -> str | None:
     from .visibility import hides_path
-    for c in (cols["m"], cols["g"], cols["s"], cols["x"]):
-        if c is None:
-            continue
+    if cols.get("rows"):  # how many rows a record has is the table's to say
+        f = hides_path(hub, member, rt.id, cols["rows"]["path"])
+        if f:
+            return f"needs access to {f.get('data_class')} records"
+    for c in (x for c in (cols["m"], cols["g"], cols["s"], cols["x"]) if c is not None for x in (c.parts or (c,))):
         if c.hop:
             if not hub.may_read(member, c.target):
                 return f"needs access to {hub.class_of(c.target)} records"
@@ -782,8 +940,11 @@ def _rights(hub, member, rt, cols: dict, where_paths: list[str]) -> str | None:
     return None
 
 
-def records_numbers(hub, member, w: dict) -> tuple[dict, list[dict]]:
-    """A records widget's numbers for the member, and the records whose titles it shows (to be noted as listed)."""
+def records_numbers(hub, member, w: dict, ctx: dict | None = None) -> tuple[dict, list[dict]]:
+    """A records widget's numbers for the member, and the records whose titles it shows (to be noted as listed). In
+    a view of one record over a period (``ctx``: ``views.context``), of the records about it, its condition reading
+    ``of`` and ``period``."""
+    from .views import scope
     from . import clock
     from .records import LocalRecordStore
     rt = hub.record_type(w["type"]) if w.get("type") else None
@@ -800,6 +961,9 @@ def records_numbers(hub, member, w: dict) -> tuple[dict, list[dict]]:
         return empty(f"it cannot be worked out: {exc}"), []
     wpaths = [p.split(".", 1)[1] for p in (_paths_in(node) if node else [])
               if p.split(".")[0] in ("record", "row") and "." in p]
+    if cols["rows"]:
+        wpaths += [f"{cols['rows']['path']}.*.{p.split('.', 1)[1]}" for p in (_paths_in(node) if node else [])
+                   if p.split(".")[0] == "it" and "." in p]
     note = _rights(hub, member, rt, cols, wpaths)
     if note:
         return empty(note), []
@@ -809,14 +973,23 @@ def records_numbers(hub, member, w: dict) -> tuple[dict, list[dict]]:
             tz = hub.engine.zone().key
         except clock.ZoneError as exc:
             return empty(str(exc)), []
-    p = Pipeline(hub, member, rt, today=hub.engine.now().date().isoformat(), tz=tz)
+    p = Pipeline(hub, member, rt, today=hub.engine.now().date().isoformat(), tz=tz, rows=cols["rows"],
+                 about=(ctx or {}).get("about"), fixed=scope(ctx))
     try:
         stages = p.build(cols, node)
     except Untranslatable as exc:
         return empty(str(exc)), []
     groups = list(hub.db.records.aggregate(stages))
+    held = sum(g.get("held") or 0 for g in groups)
+    if cols["rows"]:  # a group only a withheld record was in is not shown
+        groups = [g for g in groups if g["n"]]
     labels = Labels(hub, member)
     out = finish(hub, w, cols, groups[:MAX_GROUPS], labels, truncated=len(groups) > MAX_GROUPS)
+    if held:
+        one = held == 1
+        said = (f"{held} record{'' if one else 's'} withheld from you at {'its' if one else 'their'} subject's "
+                f"request {'is' if one else 'are'} not counted")
+        out["aside"] = "; ".join(x for x in (out["aside"], said) if x)
     out["note"] = None
     return out, labels.seen
 

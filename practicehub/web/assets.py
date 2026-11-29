@@ -4631,8 +4631,12 @@ function dashEditor(root) {
   const fieldBy = (w, key) => fieldsOf(w).find((f) => f.name === key || f.path === key);
   const labelOf = (w, key) => { const f = fieldBy(w, key) || hopsOf(w).find((h) => h.name === key); return f ? f.label : key; };
   const isDate = (f) => f && /^date/.test(f.type);
-  // a computed widget (a measure, a line, a bar chart of records) may also read a field one reference reaches
-  const hopsOf = (w) => (src(w) === "records" && (typeOf(w) || {}).hops) || [];
+  // a computed widget (a measure, a line, a bar chart of records) may also read a field one reference reaches;
+  // one that counts each row of a table (rows), that table's columns and what a reference among them reaches
+  const rowsOf = (w) => (w.rows && src(w) === "records"
+    && ((typeOf(w) || {}).tables || []).find((t) => t.name === w.rows)) || null;
+  const hopsOf = (w) => ((src(w) === "records" && (typeOf(w) || {}).hops) || [])
+    .concat(rowsOf(w) ? rowsOf(w).columns.concat(rowsOf(w).hops) : []);
   const pathOf = (key) => String(key || "").split(":")[0];
   const bucketOf = (key) => String(key || "").split(":")[1] || "";
   const anyField = (w, key) => fieldBy(w, pathOf(key)) || hopsOf(w).find((h) => h.name === pathOf(key));
@@ -4917,8 +4921,8 @@ function dashEditor(root) {
       w.kind = v;
       const allowed = spec.kinds[v].sources;
       if (allowed.length && !allowed.includes(src(w) || "records")) w.source = allowed[0];
-      if (v === "links") for (const k of ["source", "type", "workflow", "role", "status", "where", "filter", "columns", "group_by", "sort", "descending", "limit", "measure", "x", "series"]) delete w[k];
-      for (const k of ["group_by", "columns", "sort", "limit", "measure", "x", "series"]) if (!has(w, k)) delete w[k];
+      if (v === "links") for (const k of ["source", "type", "workflow", "role", "status", "where", "filter", "columns", "group_by", "sort", "descending", "limit", "rows", "measure", "x", "series"]) delete w[k];
+      for (const k of ["group_by", "columns", "sort", "limit", "rows", "measure", "x", "series"]) if (!has(w, k)) delete w[k];
       if (!has(w, "sort")) delete w.descending;
       if (w.kind === "board" && w.group_by && (bucketOf(w.group_by) || !fieldBy(w, w.group_by))) delete w.group_by;
       defaults(w);
@@ -4927,7 +4931,7 @@ function dashEditor(root) {
     if (w.kind === "links") return linksPanel(w);
     if (ks.sources.length > 1) {
       panel.append(field("Shows", select_(ks.sources.map((k) => [k, spec.sources[k]]), s, (v) => {
-        for (const k of ["type", "workflow", "role", "status", "where", "filter", "columns", "group_by", "sort", "measure", "x", "series"]) delete w[k];
+        for (const k of ["type", "workflow", "role", "status", "where", "filter", "columns", "group_by", "sort", "rows", "measure", "x", "series"]) delete w[k];
         w.source = v === "records" ? undefined : v;
         if (v === "records") delete w.source;
         defaults(w); changed(); drawCanvas(); drawPanel();
@@ -4935,9 +4939,19 @@ function dashEditor(root) {
     }
     if (s === "records") {
       panel.append(field("Record type", select_(cat.types.map((t) => [t.id, t.label]), w.type, (v) => {
-        for (const k of ["where", "filter", "columns", "group_by", "sort", "measure", "x", "series"]) delete w[k];
+        for (const k of ["where", "filter", "columns", "group_by", "sort", "rows", "measure", "x", "series"]) delete w[k];
         w.type = v; defaults(w); changed(); drawCanvas(); drawPanel();
       }, w.type ? undefined : "Choose a type")));
+      const tables = (typeOf(w) || {}).tables || [];
+      if (has(w, "rows") && tables.length) {
+        panel.append(field("Count each", select_(tables.map((t) => [t.name, `Row of ${t.label}`]), w.rows, (v) => {
+          // what read the record, or the rows it no longer counts, goes with the choice
+          for (const k of ["measure", "series", "where", "filter"]) delete w[k];
+          if (w.group_by && String(w.group_by).includes(".*.")) delete w.group_by;
+          if (v) w.rows = v; else delete w.rows;
+          defaults(w); changed(); drawCanvas(); drawPanel();
+        }, "Record"), "Each row once, with its record's fields; a row's column is read from the row."));
+      }
     } else if (s === "signatures") {
       panel.append(field("Signed on", select_(cat.types.map((t) => [t.id, t.label]), w.type,
         (v) => set(w, "type", v, true), "Any type"), "Sign-offs on the records you may read"));
@@ -4997,18 +5011,25 @@ function dashEditor(root) {
     placePanel(w);
   }
   function measurePanel(w) {  // how many, or a total, an average, the least or the most of a number
-    const t = typeOf(w) || { fields: [], hops: [], cells: [] };
+    const t = typeOf(w) || { fields: [], hops: [], cells: [] }, rt = rowsOf(w);
     const m = /^(sum|avg|min|max)\((.+)\)$/.exec(w.measure || "");
-    const fn = m ? m[1] : "", on = m ? m[2] : "";
-    const nums = t.fields.filter((f) => ["number", "decimal"].includes(f.type) && !f.list).map((f) => [f.name, f.label])
-      .concat((t.cells || []).map((c) => [c.name, c.label]))
-      .concat((t.hops || []).filter((h) => ["number", "decimal"].includes(h.type)).map((h) => [h.name, h.label]));
+    const fn = m ? m[1] : "", [on, less] = m ? m[2].split(/\s+-\s+/) : ["", ""];
+    const isNum = (f) => ["number", "decimal"].includes(f.type);
+    // counting rows, the number is a column of the row; else a field of the record, a table's column or a hop
+    const nums = rt ? rt.columns.filter(isNum).concat(rt.hops.filter(isNum)).map((c) => [c.name, c.label])
+      : t.fields.filter((f) => isNum(f) && !f.list).map((f) => [f.name, f.label])
+        .concat((t.cells || []).map((c) => [c.name, c.label]))
+        .concat((t.hops || []).filter(isNum).map((h) => [h.name, h.label]));
     const words = { sum: "The total of", avg: "The average of", min: "The least", max: "The most" };
     const box = el("div", { class: "dz-row" }, select_(spec.measures.map((x) => [x, words[x] || x]), fn, (v) => {
-      set(w, "measure", v ? `${v}(${on || (nums[0] || [""])[0]})` : undefined, true);
+      set(w, "measure", v ? `${v}(${(v === "sum" && less) ? `${on} - ${less}` : on || (nums[0] || [""])[0]})` : undefined, true);
     }, "How many"));
     box.firstChild.id = "dz-measure";
-    if (fn) box.append(select_(nums, on, (v) => set(w, "measure", v ? `${fn}(${v})` : undefined, true), "Choose a number"));
+    const put = (a, b) => set(w, "measure", a ? `${fn}(${b ? `${a} - ${b}` : a})` : undefined, true);
+    if (fn) box.append(select_(nums, on, (v) => put(v, less), "Choose a number"));
+    // a net: one number less another (an amount in less an amount out), of the same kind
+    const others = nums.filter(([k]) => k !== on);
+    if (fn === "sum" && on && rt && others.length) box.append(select_(others, less || "", (v) => put(on, v), "Less nothing"));
     panel.append(el("div", { class: "dz-field" }, el("label", { for: "dz-measure" }, "Show"), box,
       fn && !nums.length ? el("small", { class: "help muted" }, "This type has no number to add up.") : null));
   }

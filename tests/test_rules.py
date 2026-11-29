@@ -2472,6 +2472,10 @@ def test_a_custom_overlay_is_its_base_with_its_own_modules_and_changes(tmp_path,
     with pytest.raises(ValueError, match="brings no pack.py"):
         packmod.load(str(other), run_modules=False)
     (other / "pack.py").unlink()
+    (other / "lib").mkdir()
+    with pytest.raises(ValueError, match="brings no pack.py or lib/"):
+        packmod.load(str(other), run_modules=False)
+    (other / "lib").rmdir()
     on_overlay = tmp_path / "on-overlay"
     on_overlay.mkdir()
     (on_overlay / "pack.toml").write_text(f'base = "{other}"\n')
@@ -2516,6 +2520,52 @@ def _pack_with_marker(tmp_path, monkeypatch):
     marker = tmp_path / "ran"
     (copy / "pack.py").write_text((copy / "pack.py").read_text() + f"\nopen({str(marker)!r}, 'a').write('x')\n")
     return state, marker, packmod.load(str(copy), run_code=False)
+
+
+def test_pack_code_in_lib_runs_only_as_reviewed_with_pack_py(tmp_path, monkeypatch):
+    """Rule: a pack's code is pack.py and its lib/*.py, a module a file. Each lib module runs first, in name order,
+    and sees pack (pack.py's module) and lib; pack.py runs last and sees lib. One hash covers them all (pack.py's own
+    when it is the whole of it, so a pack with no lib keeps the hash it was installed with), and a lib file changed
+    after the install runs no more than a changed pack.py does."""
+    import hashlib
+    import shutil
+    from practicehub import pack as packmod
+    from practicehub.hub import Hub
+    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    copy = tmp_path / "packs" / "general-practice"
+    shutil.copytree(Path(packmod.find("general-practice", "practice")), copy,
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    alone = hashlib.sha256((copy / "pack.py").read_bytes()).hexdigest()
+    assert packmod.load(str(copy), run_code=False).module_sha256 == alone
+    (copy / "lib").mkdir()
+    (copy / "lib" / "more.py").write_text("def twice():\n    return lib.extra.label() * 2\n")
+    (copy / "lib" / "extra.py").write_text("ORDER = []\nORDER.append('extra')\n\n\ndef label():\n"
+                                           "    return pack._helper() + ';'\n")
+    (copy / "pack.py").write_text((copy / "pack.py").read_text() + "\n\ndef _helper():\n    return 'pack.py'\n\n\n"
+                                  "EXTRA = lib.more.twice\nlib.extra.ORDER.append('pack.py')\n")
+    p = packmod.load(str(copy))
+    assert p.module.EXTRA() == "pack.py;pack.py;" and p.module.lib.extra.ORDER == ["extra", "pack.py"]
+    assert p.module.lib.extra.pack is p.module
+    assert p.module_sha256 not in ("", alone)
+    with pytest.raises(packmod.ModuleChanged, match="pack.py and lib/ is not the code that was installed"):
+        packmod.load(str(copy), expect_sha256=hashlib.sha256((copy / "pack.py").read_bytes()).hexdigest())
+    state = tmp_path / "state"
+    Hub(state, pack=str(copy)).install(str(copy))
+    assert not Hub(state).pack_problem
+    marker = tmp_path / "ran"
+    (copy / "lib" / "more.py").write_text((copy / "lib" / "more.py").read_text() + f"open({str(marker)!r}, 'a')\n")
+    hub = Hub(state)
+    assert hub.pack_problem and not marker.exists(), "a changed lib file is not run"
+    for name, says in (("_private.py", "a module's name is a Python name"), ("two-words.py", "a Python name")):
+        bad = tmp_path / name.split(".")[0]
+        (bad / "lib").mkdir(parents=True)
+        (bad / "pack.py").write_text("")
+        (bad / "lib" / name).write_text("")
+        with pytest.raises(ValueError, match=says):
+            packmod._code(bad)
+    (bad / "pack.py").unlink()
+    with pytest.raises(ValueError, match="there is no pack.py"):
+        packmod._code(bad)
 
 
 def test_a_sealed_row_whose_data_was_rewritten_is_not_trusted(tmp_path, monkeypatch):
@@ -3343,6 +3393,109 @@ def test_a_member_admin_issues_a_one_time_setup_code(hub):
     assert hub.sign_in("dr-liam", WORDS)["id"] == "dr-liam"
     with pytest.raises(Denied):
         hub.redeem_setup_code("dr-liam", second["code"], "another passphrase here")  # once only
+
+
+PAPER = '''id = "Paper"
+key = "PAP"
+data_class = "correspondence"
+[[field]]
+name = "title"
+[[field]]
+name = "prepared_by"
+label = "Prepared by"
+type = "member"
+[[field]]
+name = "team"
+label = "Team"
+type = "member"
+list = true
+[[field]]
+name = "about"
+type = "reference"
+target = ["Paper"]
+[[field]]
+name = "status"
+type = "choice"
+choices = ["draft", "ready", "reviewed"]
+[lifecycle]
+field = "status"
+initial = "draft"
+[[lifecycle.transition]]
+from = ["draft"]
+to = "ready"
+label = "Ready"
+[[lifecycle.transition]]
+from = ["ready"]
+to = "reviewed"
+label = "Review"
+sign = "Reviewed"
+[[signature]]
+meaning = "Reviewed"
+roles = ["physician", "front-desk"]
+not_by = ["record.editors", "record.prepared_by", "record.team"]
+[[signature]]
+meaning = "Seen"
+not_by = ["record.about.editors"]
+'''
+
+
+def test_a_signature_is_not_given_by_whom_its_not_by_names(hub):
+    """Rule: a signature's ``not_by`` keeps off whoever wrote the record as it stands (``record.editors``), whoever
+    wrote a record it names (``record.<field>.editors``) and whoever a member field names, one or a list
+    (``record.<field>``), wherever it is given: signing it, and a move signed with it. Taking yourself off the team is
+    writing the record, so it does not get you round it. A step's ``not_by`` takes the same names, and one naming no
+    member field of the record's type keeps everyone off."""
+    jo, amara, liam, noor = (M(hub, m) for m in ("jo", "dr-amara", "dr-liam", "noor"))
+    _in_force(hub, PAPER)
+    one = hub.create_record(jo, "Paper", {"title": "A-1", "prepared_by": "dr-liam", "team": ["dr-amara", "noor"]})
+    ref = f"Paper/{one['id']}"
+    for who, says in ((jo, "whoever wrote or changed this record"), (liam, "whoever is on its prepared by"),
+                      (amara, "whoever is on its team")):
+        with pytest.raises(Denied, match=f"signing 'Reviewed': {says}"):
+            hub.sign_record(who, ref, "Reviewed")
+    hub.update_record(amara, ref, {"team": ["noor"]})  # off the team, she is one who wrote it as it stands
+    with pytest.raises(Denied, match="whoever wrote or changed this record"):
+        hub.sign_record(amara, ref, "Reviewed")
+    ev = hub.db.events.find_one({"action": "access.denied", "subject": ref}, sort=[("seq", -1)])
+    assert ev["data"]["what"] == "sign Reviewed" and "wrote or changed" in ev["data"]["why"]
+    two = hub.create_record(jo, "Paper", {"title": "A-2", "prepared_by": "dr-liam", "team": ["noor"]})
+    ref2 = f"Paper/{two['id']}"
+    hub.move_record(jo, ref2, "ready")
+    with pytest.raises(Denied, match="signing 'Reviewed': whoever is on its prepared by"):
+        hub.move_record(liam, ref2, "reviewed", signature="Reviewed")
+    hub.move_record(amara, ref2, "reviewed", signature="Reviewed")
+    assert [s["meaning"] for s in hub.signatures(amara, ref2)] == ["Reviewed"]
+    # whoever wrote a record it names does not sign "Seen" on this one
+    three = hub.create_record(liam, "Paper", {"title": "A-3", "about": ref})
+    with pytest.raises(Denied, match=r"whoever wrote or changed .* \(in its about\)"):
+        hub.sign_record(amara, f"Paper/{three['id']}", "Seen")
+    hub.sign_record(noor, f"Paper/{three['id']}", "Seen")
+    # a step's not_by: the same names, and one that is no member field of the type keeps everyone off
+    from practicehub import workflows as wfmod
+    assert wfmod.not_by_people("record.team") and not wfmod.not_by_people("review")
+    assert "on its team" in hub.not_by_refusal(["record.team"], noor, ref2)
+    assert hub.not_by_refusal(["record.team"], amara, ref2) is None
+    assert "nobody does it" in hub.not_by_refusal(["record.title"], amara, ref2)
+
+
+@pytest.mark.parametrize("names, says", [
+    ('["run"]', "'run' is not one of record.editors"),
+    ('["intake"]', "'intake' is not one of record.editors"),
+    ('["record.title"]', "record.title names a string field"),
+    ('["record.title.editors"]', "record.title.editors names a string field"),
+    ('["record.nobody"]', "record.nobody names no field"),
+    ('"record.team"', None),
+    ('[1]', "not_by is a list of names"),
+])
+def test_a_signatures_not_by_names_the_records_people(hub, names, says):
+    """Rule: a signature's not_by names record.editors, record.<reference field>.editors or record.<member field>."""
+    src = PAPER.replace('not_by = ["record.about.editors"]', f"not_by = {names}")
+    if says is None:
+        _in_force(hub, src)
+        assert hub.record_type("Paper").signature("Seen")["not_by"] == ["record.team"]
+        return
+    problems = _refused(hub, src)
+    assert any(says in p for p in problems), problems
 
 
 def test_a_signature_asks_for_the_passphrase_and_agents_never_sign(hub):
@@ -6712,6 +6865,103 @@ def test_a_page_about_a_restricted_file_tells_the_excluded_only_that_there_is_on
     assert "7.2" not in kept["body"] and "Potassium" not in kept["body"] and "clinical" not in kept["classes"]
 
 
+LENDER = '''id = "Lender"
+key = "LND"
+data_class = "correspondence"
+title = "{name}"
+contact = { fax = "fax", email = "email" }
+[[field]]
+name = "name"
+type = "string"
+required = true
+[[field]]
+name = "fax"
+type = "string"
+[[field]]
+name = "email"
+type = "string"
+[[field]]
+name = "since"
+type = "date"
+'''
+
+
+def test_a_message_to_an_outside_party_goes_to_its_address_and_carries_its_files(hub):
+    """A message to someone outside the practice (a lender asked to confirm what a patient owes) goes to the address
+    its type names (``contact``), copied onto the message when it is queued; with none there it is refused. Its files
+    are read by the connector that claimed it while it sends it, or a person who may deliver it, each read on the
+    track. It is about the patient whose work sent it, so the patient's directive keeps it from whom it keeps them."""
+    from practicehub import schema
+    from practicehub.engine import act_message_send
+    for bad, said in (('"nope"', "contact: name the string field that holds its address ('nope' is not one)"),
+                      ('"since"', "contact: name the string field that holds its address ('since' is not one)"),
+                      ('{ "fax!" = "fax" }', "contact.fax!: a channel is a name like fax or email"),
+                      ("[]", "contact: the field a message to one of its records goes to")):
+        with pytest.raises(schema.DefinitionError) as exc:
+            schema.parse(LENDER.replace('{ fax = "fax", email = "email" }', bad))
+        assert any(said in x for x in exc.value.problems), exc.value.problems
+    assert schema.parse(LENDER.replace('{ fax = "fax", email = "email" }', '"fax"')).contact == {"*": "fax"}
+    _type(hub, LENDER, "Lender")
+    ref, obs = _ellen_and_her_result(hub)
+    _lockbox(hub, ref, withhold_classes=["clinical"], allow_members=[{"reference": "Practitioner/dr-liam"}])
+    liam, amara = M(hub, "dr-liam"), M(hub, "dr-amara")
+    run = hub.engine.start(liam, "lab-result-review", record=ref,
+                           inputs={"test": "Potassium", "value": "7.2", "unit": "mmol/L", "range": "3.5-5.0",
+                                   "flag": "critical", "observation": obs})
+    run = hub.engine.run(run["id"])
+    step = hub.workflow("lab-result-review", run["version"])[0].step("tell-normal")
+    bank = f"Lender/{hub.create_record(liam, 'Lender', {'name': 'Harbour Bank', 'fax': '+1 902 555 0100'})['id']}"
+    letter = hub.add_file(liam, "Observation", b"%PDF-1.4 a signed letter", "letter.pdf", "application/pdf")
+
+    def send(**kw):
+        return act_message_send(hub.engine, run, step, {"subject": "Please confirm", "body": "What she owes", **kw},
+                                liam)
+    with pytest.raises(ValueError, match="message.send refused: Harbour Bank has no email address on record"):
+        send(to=bank, channel="email")
+    with pytest.raises(ValueError, match="message.send refused: there is no Lender/nobody"):
+        send(to="Lender/nobody", channel="fax")
+    with pytest.raises(ValueError, match="files: .* is not a file the hub keeps"):
+        send(to=bank, channel="fax", files=[{"blob": "0" * 64, "name": "x.pdf"}])
+    sent = send(to=bank, channel="fax", files=letter)  # one attachment, as a record's field holds it
+    assert sent["address"] == "+1 902 555 0100"
+    row = hub.db.outbox.get(sent["message_id"])
+    assert row["address"] == "+1 902 555 0100" and row["recipient"] == bank
+    assert row["files"] == [{k: letter[k] for k in ("blob", "name", "contentType", "size")}]
+    assert {"clinical", "correspondence"} <= set(row["classes"])  # the file's class, and where the address is kept
+    hub.update_record(liam, bank, {"fax": "+1 902 555 0199"})
+    assert hub.db.outbox.get(row["id"])["address"] == "+1 902 555 0100"  # where it went, as it was queued
+    assert send(to=bank, channel="portal").get("address") is None  # no address named for that channel
+    # about Ellen, whose work sent it: her directive keeps it (its words, address and files) from Dr Amara
+    assert hub.message_about(row) == run["record"] and hub.restrictions.subject_of_ref(run["record"]) == ref
+    assert not hub.may_read_message(amara, row) and hub.may_read_message(liam, row)
+    with pytest.raises(Denied):
+        hub.outbox_file(amara, row["id"], letter["blob"])
+    # the connector: the address and files, once it reads the message; their bytes only while it sends it
+    hub.authz.write([("data_class:correspondence", "reader", "member:portal")])
+    portal = M(hub, "portal")
+    hub.grant_channel(M(hub, "rana"), "portal", "fax")
+    seen = next(m for m in hub.outbox_pending(portal) if m["id"] == row["id"])
+    assert seen["body"] is None and "address" not in seen and "files" not in seen
+    faxer = _connector(hub, "faxer", channels=("fax",))
+    seen = next(m for m in hub.outbox_pending(faxer) if m["id"] == row["id"])
+    assert seen["address"] == "+1 902 555 0100" and [f["name"] for f in seen["files"]] == ["letter.pdf"]
+    with pytest.raises(Denied):
+        hub.outbox_file(faxer, row["id"], letter["blob"])  # claim it first
+    hub.outbox_claim(faxer, row["id"])
+    data, meta = hub.outbox_file(faxer, row["id"], letter["blob"])
+    assert data == b"%PDF-1.4 a signed letter" and meta["name"] == "letter.pdf"
+    assert meta["contentType"] == "application/pdf"
+    with pytest.raises(NotFound):
+        hub.outbox_file(faxer, row["id"], "f" * 64)  # only what it carries
+    assert hub.outbox_file(liam, row["id"], letter["blob"])[0] == data  # a person who may deliver it by hand
+    hub.outbox_sent(faxer, row["id"], "fax-ref-12")
+    with pytest.raises(Denied):
+        hub.outbox_file(faxer, row["id"], letter["blob"])  # sent: no longer
+    acts = [r["action"] for r in hub.db.events.find({"subject": f"outbox:{row['id']}"}, sort="seq")]
+    assert acts == ["access.denied", "access.denied", "outbox.claimed", "outbox.file_read", "outbox.file_read",
+                    "outbox.sent", "access.denied"]
+
+
 def test_an_emergency_access_notice_says_what_happened_in_words_and_its_reason_reaches_only_the_allowed(hub):
     ref, obs = _ellen_and_her_result(hub)
     _lockbox(hub, ref, withhold_classes=["clinical"], allow_members=[{"reference": "Practitioner/dr-liam"}])
@@ -9715,6 +9965,27 @@ def test_a_view_s_numbers_add_up_only_what_its_reader_may_read(hub):
     assert _show(hub, "dr-liam", **by_region)["counts"] == {"none": Decimal("7.00")}
 
 
+def test_a_view_over_a_tables_rows_counts_each_row_once_and_says_what_it_leaves_out(hub):
+    """A widget with ``rows`` counts each row of a table once (``views_query.columns_of``, ``Pipeline.build``): its
+    measure is a column of the rows, or a net of two, worked out exactly; a record withheld from the reader at its
+    subject's request adds none of its rows, and the widget says how many records it left out
+    (``records_numbers``); a reference followed from a row needs the reader to read the type it names."""
+    from test_view_numbers import _books, _lockbox as _directive, _show
+    p1, _, cash, sales = _books(hub)
+    _directive(hub, p1, withhold_classes=["clinical"], allow_members=[{"reference": "Practitioner/dr-amara"}])
+    w = dict(type="Entry", rows="lines", measure="sum(lines.*.amount_in - lines.*.amount_out)")
+    assert _show(hub, "dr-amara", kind="count", type="Entry", rows="lines")["number"] == 7
+    assert _show(hub, "dr-amara", kind="count", **w)["number"] == Decimal("0.00")
+    amara = _show(hub, "dr-amara", kind="chart", group_by="lines.*.account.region", **w)
+    assert amara["counts"] == {"East": Decimal("11.50"), "West": Decimal("-11.50")} and amara["aside"] is None
+    noor = _show(hub, "noor", kind="chart", group_by="lines.*.account", **w)
+    assert noor["counts"] == {cash: Decimal("1.50"), sales: Decimal("-1.50")}
+    assert noor["aside"] == "1 record withheld from you at its subject's request is not counted"
+    assert _show(hub, "noor", kind="chart", group_by="lines.*.account.region", **w)["note"] == \
+        "needs access to billing records"
+    assert _show(hub, "rana", kind="count", **w)["note"] == "needs access to clinical records"
+
+
 def test_the_sign_offs_a_view_lists_are_a_person_s_on_records_the_reader_may_read(hub):
     """The sign-offs a view lists (``views.signature_rows``) are people's signatures on records of types the reader
     reads; one on a record withheld from them at its subject's request is not listed, and the note says so."""
@@ -9735,6 +10006,44 @@ def test_the_sign_offs_a_view_lists_are_a_person_s_on_records_the_reader_may_rea
     assert not {hers, his} & {r["record"] for r in every["rows"]}
     with pytest.raises(Denied):
         hub.sign_record(M(hub, "scribe-agent"), his, "checked")
+
+
+def test_a_view_of_one_record_counts_only_what_is_about_it_over_the_period_it_is_given(hub):
+    """A view of one record (``of``) is opened on one of that type, or a type under it, and counts only records
+    about it, whichever type above its own they name it by (``views.context``: its ``about``; ``rows_for`` and
+    ``views_query.records_numbers`` alike); over a period (``period = true``) its condition reads ``period.from``,
+    ``period.through`` and ``period.before``, the year so far when none is given. It counts nothing for no record,
+    refuses one of another type, and counts none of the records about it withheld from the reader at its subject's
+    request, saying so; it is in no sidebar, and its tool takes the record and the days."""
+    from practicehub import mcp, views as viewmod
+    from test_view_numbers import BOOKS_OF, _books, _lockbox as _directive
+    p1, p2, cash, sales = _books(hub)
+    _directive(hub, p1, withhold_classes=["clinical"], allow_members=[{"reference": "Practitioner/dr-amara"}])
+    p = hub.propose("view", M(hub, "rana"), BOOKS_OF)
+    hub.approve(M(hub, "dr-amara"), "view", "patient-books", p["version"])
+    amara, noor = M(hub, "dr-amara"), M(hub, "noor")
+    v = hub.view("patient-books")
+    assert v not in hub.views_for(amara) and [x.id for x in hub.record_views(amara, "Patient")] == ["patient-books"]
+    feb = viewmod.compute(hub, amara, v, viewmod.context(hub, amara, v, p2, "2026-02-01", "2026-02-28"))
+    assert feb[0]["counts"] == {"Account (ACX-1)": Decimal("1.50"), "Account (ACX-2)": Decimal("-1.50")}
+    assert feb[1]["number"] == Decimal("2.50") and len(feb[2]["rows"]) == 1
+    assert {w["note"] for w in viewmod.compute(hub, amara, v)} == {"it is of one patient: open it from that "
+                                                                  "patient's page"}
+    with pytest.raises(ValueError, match="this view is of one patient, and"):
+        viewmod.context(hub, amara, v, cash)
+    bal, before, entries, _ = viewmod.compute(hub, noor, v, viewmod.context(hub, noor, v, p1, "2026-01-01",
+                                                                             "2026-01-31"))
+    assert bal["counts"] == {} and before["number"] == Decimal("0.00") and entries["rows"] == []  # withheld from noor
+    assert bal["aside"] == "1 record withheld from you at its subject's request is not counted"
+    tool = next(t for t in mcp.tools(hub, "practice", amara) if t["name"] == "view_patient_books")
+    assert tool["inputSchema"]["required"] == ["of"] and {"of", "from", "through"} <= set(
+        tool["inputSchema"]["properties"])
+    out = mcp.call_tool(hub, "practice", amara, "view_patient_books", {"of": p1, "from": "2026-01-01",
+                                                                         "through": "2026-01-31"})
+    assert "10.00" in json.dumps(out, default=str)
+    out = mcp.call_tool(hub, "practice", amara, "view_patient_books", {"of": p1, "from": "2026-02-01",
+                                                                         "through": "2026-01-01"})
+    assert out["isError"] and "a period runs from a day to one on or after it" in out["structuredContent"]["reason"]
 
 
 # ------------------------------------------------------------------ a move's stamp: who made it and when
@@ -10217,6 +10526,106 @@ def test_a_record_moved_within_its_family_keeps_its_key_and_number(hub):
     _in_force(hub, 'id = "Contact"\ndata_class = "clinical"\n[[field]]\nname = "name"\n')
     with pytest.raises(Invalid, match="has a number of its own"):
         hub.convert_record(amara, f"Person/{nxt['id']}", "Contact", {"name": "Bob"})
+
+
+VOUCHER = '''id = "Voucher"
+label = "Voucher"
+key = "VCH"
+data_class = "clinical"
+date = "on"
+[number]
+field = "no"
+pattern = "V-{year}-{seq:03}"
+scope = "party"
+[[field]]
+name = "no"
+label = "Number"
+[[field]]
+name = "on"
+type = "date"
+required = true
+[[field]]
+name = "party"
+label = "Party"
+type = "reference"
+target = ["Party"]
+required = true
+[[field]]
+name = "memo"
+'''
+
+
+def test_a_scoped_number_counts_each_scope_from_one(hub):
+    """Rule: a type numbered within a scope (``[number] scope``) gives each record the scope names a series of its
+    own, counting from 1 with no gaps (each year again, for a pattern with {year}). A write that fails gives its
+    number back, and a series goes on after the numbers its records carry. Two scopes hold the same number; one
+    scope never holds it twice. A numbered record keeps its scope, and a number names a record only within its
+    scope, so the record's key finds it, not its number alone."""
+    amara = M(hub, "dr-amara")
+    for src in (PARTY, PERSON, ORG, VOUCHER):
+        _in_force(hub, src)
+    ann = hub.create_record(amara, "Person", {"name": "Ann", "email": "ann@example.org"})
+    acme = hub.create_record(amara, "Org", {"name": "Acme", "email": "info@acme.example"})
+    a, o = f"Person/{ann['id']}", f"Org/{acme['id']}"
+
+    def v(party, on="2026-03-01"):
+        return hub.create_record(amara, "Voucher", {"party": party, "on": on})
+    made = [v(a), v(a), v(o), v(a), v(o), v(a, "2027-01-04")]
+    assert [x["no"] for x in made] == ["V-2026-001", "V-2026-002", "V-2026-001", "V-2026-003", "V-2026-002",
+                                       "V-2027-001"]
+    assert hub.db.records.get(f"Voucher/{made[0]['id']}")["number_of"] == f"Voucher|{a}"
+    real = hub.engine.on_record
+
+    def fail(*args, **kw):
+        raise RuntimeError("the write fails after its number was taken")
+    hub.engine.on_record = fail
+    with pytest.raises(RuntimeError):
+        v(o)
+    hub.engine.on_record = real
+    assert v(o)["no"] == "V-2026-003", "a failed write gives its number back"
+    with pytest.raises(Exception):  # the database refuses one number twice in one scope's series
+        hub.db.records.update({"_id": f"Voucher/{made[1]['id']}"},
+                              {"$set": {"number": "V-2026-001", "number_of": f"Voucher|{a}"}})
+    hub.db.counters.delete({"_id": f"number:Voucher:{a}:V-2026-{{seq}}"})  # a series begun before its count was kept
+    assert v(a)["no"] == "V-2026-004"
+    # a numbered record keeps its scope
+    ref = f"Voucher/{made[0]['id']}"
+    with pytest.raises(Invalid, match="V-2026-001 is numbered in its party's series, which it keeps"):
+        hub.update_record(amara, ref, {"party": o})
+    assert hub.update_record(amara, ref, {"memo": "x"})["no"] == "V-2026-001"
+    # its number alone names one record in each scope: the key finds it
+    assert hub.find_key(amara, "V-2026-001") is None
+    assert hub.find_key(amara, hub.key_of(ref))["ref"] == ref
+
+
+@pytest.mark.parametrize("scope, says", [
+    ('scope = "nobody"', "number.scope: there is no field 'nobody'"),
+    ('scope = "memo"', "number.scope: memo is string; it is a reference to one record"),
+    ('scope = "parties"', "number.scope: parties is a list of reference"),
+    ('scope = "either"', "a scope names one type"),
+    ('scope = "maybe"', "number.scope: maybe is required"),
+])
+def test_number_scope_is_a_required_reference_to_one_type(hub, scope, says):
+    """Rule: a number's scope is a required reference to records of one type, held once per record."""
+    for src in (PARTY, PERSON):
+        _in_force(hub, src)
+    src = VOUCHER.replace('scope = "party"', scope) + '''[[field]]
+name = "parties"
+type = "reference"
+target = ["Party"]
+list = true
+[[field]]
+name = "either"
+type = "reference"
+target = ["Party", "Patient"]
+required = true
+[[field]]
+name = "maybe"
+type = "reference"
+target = ["Party"]
+'''
+    problems = _refused(hub, src)
+    assert any(says in p for p in problems), problems
 
 
 def test_records_of_a_type_made_abstract_stay_and_change_only_by_moving_under_it(hub):
@@ -11120,3 +11529,214 @@ def test_a_chat_shows_its_model_s_thinking_while_it_answers_and_keeps_it_on_the_
     assert last["error"] and "went round in a loop" in last["body"]
     assert last["thinking"]["end"] == "looped" and last["thinking"]["text"].startswith("Step 2:")
     assert hub.db.chats.get(c["id"])["thinking"] is None
+
+
+# ------------------------------------------------------------------ records come in from a file
+
+IMP_BOOK = '''id = "Book"
+data_class = "clinical"
+title = "{name}"
+[[field]]
+name = "name"
+required = true
+'''
+IMP_ACCT = '''id = "Acct"
+data_class = "clinical"
+title = "{code} {name}"
+unique = [["book", "code"]]
+[[field]]
+name = "book"
+type = "reference"
+target = ["Book"]
+required = true
+[[field]]
+name = "code"
+required = true
+[[field]]
+name = "name"
+required = true
+[[field]]
+name = "active"
+type = "boolean"
+'''
+IMP_VOUCHER = '''id = "Voucher"
+data_class = "clinical"
+title = "{ref}"
+unique = [["book", "ref"]]
+[[field]]
+name = "book"
+type = "reference"
+target = ["Book"]
+required = true
+[[field]]
+name = "ref"
+required = true
+[[field]]
+name = "on"
+label = "Date"
+type = "date"
+required = true
+[[field]]
+name = "no"
+label = "Number"
+[[field]]
+name = "lines"
+type = "table"
+[[field.column]]
+name = "acct"
+label = "Account"
+type = "reference"
+target = ["Acct"]
+required = true
+[[field.column]]
+name = "amount"
+type = "decimal"
+scale = 2
+required = true
+[[check]]
+must = "sum(record.lines.*.amount) == 0"
+message = "the amounts in and out are equal"
+[number]
+field = "no"
+pattern = "V-{seq:03}"
+'''
+IMP_VOUCHERS = '''type = "Voucher"
+match = ["book", "ref"]
+on_match = "skip"
+group = "Ref"
+[set]
+book = "{book}"
+[columns]
+ref = "Ref"
+on = "Date"
+"lines.*.acct" = { column = "Account", by = "code", scope = "book" }
+"lines.*.amount" = "Amount"
+'''
+
+
+def _import_books(hub):
+    """Two books with accounts of the same codes, the second's to be told apart by scope."""
+    amara = M(hub, "dr-amara")
+    for src, tid in ((IMP_BOOK, "Book"), (IMP_ACCT, "Acct"), (IMP_VOUCHER, "Voucher")):
+        _type(hub, src, tid)
+    books = [f"Book/{hub.create_record(amara, 'Book', {'name': n})['id']}" for n in ("Bakery", "Marine")]
+    for b in books:
+        for code, name in (("1000", "Cash"), ("4000", "Sales")):
+            hub.create_record(amara, "Acct", {"book": {"reference": b}, "code": code, "name": name})
+    return amara, books
+
+
+def test_an_import_with_a_failing_row_writes_nothing(hub, monkeypatch, tmp_path, capsys):
+    """Rule: records come in from a file (CSV or NDJSON) as a mapping says, each written by the hub's own create or
+    update as the person or service importing, so every check holds; an agent does not import, and what the hub
+    sets (a number, a stamp, a workflow's field, a file, a whole table) is never mapped. The file is one transaction
+    with each record in a block of its own: every row's problem is reported and, if there is any, nothing is
+    written (a dry run is the same run, undone). A row finds the record it is for by a unique key or its id; the
+    file is kept, one event names it with the counts and each record's event names the import and its row."""
+    from practicehub import export, importer
+    amara, (bakery, marine) = _import_books(hub)
+    spec = IMP_VOUCHERS.replace("{book}", bakery)
+
+    # a mapping is checked before the file is read
+    for bad, says in (('no = "No"', "Number is the voucher's own number, which the hub gives"),
+                      ('lines = "Lines"', "Lines is a table: map its columns (lines.*.<column>)"),
+                      ('on = { column = "Date", by = "code" }', "by and scope are for a reference"),
+                      ('nope = "X"', "'nope' is not a field of Voucher"),
+                      ('"lines.*.acct" = { column = "Account", by = "cod" }', "by = a field of Acct holding one")):
+        with pytest.raises(Invalid) as exc:
+            importer.parse_mapping(hub, spec.replace('on = "Date"', bad).replace(
+                '"lines.*.acct" = { column = "Account", by = "code", scope = "book" }\n',
+                "" if bad.startswith('"lines') else '"lines.*.acct" = { column = "Account", by = "code" }\n'))
+        assert any(says in p for p in exc.value.problems), (bad, exc.value.problems)
+    with pytest.raises(Invalid) as exc:
+        importer.parse_mapping(hub, spec.replace('match = ["book", "ref"]', 'match = "ref"'))
+    assert any("ref is not a unique key of Voucher (its keys: book and ref)" in p for p in exc.value.problems)
+    with pytest.raises(Denied):
+        importer.run(hub, M(hub, "scheduling-agent"), spec, b"Ref,Date,Account,Amount\n")
+
+    csv = ("Ref,Date,Account,Amount\n"
+           "V1,2026-01-05,1000,-50.00\nV1,2026-01-05,4000,50.00\n"
+           "V2,2026-01-06,1000,-20.00\nV2,2026-01-06,9999,20.00\n"     # no account 9999 in the bakery's book
+           "V3,2026-01-07,1000,-5.00\nV3,2026-01-07,4000,4.00\n")      # does not balance
+    events = hub.db.events.count({})
+    got = importer.run(hub, amara, spec, csv.encode())
+    assert not got["written"] and got["records"] == 3 and len(got["created"]) == 1 and len(got["problems"]) == 2, got
+    assert got["problems"][0].startswith("rows 4 and 5: ") and \
+        "Account: no acct has code '9999' within its book" in got["problems"][0], got["problems"]
+    assert got["problems"][1].startswith("rows 6 and 7: ") and "the amounts in and out are equal" in got["problems"][1]
+    assert hub.records.search("Voucher", limit=None) == [] and hub.db.events.count({}) == events  # nothing written
+
+    fixed = csv.replace("9999", "4000").replace("4.00", "5.00")
+    dry = importer.run(hub, amara, spec, fixed.encode(), dry_run=True)
+    assert len(dry["created"]) == 3 and dry["problems"] == [] and dry["import"] is None and not dry["written"]
+    assert hub.records.search("Voucher", limit=None) == [] and hub.db.events.count({}) == events
+
+    done = importer.run(hub, amara, spec, fixed.encode(), name="january.csv")
+    assert done["written"] and done["problems"] == [] and len(done["created"]) == 3 and done["import"] == 1, done
+    recs = [hub.records.read(*r.split("/", 1)) for r in done["created"]]
+    assert [r["no"] for r in recs] == ["V-001", "V-002", "V-003"]  # the hub numbers them; nothing skipped a number
+    accts = {a["code"]: f"Acct/{a['id']}" for a in hub.records.search("Acct", limit=None)
+             if a["book"]["reference"] == bakery}
+    assert [(ln["acct"]["reference"], str(ln["amount"])) for ln in recs[0]["lines"]] == \
+        [(accts["1000"], "-50.00"), (accts["4000"], "50.00")]  # each account found within the voucher's book
+    made = [e for e in hub.db.events.find({"action": "record.created"}) if e["subject"] in done["created"]]
+    assert [e["data"]["import"] for e in made] == [{"import": 1, "row": r} for r in ("2-3", "4-5", "6-7")]
+    ev = hub.db.events.find_one({"action": "records.imported"})
+    assert ev["actor"] == "dr-amara" and ev["subject"] == "records:Voucher" and ev["data"]["created"] == 3
+    assert ev["data"]["file"] == done["file"]["blob"] and hub.db.file_meta(ev["data"]["file"])["size"] == len(fixed)
+    assert hub.verify()["ok"]
+
+    # the same file again: each row finds its record; refused, skipped, or (unchanged) nothing to do
+    again = importer.run(hub, amara, spec, fixed.encode())
+    assert again["skipped"] == done["created"] and again["created"] == []
+    refused = importer.run(hub, amara, spec.replace('"skip"', '"refuse"'), fixed.encode())
+    assert len(refused["problems"]) == 3 and "there is a voucher with that Book and Ref already" in \
+        refused["problems"][0], refused["problems"]
+    monkeypatch.setattr(importer, "MAX_ROWS", 5)
+    with pytest.raises(Invalid, match="more than 5 rows"):
+        importer.run(hub, amara, spec, fixed.encode())
+    monkeypatch.undo()
+
+    # an update: as the record was when the import read it, and only what changed
+    names = f'type = "Acct"\nmatch = ["book", "code"]\non_match = "update"\n[set]\nbook = "{marine}"\n' \
+            '[columns]\ncode = "code"\nname = "name"\nactive = "active"\n'
+    up = importer.run(hub, amara, names, b"code,name,active\n1000,Cash,yes\n4000,Sales revenue,no\n2000,=Other,\n")
+    assert len(up["updated"]) == 2 and len(up["created"]) == 1 and up["problems"] == [], up
+    sales = hub.records.read(*up["updated"][1].split("/", 1))
+    assert sales["name"] == "Sales revenue" and sales["active"] is False and sales["meta"]["versionId"] == "2"
+    assert hub.db.events.find_one({"action": "record.updated", "subject": up["updated"][1]})["data"]["import"] == \
+        {"import": 3, "row": "3"}  # the refused import gave its number back
+    assert importer.run(hub, amara, names, b"code,name,active\n4000,Sales revenue,no\n")["unchanged"] == \
+        [up["updated"][1]]
+
+    # an exported list comes back as it was, a cell a spreadsheet would read as a formula among them
+    out = export.records_list(hub, amara, "Acct", "csv")
+    assert b"'=Other" in out.body
+    back = importer.run(hub, amara, 'type = "Acct"\nmatch = "id"\non_match = "update"\n'
+                                    '[columns]\nid = "id"\ncode = "Code"\nname = "Name"\n', out.body)
+    assert back["problems"] == [] and len(back["unchanged"]) == 5 and back["updated"] == [], back
+
+    # NDJSON: a JSON object a line; a reference as the record JSON has it
+    line = json.dumps({"book": {"reference": bakery}, "code": "5000", "name": "Wages", "active": True})
+    nd = importer.run(hub, amara, 'type = "Acct"\nformat = "ndjson"\n[columns]\nbook = "book"\ncode = "code"\n'
+                                  'name = "name"\nactive = "active"\n', (line + "\n").encode())
+    assert nd["written"] and len(nd["created"]) == 1, nd
+    wages = hub.records.read(*nd["created"][0].split("/", 1))
+    assert wages["book"]["reference"] == bakery and wages["active"] is True
+
+    # the command line: the same run; a problem is an error naming each row, a dry run says it wrote nothing
+    from practicehub import cli
+    monkeypatch.setattr(cli, "build_hub", lambda args, pack=None: hub)
+    mp = tmp_path / "accounts.toml"
+    mp.write_text(names)
+    good, bad = tmp_path / "a.csv", tmp_path / "b.csv"
+    good.write_text("code,name,active\n6000,Rent,yes\n")
+    bad.write_text("code,name,active\n7000,,yes\n")  # a new account with no name
+    cli.main(["import", "--as", "dr-amara", "--mapping", str(mp), "--file", str(good), "--dry-run"])
+    assert "a dry run, so nothing was written: 1 row would make 1 created" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["import", "--as", "dr-amara", "--mapping", str(mp), "--file", str(bad)])
+    assert "nothing was imported: 1 of 1 Acct records have problems" in str(stop.value) and "row 2: " in \
+        str(stop.value)
+    cli.main(["import", "--as", "dr-amara", "--mapping", str(mp), "--file", str(good)])
+    assert "1 row of a.csv: 1 created" in capsys.readouterr().out

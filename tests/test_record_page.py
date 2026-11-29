@@ -9,7 +9,7 @@ import re
 import urllib.parse
 
 from conftest import M, follow_up_run, item_for, visit_run
-from test_rules import _jobs
+from test_rules import PAPER, _in_force, _jobs
 from test_web import _ellen, addr, call, follow, passphrase, server, token  # noqa: F401 - server is a fixture
 
 
@@ -69,6 +69,17 @@ def test_a_signed_move_says_what_is_signed_and_takes_the_signers_confirmation(hu
     assert [s["meaning"] for s in hub.signatures(amara, ref)] == ["Approved"]
     hist = call(server, "GET", f"{url}?tab=history", tok)[1]
     assert "signed 'Approved' by Dr. Amara Okafor" in html.unescape(hist)
+
+
+def test_the_sign_tab_leaves_out_a_meaning_its_not_by_keeps_you_from_and_says_why(hub, server):
+    _in_force(hub, PAPER)
+    rec = hub.create_record(M(hub, "jo"), "Paper", {"title": "A-1", "prepared_by": "dr-liam", "team": ["noor"]})
+    url = f"/records/Paper/{rec['id']}?tab=signatures"
+    page = html.unescape(call(server, "GET", url, token(hub, "dr-liam"))[1])
+    assert "You do not sign it “Reviewed”: whoever is on its prepared by does not also do this." in page
+    assert 'value="Reviewed"' not in page and 'value="Seen"' in page  # what they may sign is still offered
+    page = html.unescape(call(server, "GET", url, token(hub, "dr-amara"))[1])
+    assert 'value="Reviewed"' in page and "You do not sign it" not in page
 
 
 def test_a_run_about_a_record_opens_the_record_and_one_about_none_keeps_its_page(hub, server):
@@ -641,3 +652,29 @@ def test_every_record_page_has_its_comments_and_a_comment_comes_back_to_that_pag
     back = _posted_to(server, f"/records/{pref}/comments", tok, {"body": "Prefers mornings."})
     assert back.split("#", 1)[0] == f"/patients/{pid}"
     assert "Prefers mornings." in call(server, "GET", f"/patients/{pid}", tok)[1]
+
+
+def test_a_view_of_one_patient_is_a_tab_on_their_file_and_its_own_page_asks_which(hub, server):
+    from test_view_numbers import BOOKS_OF, _books
+    p1, p2, cash, sales = _books(hub)
+    p = hub.propose("view", M(hub, "rana"), BOOKS_OF)
+    hub.approve(M(hub, "dr-amara"), "view", "patient-books", p["version"])
+    amara, pid = token(hub, "dr-amara"), p2.split("/")[1]
+    page = call(server, "GET", f"/patients/{pid}", amara)[1]
+    assert 'href="?view=patient-books"' in page and ">Books</a>" in page  # a tab on the file
+    assert 'href="/views/patient-books"' not in page  # and in no sidebar
+    q = urllib.parse.urlencode({"view": "patient-books", "from": "2026-02-01", "through": "2026-02-28"})
+    code, page = call(server, "GET", f"/patients/{pid}?{q}", amara)
+    assert code == 200 and 'name="from" value="2026-02-01"' in page and 'name="through" value="2026-02-28"' in page
+    assert 'name="view" value="patient-books"' in page and 'name="of"' not in page  # the period, kept on the file
+    assert "1.50" in page and "2.50" in page and "10.00" not in page  # p2's February; p1's January is not theirs
+    code, page = call(server, "GET", f"/patients/{pid}?view=patient-books&from=2026-03-01&through=2026-02-01", amara)
+    assert code == 200 and "a period runs from a day to one on or after it" in html.unescape(page)
+    # on its own page it asks which patient, and shows the one chosen
+    code, page = call(server, "GET", "/views/patient-books", amara)
+    assert code == 200 and '<select name="of"' in page and "Choose a patient to see it." in page
+    q = urllib.parse.urlencode({"of": p1, "from": "2026-01-01", "through": "2026-01-31"})
+    code, page = call(server, "GET", f"/views/patient-books?{q}", amara)
+    assert code == 200 and f'<option value="{p1}" selected' in page and "10.00" in page
+    code, page = call(server, "GET", f"/views/patient-books?of={cash}", amara)
+    assert code == 200 and "this view is of one patient, and" in html.unescape(page)

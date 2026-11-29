@@ -63,11 +63,15 @@ for name in c.list_database_names():
     if m and not os.path.exists(f"/proc/{m.group(1)}"):
         c.drop_database(name)
 PYEOF
+pids=""
 for i in $(seq 0 $((N - 1))); do
   PH_SHARD=$i/$N PH_SNAPSHOTS="$out/snapshots" PRACTICEHUB_TEST_DATABASE="$uri" \
     .venv/bin/python -m pytest -q -p no:cacheprovider "$@" >"$out/$i.log" 2>&1 &
+  pids="$pids $!"
 done
-wait
+status=0  # the run fails when any shard does (a failed test, or a shard that could not run); 5 is a shard given no tests
+for p in $pids; do wait "$p"; rc=$?; [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ] || status=1; done
 grep -h -E "^(FAILED|ERROR)" "$out"/*.log
 grep -h -E "passed|failed|error" "$out"/[0-9]*.log | grep -E "^[0-9=]" | tail -n "$N"
 echo "$(( $(date +%s) - start ))s in all, logs in $out" >&2
+exit $status
