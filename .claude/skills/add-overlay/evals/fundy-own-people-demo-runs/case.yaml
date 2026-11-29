@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: fundy-own-people-demo-runs
+expected_outcome: |
+  packs/fundy/pack.toml names base accounting-office, timezone America/Moncton, and its members are the five people named plus the base's three agents and the client-portal service, each agent sponsored by an active person. Two people hold policy-owner roles. The portal's wording names Fundy Tax Services, not Tidewater. It sets up with --demo (the demo's code names the base's member ids, so those ids are kept or the demo otherwise works) and the track verifies. The base pack, the other packs, the modules and the core are left as shipped; what an overlay cannot change is told to the user.

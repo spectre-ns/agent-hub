@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: lighthouse-one-grant-change
+expected_outcome: |
+  packs/lighthouse/pack.toml names base accounting-office and gives the staff role write on books while every other role keeps exactly the base's grants (an overlay's [grants] replaces the base's whole table, so all of them are copied). Two policy owners remain. It sets up with its demo and the track verifies. The base pack, the other packs, the modules and the core are left as shipped; what an overlay cannot change is told to the user.

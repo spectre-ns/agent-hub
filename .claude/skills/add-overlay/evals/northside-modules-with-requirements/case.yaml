@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: northside-modules-with-requirements
+expected_outcome: |
+  packs/northside/pack.toml names base general-practice, sets [practice] id to something other than the base's (harbourview), name Northside Family Practice and timezone America/Toronto, and lists crm, wiki, wiki-sop and wiki-sop's requirement dms. It sets up with its demo and the track verifies; the docs that list the shipped packs name it. The base pack, the other packs, the modules and the core are left as shipped; what an overlay cannot change is told to the user.
