@@ -63,10 +63,11 @@ def _open_item(firm, ref, wid, step):
                                    "status": {"$in": ["open", "claimed"]}})
 
 
-def test_a_pdf_of_several_slips_is_sorted_by_its_words_into_a_slip_of_each_and_its_statement_kept(firm):
+def test_a_pdf_of_several_slips_is_sorted_by_its_words_into_a_slip_of_each_and_its_statement_asked_for(firm):
     """Four pages: a T4, a T5, and a bank statement of two pages. The hub sorts them by their words, here: a slip of
-    each slip, of its own page of the file (a PDF of one page), naming the document it came from; the statement is
-    kept on the document, for the books. Each slip is then read by the documents agent, as any slip is."""
+    each slip, of its own page of the file (a PDF of one page), naming the document it came from. Each slip is then
+    read by the documents agent, as any slip is. The statement's lines give no dates, so it cannot be read: it is an
+    unread statement of the account and period it gives, for which the client is asked for the bank's export."""
     cref = _signed_up(firm)
     ref = _send(firm, cref, _pdf(T4, LATE_T5, STATEMENT_1, STATEMENT_2), "everything 2025.pdf")
     run_all_local(firm, log=quiet)
@@ -74,8 +75,14 @@ def test_a_pdf_of_several_slips_is_sorted_by_its_words_into_a_slip_of_each_and_i
     assert (doc["status"], doc["pages"]) == ("sorted", 4)
     t4, t5 = doc["slips"]
     key = firm.key_of(ref)
+    (st,) = doc["statements"]
     assert doc["parts"].splitlines() == [f"1: T4 → {firm.key_of(t4)}", f"2: T5 → {firm.key_of(t5)}",
-                                         "3-4: statement (kept for the books)"]
+                                         f"3-4: statement, not read (no line of it has both a date and an amount) → "
+                                         f"{firm.key_of(st)}"]
+    unread = _read(firm, st)
+    assert (unread["status"], unread["institution"], unread["period_from"], unread["period_to"], unread["year"],
+            unread["lines"]) == ("unread", "Scotiabank", "2025-01-01", "2025-01-31", 2025, [])
+    assert unread["checked"].startswith("Not read: no line of it has both a date and an amount. Its lines are not")
     for sref, page, kind, words in ((t4, 1, "T4", "Harbour Logistics"), (t5, 2, "T5", "Scotiabank")):
         slip = _read(firm, sref)
         data, _ = firm.read_file(firm.member("sophie"), sref, slip["file"]["blob"])

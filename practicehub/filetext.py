@@ -313,6 +313,18 @@ def pdf_pages(data: bytes) -> list[str] | None:
         return None
 
 
+def pdf_layout_pages(data: bytes) -> list[str] | None:
+    """:func:`pdf_pages`, keeping each line where it is printed: spaces stand for the gaps between columns, so that a
+    table (a bank statement's) keeps what each number is under."""
+    reader = _pdf(data) if data[:5] == b"%PDF-" else None
+    if reader is None:
+        return None
+    try:
+        return [(p.extract_text(extraction_mode="layout") or "").rstrip() for p in reader.pages[:MAX_PAGES]]
+    except Exception:  # pypdf raises many kinds for a file it cannot read
+        return None
+
+
 def pdf_page_count(data: bytes) -> int | None:
     """How many pages a PDF has (all of them, not only those read here); None for another file, or one pypdf cannot
     read."""

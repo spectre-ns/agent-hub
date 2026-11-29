@@ -13,7 +13,7 @@ from conftest import M, claim_run, item_for, quiet, run_of, snapshot_onto, visit
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 from practicehub.agents.runner import AgentRunner, LocalClient, Refused, run_all_local
 from practicehub.hub import Denied, Invalid, NotFound, member_ref
-from practicehub import decimals, visibility
+from practicehub import decimals, models, visibility
 from practicehub.models import PICTURE_TYPES, ModelError, ModelGateway, default_model
 
 
@@ -321,6 +321,32 @@ def test_external_models_are_off_unless_the_practice_allows(hub):
     with pytest.raises(ModelError):
         gw.backend("anthropic/claude-opus-5-5")
     assert gw.backend("ollama/qwen3.5:4b")[1] == "qwen3.5:4b"
+
+
+def test_a_local_model_is_never_given_a_prompt_cut_to_fit(monkeypatch):
+    """Ollama drops the start of a prompt its window does not hold, and answers anyway. Every call asks it to refuse
+    instead (and to stop rather than drop words as it writes), and the refusal says a person does the work."""
+    sent = []
+
+    def post(url, body, headers, timeout):
+        sent.append(body)
+        if url.endswith("/api/show"):
+            return {"capabilities": ["vision"]}
+        raise ModelError(f"{url} answered 400: request (40000 tokens) exceeds the available context size "
+                         f"(32768 tokens)")
+
+    def stream(url, body, headers, timeout):
+        yield post(url, body, headers, timeout)
+
+    monkeypatch.setattr(models, "_post", post)
+    monkeypatch.setattr(models, "_stream", stream)
+    ollama = models.Ollama(url="http://ollama.invalid")
+    for call in (lambda: ollama("qwen", "sys", "prompt", {}, {}), lambda: ollama.read("qwen", "read", [], {}),
+                 lambda: ollama.chat("qwen", "sys", [{"role": "user", "text": "hi"}], [], {})):
+        with pytest.raises(ModelError, match="a person does it"):
+            call()
+    asked = [b for b in sent if "options" in b]
+    assert len(asked) == 3 and all(b["truncate"] is False and b["shift"] is False for b in asked)
 
 
 def test_an_agent_names_its_model_and_one_added_without_is_given_the_hubs_default_a_local_ollama_model(

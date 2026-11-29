@@ -102,6 +102,14 @@ scale = 2
 min = 0
 
 [[field]]
+name = "spouse_working_income"
+label = "Spouse's working income (employment and self-employment)"
+type = "decimal"
+scale = 2
+min = 0
+help = "For the Canada workers benefit: their employment income and any self-employment profit"
+
+[[field]]
 name = "children_under_7"
 label = "Children under 7 at the end of the year"
 type = "number"
@@ -124,6 +132,25 @@ max = 240
 help = "Added up over the children: 12 for each child under 6 all year (Nova Scotia's amount for young children)"
 
 [[field]]
+name = "eligible_dependant"
+label = "Supports a dependant as a single parent or caregiver"
+type = "boolean"
+help = "No spouse or partner, and a child (or parent or grandparent) living with them whom they support (line 30400)"
+
+[[field]]
+name = "dependant_net_income"
+label = "That dependant's net income"
+type = "decimal"
+scale = 2
+min = 0
+
+[[field]]
+name = "dependant_special"
+label = "Pays support for them, shares custody, or they have an impairment"
+type = "boolean"
+help = "Any of these: a person works out the amounts"
+
+[[field]]
 name = "province_dec31"
 label = "Lived on December 31 in"
 type = "choice"
@@ -139,6 +166,12 @@ type = "boolean"
 name = "resident_all_year"
 label = "Lived in Canada all year"
 type = "boolean"
+
+[[field]]
+name = "full_time_student"
+label = "A full-time student for more than 13 weeks of the year"
+type = "boolean"
+help = "For the Canada workers benefit"
 
 [[field]]
 name = "home_office"
@@ -235,6 +268,14 @@ name = "business_kind"
 label = "What the business does"
 type = "string"
 help = "In a few words, for the bookkeeping agent (a web designer, a cleaning service)"
+
+[[field]]
+name = "business_income_type"
+label = "Kind of self-employment"
+type = "choice"
+choices = ["business", "professional", "commission"]
+labels = { business = "A business", professional = "A profession (a doctor, lawyer, accountant...)", commission = "Commission sales" }
+help = "Which lines of the T1 the business is on: 13500, 13700 or 13900"
 
 [[field]]
 name = "questions_answered_on"

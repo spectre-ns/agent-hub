@@ -1,6 +1,10 @@
-# A bank or credit card statement a client sent as their bank exports it (a CSV or an OFX/QFX file), read here, line
-# by line, in code: each line's date, description and amount, and the balances it gives. It is part of the client. A
-# statement whose lines do not add up to its balances is not one: it goes to a person. When the client is
+# A bank or credit card statement a client sent, as their bank exports it (a CSV or an OFX/QFX file) or as the PDF
+# it gives them, read here, line by line, in code: each line's date, description and amount, and the balances it
+# gives. A PDF is read from the words printed on it, or from those its scanned pages were read as, on the premises. It
+# is part of the client. An export whose lines do not add up to its balances is not one: it goes to a person. A PDF
+# whose lines cannot be read so is unread, with no lines: the client is asked for the bank's export of it, whose lines
+# then set it aside, or a person sets it aside. A long statement (over 100 lines), or one of two calendar years, is
+# kept as several statements, each with its own balances. When the client is
 # self-employed or has a rental, the bookkeeping agent puts each line on a line of their statement of business
 # activities (T2125) or of rental income (T776), on "personal", or on "ask the client" (statement-categorise); the
 # return totals them, in code. A statement a client keeps for nothing on their return is kept, read.
@@ -29,7 +33,7 @@ required = true
 name = "status"
 label = "Status"
 type = "choice"
-choices = ["received", "categorising", "categorised", "kept"]
+choices = ["received", "categorising", "categorised", "kept", "unread"]
 required = true
 
 [[field]]
@@ -157,9 +161,12 @@ type = "text"
 [lifecycle]
 field = "status"
 initial = "received"
+starts = ["unread"]  # a bank's PDF of it whose lines could not be read: made so by the intake, or by a person
+labels = { unread = "Could not be read" }
+tones = { unread = "waiting" }
 # its lines are the bank's, and where each goes on the return is the workflow's (the bookkeeping agent's, checked):
 # a person changes neither by hand, and a categorised statement is put again by sending it back
-locked = ["categorised", "kept"]
+locked = ["categorised", "kept", "unread"]
 abandoned = { received = "kept", categorising = "kept" }
 
 # A line placed wrongly: the statement is categorised again, the bookkeeper's note saying what to change.
@@ -167,5 +174,14 @@ abandoned = { received = "kept", categorising = "kept" }
 from = ["categorised", "kept"]
 to = "received"
 label = "Categorise again"
+asks = ["note"]
+requires = ["note"]
+
+# A PDF that could not be read: its lines come from the bank's export of it (which sets it aside when it comes), or a
+# person sets it aside, saying why (the account had nothing of the business's that year...).
+[[lifecycle.transition]]
+from = ["unread"]
+to = "kept"
+label = "Set aside"
 asks = ["note"]
 requires = ["note"]

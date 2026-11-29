@@ -1,8 +1,10 @@
 # A file a client sent the firm, as it came: a PDF of one slip or of many, a statement, a photo. It is part of the
-# client. The document-intake workflow sorts it here, by its pages: one already on file is a duplicate and is
-# rejected; each slip, receipt or notice in it becomes a slip of its own (TaxSlip, of its own pages of the file),
-# which slip-intake reads; a bank or card statement is kept, sorted, for the books. Its pages are read on the
-# premises: by their words when the PDF has them, by the documents agent's reading model when it is a scan.
+# client. The document-intake workflow sorts it here, by its pages: one already on file is a duplicate and is rejected;
+# each slip, notice or tax receipt in it becomes a slip of its own (TaxSlip, of its own pages of the file), which
+# slip-intake reads; a store's or supplier's receipt becomes a Receipt (receipt-intake); a bank or card statement is
+# read line by line into statements (Statement), or, when its lines cannot be read so, is an unread one, asked for as
+# the bank exports it. Its pages are read on the premises: by their words when the PDF has them, by the documents
+# agent's reading model when it is a scan.
 id = "ReceivedDocument"
 key = "RCVD"
 label = "Document received"
@@ -13,7 +15,7 @@ title = "{file}[ · {pages} pages]"
 date = "received_on"
 part_of = "client"
 order = 19
-summary = "A file a client sent, sorted into the slips and statements in it."
+summary = "A file a client sent, sorted into the slips, receipts and statements in it."
 workflow = { id = "document-intake", when = "record.status == 'received'" }
 
 [[field]]
@@ -70,6 +72,13 @@ name = "statements"
 label = "Statements read from it"
 type = "reference"
 target = ["Statement"]
+list = true
+
+[[field]]
+name = "receipts"
+label = "Receipts made from it"
+type = "reference"
+target = ["Receipt"]
 list = true
 
 [[field]]

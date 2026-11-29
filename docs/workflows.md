@@ -692,7 +692,7 @@ tone = "warm"
 
 | Entry | Gives |
 |---|---|
-| `record:<class>` | the run's subject's records in that data class (e.g. `record:clinical`) |
+| `record:<class>` | the run's record and its subject's records in that data class (e.g. `record:clinical`); with `own_record_only = true` on the step, only the run's record and its subject, not the subject's other records of the class |
 | `input` / `input.<name>` | the run's inputs, or one of them |
 | `<work>` | earlier work's (or an automation's) whole output |
 | `<work>.<field>` | one field of it |
@@ -707,6 +707,11 @@ what the picture shows, with nothing beside it to copy from; the step's guards s
 whole context. An agent with no model for pictures is told there is a picture it cannot see; a skill
 that needs what it shows escalates. Setting or changing an agent's `vision_model` is proposed and approved by a
 second policy owner, as a change of its model is.
+
+**What a model holds.** A step about one record of many (one statement, one document a client sent) sets
+`own_record_only = true`, so that what it reads does not grow with everything else on file. A file's words a record
+beside it already holds (a `from_file` field) are sent once. A local model is never given a prompt cut to fit:
+Ollama is asked to refuse one its window does not hold, and the work goes to a person.
 
 **What a model is shown.** A model is shown only the files its backend takes, up to 20 MB in all for one call
 (`MAX_SHOWN`).

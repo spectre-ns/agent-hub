@@ -24,9 +24,41 @@ def test_ollama_reads_the_whole_context_and_answers_without_thinking_first(monke
     out = models.Ollama(url="http://ollama.invalid")("gemma", "sys", "prompt", {"type": "object"}, {})
     assert out["answer"] == {"category": "abnormal"}
     assert sent["options"]["num_ctx"] == 32768 and sent["think"] is False
+    assert sent["truncate"] is False and sent["shift"] is False  # a prompt too large is refused, never cut
     sent.clear()
     models.Ollama(url="http://ollama.invalid").chat("gemma", "sys", [{"role": "user", "text": "hi"}], [], {})
     assert sent["options"]["num_ctx"] == 32768  # a chat turn and a mention reply get the same window
+    assert sent["truncate"] is False and sent["shift"] is False
+
+
+def test_a_request_the_window_does_not_hold_is_an_error_that_says_so(monkeypatch):
+    def refused(*a):
+        raise models.ModelError('http://ollama.invalid/api/chat answered 400: {"error":"request (158210 tokens) '
+                                'exceeds the available context size (32768 tokens), try increasing it"}')
+        yield  # noqa: B901 - a stream that fails as it is read
+
+    monkeypatch.setattr(models, "_stream", refused)
+    monkeypatch.setattr(models, "_post", lambda url, *a: {"capabilities": ["vision"]} if url.endswith("/api/show")
+                        else next(refused()))
+    monkeypatch.delenv("OLLAMA_NUM_CTX", raising=False)
+    ollama = models.Ollama(url="http://ollama.invalid")
+    said = "more than gemma holds at once \\(158210 tokens, its window is 32768\\).*a person does it"
+    for call in (lambda: ollama("gemma", "sys", "prompt", {}, {}),
+                 lambda: ollama.chat("gemma", "sys", [{"role": "user", "text": "hi"}], [], {}),
+                 lambda: ollama.read("gemma", "prompt", [], {})):
+        with pytest.raises(models.ModelError, match=said):
+            call()
+
+
+def test_a_files_words_a_record_beside_it_holds_are_sent_once():
+    words = "Opening balance 1,200.00\n" * 40
+    context = {"record:books": [{"resourceType": "Doc", "text": "[page 1]\n" + words}],
+               "file:file": {"name": "a.pdf", "text": words.strip()}}
+    ctx = {"step": {"title": "Read", "kind": "task", "risk": "low"}, "run": {"title": "r"}, "fields": [],
+           "context": context}
+    _, prompt = models.build_prompt({"name": "A"}, ctx)
+    assert prompt.count("Opening balance") == 40 and "the same words as record:books's text" in prompt
+    assert context["file:file"]["text"] == words.strip()  # the context itself, which guards read, is as it was
 
 
 def test_every_local_model_answers_with_the_sampling_it_ships_with(monkeypatch):

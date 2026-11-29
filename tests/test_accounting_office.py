@@ -1801,7 +1801,9 @@ def test_the_last_slip_coming_while_staff_are_to_call_takes_the_return_on(firm):
 
 def test_the_organizer_expects_only_the_client_s_slips_on_file_from_last_year(firm):
     """The organizer's list is the client's slips from last year, by type and issuer: an example in the instructions,
-    or a slip from another year, is no slip this client is expected to send; a slip still missing is one expected."""
+    or a slip from another year, is no slip this client is expected to send; a slip still missing is one expected, and
+    one is missing exactly when this year's has not come (a model that took last year's for it drafted a return with
+    no slips)."""
     guard = firm.pack.guards["t1-organizer"]
     view = {"context": {"record:tax": [{"resourceType": "T1Return", "year": 2025}], "record:client-documents": [
         {"resourceType": "TaxSlip", "year": 2024, "status": "extracted", "slip_type": "T5", "issuer": "Scotiabank"},
@@ -1815,8 +1817,14 @@ def test_the_organizer_expects_only_the_client_s_slips_on_file_from_last_year(fi
     assert guard({**ok, "expected_slips": ["T4 · Irving Shipbuilding"], "missing_slips": []}, view) == [
         "T4 · Irving Shipbuilding is not one of the client's slips on file for last year; list only those, as "
         "'<slip type> · <issuer>'"]
-    assert guard({**ok, "missing_slips": ["RRSP · Tangerine"]}, view) == [
+    assert guard({**ok, "missing_slips": ["T5 · Scotiabank", "RRSP · Tangerine"]}, view) == [
         "RRSP · Tangerine is listed as missing but not as expected; a missing slip is one expected"]
+    assert guard({**ok, "missing_slips": []}, view) == [  # last year's is on file, this year's has not come
+        "T5 · Scotiabank for 2025 has not come (the one on file is last year's): list it as missing"]
+    came = {"context": {**view["context"], "record:client-documents": [*view["context"]["record:client-documents"], {
+        "resourceType": "TaxSlip", "year": 2025, "status": "extracted", "slip_type": "T5", "issuer": "Scotiabank"}]}}
+    assert guard({**ok, "missing_slips": []}, came) == []
+    assert guard(ok, came) == ["T5 · Scotiabank for 2025 is on file: it is not missing"]
 
 
 def test_an_upgrade_to_1_9_proposes_the_documents_agent_s_model_for_pictures_and_nothing_changes_until_approved(firm):

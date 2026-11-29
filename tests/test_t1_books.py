@@ -7,6 +7,7 @@ with neither keeps it, read. The client answers the questions about their year o
 their return lists, on their portal page, what it still needs from them."""
 
 import tomllib
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -93,8 +94,8 @@ def test_a_client_s_answers_are_on_their_return_and_their_page_says_what_is_stil
     assert (ret["office_area"], ret["home_area"], ret["vehicle_business_km"], ret["rrsp_limit"]) == (
         Decimal("150"), Decimal("1500"), 4000, Decimal("12000"))
     assert ret["still_needed"] == ["Your T4 slip from Harbour Logistics Ltd. (employment income)",
-                                   "Your business's bank and credit card statements for 2025 (download them from "
-                                   "your bank's website as CSV or OFX files)"]
+                                   "Your business's bank and credit card statements for 2025 (the PDFs your bank "
+                                   "gives you, or CSV or OFX files downloaded from its website)"]
     assert portal.about_choices(cref, kind) == []  # answered: not asked again
     # the T4 and the statement come
     firm.create_record(firm.member("client-portal"), "TaxSlip", {"client": cref, "status": "received",
@@ -149,6 +150,66 @@ def test_answers_go_to_the_office_for_a_return_no_longer_gathering_and_never_to_
     with pytest.raises(Invalid):
         _questions(firm, cref, f"T1Return/{theirs['id']}")
     assert not firm.records.read("T1Return", theirs["id"]).get("marital_status")
+
+
+def test_a_statement_is_placed_from_itself_and_how_the_client_s_earlier_lines_were_placed(firm, monkeypatch):
+    """The bookkeeping agent is given the statement being placed, not the client's others (they would not all fit what
+    a model holds at once): of those, only each payee and where it was placed, newest first, an "ask" line left out."""
+    cref = _signed_up(firm)
+    _questions(firm, cref, f"T1Return/{_the_return(firm, cref)['id']}", self_employed="yes")
+    run_all_local(firm, log=quiet)
+    seen, real = [], firm.models.answer
+
+    def answer(agent, ctx, *args, **kwargs):
+        if ctx["step"]["id"] == "categorise":
+            seen.append(ctx["context"])
+        return real(agent, ctx, *args, **kwargs)
+
+    monkeypatch.setattr(firm.models, "answer", answer)
+    _send(firm, cref, TD, "td 2025-01.csv", "text/csv")
+    run_all_local(firm, log=quiet)
+    (first,) = seen
+    assert first["provider:t1-placed-before"] == {} and len(first["record:books"]) == 1
+    seen.clear()
+    later = _send(firm, cref, b"02/03/2025,SOBEYS #2210,50.00,,2767.45\n02/10/2025,STAPLES 0456,10.00,,2757.45\n",
+                  "td 2025-02.csv", "text/csv")
+    run_all_local(firm, log=quiet)
+    (second,) = seen
+    (sref,) = _read(firm, later)["statements"]
+    assert [f"Statement/{r['id']}" for r in second["record:books"]] == [sref]
+    assert sorted(second["provider:t1-placed-before"]["as_placed"]) == [
+        "SERVICE CHARGE: bank-charges", "SOBEYS #1182: personal", "STAPLES 0123: office", "STRIPE PAYOUT: sales"]
+
+
+def test_a_long_export_and_one_of_two_years_are_kept_in_parts_each_with_its_balances(firm):
+    """230 lines from December 2024 into 2025, newest first as banks often give them: the 30 of 2024 are one
+    statement, the 200 of 2025 two, each from the balance before its first line to the one after its last; every line
+    is placed, and the client's list asks about each account once."""
+    mod = firm.pack.module
+    cref = _signed_up(firm)
+    ref = f"T1Return/{_the_return(firm, cref)['id']}"
+    _questions(firm, cref, ref, self_employed="yes")
+    run_all_local(firm, log=quiet)
+    balance, rows = Decimal("1000.00"), []
+    for i in range(230):
+        when = date(2024, 12, 2) + timedelta(days=i) if i < 30 else date(2025, 1, 1) + timedelta(days=(i - 30) // 2)
+        name = "ACME HOLDINGS" if i % 100 == 50 else f"STAPLES {i:04}"
+        balance -= 1
+        rows.append(f"{when:%m/%d/%Y},{name},-1.00,{balance}")
+    data = ("Date,Description,Amount,Balance\n" + "\n".join(reversed(rows)) + "\n").encode()
+    doc = _send(firm, cref, data, "rbc 2025.csv", "text/csv")
+    run_all_local(firm, log=quiet)
+    parts = [_read(firm, r) for r in _read(firm, doc)["statements"]]
+    assert [(p["year"], len(p["lines"]), p["opening_balance"], p["closing_balance"]) for p in parts] == [
+        (2024, 30, Decimal("1000.00"), Decimal("970.00")), (2025, 100, Decimal("970.00"), Decimal("870.00")),
+        (2025, 100, Decimal("870.00"), Decimal("770.00"))]
+    assert [p["status"] for p in parts] == ["kept", "categorised", "categorised"]  # no business in 2024
+    assert all([ln["n"] for ln in p["lines"]] == list(range(1, len(p["lines"]) + 1)) for p in parts)
+    assert parts[1]["period_from"] == "2025-01-01" and "Part 2 of 3" in parts[1]["checked"]
+    assert [s for s in _the_return(firm, cref)["still_needed"] if "line" in s] == [
+        "Answers about 2 lines of your RBC statement (see your messages)"]
+    many = mod.parse_statement(("Date,Description,Amount\n" + "2025-01-02,A,-1.00\n" * 5001).encode(), "x.csv")
+    assert "more than the 5000" in many["problems"][0]
 
 
 def test_a_statement_of_a_client_with_no_business_or_rental_is_kept_read(firm):

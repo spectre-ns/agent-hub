@@ -3,8 +3,10 @@ title = "Sort a document a client sent"
 record = "ReceivedDocument"
 summary = """
 A file a client sent (on the portal, by email, an upload) is sorted by its pages. One already on file is a duplicate
-and is rejected. Each slip, receipt or notice in it becomes a slip of its own, of its own pages of the file, which the
-documents agent then reads (slip-intake); a bank or card statement is kept, sorted, for the books. A PDF whose pages
+and is rejected. Each slip, tax receipt or notice in it becomes a slip of its own, of its own pages of the file, which
+the documents agent then reads (slip-intake); a store's or a supplier's receipt becomes a receipt (receipt-intake);
+a bank or card statement is read line by line, in code, into statements
+(one whose lines do not add up to its balances is asked for again, as the bank exports it). A PDF whose pages
 have words is sorted from them, here, in code; a scan of several pages is sorted by the documents agent, whose models
 read its pages on the premises. A document the agent cannot sort goes to the office.
 """
@@ -83,6 +85,7 @@ due = "1d"
 people_role = "staff"
 moves = ["rejected"]
 context = ["record:client-documents", "file:file"]
+own_record_only = true
 
 [[edge]]
 id = "sorted"
@@ -113,6 +116,7 @@ risk = "low"
 due = "1d"
 moves = ["rejected"]
 context = ["record:client-documents", "file:file"]
+own_record_only = true
 
 [[edge]]
 id = "sorted-by-hand"
