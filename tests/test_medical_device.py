@@ -635,7 +635,7 @@ def test_quality_rejects_a_failed_lot_its_builder_is_still_working_on_signed_and
     move = next(m for m in screen["may"] if m["to"] == "rejected")
     assert move["label"] == "Reject the lot" and move["sign"] == rejected_as
     kept_off = {m["label"]: m["why"] for m in hub.transition_screen(ken, bad)["may_not"]}
-    assert "needs the quality-manager role" in kept_off["Reject the lot"]
+    assert "needs the quality manager role" in kept_off["Reject the lot"]
     for who in (ken, paul, hub.member("complaint-agent")):
         with _refused("", Denied):
             hub.move_record(who, bad, "rejected", {"rejected_because": why}, rejected_as)

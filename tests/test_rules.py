@@ -9138,9 +9138,9 @@ def test_a_signed_move_a_step_lets_through_is_its_signers_whoever_holds_the_step
     why = {m["to"]: m["why"] for m in hub.transition_screen(amara, ref)["may_not"]}
     assert "holds 'Do the work'" in why["doing"] and "stopped" not in why  # unsigned: still the holder's
     assert "stopped" in [m["to"] for m in hub.transition_screen(amara, ref)["may"]]
-    with pytest.raises(Denied, match="needs the medical-director role"):
+    with pytest.raises(Denied, match="needs the medical director role"):
         hub.move_record(liam, ref, "stopped", signature="Stopped")  # holding the step is not signing it
-    with pytest.raises(Denied, match="needs the medical-director role"):
+    with pytest.raises(Denied, match="needs the medical director role"):
         hub.move_record(noor, ref, "stopped", signature="Stopped")
     hub.move_record(amara, ref, "stopped", signature="Stopped")
     assert hub.records.read(*ref.split("/"))["status"] == "stopped"
