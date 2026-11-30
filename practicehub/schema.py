@@ -567,11 +567,21 @@ _PAST = {"written": "wrote", "done": "did", "run": "ran", "taken": "took", "give
 def member_fact(f: dict) -> str:
     """What a member field naming someone says about them, to them: "Reported by" is "you reported it", "Lead
     auditor" is "you are its lead auditor", a list ("Attendees") "you are one of its attendees"."""
+    return _member_said(f, "you")
+
+
+def member_whoever(f: dict) -> str:
+    """Whom a member field names, said of anyone (a ``not_by`` naming it): "Built by" is "whoever built it", "Lead
+    auditor" is "whoever is its lead auditor", a list ("Attendees") "whoever is one of its attendees"."""
+    return _member_said(f, "whoever")
+
+
+def _member_said(f: dict, who: str) -> str:
     label = str(f.get("label") or default_label(f.get("name") or "")).strip().lower()
     head, _, by = label.rpartition(" ")
     if by == "by" and head and " " not in head:
-        return f"you {_PAST.get(head, head)} it"
-    return f"you are {'one of its' if f.get('list') else 'its'} {label}"
+        return f"{who} {_PAST.get(head, head)} it"
+    return f"{who} {'are' if who == 'you' else 'is'} {'one of its' if f.get('list') else 'its'} {label}"
 
 
 def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]]:

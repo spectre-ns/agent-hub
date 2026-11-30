@@ -3646,8 +3646,8 @@ def test_a_signature_is_not_given_by_whom_its_not_by_names(hub):
     _in_force(hub, PAPER)
     one = hub.create_record(jo, "Paper", {"title": "A-1", "prepared_by": "dr-liam", "team": ["dr-amara", "noor"]})
     ref = f"Paper/{one['id']}"
-    for who, says in ((jo, "whoever wrote or changed this record"), (liam, "whoever is on its prepared by"),
-                      (amara, "whoever is on its team")):
+    for who, says in ((jo, "whoever wrote or changed this record"), (liam, "whoever prepared it does not also do this"),
+                      (amara, "whoever is one of its team does not also do this")):
         with pytest.raises(Denied, match=f"signing 'Reviewed': {says}"):
             hub.sign_record(who, ref, "Reviewed")
     hub.update_record(amara, ref, {"team": ["noor"]})  # off the team, she is one who wrote it as it stands
@@ -3658,7 +3658,7 @@ def test_a_signature_is_not_given_by_whom_its_not_by_names(hub):
     two = hub.create_record(jo, "Paper", {"title": "A-2", "prepared_by": "dr-liam", "team": ["noor"]})
     ref2 = f"Paper/{two['id']}"
     hub.move_record(jo, ref2, "ready")
-    with pytest.raises(Denied, match="signing 'Reviewed': whoever is on its prepared by"):
+    with pytest.raises(Denied, match="signing 'Reviewed': whoever prepared it"):
         hub.move_record(liam, ref2, "reviewed", signature="Reviewed")
     hub.move_record(amara, ref2, "reviewed", signature="Reviewed")
     assert [s["meaning"] for s in hub.signatures(amara, ref2)] == ["Reviewed"]
@@ -3670,7 +3670,7 @@ def test_a_signature_is_not_given_by_whom_its_not_by_names(hub):
     # a step's not_by: the same names, and one that is no member field of the type keeps everyone off
     from practicehub import workflows as wfmod
     assert wfmod.not_by_people("record.team") and not wfmod.not_by_people("review")
-    assert "on its team" in hub.not_by_refusal(["record.team"], noor, ref2)
+    assert "whoever is one of its team" in hub.not_by_refusal(["record.team"], noor, ref2)
     assert hub.not_by_refusal(["record.team"], amara, ref2) is None
     assert "nobody does it" in hub.not_by_refusal(["record.title"], amara, ref2)
 
@@ -7557,6 +7557,66 @@ def test_the_setup_code_refusal_names_who_may_issue_it_or_the_holders_command(hu
             assert ok == (refused is None), (actor["id"], target)
 
 
+def test_a_demo_hub_sets_its_peoples_passphrases_from_the_command_line_hashed_and_on_the_track(hub, monkeypatch,
+                                                                                                capsys):
+    """A demo (``init --demo``) signs as its people: a member admin at the hub's computer sets their passphrase from
+    the command line (read from the environment or stdin, never an argument). Each is stored as any passphrase is,
+    hashed, and the track says it was set and by whom, never what it is; all or none; never an agent's."""
+    from practicehub import cli
+    from practicehub.credentials import check_passphrase
+    words = "kettle orchard lantern"
+    rana = M(hub, "rana")
+    assert hub.is_demo()
+    with pytest.raises(Denied):
+        hub.set_demo_passphrases(M(hub, "jo"), ["jo"], words)  # not a member admin
+    with pytest.raises(Denied):
+        hub.set_demo_passphrases(M(hub, "scribe-agent"), ["jo"], words)  # an agent never does
+    with pytest.raises(Invalid, match="not a person"):
+        hub.set_demo_passphrases(rana, ["noor", "scribe-agent"], words)  # an agent never signs
+    with pytest.raises(Invalid, match="at least"):
+        hub.set_demo_passphrases(rana, ["noor"], "too short")
+    assert not hub.has_passphrase("noor")  # all or none
+    monkeypatch.setattr(cli, "build_hub", lambda args, pack=None: hub)
+    monkeypatch.setenv("PRACTICEHUB_PASSPHRASE", words)
+    with pytest.raises(SystemExit):
+        cli.main(["member", "set-passphrase", "--as", "rana"])  # nobody named
+    cli.main(["member", "set-passphrase", "--every-person", "--as", "rana"])
+    assert words not in capsys.readouterr().out
+    people = [m["id"] for m in hub.members("person") if m["status"] == "active"]
+    assert "dr-amara" in people and "scribe-agent" not in people
+    for mid in people:
+        row = hub.db.passphrases.get(mid)
+        assert row["set_by"] == "cli:rana" and row["issued_by"] is None
+        assert row["hash"].startswith("scrypt$") and words not in row["hash"] and check_passphrase(words, row["hash"])
+    hub.reauthenticate(M(hub, "dr-amara"), words)  # she signs with it
+    with pytest.raises(Denied):
+        hub.reauthenticate(M(hub, "dr-amara"), "")
+    track = hub.track.list(limit=5000)
+    set_ = {e["subject"]: e for e in track if e["action"] == "credential.passphrase_set"}
+    assert all(set_[f"member:{mid}"]["data"]["how"] == "set from the command line on a demo hub" for mid in people)
+    assert all(set_[f"member:{mid}"]["actor"] == "cli:rana" for mid in people)
+    assert words not in json.dumps(track, default=str)
+    from practicehub.web import server
+    assert "set_demo_passphrases" not in Path(server.__file__).read_text()  # no page or API call reaches it
+
+
+def test_a_hub_set_up_for_use_never_sets_a_passphrase_from_the_command_line(tmp_path, monkeypatch):
+    """Only a hub its signed track says was set up as a demo takes a passphrase from the command line: one set up for
+    use refuses it, and writing ``demo`` into its install event does not make it one."""
+    from practicehub.hub import Hub
+    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    state = tmp_path / "state"
+    Hub(state, pack="general-practice").install("general-practice")
+    hub = Hub(state)
+    assert not hub.is_demo()
+    with pytest.raises(Denied, match="only a demo hub"):
+        hub.set_demo_passphrases(M(hub, "rana"), ["dr-amara"], "kettle orchard lantern")
+    assert not hub.has_passphrase("dr-amara")
+    first = hub.track.trusted({"action": "practice.installed"}, limit=1)[0]
+    _raw_db().events.update({"seq": first["seq"]}, {"$set": {"data.demo": True}})  # by someone without the secret
+    assert not Hub(state).is_demo()
+
+
 def test_a_field_with_roles_names_only_a_member_holding_one(hub):
     """A reference to a member may be limited to the holders of some roles (``roles``): only on a reference field;
     a write that adds anyone else is refused; one kept from before (someone who has since left the role) still saves."""
@@ -8232,12 +8292,13 @@ def _first(hub, rtype, **match) -> str:
 
 def test_what_a_member_may_not_do_is_each_move_once_with_the_reason_that_keeps_them_from_it(company):
     """Rule: the moves out of where a record is that a member may not make are each listed once (a move its workflow
-    makes along one edge, to one of several states, is one action), each with the reason that applies to them, said
-    to them: the ``not_by`` that keeps them off the step that makes it ("you reported it"), the role it needs, someone
-    else holding it, or a check of the move that refuses it as the record is. "Only its workflow moves it" is said
-    only where no step of its workflow is open there, or of where ``abandoned`` sends it if its work is cancelled; a
-    move the open step's own form makes is not listed for whoever may do that step. A board offers a card the moves
-    its record page offers, from the same list (``Hub.move_options``)."""
+    makes along one edge, to one of several states, is one action; so are the type's own move only its workflow makes
+    and its workflow's edge to the same state, refused for the same reason), each with the reason that applies to
+    them, said to them: the ``not_by`` that keeps them off the step that makes it ("you reported it"), the role it
+    needs, someone else holding it, or a check of the move that refuses it as the record is. "Only its workflow
+    moves it" is said only where no step of its workflow is open there, or of where ``abandoned`` sends it if its
+    work is cancelled; a move the open step's own form makes is not listed for whoever may do that step. A board
+    offers a card the moves its record page offers, from the same list (``Hub.move_options``)."""
     hub = company
 
     def may_not(who, ref):
@@ -8250,7 +8311,7 @@ def test_what_a_member_may_not_do_is_each_move_once_with_the_reason_that_keeps_t
     nc = _first(hub, "Nonconformance", status="open")
     ines = hub.member("ines")
     hub.move_record(ines, nc, "disposition", {"investigation": "Cracked in moulding", "disposition": "scrap"})
-    assert may_not("ines", nc) == [(label, "you reported it: whoever is on its reported by does not also do this")
+    assert may_not("ines", nc) == [(label, "you reported it: whoever reported it does not also do this")
                                    for label in ("Approve the disposition", "Send back")]
     # a goods receipt in inspection, seen by its receiver: the role it needs and what they did, once each
     gr = _first(hub, "GoodsReceipt", status="inspection")
@@ -8262,12 +8323,15 @@ def test_what_a_member_may_not_do_is_each_move_once_with_the_reason_that_keeps_t
     dhr = _first(hub, "DeviceHistoryRecord", status="release-review")
     out = dict(may_not("ken", dhr))
     assert set(out) == {"Release", "Reject", "In production"}
-    assert all("you built it: whoever is on its built by does not also do this" in out[a] for a in ("Release", "Reject"))
+    assert all("you built it: whoever built it does not also do this" in out[a] for a in ("Release", "Reject"))
     assert out["In production"] == "only its workflow moves it to in production, if its work is cancelled"
     # a design project whose inputs are not all approved: the check that refuses it, before anyone tries
     dp = _first(hub, "DesignProject", status="inputs")
     assert ("Submit the inputs for review", "to move a design project to design inputs review: every requirement "
             "of this project is approved before its inputs are reviewed") in may_not("june", dp)
+    # the type's move there and its workflow's edge ("Submit for review") are one move: said once
+    assert [m["label"] for m in hub.transition_screen(hub.member("june"), dp)["may_not"]
+            if m["to"] == "inputs-review"] == ["Submit the inputs for review"]
     # a verification, seen by whoever ran it: its review's every way on, once each, with why
     v = _first(hub, "Verification", status="planned")
     june = hub.member("june")

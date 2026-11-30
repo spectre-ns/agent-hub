@@ -58,8 +58,23 @@ the track's anchors. It is gitignored; do not commit it.
 practicehub serve --dev --agents   # http://127.0.0.1:8200/
 ```
 
-`--dev` lets you sign in as any member without a passphrase, and only listens on this machine. `--agents` runs the
+`--dev` lets you sign in as any member without a passphrase, and only listens on this machine. Signing still asks for
+the signer's passphrase, as it does in use: someone who has set none (under Your passphrase) leaves it empty, and
+someone who has set one gives it. `--agents` runs the
 agents in the same process, so they take new work as it appears.
+
+To sign as the demo's people the way a hub in use does (for a walkthrough or a recording), give them all one
+passphrase first. A member admin or policy owner sets it on the hub's computer; it is read from
+`PRACTICEHUB_PASSPHRASE`, or from stdin, never from the command's arguments:
+
+```sh
+read -rs PRACTICEHUB_PASSPHRASE && export PRACTICEHUB_PASSPHRASE   # at least 12 characters, a few words
+practicehub member set-passphrase --every-person --as rana          # or name the people: ... set-passphrase jo sam --as rana
+```
+
+It is stored as any passphrase is (a salted scrypt hash), and the track says it was set, by whom, for each person,
+never what it is. Only a demo hub takes it: one `init` set up without `--demo` refuses it, and there each person sets
+their own (below). No page or API call sets one.
 
 Sign in as:
 

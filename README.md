@@ -60,7 +60,9 @@ practicehub agents run --agent <agent> --url http://127.0.0.1:8200 --token-file 
 Outside dev mode, people sign in with their member id and a passphrase of their own. A member admin issues a
 one-time setup code (Team page, or `practicehub member passphrase-link <member> --as <member admin>`), and the
 person sets their passphrase at `/setup`. Someone already signed in sets or changes theirs under **Your
-passphrase**. The first member admin issues their own code from the command line: `--as` is themselves.
+passphrase**. The first member admin issues their own code from the command line: `--as` is themselves. On a demo
+hub only (`init --demo`), `practicehub member set-passphrase --every-person --as <member admin>` gives the demo's
+people one passphrase, read from `PRACTICEHUB_PASSPHRASE` or stdin, so they sign as in use (docs/getting-started.md).
 
 A delivery connector, such as an email or SMS gateway, is a `service` member with a token. A member admin grants it
 channels with `practicehub member channel <service> <channel> --as <member admin>`. It lists queued messages with

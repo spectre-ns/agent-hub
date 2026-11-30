@@ -25,6 +25,7 @@ Notes for anyone, human or agent, changing this code.
 | What a member sees of runs and the track | `practicehub/visibility.py` |
 | What a subject withheld from whom (consent directive, lockbox), and the emergency override | `practicehub/restrictions.py` (base type `practicehub/base/Restriction.toml`) |
 | Sponsors, kill switch, tokens, change control | `practicehub/hub.py` |
+| A passphrase is set by its person (a setup code for the first); only a demo hub (`init --demo`, as its signed track says) takes one from the command line, set by a member admin or policy owner, hashed and on the track, never from a page or the API | `CredentialsMixin.set_passphrase`, `set_demo_passphrases` in `practicehub/credentials.py`; `Hub.is_demo` |
 | Hash chain and signatures | `practicehub/track.py` |
 | Collections, document shapes, indexes; transactions and files | `practicehub/db.py`, `practicehub/store.py` |
 | Answer validation | `practicehub/fields.py`, plus the pack's `GUARDS`; a guard whose code is not running fails closed (`Hub.code_not_running`, checked in `Engine._complete`); a problem that is for a person (`FOR_A_PERSON`: not the model's to fix) sends the work to one at once, the model not asked again (`AgentRunner.handle`) |

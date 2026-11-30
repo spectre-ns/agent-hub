@@ -9,6 +9,8 @@
     practicehub agents run --agent scribe-agent --url http://127.0.0.1:8200 --token-file agent.token
     practicehub token scribe-agent --as dr-amara        issue an API token (an agent's comes from its sponsor)
     practicehub verify                                  check the hash chain and signatures of the track
+    practicehub member set-passphrase --every-person --as rana < words.txt   a demo hub only: every person's
+                                                        passphrase (or PRACTICEHUB_PASSPHRASE), to sign with it
     practicehub analytics --as rana --days 30          where time goes in each workflow (a policy owner)
     practicehub backup /backups/2026-11-21              a consistent copy of the database, its files and the anchors (not the secret)
     practicehub restore /backups/2026-11-21 --force     put a backup back; then `track restored` records what was lost
@@ -34,6 +36,7 @@ Configuration is by environment, so secrets never sit in files the hub writes:
     PRACTICEHUB_PACKS       where packs live (default: packs/ next to the source)
     OLLAMA_URL, LITELLM_URL, LITELLM_API_KEY, ANTHROPIC_API_KEY, PRACTICEHUB_ALLOW_EXTERNAL_MODELS   model backends
     PRACTICEHUB_DEFAULT_MODEL   the model a new agent is given when it names none (default ollama/qwen3.5:4b)
+    PRACTICEHUB_PASSPHRASE  the passphrase `member set-passphrase` sets on a demo hub (else it reads stdin)
 """
 
 from __future__ import annotations
@@ -314,6 +317,19 @@ def cmd_token(args):
     print(hub.issue_token(actor, args.member, args.label or "cli", scope="portal" if args.portal else "api"))
 
 
+def _passphrase_given() -> str:
+    """A passphrase for the command line: PRACTICEHUB_PASSPHRASE, else typed unseen at a terminal, else the first
+    line of stdin. Never an argument, which the shell's history and the list of processes would show."""
+    words = os.environ.get("PRACTICEHUB_PASSPHRASE")
+    if words is None:
+        if sys.stdin.isatty():
+            import getpass
+            words = getpass.getpass("passphrase (not shown): ")
+        else:
+            words = sys.stdin.readline()
+    return words.rstrip("\r\n")
+
+
 def cmd_member(args):
     """Add members and change roles, sponsors, profiles and credentials, as a member admin would on the Team page."""
     hub = build_hub(args)
@@ -341,6 +357,14 @@ def cmd_member(args):
         print(f"one-time passphrase setup code for {args.id} (works once, until {out['expires_at']}; give it to them "
               f"in person or by phone, not by email):\n  {out['code']}\n"
               f"they open /setup on the hub, enter their member id, this code and a passphrase of their own")
+    elif args.sub == "set-passphrase":
+        ids = ([m["id"] for m in hub.members("person") if m["status"] == "active"] if args.every_person
+               else list(args.id))
+        if not ids or (args.every_person and args.id):
+            raise SystemExit("name the people whose passphrase it is, or --every-person (not both)")
+        # a hub set up for use refuses it before any passphrase is asked for
+        hub.set_demo_passphrases(actor, ids, _passphrase_given() if hub.is_demo() else "")
+        print(f"set the passphrase of {', '.join(ids)}; the track says it was set (never what it is)")
     elif args.sub == "channel":
         hub.grant_channel(actor, args.id, args.channel, revoke=args.revoke)
         print(f"{args.id} {'no longer delivers' if args.revoke else 'delivers'} {args.channel} messages")
@@ -993,6 +1017,10 @@ def main(argv=None):
     p.add_argument("credential")
     p = mb.add_parser("passphrase-link", help="issue a person a one-time code to set their passphrase (a member admin)")
     p.add_argument("id")
+    p = mb.add_parser("set-passphrase", help="a demo hub only (init --demo): set people's passphrase, read from "
+                                             "PRACTICEHUB_PASSPHRASE or stdin, so a demo signs as them")
+    p.add_argument("id", nargs="*", help="the people (or --every-person)")
+    p.add_argument("--every-person", action="store_true", help="every active person on the team")
     p = mb.add_parser("list", help="every member, and a warning when only one person manages members")
     p = mb.add_parser("withdraw-roles", help="withdraw a waiting role change")
     p.add_argument("id")

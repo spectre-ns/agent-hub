@@ -507,7 +507,7 @@ label.radio{font-weight:400;color:var(--fg);display:inline-flex;align-items:cent
 textarea.code{font:13px/20px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 fieldset.choices{border:0;margin:12px 0 0;padding:0;min-width:0}
 fieldset.slot-picker{border:0;margin:12px 0 0;padding:0;min-width:0}
-fieldset.grid{border:0;margin:12px 0 0;padding:0;min-width:0}
+fieldset.grid{display:block;border:0;margin:12px 0 0;padding:0;min-width:0}
 fieldset.grid>legend{padding:0;margin:0 0 4px;font-size:12px;line-height:16px;font-weight:600;color:var(--subtle)}
 fieldset.grid td{padding:2px 4px}fieldset.grid input,fieldset.grid select{width:100%;min-width:6em;margin:0}
 table.rows td.num,table.rows th.num{text-align:right;font-variant-numeric:tabular-nums}

@@ -1,6 +1,7 @@
 """The sponsor approves held high-risk work from a page."""
 
 import re
+import urllib.parse
 
 from conftest import M
 from test_rules import _high_risk_renewal
@@ -48,3 +49,28 @@ def test_a_decision_over_the_api_signs_what_the_context_showed(hub):
     code, _, _ = strict.handle("POST", f"/api/items/{hold}/decide", amara,
                                json.dumps({"outcome": "approve", "seen": seen}).encode())
     assert code in (401, 403)
+
+
+def test_dev_mode_asks_for_the_passphrase_as_in_use_and_only_one_never_set_may_be_left_empty(hub):
+    """Dev mode signs as the hub does in use: the passphrase is asked for in the same words, with no dev line (its
+    sign-in page says what differs). A signer who has set no passphrase may leave it empty; one who has set one gives
+    it, and an empty one is refused."""
+    from test_web import passphrase
+    run, hold = _high_risk_renewal(hub)
+    app = App(hub, dev=True)
+    amara = {"cookie": "ph_as=dr-amara"}
+    body = app.handle("GET", f"/items/{hold}", amara, b"")[2].decode()
+    assert "Your passphrase, to sign" in body and "Dev mode" not in body
+    assert "Signing asks for the signer's passphrase" in app.handle("GET", "/login", {}, b"")[2].decode()
+    words = passphrase(hub, "dr-amara")
+    me = M(hub, "dr-amara")
+    assert app._sign_prompt(me) == App(hub)._sign_prompt(me)  # set: what is asked reads as in use, and is required
+    assert 'autocomplete="current-password" required>' in app._sign_prompt(me)
+    body = app.handle("GET", f"/items/{hold}", amara, b"")[2].decode()
+    seen = re.search(r'name="seen" value="([0-9a-f]{64})"', body).group(1).encode()
+    form = {**amara, "content-type": "application/x-www-form-urlencoded"}
+    code, _, _ = app.handle("POST", f"/items/{hold}/decide", form, b"outcome=approve&comment=ok&seen=" + seen)
+    assert code != 303 and hub.engine.run(run["id"])["steps"]["prepare"]["state"] != "done"
+    code, _, _ = app.handle("POST", f"/items/{hold}/decide", form, b"outcome=approve&comment=ok&seen=" + seen
+                            + b"&passphrase=" + urllib.parse.quote(words).encode())
+    assert code == 303 and hub.engine.run(run["id"])["steps"]["prepare"]["state"] == "done"
