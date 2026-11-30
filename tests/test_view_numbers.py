@@ -395,12 +395,23 @@ def test_the_sign_offs_are_listed_counted_and_drawn(hub):
     table = _show(hub, "dr-amara", kind="table", source="signatures", type="Sale", columns=["by", "current"])
     assert {(r["record"], r["by"]): r["current"] for r in table["rows"]} == {
         (b, "dr-liam"): False, (b, "dr-amara"): False, (a, "dr-amara"): True}
-    chart = _show(hub, "dr-amara", kind="chart", source="signatures", type="Sale", group_by="by")
+    # one no longer current says which version was signed and what changed after it, as the record's page does
+    said = {(r["record"], r["by"]): table["value"](r, "current") for r in table["rows"]}
+    assert said[(a, "dr-amara")] == "Yes" and said[(b, "dr-liam")] == "No: signed version 1, before Memo changed"
+    chart =_show(hub, "dr-amara", kind="chart", source="signatures", type="Sale", group_by="by")
     assert chart["computed"] and chart["counts"] == {"Dr. Amara Okafor": 2, "Dr. Liam Fraser": 1}
     line = _show(hub, "dr-amara", kind="line", source="signatures", type="Sale", x="at:month")["line"]
     assert len(line["x"]) == 1 and line["series"][0]["values"] == [3]
     assert any("measure reads the fields of records" in p
                for p in _problems(hub, kind="count", source="signatures", type="Sale", measure="sum(version)"))
+    # a record it now links to is named by its key
+    c = _sale(hub, memo="c")
+    hub.sign_record(M(hub, "dr-amara"), c, "checked")
+    hub.update_record(M(hub, "dr-amara"), c, {"patient": {"reference": p1}})
+    sig = hub.signatures(M(hub, "dr-amara"), c)[0]
+    key = hub.key_of(p1)
+    assert hub.signed_covers(M(hub, "dr-amara"), c, sig) == (
+        f"Signed version 1, before {key} was linked" if key else "Signed version 1, before Patient changed")
 
 
 # ---------------------------------------------------------------------------------------------- what a view may say

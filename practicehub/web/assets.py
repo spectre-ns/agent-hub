@@ -600,7 +600,7 @@ button.link{background:transparent;color:var(--link);padding:0 4px}
 button.link:hover{text-decoration:underline;color:var(--link-hover)}
 
 pre{background:var(--sunken);padding:8px 12px;border-radius:3px;overflow-x:auto;font-size:12px;line-height:16px}
-pre.wrap{white-space:pre-wrap}
+pre.wrap{white-space:pre-wrap}.lines{white-space:pre-wrap;overflow-wrap:anywhere}.nobr{white-space:nowrap}
 pre.diff .add{color:var(--success-fg)}pre.diff .del{color:var(--danger-fg)}
 ul.plain{list-style:none;padding:0;margin:0}ul.plain li{padding:4px 0}
 details summary{cursor:pointer}details.card[open]>summary{margin-bottom:12px}

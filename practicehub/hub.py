@@ -113,6 +113,18 @@ def initials(name: str) -> str:
 KEY_TEXT = re.compile(r"\s*([A-Za-z][A-Za-z0-9]{0,7})-([0-9]{1,9})\s*")
 
 
+def _signed_comment(data: dict) -> str:
+    """The comment a signature was given with: the one it signed (a decision's), else the event's own (a record
+    signed), else the decision's output."""
+    sg = data.get("signed") or {}
+    return str(sg.get("comment") or data.get("comment") or (data.get("output") or {}).get("comment") or "")
+
+
+def _and(words: list[str]) -> str:
+    """"a", "a and b", "a, b and c"."""
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1] if words else ""
+
+
 def member_ref(mid: str) -> str:
     return f"member:{mid}"
 
@@ -5457,7 +5469,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                                      fields=["run_id"])
                 current = bool(later) and all(v["run_id"] == sg.get("run") for v in later)
             out.append({"seq": e["seq"], "at": e["at"], "by": e["actor"], "name": who["name"] if who else e["actor"],
-                        "meaning": sg.get("meaning"), "version": sg.get("version"), "comment": d.get("comment", ""),
+                        "meaning": sg.get("meaning"), "version": sg.get("version"), "comment": _signed_comment(d),
                         "outcome": (sg.get("decision") or sg.get("outcome")) if gate else None,
                         "run": sg.get("run") if gate else None, "step": d.get("step") if gate else None,
                         "current": current,
@@ -5476,11 +5488,70 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                                       "version": {"$gt": d.get("version", 1)}}, fields=["run_id"])
                 current = bool(later) and all(v["run_id"] == a["run_id"] for v in later)
             out.append({"seq": g["seq"], "at": g["at"], "by": g["actor"], "name": who["name"] if who else g["actor"],
-                        "meaning": sg.get("meaning"), "version": d.get("version"), "comment": gd.get("comment", ""),
+                        "meaning": sg.get("meaning"), "version": d.get("version"), "comment": _signed_comment(gd),
                         "outcome": sg.get("outcome"), "run": a["run_id"], "step": gd.get("step"), "current": current,
                         "attested": a["seq"], "valid": self.track.verify_signature({**g, "data": gd})})
         out.sort(key=lambda x: x["seq"], reverse=True)
         return out
+
+    def signed_covers(self, member: dict, ref: str, sig: dict) -> str:
+        """What a signature (``signatures``) covers, in words, so it stays tied to what was signed: "This version",
+        or the version it was given on and what changed after it, as ``member`` may see it ("Signed version 2,
+        before T-4 was linked and Amount changed"). A signature covers its version and what its own
+        work did after it (a decision carried out, an approved record published); the rest changed after it."""
+        if sig.get("current"):
+            return "This version"
+        ver = sig.get("version")
+        said = f"Signed version {ver}" if ver else "Signed an earlier version"
+        rtype, rid = ref.split("/", 1)
+        rt = self.record_type(rtype)
+        rows = self.db.record_versions.find({"type": rtype, "id": rid, "version": {"$gte": ver}},
+                                            sort=[("version", ASC)], fields=["version", "run_id", "data"]) \
+            if ver and rt else []
+        # what else it covers (``_record_digest``): the records it pins and the parts its type covers
+        around = [f["label"] for f in schema.pins(rt)] + [
+            (self.record_type(t).label if self.record_type(t) else t) for t in rt.covers] if rt else []
+        elsewhere = f"{said}, before what it covers changed ({_and(around)})" if around else said
+        if len(rows) < 2 or rows[0]["version"] != ver:
+            return elsewhere
+        base = rows[0]
+        for r in rows[1:]:  # what the signing work went on to do is what the signature decided
+            if not sig.get("run") or r.get("run_id") != sig["run"]:
+                break
+            base = r
+        old, new = self.redact(member, base["data"]) or {}, self.redact(member, rows[-1]["data"]) or {}
+        linked, changed, moved = [], [], []
+        state = (rt.lifecycle or {}).get("path")
+        for f in rt.fields:
+            if "*" in f["path"]:
+                continue
+            if f["path"] == state:  # its state, by the lifecycle's word for it
+                to = schema.first(new, state)
+                if to and to != schema.first(old, state):
+                    moved.append(f"it moved to {rt.state_label(to)}")
+                continue
+            a = [x for v in schema.get(old, f["path"]) for x in (v if isinstance(v, list) else [v])
+                 if x not in (None, "", [], {})]
+            b = [x for v in schema.get(new, f["path"]) for x in (v if isinstance(v, list) else [v])
+                 if x not in (None, "", [], {})]
+            if a == b:
+                continue
+            refs = f["type"] == "reference" or any(g["path"] == f["path"] + ".*" and g["type"] == "reference"
+                                                   for g in rt.fields)
+            was, now = {schema.ref_of(x) for x in a}, {schema.ref_of(x) for x in b}
+            added = sorted(r for r in now - was if r and "/" in r)
+            keys = [self.key_of(r) if self.record_type(r.split("/")[0]) and self.may_read(member, r.split("/")[0])
+                    else None for r in added]
+            if refs and added and all(keys) and was <= now and len(keys) <= 3:  # a record linked, by its key
+                linked.append(f"{_and(keys)} {'was' if len(keys) == 1 else 'were'} linked")
+            else:
+                changed.append(f["label"])
+        if changed:
+            more = len(changed) - 3
+            linked.append((_and(changed) if more <= 0 else f"{', '.join(changed[:3])} and {more} more")
+                          + " changed")
+        linked += moved
+        return f"{said}, before {_and(linked)}" if linked else elsewhere if around else f"{said}, before a later change"
 
     def chart(self, member: dict, subject: str) -> dict:
         """Every record about a subject the member may read, grouped by data class; what they may not read is

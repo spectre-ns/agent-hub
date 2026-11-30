@@ -587,7 +587,9 @@ measure = "sum(lines.*.amount_in - lines.*.amount_out)"
 
 Sign-offs (`source = "signatures"`) list each signature on a record and each signed gate or hold decision: `at`,
 `by` (the person), `meaning`, `record`, `type`, `title`, `version`, `comment`, and, in a table or list, `current`
-(whether it still covers the record as it is now; not filtered or charted on). A chart or line of sign-offs counts
+(whether it still covers the record as it is now; not filtered or charted on). One that no longer does says which
+version was signed and what changed after it, as the record's Signatures tab does ("No: signed version 3, before
+Lines changed"; `Hub.signed_covers`). A chart or line of sign-offs counts
 them (`group_by = "by"`, `x = "at:month"`). The newest 5000 are read, and a record withheld from the reader as a
 whole is left out, with a note saying how many.
 

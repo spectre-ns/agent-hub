@@ -211,7 +211,8 @@ class JourneyPages:
         if what == "wait":
             cls = "auto"
             said = {"done": f'over{took}', "timed-out": f'ended without it{took}', "waiting": "waiting",
-                    "failed": "did not go through", "cancelled": "stopped with its work"}.get(status, status)
+                    "failed": "did not go through", "cancelled": "stopped with its work",
+                    "withdrawn": "no longer needed"}.get(status, status)
             took = ""
         elif status == "done":
             said = "decided" if what == "decision" else "done"

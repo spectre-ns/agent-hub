@@ -797,3 +797,137 @@ def test_an_agent_s_refused_answer_from_a_remote_runner_is_in_the_record_s_histo
     said = journey.split('class="jr-refused', 1)[1].split("</span>", 1)[0]
     assert "The hub refused Complaint agent’s first answer" in said
     assert "the complaint says someone was hurt: harm is not none" in said
+
+
+# ------------------------------------------------------------------------------------------- a record read in words
+def test_a_record_reads_in_words_who_wrote_each_line_its_text_as_written_and_its_title_with_its_dates_whole(
+        company_web):
+    """What a record holds reads as a person writes it: who did a step by name ("Ines Doucet: ..."), text of several
+    lines in the page's own type with its breaks kept (never a code box), a text not led again by the label beside
+    it, a title whose date is never broken across lines, and a record it points at named by the field that holds it.
+    A linked record's state is said once in its row, and where its workflow moves a record is said once a state."""
+    hub, web = company_web
+    omar = token(hub, "omar")
+    capa = call(web, "GET", f"/records/{_first(hub, 'CAPA')}", omar)[1]
+    assert "Ines Doucet: Revise SOP-110" in html.unescape(capa)
+    cut = _first(hub, "Complaint", status="investigation")
+    page = call(web, "GET", f"/records/{cut}", omar)[1]
+    assert "<pre" not in page and '<div class="lines">' in page  # its triage note, of several lines
+    parts = page.split('<table class="parts">', 1)[1].split("</table>", 1)[0]
+    for row in parts.split('<tr><td class="t">')[1:]:
+        cells = row.split("</details>", 1)[-1]  # (what the row's peek says is the record's own words)
+        assert cells.lower().count("review") == 1, cells  # its state, not its flag besides
+    links = html.unescape(call(web, "GET", f"/records/{cut}?tab=links", omar)[1])
+    assert "FDA report" in links and "fda_report" not in links
+    aer = _first(hub, "AdverseEventReport", kind="fda-30")
+    page = call(web, "GET", f"/records/{aer}", omar)[1]
+    h1 = page.split("<h1", 1)[1].split("</h1>", 1)[0]
+    assert re.search(r'due <span class="nobr">\d{4}-\d{2}-\d{2}</span>$', h1), h1
+    said = html.unescape(page)
+    assert "The reporter's contact" in said and "Not yet known: the reporter" not in said
+    dp = call(web, "GET", f"/records/{_first(hub, 'DesignProject')}", omar)[1]
+    auto = dp.split("Its workflow moves it to", 1)[1].split("</span>", 1)[0]
+    assert auto == " Design inputs review."
+
+
+def test_who_viewed_a_record_says_how_in_words_never_an_id(company_web):
+    """A policy owner reads who opened a record and how: in a piece of work by its title (a link), from a record by
+    its title, never the item's, run's or record's id."""
+    hub, web = company_web
+    capa = _first(hub, "CAPA")
+    (item,) = [i for r in hub.db.runs.find({"record": capa, "status": "running"})
+               for i in hub.db.items.find({"run_id": r["id"], "status": {"$in": ["open", "claimed"]}})]
+    audit = _first(hub, "Audit", status="closed")
+    hub.note_view(hub.member("ines"), capa, how=f"work item {item['id']}")
+    hub.note_view(hub.member("paul"), capa, how=f"linked to {audit}")
+    page = call(web, "GET", f"/records/{capa}?tab=history", token(hub, "omar"))[1]
+    viewed = page.split("<h3>Who viewed it</h3>", 1)[1].split("</table>", 1)[0]
+    assert f'In the work item <a href="/items/{item["id"]}">{html.escape(item["title"])}</a>' in viewed
+    assert "Linked from <a href=" in viewed and f"linked to {audit}" not in viewed
+    assert "work item item-" not in viewed
+
+
+def test_a_review_approved_tells_its_preparation_done_and_its_signature_with_its_comment(company_web):
+    """The management review prepared, held and approved: its history tells the preparation done by the move that
+    asked for it (never "stopped"), nothing of a change that changed nothing, and its signatures say the approver's
+    comment and, in words, that the signature covers the version shown. A signature from before an edit says so in
+    words (never a shouted tag), with the version it does not cover."""
+    hub, web = company_web
+    omar, ruth = hub.member("omar"), hub.member("ruth")
+    mr = _first(hub, "ManagementReview", status="preparing")
+    hub.update_record(omar, mr, {
+        "inputs": [{"topic": "complaints", "summary": "Two received; one reportable."}],
+        "outputs": [{"decision": "Revise SOP-110", "kind": "improvement", "owner": "omar",
+                     "due": "2027-01-31"}]})
+    hub.move_record(omar, mr, "held", {"held_on": hub.engine.now().date().isoformat()})
+    (run,) = hub.db.runs.find({"record": mr, "status": "running"})
+    gate = item_for(hub, run, "approve")
+    hub.engine.claim(ruth, gate)
+    hub.engine.decide(ruth, gate, "approve", "Approved as written; Omar owns the SOP-110 revision.")
+    assert hub.records.read(*mr.split("/"))["status"] == "approved"
+    prepare = hub.workflow("qms-management-review")[0].step("prepare").title
+    lines = [ln for st in hub.record_journey(ruth, mr)["stages"] for ln in st["lines"]
+             if ln["kind"] == "work" and ln["title"] == prepare]
+    assert lines and all(ln["status"] == "done" for ln in lines), lines
+    history = html.unescape(call(web, "GET", f"/records/{mr}?tab=history", token(hub, "ruth"))[1])
+    assert "its work was stopped" not in history and "No longer returned" not in history
+    assert "Nothing you can see changed" not in history
+    sigs = html.unescape(call(web, "GET", f"/records/{mr}?tab=signatures", token(hub, "ruth"))[1])
+    row = sigs.split("I approve the outputs of this management review", 1)[1].split("</tr>", 1)[0]
+    assert "This version" in row and "Approved as written; Omar owns the SOP-110 revision." in row
+    # a requirement approved, then verified: its approval says the version it was given on and what changed after
+    # it (what its own approval went on to do, numbering and approving it, is what it decided)
+    req = _first(hub, "Requirement", title="Weighs under 120 g")
+    sigs = html.unescape(call(web, "GET", f"/records/{req}?tab=signatures", token(hub, "omar"))[1])
+    from practicehub.schema import ref_of
+    ver = hub.key_of(ref_of(hub.records.read(*req.split("/"))["verification"]))
+    signed = next(s for s in hub.signatures(hub.member("omar"), req) if not s["current"])["version"]
+    assert f"Signed version {signed}, before {ver} was linked and Verification result changed" in sigs
+    assert "Clear, verifiable, and traced to the need." in sigs and "earlier version</span>" not in sigs
+
+
+def test_the_track_says_an_event_in_words_its_states_its_fields_and_the_step_it_is_on_named_once(company_web):
+    """The track a policy owner audits says each event as a reader would: a move between states by their names, the
+    fields changed by their labels, the step an event is on by its title (once, not again among its words) and an
+    automation by its step, not its action's id."""
+    hub, web = company_web
+    omar = hub.member("omar")
+    audit = _first(hub, "Audit", status="planned")
+    rt = hub.record_type("Audit")
+    hub.move_record(omar, audit, "in-progress", {"lead_auditor": "paul", "auditee": "ines"})
+    track = call(web, "GET", "/track", token(hub, "omar"))[1]
+
+    def row(action, **match):
+        (ev,) = hub.db.events.find({"action": action, **match}, sort=[("seq", -1)], limit=1)
+        tr = track.split(f'<a href="/track/{ev["seq"]}">', 1)[1].split("</tr>", 1)[0]
+        return ev, html.unescape(tr.split("<details>", 1)[0])  # (its raw data, folded under Details, left out)
+
+    _, moved = row("record.transitioned", subject=audit)
+    assert f"{rt.state_label('planned')}" in moved and f"{rt.state_label('in-progress')}" in moved
+    assert "in-progress" not in moved
+    _, changed = row("record.updated", subject=audit)
+    assert "Lead auditor" in changed and "lead_auditor" not in changed
+    ev, done = row("step.done", run_id={"$in": [r["id"] for r in hub.db.runs.find({"record": audit})]})
+    step = hub.engine.run(ev["run_id"])  # the step the move did, named by its title in the "on" column only
+    title = hub.workflow(step["workflow_id"])[0].step(ev["data"]["step"]).title
+    assert done.count(title) == 1 and f"step:{ev['data']['step']}" not in done
+
+
+def test_a_value_naming_a_member_says_their_name_and_text_keeps_its_lines_and_its_dates_whole(company_web):
+    """Who a notice or an event is about, by or for is said by name (never the member's id); a text of several lines
+    keeps them in the page's own type; a text its own label leads loses that label beside it; a date in a title is
+    never broken across lines."""
+    from practicehub import schema
+    from practicehub.web.records_pages import keep_dates, lines_html
+    hub, _ = company_web
+    app = App(hub, dev=False)
+    said = html.unescape(app._values({"about": "complaint-agent", "by": "ines", "summary": "ines"}, hub.member("omar")))
+    assert hub.member("complaint-agent")["name"] in said and hub.member("ines")["name"] in said
+    text = re.sub(r"<[^>]+>", " ", said)  # (the words read, not a link's address)
+    assert "complaint-agent" not in text and "<td>ines</td>" in said  # (a summary that says "ines" is its words)
+    assert lines_html("First line\nsecond <line>") == '<div class="lines">First line\nsecond &lt;line&gt;</div>'
+    assert lines_html("one line") == "one line"
+    assert schema.unlabelled("Not yet known: the reporter's contact.", "Not yet known") == "The reporter's contact."
+    assert schema.unlabelled("Known: the lot.", "Not yet known") == "Known: the lot."
+    assert schema.unlabelled("Not yet known", "Not yet known") == "Not yet known"
+    assert keep_dates("Report <FDA>, due 2026-12-26") == 'Report &lt;FDA&gt;, due <span class="nobr">2026-12-26</span>'

@@ -103,6 +103,8 @@ class ActivityMixin:
                 if state != "done" and not (state == "failed" and (steps.get(sid) or {}).get("failed_over")):
                     settled = False  # (one the record went on without, on_fail, is never run again: settled)
                 output = (run.get("ctx") or {}).get(sid)
+                if state == "done" and isinstance(output, dict) and output.get("unchanged"):
+                    continue  # it changed nothing (``act_record_update``): nothing to tell
                 started = self._started_by_step(viewer, run, output, _action(wf, sid))
                 msg = self._message_of(viewer, output) or {}
                 message = msg.get("status")

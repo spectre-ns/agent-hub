@@ -69,7 +69,7 @@ from .office_pages import OfficePages
 from .live_pages import LivePages
 from .chat_pages import ChatPages
 from .record_work import RecordWork
-from .records_pages import Download, RecordPages, a_an, file_response
+from .records_pages import Download, RecordPages, a_an, file_response, keep_dates, lines_html
 from .journey_pages import JourneyPages
 from .. import decimals
 
@@ -697,7 +697,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if crumbs:
             crumb = ('<div class="crumbs">' + '<span class="sep">/</span>'.join(
                 f'<a href="{e(h)}">{e(t)}</a>' if h else e(t) for h, t in crumbs) + "</div>")
-        page = (f'{crumb}{above}<div class="pagehead"><h1{"" if heading else " class=visually-hidden"}>{e(title)}</h1>'
+        page = (f'{crumb}{above}<div class="pagehead"><h1{"" if heading else " class=visually-hidden"}>{keep_dates(title)}</h1>'
                 f'{status}{f"<div class=actions>{actions}</div>" if actions else ""}</div>{body}')
         mark = f'<span class="mark">{e(self._code())}</span>'
         if not me:
@@ -1042,7 +1042,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             return ('<span class="av empty" role="img" title="Nobody has taken this yet" '
                     'aria-label="Nobody has taken this yet">?</span>')
         if isinstance(m, str):
-            if m.startswith(("workflow:", "pack:", "type:")):
+            if m.startswith(("workflow:", "pack:", "type:", "trigger:")):
                 return '<span class="av automation" title="automation">⚙</span>'
             try:
                 m = self.hub.member(m)
@@ -1098,7 +1098,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
     def member_name(self, mid):
         if not mid:
             return ""
-        if str(mid).startswith("workflow:"):
+        if str(mid).startswith(("workflow:", "trigger:")):
             return "automation"
         try:
             return self.hub.member(mid)["name"]
@@ -1121,7 +1121,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
     def who(self, mid) -> str:
         if not mid:
             return '<span class="muted">Unassigned</span>'
-        if str(mid).startswith(("workflow:", "pack:", "type:")):
+        if str(mid).startswith(("workflow:", "pack:", "type:", "trigger:")):
             return f'<span class="who">{self._av(mid)}<span class="badge automation">automation</span></span>'
         try:
             m = self.hub.member(mid)
@@ -1336,12 +1336,13 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
              "status": {"$in": ["open", "claimed"]}, "escalated": {"$gt": 0}}, fields=["_id"])]
         return [w for w in late if self.may_see_item(me, w, run)]
 
-    def _urgent_value(self, me, run) -> str:
+    def _urgent_value(self, me, run, *, own: bool = True) -> str:
         """What the work is about besides its record: the records its start named (a result, a referral), each
-        named the way this member may see it."""
+        named the way this member may see it. ``own``: and the record the work walks, when its title does not name
+        it already."""
         vals = (run.get("ctx") or {}).get("input") or {}
         subject = run.get("subject") or run.get("record")
-        named = ([run["record"]] if run.get("record") and run["record"] != subject else []) + [
+        named = ([run["record"]] if own and run.get("record") and run["record"] != subject else []) + [
             v for v in vals.values() if isinstance(v, str) and v not in (subject, run.get("record"))]
         refs = [self._ref_html(me, v) for v in named]
         return " · ".join(r for r in refs if r)
@@ -1355,7 +1356,13 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         eng = self.hub.engine
         rows = []
         for g in groups:
-            value = self._urgent_value(me, g["run"])
+            run = g["run"]
+            on_its_page = bool(about) and about in (run.get("subject"), run.get("record"))
+            own = run.get("record") or ""
+            # the row's title names the record the work walks (``Hub.run_title``): it opens that record, and the row
+            # does not name it again beside it
+            named = "/" in own and not on_its_page
+            value = self._urgent_value(me, run, own=not named and own != about)
             # overdue work in someone else's hands this member may take from the escalation notice: one click, as on
             # the notice's own page (the work opens, theirs)
             from_notice = {}
@@ -1387,10 +1394,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 ack = (f'<form method="post" action="/notices/ack" class="inline">{ids}<input type="hidden" '
                        f'name="_back" value="{e(here)}"><button class="subtle">Dismiss '
                        f'{"notice" if len(g["notices"]) == 1 else "the notices"}</button></form>')
-            run = g["run"]
-            title = (str(run.get("title") or "").split(": ", 1)[0] or g["title"]
-                     if about and about in (run.get("subject"), run.get("record")) else g["title"])
-            rows.append(f'<li class="u-row"><div class="u-head"><b>{e(title)}</b>{told}'
+            title = (str(run.get("title") or "").split(": ", 1)[0] or g["title"]) if on_its_page else g["title"]
+            head = f'<a href="{e(self.record_href(own))}">{e(title)}</a>' if named else e(title)
+            rows.append(f'<li class="u-row"><div class="u-head"><b>{head}</b>{told}'
                         f'{f" <span class=u-value>{value}</span>" if value else ""}{ack}</div>{"".join(asks)}</li>')
         busy = {g["run"].get("record") for g in groups} | {v for g in groups for v in ((g["run"].get("ctx") or {}).get("input") or {}).values() if isinstance(v, str)}
         for rt, r, state in records:
@@ -2293,8 +2299,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
 
     def _signed_badge(self, ev) -> str:
         """A person's signature, or an agent's attested decision, which is never a signature."""
-        if ev.get("signature"):
-            return ' <span class="badge signed">signed</span>'
+        if ev.get("signature"):  # (a signing says it already: "Record signed", never "Record signed signed")
+            return "" if str(ev.get("action") or "").endswith(".signed") else ' <span class="badge signed">signed</span>'
         att = (ev.get("data") or {}).get("attested")
         if att:
             return (f' <span class="badge">decided by {e(self.member_name(att.get("agent") or ev["actor"]))} (an agent)'
@@ -2311,17 +2317,20 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         data = {k: v for k, v in (ev.get("data") or {}).items() if k not in ("signed", "attested")}
         if not data:
             return ""
-        wf = None
-        if ev.get("run_id"):
-            key = ("wf", ev["run_id"])
-            if key not in memo:
-                memo[key] = Viewer(self.hub, me).workflow_of_run(ev["run_id"])
-            wf = memo[key]
+        wf = self._event_workflow(ev, me, memo)
+        rt = self._event_type(ev, memo)  # the record type it is about: its states, fields and choices in words
+        try:
+            step = wf.step(data["step"]) if wf is not None and isinstance(data.get("step"), str) else None
+        except KeyError:
+            step = None
 
         def member(v):
             if ("m", v) not in memo:
                 memo[("m", v)] = self.hub.db.members.get(v) if self.SLUG_RE.fullmatch(v) else None
             return memo[("m", v)]
+
+        def field_of(name):
+            return next((f for f in rt.fields if f["name"] == name), None) if rt is not None else None
 
         def say(k, v, depth=0) -> str:
             if v is None or v == "" or v == [] or v == {}:
@@ -2331,6 +2340,18 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             if isinstance(v, (int, float)):
                 return e(str(v))
             if isinstance(v, str):
+                lc = (rt.lifecycle or {}) if rt is not None else {}
+                f = field_of(k)
+                if lc and (k in ("from", "to", "moved_to", "state") or f is not None and f["name"] == lc.get("field")):
+                    return e(rt.state_label(v))  # a state by its name: Approved, not approved
+                if k == "changed" and rt is not None:
+                    return e((field_of(v) or {}).get("label") or self.human(v))
+                if k == "outcome" and step is not None:
+                    return e(self.outcome_word(step, v))
+                if k == "how":
+                    return self._how(v, me)
+                if f is not None and f["type"] == "choice":
+                    return e(self._choice_label(f, v))
                 if k == "workflow":
                     try:
                         return e(self.hub.workflow(v)[0].title)
@@ -2372,8 +2393,10 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
 
         lines = []
         for k, v in data.items():
-            if k in self.EVENT_QUIET:
-                continue
+            if k in self.EVENT_QUIET or k == "action" and step is not None:
+                continue  # (an automation's step names what it did: not its action's id)
+            if k == "step" and step is not None and ev.get("subject") == f"step:{step.id}":
+                continue  # the step it is on, named once (``_event_on``)
             text = say(k, v)
             if text:
                 lines.append(f'<li><span class="muted">{e(self.human(k))}:</span> {text}</li>')
@@ -2383,17 +2406,49 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return (plain + f'<details><summary class="meta">Details</summary><pre>{e(json.dumps(data, indent=1, default=decimals.jsonable))}</pre>'
                         f'</details>')
 
+    def _event_workflow(self, ev: dict, me: dict, memo: dict):
+        """The workflow of an event's run, as this member may see it; None for an event of no run."""
+        if not ev.get("run_id"):
+            return None
+        key = ("wf", ev["run_id"])
+        if key not in memo:
+            memo[key] = Viewer(self.hub, me).workflow_of_run(ev["run_id"])
+        return memo[key]
+
+    def _event_type(self, ev: dict, memo: dict):
+        """The record type an event is about: its subject's, else its run's record's. None for neither."""
+        subject = str(ev.get("subject") or "")
+        if self.REF_RE.fullmatch(subject):
+            return self.hub.record_type(subject.split("/", 1)[0])
+        if not ev.get("run_id"):
+            return None
+        key = ("rt", ev["run_id"])
+        if key not in memo:
+            ref = (self.hub.db.runs.get(ev["run_id"]) or {}).get("record") or ""
+            memo[key] = self.hub.record_type(ref.split("/", 1)[0]) if "/" in ref else None
+        return memo[key]
+
     SLUG_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
     ID_RE = re.compile(r"\b(?:(?:run|item|ev|evt|out|tok|cred)[-_][A-Za-z0-9]{6,}|[0-9a-f]{10,})\b")
 
-    def _event_on(self, me, subject: str) -> str:
-        """What an event was about, in words: a record by its title (or its kind), a workflow by its title."""
+    def _event_on(self, me, subject: str, wf=None) -> str:
+        """What an event was about, in words: a record by its title (or its kind), a workflow by its title, a step of
+        ``wf`` (the event's run's workflow) by its title, a work item by its title."""
         if not subject:
             return ""
+        kind, _, rest = subject.partition(":")
+        if kind == "step" and wf is not None:
+            try:
+                return e(wf.step(rest).title or "a step")
+            except KeyError:
+                pass
+        if kind == "item" and rest:
+            row = self.hub.db.items.find_one({"_id": rest}, fields=["title"])
+            if row and row.get("title"):
+                return f'<a href="/items/{e(rest)}">{e(row["title"])}</a>'
         ref = self._ref_html(me, subject)
         if ref:
             return ref
-        kind, _, rest = subject.partition(":")
         if kind == "workflow":
             try:
                 return e(self.hub.workflow(rest.split("@")[0])[0].title)
@@ -3192,7 +3247,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                     out.append(f"<h3>{e(label)}</h3><p class='muted'>No file.</p>")
                     continue
                 href = f"/records/{val['ref']}/files/{val['blob']}"
-                words = (f"<details><summary>Its words</summary><pre class='wrap'>{e(val['text'])}</pre></details>"
+                words = (f"<details><summary>Its words</summary>{lines_html(val['text'])}</details>"
                          if val.get("text") else "<p class='muted'>No words could be read from it: open it.</p>")
                 out.append(f"<h3>{e(label)}</h3><p><a href=\"{e(href)}\" target=\"_blank\" rel=\"noopener\">"
                            f"{e(val.get('name') or 'the file')}</a> <span class='muted'>{e(val.get('contentType') or '')}"
@@ -3228,11 +3283,21 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         words = schema.choice_words(f, v)
         return self.human(words) if words == str(v) and re.fullmatch(r"[a-z][a-z0-9_-]*", words) else words
 
+    # keys whose value is a member's id: said by name
+    MEMBER_KEYS = frozenset({"by", "about", "who", "member", "assignee", "actor", "signer", "owner", "agent", "person"})
+
+    def _member_of(self, k, x) -> str | None:
+        """A value that names a member (``member:<id>``, or a member's id under a key that holds one): that id."""
+        if not isinstance(x, str):
+            return None
+        mid = x.removeprefix("member:") if x.startswith("member:") else x if k in self.MEMBER_KEYS else None
+        return mid if mid and self.hub.db.members.get(mid) else None
+
     def _values(self, v, me: dict | None = None) -> str:
         if isinstance(v, dict):
-            # who did it, named (not their id or their kind); a reference, linked by its title
+            # who did it, or who it is about, named (not their id or their kind); a reference, linked by its title
             rows = "".join(f"<tr><th>{e(self.human(k))}</th><td>"
-                           f"{self.who(x) if k == 'by' and isinstance(x, str) and self.hub.db.members.get(x) else self._values(x, me)}"
+                           f"{self.who(self._member_of(k, x)) if self._member_of(k, x) else self._values(x, me)}"
                            f"</td></tr>" for k, x in v.items() if k not in ("event", "by_kind"))
             return f"<table class='kv'>{rows}</table>"
         if isinstance(v, list):
@@ -3243,7 +3308,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if isinstance(v, bool):
             return "Yes" if v else "No"
         if isinstance(v, str) and "\n" in v:
-            return f"<pre class='wrap'>{e(v)}</pre>"
+            return lines_html(v)
         if me is not None and isinstance(v, str):
             link = self._ref_html(me, v)
             if link:
@@ -3682,7 +3747,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             rows.append(f'<tr><td><a href="/track/{ev["seq"]}">#{ev["seq"]}</a></td>'
                         f'<td class="muted">{self._at(ev["at"])}</td><td>{who[ev["actor"]]}</td>'
                         f'<td>{e(self.human(ev["action"].replace(".", " ")))}{signed}</td>'
-                        f'<td>{self._event_on(me, ev["subject"])}</td>'
+                        f'<td>{self._event_on(me, ev["subject"], self._event_workflow(ev, me, memo))}</td>'
                         f'<td class="muted">{"#" + str(ev["cause"]) if ev["cause"] else ""}</td>'
                         f'<td>{self._event_words(ev, me, memo) if data else ""}</td></tr>')
         return ('<table><tr><th>#</th><th>at</th><th>who</th><th>what</th><th>on</th><th>because</th><th></th></tr>'
@@ -4647,7 +4712,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 "signed": "Signed"}
         trs = "".join(f'<tr><td class="muted">{self._at(r["at"])}</td><td>{self.who(r["who"])}</td>'
                       f'<td>{e(what.get(r["action"].split(".")[-1], what.get(r["action"], self.human(r["action"]))))}'
-                      f'</td><td>{self.record_link(r["record"]) if r["record"] else ""}</td><td>{self._how(r["how"])}</td>'
+                      f'</td><td>{self.record_link(r["record"]) if r["record"] else ""}</td><td>{self._how(r["how"], me)}</td>'
                       f'<td><a href="/track/{r["seq"]}">#{r["seq"]}</a></td></tr>' for r in rows)
         table = ("<div class='tablewrap'><table><thead><tr><th scope='col'>When</th><th scope='col'>Who</th>"
                  "<th scope='col'>What</th><th scope='col'>Record</th><th scope='col'>How</th>"
@@ -4690,13 +4755,36 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 f'<th scope="col">Who opened it</th><th scope="col">File</th><th scope="col">Told</th>'
                 f'<th scope="col">Event</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>')
 
-    def _how(self, how) -> str:
-        """How a file was reached, in words: a work item by its title and a link, not its id."""
-        m = re.fullmatch(r"work item (item-[\w-]+)", str(how or ""))
+    HOW_WORDS = {"opened": "Opened it", "file": "Opened its file", "history": "Read its history",
+                 "chart": "Opened the chart", "export": "Exported it", "office": "Opened its file to edit",
+                 "withheld": "Opened it (withheld)", "chat": "In a chat", "mcp": "Through a connection (MCP)",
+                 "key": "Found it by its key"}
+
+    def _how(self, how, me: dict | None = None) -> str:
+        """How a record was reached, in words: a work item, a piece of work or a record it was reached from by its
+        title and a link, never its id (``Hub.note_view``'s ``how``)."""
+        how = str(how or "")
+        m = re.fullmatch(r"work item (item-[\w-]+)", how)
         if m:
             row = self.hub.db.items.find_one({"_id": m.group(1)}, fields=["title"])
             return (f'In the work item <a href="/items/{e(m.group(1))}">{e(row["title"] if row else m.group(1))}</a>')
-        return e(self.human(how)) if how else ""
+        m = re.fullmatch(r"run (run-[\w-]+)", how)
+        if m:
+            run = self.hub.db.runs.get(m.group(1))
+            title = (run or {}).get("title") or "a piece of work"
+            return f'In the work <a href="{e(self.run_href(m.group(1)))}">{e(title)}</a>'
+        m = re.fullmatch(r"(linked to|part of|chart of) (\S+/\S+)", how)
+        if m:
+            said = {"linked to": "Linked from", "part of": "Part of", "chart of": "In the chart of"}[m.group(1)]
+            link = self._ref_html(me, m.group(2)) if me is not None else None
+            return f"{said} {link or e(self._type_label(m.group(2).split('/', 1)[0]))}"
+        m = re.fullmatch(r"outbox message (\S+)", how)
+        if m:
+            return f"In a message (outbox {e(m.group(1))})"
+        m = re.fullmatch(r"mcp (\S+)/resource", how)
+        if m:
+            return f"Through the connection {e(m.group(1))} (MCP)"
+        return e(self.HOW_WORDS.get(how) or self.human(how)) if how else ""
 
     def page_chain(self, req, seq):
         chain = self.hub.track.chain(int(seq))

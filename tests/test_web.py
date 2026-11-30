@@ -2924,6 +2924,22 @@ def test_urgent_work_comes_first_one_row_per_record_with_a_counter(hub, server):
     assert all(hub.engine.item(n["id"])["status"] == "done" for n in mine)
 
 
+def test_an_urgent_row_s_title_opens_the_record_its_work_is_on_and_does_not_name_that_record_again(hub, server):
+    """Your home page's Urgent row is titled by the work and the record it walks ("Patient follow-up: Ellen
+    MacLeod", ``Hub.run_title``): the title opens that record, and the row does not name the record again beside
+    it. What else the work's start named (the result) is still said."""
+    run, call_ = _critical_call_escalated(hub)
+    hub.db.items.set(call_, {"due_at": "2020-01-01T00:00:00Z"})
+    page = call(server, "GET", "/", token(hub, "dr-amara"))[1]
+    band = page.split('class="urgent-band"', 1)[1].split("</section>", 1)[0]
+    head = band.split('<div class="u-head">', 1)[1].split("</div>", 1)[0]
+    href = App(hub, dev=False).record_href(run["record"])  # the follow-up the result's review asked for
+    assert head.startswith(f'<b><a href="{href}">') and head.count(href) == 1  # opened by the title, not again
+    title = head.split('">', 1)[1].split("</a>", 1)[0]
+    assert "Ellen MacLeod" in title and head.count(title) == 1
+    assert "Potassium 6.9 mmol/L" in head.split("u-value", 1)[1]  # the result its start named
+
+
 def test_a_chart_shows_urgent_work_under_its_banner_at_every_width(hub, server):
     """The chart's urgent work sits directly under the banner in the page itself (no layout rule moves it down on a
     narrow screen), for anyone who may see the work, not only whom it was escalated to."""

@@ -24,6 +24,20 @@ SIMPLE, NESTED, SCALAR = schema.FORM_SIMPLE, schema.FORM_NESTED, schema.SCALAR  
 INLINE = {"application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp", "text/plain"}
 
 
+def lines_html(text: str) -> str:
+    """Text as a reader reads it: in the page's own type, its line breaks kept (never a code box)."""
+    return f'<div class="lines">{e(text)}</div>' if "\n" in text else e(text)
+
+
+DATE_IN_TEXT = re.compile(r"\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2})?")
+
+
+def keep_dates(text: str) -> str:
+    """A title as HTML whose dates are never broken across lines ("due 2026-" / "12-29"): each date it holds is
+    kept whole, the rest wraps as words do."""
+    return DATE_IN_TEXT.sub(lambda m: f'<span class="nobr">{m.group(0)}</span>', e(str(text)))
+
+
 def ran_summary(ran: list[dict]) -> str:
     """What a move ran, in one line: "3 automations ran, 1 record started" (and what did not go through or waits)."""
     n = lambda k, one, many: f"{k} {one if k == 1 else many}"
@@ -570,10 +584,10 @@ class RecordPages:
                     out.append(e(self._display_of(rec, f, item)))  # a coded value: its display, not its code
                 elif isinstance(item, (dict, list)):
                     out.append(self._plain_html(item))
-                elif isinstance(item, str) and "\n" in item:
-                    out.append(f"<pre class='wrap'>{e(item)}</pre>")
                 elif f["type"] == "choice":
                     out.append(e(self._choice_label(f, item)))
+                elif isinstance(item, str):
+                    out.append(lines_html(schema.unlabelled(item, f.get("label"))))
                 else:
                     out.append(e(str(item)))
         return "<br>".join(out) if out else "<span class='muted'>—</span>"
@@ -818,7 +832,7 @@ class RecordPages:
             if isinstance(item, bool):
                 return "Yes" if item else "No"
             text = "" if item is None else self._when(item) if isinstance(item, str) else str(item)
-            return f"<span class='wrap'>{e(text)}</span>" if "\n" not in text else f"<pre class='wrap'>{e(text)}</pre>"
+            return f"<span class='wrap'>{e(text)}</span>" if "\n" not in text else lines_html(text)
         if schema.ref_of(item) and set(item) <= {"reference", "display", "type"}:
             return self.record_link(schema.ref_of(item))
         if "text" in item and set(item) <= {"title", "text", "status", "div"}:
@@ -1758,9 +1772,12 @@ class RecordPages:
             return self._state_loz("active" if schema.is_active(rt, r) else "inactive")
         return ""
 
-    @staticmethod
-    def _flag_of(rt, r) -> str:
-        v = schema.first(r, rt.flag) if rt.flag else None
+    def _flag_of(self, rt, r) -> str:
+        """A record's flag in a list (its type's ``flag`` path): a choice in its words, the tone by its code. Not one
+        whose path is the lifecycle's: the Status column says it already."""
+        if not rt.flag or (rt.lifecycle and rt.flag == rt.lifecycle["path"]):
+            return ""
+        v = schema.first(r, rt.flag)
         if isinstance(v, dict):
             v = v.get("text") or (v.get("coding") or [{}])[0].get("display")
         if v in (None, ""):
@@ -1768,7 +1785,9 @@ class RecordPages:
         s = str(v).lower()
         tone = ("critical" if s in ("critical", "high", "hh", "ll", "urgent", "overdue") else
                 "normal" if s in ("normal", "low", "n", "routine") else "abnormal")
-        return f'<span class="flag flag-{tone}">{e(str(v))}</span>'
+        f = rt.field(rt.flag)
+        words = self._choice_label(f, v) if f and f["type"] == "choice" else str(v)
+        return f'<span class="flag flag-{tone}">{e(words)}</span>'
 
     def _day(self, v) -> str:
         """A record's date in a row: a day as it is; a time as the practice reads it (one the hub kept as an
@@ -1798,7 +1817,7 @@ class RecordPages:
                         f'</span></td></tr>')
             look = (f'<details class="peek"><summary><span class="visually-hidden">Read this {e(lower)} here'
                     f'</span></summary>{self.record_words_html(r)}</details>' if peek else "")
-            return (f'<tr><td class="t"><a href="{e(self.record_href(ref))}">{e(self.hub.title(r, seen=True))}</a>{look}</td>'
+            return (f'<tr><td class="t"><a href="{e(self.record_href(ref))}">{keep_dates(self.hub.title(r, seen=True))}</a>{look}</td>'
                     f'<td class="muted nowrap">{e(self._day(schema.record_date(rt, r)) if rt.date else "")}</td>'
                     f'<td>{self._status_of(rt, r)}</td><td>{self._flag_of(rt, r)}</td></tr>')
         return ('<div class="tablewrap"><table class="parts"><tr><th>' + e(rt.label) + '</th><th>Date</th>'
@@ -2308,7 +2327,9 @@ class RecordPages:
             if lc else []
         # where its workflow moves it from here: not where it goes only if that work is cancelled (``abandoned``),
         # and not where the workflow begins (``entry``): a workflow starting on it again is no way on from here
-        auto = [t for t in moves if t["by"] == "workflow" and not t.get("abandon") and not t.get("entry")]
+        # one move per state it reaches: two edges to one state (a review passed, a review waived) name it once
+        auto = list({t["to"]: t for t in moves if t["by"] == "workflow" and not t.get("abandon")
+                     and not t.get("entry")}.values())
         status, work = self.record_work(req, ref, rt, rec, st, url, editing=editing)
         moves_html = ""
         sigs = hub.signatures(me, ref)
@@ -2505,11 +2526,13 @@ class RecordPages:
         kept = kept or {}
         hub = self.hub
         sigs = hub.signatures(me, ref)
+
         def row(s):
             decided = (f' <span class="loz">{e(self._signed_outcome(s))}</span> '
                        f'<a href="{e(self.run_href(s["run"]))}">in the work</a>' if s.get("outcome") else "")
-            covers = ('<span class="loz success">current</span>' if s["current"]
-                      else '<span class="loz moved">earlier version</span>')
+            # what the signature covers, tied to what was signed: this version, or the one signed and what changed
+            # after it ("Signed version 3, before Lines changed")
+            covers = e(hub.signed_covers(me, ref, s))
             if not s["valid"]:
                 covers += ' <span class="loz removed">does not verify</span>'
             return (f'<tr><td>{self.who(s["by"])}</td><td>“{e(s["meaning"] or "")}”{decided}</td>'
@@ -2671,14 +2694,19 @@ class RecordPages:
 
     def _links_panel(self, me, rt, rec, ref) -> str:
         out = []
-        outgoing = schema.links(rt, rec) + self.hub.mention_links(rt, rec)
+        # each named the way the reader knows it: the field that holds it ("Referred by"), never its key or rel
+        outgoing = [(f.get("label") or self.human(f["name"]), r) for f in rt.references
+                    for v in schema.get(rec, f["path"]) for item in (v if isinstance(v, list) else [v])
+                    for r in [schema.ref_of(item)] if r]
+        outgoing += [(self.human(rel), to) for rel, to in self.hub.mention_links(rt, rec)]
         if outgoing:
             out.append("<h2>This record points at</h2><ul class='plain'>" + "".join(
                 f"<li><span class='muted'>{e(rel)}</span> {self.record_link(to)}</li>" for rel, to in outgoing) + "</ul>")
         incoming = self.hub.linked(me, ref)
         if incoming:
             out.append("<h2>Records that point here</h2><ul class='plain'>" + "".join(
-                f"<li>{self.record_link(x['ref'])} <span class='muted'>{e(x['rel'])}</span></li>" for x in incoming) + "</ul>")
+                f"<li>{self.record_link(x['ref'])} <span class='muted'>{e(self.human(x['rel']).lower())}</span></li>"
+                for x in incoming) + "</ul>")
         return "".join(out) or "<p class='muted'>Nothing links to or from this record.</p>"
 
     def _history_panel(self, me, rt, ref) -> str:
@@ -2692,7 +2720,7 @@ class RecordPages:
                 f'{self._history_in_words(me, rt, ref, versions)}</details>')
         if self.hub.is_policy_owner(me):  # the privacy officer answers "who looked at my chart?"
             seen = self.hub.views_of(me, ref)
-            vrows = "".join(f'<tr><td>{self.who(v["actor"])}</td><td>{e((v.get("data") or {}).get("how", ""))}</td>'
+            vrows = "".join(f'<tr><td>{self.who(v["actor"])}</td><td>{self._how((v.get("data") or {}).get("how"), me)}</td>'
                             f'<td class="muted">{self._at(v["at"])}</td></tr>' for v in seen)
             out += ("<h3>Who viewed it</h3>" + (f"<div class='tablewrap'><table><tr><th scope='col'>Who</th>"
                     f"<th scope='col'>How</th><th scope='col'>When</th></tr>{vrows}</table></div>" if vrows

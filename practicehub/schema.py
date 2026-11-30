@@ -2296,6 +2296,18 @@ def choice_words(f: dict | None, v) -> str:
     return str(((f or {}).get("labels") or {}).get(str(v)) or v)
 
 
+def unlabelled(text: str, label: str | None) -> str:
+    """A text value without its own field's label leading it: "Still missing: the signed form" under the label
+    Still missing reads "The signed form" (the label is said beside it already). Anything else as it is."""
+    if not label or not isinstance(text, str):
+        return text
+    m = re.match(re.escape(label.strip()) + r"\s*:\s+(?=\S)", text, re.IGNORECASE)
+    if not m:
+        return text
+    rest = text[m.end():]
+    return rest[:1].upper() + rest[1:]
+
+
 def state_words(st) -> str:
     """A state's code as words, where it has no label: in-progress, entered_in_error -> In progress, ..."""
     text = str(st).replace("-", " ").replace("_", " ").strip()

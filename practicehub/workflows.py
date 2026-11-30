@@ -707,20 +707,36 @@ def acts_only_source(wid: str, title: str, summary: str, step: str, step_title: 
             f'[[start.do]]\nid = {q(step)}\ntitle = {q(step_title)}\naction = "context.set"\n')
 
 
-def render(value, ctx: dict):
+def render(value, ctx: dict, names=None):
     """Fill {{path}} placeholders from the run context. A string that is exactly one placeholder keeps the value's
     type (a list stays a list). ``{{run.today + 1y}}`` is a date moved on: ``+``/``-`` a number of days, weeks,
-    months or years (``30d``, ``2w``, ``6m``, ``1y``)."""
+    months or years (``30d``, ``2w``, ``6m``, ``1y``).
+
+    ``names`` (a member's id to their name): who did a step (``{{review.by}}``) written inside a sentence is named
+    the way a reader knows them ("2026-11-30, Jane Smith: …"). Where it is the value itself, alone, beside only
+    other placeholders or in a reference (``Practitioner/{{sign.by}}``), it stays the member's id."""
     if isinstance(value, str):
         m = TEMPLATE.fullmatch(value.strip())
         if m:
             return _fill(m, ctx)
-        return TEMPLATE.sub(lambda mm: _text(_fill(mm, ctx)), value)
+        prose = names is not None and bool(TEMPLATE.sub("", value).strip())
+
+        def fill(mm):
+            v = _fill(mm, ctx)
+            if prose and v and isinstance(v, str) and _who_did(mm, value):
+                return names(v)
+            return _text(v)
+        return TEMPLATE.sub(fill, value)
     if isinstance(value, dict):
-        return {k: render(v, ctx) for k, v in value.items()}
+        return {k: render(v, ctx, names) for k, v in value.items()}
     if isinstance(value, list):
-        return [render(v, ctx) for v in value]
+        return [render(v, ctx, names) for v in value]
     return value
+
+
+def _who_did(m, text: str) -> bool:
+    """The placeholder is who did a step (``{{<step>.by}}``), not part of a reference (``Type/{{x.by}}``)."""
+    return m.group(1).rsplit(".", 1)[-1] == "by" and not m.group(2) and not text[:m.start()].endswith("/")
 
 
 def _text(v) -> str:
