@@ -1,0 +1,198 @@
+# A bank account or card reconciled to its statement at a month's end. Drafted in code when the month's entries are
+# posted (month-end): the statement's balance at the month's last day, the account's balance in the books, what is in
+# the books but not on the statement yet (``outstanding``: an entry made by hand, a cheque not cashed) and what is on
+# the statement but not in the books yet (``unrecorded``: a line not posted). In the statement's own terms (a card's
+# balance is what is owed on it):
+#
+#     difference = statement balance + outstanding - unrecorded - balance in the books
+#
+# It is signed as reconciled only at a difference of nothing. It pins the statement it was reconciled to.
+id = "BankReconciliation"
+key = "REC"
+label = "Bank reconciliation"
+plural = "Bank reconciliations"
+data_class = "books"
+strict = true
+title = "{account_name}[ to {through}]"
+date = "through"
+part_of = "close"
+order = 25
+unique = [["close", "account"]]
+summary = "A bank account or card reconciled to its statement at a month's end."
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "close"
+label = "Month"
+type = "reference"
+target = ["PeriodClose"]
+required = true
+
+[[field]]
+name = "account"
+label = "Account"
+type = "reference"
+target = ["Account"]
+required = true
+
+[[field]]
+name = "account_name"
+label = "Account name"
+type = "string"
+
+[[field]]
+name = "statement"
+label = "Statement"
+type = "reference"
+target = ["Statement"]
+pin = true
+by = "workflow"
+
+[[field]]
+name = "through"
+label = "At"
+type = "date"
+required = true
+
+[[field]]
+name = "statement_balance"
+label = "Statement balance"
+type = "decimal"
+scale = 2
+by = "workflow"
+
+[[field]]
+name = "ledger_balance"
+label = "Balance in the books"
+type = "decimal"
+scale = 2
+by = "workflow"
+
+[[field]]
+name = "outstanding"
+label = "In the books, not on the statement yet"
+type = "table"
+by = "workflow"
+max_rows = 400
+
+[[field.column]]
+name = "date"
+label = "Date"
+type = "date"
+
+[[field.column]]
+name = "description"
+label = "Description"
+type = "string"
+
+[[field.column]]
+name = "amount"
+label = "Amount"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "entry"
+label = "Entry"
+type = "reference"
+target = ["JournalEntry"]
+
+[[field]]
+name = "unrecorded"
+label = "On the statement, not in the books yet"
+type = "table"
+by = "workflow"
+max_rows = 400
+
+[[field.column]]
+name = "date"
+label = "Date"
+type = "date"
+
+[[field.column]]
+name = "description"
+label = "Description"
+type = "string"
+
+[[field.column]]
+name = "amount"
+label = "Amount"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "line"
+label = "Statement line"
+type = "number"
+
+[[field]]
+name = "difference"
+label = "Difference"
+type = "decimal"
+scale = 2
+by = "workflow"
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["draft", "reconciled"]
+required = true
+
+[[field]]
+name = "reconciled_by"
+label = "Reconciled by"
+type = "member"
+
+[[field]]
+name = "reconciled_on"
+label = "Reconciled on"
+type = "date"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[signature]]
+meaning = "I reconciled this account to its statement"
+roles = ["bookkeeper", "manager", "partner"]
+states = ["draft"]
+
+[lifecycle]
+field = "status"
+initial = "draft"
+locked = ["reconciled"]
+tones = { draft = "active", reconciled = "done" }
+labels = { draft = "To reconcile", reconciled = "Reconciled" }
+
+[[lifecycle.transition]]
+from = ["draft"]
+to = "reconciled"
+label = "Reconciled"
+sign = "I reconciled this account to its statement"
+stamp = ["reconciled_by", "reconciled_on"]
+[[lifecycle.transition.check]]
+must = "record.difference == 0"
+message = "it reconciles only at a difference of nothing"
+
+# The month's books changed after it was reconciled (a statement placed again, an entry posted): drafted again
+[[lifecycle.transition]]
+from = ["reconciled"]
+to = "draft"
+by = "workflow"
+label = "The books changed"
+
+[[lifecycle.transition]]
+from = ["reconciled"]
+to = "draft"
+label = "Reconcile again"
+asks = ["note"]
+requires = ["note"]

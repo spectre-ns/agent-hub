@@ -1,0 +1,238 @@
+# One month of a client's books, closed. Made on the first of the next month for each client the firm keeps books
+# for (month-open), and walked by month-end: the client is asked for any statement that is missing; the month's
+# entries from statements are posted; each bank account and card is reconciled to its statement; and a manager or
+# partner who did not prepare it reviews the month against the one before and closes it, signed.
+#
+# Closed, nothing dated in the month or before it is written: no entry is made, changed, posted or withdrawn
+# (JournalEntry's [period]). Only a signed reopen, with its reason, opens it again; the month is then reconciled,
+# reviewed and closed again. What the reviewer signs covers the reconciliations they saw (``covers``).
+id = "PeriodClose"
+key = "CLOSE"
+label = "Month-end close"
+plural = "Month-end closes"
+data_class = "books"
+strict = true
+title = "Books to {through}"
+date = "through"
+part_of = "client"
+order = 24
+unique = [["client", "through"]]
+covers = ["BankReconciliation"]
+summary = "A month of a client's books, reconciled, reviewed and closed."
+workflow = { id = "month-end", when = "record.status in ['gathering', 'reopened', 'reconciling']" }
+
+[closing]
+through = "through"
+states = ["closed"]
+scope = "client"
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "period_from"
+label = "From"
+type = "date"
+required = true
+
+[[field]]
+name = "through"
+label = "Through"
+type = "date"
+required = true
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["gathering", "waiting", "chasing", "reopened", "posting", "reconciling", "review", "closed"]
+required = true
+
+[[field]]
+name = "statements_in"
+label = "Every statement is in"
+type = "boolean"
+by = "workflow"
+
+[[field]]
+name = "missing"
+label = "Still to come"
+type = "text"
+by = "workflow"
+help = "The statements the month still needs: each bank account's and card's, through its last day"
+
+[[field]]
+name = "asked_on"
+label = "Client last asked"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "entries_waiting"
+label = "Entries not posted"
+type = "number"
+by = "workflow"
+help = "Entries dated in the month that a person or agent made and that are not posted or withdrawn yet"
+
+[[field]]
+name = "suspense"
+label = "In suspense"
+type = "decimal"
+scale = 2
+by = "workflow"
+help = "What is in the suspense account at the month's end: lines asked about and not placed yet"
+
+[[field]]
+name = "flags"
+label = "To look at"
+type = "text"
+by = "workflow"
+help = "What the code found unusual: an account well up or down on last month, a new payee, suspense not cleared"
+
+[[field]]
+name = "comparison"
+label = "This month and last"
+type = "table"
+by = "workflow"
+max_rows = 200
+
+[[field.column]]
+name = "account"
+label = "Account"
+type = "reference"
+target = ["Account"]
+
+[[field.column]]
+name = "name"
+label = "Name"
+type = "string"
+
+[[field.column]]
+name = "this_month"
+label = "This month"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "last_month"
+label = "Last month"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "change"
+label = "Change"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "flag"
+label = "Why"
+type = "string"
+
+[[field]]
+name = "prepared_by"
+label = "Prepared by"
+type = "member"
+
+[[field]]
+name = "approved_by"
+label = "Closed by"
+type = "member"
+
+[[field]]
+name = "approved_on"
+label = "Closed on"
+type = "date"
+
+[[field]]
+name = "reopen_reason"
+label = "Why it was reopened"
+type = "text"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[check]]
+must = "record.period_from <= record.through"
+message = "the month starts on or before its last day"
+
+[[signature]]
+meaning = "I reviewed this month's books and close them"
+roles = ["manager", "partner"]
+states = ["review"]
+not_by = ["record.prepared_by"]
+
+[[signature]]
+meaning = "I reopen this month's books"
+roles = ["manager", "partner"]
+states = ["closed"]
+
+[lifecycle]
+field = "status"
+initial = "gathering"
+# what the reviewer reviews is what they close: back to reconciling to change it
+locked = ["review"]
+abandoned = { gathering = "gathering", waiting = "waiting", chasing = "chasing", reopened = "reopened", posting = "posting" }
+
+# The client was called about a statement still to come: the month is gathered again
+[[lifecycle.transition]]
+from = ["chasing"]
+to = "gathering"
+label = "Called the client"
+asks = ["note"]
+requires = ["note"]
+
+# Reopened, the month is corrected (an entry reversed, a statement placed again), then posted and reconciled again
+[[lifecycle.transition]]
+from = ["reopened"]
+to = "posting"
+label = "Corrected: post the month again"
+
+[[lifecycle.transition]]
+from = ["reconciling"]
+to = "review"
+label = "Ready for review"
+stamp = ["prepared_by"]
+[[lifecycle.transition.check]]
+must = "count(parts.BankReconciliation.*, it.record.status != 'reconciled') == 0"
+message = "each bank account and card is reconciled to its statement first"
+[[lifecycle.transition.check]]
+must = "record.entries_waiting == null or record.entries_waiting == 0"
+message = "an entry dated in the month is not posted yet: post or withdraw it first"
+
+[[lifecycle.transition]]
+from = ["review"]
+to = "closed"
+label = "Close the month"
+sign = "I reviewed this month's books and close them"
+stamp = ["approved_by", "approved_on"]
+confirm = "Once it is closed, nothing dated in the month or before it is written until a manager or partner reopens it, signed."
+[[lifecycle.transition.check]]
+must = "count(parts.BankReconciliation.*, it.record.status != 'reconciled') == 0"
+message = "each bank account and card is reconciled to its statement first"
+[[lifecycle.transition.check]]
+must = "record.entries_waiting == null or record.entries_waiting == 0"
+message = "an entry dated in the month is not posted yet: post or withdraw it first"
+
+[[lifecycle.transition]]
+from = ["review"]
+to = "reconciling"
+label = "Back to reconciling"
+asks = ["note"]
+requires = ["note"]
+
+[[lifecycle.transition]]
+from = ["closed"]
+to = "reopened"
+label = "Reopen the month"
+sign = "I reopen this month's books"
+asks = ["reopen_reason"]
+requires = ["reopen_reason"]

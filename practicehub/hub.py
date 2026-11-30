@@ -200,6 +200,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         self.state_dir = Path(state_dir) if state_dir else None
         # the practice's database (PRACTICEHUB_DATABASE); a hub with no state directory gets a scratch one
         self.db = open_database() if self.state_dir else open_database(database=f"ph_{secrets.token_hex(6)}")
+        self.db.memoized |= {t for t, _ in self.KINDS.values()}  # every write reads them: once in a transaction
         anchors = os.environ.get("PRACTICEHUB_ANCHORS") or (self.state_dir / "track.anchors" if self.state_dir else None)
         self.track = Track(self.db, hub_secret(self.state_dir), anchors)
         self.authz: Authorizer = authorizer or LocalAuthorizer(self.db)
@@ -5288,21 +5289,31 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                              f"not read: approve a version that does", exc.problems) from None
 
     def workflows(self) -> list[dict]:
+        """Each workflow in force: ``{workflow, row, proposed}`` (how many versions of it are proposed). This runs on
+        every record write (which workflows listen): each version is parsed once, by its text, and the proposed are
+        counted in one read."""
         rows = self.db.workflow_versions.find({"status": "active"}, sort=[("workflow_id", ASC)])
+        pending: dict[str, int] = {}
+        for p in self.db.workflow_versions.find({"status": "proposed"}, fields=["workflow_id"]):
+            pending[p["workflow_id"]] = pending.get(p["workflow_id"], 0) + 1
         out = []
         for r in rows:
             try:
                 self._require_sealed("workflow", r)
             except Invalid:
                 continue  # shown nowhere and started by nobody until restored; 'verify' names it
-            try:
-                wf = wfmod.parse(r["source"])
-            except wfmod.DefinitionError as exc:  # one unreadable version must not take every page down with it
+            key = ("workflow", r["_id"], hashlib.sha256(r["source"].encode()).hexdigest())
+            if key not in self._defs:
+                try:
+                    self._defs[key] = wfmod.parse(r["source"])
+                except wfmod.DefinitionError as exc:
+                    self._defs[key] = exc
+            wf = self._defs[key]
+            if isinstance(wf, wfmod.DefinitionError):  # one unreadable version must not take every page down with it
                 logging.getLogger(__name__).warning("workflow %s@%s is not readable: %s", r["workflow_id"],
-                                                    r.get("version"), "; ".join(exc.problems))
+                                                    r.get("version"), "; ".join(wf.problems))
                 continue
-            pending = self.db.workflow_versions.count({"workflow_id": r["workflow_id"], "status": "proposed"})
-            out.append({"workflow": wf, "row": r, "proposed": pending})
+            out.append({"workflow": wf, "row": r, "proposed": pending.get(r["workflow_id"], 0)})
         return out
 
     def versions(self, wid: str) -> list[dict]:
