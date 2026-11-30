@@ -30,7 +30,9 @@ An agent reads each complaint as it comes in, and drafts each adverse event repo
 what happened, whether anyone was hurt and how badly, whether the device failed, and whether the complaint *may* be
 reportable. Its rules (`GUARDS` in `pack.py`) refuse a reading that turns a stated injury into none, or a death into
 less; one that says a serious injury, a death, or a malfunction that hurt anyone may not be reportable; and any
-answer that says a complaint *is* or *is not* reportable. A draft report never says it was filed. Every complaint,
+answer that says a complaint *is* or *is not* reportable, in any words ("makes it reportable", "must be reported",
+"does not need reporting"), quoting those words so the second answer can change them. A draft report never says it
+was filed. Every complaint,
 whatever the agent read, goes to a person for the reportability decision. A person holds every decision the regulations put on a person, each signed with its meaning (21 CFR 11):
 
 | Decision | Who | Signed as |
