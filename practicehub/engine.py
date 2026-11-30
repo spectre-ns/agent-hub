@@ -2036,13 +2036,16 @@ class Engine:
 
     @staticmethod
     def pick_problems(needed: list[dict], assign: dict | None, *, required: bool = False) -> dict:
-        """``assign`` checked against ``needed``: the picks by key, or Invalid saying what is missing or wrong."""
+        """``assign`` checked against ``needed``: the picks by key, or Invalid saying what is missing or wrong. Work
+        asked for under several ``keys`` (one of them set going: ``Hub.move_assignments``) is chosen under any of
+        them, and the person goes to each."""
         from .hub import Invalid
         if assign is not None and not isinstance(assign, dict):
             raise Invalid("assign is who does each piece of work it sets going: {\"<workflow>/<step>\": \"<member>\"}")
         picks, problems = {}, []
         for n in needed:
-            who = str((assign or {}).get(n["key"]) or "").strip()
+            keys = n.get("keys") or [n["key"]]
+            who = str(next((assign[k] for k in keys if (assign or {}).get(k)), "")).strip()
             if not who:
                 if required:
                     problems.append(f"choose who does “{n['title']}”")
@@ -2054,7 +2057,7 @@ class Engine:
             if who not in {m["id"] for m in n["people"]}:
                 problems.append(f"“{n['title']}” is done by someone who holds {n['role']}: {who} does not")
                 continue
-            picks[n["key"]] = who
+            picks.update(dict.fromkeys(keys, who))
         if problems:
             raise Invalid("; ".join(problems), problems)
         return picks

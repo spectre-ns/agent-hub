@@ -172,7 +172,14 @@ class MovesMixin:
         it (``Engine.assignable``): the work waiting in ``to`` in the record's own workflow and in the workflows of
         the runs walking it now, whose condition holds of the record as it would be there. With ``actor`` (who
         moves it) and ``values`` (what the move writes), only the people the work's ``not_by`` would let take it
-        there are offered: the record as the move stamps it, and the open step the move does done by ``actor``."""
+        there are offered: the record as the move stamps it, the open step the move does done by ``actor``, and a
+        run the move starts started by ``actor``.
+
+        What the run has not made yet (the outputs of the move's own automations: a setting its edge reads, a check)
+        is read as not there. Work whose condition reads it may go either way, so the same work written another way
+        (same title and role, at ``to``, its condition reading it too) is asked in the same question: ``keys`` are
+        both steps, the person chosen is given whichever one the move sets going, and only those both would let take
+        it are offered."""
         rtype, _, rid = ref.partition("/")
         rt = self._type(rtype)
         rec = self.records.read(rtype, rid)
@@ -193,21 +200,36 @@ class MovesMixin:
         out, seen = [], set()
         for wid in dict.fromkeys(wids):
             try:
-                wf, _ = self.workflow(wid)
+                wf, row = self.workflow(wid)
             except Exception:  # noqa: BLE001 - a workflow not there (any more): nothing to ask about
                 continue
             last = next((r for r in runs if r["workflow_id"] == wid), None)
-            ctx = {**((last or {}).get("ctx") or {}), "record": there}
-            walking = last if actor and last and last["status"] == "running" else None
-            for s in wf.steps:
-                if s.at_state != to or (s.when and not self.engine._holds_quietly(s.when, ctx)):
+            running = last if last and last["status"] == "running" else None
+            made = {k for k, v in ((running or {}).get("steps") or {}).items()
+                    if (v or {}).get("state") in ("done", "skipped", "failed")}
+            unmade = {x.id for x in wf.steps if x.kind == "automation" and x.id not in made}
+            stale = unmade if running else {x.id for x in wf.steps}  # an earlier run's outputs are not this one's
+            ctx = {**{k: v for k, v in ((last or {}).get("ctx") or {}).items() if k not in stale}, "record": there}
+            here = [x for x in wf.steps if x.at_state == to]
+            unsure = {x.id for x in here if x.when and any(p.split(".")[0] in unmade for p in expr.paths(x.when))}
+            # the run the work is set going in: the one walking the record, or the one the move starts (by its mover)
+            walking = (running or {"id": "", "workflow_id": wid, "version": row["version"], "record": ref,
+                                   "started_by": actor["id"], "steps": {}, "ctx": {}}) if actor else None
+            how = {"run": walking, "mover": actor, "rec": after,
+                   "doing": doing if opened and opened[0]["id"] == walking["id"] else None} if walking else {}
+            for s in here:
+                if s.when and not self.engine._holds_quietly(s.when, ctx):
                     continue
-                n = self.engine.assignable(wf.id, wf.title, s, **({"run": walking, "mover": actor, "rec": after,
-                                                                    "doing": doing if opened and opened[0]["id"] ==
-                                                                    walking["id"] else None} if walking else {}))
-                if n and n["key"] not in seen:
-                    seen.add(n["key"])
-                    out.append(n)
+                n = self.engine.assignable(wf.id, wf.title, s, **how)
+                if not n or n["key"] in seen:
+                    continue
+                if s.id in unsure:
+                    n = _either_way(n, [self.engine.assignable(wf.id, wf.title, x, **how) for x in here
+                                        if x is not s and x.id in unsure and (x.title, x.role) == (s.title, s.role)])
+                    if n is None:
+                        continue
+                seen.update(n.get("keys") or [n["key"]])
+                out.append(n)
         return out
 
     def move_record(self, actor: dict, ref: str, to: str, values: dict | None = None, signature=None, *,
@@ -593,6 +615,24 @@ class MovesMixin:
             return f"{self.role(rid)['name'].lower()} role"
         except Exception:  # noqa: BLE001
             return f"{rid} role"
+
+
+def _either_way(n: dict, others: list[dict | None]) -> dict | None:
+    """``n`` (an ``Engine.assignable``) asked for together with ``others``, the same work written another way, one of
+    which the move sets going: ``keys`` are all of them, the people those all would let take it, the barred anyone
+    is barred from. None when no one is left. An other no one could be given waits for its role, and says so."""
+    others = [o for o in others if o]
+    if not others:
+        return n
+    allowed = set.intersection(*({m["id"] for m in o["people"]} for o in others))
+    people = [m for m in n["people"] if m["id"] in allowed]
+    if not people:
+        return None
+    barred: dict = {}
+    for o in [n, *others]:
+        for b in o["barred"]:
+            barred.setdefault(b["id"], b)
+    return {**n, "keys": [n["key"], *(o["key"] for o in others)], "people": people, "barred": list(barred.values())}
 
 
 def _fold(rows: list[dict]) -> list[dict]:

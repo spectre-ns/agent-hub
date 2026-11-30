@@ -456,6 +456,13 @@ and neither is the work waiting where it would send the record. An automation th
 worked (`when = "hold.ok"`) is listed. A `when` that reads the record or earlier work is read as it is now, so one
 already false is not listed.
 
+A record move's screen cannot know what its own automations will make (the policy its edge reads), so work whose
+`when` reads it may go either way. The same work written two ways is one question: an approval by a second person
+(`when = "policy.signoff == 'second'"`) and the same approval by anyone (`policy.signoff != 'second'`), with the
+same title and role in the same state. The person chosen gets whichever of the two the move sets going. Only the
+people both ways allow are offered, and the others are listed with why: whoever wrote the record is not offered the
+approval by a second person, even when the move starts the run. Over the API, either work's key may carry the pick.
+
 The page refuses the transition until each piece of work has a person. The person is kept on the run until that work
 starts, even if an agent's step or a wait comes first, and is used once. A later pass asks again.
 
