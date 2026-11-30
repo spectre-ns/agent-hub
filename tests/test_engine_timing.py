@@ -300,3 +300,40 @@ def test_the_workflow_page_shows_its_schedule_deadline_and_timers_in_words(hub):
     assert "every Monday, Wednesday and Friday at 08:00" in page
     assert re.search(r"done within 1 day; if not, [A-Z][a-z ]+ is told", page)
     assert "gives up after 2 days" in page and "waits 3 days" in page
+
+
+def test_work_s_due_badge_reads_the_time_it_was_given_as_it_opens_and_says_when_in_the_practice_s_time(hub):
+    """A step given two days reads "Due in 2d" as it opens (not "1d" for the moment a page takes), counts down to the
+    nearest day, hour or minute by the hub's clock, and on hover says when it is due in the practice's time: due
+    15:00 UTC is 11:00 in Halifax."""
+    from datetime import timedelta
+    from practicehub.web.server import App
+    start = _utc(2026, 11, 23, 15, 0)
+    hub.engine._now = start
+    wid = _install(hub, _wf("badge", _walk(("two", 'kind = "task"\nrole = "front-desk"\ndue = "2d"\n'
+                                                   '[[state.work.fields]]\nname = "done"\ntype = "boolean"\n'))))
+    run = hub.engine.start(M(hub, "jo"), wid, record=_pat(hub))
+    iid = item_for(hub, run, "two")
+    item = hub.engine.item(iid)
+    assert item["due_at"] == "2026-11-25T15:00:00Z"
+    app = App(hub, dev=False)
+    hub.engine._now = start + timedelta(seconds=30)  # the page, a moment after the step opened
+    page = app.page_item({"me": M(hub, "jo"), "query": {}, "path": f"/items/{iid}"}, iid)
+    assert '<span class="badge due" title="due 2026-11-25 11:00">Due in 2d</span>' in page
+    assert not app._overdue(item)
+
+    def badge(after):
+        hub.engine._now = start + after
+        return re.search(r'>((?:Due in|Overdue) \w+)</span>', app._urgency(item)).group(1)
+
+    assert [badge(timedelta(hours=h, minutes=m)) for h, m in ((11, 59), (12, 1), (24, 20), (24, 40), (43, 0),
+                                                              (47, 0), (47, 1), (47, 59))] == \
+        ["Due in 2d", "Due in 1d", "Due in 1d", "Due in 23h", "Due in 5h", "Due in 1h", "Due in 59m", "Due in 1m"]
+    assert badge(timedelta(hours=51, minutes=5)) == "Overdue 3h" and app._overdue(item)
+    assert badge(timedelta(hours=73)) == "Overdue 1d"
+    # a day, and thirty, read as given as they open too (never "23h", "29d")
+    for given, says in ((timedelta(days=1), "Due in 1d"), (timedelta(days=30), "Due in 30d")):
+        hub.engine._now = start + timedelta(seconds=30)
+        due = (start + given).isoformat().replace("+00:00", "Z")
+        assert f">{says}</span>" in app._urgency({"due_at": due, "status": "open"})
+    assert app._urgency({**item, "status": "done"}) == ""  # only work still to do is due
