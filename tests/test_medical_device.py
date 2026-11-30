@@ -377,7 +377,48 @@ def test_a_procedure_revised_after_the_audit_is_read_by_whoever_it_names_each_si
         hub.move_record(hub.member("omar"), trn, "completed", signature="I have read and understood this document")
     hub.move_record(hub.member("ines"), trn, "completed", signature="I have read and understood this document")
     assert hub.read_record(hub.member("ines"), trn)["completed_by"] == "ines"
-    assert not [t for t in hub.records.search("TrainingRecord", limit=None) if t["trainee"] == "ken"]  # read already
+    procedures = {_one(hub, "Document", number=n) for n in ("WI-210", "TP-220")}  # Ken read them already
+    assert not [t for t in hub.records.search("TrainingRecord", limit=None) if t["document"] in procedures]
+
+
+def test_the_demo_s_dated_records_bring_document_control_s_morning_work_round(company):
+    """What came over from the old system keeps its dates: SOP-120 has been in force a year and a day, its review due
+    yesterday; QN-031 came into force 31 days ago for Production to read, and Ken's reading of it was due yesterday.
+    Every imported document is due for review a year after it came into force, as dms sets it. The first morning sends
+    SOP-120's review to Ines, its owner, and finds Ken's reading overdue: she is told and he is reminded. They are
+    made last, so no key the demo gives moves."""
+    from datetime import datetime
+    from practicehub.expr import shift_date
+    hub, ines = company, company.member("ines")
+    today = _today(hub)
+    yesterday = (today - timedelta(days=1)).isoformat()
+    sop_ref, notice_ref = _one(hub, "Document", number="SOP-120"), _one(hub, "Document", number="QN-031")
+    sop, notice = hub.read_record(ines, sop_ref), hub.read_record(ines, notice_ref)
+    assert (sop["meta"]["key"], notice["meta"]["key"]) == ("DOC-8", "DOC-9")
+    assert (sop["status"], sop["revision"], sop["owner"], sop["review_by"]) == ("approved", 2, "ines", yesterday)
+    assert sop["effective"] == shift_date(yesterday, "-", 1, "y")   # a year and a day ago
+    assert (notice["status"], notice["owner"], notice["trainees"]) == ("approved", "ines", ["production"])
+    assert notice["effective"] == (today - timedelta(days=31)).isoformat()
+    for number in ("SPEC-201", "WI-210", "TP-220", "LBL-230", "DI-301", "QN-031"):  # imported: a year after in force
+        doc = hub.read_record(ines, _one(hub, "Document", number=number))
+        assert doc["review_by"] == shift_date(doc["effective"], "+", 1, "y") > today.isoformat(), number
+    readings = [t for t in hub.records.search("TrainingRecord", limit=None) if t["trainee"] == "ken"]
+    assert [(t["meta"]["key"], t["document"], t["revision"], t["status"], t["due_on"], t["asked_as"])
+            for t in readings] == [("TRN-3", notice_ref, 1, "assigned", yesterday, "Production")]
+    assert len(hub.records.search("TrainingRecord", limit=None)) == 3
+
+    morning = today + timedelta(days=1)
+    hub.engine.tick(datetime(morning.year, morning.month, morning.day, 7, 30))
+    reviews = list(hub.db.runs.find({"workflow_id": "dms-periodic-review"}))
+    assert [r["record"] for r in reviews] == [sop_ref]   # only the one past its date
+    assert hub.engine.item(_item(hub, sop_ref, "review")["id"])["assignee"] == "ines"
+    assert hub.read_record(ines, _ref("TrainingRecord", readings[0]))["status"] == "overdue"
+    told = [n["title"] for n in hub.db.items.find({"kind": "notice", "assignee": "ines"})]
+    assert [t for t in told if t.startswith("Training overdue: Ken Boudreau has not read QN-031")], told
+    reminded = [n["title"] for n in hub.db.items.find({"kind": "notice", "assignee": "ken"})]
+    assert [t for t in reminded if t.startswith("Overdue: read QN-031 Quality notice: heat, smoke or a burn")], reminded
+    assert len(hub.records.search("TrainingRecord", limit=None)) == 3   # the morning's sweep asked nobody else
+    assert hub.track.verify()["ok"]
 
 
 # ----------------------------------------------------------------------------------------------- the agent's rules

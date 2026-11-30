@@ -233,6 +233,13 @@ def _days(hub, n: int) -> str:
     return (hub.engine.now().date() + timedelta(days=n)).isoformat()
 
 
+def _years_on(day: str, n: int) -> str:
+    """``day`` n years on (back, when n is negative), as a workflow's ``+ 1y`` counts it: dms sets a document's next
+    review a year after the day it comes into force."""
+    from practicehub.expr import shift_date
+    return shift_date(day, "+" if n >= 0 else "-", abs(n), "y")
+
+
 # who must read each of the demo's documents (dms: each revision in force asks them, a training record each), and the
 # documents someone other than document control owns
 READERS = {"assembly": ["production"], "test": ["production"], "complaints": ["complaint-handler", "regulatory-affairs"]}
@@ -264,9 +271,11 @@ def demo(hub):
              "## User needs\n\nA spirometer small enough for a home visit bag.\n\n## Requirements\n\n"
              "- Volume accuracy as SL-100.\n- Weight under 120 g.\n- Wireless link to the clinic's tablet."),
     ):
+        # in force since the day the old system approved it, and due for its periodic review a year after
         rec = hub.create_record(me, "Document", {"title": title, "number": number, "revision": rev,
                                                  "status": "approved", "owner": OWNERS.get(key, "omar"),
-                                                 "effective": f"{year}-01-15", "body": body,
+                                                 "effective": f"{year}-01-15",
+                                                 "review_by": _years_on(f"{year}-01-15", 1), "body": body,
                                                  **({"trainees": READERS[key]} if key in READERS else {})})
         docs[key] = _ref("Document", rec)
     for key in ("assembly", "test"):  # production read the procedures it builds and tests by (ISO 13485 6.2)
@@ -399,6 +408,7 @@ def demo(hub):
     _contain(hub, cut, parts)
     _audit_and_review(hub, docs)
     _wiki(hub)
+    _dated(hub)
 
 
 def _supply(hub, parts: dict):
@@ -661,3 +671,32 @@ Before the first unit of a lot, and between lots:
 3. Check the work instruction ([[WI-210]]) and test procedure ([[TP-220]]) at the bench are the revisions in force.
 4. A second person checks the bench and signs the lot's line clearance.
 """, how, labels=["how-to", "production"])
+
+
+def _dated(hub):
+    """What came over from the old system with dates that have already come, so document control's morning checks
+    find work the first morning. SOP-120 has been in force a year and a day: its periodic review fell due yesterday
+    and goes to Ines, its owner. QN-031, a quality notice put out after a burn complaint, came into force 31 days ago
+    for Production to read in the 30 days dms gives, and Ken has not: his reading was due yesterday, so the morning
+    finds it overdue (Ines is told, Ken reminded). Each is imported as the other documents are, in force from the day
+    the old system approved it and due for review a year after; Ken's reading is the request the old system made of
+    him, as dms makes one. Made last, so no key the demo gives moves: SOP-120 is DOC-8, QN-031 DOC-9, the reading
+    TRN-3."""
+    me, ken = IMPORTER, hub.member("ken")
+    review_by = _days(hub, -1)
+    hub.create_record(me, "Document", {
+        "title": "Receiving inspection", "number": "SOP-120", "revision": 2, "status": "approved", "owner": "ines",
+        "effective": _years_on(review_by, -1), "review_by": review_by,
+        "body": "Every delivery is checked against its order before it is put away: the part, the lot, the quantity "
+                "and the supplier's certificate. Nothing is used until quality has released it."})
+    effective = _days(hub, -31)
+    notice = {"title": "Quality notice: heat, smoke or a burn", "number": "QN-031", "revision": 1,
+              "status": "approved", "owner": "ines", "effective": effective, "review_by": _years_on(effective, 1),
+              "trainees": ["production"],
+              "body": "If anyone tells you a SpiroLite got hot, smoked or burned someone, tell quality the same day. "
+                      "In force until SOP-110 says so."}
+    qn = hub.create_record(me, "Document", notice)
+    hub.create_record(me, "TrainingRecord", {
+        "document": _ref("Document", qn), "revision": 1, "trainee": "ken",
+        "asked_as": hub.db.roles.get("production")["name"], "due_on": _days(hub, -1), "status": "assigned",
+        "document_title": f"{notice['number']} {notice['title']}", "trainee_name": ken["name"]})
