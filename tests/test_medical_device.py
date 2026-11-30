@@ -7,7 +7,8 @@ was received, drafted by the agent, reviewed and filed by people, and one filed 
 quality, never by an agent, and only with every acceptance test passed; a released lot's record is final. A design
 phase is reviewed by someone not directly responsible for it; its inputs are requirements, each approved by someone
 other than its author, and its verification waits for each to be verified by someone other than who ran it. A risk
-file's residual risk is accepted by management, not by whoever wrote it."""
+file's residual risk is accepted by management, not by whoever wrote it, and a design goes to production only once it
+is."""
 
 from contextlib import contextmanager
 from datetime import date, timedelta
@@ -814,6 +815,60 @@ def test_a_risk_file_is_reviewed_only_with_its_hazards_controlled_and_its_residu
         hub.move_record(june, mini, "approved", signature="Residual risk accepted")
     hub.move_record(hub.member("ruth"), mini, "approved", signature="Residual risk accepted")
     assert hub.read_record(june, mini)["status"] == "approved"
+
+
+def _walk_the_mini_to_its_transfer(hub) -> str:
+    """The Mini's project walked from its inputs to its transfer, each phase written and reviewed, its transfer
+    written on it: what June then submits for review."""
+    june = hub.member("june")
+    project = _one(hub, "DesignProject", title="SpiroLite Mini")
+    _approve_the_last_input(hub)
+    hub.engine.complete(june, _item(hub, project, "define-inputs")["id"], {"summary": "DI-301 and its requirements."})
+    _gate(hub, "paul", project, "review-inputs", "approve-inputs", "Complete and verifiable.")
+    hub.update_record(june, project, {"outputs": [_one(hub, "Document", number="SPEC-301")]})
+    hub.engine.complete(june, _item(hub, project, "make-outputs")["id"], {"summary": "The SL-200 specification."})
+    _gate(hub, "paul", project, "review-outputs", "approve-outputs", "Meets the inputs.")
+    bench = _ref("Verification", hub.create_record(june, "Verification", {
+        "title": "Bench verification of the SL-200", "executor": "june", "method": "test",
+        "requirements": [_ref("Requirement", r) for r in hub.records.search("Requirement") if r.get("of") == project],
+        "acceptance": "Each requirement's own acceptance criteria."}))
+    hub.engine.complete(june, _item(hub, bench, "execute")["id"], {"result": "pass", "findings": "Each within limits."})
+    _gate(hub, "paul", bench, "review", "pass", "The readings match the sheet.")
+    hub.update_record(june, project, {"verification": f"Verified by {hub.key_of(bench)}."})
+    hub.engine.complete(june, _item(hub, project, "verify")["id"], {"summary": "Every requirement verified."})
+    _gate(hub, "ines", project, "review-verification", "approve-verification", "Each result met its criteria.")
+    hub.update_record(june, project, {"validation": "Five home visits with first-build units."})
+    hub.engine.complete(june, _item(hub, project, "validate")["id"], {"summary": "Validated at home visits."})
+    _gate(hub, "ines", project, "review-validation", "approve-validation", "Against the intended use.")
+    hub.update_record(june, project, {"transfer": "Assembly validated; first build made to the master record."})
+    return project
+
+
+def test_a_design_is_transferred_only_once_management_has_accepted_its_risk_files_residual_risk(company):
+    """A design goes to production on an approved risk management file: its transfer is not submitted for review
+    while the file is a draft or still in review, and the refusal says which file and where it stands. Once
+    management accepts its residual risk the transfer is reviewed and the device's design marked transferred (ISO
+    14971 clause 9; ISO 13485 7.1, 7.3.8)."""
+    hub = company
+    june = hub.member("june")
+    project = _walk_the_mini_to_its_transfer(hub)
+    risk = hub.read_record(june, project)["risk_file"]
+    said = (f"to move a design project to transfer review: its risk management file {hub.key_of(risk)} is approved, "
+            f"its residual risk accepted by management, before the transfer is reviewed")
+    with _refused(f"Transfer the design to production is not done yet: {said} (now: Draft)"):
+        hub.engine.complete(june, _item(hub, project, "transfer-design")["id"], {"summary": "First build made."})
+    hub.update_record(june, risk, {"benefit_risk": "Low residual risk; home testing where there was none.",
+                                   "hazards": [{"hazard": "Link drops", "situation": "Results lost mid-test",
+                                                "harm": "Test repeated", "severity": 2, "probability": 2}]})
+    hub.move_record(june, risk, "in-review")
+    with _refused(f"{said} (now: In review)"):
+        hub.engine.complete(june, _item(hub, project, "transfer-design")["id"], {"summary": "First build made."})
+    assert hub.read_record(june, project)["status"] == "transfer"
+    hub.move_record(hub.member("ruth"), risk, "approved", signature="Residual risk accepted")
+    hub.engine.complete(june, _item(hub, project, "transfer-design")["id"], {"summary": "First build made."})
+    _gate(hub, "ines", project, "review-transfer", "approve-transfer", "Production can make it to its master record.")
+    assert hub.read_record(june, project)["status"] == "transferred"
+    assert hub.read_record(june, _one(hub, "Device", model_number="SL-200"))["design_transferred"] is True
 
 
 def test_a_device_is_released_for_sale_only_once_its_design_is_transferred_and_it_is_cleared(company):

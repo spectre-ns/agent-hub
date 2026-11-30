@@ -506,7 +506,8 @@ moves = ["cancelled"]   # its lead may cancel the project here (saying why); tha
 context = ["record:devices", "record:documents"]
 instructions = """Show that the outputs are fit for production before it starts: the processes validated, the first builds
 made to the device master record, the inspections in place. Say on the project (Transfer to production) what was
-done. Then submit it for review; approved, the device's design is transferred and it may be released for sale."""
+done. Its risk management file is approved first, management accepting the residual risk: the submit waits for it.
+Then submit it for review; approved, the device's design is transferred and it may be released for sale."""
 [[state.work.fields]]
 name = "summary"
 label = "What the reviewer should look at"
@@ -537,7 +538,8 @@ context = ["record:devices", "record:documents"]
 due = "14d"
 escalate_to = "management"
 instructions = """Check that production can make the device to its master record: processes validated, inspections and
-acceptance criteria in place, first builds made. Approved, the device's design is marked transferred."""
+acceptance criteria in place, first builds made, and the risk management file still approved. Approved, the device's
+design is marked transferred."""
 
 [[edge]]
 id = "approve-transfer"
