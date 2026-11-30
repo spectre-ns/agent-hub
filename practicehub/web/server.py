@@ -2279,7 +2279,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             raise Invalid("this step has already been done")
         ctx = eng.context(me, iid)
         prefill = dict(ctx.get("draft") or {})
-        prefill.update(self._form_output(kept))
+        prefill.update(self._form_output(kept, {f["name"] for f in ctx["fields"] if f["type"] == "list"}))
         fields = "".join(self._field(f, ctx["choices"].get(f["name"]), prefill.get(f["name"]))
                          for f in ctx["fields"] if f["name"] != "outcome" or not step.outcomes)
         label = self.outcome_word(step, outcome) if outcome else "Done"
@@ -3381,7 +3381,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         cid, ids = self._control_id(name, bool(helps) or slots)
         if slots:
             return self._slot_picker(f, choices, val, cid, ids, req, helps)
-        if f.get("list") and typ not in ("list", "table", "object", "json"):  # several values, held as one list
+        if (f.get("list") and typ not in ("list", "table", "object", "json")  # several values, held as one list
+                or typ == "list" and choices is not None):  # (a step's list of choices: several of them)
             return self._several(f, choices, val, cid, ids, req, helps)
         if choices is not None and typ != "member" and len(choices) <= self.CARDS:
             return self._option_cards(f, [(str(c["value"]), self.human(c["label"]) if str(c["label"]) == str(c["value"])
@@ -3437,8 +3438,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return self._labelled(f, ctl, cid, helps)
 
     def _several(self, f, choices, val, cid, ids, req, helps) -> str:
-        """A list field (``list = true``) of members or choices: every one it holds ticked (chips, for a few) or
-        picked (a list to pick several in); of other values, a line each. The form sends them all."""
+        """A list field (``list = true``, or a step's ``list`` of choices) of members or choices: every one it holds
+        ticked (chips, for a few) or picked (a list to pick several in); of other values, a line each. The form sends
+        them all."""
         name, typ = f["name"], f["type"]
         held = [str(x).removeprefix("member:") for x in (val if isinstance(val, list) else [val])
                 if x not in (None, "")]
@@ -3488,9 +3490,13 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 f'<small id="{cid}-help" class="help">{" · ".join(e(h) for h in [*helps, count])}</small></fieldset>')
 
     @staticmethod
-    def _form_output(form: dict) -> dict:
+    def _form_output(form: dict, lists=()) -> dict:
+        """The form's values, one each; of a list field (``lists``) sent several times, every one ticked or picked."""
         out = {}
         for k, v in form.items():
+            if k in lists and isinstance(v, list):
+                out[k] = [x for x in v if x not in (None, "")]
+                continue
             out[k] = v[-1] if isinstance(v, list) else v  # a checked box sends "false" then "true"
         return out
 
@@ -3547,7 +3553,11 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 eng.decide(me, iid, f.get("outcome", ""), f.get("comment", ""), seen=f.get("seen") or "-",
                            assign=assign, assign_required=True)
             else:
-                eng.complete(me, iid, {k: v for k, v in self._form_output(f).items()
+                lists = ()
+                if item["kind"] == "task":  # its list fields: every value ticked or picked, not the last
+                    run, _, step = eng.step_of(item)
+                    lists = {x["name"] for x in eng.fields_for(step, run) if x["type"] == "list"}
+                eng.complete(me, iid, {k: v for k, v in self._form_output(f, lists).items()
                                        if k != "_dialog" and not k.startswith("assign:")},
                              assign=assign, assign_required=True)
         except (Denied, Invalid) as exc:  # the page again, saying what went wrong, with what was typed kept

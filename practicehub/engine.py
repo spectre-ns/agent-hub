@@ -3305,12 +3305,23 @@ class Engine:
 
     def fields_for(self, step, run: dict | None = None) -> list[dict]:
         """The answer a task asks for: its own fields, else its block's outputs, else its skill's. A task with
-        ``outcomes`` asks first which way it ended (``outcome``)."""
+        ``outcomes`` asks first which way it ended (``outcome``). A field's ``default`` may be one placeholder read
+        from the run as it is now (``{{record.documents}}``): what the record holds starts the answer (ticked in its
+        form), and is the answer where none is given for it."""
         fields = self._answer_fields(step, run)
+        if run is not None and any(self._read_default(f) for f in fields):
+            live = self._live_ctx(run)
+            fields = [{**f, "default": self._render(f["default"], live)} if self._read_default(f) else f
+                      for f in fields]
         if step.kind == "task" and step.outcomes:
             return [{"name": "outcome", "label": "How it ended", "type": "choice", "required": True, "help": "",
                      "choices": self.open_outcomes(run, step), **self._outcome_words(step)}, *fields]
         return fields
+
+    @staticmethod
+    def _read_default(f: dict) -> bool:
+        """The field's default is a value read from the run (one placeholder), not one written out."""
+        return isinstance(f.get("default"), str) and bool(wfmod.TEMPLATE.fullmatch(f["default"].strip()))
 
     def open_outcomes(self, run: dict | None, step) -> list[str]:
         """The outcomes a person may choose now: on a workflow written as states and edges, the edges out of the

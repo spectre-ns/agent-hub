@@ -42,7 +42,7 @@ kind = "task"
 role = "quality-manager"
 when = "record.status in ['open', 'investigating']"
 moves = ["investigating", "cancelled"]   # started on its page (naming its owner), or cancelled: that ends the work
-context = ["record:quality", "record:documents"]
+context = ["record:quality", "record:documents", "provider:controlled-documents"]
 due = "5d"
 escalate_to = "quality-manager"
 [[state.work.fields]]
@@ -55,6 +55,13 @@ name = "plan"
 label = "Action plan"
 type = "text"
 required = true
+[[state.work.fields]]
+name = "documents"
+label = "Documents affected"
+type = "list"
+choices_from = "provider_controlled-documents"
+default = "{{record.documents}}"   # those the CAPA names already, ticked
+help = "the controlled documents the action changes: each one in force is opened for revision as the plan is agreed"
 
 [[edge]]
 id = "plan-agreed"
@@ -71,6 +78,7 @@ ref = "{{run.record}}"
 [edge.do.params.set]
 root_cause = "{{investigate.root_cause}}"
 plan = "{{investigate.plan}}"
+documents = "{{investigate.documents}}"
 [edge.do.params.append]
 actions = "{{run.today}}, {{investigate.by_name}}: {{investigate.plan}}"
 
@@ -78,6 +86,7 @@ actions = "{{run.today}}, {{investigate.by_name}}: {{investigate.plan}}"
 id = "revise-documents"
 title = "Open the affected documents for revision"
 action = "record.update"
+after = ["record-plan"]             # the documents the investigation named, written on the CAPA
 for_each = "{{record.documents}}"   # the first pass: every document it names
 where = "each_record.status == 'approved'"  # a draft or one already in review is left as it is
 [edge.do.params]

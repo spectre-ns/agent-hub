@@ -874,10 +874,15 @@ parentheses.
 The types are `string`, `text`, `number`, `boolean`, `date`, `datetime`, `choice` (with `choices = [...]` or
 `choices_from = "<context entry>"`), `list` and `member`. The options are `required`, `default`, `help`, `min`, `max`
 and `max_length`; a choice may give `labels` (each value in words), and a `member` field `roles` (only holders of one
-may be picked: an answer naming anyone else is refused). A field answering one of the record's own fields takes that
-field's label when it gives none of its own, so a draft, and an earlier step's answer where a later step reads it,
-read as the record does; an action's answer, which names no fields, is said by the record's own fields it shares. A
-choice that decides where the record goes is better written as edges out of the state.
+may be picked: an answer naming anyone else is refused). A `list` with `choices` or `choices_from` is a choice of
+several: its form ticks or picks any number, and sends each one. A `default` may be one placeholder read from the run
+as it is now: `default = "{{record.documents}}"` starts the answer with what the record holds (ticked in the form),
+and is the answer where none is given for the field (an agent's that leaves it out), so a CAPA's investigation names
+the documents it affects in its own dialog, starting from those the CAPA names already. A field answering one of the
+record's own fields takes that field's label when it gives none of its own, so a draft, and an earlier step's answer
+where a later step reads it, read as the record does; an action's answer, which names no fields, is said by the
+record's own fields it shares. A choice that decides where the record goes is better written as edges out of the
+state.
 
 ## Risk
 
