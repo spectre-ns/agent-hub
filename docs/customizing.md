@@ -110,6 +110,7 @@ Useful `[practice]` settings:
 | `shortcuts` | record types listed first in the sidebar; `"start:<workflow>"` puts a workflow on the top bar |
 | `agent_rules` | sentences said to every agent of the practice in its system prompt, such as "You never give tax advice" |
 | `[practice.outbox.<channel>]` | how long a queued message may wait before someone is asked to deliver it by hand |
+| `[practice.crm]` | with the crm module: `services`, the services an enquiry may be about (`{value, label}`; the agent picks one or `other`), and `[[practice.crm.won]]`, what a won enquiry opens, in order: `id`, `type`, `when` (over `record`, the enquiry) and `values` (the new record's fields, with `{{record.<field>}}`, `{{enquiry.who}}`, `{{enquiry.consent}}`, `{{enquiry.services}}`, `{{enquiry.year}}`, `{{enquiry.reference}}`, `{{run.today}}` and an earlier one's `{{<id>.reference}}`). Of rules with the same `id`, the first whose `when` holds is opened; Became points at the first record opened, and each starts its own workflow. With none, Became is picked by hand. The accounting office opens a `Business` or an `Individual` and the service's `Engagement` |
 
 ## 3. Agents: who they are and what they may do
 

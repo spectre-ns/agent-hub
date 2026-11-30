@@ -218,6 +218,15 @@ class PortalApp:
                 return u
         raise _Page(404, self.page(None, "Not found", '<p>There is no such page. <a href="/">Start again</a>.</p>'))
 
+    def asks(self) -> list[dict]:
+        return self.cfg.get("asks") or []
+
+    def ask_kind(self, aid: str) -> dict:
+        for a in self.asks():
+            if a["id"] == aid:
+                return a
+        raise _Page(404, self.page(None, "Not found", '<p>There is no such page. <a href="/">Start again</a>.</p>'))
+
     @property
     def public_origin(self) -> str | None:
         return self._public_origin or (self._cfg or {}).get("public_origin") or None
@@ -293,6 +302,9 @@ class PortalApp:
                 (lambda req: self.book(req, parts[2])) if method == "POST" else None
         if len(parts) == 3 and parts[1] == "done" and method == "GET":
             return lambda req: self.done_page(req, parts[2])
+        if len(parts) == 3 and parts[1] == "ask":
+            return (lambda req: self.ask_form(req, parts[2])) if method == "GET" else \
+                (lambda req: self.ask(req, parts[2])) if method == "POST" else None
         if len(parts) == 3 and parts[1] == "send":
             return (lambda req: self.send_form(req, parts[2])) if method == "GET" else \
                 (lambda req: self.send(req, parts[2])) if method == "POST" else None
@@ -486,7 +498,13 @@ class PortalApp:
         else:
             act = (f'<p><a class="btn primary" href="/sign-in">'
                    f'{e(self.say("sign_in_send" if ups else "sign_in"))}</a></p>')
-        return self.page(req, self.say("front"), f'<p>{e(cfg.get("welcome", ""))}</p><ul>{kinds}</ul>{send}{act}{new}')
+        asks = self.asks()
+        ask = (f'<h2>{e(self.say("ask_here"))}</h2><ul>' + "".join(
+            f'<li><a href="/ask/{e(a["id"])}">{e(a["label"])}</a>'
+            f'{f" <span class=muted>{e(a["description"])}</span>" if a.get("description") else ""}</li>'
+            for a in asks) + '</ul>') if asks else ""
+        return self.page(req, self.say("front"),
+                         f'<p>{e(cfg.get("welcome", ""))}</p><ul>{kinds}</ul>{send}{act}{new}{ask}')
 
     # --- signing in
     def sign_in_form(self, req, problems=(), values=None) -> str:
@@ -862,6 +880,10 @@ class PortalApp:
                              f'<p><a class="btn primary" href="/me">{e(self.say("home"))}</a></p>')
         if got["what"] == "register":
             return self.page(req, "Request sent", f'<p class="ok" role="status">{e(self.say("registered"))}</p>')
+        if got["what"] == "ask":
+            a = next((x for x in self.asks() if x["id"] == r.get("ask")), {})
+            return self.page(req, "Sent", f'<p class="ok" role="status">{e(a.get("done") or self.say("asked"))}</p>'
+                             f'<p><a class="btn" href="/">Back to the start</a></p>')
         text = r.get("advice") or self.say("emergency")
         found = [str(x) for x in r.get("found") or []]
         closed = r.get("closed")
@@ -906,6 +928,55 @@ class PortalApp:
             parts.append(f'<p class="ok">{e(self.say("requested"))}</p>')
         parts.append(f'<p><a class="btn primary" href="/me">{e(self.say("home"))}</a></p>')
         return self.page(req, title, "".join(parts))
+
+    # --- what anyone may send, without signing in
+    def ask_form(self, req, aid: str, problems=(), values=None) -> str:
+        a = self.ask_kind(aid)
+        values = values or {}
+        rows = []
+        auto = {"name": "name", "email": "email", "phone": "tel", "organisation": "organization"}
+        for fd in a["fields"]:
+            name, label = fd["name"], fd["label"]
+            problem = self._about(label, problems)
+            fid = f"a-{name}"
+            err = f'<span class="err" id="{e(fid)}-err">Error: {e(problem)}</span>' if problem else ""
+            help_ = f'<span class="help" id="{e(fid)}-help">{e(fd["help"])}</span>' if fd.get("help") else ""
+            ids = " ".join(x for x in (f"{fid}-help" if help_ else "", f"{fid}-err" if problem else "") if x)
+            aria = (f' aria-describedby="{e(ids)}"' if ids else "") + (' aria-invalid="true"' if problem else "")
+            req_ = " required" if fd.get("required") else ""
+            val = str(values.get(name, ""))
+            if fd["type"] == "choice":
+                opts = "".join(f'<option value="{e(c)}"{" selected" if c == val else ""}>{e(words)}</option>'
+                               for c, words in fd["choices"])
+                blank = f'<option value=""{" selected" if not val else ""}>Choose one</option>'
+                field = f'<select id="{e(fid)}" name="{e(name)}"{req_}{aria}>{blank}{opts}</select>'
+            elif fd["type"] == "text":
+                field = (f'<textarea id="{e(fid)}" name="{e(name)}" rows="5" maxlength="4000"{req_}{aria}>'
+                         f'{e(val)}</textarea>')
+            else:
+                kind = "email" if name == "email" else "tel" if name == "phone" else "text"
+                field = (f'<input id="{e(fid)}" type="{kind}" name="{e(name)}" maxlength="200" '
+                         f'autocomplete="{e(auto.get(name, "off"))}"{req_}{aria} value="{e(val)}">')
+            rows.append(self._label(fid, label, bool(fd.get("required"))) + help_ + err + field)
+        intro = f'<p>{e(a["description"])}</p>' if a.get("description") else ""
+        return self.page(req, a["label"], self._problems(problems) + intro + (
+            f'<form method="post" action="/ask/{e(a["id"])}" class="card" novalidate>'
+            f'<input type="hidden" name="_submit" value="{e(values.get("_submit") or secrets.token_urlsafe(16))}">'
+            f'{"".join(rows)}<p><button class="btn primary">Send</button></p></form>'))
+
+    def ask(self, req, aid: str) -> str:
+        a = self.ask_kind(aid)
+        f = self.form(req)
+        values = {fd["name"]: f.get(fd["name"], "") for fd in a["fields"]}
+        try:
+            got = self.client.call("ask", {"ask": a["id"], "values": values, "client": req["client"],
+                                           "submit": f.get("_submit", "")})
+        except HubSaid as exc:
+            if exc.status not in (403, 422):
+                raise
+            raise _Page(422, self.ask_form(req, aid, exc.data.get("problems") or [str(exc)],
+                                           {**values, "_submit": f.get("_submit", "")})) from None
+        self.redirect(f"/done/{urllib.parse.quote(got['done'])}")
 
     # --- someone new
     def new_form(self, req, problems=(), values=None) -> str:

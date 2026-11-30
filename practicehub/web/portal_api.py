@@ -162,7 +162,12 @@ def op_done(p: Portal, data: dict) -> dict:
     person = None
     if data.get("session"):
         person = _session(p, data)["record"]
-    return p.answer(person, _s(data, "id"))
+    try:
+        return p.answer(person, _s(data, "id"))
+    except NotFound:
+        if person is None:
+            raise
+        return p.answer(None, _s(data, "id"))  # a form anyone may send (an ask), sent while signed in
 
 
 def op_upload(p: Portal, data: dict) -> dict:
@@ -197,6 +202,19 @@ def op_register(p: Portal, data: dict) -> dict:
     return {"done": p.once(None, _s(data, "submit"), "register", go)}
 
 
+def op_ask(p: Portal, data: dict) -> dict:
+    aid = _s(data, "ask")
+    p.ask_kind(aid)
+    values = data.get("values") if isinstance(data.get("values"), dict) else {}
+    values = {str(k)[:64]: str(v)[:4000] for k, v in values.items()}
+    client = _s(data, "client") or None
+
+    def go():
+        p.ask(aid, values, client=client)
+        return {"ask": aid}  # what the page shows: never the record it became
+    return {"done": p.once(None, _s(data, "submit"), "ask", go)}
+
+
 OPS = {"config": op_config, "sign-in": op_sign_in, "code": op_code, "session": op_session, "sign-out": op_sign_out,
        "me": op_me, "slots": op_slots, "book": op_book, "cancel": op_cancel, "done": op_done,
-       "register": op_register, "upload": op_upload}
+       "register": op_register, "upload": op_upload, "ask": op_ask}

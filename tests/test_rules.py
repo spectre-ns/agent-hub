@@ -8164,6 +8164,26 @@ def test_a_move_that_does_a_step_gives_the_work_it_sets_going_to_the_people_its_
     assert hub.engine.item(item_for(hub, run, "file"))["assignee"] == "dr-liam"
 
 
+def test_a_step_s_moves_are_a_person_s_by_hand_never_an_agent_s(hub):
+    """Rule: the states an open step lists in ``moves`` (a correction, stepping out: Lost, Doing) are a person's to
+    move the record to, by hand. An agent holding the step's role does the work and makes only the moves of its own
+    edges, by its answer: a hand move to one of them, on the record's page or by an edit, is refused to it in words,
+    even one whose approved profile lets it write records directly. A person with the role makes it as before."""
+    _jobs(hub)
+    amara = M(hub, "dr-amara")
+    hub._create_member(amara, {"id": "job-agent", "kind": "agent", "name": "Job agent", "sponsor": "dr-amara",
+                               "roles": ["physician"], "profile": {"model": "standin", "direct_writes": True}})
+    agent = M(hub, "job-agent")
+    ref, run = _job(hub)
+    for move in (lambda: hub.move_record(agent, ref, "doing"),
+                 lambda: hub.update_record(agent, ref, {"status": "doing"})):
+        with pytest.raises(Denied, match="a person's to do, by hand"):
+            move()
+    assert hub.records.read(*ref.split("/"))["status"] == "open"
+    hub.move_record(amara, ref, "doing")
+    assert hub.records.read(*ref.split("/"))["status"] == "doing"
+
+
 def test_a_move_that_does_a_step_is_judged_on_the_record_it_found_not_on_what_its_own_write_fills(hub):
     """Rule: a step that is not for the record's editors (``not_by = ["record.editors"]``), done by a move, is refused
     to whoever wrote or changed the record before that move. The fields the move itself writes (what it asks for,

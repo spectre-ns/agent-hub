@@ -491,7 +491,8 @@ make that move now:
 
 A correction open from every state (`from = ["*"]`) stays anyone's who may write the record. A person's work, or a
 wait, may list `moves = ["<state>", ...]`: the states a person may move the record to by hand while it is open
-(starting the work, stepping out of a visit and back).
+(starting the work, stepping out of a visit and back). Only a person makes them: an agent doing the work, or holding
+its role, moves the record only along the work's own edges, by its answer.
 
 **A write that is not a move can start the work again.** A record type names its workflow with
 `workflow = { id = "...", when = "...", again = "..." }`. Take a write that does not move the record, such as a lab

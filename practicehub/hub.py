@@ -4870,6 +4870,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     if t["by"] == "workflow" and not self._by_workflow(member, run_id) and _signature is None:
                         raise Denied(f"only a workflow moves a {rt.label.lower()} to {new!r}")
                     why = self.state_move_refusal(rt, ref, t, after, run_id) if _signature is None else None
+                    if why is None and _signature is None and member.get("kind") == "agent" \
+                            and not self._by_workflow(member, run_id) \
+                            and self.state_move_waited_on(rt, ref, after, new) == "moves":
+                        # a state the open work lists in ``moves`` is a person's to move it to, by hand
+                        why = (f"moving it to {rt.state_label(new).lower()} while its work is open is a person's "
+                               f"to do, by hand")
                     if why:
                         raise Denied(why)
                     early = self.move_not_open_yet(rt, t, before, member, run_id)
