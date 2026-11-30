@@ -27,11 +27,13 @@ name = "Product lifecycle"
 #  data class and a requirements view; a change order also changes requirements, held and released as its parts are.
 # 8: the trace names each requirement's verification and how it ended: a requirement keeps the latest
 #  verification of it and its result (planned, run, passed, failed), written by plm-verification.
-# 9: a change order, a requirement and a verification are named without their state; it is shown beside them.
+# 9: a change order, a requirement and a verification are named without their state; it is shown beside them;
+#  why a requirement is made obsolete or a change cancelled is given in that move, not on the edit form.
 version = "9"
 changes = """A change order is named by its title ("Stronger mouthpiece wall"), and a requirement or a verification
 that names none by its kind and title, no longer with its state (or a verification's result) in brackets after it: the
-name stays the same as the record moves, and its state is shown beside it, as every record's is."""
+name stays the same as the record moves, and its state is shown beside it, as every record's is. Why a requirement
+is made obsolete, or a change order cancelled, is given in that move, no longer offered on the edit form."""
 summary = "Change orders that take parts, their bills of materials and requirements to a new revision, and the verifications that show requirements are met."
 shortcuts = ["ChangeOrder", "Part", "Requirement", "Verification"]
 requires = ["dms", "qms", "inventory>=7"]   # inventory 7 has the bill of materials and the held part

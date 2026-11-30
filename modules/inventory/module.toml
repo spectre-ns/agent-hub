@@ -28,13 +28,16 @@ name = "Inventory"
 # 11: what is in force, and what was measured with. A policy signed says every control its level turns on; a
 #  nonconformance's containment keeps when and how each lot was held; a test result names the equipment it was
 #  measured with, checked in service and in calibration on the day it was tested.
-# 12: a receipt says who received it and from whom; a policy's switches left empty say they take its level's.
+# 12: a receipt says who received it and from whom; a policy's switches left empty say they take its level's; a
+#  reason a move asks for is given in that move, not on the edit form.
 version = "12"
 changes = """A goods receipt names who received it (Received by, set by its Receive move; its stock move is labelled
 Stock move) and, received against an order that names none, its order's supplier as a record, so the receipt and the
 quality view say who supplied it. A switch of an inventory policy left empty says it takes its level's setting ("As its
 level sets") on its form and its page, and each one's help says what each level sets; a tolerance reads 0 %, not
-0.00 %. What is in force is unchanged. Receipts written before keep their fields: they get these at their next
+0.00 %. Why a part was made obsolete, a receipt or order cancelled, an order closed short, a supplier suspended or
+disqualified, or a test result or nonconformance voided is given in that move, no longer offered on the edit form or
+written by hand. What is in force is unchanged. Receipts written before keep their fields: they get these at their next
 receipt."""
 summary = "Parts and what they are made of, the lots that hold them, where they are kept, and the moves and builds that change them."
 requires = []

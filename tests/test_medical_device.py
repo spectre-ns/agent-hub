@@ -711,6 +711,23 @@ def test_the_trace_names_each_input_s_part_what_satisfies_it_and_how_its_verific
     assert trace()[1:] == (weighing, "passed", "verified")
 
 
+def test_why_a_part_or_input_is_made_obsolete_is_given_in_that_move_never_on_the_edit_form(company):
+    """A reason a move asks for (why a part is made obsolete, an order closed short, a project cancelled) is given in
+    that move: neither the edit form nor a plain edit writes it."""
+    from practicehub import schema
+    hub = company
+    asked = {("Part", "obsolete_reason"): "Make obsolete", ("Requirement", "obsolete_reason"): "Make obsolete",
+             ("PurchaseOrder", "close_reason"): "Close short", ("Supplier", "suspend_reason"): "Suspend",
+             ("ChangeOrder", "cancel_reason"): "Cancel", ("DesignProject", "cancel_reason"): "Cancel the project"}
+    for (rtype, name), move in asked.items():
+        rt = hub.record_type(rtype)
+        assert name not in {f["name"] for f in schema.form_fields(rt)}, rtype
+        assert schema.decided_by_move(rt)[name] == [move], rtype
+    part = _ref("Part", hub.records.search("Part", limit=1)[0])
+    with _refused("Why it is obsolete is given by the move that asks for it (Make obsolete), not written by hand"):
+        hub.update_record(hub.member("omar"), part, {"obsolete_reason": "Replaced."})
+
+
 def test_a_change_to_an_approved_input_waits_for_the_change_board_and_approved_holds_it_for_its_next_revision(company):
     """The demo's change in progress (ISO 13485 7.3.9): June raised a change order to tighten the Mini's volume
     accuracy and sent it for review. Until the board approves it the requirement stands as approved, and June, who

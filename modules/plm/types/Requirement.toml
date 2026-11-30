@@ -147,6 +147,7 @@ show = true
 name = "obsolete_reason"
 label = "Why it is obsolete"
 type = "text"
+by = "move"   # given only in the move that asks for it: never on the edit form
 
 [lifecycle]
 field = "status"
