@@ -365,8 +365,11 @@ physicians", "Ask a nurse to call the patient"):
 
 - **The work section** has a block for the latest move (a person's, with any moves that followed on from it by
   themselves, each as "Then, “<edge label>”"): every automation on the edge that was taken, with its outcome
-  (done, did not go through, waiting on the one that did not, or a message's status: waiting to be sent, sent, not
-  delivered), and each record it started with its state and who holds its work now. Automations on edges not
+  (what it did in its own words, else done; did not go through; waiting on the one that did not; or a message's
+  status: waiting to be sent, sent, not delivered), and each record it started or made with its state and who holds
+  its work now. An action's own words are its output's `summary` ("Asked 2 people to read it."), a record named in
+  them a link; the records it made are those its output names, under any key (`reference`, or its own, as crm's
+  `made`), that its run made while it ran, never one it only names. Automations on edges not
   taken, and those skipped by their own `when`, are not listed. The block stays on a closed record while what it
   started is open, refreshes itself while anything is still going on (`GET /records/<Type>/<id>/activity`, with a
   Refresh link without JavaScript), and folds to one line once settled.
@@ -392,7 +395,8 @@ physicians", "Ask a nurse to call the patient"):
 
 What a member may not see stays out: an automation they may not see folds to "a step you may not see", work they
 may not see folds to a line with its data class and a count, and a started record of a type they may not read keeps
-its kind, state and holder but not its title or a link. Which way a record left a state is what the work there
+its kind, state and holder but not its title or a link. An automation's own words, like what went wrong, are not
+shown for a run a directive withholds from the member. Which way a record left a state is what the work there
 decided, so who may not see that work is told where the record went (that is the record's own history) but not the
 edge's name, who chose it, or the ways out it was chosen over (`Viewer.edge_visible`).
 

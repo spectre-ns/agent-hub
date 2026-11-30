@@ -9943,6 +9943,48 @@ def test_a_started_record_of_a_type_the_member_may_not_read_is_never_named_or_li
     assert mine["ref"] == theirs["ref"] and mine["readable"] is True
 
 
+def test_an_automation_says_what_it_did_in_its_own_words_and_names_only_what_it_made(hub, monkeypatch):
+    """Rule: what a move ran says, of each automation that is done, what it did in its own words (its output's
+    ``summary``), a record named in them a link, and under it the records it made or started, whatever its output
+    calls them (``ActivityMixin._started_by_step``): never one it only names. Its words, like what went wrong, are
+    not given for a step the member may not see, nor for a run a directive withholds from them."""
+    from conftest import follow_up_run
+    from practicehub import engine as engmod
+    from practicehub.web.server import App
+    from tests.test_clinic_records import _flagged_review
+    start = engmod.CORE_ACTIONS["workflow.start"]
+
+    def start_and_say(engine, run, step, params, actor):  # an action that says what it did, and names the patient
+        out = start(engine, run, step, params, actor)
+        assert str(params["record"]).startswith("Patient/")
+        return {**out, "patient": params["record"], "summary": f"Asked a nurse to call about {run['record']}."}
+    monkeypatch.setitem(engmod.CORE_ACTIONS, "workflow.start", start_and_say)
+    run, ref = _flagged_review(hub, "call-patient", "please call")
+    amara, noor = M(hub, "dr-amara"), M(hub, "noor")
+    fu = follow_up_run(hub, run)
+    words = f"Asked a nurse to call about {ref}."
+
+    def ran(member):
+        (m,) = [m for m in hub.record_activity(member, ref) if m["edge"] == "call-patient"]
+        return {r["step"]: r for r in m["ran"]}
+
+    def history(member):
+        return [s["said"] for st in hub.record_journey(member, ref)["stages"] for mv in st["moves"]
+                for s in mv.get("steps") or [] if s["title"] == "Ask a nurse to call the patient"]
+    mine = ran(amara)
+    assert mine["follow-up"]["said"] == words and history(amara) == [words]
+    assert [s["ref"] for s in mine["follow-up"]["started"]] == [fu["record"]]  # not the patient it only names
+    assert mine["call-patient-noted"]["said"] is None and mine["call-patient-filed"]["said"] is None
+    app = App(hub, dev=False)
+    block = app._activity_html(amara, ref, "/x")
+    assert f"Asked a nurse to call about {app._ref_html(amara, ref)}." in block
+    assert block.count("✓</span> <span class=\"ra-word\">done</span>") == 2  # the two that say nothing of their own
+    assert ran(noor)["follow-up"]["said"] == words  # a nurse reads results
+    _lockbox(hub, hub.records.read(*ref.split("/"))["subject"]["reference"], withhold_classes=["clinical"])
+    assert ran(noor)["follow-up"]["said"] is None and history(noor) == [None]
+    assert words not in app._activity_html(noor, ref, "/x")
+
+
 def test_every_run_is_written_with_every_field_a_run_has(worked):
     """A run is one shape, whoever makes it: a workflow started, and the five runs the hub's own notices hang on
     (an event no workflow took, an emergency access, a member's account, a change waiting for approval, a

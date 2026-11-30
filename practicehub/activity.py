@@ -5,8 +5,8 @@ Nothing stores a move as such. A workflow written as states and edges compiles e
 with ``on_edge`` and ends the edge with an arrive step (``states.ARRIVE``); within one run each step runs once, so
 ``(run, edge)`` names a move. ``Hub.record_activity`` reads the moves of every run about a record, oldest first, from
 the runs' pinned workflow versions, their step states and outputs, the track and the outbox. What the viewer may not
-see is marked, never given: a hidden automation carries no title, error or started records; a started record of a
-type they may not read is ``readable`` False (the page then names and links nothing).
+see is marked, never given: a hidden automation carries no title, words, error or started records; a started record
+of a type they may not read is ``readable`` False (the page then names and links nothing).
 """
 from __future__ import annotations
 
@@ -24,9 +24,12 @@ class ActivityMixin:
         """Every move of ``ref`` (over runs about it, of any status), oldest first, each with what it ran::
 
             {"run", "edge", "label", "to", "seq", "at", "who", "after_person",
-             "ran": [{"step", "title", "state", "at", "error", "hidden", "started", "message", "message_id",
+             "ran": [{"step", "title", "state", "at", "error", "said", "hidden", "started", "message", "message_id",
                       "message_why"}],
              "settled"}
+
+        ``said`` is what an automation that is done says it did in its own words (its output's ``summary``), else
+        None; ``started`` the records it started or made (``_started_by_step``).
 
         ``label`` is "" when the viewer may not know which way the record left its state (``Viewer.edge_visible``).
         ``state`` is done, failed, held (pending behind a failed one, or behind a job, while the run still runs),
@@ -105,12 +108,13 @@ class ActivityMixin:
                 output = (run.get("ctx") or {}).get(sid)
                 if state == "done" and isinstance(output, dict) and output.get("unchanged"):
                     continue  # it changed nothing (``act_record_update``): nothing to tell
-                started = self._started_by_step(viewer, run, output, _action(wf, sid))
+                started = self._started_by_step(viewer, run, output, _action(wf, sid), mine)
                 msg = self._message_of(viewer, output) or {}
                 message = msg.get("status")
                 if message in _UNSENT or any(s["status"] == "running" for s in started):
                     settled = False
                 ok = view.step_visible(wf, sid)[0]
+                said = said_of(output) if state == "done" and ok and not withheld else None
                 try:
                     title = wf.step(sid).title or sid
                 except KeyError:
@@ -120,7 +124,7 @@ class ActivityMixin:
                             "since": (steps.get(sid) or {}).get("started_at") if ok else None,
                             "ms": (steps.get(sid) or {}).get("ms") if ok else None,
                             "at": mine[-1]["at"] if mine else None,
-                            "error": error if ok and not withheld else None, "hidden": not ok,
+                            "error": error if ok and not withheld else None, "said": said, "hidden": not ok,
                             "started": [{k: s[k] for k in ("ref", "run", "readable")} for s in started] if ok else [],
                             "message": message if ok else None, "message_id": msg.get("id") if ok else None,
                             "message_why": msg.get("why") if ok and not withheld else None})
@@ -175,29 +179,47 @@ class ActivityMixin:
                     best, at = step.state, seq
         return best
 
-    def _started_by_step(self, viewer, run: dict, output, action: str | None = None) -> list[dict]:
-        """The records an automation started, from its output: a run it started (``run_id``) and the record it
-        walks, or a record it made (``reference``, made by this run: not one it only updated) and the run walking
-        it. Inside ``each`` for an automation done once per item. Each ``{ref, run, readable, status}``."""
+    def _started_by_step(self, viewer, run: dict, output, action: str | None = None,
+                         events: list | None = None) -> list[dict]:
+        """The records an automation started, from its output, in the order it names them: a run it started
+        (``run_id``) and the record it walks, and each record it made and names under any key, as a reference or a
+        list of them (``reference``, or a key of the action's own), with the run walking it. Made means this
+        run's track says the record was made while the automation ran (``events``: the step's own; from what set its
+        ``action.ran`` going to that event): never one it only updated or names in passing, nor the run's own record.
+        Inside ``each`` for an automation done once per item. Each ``{ref, run, readable, status}``."""
         if not isinstance(output, dict):
             return []
         outs = output.get("each") if isinstance(output.get("each"), list) else [output]
-        found: list[dict] = []
-        seen: set = set()
+        picks: list[tuple[str, str]] = []  # ("run", run id) or ("ref", a reference), as the output names them
         for o in outs:
             if not isinstance(o, dict):
                 continue
-            row = None
-            ref = None
             if o.get("run_id"):
-                row = self.db.runs.get(o["run_id"])
+                picks.append(("run", o["run_id"]))
+            if action == "record.update":
+                continue
+            for v in o.values():
+                picks += [("ref", x) for x in (v if isinstance(v, list) else [v])
+                          if isinstance(x, str) and "/" in x and x != run.get("record")]
+        made: set = set()
+        refs = list(dict.fromkeys(x for k, x in picks if k == "ref"))
+        if refs:
+            ran = [ev for ev in events or [] if ev.get("action") == "action.ran"]
+            lo = min((ev["cause"] for ev in ran if ev.get("cause") is not None), default=None)
+            hi = max((ev["seq"] for ev in ran), default=None)
+            made = {ev["subject"] for ev in self.db.events.find({"action": "record.created", "run_id": run["id"],
+                                                                  "subject": {"$in": refs}})
+                    if (lo is None or ev["seq"] > lo) and (hi is None or ev["seq"] < hi)}
+        found: list[dict] = []
+        seen: set = set()
+        for kind, x in picks:
+            if kind == "run":
+                row = self.db.runs.get(x)
                 if row is None:
                     continue
                 ref = row.get("record")
-            elif action != "record.update" and isinstance(o.get("reference"), str) and "/" in o["reference"] \
-                    and o["reference"] != run.get("record") and self.db.events.exists(
-                    {"action": "record.created", "subject": o["reference"], "run_id": run["id"]}):
-                ref = o["reference"]
+            elif x in made:
+                ref = x
                 row = self.db.runs.find_one({"record": ref, "ctx.run.parent": run["id"]}, sort="created_at") \
                     or self.db.runs.find_one({"record": ref}, sort="created_at")
             else:
@@ -246,6 +268,12 @@ class ActivityMixin:
         why = row.get("note") if worst["status"] in ("failed", "refused") else None
         worst["why"] = (str(why) if why and viewer is not None and self.may_read_message(viewer, row) else None)
         return worst
+
+
+def said_of(output) -> str | None:
+    """What an automation says it did, in its own words: its output's ``summary`` (an action's sentence), else None."""
+    s = output.get("summary") if isinstance(output, dict) else None
+    return s.strip() if isinstance(s, str) and s.strip() else None
 
 
 def _action(wf, sid: str) -> str | None:

@@ -262,12 +262,12 @@ class RecordWork:
                 + "".join(body) + live + "</details></section>")
 
     def _ran_list_html(self, me, ran: list[dict]) -> str:
-        """What one move ran, one line per automation: its title and, in words, done, did not go through (with what
-        went wrong) or waiting on the one that did not; a message's own status (waiting to be sent, sent, not
-        delivered); and under it each record it started, as it is now: its state and where its own work is (Done,
-        Stopped, Stuck, or who holds it and when it is due). One the member may not read keeps its kind, state and
-        holder but neither its title nor a link. Automations kept from the member fold to one line. Shared by the
-        work section's block and the History tab."""
+        """What one move ran, one line per automation: its title and, in words, what it did (its own words, ``said``,
+        else done), did not go through (with what went wrong) or waiting on the one that did not; a message's own
+        status (waiting to be sent, sent, not delivered); and under it each record it started or made, as it is now:
+        its state and where its own work is (Done, Stopped, Stuck, or who holds it and when it is due). One the member
+        may not read keeps its kind, state and holder but neither its title nor a link. Automations kept from the
+        member fold to one line. Shared by the work section's block and the History tab."""
         hub, viewer = self.hub, Viewer(self.hub, me)
         failed = next((r for r in ran if r.get("state") == "failed"), None) \
             or next((r for r in ran if r.get("state") in ("running", "queued")), None)
@@ -305,8 +305,9 @@ class RecordWork:
                         f'<span class="ra-word{" bad" if bad else ""}">{word}</span>')
                 if r.get("message_why") and bad:
                     said += f' <span class="muted small">{e(str(r["message_why"])[:200])}</span>' 
-            else:
-                said = '<span class="ra-mark" aria-hidden="true">✓</span> <span class="ra-word">done</span>'
+            else:  # done: in the automation's own words when it gives any
+                words = self._said_html(me, str(r["said"])) if r.get("said") else "done"
+                said = f'<span class="ra-mark" aria-hidden="true">✓</span> <span class="ra-word">{words}</span>'
                 if r.get("ms") is not None:  # a job that ran by itself: how long it took
                     took = f'{r["ms"] / 1000:.1f} s' if r["ms"] >= 1000 else "under a second"
                     said += f' <span class="muted small">in {e(took)}</span>'
@@ -321,6 +322,18 @@ class RecordWork:
             lines.append(f'<li class="muted ra-hidden">{"a step" if hidden == 1 else f"{hidden} steps"} '
                          f'you may not see</li>')
         return f'<ul class="plain ra-list">{"".join(lines)}</ul>' if lines else ""
+
+    def _said_html(self, me, said: str) -> str:
+        """An automation's own words, escaped, each reference to a record in them a link named in words
+        (``_ref_html``: its title, or its kind for a member who may not read it)."""
+        out, at = [], 0
+        for m in self.REF_RE.finditer(said):
+            ref = m.group(0).rstrip("._-")  # the sentence's own stop is not part of the reference
+            link = self._ref_html(me, ref)
+            if link:
+                out += [e(said[at:m.start()]), link]
+                at = m.start() + len(ref)
+        return "".join(out) + e(said[at:])
 
     def _started_html(self, me, s: dict, viewer) -> str:
         """One record a move started, as it is now (``started_from``'s words for it)."""
