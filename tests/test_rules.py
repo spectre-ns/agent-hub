@@ -4507,7 +4507,8 @@ def test_a_policy_is_never_looser_than_its_level_and_loosening_it_takes_a_second
 
 def test_a_part_is_approved_before_use_when_the_policy_asks_and_never_by_its_writer(stock):
     hub, rana, amara = stock, M(stock, "rana"), M(stock, "dr-amara")
-    _policy(hub, rana, "regulated")
+    # part approval alone (at regulated a delivery also comes in only on a goods receipt: test_inventory_levels.py)
+    _policy(hub, rana, "tracked", part_approval=True)
     part = hub.create_record(rana, "Part", {"code": "IV-1", "name": "IV set", "tracking": "lot"})
     ref = f"Part/{part['id']}"
     assert hub.records.read("Part", part["id"])["status"] == "draft"

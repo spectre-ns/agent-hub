@@ -1,0 +1,110 @@
+id = "inventory-supplier"
+title = "Approve a supplier"
+summary = """A supplier proposed for approval is checked (it says what it is approved for and until when, and the
+parts its sources list are written on it), then quality signs it: approved for that scope and those parts until that
+date, by someone other than whoever wrote it when the policy asks for a second person. One sent back is listed again,
+with the reason. Below the regulated level nothing asks for it: a supplier is just listed."""
+record = "Supplier"
+
+# The Supplier type names this workflow: a supplier moved to proposed is walked by it, and its status is this work's
+# position. Written as the supplier's states and the edges between them (practicehub/states.py), listed in the order a
+# pass goes through them. Sent back, it is listed again, which ends the pass; proposed again, the next run walks it.
+# A suspension, a revision and a disqualification are moves people make by hand, outside this work.
+
+[start]
+to = "proposed"
+label = "Proposed"
+
+[[start.do]]
+id = "policy"
+title = "Read the inventory policy in force"
+action = "inventory.policy"
+
+[[start.do]]
+id = "check"
+title = "Check the proposal and list the parts it covers"
+action = "inventory.supplier-check"
+
+[[start.do]]
+id = "refused"
+title = "List it again: it cannot be approved as it is"
+when = "not check.ok"           # inventory.supplier-check wrote why on the supplier
+to = "listed"
+
+[[state]]
+id = "listed"
+label = "Listed"
+tone = "waiting"
+
+[[state]]
+id = "proposed"
+label = "Proposed"
+tone = "attention"
+
+# Two alternative pieces of work, as the policy's sign-off says: by someone other than whoever wrote the supplier as it
+# stands (second), or by them too (a one-person shop that still approves its suppliers). A gate nobody may take would
+# block for good.
+[[state.work]]
+id = "approve"
+title = "Approve the supplier"
+kind = "gate"
+role = "stock-quality"
+signer = "person"
+when = "policy.signoff == 'second'"
+not_by = ["record.editors"]
+meaning = "I approve this supplier for the scope and parts listed, until the date given"
+context = ["record:inventory"]
+due = "10d"
+instructions = """Read how it was evaluated (its evaluation, its certificate, its quality agreement), what it is
+proposed for and the parts listed. Approve it for that scope and those parts until the date given, or send it back
+with what is missing. Someone other than whoever wrote it approves it."""
+
+[[state.work]]
+id = "approve-own"
+title = "Approve the supplier"
+kind = "gate"
+role = "stock-quality"
+signer = "person"
+when = "policy.signoff != 'second'"
+meaning = "I approve this supplier for the scope and parts listed, until the date given"
+context = ["record:inventory"]
+due = "10d"
+instructions = """Read how it was evaluated (its evaluation, its certificate, its quality agreement), what it is
+proposed for and the parts listed. Approve it for that scope and those parts until the date given, or send it back
+with what is missing."""
+
+[[edge]]
+id = "approve"
+label = "Approve"
+from = "proposed"
+to = "approved"
+
+[[edge.do]]
+id = "approved-on"
+title = "Note the day it was approved"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+approved_on = "{{run.today}}"
+return_reason = ""
+
+[[edge]]
+id = "send-back"
+label = "Send back"
+from = "proposed"
+to = "listed"                   # listed again: proposed again, the next run walks it
+
+[[edge.do]]
+id = "sent-back"
+title = "Write why it was sent back on the supplier"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+return_reason = "{{approve.comment}}{{approve-own.comment}}"
+
+[[state]]
+id = "approved"
+label = "Approved"
+tone = "done"

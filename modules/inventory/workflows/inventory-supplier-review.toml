@@ -1,0 +1,152 @@
+id = "inventory-supplier-review"
+title = "Review a supplier before its approval lapses"
+summary = """Sixty days before an approved supplier's approval lapses, a purchaser evaluates it (its deliveries, what
+was rejected, its certificate) and quality renews it for another year or suspends it. One nobody reviews in time
+lapses on its date all the same: nothing more is ordered or received from it."""
+record = "Supplier"
+
+# A companion, started by the clock: the supplier's status belongs to inventory-supplier and to the moves people make.
+# Its states are none of the supplier's statuses: they are this run's own stops (the run keeps where it is). Starting,
+# it notes the approval date it was asked for (review_asked), so each approval is reviewed once; a renewal moves that
+# date on a year, and the next review comes sixty days before it. Suspending is the supplier's own hand move, made
+# here with the reason.
+
+[trigger]
+schedule = "daily 07:00"
+for_each = "Supplier"
+where = "record.status == 'approved' and record.approved_until != null and record.approved_until <= run.today + 60d and record.review_asked != record.approved_until"
+
+[start]
+to = "evaluate"
+label = "Due for review"
+
+[[start.do]]
+id = "asked"
+title = "Note that the review was asked for"
+action = "record.update"
+[start.do.params]
+ref = "{{run.record}}"
+[start.do.params.set]
+review_asked = "{{record.approved_until}}"
+
+[[start.do]]
+id = "policy"
+title = "Read the inventory policy in force"
+action = "inventory.policy"
+
+[[state]]
+id = "evaluate"
+label = "Due for review"
+tone = "attention"
+
+[[state.work]]
+id = "evaluate"
+title = "Evaluate the supplier"
+kind = "task"
+role = "purchaser"
+context = ["record:inventory"]
+due = "21d"
+escalate_to = "inventory-manager"
+instructions = """The supplier's approval lapses on its approved-until date. Say how it has done since it was approved:
+its deliveries (on time, complete), what was rejected or held at receiving and why, and whether its certificate and
+quality agreement still hold."""
+
+[[state.work.fields]]
+name = "evaluation"
+label = "Evaluation"
+type = "text"
+required = true
+
+[[edge]]
+id = "evaluated"
+label = "Evaluated"
+from = "evaluate"
+to = "decide"
+
+[[edge.do]]
+id = "noted"
+title = "Write the evaluation on the supplier"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+evaluation = "{{evaluate.evaluation}}"
+
+[[state]]
+id = "decide"
+label = "Evaluated"
+tone = "attention"
+
+# Two alternative pieces of work, as the policy's sign-off says: by someone other than whoever evaluated it (second),
+# or by them too (one person).
+[[state.work]]
+id = "renew"
+title = "Renew or suspend the supplier's approval"
+kind = "gate"
+role = "stock-quality"
+signer = "person"
+when = "policy.signoff == 'second'"
+not_by = ["evaluate"]
+meaning = "I renew this supplier's approval for the scope and parts listed, for another year"
+meanings = { suspend = "I suspend this supplier: nothing more is ordered or received from it" }
+context = ["record:inventory"]
+due = "14d"
+escalate_to = "stock-quality"
+instructions = """Read the evaluation. Renew the approval for a year from the date it lapses, or suspend the supplier
+(say why): nothing more is ordered or received from it until it is approved again. Someone other than whoever
+evaluated it decides."""
+
+[[state.work]]
+id = "renew-own"
+title = "Renew or suspend the supplier's approval"
+kind = "gate"
+role = "stock-quality"
+signer = "person"
+when = "policy.signoff != 'second'"
+meaning = "I renew this supplier's approval for the scope and parts listed, for another year"
+meanings = { suspend = "I suspend this supplier: nothing more is ordered or received from it" }
+context = ["record:inventory"]
+due = "14d"
+instructions = """Read the evaluation. Renew the approval for a year from the date it lapses, or suspend the supplier
+(say why): nothing more is ordered or received from it until it is approved again."""
+
+[[edge]]
+id = "renew"
+label = "Renew for a year"
+from = "decide"
+to = "renewed"
+
+[[edge.do]]
+id = "renewal"
+title = "Move the approval on a year"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+approved_until = "{{record.approved_until + 1y}}"
+
+[[edge]]
+id = "suspend"
+label = "Suspend"
+from = "decide"
+to = "not-renewed"
+
+[[edge.do]]
+id = "suspension"
+title = "Suspend the supplier"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+status = "suspended"
+suspend_reason = "Not renewed at its periodic review. {{renew.comment}}{{renew-own.comment}}"
+
+[[state]]
+id = "renewed"
+label = "Renewed"
+tone = "done"
+
+[[state]]
+id = "not-renewed"
+label = "Suspended"
+tone = "ended"

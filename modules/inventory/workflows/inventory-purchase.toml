@@ -1,0 +1,202 @@
+id = "inventory-purchase"
+title = "Order stock"
+summary = """A purchase order submitted is checked (the supplier and the parts may be bought from, the purchasing
+requirements are written when the policy asks for them) and its lines frozen. Under a policy that orders through
+approved orders (regulated) someone other than its author approves it; then a purchaser places it with the supplier.
+Goods receipts against its lines count what comes in: it completes when every line has, or is closed short."""
+record = "PurchaseOrder"
+
+# The PurchaseOrder type names this workflow: making an order starts it, and its status is this work's position.
+# Written as the order's states and the edges between them (practicehub/states.py), listed in the order a pass goes
+# through them. Sent back (refused by the check, not approved, or its supplier lapsed before it was placed), it goes
+# to draft, which ends the pass; the next run walks it again. Below the regulated level an order needs no approval:
+# checked, it is ready to place.
+
+[start]
+to = "draft"
+label = "Written"
+
+[[state]]
+id = "draft"
+label = "Draft"
+tone = "active"
+
+[[state.work]]
+id = "submit"
+title = "Write the order and submit it"
+kind = "wait"
+until = "record.status != 'draft'"
+instructions = """Say who it is from, what is ordered (part, quantity, unit price) and what the supplier must meet,
+then submit it on its page."""
+
+[[edge]]
+id = "cancel"
+label = "Cancelled"
+from = "draft"
+to = "cancelled"
+when = "record.status == 'cancelled'"
+
+[[edge]]
+id = "submit"
+label = "Submit"
+from = "draft"
+to = "in-approval"
+
+[[edge.do]]
+id = "policy"
+title = "Read the inventory policy in force"
+action = "inventory.policy"
+
+[[edge.do]]
+id = "check"
+title = "Check the order and freeze its lines"
+after = ["policy"]
+action = "inventory.order-check"
+
+[[edge.do]]
+id = "refused"
+title = "Send the order back: it cannot go to the supplier as it is"
+when = "not check.ok"           # inventory.order-check wrote why on the order
+to = "draft"                    # back with its author: the next pass is the next run's
+
+[[edge.do]]
+id = "no-approval"
+title = "Ready to place: the policy asks for no approval"
+when = "check.ok and not policy.po_required"
+to = "approved"
+
+[[state]]
+id = "in-approval"
+label = "In approval"
+tone = "attention"
+
+# Two alternative pieces of work, as the policy's sign-off says: by someone other than its author (second), or by its
+# author too (one person).
+[[state.work]]
+id = "approve"
+title = "Approve the order"
+kind = "gate"
+role = "inventory-manager"
+signer = "person"
+when = "policy.signoff == 'second'"
+not_by = ["record.editors"]
+meaning = "I approve this order: the supplier, the parts, the quantities and the purchasing requirements are right"
+context = ["record:inventory"]
+due = "3d"
+escalate_to = "inventory-manager"
+instructions = """Check who it is from, what is ordered and what the supplier must meet. Approve it, and a purchaser
+places it; or send it back with what to change. Someone other than whoever wrote it approves it."""
+
+[[state.work]]
+id = "approve-own"
+title = "Approve the order"
+kind = "gate"
+role = "inventory-manager"
+signer = "person"
+when = "policy.signoff != 'second'"
+meaning = "I approve this order: the supplier, the parts, the quantities and the purchasing requirements are right"
+context = ["record:inventory"]
+due = "3d"
+instructions = """Check who it is from, what is ordered and what the supplier must meet. Approve it, and a purchaser
+places it; or send it back with what to change."""
+
+[[edge]]
+id = "approve"
+label = "Approve"
+from = "in-approval"
+to = "approved"
+
+[[edge]]
+id = "send-back"
+label = "Send back"
+from = "in-approval"
+to = "draft"                    # back with its author: the next pass is the next run's
+
+[[edge.do]]
+id = "sent-back"
+title = "Write why it was sent back on the order"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+return_reason = "{{approve.comment}}{{approve-own.comment}}"
+
+[[state]]
+id = "approved"
+label = "Ready to place"
+tone = "attention"
+
+[[state.work]]
+id = "place"
+title = "Place the order with the supplier"
+kind = "task"
+role = "purchaser"
+context = ["record:inventory"]
+due = "2d"
+instructions = """Send the order to the supplier as it stands (its lines and purchasing requirements), then say so
+here, with the supplier's reference for it if it gave one."""
+
+[[state.work.fields]]
+name = "supplier_reference"
+label = "Supplier's reference"
+type = "string"
+
+[[edge]]
+id = "place"
+label = "Placed"
+from = "approved"
+to = "placed"
+
+[[edge.do]]
+id = "placing"
+title = "Check the supplier again and note the order placed"
+action = "inventory.order-place"
+[edge.do.params]
+supplier_reference = "{{place.supplier_reference}}"
+
+[[edge.do]]
+id = "lapsed"
+title = "Send the order back: its supplier may no longer be ordered from"
+when = "not placing.ok"         # inventory.order-place wrote why on the order
+to = "draft"
+
+[[state]]
+id = "placed"
+label = "Placed"
+tone = "waiting"
+
+[[state.work]]
+id = "receive"
+title = "Receive what was ordered"
+kind = "wait"
+until = "record.open_lines == 0 or record.status != 'placed'"
+instructions = """Each delivery is a goods receipt against one of its lines. It completes when every line has come in;
+close it short (say why) when the rest will not come."""
+
+[[edge]]
+id = "close-short"
+label = "Closed short"
+from = "placed"
+to = "closed-short"
+when = "record.status == 'closed-short'"
+
+[[edge]]
+id = "complete"
+label = "Everything came in"
+from = "placed"
+to = "complete"
+
+[[state]]
+id = "complete"
+label = "Complete"
+tone = "done"
+
+[[state]]
+id = "closed-short"
+label = "Closed short"
+tone = "done"
+
+[[state]]
+id = "cancelled"
+label = "Cancelled"
+tone = "ended"

@@ -1,0 +1,46 @@
+id = "inventory-purchasing"
+title = "Purchasing"
+summary = "Orders by where they stand, the suppliers and their approvals, and the purchasing work waiting on someone."
+
+[[widget]]
+kind = "board"
+title = "Orders"
+type = "PurchaseOrder"
+where = "record.status != 'cancelled'"
+group_by = "status"
+columns = ["supplier", "expected", "open_lines", "total", "ordered", "return_reason"]
+
+[[widget]]
+kind = "table"
+title = "Suppliers"
+type = "Supplier"
+where = "record.status != 'disqualified'"
+columns = ["name", "status", "scope", "approved_until", "contact", "phone", "return_reason"]
+
+[[widget]]
+kind = "table"
+title = "Sources"
+type = "SupplierPart"
+where = "record.status == 'active'"
+columns = ["part", "supplier", "supplier_code", "manufacturer", "mpn", "lead_time_days", "unit_price"]
+
+[[widget]]
+kind = "table"
+source = "items"
+title = "Orders waiting on someone"
+workflow = "inventory-purchase"
+status = ["open", "claimed"]
+
+[[widget]]
+kind = "table"
+source = "items"
+title = "Supplier approvals waiting"
+workflow = "inventory-supplier"
+status = ["open", "claimed"]
+
+[[widget]]
+kind = "table"
+source = "items"
+title = "Supplier reviews waiting"
+workflow = "inventory-supplier-review"
+status = ["open", "claimed"]

@@ -1,0 +1,307 @@
+id = "inventory-nonconformance"
+title = "Nonconforming stock"
+summary = """The lots a nonconformance names are held at once (containment needs no signature). Whoever investigates
+proposes a disposition, and quality signs it (someone other than whoever reported it, when the policy asks for a
+second person): used as is under a written concession, or found to conform, it is released; returned or scrapped, it
+is posted out; reworked, it stays held until the rework is verified. It is closed once verified, with its corrective
+action linked when one was opened."""
+record = "Nonconformance"
+
+# The Nonconformance type names this workflow: making one starts it, and its status is this work's position. Written
+# as its states and the edges between them (practicehub/states.py), listed in the order a pass goes through them. Its
+# stock changes only by posted stock moves that name it as their authority (inventory.nc-contain, inventory.nc-dispose,
+# inventory.nc-close): under a policy that asks for one (nc_required), the only way held stock leaves quarantine. A
+# disposition that cannot be carried out (the stock changed since, a lot expired, no place to release it into) sends it
+# back to open with the reason, which ends the pass; the next run walks it again. Sent back at its signature or its
+# verification, it goes back to open too. It is not cancelled while it holds stock.
+[start]
+to = "open"
+label = "Reported"
+
+[[start.do]]
+id = "policy"
+title = "Read the inventory policy in force"
+action = "inventory.policy"
+
+[[start.do]]
+id = "contain"
+title = "Hold the stock it names"
+when = "record.status in ['open', 'disposition']"   # reworked or disposed of already: what it held stays as it is
+action = "inventory.nc-contain"
+
+[[start.do]]
+id = "from-disposition"
+title = "Walk it from its disposition"
+when = "record.status == 'disposition'"
+to = "disposition"
+
+[[start.do]]
+id = "from-rework"
+title = "Walk it from rework"
+when = "record.status == 'rework'"
+to = "rework"
+
+[[start.do]]
+id = "from-verification"
+title = "Walk it from verification"
+when = "record.status == 'verification'"
+to = "verification"
+
+[[state]]
+id = "open"
+label = "Open"
+tone = "attention"
+
+[[state.work]]
+id = "investigate"
+title = "Investigate and propose its disposition"
+kind = "wait"
+until = "record.status != 'open'"
+instructions = """Say what was looked into and the cause found, then propose its disposition on its page: use as is
+(write the concession), rework, return to the supplier (its return authorisation), scrap, or not nonconforming after
+all. Name where stock released for use goes when it is held in a quarantine location."""
+
+[[edge]]
+id = "void"
+label = "Voided"
+from = "open"
+to = "void"
+when = "record.status == 'void'"
+
+# Anything else that ends the wait is a disposition proposed.
+[[edge]]
+id = "propose"
+label = "Disposition proposed"
+from = "open"
+to = "disposition"
+
+[[edge.do]]
+id = "checking"
+title = "Hold what it names since, and check the disposition can be carried out"
+action = "inventory.nc-check"
+
+[[edge.do]]
+id = "refused"
+title = "Send it back: its disposition cannot be carried out"
+when = "not checking.ok"        # inventory.nc-check wrote why on it
+to = "open"                     # ends the pass: the next run starts in open
+
+[[state]]
+id = "disposition"
+label = "Disposition"
+tone = "attention"
+
+# Two alternative pieces of work, as the policy's sign-off says: by someone other than whoever reported it (second),
+# or by them too (one person who still records what does not conform). A gate nobody may take would block for good.
+[[state.work]]
+id = "dispose"
+title = "Sign the disposition"
+kind = "gate"
+role = "stock-quality"
+signer = "person"
+when = "policy.signoff == 'second'"
+not_by = ["record.reported_by"]
+meaning = "I approve this disposition of the nonconforming stock"
+meanings = { send-back = "I do not approve this disposition: it is investigated again" }
+context = ["record:inventory"]
+due = "5d"
+escalate_to = "stock-quality"
+instructions = """Check what was found, the investigation and the disposition proposed (the concession, for use as
+is; the return authorisation, for a return). Approve it and the held stock is released, returned or written off as it
+says (reworked stock stays held until the rework is verified); send it back (say why) and it is investigated again.
+Someone other than whoever reported it signs it."""
+
+[[state.work]]
+id = "dispose-own"
+title = "Sign the disposition"
+kind = "gate"
+role = "stock-quality"
+signer = "person"
+when = "policy.signoff != 'second'"
+meaning = "I approve this disposition of the nonconforming stock"
+meanings = { send-back = "I do not approve this disposition: it is investigated again" }
+context = ["record:inventory"]
+due = "5d"
+instructions = """Check what was found, the investigation and the disposition proposed (the concession, for use as
+is; the return authorisation, for a return). Approve it and the held stock is released, returned or written off as it
+says (reworked stock stays held until the rework is verified); send it back (say why) and it is investigated again."""
+
+[[edge]]
+id = "dispose"
+label = "Approve the disposition"
+from = "disposition"
+to = "verification"
+
+[[edge.do]]
+id = "disposing"
+title = "Carry out the disposition"
+action = "inventory.nc-dispose"
+
+[[edge.do]]
+id = "not-disposed"
+title = "Send it back: its disposition can no longer be carried out"
+when = "not disposing.ok"       # inventory.nc-dispose wrote why on it
+to = "open"
+
+[[edge.do]]
+id = "to-rework"
+title = "Rework it"
+when = "disposing.ok and disposing.rework"
+to = "rework"
+
+[[edge]]
+id = "send-back"
+label = "Send back"
+from = "disposition"
+to = "open"
+
+[[edge.do]]
+id = "sent-back"
+title = "Say why it was sent back"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+return_reason = "{{dispose.comment}}{{dispose-own.comment}}"
+
+[[state]]
+id = "rework"
+label = "Rework"
+tone = "active"
+
+[[state.work]]
+id = "rework-stock"
+title = "Rework the stock"
+kind = "task"
+role = "stock-keeper"
+context = ["record:inventory"]
+due = "14d"
+instructions = """Rework the held stock as its disposition says, and say what was done. It stays held until the rework
+is verified."""
+[[state.work.fields]]
+name = "note"
+label = "What was reworked"
+type = "text"
+required = true
+
+[[edge]]
+id = "reworked"
+label = "Reworked"
+from = "rework"
+to = "verification"
+
+[[edge.do]]
+id = "record-rework"
+title = "Write what was reworked on it"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+rework_note = "{{rework-stock.note}}"
+
+[[state]]
+id = "verification"
+label = "Verification"
+tone = "active"
+
+# Verified by quality: reworked stock is inspected again here (someone other than whoever reworked it) and released
+# only once it is closed. Closed with a corrective action only once one is linked.
+[[state.work]]
+id = "verify"
+title = "Verify and close it"
+kind = "gate"
+role = "stock-quality"
+signer = "person"
+when = "policy.signoff == 'second'"
+not_by = ["rework-stock"]
+meaning = "I verified this nonconformance: its disposition was carried out and the stock is as it says"
+meanings = { close-with-ca = "I verified this nonconformance and its corrective action is opened", reopen = "I reopen this nonconformance: it is investigated again" }
+requires_links = [{ rel = "corrective-action", outcomes = ["close-with-ca"] }]
+context = ["record:inventory"]
+due = "14d"
+escalate_to = "stock-quality"
+instructions = """Check its disposition was carried out: what was released, returned or written off, and reworked
+stock inspected again (someone other than whoever reworked it). Close it; close it with a corrective action once the
+corrective action is linked on its page; or reopen it (say why)."""
+
+[[state.work]]
+id = "verify-own"
+title = "Verify and close it"
+kind = "gate"
+role = "stock-quality"
+signer = "person"
+when = "policy.signoff != 'second'"
+meaning = "I verified this nonconformance: its disposition was carried out and the stock is as it says"
+meanings = { close-with-ca = "I verified this nonconformance and its corrective action is opened", reopen = "I reopen this nonconformance: it is investigated again" }
+requires_links = [{ rel = "corrective-action", outcomes = ["close-with-ca"] }]
+context = ["record:inventory"]
+due = "14d"
+instructions = """Check its disposition was carried out: what was released, returned or written off, and reworked
+stock inspected again. Close it; close it with a corrective action once the corrective action is linked on its page; or
+reopen it (say why)."""
+
+[[edge]]
+id = "close"
+label = "Close"
+from = "verification"
+to = "closed"
+
+[[edge.do]]
+id = "closing"
+title = "Release reworked stock and close it"
+action = "inventory.nc-close"
+
+[[edge.do]]
+id = "not-closed"
+title = "Keep it in verification: the reworked stock cannot be released"
+when = "not closing.ok"         # inventory.nc-close wrote why on it
+to = "verification"             # ends the pass: the next run starts in verification
+
+[[edge]]
+id = "close-with-ca"
+label = "Close with corrective action"
+from = "verification"
+to = "closed"
+
+[[edge.do]]
+id = "closing-with-ca"
+title = "Release reworked stock and close it"
+action = "inventory.nc-close"
+
+[[edge.do]]
+id = "not-closed-with-ca"
+title = "Keep it in verification: the reworked stock cannot be released"
+when = "not closing-with-ca.ok"
+to = "verification"
+
+[[edge]]
+id = "reopen"
+label = "Reopen"
+from = "verification"
+to = "open"
+
+[[edge.do]]
+id = "reopened"
+title = "Say why it was reopened"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+return_reason = "{{verify.comment}}{{verify-own.comment}}"
+
+[[state]]
+id = "closed"
+label = "Closed"
+tone = "done"
+
+[[state]]
+id = "void"
+label = "Void"
+tone = "ended"
+
+# A nonconformance that holds stock is not cancelled: the stock would be held with nothing to dispose of it.
+[[on_cancel]]
+id = "still-holds"
+title = "Keep its held stock held"
+when = "record.holds_stock"
+action = "inventory.nc-refuse-cancel"

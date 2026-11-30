@@ -129,3 +129,19 @@ type = "decimal"
 scale = 3
 by = "workflow"
 help = "what counts are measured against: set when it was received or last signed for, so small counts cannot add up to a write-off nobody signed"
+
+[[field]]
+name = "receipt"
+label = "Received by"
+type = "reference"
+target = ["GoodsReceipt"]
+rel = "lot-received-by"
+by = "workflow"
+help = "the goods receipt it came in on: its order line, its supplier and its supplier's lot (a part of it held apart keeps it)"
+
+[[field]]
+name = "tests_passed"
+label = "Every required test passed"
+type = "boolean"
+by = "workflow"
+help = "each test its part requires has a recorded pass on it, and no recorded result failed"

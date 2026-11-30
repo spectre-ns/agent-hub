@@ -1,0 +1,73 @@
+id = "inventory-result"
+title = "Record a test result"
+summary = """A test result on a lot is judged against its test's limits as it is recorded (a measured value within
+them passes, one outside them fails; a check with no limits passes or fails as seen), and the lot's goods receipt then
+counts its tests again: its release is offered once every required test has a recorded pass. A recorded result is
+never edited. A wrong one is voided, with the reason, and the receipt counts its tests again without it."""
+record = "TestResult"
+
+# The TestResult type names this workflow: recording a result starts it, and voiding one starts it once more (the lot
+# is counted without it). Written as the result's states and the edges between them (practicehub/states.py). A result
+# that cannot be judged as it is (no value, a test of another part, its evidence missing) waits in entered with the
+# reason; recording it again walks the edge.
+
+[start]
+to = "recorded"
+label = "Entered"
+
+[[start.do]]
+id = "judge"
+title = "Judge the result against its test's limits"
+action = "inventory.judge"
+
+[[start.do]]
+id = "not-yet"
+title = "Keep it entered: it cannot be judged as it is"
+when = "not judge.ok and not judge.voided"   # inventory.judge wrote why on it
+to = "entered"
+
+[[start.do]]
+id = "was-voided"
+title = "Voided: the lot is counted without it"
+when = "judge.voided"
+to = "voided"
+
+[[state]]
+id = "entered"
+label = "Entered"
+tone = "attention"
+
+[[state.work]]
+id = "complete"
+title = "Complete the result and record it"
+kind = "wait"
+until = "record.status != 'entered'"
+instructions = """Say what was measured (or, for a check with no limits, whether it passed), the equipment it was
+measured with, and attach the evidence the test asks for; then record it on its page."""
+
+[[edge]]
+id = "record"
+label = "Record"
+from = "entered"
+to = "recorded"
+
+[[edge.do]]
+id = "rejudge"
+title = "Judge the result against its test's limits"
+action = "inventory.judge"
+
+[[edge.do]]
+id = "refused"
+title = "Keep it entered: it cannot be judged as it is"
+when = "not rejudge.ok"
+to = "entered"
+
+[[state]]
+id = "recorded"
+label = "Recorded"
+tone = "done"
+
+[[state]]
+id = "voided"
+label = "Voided"
+tone = "ended"

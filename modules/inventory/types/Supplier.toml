@@ -1,0 +1,177 @@
+# Who stock is bought from. Below the regulated level a supplier is only listed: its name and how to reach it. Under a
+# policy that buys from approved suppliers only (regulated, ISO 13485 7.4.1), quality approves it for a scope and the
+# parts its sources list, until a date; an order or a delivery from one not approved, or past that date, is refused.
+# Its approval is reviewed on the clock before it lapses (inventory-supplier-review): renewed for a year, or suspended.
+id = "Supplier"
+key = "SUP"
+label = "Supplier"
+plural = "Suppliers"
+data_class = "inventory"
+title = "{name}"
+flag = "status"
+order = 46
+workflow = { id = "inventory-supplier", when = "record.status == 'proposed'" }
+summary = "Who stock is bought from, and (when the policy asks for it) what it is approved to supply and until when."
+
+[[field]]
+name = "name"
+required = true
+max_length = 200
+
+[[field]]
+name = "contact"
+label = "Contact person"
+max_length = 200
+
+[[field]]
+name = "email"
+max_length = 200
+
+[[field]]
+name = "phone"
+max_length = 60
+
+[[field]]
+name = "address"
+type = "text"
+
+[[field]]
+name = "website"
+max_length = 300
+
+[[field]]
+name = "scope"
+label = "Approved for"
+type = "text"
+help = "what it is approved to supply: the products or services, and any limits on them"
+
+[[field]]
+name = "approved_until"
+label = "Approved until"
+type = "date"
+help = "the approval lapses after this day: nothing more is ordered or received from it until it is reviewed"
+
+[[field]]
+name = "quality_agreement"
+label = "Quality agreement"
+type = "attachment"
+help = "what it has agreed to: the controls it keeps, and what it tells us"
+
+[[field]]
+name = "evidence"
+label = "Evaluation"
+type = "attachment"
+help = "how it was evaluated: an audit report, a questionnaire, its certificate (ISO 13485)"
+
+[[field]]
+name = "change_notification"
+label = "Notifies changes"
+type = "boolean"
+help = "it has agreed to tell us before it changes what it supplies or how it makes it"
+
+[[field]]
+name = "approved_parts"
+label = "Approved parts"
+type = "table"
+by = "workflow"
+help = "the parts it is approved to supply: its sources when it was proposed (a source added since waits for its next approval)"
+
+[[field.column]]
+name = "part"
+type = "reference"
+target = ["Part"]
+rel = "approved-supplier-of"
+required = true
+
+[[field.column]]
+name = "supplier_code"
+label = "Supplier's code"
+max_length = 80
+
+[[field]]
+name = "approved_on"
+label = "Approved on"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "review_asked"
+label = "Review asked for"
+type = "date"
+by = "workflow"
+help = "the approval date its last periodic review was asked for (so it is asked once)"
+
+[[field]]
+name = "evaluation"
+label = "Last evaluation"
+type = "text"
+by = "workflow"
+help = "what the last periodic review found: deliveries, rejections, its certificate"
+
+[[field]]
+name = "return_reason"
+label = "Why it was sent back"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "suspend_reason"
+label = "Why it is suspended"
+type = "text"
+
+[[field]]
+name = "disqualify_reason"
+label = "Why it is disqualified"
+type = "text"
+
+[[field]]
+name = "notes"
+type = "text"
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["listed", "proposed", "approved", "suspended", "disqualified"]
+
+[lifecycle]
+field = "status"
+initial = "listed"
+in_use = "approved"
+locked = ["proposed", "approved"]
+final = ["disqualified"]
+abandoned = { proposed = "listed" }
+
+[[lifecycle.transition]]
+from = ["listed"]
+to = "proposed"
+label = "Propose for approval"
+requires = ["scope", "approved_until"]
+
+# The moves its workflow makes (approve, send back) are the inventory-supplier workflow's edges; only the moves people
+# make by hand are listed here. A suspension is a hand move with a reason (the periodic review makes the same move).
+
+[[lifecycle.transition]]
+from = ["approved"]
+to = "listed"
+label = "Revise"
+comment = true
+
+[[lifecycle.transition]]
+from = ["suspended"]
+to = "listed"
+label = "List again"
+comment = true
+
+[[lifecycle.transition]]
+from = ["listed", "approved"]
+to = "suspended"
+label = "Suspend"
+asks = ["suspend_reason"]
+requires = ["suspend_reason"]
+
+[[lifecycle.transition]]
+from = ["listed", "approved", "suspended"]
+to = "disqualified"
+label = "Disqualify"
+asks = ["disqualify_reason"]
+requires = ["disqualify_reason"]

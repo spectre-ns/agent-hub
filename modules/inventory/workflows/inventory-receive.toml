@@ -1,0 +1,160 @@
+id = "inventory-receive"
+title = "Receive a delivery"
+summary = """A goods receipt is checked against the policy in force (its order line placed, its supplier approved in
+date for the part, nothing over what was ordered) and its lot posted into stock. Under a policy that inspects what
+comes in (regulated) the lot waits in inspection: its tests are recorded on it, and quality releases it once every
+required test has passed (someone other than whoever received it, when the policy asks for a second person), or
+rejects it and it is held. Below that the lot is in use as soon as it is received."""
+record = "GoodsReceipt"
+
+# The GoodsReceipt type names this workflow: making a receipt starts it, and its status is this work's position.
+# Written as the receipt's states and the edges between them (practicehub/states.py), listed in the order a pass goes
+# through them. Refused when it is received, it goes back to draft with the reason, which ends the pass; the next run
+# walks it again. A release refused (a test voided or failed since it was offered, the lot held since) leaves it in
+# inspection, which also ends the pass: the next run starts there. The lot is posted by inventory.receive and released
+# or held by inventory.release-receipt and inventory.reject-receipt, each a posted stock move with this receipt as its
+# authority: the only way a lot leaves inspection.
+
+[start]
+to = "draft"
+label = "Written"
+
+[[start.do]]
+id = "policy"
+title = "Read the inventory policy in force"
+action = "inventory.policy"
+
+[[start.do]]
+id = "from-inspection"
+title = "Walk it from inspection"
+when = "record.status == 'inspection'"
+to = "inspection"
+
+[[state]]
+id = "draft"
+label = "Draft"
+tone = "active"
+
+[[state.work]]
+id = "submit"
+title = "Record what came in and receive it"
+kind = "wait"
+until = "record.status != 'draft'"
+instructions = """Say what came in (the part, how many, its lot, the supplier's lot and its expiry), the order and
+line it delivers and where it is put, attach the packing slip and the certificate, then receive it on its page."""
+
+[[edge]]
+id = "cancel"
+label = "Cancelled"
+from = "draft"
+to = "cancelled"
+when = "record.status == 'cancelled'"
+
+[[edge]]
+id = "receive"
+label = "Receive"
+from = "draft"
+to = "inspection"
+
+[[edge.do]]
+id = "receiving"
+title = "Check the delivery and post its lot into stock"
+action = "inventory.receive"
+
+[[edge.do]]
+id = "refused"
+title = "Send the receipt back: it cannot be received as it is"
+when = "not receiving.ok"       # inventory.receive wrote why on the receipt
+to = "draft"                    # back with whoever wrote it: the next pass is the next run's
+
+[[edge.do]]
+id = "in-use"
+title = "Released: the policy inspects nothing"
+when = "receiving.ok and not receiving.inspect"
+to = "released"
+
+[[state]]
+id = "inspection"
+label = "In inspection"
+tone = "attention"
+
+# Two alternative pieces of work, as the policy's sign-off says: by someone other than whoever received it (second),
+# or by them too (one person who still inspects what comes in). A gate nobody may take would block for good.
+[[state.work]]
+id = "release"
+title = "Release or reject the lot"
+kind = "gate"
+role = "stock-quality"
+signer = "person"
+when = "policy.signoff == 'second'"
+not_by = ["record.editors"]
+meaning = "I release this lot for use: its identity, quantity and condition were checked and every required test passed"
+meanings = { reject = "I reject this lot: it does not conform, and it is held" }
+context = ["record:inventory"]
+due = "5d"
+escalate_to = "stock-quality"
+instructions = """Check the lot against its order and its packing slip (the part, how many, the lots and the expiry),
+its certificate and its condition, and record each of its tests on the lot. Release it once every required test has
+passed; reject it (say why) and it is held. Someone other than whoever received it releases it."""
+
+[[state.work]]
+id = "release-own"
+title = "Release or reject the lot"
+kind = "gate"
+role = "stock-quality"
+signer = "person"
+when = "policy.signoff != 'second'"
+meaning = "I release this lot for use: its identity, quantity and condition were checked and every required test passed"
+meanings = { reject = "I reject this lot: it does not conform, and it is held" }
+context = ["record:inventory"]
+due = "5d"
+instructions = """Check the lot against its order and its packing slip (the part, how many, the lots and the expiry),
+its certificate and its condition, and record each of its tests on the lot. Release it once every required test has
+passed; reject it (say why) and it is held."""
+
+[[edge]]
+id = "release"
+label = "Release for use"
+from = "inspection"
+to = "released"
+when = "record.tests_passed"    # offered only once every required test has a recorded pass
+
+[[edge.do]]
+id = "releasing"
+title = "Release the lot into stock"
+action = "inventory.release-receipt"
+
+[[edge.do]]
+id = "not-released"
+title = "Keep it in inspection: it can no longer be released"
+when = "not releasing.ok"       # inventory.release-receipt wrote why on the receipt
+to = "inspection"               # ends the pass: the next run starts in inspection
+
+[[edge]]
+id = "reject"
+label = "Reject"
+from = "inspection"
+to = "rejected"
+
+[[edge.do]]
+id = "rejecting"
+title = "Hold the lot"
+action = "inventory.reject-receipt"
+[edge.do.params]
+reason = "{{release.comment}}{{release-own.comment}}"
+reported_by = "{{release.by}}{{release-own.by}}"   # the nonconformance it opens (nc_required) was found by them
+
+[[state]]
+id = "released"
+label = "Released"
+tone = "done"
+
+[[state]]
+id = "rejected"
+label = "Rejected"
+tone = "ended"
+
+[[state]]
+id = "cancelled"
+label = "Cancelled"
+tone = "ended"
