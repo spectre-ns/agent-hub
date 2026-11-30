@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import itertools
 import json
 import os
 import re
@@ -34,7 +35,7 @@ from . import expr
 from . import schema
 from . import visibility
 from . import workflows as wfmod
-from .states import FAILED
+from .states import ARRIVE, FAILED
 from .db import utcnow
 from .backends import backend_for, _timeout as engine_timeout
 from .fields import FieldError, coerce, json_schema
@@ -1894,23 +1895,66 @@ class Engine:
         for s in wf.steps:  # a step that gathers decisions ("reviewed": {{review.outcome}}{{review-flagged.outcome}})
             if s.kind == "automation" and tag in json.dumps(s.params, default=str):
                 given[s.id] = {"outcome": outcome}
-        live = {**self._live_ctx(run), **given}
-        out = []
-        for s in wf.steps:
-            if s.id in given or not s.when or ".outcome" not in s.when:
-                continue
-            if not any(g in s.when for g in given):
-                continue
-            try:
-                if expr.holds(s.when, live):
-                    out.append(s)
-            except Exception:  # noqa: BLE001 - a condition over what is not there yet: it does not follow (yet)
-                continue
+        cands = [s for s in wf.steps if s.id not in given and s.when and ".outcome" in s.when
+                 and any(g in s.when for g in given)]
+        live = self._as_made(cands, {**self._live_ctx(run), **given})
+        out = [s for s in cands if self._holds_quietly(s.when, live)]
         # written as states and edges: where the record lands, then the work waiting for it there
         for s in [s for s in out if s.on_edge and s.state]:
             out += [w for w in wf.steps if w.at_state == s.state and w.kind != "automation" and w not in out
                     and (not w.when or self._holds_quietly(w.when, live))]
         return out
+
+    def _as_made(self, steps: list, ctx: dict) -> dict:
+        """``ctx`` as the decision's move goes through, for ``outcome_follows``. Of ``steps`` (what it sets going, in
+        order), each whose condition holds runs and makes its output, and the others make nothing; what is in an
+        output is not known yet, so each part of one that a condition reads (``x.ok``) is taken as there (true) or
+        not, whichever way the fewest steps divert the record from where its edge goes (a step with its own ``to``),
+        trying first the ways with the most there. A step that runs only when an earlier one failed (``not x.ok``)
+        is then not said to follow, and one that runs only when it did is. What else they read (the record, the
+        run's earlier work) is read as it is."""
+        ids = {s.id for s in steps}
+        parts = []
+        for s in steps:
+            try:
+                got = expr.paths(s.when)
+            except Exception:  # noqa: BLE001 - a condition that does not parse holds for nothing anyway
+                continue
+            for p in got:
+                if "." in p and p.split(".", 1)[0] in ids and "*" not in p and p not in parts:
+                    parts.append(p)
+        diverts = [s for s in steps if s.on_edge and s.state and s.id != ARRIVE.format(edge=s.on_edge)]
+
+        def made(absent) -> dict:
+            out = {k: v for k, v in ctx.items() if k not in ids}
+            for s in steps:
+                if not self._holds_quietly(s.when, out):
+                    continue
+                output = {}
+                for p in parts:
+                    sid, *path = p.split(".")
+                    if sid != s.id or any(".".join([sid, *path[:i]]) in absent for i in range(1, len(path) + 1)):
+                        continue
+                    at = output
+                    for k in path[:-1]:
+                        if not isinstance(at.get(k), dict):
+                            at[k] = {}
+                        at = at[k]
+                    if not isinstance(at.get(path[-1]), dict):
+                        at[path[-1]] = True
+                out[s.id] = output
+            return out
+
+        best, fewest = None, None
+        tries = (set(c) for k in range(len(parts) + 1) for c in itertools.combinations(parts, k))
+        for absent in (tries if len(parts) <= 8 else [set()]):  # past 8, all made: a page is not kept waiting
+            got = made(absent)
+            n = sum(1 for s in diverts if s.id in got)
+            if fewest is None or n < fewest:
+                best, fewest = got, n
+            if n == 0:
+                break
+        return best
 
     def assignments_needed(self, run: dict, step, outcome: str, actor: dict | None = None) -> list[dict]:
         """The people's work that ``step`` ended with ``outcome`` sets going, each to be given to one person by whoever

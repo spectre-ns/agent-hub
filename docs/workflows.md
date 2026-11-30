@@ -449,6 +449,13 @@ The work counted is:
   patient" asks which nurse calls);
 - for a move, the work waiting in the state the record moves into.
 
+The dialog's "What follows", and the work it asks about, are read as if the move goes through. The edge's
+automations have not run yet, so what they make is taken as made, unless that would divert the record from the
+edge's `to`. A diversion that runs only when an earlier automation failed (`when = "not hold.ok"`) is not listed,
+and neither is the work waiting where it would send the record. An automation that runs only when the earlier one
+worked (`when = "hold.ok"`) is listed. A `when` that reads the record or earlier work is read as it is now, so one
+already false is not listed.
+
 The page refuses the transition until each piece of work has a person. The person is kept on the run until that work
 starts, even if an agent's step or a wait comes first, and is used once. A later pass asks again.
 
