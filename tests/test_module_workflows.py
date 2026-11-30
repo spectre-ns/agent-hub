@@ -736,6 +736,40 @@ def test_a_controlled_documents_periodic_review_confirms_it_or_asks_for_a_revisi
     assert second["ctx"]["run"]["previous"] == first["id"]
 
 
+def test_a_controlled_documents_periodic_review_ends_with_the_document_made_obsolete(wiki):
+    """A periodic review still open when its document is made obsolete is withdrawn (``step.withdrawn``, caused by
+    the move) and its run ends: nobody is asked whether an obsolete document is still right. While a proposal to
+    make it obsolete is decided the document is in force, and a proposal kept leaves the review open."""
+    from datetime import datetime, timedelta
+    hub = wiki
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    d = hub.create_record(rana, "Document", {"title": "Sharps", "number": "SOP-091", "owner": "rana",
+                                             "body": "Use the yellow bin."})
+    ref = f"Document/{d['id']}"
+    first = open_run(hub, "dms-review", ref)
+    hub.update_record(rana, ref, {"change_summary": "First issue.", "status": "in-review"})
+    _board(hub, first, "approve", amara, "approve")
+    rec = hub.records.read("Document", d["id"])
+    hub.engine.tick(datetime.fromisoformat(rec["review_by"]) + timedelta(days=1, hours=8))
+    review = open_run(hub, "dms-periodic-review", ref)
+    retire = {"status": "retiring", "obsolete_reason": "Replaced by SOP-092."}
+    hub.update_record(rana, ref, retire)
+    _board(hub, open_run(hub, "dms-review", ref), "retire", amara, "keep")
+    assert hub.records.read("Document", d["id"])["status"] == "approved"
+    assert step_state(hub, review, "review") == "active"
+    hub.update_record(rana, ref, retire)
+    assert step_state(hub, review, "review") == "active"  # still in force while that is decided
+    _board(hub, open_run(hub, "dms-review", ref), "retire", amara, "obsolete")
+    assert hub.records.read("Document", d["id"])["status"] == "obsolete"
+    moved = hub.db.events.find_one({"action": "record.transitioned", "subject": ref, "data.to": "obsolete"})
+    gone = hub.db.events.find_one({"action": "step.withdrawn", "run_id": review["id"], "data.step": "review"})
+    assert gone and gone["cause"] == moved["seq"]
+    assert hub.engine.run(review["id"])["status"] == "completed"
+    assert not hub.db.items.find_one({"run_id": review["id"], "kind": {"$ne": "notice"},
+                                      "status": {"$in": ["open", "claimed", "waiting"]}})  # nobody is asked
+    assert not hub.db.runs.find_one({"record": ref, "status": "running"})
+
+
 # ------------------------------------------------------------------------------------------- inventory: StockMove, Part
 @pytest.fixture
 def stock(hub):

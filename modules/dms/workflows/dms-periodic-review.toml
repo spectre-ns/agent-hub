@@ -7,7 +7,8 @@ record = "Document"
 # A companion, started by the clock: the document's status belongs to dms-review, which walks it. This never moves
 # the status; choosing revise sets revise_asked, and the document's own workflow opens the revision and numbers it.
 # Written as states and edges (practicehub/states.py) whose states are none of the document's statuses: they are this
-# run's own stops (the run keeps where it is), and the document stays as it is.
+# run's own stops (the run keeps where it is), and the document stays as it is. The review is asked only while the
+# document is in force: revised or made obsolete before it is decided, the review is withdrawn and the run ends.
 
 [trigger]
 schedule = "daily 07:00"
@@ -36,6 +37,7 @@ tone = "attention"
 id = "review"
 title = "Review the document"
 kind = "gate"
+when = "record.status in ['approved', 'retiring']"   # in force (a proposal to make it obsolete may be kept)
 role = "document-author"
 assign_to = "{{record.owner}}"
 signer = "person"

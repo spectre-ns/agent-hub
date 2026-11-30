@@ -972,17 +972,21 @@ class Engine:
         self.hub.track.append(actor, "run.stopped", run["record"] or "", run_id=run_id, cause=cause,
                               data={"reason": why})
 
-    def follow_let_through(self, actor: dict, run_id: str, new_state: str, cause: int | None) -> None:
+    def follow_let_through(self, actor: dict, run_id: str, new_state: str, cause: int | None,
+                           companion: bool = False) -> bool:
         """The run's record was moved to ``new_state`` by a person or another run, through a state its open step
         lists in ``moves``. A task (with nothing it must ask) whose own ``state`` is where the record went is done
         by that move, by whoever made it: an author who sends a revision for review on its page has done the step
         that asked them to. A task or decision whose ``when`` no longer holds of the record as it is now is
         withdrawn (``step.withdrawn``): a purchaser's order for an item a person cleared or discontinued is nobody's
-        work, and the steps after it go on as if it were not needed."""
+        work, and the steps after it go on as if it were not needed. ``companion``: the run is not the record's own
+        (one the clock started about it, which never moves it): its states are its own stops, not the record's, so
+        no move does its work; only what no longer holds is withdrawn (a review of a document made obsolete). True when
+        it changed a step."""
         hub = self.hub
         run = self.run(run_id)
         if run["status"] != "running":
-            return
+            return False
         wf, _ = hub.workflow(run["workflow_id"], run["version"])
         live = self._live_ctx(run)
         changed = []
@@ -990,7 +994,8 @@ class Engine:
             st = run["steps"].get(s.id) or {}
             if st.get("state") != "active" or s.kind not in ("task", "gate") or s.for_each:
                 continue
-            if s.kind == "task" and s.state == new_state and not any(f.get("required") for f in s.fields):
+            if not companion and s.kind == "task" and s.state == new_state \
+                    and not any(f.get("required") for f in s.fields):
                 how, done = "moved", {"state": "done", "item": st.get("item"), "by": actor["id"], "moved": True}
                 run["ctx"][s.id] = {"by": actor["id"], "by_kind": actor.get("kind"), "by_name": actor.get("name") or actor["id"],
                                     "moved_to": new_state}
@@ -1002,7 +1007,7 @@ class Engine:
             run["steps"][s.id] = done
             changed.append((s, how, st.get("item")))
         if not changed:
-            return
+            return False
         self._save(run)
         for s, how, item_id in changed:
             if item_id:
@@ -1015,6 +1020,7 @@ class Engine:
             hub.track.append(actor, "step.done" if how == "moved" else "step.withdrawn", f"step:{s.id}",
                              run_id=run_id, cause=cause, data={"step": s.id, "moved_to": new_state,
                                                                **({"when": s.when} if how == "withdrawn" else {})})
+        return True
 
     def _make_record(self, wf, row, run_id: str, subject_field: dict, subject: str, ctx: dict, cause) -> str:
         """The record a run started on its subject makes: the workflow's ``[new_record]`` fields (placeholders over

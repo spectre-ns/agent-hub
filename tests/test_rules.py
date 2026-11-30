@@ -5452,6 +5452,77 @@ def test_a_record_filed_before_its_type_named_a_workflow_or_had_a_lifecycle_is_p
     assert len(list(hub.db.runs.find({"record": ref}))) == 1
 
 
+TALLY_CHECK = """id = "tally-check"
+title = "Check a tally's count"
+record = "Tally"
+
+[start]
+to = "due"
+label = "Count due"
+
+[[state]]
+id = "due"
+label = "Count due"
+tone = "attention"
+[[state.work]]
+id = "count"
+title = "Count the shelf"
+kind = "gate"
+role = "physician"
+meaning = "I counted the shelf"
+when = "record.status != 'discontinued'"
+
+[[edge]]
+id = "right"
+label = "The count is right"
+from = "due"
+to = "counted"
+
+[[edge]]
+id = "again"
+label = "Count it again"
+from = "due"
+to = "recount"
+
+[[state]]
+id = "counted"
+label = "Counted"
+tone = "done"
+
+[[state]]
+id = "recount"
+label = "Recount asked"
+tone = "done"
+"""
+
+
+def test_a_move_withdraws_the_open_work_whose_when_no_longer_holds_in_every_run_about_the_record(shelf):
+    """Rule: when a record moves, an open task or decision whose ``when`` no longer holds of it is withdrawn
+    (``step.withdrawn``, caused by the move; its item is nobody's work): in the record's own run, and in every other run
+    about it too, a companion that never moves it, which then ends without that work. A move after which it still
+    holds leaves it open."""
+    hub, rana, amara, liam = shelf, M(shelf, "rana"), M(shelf, "dr-amara"), M(shelf, "dr-liam")
+    w = hub.propose_workflow(rana, TALLY_CHECK, "a count")
+    hub.approve_workflow(amara, "tally-check", w["version"])
+    ref = f"Tally/{_tally(hub, 'SY-3')['id']}"
+    check = hub.engine.start(liam, "tally-check", record=ref, via_automation=True)
+    count = item_for(hub, check, "count")
+    _slip(hub, liam, "SY-3", "issue", 2)  # its own run marks it low: still to be counted
+    assert hub.records.read(*ref.split("/"))["status"] == "low"
+    assert hub.engine.run(check["id"])["steps"]["count"]["state"] == "active"
+    hub.update_record(liam, ref, {"status": "discontinued"})  # a person, through its own run's open order
+    moved = hub.db.events.find_one({"action": "record.transitioned", "subject": ref, "data.to": "discontinued"})
+    gone = hub.db.events.find_one({"action": "step.withdrawn", "run_id": check["id"], "data.step": "count"})
+    assert gone and gone["cause"] == moved["seq"]
+    run = hub.engine.run(check["id"])
+    assert run["status"] == "completed" and run["steps"]["count"]["state"] == "skipped"
+    item = hub.db.items.get(count)  # nobody's work now: closed with its run, its history saying why
+    assert item["status"] not in ("open", "claimed", "waiting")
+    assert [h["outcome"] for h in item["history"] if h["step"] == "count"] == ["withdrawn"]
+    own = hub.db.runs.find_one({"workflow_id": "tally-reorder", "record": ref}, sort=[("created_at", -1)])
+    assert hub.db.events.find_one({"action": "step.withdrawn", "run_id": own["id"], "data.step": "order"})
+
+
 def test_a_record_moved_out_of_its_workflow_s_hands_stops_its_open_run_on_the_track(hub):
     """Rule: a correction (a move from any state, such as entered in error) or a move to a closing state, open to
     whoever may write the record, stops its open run: its items are cancelled and ``run.stopped`` goes on the track,
