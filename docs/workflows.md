@@ -514,7 +514,9 @@ write that leaves `again` as it was starts nothing.
 `Hub.record_timeline(viewer, ref)` tells the record's history in words, oldest first. It covers:
 
 - the record's edits;
-- its moves: who made each, when, the values it wrote and the signature it carried;
+- its moves: who made each, when, the values it wrote and the signature that made it;
+- the signatures that moved nothing, each a line of its own (one given afterwards over what a move wrote, a reader's,
+  is never that move's);
 - its runs' work: started, done by whom, decided, skipped or waiting.
 
 What the viewer may not read is folded, one line per hidden stretch ("3 clinical steps"). (`Hub.record_history` stays
