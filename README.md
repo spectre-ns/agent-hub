@@ -458,7 +458,7 @@ policy owner reviews a module's code and another installs it (`practicehub modul
     left out of it, unless one is the page open.
   - **Who:** everyone reads the wiki; the wiki-editor role writes in it.
   - **Checks:** a page anyone flags as out of date waits for a wiki owner, who signs that it is current or archives
-    it.
+    it. The page's "Last checked" date is written by that signed check alone: no form offers it.
   - **Not controlled:** nothing in the wiki is approved or released. A page that must be becomes a controlled document
     through wiki-sop.
 - **wiki-sop**: makes a wiki page a controlled document. A document author starts **Make a controlled document** on
