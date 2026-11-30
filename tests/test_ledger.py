@@ -189,10 +189,10 @@ def test_an_adjusting_entry_waits_for_a_manager_who_did_not_write_it_and_a_wrong
     assert _read(firm, ref)["status"] == "approval"
     with _no("does not also approve it"):
         firm.move_record(rob, ref, "posted", signature=APPROVE)  # rob wrote it
-    with _no("needs the manager or partner role"):
+    with _no("needs the manager (reviewer) or partner (CPA) role"):
         firm.move_record(firm.member("colleen"), ref, "posted", signature=APPROVE)  # a bookkeeper approves nothing
     # the firm's one manager wrote it: three days on, it is a partner's to take and approve
-    with _no("is for the manager role"):
+    with _no("is for the manager (reviewer) role"):
         firm.move_record(anne, ref, "posted", signature=APPROVE)
     firm.engine.tick(now=firm.engine.now() + timedelta(days=4))
     firm.engine.claim(anne, firm.open_step(firm.record_type("JournalEntry"), ref)[3]["id"])

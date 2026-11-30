@@ -169,7 +169,7 @@ def test_an_enquiry_is_read_answered_qualified_and_won_and_a_lost_one_says_why(f
     assert run["status"] == "completed" and run["ctx"]["opened"]["how"] == "nothing set up"
     assert not firm.read_record(lee, other).get("became") and len(firm.records.search("Client", limit=None)) == 1
     lost = enquiry(firm, lee, title="Audit of a charity")
-    with pytest.raises(Denied, match="enquiry-reader"):  # not yet on its page: the agent reads it first
+    with pytest.raises(Denied, match="is for the enquiry reader role"):  # not yet on its page: the agent reads it first
         firm.move_record(lee, lost, "lost", {"lost_reason": "Needs an auditor licensed elsewhere."})
     run_all_local(firm, log=quiet)
     with pytest.raises(Invalid):

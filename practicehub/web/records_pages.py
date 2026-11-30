@@ -513,8 +513,7 @@ class RecordPages:
     @staticmethod
     def _lower(label: str) -> str:
         """Lower-case a label for a sentence, keeping acronyms (CAPA, SOP) as they are."""
-        return " ".join(w if w.isupper() and len(w) > 1 or w[:-1].isupper() and len(w) > 2 else w.lower()
-                        for w in label.split())
+        return schema.mid_sentence(label)
 
     @staticmethod
     def _control_id(name: str, described: bool) -> tuple[str, str]:

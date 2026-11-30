@@ -8523,7 +8523,7 @@ def test_move_record_writes_what_the_move_asks_with_the_state_and_only_who_may_m
         hub.move_record(amara, ref, "approved")
     with pytest.raises(Denied, match="only a person signs"):
         hub.move_record(agent, ref, "approved", signature="Approved")
-    with pytest.raises(Denied, match="needs the medical-director role"):
+    with pytest.raises(Denied, match="needs the medical director role"):
         hub.move_record(liam, ref, "approved", signature="Approved")
     hub.move_record(amara, ref, "approved", signature={"meaning": "Approved", "comment": "Checked"})
     sig = hub.signatures(amara, ref)[0]
@@ -8665,7 +8665,7 @@ def test_the_transition_screen_lists_the_moves_a_member_may_make_and_why_not_the
     scr = hub.transition_screen(amara, ref)
     assert [(m["to"], m["sign"]) for m in scr["may"]] == [("approved", "Approved"), ("cancelled", None)]
     why = {m["to"]: m["why"] for m in hub.transition_screen(liam, ref)["may_not"]}
-    assert why == {"approved": "signing 'Approved' needs the medical-director role"}
+    assert why == {"approved": "signing 'Approved' needs the medical director role"}
     why = {m["to"]: m["why"] for m in hub.transition_screen(M(hub, "scribe-agent"), ref)["may_not"]}
     assert "only a person signs" in why["approved"]
 
@@ -8703,7 +8703,7 @@ def test_what_a_member_may_not_do_is_each_move_once_with_the_reason_that_keeps_t
     gr = _first(hub, "GoodsReceipt", status="inspection")
     out = may_not("ken", gr)
     assert [label for label, _ in out] == ["Release for use", "Reject"]
-    assert {w for _, w in out} == {"it needs the stock-quality role; you wrote or changed it: whoever wrote or "
+    assert {w for _, w in out} == {"it needs the stock quality role; you wrote or changed it: whoever wrote or "
                                    "changed this record does not also approve it"}
     # a lot waiting for release, seen by whoever built it
     dhr = _first(hub, "DeviceHistoryRecord", status="release-review")
@@ -8737,6 +8737,28 @@ def test_what_a_member_may_not_do_is_each_move_once_with_the_reason_that_keeps_t
         assert free == [m["to"] for m in hub.transition_screen(me, doc)["may"]], who
         assert {o["t"]["label"]: o["why"] for o in options}["Send back for review"] == \
             "only its workflow moves it to in review"
+
+
+def test_what_a_member_may_not_do_names_each_role_by_its_name_never_its_id(company):
+    """Rule: a reason a member may not do something names a role as people call it, never by its id: the role its
+    work needs (``Engine.eligibility``, and so what a record page says they may not do), the role an open step is
+    for, the roles a signature needs and the role whose taken-up work keeps a run from being cancelled. Each is said
+    mid-sentence (lower-cased, an acronym kept: "partner (CPA) role"), several as any one of them, and a role since
+    removed by its id (``Hub.role_name``)."""
+    from practicehub import schema
+    hub = company
+    ines = hub.member("ines")
+    rec = hub.create_record(ines, "Complaint", {
+        "summary": "The handle got hot on its charger", "device": _first(hub, "Device"),
+        "received": hub.engine.now().date().isoformat(), "description": "Left on its charger overnight."})
+    ref = f"Complaint/{rec['id']}"
+    assert [(m["label"], m["why"]) for m in hub.transition_screen(ines, ref)["may_not"]] == \
+        [("Triaged", "it needs the complaint intake role")]  # the role complaint-intake, by its name
+    item = hub.open_step(hub.record_type("Complaint"), ref)[3]
+    assert hub.engine.eligibility(ines, item) == (False, "it needs the complaint intake role")
+    assert hub.role_name(["quality-manager", "regulatory-affairs"]) == "quality manager or regulatory affairs role"
+    assert hub.role_name("no-such-role") == "no-such-role role"
+    assert schema.mid_sentence("Partner (CPA)") == "partner (CPA)"
 
 
 def test_work_set_going_is_offered_only_to_people_it_would_let_take_it_and_a_barred_pick_is_refused(company):
