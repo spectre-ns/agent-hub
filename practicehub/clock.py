@@ -4,7 +4,7 @@ Halifax still dates a note signed at 20:30 with today's date.
 
 How times are kept:
   * system times (the track, work items' created/due/escalation times, sessions, the outbox) are instants, stored in
-    UTC as ISO text ending in ``Z`` (``store.utcnow``); a page shows them as they are;
+    UTC as ISO text ending in ``Z`` (``store.utcnow``); a page shows them in the practice's zone (``shown``);
   * clinical and calendar times (a booking's start and end, a visit's period, a note's date, ``valid_until``, the
     ``today`` an expression or a view compares with) are the practice's local wall time, stored without an offset
     (``2026-11-23T09:30``, ``2026-11-23``), the way the practice reads them and the way existing data was written.

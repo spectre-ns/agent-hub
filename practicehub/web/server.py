@@ -1164,24 +1164,36 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         from .. import clock
         return e(clock.shown(ts, self.hub.engine.zone()))
 
-    @staticmethod
-    def _urgency(it) -> str:
-        """Urgent and overdue marks, and when it is due: shown wherever a piece of work is listed."""
+    def _urgency(self, it) -> str:
+        """Urgent and overdue marks, and when it is due: shown wherever a piece of work is listed. The time left is
+        to the nearest minute, hour or day (``_time_left``), by the hub's clock, so work given two days reads "Due in
+        2d" as it opens; on hover, when it is due, in the practice's time (``_at``), not the track's UTC."""
         out = ""
         if it.get("priority") == "urgent" and it.get("kind") != "notice":
             out += ' <span class="badge urgent">Urgent</span>'
         due = it.get("due_at")
         if due and it.get("status") in ("open", "claimed", "held"):
             try:
-                left = (datetime.fromisoformat(due.replace("Z", "+00:00")) - datetime.now(timezone.utc)).total_seconds()
-            except ValueError:
+                left = (datetime.fromisoformat(due.replace("Z", "+00:00"))
+                        - self.hub.engine.instant()).total_seconds()
+            except (ValueError, TypeError):
                 return out
-            span = abs(left)
-            text = (f"{int(span // 86400)}d" if span >= 86400 else f"{int(span // 3600)}h" if span >= 3600
-                    else f"{max(1, int(span // 60))}m")
-            out += (f' <span class="badge overdue" title="due {e(due)}">Overdue {text}</span>' if left < 0 else
-                    f' <span class="badge due" title="due {e(due)}">Due in {text}</span>')
+            text = self._time_left(abs(left))
+            out += (f' <span class="badge overdue" title="due {self._at(due)}">Overdue {text}</span>' if left < 0 else
+                    f' <span class="badge due" title="due {self._at(due)}">Due in {text}</span>')
         return out
+
+    @staticmethod
+    def _time_left(span: float) -> str:
+        """``span`` seconds in the largest unit it makes at least one of, rounded to the nearest ("45m", "5h", "2d"),
+        not cut down: two days less the moment a page takes reads "2d", not "1d", and 23 h 40 min reads "1d"."""
+        minutes = int(span / 60 + 0.5)
+        if minutes < 60:
+            return f"{max(1, minutes)}m"
+        hours = int(span / 3600 + 0.5)
+        if hours < 24:
+            return f"{hours}h"
+        return f"{int(span / 86400 + 0.5)}d"
 
     # ------------------------------------------------------------------------------------------ sign in
     def page_login(self, req):
@@ -1252,14 +1264,14 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 f'<table class="list"><tr><th>Change</th><th>Asked by</th><th>Asked</th></tr>{rows}</table></section>')
 
     # ------------------------------------------------------------------------------------------ urgent work
-    @staticmethod
-    def _overdue(it) -> bool:
+    def _overdue(self, it) -> bool:
+        """Work still to do past its time, by the hub's clock (as its badge reads it)."""
         due = it.get("due_at")
         if not due or it.get("status") not in ("open", "claimed", "held"):
             return False
         try:
-            return datetime.fromisoformat(due.replace("Z", "+00:00")) < datetime.now(timezone.utc)
-        except ValueError:
+            return datetime.fromisoformat(due.replace("Z", "+00:00")) < self.hub.engine.instant()
+        except (ValueError, TypeError):
             return False
 
     def _is_urgent(self, it) -> bool:

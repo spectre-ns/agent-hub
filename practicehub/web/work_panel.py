@@ -288,7 +288,7 @@ class WorkPanel:
         if not live and s.due:
             due = (item or {}).get("due_at") if item and item.get("step_id") == s.id else None
             when = clock.shown(due, self.hub.engine.zone()) if due else ""  # the track's UTC, in the practice's zone
-            out.append(f'<span class="badge due" title="due {e(due)}">Due {e(when)}</span>'
+            out.append(f'<span class="badge due" title="due {e(when)}">Due {e(when)}</span>'
                        if due else f'<span class="muted">due {e(re.sub(r"^in ", "within ", wfmod.due_words(
                            s.due, rt and {f["name"]: f["label"] for f in rt.fields})))}</span>')
         if s.escalate_to:
