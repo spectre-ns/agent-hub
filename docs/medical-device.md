@@ -87,7 +87,7 @@ by a nonconformance found from that complaint.
 | 7.3.2 to 7.3.8 | Design planning, inputs, outputs, review, verification, validation, transfer | Design project: each phase a task and a review, the reviewer kept off by `not_by` (the lead, the project's writers, the phase's author). Its transfer marks the device's design transferred |
 | 7.3.3 | Design inputs | plm requirements of the project, each derived from a user need, saying how it is verified, and approved by the change board, never by its author. The inputs are not submitted for review while one is a draft or in review |
 | 7.3.6 | Design verification | plm verifications: each run by the person it is planned for and reviewed by a verification engineer who did not run it; passed, the requirements it covers are verified. The project's verification is not submitted until every requirement is verified or obsolete |
-| 7.3.10 (traceability) | Inputs traced to their need, their outputs and their verification | A requirement names its parent, what satisfies it (parts, documents) and the verifications of it; the plm Requirements view shows the trace |
+| 7.3.10 (traceability) | Inputs traced to their need, their outputs and their verification | A requirement names its parent, its part, what satisfies it (parts, documents), and its latest verification and how that ended (planned, run, passed or failed); the plm Requirements view's Trace shows each |
 | 7.3.9 | Design changes | plm change orders |
 | 7.3.10 | Design and development files | The design project, its reviews and its documents |
 | 7.4.1 | Purchasing process: suppliers evaluated and approved | inventory suppliers: approved by stock quality (never the supplier's writer) for a scope and until a date, reviewed before it lapses; at the regulated level a part is bought only from a supplier approved for it |
@@ -102,7 +102,7 @@ by a nonconformance found from that complaint.
 | 8.3, 8.3.2 | Control of nonconforming product; its disposition | inventory nonconformance: opening one holds its lots at once; the disposition (use as is under a written concession, rework, return under the supplier's RMA, scrap) is signed by stock quality, never its reporter; held stock leaves quarantine only by it. One found from a complaint names it (`source`), so the complaint's Linked tab shows it. A receipt rejected at inspection opens one |
 | 8.3.3 | Nonconforming product found after delivery | Field action |
 | 8.2.6 | Release of product | A lot with a failed acceptance test is not submitted for release; quality releases it, never its builder or an agent; a released record is final |
-| 8.5.2 | Corrective action | qms CAPA, opened from a complaint's close or an audit's finding, and naming the record it was raised from |
+| 8.5.2 | Corrective action | qms CAPA, opened from a complaint's close or an audit's finding, naming the record it was raised from and the documents it affects: its agreed plan opens each for revision, and it is verified once each is approved again |
 
 ## Post-market reporting
 
@@ -130,3 +130,5 @@ What the pack does not do yet:
 - **Retention periods** (4.2.5): the hub keeps everything; it does not yet say how long a record must be kept.
 - **A management review's inputs** (5.6.2) are listed by topic, but nothing yet refuses a review held without one of
   them.
+- **A management review's complaint figures.** Its figures count the CAPAs and audits of its period; the complaints
+  received and the reports filed in it are not counted yet (qms counts only the types it names).

@@ -118,6 +118,24 @@ rel = "held-by"
 by = "workflow"
 help = "the change order that holds it in draft: it is approved again at its next revision when that change is released, not on its own"
 
+# the trace's verification column: written by plm-verification as each verification of it is planned, run and
+# reviewed, so a requirement says by which verification it stands and how that verification ended
+[[field]]
+name = "verification"
+label = "Verification"
+type = "reference"
+target = ["Verification"]
+by = "workflow"
+help = "the latest verification of it: planned, run, then passed or failed when it is reviewed"
+
+[[field]]
+name = "verification_result"
+label = "Verification result"
+type = "choice"
+choices = ["planned", "executed", "passed", "failed"]
+labels = { planned = "Planned", executed = "Run, waiting for review", passed = "Passed", failed = "Failed" }
+by = "workflow"
+
 [[field]]
 name = "returned_because"
 label = "Returned because"

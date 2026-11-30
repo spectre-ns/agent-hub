@@ -862,8 +862,12 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
         from .visibility import Viewer
         statuses = w["status"] or ["open", "claimed"]
         rows, viewer, hidden = [], Viewer(hub, member), 0
-        for r in hub.db.items.find({"status": {"$in": list(statuses)}}, sort=[("created_at", -1)], limit=1000,
-                                   fields=["id"]):
+        # work, not what someone was told about it (a reassignment, an escalation): a notice is listed only by a
+        # widget that asks for notices by name (its where reads row.kind)
+        kinds = {"kind": {"$ne": "notice"}} if "row.kind" not in (expr.paths(w["where"]) if w["where"] else []) \
+            else {}
+        for r in hub.db.items.find({"status": {"$in": list(statuses)}, **kinds}, sort=[("created_at", -1)],
+                                   limit=1000, fields=["id"]):
             it = hub.engine.item(r["id"])
             run = hub.engine.run(it["run_id"])
             if w["workflow"] and run["workflow_id"] != w["workflow"]:

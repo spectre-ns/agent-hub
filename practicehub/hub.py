@@ -3542,7 +3542,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def in_use_version(self, member: dict, ref: str) -> dict | None:
         """While a record is being revised, the last version of it in its lifecycle's ``in_use`` state (the approved
         document staff keep working from). None when the record is in that state now, or never was, or says just
-        what that version said (moved on from it with nothing changed, as a requirement verified after approval)."""
+        what that version said (moved on from it with nothing changed, as a requirement verified after approval). What
+        only a workflow writes (``by = "workflow"``: the verification a requirement stands by, the change that holds
+        it) is the workflow's note on the record, not what was approved, so it is not compared."""
         rt = self.record_type(ref.split("/", 1)[0])
         lc = rt.lifecycle if rt else None
         if not lc or not lc.get("in_use"):
@@ -3550,9 +3552,15 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         rec = self.read_record(member, ref)
         if schema.first(rec, lc["path"]) not in lc.get("revising", []):
             return None  # in use now, or withdrawn (obsolete): nothing older is to be followed
+        noted = [f["path"] for f in rt.fields if f.get("by") == "workflow" and "*" not in f["path"]]
+
+        def said(d: dict) -> str:
+            for p in noted:
+                d = schema.put(d, p, None)
+            return self._own_digest(d)
         for v in self.record_history(member, ref):
             if schema.first(v["data"], lc["path"]) == lc["in_use"]:
-                return None if self._own_digest(v["data"]) == self._own_digest(rec) else v
+                return None if said(v["data"]) == said(rec) else v
         return None
 
     def hand_links(self, member: dict, ref: str) -> dict[str, list[str]]:

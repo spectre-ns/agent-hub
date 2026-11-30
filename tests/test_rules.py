@@ -1716,6 +1716,23 @@ def test_a_record_moved_on_from_its_in_use_state_with_nothing_changed_is_its_own
     assert (used["data"]["status"], used["data"]["text"]) == ("approved", "Wash your hands")
 
 
+def test_what_only_a_workflow_writes_is_its_note_on_a_record_not_what_was_approved(hub):
+    """A field only a workflow writes (``by = "workflow"``: the check a leaflet stands by) is the workflow's note on
+    the record: a leaflet moved on from in use with only that note written is still what was approved, and a change
+    to what a person writes is a new revision with the approved one to follow."""
+    _type(hub, LEAFLET.replace('[[field]]\nname = "status"',
+                               '[[field]]\nname = "checked_by"\nby = "workflow"\n[[field]]\nname = "status"'), "Leaflet")
+    jo, flow = M(hub, "jo"), {"id": "workflow:check", "kind": "automation", "name": "Check"}
+    ref = f"Leaflet/{hub.create_record(jo, 'Leaflet', {'text': 'Wash your hands'})['id']}"
+    hub.update_record(jo, ref, {"status": "approved"})
+    hub.update_record(flow, ref, {"status": "checked", "checked_by": "the ward round"})
+    assert hub.read_record(jo, ref)["checked_by"] == "the ward round"
+    assert hub.in_use_version(jo, ref) is None              # only the workflow's note: what was approved
+    hub.update_record(jo, ref, {"status": "draft"})
+    hub.update_record(jo, ref, {"text": "Wash your hands for twenty seconds"})
+    assert hub.in_use_version(jo, ref)["data"]["text"] == "Wash your hands"
+
+
 def test_a_wait_step_is_checked(hub):
     from practicehub.workflows import DefinitionError, parse
     head = ('id = "w"\ntitle = "W"\nrecord = "Patient"\n[trigger]\nstarters = ["nurse"]\n[start]\nto = "s"\n'
@@ -2949,6 +2966,26 @@ def test_work_assigned_to_someone_away_can_be_moved_to_another_who_can_do_it(hub
     assert late["escalated"] and hub.engine.may_take_over(M(hub, "rana"), late)
     out = hub.engine.take_over(M(hub, "rana"), iid, "Kim is in clinic all day")   # a manager never does it
     assert out["status"] == "open" and out["assignee"] is None and out["claimed_by"] is None
+
+
+def test_a_view_s_work_list_lists_work_and_never_the_notice_that_moved_it(hub):
+    """A view's table of work items (``views.rows_for``, source items) lists the work waiting: the notice telling
+    someone their work was moved off them is not work, and is listed only by a widget that asks for notices
+    (its where reads row.kind)."""
+    from test_view_numbers import _show
+    run = hub.engine.start(M(hub, "jo"), "patient-question", record=_patient(hub),
+                           inputs={"question": "My knee hurts"})
+    iid = item_for(hub, run, "clinician")
+    hub.db.items.set(iid, {"assignee": "noor"})
+    hub.engine.take_over(M(hub, "rana"), iid, "Noor is on holiday", to="queue")
+    assert hub.db.items.find_one({"kind": "notice", "assignee": "noor", "run_id": run["id"]})
+    work = dict(kind="table", source="items", workflow="patient-question", status=["open", "claimed"])
+    for who in ("noor", "rana"):
+        rows = [r for r in _show(hub, who, **work)["rows"] if r["run_id"] == run["id"]]
+        assert [r["id"] for r in rows] == [iid], who
+    told = _show(hub, "noor", **work, where="row.kind == 'notice'")["rows"]
+    assert [r["kind"] for r in told if r["run_id"] == run["id"]] == ["notice"]
+
 
 def test_an_appointment_for_a_symptom_is_read_by_a_nurse_before_a_slot_is_booked(hub):
     pat = f"Patient/{hub.records.search('Patient')[0]['id']}"
