@@ -1,0 +1,120 @@
+id = "working-paper"
+title = "Prepare and review a working paper"
+record = "WorkingPaper"
+summary = """
+One working paper on an engagement file, from preparing it to its review. A memo is drafted by the assurance agent
+(its words, with no figure in them) and a person on the team completes it; a lead sheet is worked out in code; a
+checklist or a procedure is a person's. The paper names who prepares it and who reviews it (someone else); the
+preparer sends it for review on its page. The reviewer signs it reviewed, or raises review notes (on its page) and
+sends it back, and it is prepared again. Reopened, it is prepared and reviewed again.
+"""
+
+[trigger]
+starters = ["partner", "manager", "senior"]
+
+[start]
+to = "preparing"
+label = "Opened"
+
+[[start.do]]
+id = "open"
+title = "Say what the paper is for, and how it is prepared"
+action = "assurance.paper_open"
+
+# a memo with nothing on it yet: the agent drafts it first
+[[start.do]]
+id = "to-draft"
+title = "The assurance agent drafts it"
+action = "assurance.again"
+when = "open.draft == true"
+to = "drafting"
+
+[[state]]
+id = "drafting"
+label = "Drafting"
+tone = "active"
+
+[[state.work]]
+id = "draft"
+title = "Draft the paper's words"
+kind = "task"
+role = "assurance-assistant"
+skill = "assurance-memo"
+risk = "low"
+due = "2d"
+people_role = "senior"
+context = ["record:engagement-file", "record:profile", "open"]
+
+[[edge]]
+id = "drafted"
+label = "Drafted"
+from = "drafting"
+to = "preparing"
+
+[[edge.do]]
+id = "write"
+title = "Put the draft on the paper"
+action = "assurance.paper_write"
+[edge.do.params]
+body = "{{draft.body}}"
+summary = "{{draft.summary}}"
+by = "{{draft.by}}"
+
+[[state]]
+id = "preparing"
+label = "Preparing"
+tone = "active"
+
+[[state.work]]
+id = "prepare"
+title = "Prepare the paper and send it for review"
+kind = "task"
+assign_to = "{{record.preparer}}"
+when = "record.status == 'preparing'"
+due = "1w"
+context = ["open"]
+instructions = """Prepare the paper on its page, as it says it is for: read and complete what the agent drafted,
+complete the checklist, or look at each figure flagged on the lead sheet. Write your conclusion and send it for
+review on its page. Someone else on the team reviews it."""
+[[state.work.fields]]
+name = "prepare_note"
+label = "What you did"
+type = "text"
+
+[[edge]]
+id = "prepared"
+label = "Sent for review"
+from = "preparing"
+to = "review"
+
+[[state]]
+id = "review"
+label = "In review"
+tone = "attention"
+
+[[state.work]]
+id = "review"
+title = "Review the paper"
+kind = "task"
+assign_to = "{{record.reviewer}}"
+when = "record.status == 'review'"
+moves = ["preparing"]
+due = "1w"
+instructions = """Read the paper and its conclusion. If it is right, sign it reviewed on its page. If not, raise a
+review note on its page for each question (naming who answers it) and send it back to be prepared again; you clear
+each note once it is answered."""
+[[state.work.fields]]
+name = "review_note"
+label = "What you reviewed"
+type = "text"
+
+[[edge]]
+id = "reviewed"
+label = "Reviewed"
+from = "review"
+to = "reviewed"
+
+[[state]]
+id = "reviewed"
+label = "Reviewed"
+tone = "done"

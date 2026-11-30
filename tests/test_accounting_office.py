@@ -519,20 +519,53 @@ def test_the_demo_has_every_t1_state_and_work_in_each_person_s_inbox(monkeypatch
     # a return the demo shows as filed carries a confirmation marked as demo data: the hub made none of its own
     filed = [r for r in hub.records.search("T1Return", limit=None) if r.get("efile_confirmation")]
     assert filed and all(r["efile_confirmation"].startswith("DEMO-") and r.get("filed_on") for r in filed)
-    # Harbourview Bakery's books, kept here: each month of last year reconciled to nothing and closed, signed by Rob;
-    # December is in review, for Rob to close
+    # Harbourview Bakery's books, kept here: each month of last year reconciled to nothing and closed, signed by Rob
+    year = hub.engine.now().year - 1
     bakery = next(f"Business/{b['id']}" for b in hub.records.search("Business", limit=None)
                   if b["name"] == "Harbourview Bakery Ltd.")
     closes = sorted(hub.records.search("PeriodClose", subject=bakery, limit=None), key=lambda c: c["through"])
-    assert [c["status"] for c in closes] == ["closed"] * 11 + ["review"]
-    assert closes[0]["through"] == f"{hub.engine.now().year - 1}-01-31"
+    assert [c["status"] for c in closes] == ["closed"] * 12
+    assert closes[0]["through"] == f"{year}-01-31"
     recs = hub.records.search("BankReconciliation", subject=bakery, limit=None)
     assert len(recs) == 12 and {(r["status"], str(r["difference"])) for r in recs} == {("reconciled", "0.00")}
+    # the statements' twelve, the opening balance, December's oven and its amortization: all posted
     entries = hub.records.search("JournalEntry", subject=bakery, limit=None)
-    assert len(entries) == 13 and {e["status"] for e in entries} == {"posted"}
-    december = {r["id"] for r in hub.db.runs.find({"record": f"PeriodClose/{closes[-1]['id']}"})}
-    assert any(i["run_id"] in december and i["step_id"] == "review" and i.get("role") == "manager"
-               for i in open_items)
+    assert len(entries) == 15 and {e["status"] for e in entries} == {"posted"}
+    # the year reported on: its first three quarters' GST/HST returns filed, the last for Rob to sign; the trial
+    # balance final; the statements for Anne to sign, the T2's figures for Rob to check
+    returns = sorted(hub.records.search("SalesTaxReturn", subject=bakery, limit=None), key=lambda r: r["through"])
+    assert [(r["through"][5:], r["status"]) for r in returns] == [
+        ("03-31", "filed"), ("06-30", "filed"), ("09-30", "filed"), ("12-31", "review")]
+    assert all(r["confirmation"].startswith("DEMO-") for r in returns[:3])
+    (tb,) = hub.records.search("TrialBalance", subject=bakery, limit=None)
+    assert (tb["as_of"], tb["status"], tb["approved_by"]) == (f"{year}-12-31", "final", "rob")
+    (fs,) = hub.records.search("FinancialStatements", subject=bakery, limit=None)
+    (t2,) = hub.records.search("T2Figures", subject=bakery, limit=None)
+    assert (fs["status"], t2["status"], t2["year"]) == ("review", "review", year)
+    assert fs["notes"] and fs["statements_pdf"] and t2["export_csv"] and not t2.get("problems")
+    assert [r["class"] for r in t2["schedule_8"]] == ["8"]
+    for ref, role in [(f"FinancialStatements/{fs['id']}", "partner"), (f"T2Figures/{t2['id']}", "manager"),
+                      (f"SalesTaxReturn/{returns[-1]['id']}", "manager")]:
+        runs = {r["id"] for r in hub.db.runs.find({"record": ref})}
+        assert any(i["run_id"] in runs and i["step_id"] == "review" and i.get("role") == role
+                   for i in open_items), ref
+    # the bakery's year compiled for its bank: the team declared, the letter signed, the memo reviewed; the file took
+    # the final year and its statements, and its lead sheet and checklist wait for Priya
+    (eng,) = [e for e in hub.records.search("Engagement", subject=bakery, limit=None) if e["service"] == "compilation"]
+    assert (eng["status"], eng["year"]) == ("active", year)
+    assert {(d["member"], d["status"]) for d in hub.records.search("Independence", subject=bakery, limit=None)} == {
+        ("anne", "declared"), ("priya", "declared")}
+    (efile,) = hub.records.search("EngagementFile", subject=bakery, limit=None)
+    assert (efile["status"], efile["kind"], efile["year_end"]) == ("fieldwork", "compilation", f"{year}-12-31")
+    assert (hub.pack.module._ref(efile["trial_balance"]), hub.pack.module._ref(efile["statements"])) == (
+        f"TrialBalance/{tb['id']}", f"FinancialStatements/{fs['id']}")
+    papers = sorted(hub.records.search("WorkingPaper", subject=bakery, limit=None), key=lambda w: w["ref"])
+    assert [(w["ref"], w["status"], w["preparer"]) for w in papers] == [
+        ("A-1", "reviewed", "priya"), ("B-1", "preparing", "priya"), ("C-1", "preparing", "priya")]
+    for w in papers[1:]:
+        runs = {r["id"] for r in hub.db.runs.find({"record": f"WorkingPaper/{w['id']}"})}
+        assert any(i["run_id"] in runs and i["step_id"] == "prepare" and i["assignee"] == "priya"
+                   for i in open_items), w["ref"]
     # Chen Design's books, kept in QuickBooks Online: its chart and two year-ends' trial balances imported, signed
     # by Colleen; July's journal mapped, for her to confirm. Nothing of theirs is closed here.
     chen = next(f"Business/{b['id']}" for b in hub.records.search("Business", limit=None)

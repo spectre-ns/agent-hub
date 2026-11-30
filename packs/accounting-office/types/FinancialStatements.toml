@@ -1,0 +1,261 @@
+# A client's financial statements for a fiscal year, from its final trial balance (pinned: what they are made from
+# is not written again). Code works out the balance sheet, the income statement, retained earnings (or the owner's
+# equity) and cash flows by the indirect method, each year beside the last; the notes come from their templates, the
+# bookkeeping agent drafting the words for the nature of operations and the revenue policy (no figure: code writes
+# every amount). A partner who did not keep the books reviews them and signs; the client approves them on the
+# portal.
+id = "FinancialStatements"
+key = "FS"
+label = "Financial statements"
+plural = "Financial statements"
+data_class = "books"
+strict = true
+title = "Financial statements to {year_end}"
+date = "year_end"
+part_of = "client"
+order = 28
+summary = "A client's financial statements for a year, worked out from its final trial balance."
+workflow = { id = "financial-statements", when = "record.status in ['figures']" }
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "trial_balance"
+label = "From the trial balance"
+type = "reference"
+target = ["TrialBalance"]
+pin = true
+required = true
+
+[[field]]
+name = "year_end"
+label = "Year end"
+type = "date"
+required = true
+
+[[field]]
+name = "year_from"
+label = "Year from"
+type = "date"
+required = true
+
+[[field]]
+name = "basis"
+label = "Basis of accounting"
+type = "choice"
+choices = ["aspe", "income-tax", "cash", "other"]
+labels = { aspe = "ASPE", income-tax = "Income tax basis", cash = "Cash basis", other = "Other special purpose" }
+required = true
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["figures", "notes", "review", "with-client", "approval-overdue", "approved", "withdrawn"]
+required = true
+
+[[field]]
+name = "books_by"
+label = "Books prepared by"
+type = "member"
+help = "Who prepared the trial balance: they do not sign the statements"
+
+[[field]]
+name = "statement_lines"
+label = "Statements"
+type = "table"
+by = "workflow"
+max_rows = 400
+
+[[field.column]]
+name = "statement"
+label = "Statement"
+type = "choice"
+choices = ["balance", "income", "equity", "cash"]
+
+[[field.column]]
+name = "section"
+label = "Section"
+type = "string"
+
+[[field.column]]
+name = "label"
+label = "Line"
+type = "string"
+
+[[field.column]]
+name = "current"
+label = "This year"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "prior"
+label = "Last year"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "total"
+label = "Total"
+type = "boolean"
+
+[[field]]
+name = "net_income"
+label = "Net income"
+type = "decimal"
+scale = 2
+by = "workflow"
+
+[[field]]
+name = "total_assets"
+label = "Total assets"
+type = "decimal"
+scale = 2
+by = "workflow"
+
+[[field]]
+name = "total_liabilities"
+label = "Total liabilities"
+type = "decimal"
+scale = 2
+by = "workflow"
+
+[[field]]
+name = "total_equity"
+label = "Total equity"
+type = "decimal"
+scale = 2
+by = "workflow"
+
+[[field]]
+name = "problems"
+label = "Problems"
+type = "text"
+by = "workflow"
+help = "What stops them being signed: they do not balance, the cash flows do not agree, the trial balance is not final"
+
+[[field]]
+name = "nature"
+label = "Nature of operations"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "revenue_note"
+label = "Revenue recognition"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "notes"
+label = "Notes"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "notes_by"
+label = "Notes drafted by"
+type = "member"
+by = "workflow"
+
+[[field]]
+name = "statements_pdf"
+label = "The statements (PDF)"
+type = "attachment"
+by = "workflow"
+
+[[field]]
+name = "reviewed_by"
+label = "Signed by"
+type = "member"
+
+[[field]]
+name = "reviewed_on"
+label = "Signed on"
+type = "date"
+
+[[field]]
+name = "sent_on"
+label = "Sent to the client on"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "client_signed_on"
+label = "Approved by the client on"
+type = "date"
+
+[[field]]
+name = "client_signed_how"
+label = "How the client approved"
+type = "choice"
+choices = ["portal", "paper", "email"]
+labels = { portal = "On the portal", paper = "On paper", email = "Signed copy by email" }
+
+[[field]]
+name = "signed_by_name"
+label = "Approved by"
+type = "string"
+max_length = 200
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[check]]
+must = "record.year_from <= record.year_end"
+message = "the year starts on or before its last day"
+
+[[signature]]
+meaning = "I reviewed these financial statements and they are ready for the client"
+roles = ["partner"]
+states = ["review"]
+not_by = ["record.books_by"]
+
+[lifecycle]
+field = "status"
+initial = "figures"
+final = ["approved", "withdrawn"]
+# what the partner signs is what the client approves: reopened to change it
+locked = ["review", "with-client", "approval-overdue"]
+tones = { withdrawn = "ended" }
+abandoned = { figures = "figures", notes = "figures" }
+
+[[lifecycle.transition]]
+from = ["review"]
+to = "with-client"
+label = "Sign and send to the client"
+sign = "I reviewed these financial statements and they are ready for the client"
+stamp = ["reviewed_by", "reviewed_on"]
+[[lifecycle.transition.check]]
+must = "record.problems == null"
+message = "a problem stops them (on their page): clear it first"
+
+[[lifecycle.transition]]
+from = ["review", "with-client", "approval-overdue"]
+to = "figures"
+label = "Reopen for changes"
+asks = ["note"]
+requires = ["note"]
+
+[[lifecycle.transition]]
+from = ["with-client", "approval-overdue"]
+to = "approved"
+label = "Record the client's approval"
+asks = ["client_signed_on", "client_signed_how", "signed_by_name"]
+requires = ["client_signed_on", "client_signed_how"]
+
+[[lifecycle.transition]]
+from = ["review"]
+to = "withdrawn"
+label = "Withdraw (no statements)"
+asks = ["note"]
+requires = ["note"]

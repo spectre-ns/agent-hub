@@ -118,7 +118,8 @@ class MovesMixin:
     def move_options(self, actor: dict, rt, ref: str, raw: dict, opened=None) -> list[dict]:
         """Each way out of where the record ``raw`` is now, as ``{"t", "why"}`` (``why``: in words, why ``actor`` may
         not make it now, else None), once per action: a move its workflow makes to one of several states along one
-        edge is one. A move only the workflow makes, while a person's step of it is open where the record is, is
+        edge is one, and so are the type's own move and its workflow's edge to the same state, refused for the same
+        reason. A move only the workflow makes, while a person's step of it is open where the record is, is
         that step's to make: why ``actor`` may not do the step (each of ``Engine.bars``: the role, and what they did
         themselves), or else a check of the move that refuses it as the record is now; when nothing does, the
         step's own form makes it, and it is left out. Where ``abandoned`` sends it is no step's: cancelling its work
@@ -139,7 +140,9 @@ class MovesMixin:
                 continue
             seen.add(key)
             why = self._workflow_move_refusal(actor, rt, ref, moved, t, opened, cur)
-            if why:
+            # the type's own move and its workflow's edge to the same state are one move, refused once
+            if why and not any(o["t"]["by"] == "workflow" and o["t"]["to"] == t["to"] and o["why"] == why
+                               for o in out):
                 out.append({"t": t, "why": why})
         return out
 

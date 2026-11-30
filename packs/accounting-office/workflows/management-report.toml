@@ -1,0 +1,109 @@
+id = "management-report"
+title = "Send a client their month's management report"
+record = "ManagementReport"
+summary = """
+A month's management report, from the month's close to the client. Made when a month closes, for a client whose
+bookkeeping engagement includes them.
+
+Code works out each revenue and expense account this month, last month, the same month last year, the year to date
+and its budget, and what stands out. The bookkeeping agent drafts the commentary in words with no figure
+(management-commentary); code puts it with the figures in a PDF. A manager reviews it and sends it to the client on
+the portal, or has it worked out again.
+"""
+
+[trigger]
+starters = ["partner", "manager", "bookkeeper"]
+
+[deadline]
+within = "2w"
+escalate_to = "manager"
+
+[start]
+to = "figures"
+label = "Opened"
+
+[[state]]
+id = "figures"
+label = "Working out"
+tone = "active"
+
+[[state.work]]
+id = "figure"
+title = "Work out the month's figures"
+kind = "automation"
+action = "reports.mr_figures"
+
+[[edge]]
+id = "worked-out"
+label = "Worked out"
+from = "figures"
+to = "commentary"
+
+[[state]]
+id = "commentary"
+label = "Commentary"
+tone = "active"
+
+[[state.work]]
+id = "draft"
+title = "Draft the month's commentary"
+kind = "task"
+role = "bookkeeping-assistant"
+skill = "management-commentary"
+risk = "low"
+due = "2d"
+people_role = "bookkeeper"
+context = ["figure"]
+
+[[edge]]
+id = "drafted"
+label = "Commentary drafted"
+from = "commentary"
+to = "review"
+
+[[edge.do]]
+id = "write"
+title = "Write the commentary and make the report"
+action = "reports.mr_commentary"
+[edge.do.params]
+commentary = "{{draft.commentary}}"
+by = "{{draft.by}}"
+
+[[state]]
+id = "review"
+label = "In review"
+tone = "attention"
+
+[[state.work]]
+id = "review"
+title = "Review the report and send it to the client"
+kind = "task"
+role = "manager"
+persons_only = true
+when = "record.status == 'review'"   # sent back on its page: nothing to send
+moves = ["figures"]
+due = "3d"
+escalate_to = "partner"
+context = ["figure"]
+instructions = """Read the report (the PDF on its page): its figures are the books', the commentary the agent's
+words. Send it to the client on its page, or have it worked out again, saying why."""
+[[state.work.fields]]
+name = "review_note"
+label = "What you reviewed"
+type = "text"
+
+[[edge]]
+id = "send"
+label = "Send to the client"
+from = "review"
+to = "sent"
+
+[[edge.do]]
+id = "send-report"
+title = "Send the report on the portal"
+action = "reports.mr_send"
+
+[[state]]
+id = "sent"
+label = "Sent"
+tone = "done"

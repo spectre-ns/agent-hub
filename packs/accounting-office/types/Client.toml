@@ -65,8 +65,8 @@ name = "services"
 label = "Services"
 type = "choice"
 list = true
-choices = ["t1", "bookkeeping", "t2", "gst-hst", "payroll"]
-labels = { t1 = "Personal tax (T1)", bookkeeping = "Monthly bookkeeping", t2 = "Corporate year-end (T2)", gst-hst = "GST/HST returns", payroll = "Payroll" }
+choices = ["t1", "bookkeeping", "t2", "gst-hst", "payroll", "compilation", "review", "audit"]
+labels = { t1 = "Personal tax (T1)", bookkeeping = "Monthly bookkeeping", t2 = "Corporate year-end (T2)", gst-hst = "GST/HST returns", payroll = "Payroll", compilation = "Compiled financial statements", review = "Reviewed financial statements", audit = "Audited financial statements" }
 fact = true
 
 [[field]]

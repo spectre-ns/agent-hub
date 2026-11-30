@@ -1,0 +1,168 @@
+# A GST/HST return's figures for one filing period of a client the firm does GST/HST for: made when the period's last
+# month closes, by the bookkeeping engagement's filing frequency. Code works out the lines from the period's posted
+# entries (101 revenue, 105 the tax collected, 108 the input tax credits, 109 the net tax); a manager reviews them,
+# signed, and the bookkeeper files the return from the CRA's or the firm's software and records it here.
+id = "SalesTaxReturn"
+key = "GST"
+label = "GST/HST return"
+plural = "GST/HST returns"
+data_class = "books"
+strict = true
+title = "GST/HST to {through}"
+date = "through"
+part_of = "client"
+order = 32
+unique = [["client", "through"]]
+summary = "A GST/HST return's lines for a filing period, worked out from the client's books."
+workflow = { id = "sales-tax-return", when = "record.status in ['figuring']" }
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "period_from"
+label = "From"
+type = "date"
+required = true
+
+[[field]]
+name = "through"
+label = "Through"
+type = "date"
+required = true
+
+[[field]]
+name = "frequency"
+label = "Filing frequency"
+type = "choice"
+choices = ["monthly", "quarterly", "annual"]
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["figuring", "review", "ready", "filed"]
+required = true
+
+[[field]]
+name = "lines"
+label = "Lines"
+type = "table"
+by = "workflow"
+max_rows = 20
+
+[[field.column]]
+name = "line"
+label = "Line"
+type = "string"
+
+[[field.column]]
+name = "label"
+label = "What"
+type = "string"
+
+[[field.column]]
+name = "amount"
+label = "Amount"
+type = "decimal"
+scale = 2
+
+[[field]]
+name = "net_tax"
+label = "Net tax (line 109)"
+type = "decimal"
+scale = 2
+by = "workflow"
+help = "Positive: owed to the CRA. Negative: a refund"
+
+[[field]]
+name = "flags"
+label = "To look at"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "problems"
+label = "Problems"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "reviewed_by"
+label = "Reviewed by"
+type = "member"
+
+[[field]]
+name = "reviewed_on"
+label = "Reviewed on"
+type = "date"
+
+[[field]]
+name = "confirmation"
+label = "CRA confirmation number"
+type = "string"
+max_length = 60
+
+[[field]]
+name = "filed_on"
+label = "Filed on"
+type = "date"
+
+[[field]]
+name = "filed_by"
+label = "Filed by"
+type = "member"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[check]]
+must = "record.period_from <= record.through"
+message = "the period starts on or before its last day"
+
+[[signature]]
+meaning = "I reviewed this GST/HST return and it is ready to file"
+roles = ["manager", "partner"]
+states = ["review"]
+
+[lifecycle]
+field = "status"
+initial = "figuring"
+final = ["filed"]
+# what was reviewed is what is filed
+locked = ["review", "ready"]
+abandoned = { figuring = "figuring" }
+
+[[lifecycle.transition]]
+from = ["review"]
+to = "ready"
+label = "Ready to file"
+sign = "I reviewed this GST/HST return and it is ready to file"
+stamp = ["reviewed_by", "reviewed_on"]
+[[lifecycle.transition.check]]
+must = "record.problems == null"
+message = "a problem stops it (on its page): clear it first"
+
+[[lifecycle.transition]]
+from = ["review", "ready"]
+to = "figuring"
+label = "Work it out again"
+asks = ["note"]
+requires = ["note"]
+
+# The hub does not transmit: the return is filed from the CRA's or the firm's software, then recorded here.
+[[lifecycle.transition]]
+from = ["ready"]
+to = "filed"
+label = "Record the filing"
+asks = ["confirmation", "filed_on"]
+requires = ["confirmation", "filed_on"]
+stamp = ["filed_by"]
+confirm = "The hub sends nothing to the CRA. Record it only once the return was filed and accepted."

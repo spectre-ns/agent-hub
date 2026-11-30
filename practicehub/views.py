@@ -19,8 +19,9 @@
     kind = "table"
     source = "items"
     workflow = "lab-result-review"
-    columns = ["record", "held_by", "due_at"]  # items: the record the work walks (by its title), who holds it (by
-                                   # name, else "anyone in" its role), when it is due (in the practice's zone)
+    columns = ["record", "held_by", "due_at"]  # items: the record the work walks (by its key and title), who holds
+                                   # it (by name, else "anyone in" its role), when it is due (in the practice's
+                                   # zone); work is the step it is at. None given: work, record, held_by
 
     [[widget]]
     kind = "table"
@@ -141,6 +142,8 @@ SOURCE_LABELS = {"records": "Records", "items": "Work items", "runs": "Workflow 
 # What a filter over work items or runs may look at (records: the fields of their type).
 ROW_FIELDS = {
     "items": [{"name": "title", "path": "title", "label": "Title", "type": "string"},
+              # what the work is: the step it is at (Check the draft), else its title
+              {"name": "work", "path": "work", "label": "Work", "type": "string"},
               {"name": "role", "path": "role", "label": "Role", "type": "role"},
               {"name": "kind", "path": "kind", "label": "Kind", "type": "choice",
                "choices": ["task", "gate", "notice", "hold"]},
@@ -149,7 +152,7 @@ ROW_FIELDS = {
               # who holds it: who took it, else whom it was given to (shown by name; with neither, its role)
               {"name": "held_by", "path": "held_by", "label": "Held by", "type": "string"},
               {"name": "run_title", "path": "run_title", "label": "About", "type": "string"},
-              # the record the work walks (Type/id; shown by its title)
+              # the record the work walks (Type/id; shown by its key and title: JOB-4 Fix the autoclave)
               {"name": "record", "path": "record", "label": "Record", "type": "reference"},
               {"name": "created_at", "path": "created_at", "label": "Created", "type": "datetime"},
               {"name": "due_at", "path": "due_at", "label": "Due", "type": "datetime"}],
@@ -171,6 +174,20 @@ ROW_FIELDS = {
                    {"name": "current", "path": "current", "label": "Still current", "type": "boolean",
                     "filter": False}],
 }
+# What a table, list or board of work shows when it names no columns: what the work is (the step it is at), the
+# record it is on (its key and title) and who holds it; never the workflow's name alone, which every row shares.
+ITEM_COLUMNS = [{"label": "Work", "path": "work"}, {"label": "Record", "path": "record"},
+                {"label": "Held by", "path": "held_by"}]
+
+
+def shown_columns(w: dict) -> list[dict]:
+    """The columns a table, list or board widget shows: its own, else (work items) ``ITEM_COLUMNS``, else the title.
+    The first names the row and opens it."""
+    if w.get("columns"):
+        return w["columns"]
+    return ITEM_COLUMNS if w.get("source") == "items" else [{"label": "Title", "path": "title"}]
+
+
 MEASURE_KINDS = ("count", "chart", "line")  # the kinds a measure, a bucket or a reference followed is worked out for
 # Filter operators, as the editor names them, and the condition each writes.
 # (a date field's editor says "is before" for <, "is on or after" for >=...)
@@ -795,9 +812,9 @@ ITEM_TIMES = ("created_at", "due_at", "claimed_at", "done_at")      # and that a
 
 def _item_value(hub, member: dict):
     """A work item's cell: who holds it (``held_by``, as every page says it: who took it, else whom it was given to,
-    else "anyone in" its role) and any other member by name, the record it is about (``record``) by its title when
-    the member may read it (else its type's label), a time in the practice's zone; anything else as ``_value``
-    gives it."""
+    else "anyone in" its role) and any other member by name, the record it is about (``record``) by its key and
+    title when the member may read it (else its type's label), a time in the practice's zone; anything else as
+    ``_value`` gives it."""
     from . import clock
     try:
         zone = hub.engine.zone()
@@ -837,7 +854,10 @@ def _item_value(hub, member: dict):
                 rec = hub.records.read(t, rid)
             except Exception:  # noqa: BLE001 - since deleted
                 rec = None
-            return hub.short_title(rec) if rec else rt.label
+            if not rec:
+                return rt.label
+            key = hub.key_of(ref)  # by its key and title, as a reference in a records widget is (ref_words)
+            return f"{key} {hub.short_title(rec)}" if key else hub.short_title(rec)
         if path in ITEM_TIMES:
             v = row.get(path)
             return clock.shown(v, zone) if v and zone else v
@@ -913,10 +933,10 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
                 hidden += 1
                 it = {k: v for k, v in it.items() if k not in ("output", "inputs", "note", "context")}
                 if it["kind"] == "notice":
-                    it["title"] = "A notice for someone else"
+                    it["title"], it["step_title"] = "A notice for someone else", None
             from .web.holder import holder  # who holds it, as every page says it
             row = {**it, "workflow": run["workflow_id"], "run_title": hub.run_title(member, run), "record": run["record"],
-                   "held_by": holder(it)["member"]}
+                   "held_by": holder(it)["member"], "work": hub.engine.what(it)}
             if w["where"] and not expr.holds(w["where"], {"row": row, "today": hub.engine.now().date().isoformat()}):
                 continue
             rows.append(row)

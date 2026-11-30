@@ -84,7 +84,7 @@ def test_the_sign_tab_leaves_out_a_meaning_its_not_by_keeps_you_from_and_says_wh
     rec = hub.create_record(M(hub, "jo"), "Paper", {"title": "A-1", "prepared_by": "dr-liam", "team": ["noor"]})
     url = f"/records/Paper/{rec['id']}?tab=signatures"
     page = html.unescape(call(server, "GET", url, token(hub, "dr-liam"))[1])
-    assert "You do not sign it “Reviewed”: whoever is on its prepared by does not also do this." in page
+    assert "You do not sign it “Reviewed”: whoever prepared it does not also do this." in page
     assert 'value="Reviewed"' not in page and 'value="Seen"' in page  # what they may sign is still offered
     page = html.unescape(call(server, "GET", url, token(hub, "dr-amara"))[1])
     assert 'value="Reviewed"' in page and "You do not sign it" not in page
@@ -736,6 +736,12 @@ def test_a_member_picker_offers_people_and_a_field_that_allows_agents_offers_the
     screen = call(web, "GET", f"/records/{ref}/move?to=in-progress", token(hub, "omar"))[1]
     offered = _options(screen, "lead_auditor")
     assert "omar" in offered and set(offered) <= people and "complaint-agent" not in offered
+    # a list of members (a management review's attendees, as chips or a list to pick several in): people too
+    mr = _first(hub, "ManagementReview")
+    screen = call(web, "GET", f"/records/{mr}/move?to=held", token(hub, "omar"))[1]
+    attendees = ([v for v in re.findall(r'name="attendees" value="([^"]*)"', screen) if v]
+                 or _options(screen, "attendees"))
+    assert "ruth" in attendees and set(attendees) <= people and "complaint-agent" not in attendees
     # a module's member field on another practice's hub: the enquiry's owner is a person
     from test_crm import drafter
     drafter(firm)
@@ -748,6 +754,47 @@ def test_a_member_picker_offers_people_and_a_field_that_allows_agents_offers_the
     owners = _options(page, "owner")
     assert owners == ["lee"], "a person, and only one holding the field's role (a relationship manager)"
     assert "kim" in {m["id"] for m in firm.members("person")} and "rel-agent" not in owners
+
+
+def test_a_work_list_names_the_work_and_the_record_it_is_on(company_web):
+    """A view's table of work that names no columns shows each row's work (the step it is at), the record it is on
+    (its key and title) and who holds it: not the workflow's name, which every row of it shares."""
+    hub, web = company_web
+    page = html.unescape(call(web, "GET", "/views/qms-audits", token(hub, "omar"))[1])
+    table = page.split("Audit work open", 1)[1].split("</table>", 1)[0]
+    assert "<th scope='col'>Work</th><th scope='col'>Record</th><th scope='col'>Held by</th>" in table
+    work = [hub.engine.item(r["id"]) for r in hub.db.items.find({"status": {"$in": ["open", "claimed"]},
+                                                                  "kind": {"$ne": "notice"}}, fields=["id"])]
+    work = [it for it in work if hub.engine.run(it["run_id"])["workflow_id"] == "qms-audit"]
+    assert work
+    for it in work:
+        ref = hub.engine.run(it["run_id"])["record"]
+        named = f"{hub.key_of(ref)} {hub.short_title(hub.records.read(*ref.split('/')))}"
+        assert f'href="/items/{it["id"]}">{it["step_title"]}</a></td><td>{named}</td>' in table
+
+
+def test_a_record_page_says_each_place_its_workflow_moves_it_once_and_names_records_kept_as_text_in_words(
+        company_web):
+    """Where its workflow moves it is each state once, though two of its edges lead there; a decision on a record
+    whose lifecycle has no state in use says nothing of versions in use; a record a field keeps as text (what posted
+    a stock move) is named by its key and title, not ``Type/id``."""
+    hub, web = company_web
+    eco = _first(hub, "ChangeOrder", status="review")
+    page = html.unescape(call(web, "GET", f"/records/{eco}", token(hub, "ruth"))[1])
+    assert "Its workflow moves it to Approved, Rejected." in page
+    assert "<h2>Decide</h2>" in page and "in use before" not in page and "all of it is new" not in page
+    dp = _first(hub, "DesignProject", status="inputs")
+    page = html.unescape(call(web, "GET", f"/records/{dp}", token(hub, "june"))[1])
+    assert "Its workflow moves it to Design inputs review." in page
+    assert page.count("to move a design project to design inputs review") == 1
+    held = _first(hub, "StockMove", kind="hold")
+    rec = hub.records.read(*held.split("/"))
+    page = html.unescape(call(web, "GET", f"/records/{held}", token(hub, "ines"))[1])
+    for label, field in (("Posted under", "policy"), ("Posted for", "authority")):
+        ref = rec[field]
+        row = page.split(f"<th>{label}</th>", 1)[1].split("</td>", 1)[0]
+        named = f"{hub.key_of(ref)} {hub.short_title(hub.records.read(*ref.split('/')))}"
+        assert re.sub(r"<[^>]+>", "", row) == named and f'href="/records/{ref}"' in row, row
 
 
 def test_the_move_screen_offers_the_work_it_sets_going_only_to_whom_it_would_let_take_it(company_web):

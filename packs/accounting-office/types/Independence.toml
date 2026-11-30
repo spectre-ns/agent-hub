@@ -1,0 +1,128 @@
+# One member of an assurance engagement's team saying whether they are independent of the client (CSQM 1, CAS 220,
+# the CPA Code's independence rules): any threat they see (a financial interest, a family or business relationship,
+# having kept the books they would review), and the safeguards against it. Part of the engagement. Made for each of
+# the team (and the quality reviewer) as the engagement waits to be accepted; a manager adds one for anyone who joins
+# the team later. Each declares their own, signed: nobody declares for another. A partner does not accept the
+# engagement until all of them have (a review or an audit only when all are independent).
+id = "Independence"
+key = "IND"
+label = "Independence declaration"
+plural = "Independence declarations"
+data_class = "engagement-file"
+strict = true
+title = "Independence · {member}[ · {client_name}]"
+date = "declared_on"
+part_of = "engagement"
+order = 31
+unique = [["engagement", "member"]]
+summary = "One member of an engagement team saying whether they are independent of the client."
+workflow = { id = "independence", when = "record.status == 'asked'" }
+
+[[field]]
+name = "engagement"
+label = "Engagement"
+type = "reference"
+target = ["Engagement"]
+required = true
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "client_name"
+label = "Client name"
+type = "string"
+by = "workflow"
+
+[[field]]
+name = "member"
+label = "Who declares"
+type = "member"
+required = true
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["asked", "declared", "not-independent", "withdrawn"]
+required = true
+
+[[field]]
+name = "threats"
+label = "Threats to independence"
+type = "text"
+max_length = 2000
+help = """Any you see: a financial interest in the client, a family or close business relationship with it, a fee \
+that depends on the outcome, having prepared what you would review. None: leave it blank."""
+
+[[field]]
+name = "safeguards"
+label = "Safeguards"
+type = "text"
+max_length = 2000
+help = "What brings each threat down to an acceptable level (someone else reviews that work, the interest is sold)"
+
+[[field]]
+name = "declared_by"
+label = "Declared by"
+type = "member"
+
+[[field]]
+name = "declared_on"
+label = "Declared on"
+type = "date"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[signature]]
+meaning = "I declare that I am independent of this client"
+roles = ["partner", "manager", "senior", "staff"]
+states = ["asked"]
+
+[lifecycle]
+field = "status"
+initial = "asked"
+final = ["withdrawn"]
+# what each declared is theirs: nobody changes it (a manager may still withdraw it)
+locked = ["declared", "not-independent"]
+
+[[lifecycle.transition]]
+from = ["asked"]
+to = "declared"
+label = "Declare my independence"
+sign = "I declare that I am independent of this client"
+asks = ["threats", "safeguards"]
+stamp = ["declared_by", "declared_on"]
+[[lifecycle.transition.check]]
+must = "record.declared_by == record.member"
+message = "each declares their own independence: only the member it names signs it"
+[[lifecycle.transition.check]]
+must = "record.threats == null or record.safeguards != null"
+message = "a threat named needs the safeguards against it"
+
+[[lifecycle.transition]]
+from = ["asked"]
+to = "not-independent"
+label = "I am not independent"
+asks = ["threats"]
+requires = ["threats"]
+stamp = ["declared_by", "declared_on"]
+[[lifecycle.transition.check]]
+must = "record.declared_by == record.member"
+message = "each says so of themselves: only the member it names does"
+
+# a manager's correction, whoever's declaration it is: they left the team, or were never on it
+[[lifecycle.transition]]
+from = ["asked", "declared", "not-independent"]
+to = "withdrawn"
+label = "Withdraw (not on the team)"
+asks = ["note"]
+requires = ["note"]

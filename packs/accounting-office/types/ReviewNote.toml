@@ -1,0 +1,118 @@
+# A reviewer's question on a working paper: raised while it is in review, answered by whoever the reviewer names
+# (usually its preparer), and cleared by the reviewer when the answer does. No paper is signed reviewed, and no
+# report is signed, while a note on the file is open.
+id = "ReviewNote"
+key = "RN"
+label = "Review note"
+plural = "Review notes"
+data_class = "engagement-file"
+strict = true
+title = "{note}"
+date = "raised_on"
+part_of = "paper"
+order = 1
+summary = "A reviewer's question on a working paper, answered and then cleared."
+workflow = { id = "review-note", when = "record.status == 'open'" }
+
+[[field]]
+name = "paper"
+label = "Working paper"
+type = "reference"
+target = ["WorkingPaper"]
+required = true
+
+[[field]]
+name = "file"
+label = "Engagement file"
+type = "reference"
+target = ["EngagementFile"]
+by = "workflow"
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+by = "workflow"
+
+[[field]]
+name = "note"
+label = "The question"
+type = "text"
+required = true
+max_length = 2000
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["open", "answered", "cleared"]
+required = true
+
+[[field]]
+name = "raised_by"
+label = "Raised by"
+type = "member"
+by = "workflow"
+
+[[field]]
+name = "raised_on"
+label = "Raised on"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "answer_by"
+label = "Who answers it"
+type = "member"
+required = true
+
+[[field]]
+name = "answer"
+label = "Answer"
+type = "text"
+max_length = 4000
+
+[[field]]
+name = "answered_by"
+label = "Answered by"
+type = "member"
+
+[[field]]
+name = "cleared_by"
+label = "Cleared by"
+type = "member"
+
+[[field]]
+name = "cleared_on"
+label = "Cleared on"
+type = "date"
+
+[lifecycle]
+field = "status"
+initial = "open"
+final = ["cleared"]
+
+[[lifecycle.transition]]
+from = ["open"]
+to = "answered"
+label = "Answer"
+asks = ["answer"]
+requires = ["answer"]
+stamp = ["answered_by"]
+
+[[lifecycle.transition]]
+from = ["answered"]
+to = "cleared"
+label = "Clear"
+stamp = ["cleared_by", "cleared_on"]
+[[lifecycle.transition.check]]
+must = "record.raised_by == null or record.cleared_by == record.raised_by"
+message = "whoever raised the note clears it"
+
+[[lifecycle.transition]]
+from = ["answered"]
+to = "open"
+label = "Not answered: ask again"
+asks = ["note"]

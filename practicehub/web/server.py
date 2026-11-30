@@ -1196,7 +1196,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                            f'{self._av(m)}<div><b>{e(m["name"])}</b> <span class="badge {m["kind"]}">{m["kind"]}</span>'
                            f'<div class="muted" style="font-size:12px">{e(self._role_words(m["roles"]))}</div></div></div></a>'
                            for m in self.hub.members() if m["status"] == "active" and m["kind"] != "service")
-            dev = f'<h2>Dev mode: sign in as</h2><div>{rows}</div>'
+            dev = (f'<h2>Dev mode: sign in as</h2><p class="muted">Signing asks for the signer\'s passphrase, as it '
+                   f'does in use. Here only, someone who has set none leaves it empty; set one under Your '
+                   f'passphrase (from your name at the top of the page) to sign with it.</p><div>{rows}</div>')
         return self.layout(req, "Sign in", self._login_form() + dev)
 
     def _login_form(self, member: str = "", error: str = "") -> str:
@@ -3437,8 +3439,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         name, typ = f["name"], f["type"]
         held = [str(x).removeprefix("member:") for x in (val if isinstance(val, list) else [val])
                 if x not in (None, "")]
-        if typ == "member":
-            choices = [{"value": m["id"], "label": m["name"]} for m in self.hub.members() if m["status"] == "active"]
+        if typ == "member":  # as a single member field offers: active people (agents only when it says agents = true)
+            choices = [{"value": m["id"], "label": m["name"]} for m in self.member_choices(f, val)]
         if choices is None:
             shown = "\n".join(decimals.text(x) if isinstance(x, decimals.Decimal) else str(x)
                               for x in (val if isinstance(val, list) else [val]) if x not in (None, ""))
@@ -3490,27 +3492,27 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return out
 
     def _sign_prompt(self, me: dict | None = None) -> str:
-        """Every electronic signature asks again for the signer's passphrase (in dev mode, sign-in has none)."""
-        if self.dev and not (me and self.hub.has_passphrase(me["id"])):
-            return ('<p class="muted">Dev mode: sign-in has no credentials, so none is asked for. In use, signing asks '
-                    'for your passphrase again.</p>')
-        if me and me.get("kind") == "person" and not self.hub.has_passphrase(me["id"]):
+        """Every electronic signature asks again for the signer's passphrase. Dev mode asks the same way, in the same
+        words (its sign-in page says what differs): only a signer who has set no passphrase may leave it empty."""
+        none_set = bool(me) and not self.hub.has_passphrase(me["id"])
+        field = ('<label>Your passphrase, to sign *<input name="passphrase" type="password" '
+                 f'autocomplete="current-password"{"" if self.dev and none_set else " required"}></label>')
+        if not self.dev and none_set and me.get("kind") == "person":
             return ('<div class="error">You have no passphrase yet, and signing asks for it: '
-                    '<a href="/me/passphrase">set your passphrase</a>, then come back.</div>'
-                    '<label>Your passphrase, to sign *<input name="passphrase" type="password" '
-                    'autocomplete="current-password" required></label>')
-        return ('<label>Your passphrase, to sign *<input name="passphrase" type="password" '
-                'autocomplete="current-password" required></label>')
+                    '<a href="/me/passphrase">set your passphrase</a>, then come back.</div>' + field)
+        return field
 
     def _confirm_signer(self, req, f) -> None:
         """A signature is made with the signer's own credential, given for it: on a page, their passphrase typed again;
         over the API, the call's ``Authorization: Bearer`` (sent with that request, never ambient like a cookie).
-        Agents never sign: the engine records their decisions as proposals or attestations, whatever they send."""
+        Agents never sign: the engine records their decisions as proposals or attestations, whatever they send. In
+        dev mode, sign-in has no credentials: a signer who has set no passphrase signs with none; one who has set a
+        passphrase gives it, as in use."""
         given = str(f.get("passphrase", "") or "")
         if (not given and req["path"].startswith("/api/")
                 and req.get("headers", {}).get("authorization", "").lower().startswith("bearer ")):
             return  # an API call: this very request was authenticated by the signer's token (ph_ or the identity provider's)
-        if self.dev and not given:
+        if self.dev and not given and not self.hub.has_passphrase(req["me"]["id"]):
             return
         self.hub.reauthenticate(req["me"], given)
 

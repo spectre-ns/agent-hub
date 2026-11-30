@@ -1131,7 +1131,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             root = self.track.append(installer, "practice.installed", f"practice:{p.practice['id']}",
                                      data={"pack": p.id, "name": p.practice.get("name"), "version": p.version,
                                            "pack_py_sha256": p.module_sha256, "digest": p.digest,
-                                           "modules": [m.id for m in p.modules]})
+                                           "modules": [m.id for m in p.modules], **({"demo": True} if demo else {})})
             self._install_part(installer, p, "", root)
             self.db.set_setting("modules", [m.id for m in p.modules])  # installed with the practice: they are its
             # a practice that starts on this version has nothing an older one left: its upgrades are done
@@ -1166,6 +1166,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         for m in p.modules:
             if demo and m.id not in replaced and m.module is not None and hasattr(m.module, "demo"):
                 m.module.demo(self)
+
+    def is_demo(self) -> bool:
+        """Whether this hub was set up as a demo (``init --demo``), as its signed track says. A hub set up for use
+        never is, and nothing makes it one later."""
+        rows = self.track.trusted({"action": "practice.installed"}, limit=1)
+        return bool(rows) and rows[0]["data"].get("demo") is True
 
     def approve_module_code(self, actor: dict, name: str) -> dict:
         """A policy owner signs that they reviewed a module as it is on disk: its code (pack.py runs in the hub, with
@@ -3559,7 +3565,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         reference field names, as it stands) and ``record.<field>`` (whoever that member field names, one or a list).
         ``rec``: the record as the work finds it (read when not given). Any other name (``run``, a step's) is the
         engine's. A ``record.<field>`` the type has no member field for keeps everyone off: it fails closed.
-        ``you``: said to the member, what they did first ("you reported it: whoever is on its reported by ...")."""
+        ``you``: said to the member, what they did first ("you reported it: whoever reported it does not also do
+        this"); a member field is named in words, as its label reads (``schema.member_whoever``)."""
         if not ref:
             return None
         who = member.get("id")
@@ -3585,7 +3592,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 named = [v for got in schema.get(rec, f["path"]) for v in (got if isinstance(got, list) else [got])]
                 if who in {str(v).removeprefix("member:") for v in named if v}:
                     return ((f"{schema.member_fact(f)}: " if you else "")
-                            + f"whoever is on its {f['label'].lower()} does not also do this")
+                            + f"{schema.member_whoever(f)} does not also do this")
         return None
 
     def revision_authors(self, ref: str, before: int | None = None) -> set[str]:

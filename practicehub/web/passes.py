@@ -164,26 +164,32 @@ class PassPages:
             rec = self.hub.read_record(me, ref)
         except Exception:  # noqa: BLE001 - not theirs to read
             return ""
-        return self._since_in_use(me, rt, ref, rec)
+        return self._since_in_use(me, rt, ref, rec, on_record=True)
 
-    def _since_in_use(self, me, rt, ref: str, rec: dict) -> str:
+    def _since_in_use(self, me, rt, ref: str, rec: dict, *, on_record: bool = False) -> str:
         """What changed, line by line, since the last version in the lifecycle's ``in_use`` state (the revision staff
-        work from), or since it was made, when it was never in use."""
+        work from). Nothing when its lifecycle has no such state: there is no version to compare with, and the record
+        itself is what is signed. Never in use: that it is new, in the lifecycle's words, except on the record's own
+        page (``on_record``), where the page above is all of it."""
         lc = rt.lifecycle or {}
+        if not lc.get("in_use"):
+            return ""
         try:
             versions = self.hub.record_history(me, ref)  # newest first
         except Exception:  # noqa: BLE001
             return ""
         base, label = None, ""
         for v in versions[1:]:
-            if lc.get("in_use") and schema.first(v["data"], lc["path"]) == lc["in_use"]:
+            if schema.first(v["data"], lc["path"]) == lc["in_use"]:
                 # named as its readers know it: its fields' changes say what it was (a revision's number among
                 # them), never the store's own version count, which a reader has no use for
                 base, label = v, "the version in use"
                 break
         if base is None:
-            return '<p class="muted">Nothing of it was in use before: all of it is new.</p>' if len(versions) > 1 \
-                else ""
+            if on_record or len(versions) < 2:
+                return ""
+            state = rt.state_label(lc["in_use"]).lower()
+            return f'<p class="muted">It has not been {e(state)} before: all of it is new.</p>'
         changes = []
         for f in rt.fields:
             if f["name"] == lc.get("field") or "*" in f["path"]:

@@ -499,6 +499,17 @@ class RecordPages:
             return f'<a href="{e(self.record_href(ref))}">{e(self.hub.short_title(rec))}</a>'
         return f'<a href="{e(self.record_href(ref))}">{e(rt.label if rt else ref)}</a>'
 
+    def _ref_text_html(self, ref: str) -> str:
+        """A record a text field holds as its reference (the record a workflow wrote in as what posted this one):
+        linked by its key and title (JOB-4 Fix the autoclave), not as ``Type/id``; one the reader may not open, or
+        that is gone, as ``record_link`` gives it."""
+        from ..views import ref_words
+        me = self.reader()
+        if me is None or ref.partition("/")[0] in self.hub.member_types():
+            return self.record_link(ref)
+        words = ref_words(self.hub, me, ref)
+        return self.record_link(ref) if words == ref else f'<a href="{e(self.record_href(ref))}">{e(str(words))}</a>'
+
     @staticmethod
     def _lower(label: str) -> str:
         """Lower-case a label for a sentence, keeping acronyms (CAPA, SOP) as they are."""
@@ -585,6 +596,9 @@ class RecordPages:
                     out.append(self.markdown_html(item, rec))
                 elif f["type"] == "reference" and schema.ref_of(item):
                     out.append(self.record_link(schema.ref_of(item)) + self._pin_html(f, rec, item))
+                elif (isinstance(item, str) and schema.REF_TEXT.fullmatch(item)
+                      and self.hub.record_type(item.partition("/")[0])):  # a record kept as text (what posted it)
+                    out.append(self._ref_text_html(item))
                 elif f["type"] == "member" and isinstance(item, str):
                     out.append(self.who(item.removeprefix("member:")))
                 elif f.get("people") and isinstance(item, str):  # a role or a member, by name: never an id
@@ -3108,7 +3122,8 @@ class RecordPages:
                 for k, rows in groups.items())
             return (f"<div class='section'>{head}<div class='board'>{cols or '<p class=muted>Nothing yet.</p>'}"
                     f"</div></div>")
-        cols = w["columns"] or [{"label": "Title", "path": "title"}]
+        from ..views import shown_columns
+        cols = shown_columns(w)  # its own, else what names each row (work: the step, its record, who holds it)
         if w["kind"] == "list":
             items = "".join(
                 f'<li>{self._view_cell(w, r, cols[0], True)}'
@@ -3180,7 +3195,8 @@ class RecordPages:
         return out
 
     def _view_tile(self, w, r, moving=None, back: str = "", me=None) -> str:
-        cols = w["columns"] or [{"label": "Title", "path": "title"}]
+        from ..views import shown_columns
+        cols = shown_columns(w)
         first = w["value"](r, cols[0]["path"])
 
         def said(c, x):  # a bare number on a card says what it counts by its column: "Revision 5", never "5"

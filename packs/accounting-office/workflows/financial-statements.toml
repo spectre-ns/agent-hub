@@ -1,0 +1,184 @@
+id = "financial-statements"
+title = "Prepare a client's financial statements"
+record = "FinancialStatements"
+summary = """
+A client's financial statements for a year, from its final trial balance to the client's approval. Made when the
+trial balance is made final.
+
+Code works out the statements: the balance sheet, the income statement, retained earnings (or the owner's equity)
+and cash flows by the indirect method, this year beside last. The bookkeeping agent drafts the words for two notes,
+the nature of operations and the revenue policy, with no figure in them (statement-notes); code writes the rest of
+the notes and every amount, and makes the statements a PDF. A partner who did not keep the books reviews them and
+signs; they go to the client on the portal to read and approve. Not approved in two weeks, the office follows up and
+records the approval. Reopened, they are worked out again.
+"""
+
+[trigger]
+starters = ["partner", "manager", "bookkeeper"]
+
+[deadline]
+within = "6w"
+escalate_to = "partner"
+
+[start]
+to = "figures"
+label = "Opened"
+
+[[state]]
+id = "figures"
+label = "Working out"
+tone = "active"
+
+[[state.work]]
+id = "figure"
+title = "Work out the statements from the trial balance"
+kind = "automation"
+action = "reports.fs_figures"
+
+[[edge]]
+id = "worked-out"
+label = "Worked out"
+from = "figures"
+to = "notes"
+
+[[state]]
+id = "notes"
+label = "Notes"
+tone = "active"
+
+[[state.work]]
+id = "draft"
+title = "Draft the words for the notes"
+kind = "task"
+role = "bookkeeping-assistant"
+skill = "statement-notes"
+risk = "low"
+due = "2d"
+people_role = "manager"
+context = ["record:profile", "figure"]
+
+[[edge]]
+id = "drafted"
+label = "Notes drafted"
+from = "notes"
+to = "review"
+
+[[edge.do]]
+id = "write-notes"
+title = "Write the notes and make the statements"
+action = "reports.fs_notes"
+[edge.do.params]
+nature = "{{draft.nature}}"
+revenue = "{{draft.revenue}}"
+by = "{{draft.by}}"
+
+[[state]]
+id = "review"
+label = "In review"
+tone = "attention"
+
+[[state.work]]
+id = "review"
+title = "Review the statements, sign them and send them to the client"
+kind = "task"
+role = "partner"
+persons_only = true
+when = "record.status == 'review'"   # reopened or withdrawn on its page: nothing to sign
+moves = ["figures", "withdrawn"]
+due = "1w"
+escalate_to = "partner"
+context = ["figure"]
+instructions = """Read the statements (the PDF on their page) and their notes against the trial balance they were
+made from. Sign them and send them to the client on their page: whoever kept the books does not. If something is not
+right, reopen them, saying what; the trial balance is changed by reopening the year's books."""
+[[state.work.fields]]
+name = "review_note"
+label = "What you reviewed"
+type = "text"
+
+[[edge]]
+id = "signed"
+label = "Sign and send to the client"
+from = "review"
+to = "with-client"
+
+[[edge.do]]
+id = "send"
+title = "Send the statements to the client on the portal"
+action = "reports.fs_send"
+
+[[state]]
+id = "with-client"
+label = "With the client"
+tone = "waiting"
+
+[[state.work]]
+id = "await-approval"
+title = "Wait for the client to approve them"
+kind = "wait"
+until = "record.client_signed_on != null or record.status in ['approved', 'figures']"
+timeout = "14d"
+
+[[edge]]
+id = "reopened"
+label = "Reopened for changes"
+from = "with-client"
+to = "figures"
+when = "record.status == 'figures'"
+
+[[edge]]
+id = "approved"
+label = "Approved"
+from = "with-client"
+to = "approved"
+when = "record.client_signed_on != null or record.status == 'approved'"
+
+[[edge.do]]
+id = "acknowledged"
+title = "Management's acknowledgement on the year's engagement file"
+action = "assurance.fs_acknowledged"
+
+[[edge]]
+id = "late"
+label = "Not approved in two weeks"
+from = "with-client"
+to = "approval-overdue"
+
+[[state]]
+id = "approval-overdue"
+label = "Approval overdue"
+tone = "attention"
+
+[[state.work]]
+id = "chase"
+title = "Get the client's approval of the statements"
+kind = "task"
+role = "manager"
+persons_only = true
+when = "record.status == 'approval-overdue'"   # reopened: nothing to approve yet
+moves = ["figures"]
+due = "5d"
+escalate_to = "partner"
+context = ["figure"]
+instructions = """The client has not approved the statements on the portal. Call them; record their approval (on
+paper or by email) on the statements' page, or reopen them for what they want changed."""
+[[state.work.fields]]
+name = "chase_note"
+label = "What the client said"
+type = "text"
+
+[[edge]]
+id = "approval-recorded"
+label = "Approval recorded"
+from = "approval-overdue"
+to = "approved"
+
+[[edge.do]]
+id = "acknowledged-recorded"
+title = "Management's acknowledgement on the year's engagement file"
+action = "assurance.fs_acknowledged"
+
+[[state]]
+id = "approved"
+label = "Approved"
+tone = "done"
