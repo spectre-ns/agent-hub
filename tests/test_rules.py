@@ -8249,8 +8249,8 @@ def test_what_a_member_may_not_do_is_each_move_once_with_the_reason_that_keeps_t
     nc = _first(hub, "Nonconformance", status="open")
     ines = hub.member("ines")
     hub.move_record(ines, nc, "disposition", {"investigation": "Cracked in moulding", "disposition": "scrap"})
-    assert may_not("ines", nc) == [("Approve the disposition",
-                                    "you reported it: whoever is on its reported by does not also do this")]
+    assert may_not("ines", nc) == [(label, "you reported it: whoever is on its reported by does not also do this")
+                                   for label in ("Approve the disposition", "Send back")]
     # a goods receipt in inspection, seen by its receiver: the role it needs and what they did, once each
     gr = _first(hub, "GoodsReceipt", status="inspection")
     out = may_not("ken", gr)
