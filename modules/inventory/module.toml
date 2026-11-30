@@ -16,24 +16,31 @@ name = "Inventory"
 # 8: purchasing. Suppliers (approved by quality for a scope, the parts listed and a date, and reviewed before that
 #  date lapses), the sources a part is bought from, and purchase orders, approved before they are placed when the
 #  policy asks for it.
-version = "8"
-changes = """Purchasing: suppliers, the sources a part is bought from (the supplier's code, the manufacturer and its
-part number, the lead time), and purchase orders (their lines, and what the supplier must meet). Under a policy that
-buys from approved suppliers only (regulated), quality approves a supplier for what it supplies, the parts listed and
-until a date, by someone other than whoever wrote it; sixty days before that date a purchaser evaluates it and quality
-renews it or suspends it. A purchase order submitted is checked (its supplier approved, in date, for each part; its
-purchasing requirements written) and, when the policy orders through approved orders, approved by someone other than
-its author before a purchaser places it; it completes when every line has come in, or is closed short. At the basic
-and tracked levels none of this is asked: a supplier is just listed and an order is placed as written. Nothing is
-removed: version 7's records carry over."""
+# 9: receiving and inspection. A goods receipt brings in one lot against an order line (checked as the policy asks:
+#  the order placed, the supplier approved in date for the part, nothing over what the line ordered across all its
+#  receipts); under a policy that inspects what comes in the lot waits in inspection, its tests (the part's) recorded
+#  on it, until quality releases it or rejects it.
+version = "9"
+changes = """Receiving and inspection: goods receipts (one lot each, against an order line: the part, how many, its
+lot and the supplier's lot, its expiry, the packing slip and the certificate), the tests a part's received stock is
+put through (with their limits) and the results recorded on each lot (judged against those limits, never edited:
+voided and recorded again). Under a policy that orders through placed orders, buys from approved suppliers only or
+inspects what comes in (regulated), stock comes in only on a goods receipt, checked as the policy asks: against a
+placed order line, from a supplier approved in date for the part, and nothing over what the line ordered (every
+receipt on the line summed, within the policy's tolerance). Under a policy that inspects, the lot waits in inspection
+and quality releases it (someone other than whoever received it, when the policy asks for a second person) once every
+required test has passed, or rejects it and it is held. An order's lines count what was received and what was
+accepted; a lot rejected is still to come. At the basic and tracked levels none of this is asked: a receipt brings
+its lot straight into use, and a move can still receive stock as before. Nothing is removed: version 8's records
+carry over."""
 summary = "Parts and what they are made of, the lots that hold them, where they are kept, and the moves and builds that change them."
 requires = []
-shortcuts = ["Part", "StockMove", "Build", "PurchaseOrder"]
+shortcuts = ["Part", "StockMove", "Build", "PurchaseOrder", "GoodsReceipt"]
 
 [[roles]]
 id = "stock-keeper"
 name = "Stock keeper"
-description = "Receives deliveries, issues stock, moves and counts it, builds assemblies, and holds what should not be used."
+description = "Receives deliveries (on a goods receipt), issues stock, moves and counts it, builds assemblies, and holds what should not be used."
 
 [[roles]]
 id = "purchaser"
@@ -48,12 +55,12 @@ description = "Signs adjustments, write-offs, returns, releases, counts beyond t
 [[roles]]
 id = "stock-quality"
 name = "Stock quality"
-description = "Approves parts and suppliers for use, and renews or suspends a supplier at its review (when the policy asks for it). A practice with a quality manager gives them this role."
+description = "Approves parts and suppliers for use, renews or suspends a supplier at its review, and releases or rejects what comes in after its inspection (when the policy asks for it). A practice with a quality manager gives them this role."
 
 [[data_classes]]
 id = "inventory"
 name = "Inventory"
-description = "Parts, storage locations, suppliers, purchase orders, stock moves, builds and the inventory policy. No patient information."
+description = "Parts and their tests, storage locations, suppliers, purchase orders, goods receipts, test results, stock moves, builds and the inventory policy. No patient information."
 
 [[data_classes]]
 id = "stock-ledger"

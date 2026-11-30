@@ -346,8 +346,8 @@ def plan(hub, move: dict, pol: dict, today: str) -> dict:
                            f"{_say(tol)}% a count may change without a signature")
                 entry["baseline_after"] = after  # a signed count is the new baseline
     elif kind == "hold":
-        if st != "available":
-            raise Refused(f"{name} is {st}: only available stock is held")
+        if st not in ("available", "inspection"):
+            raise Refused(f"{name} is {st}: only stock in use or in inspection is held")
         where = here
         if move.get("location"):
             to = _place(hub, move.get("location"))
@@ -360,12 +360,21 @@ def plan(hub, move: dict, pol: dict, today: str) -> dict:
         else:
             split("quarantined", where)
     elif kind == "release":
-        if st != "quarantined":
+        receipt = _ref_text(lot.get("receipt"))
+        by_receipt = bool(receipt) and _ref_text(move.get("authority")) == receipt
+        if st == "inspection" and not by_receipt:
+            raise Refused(f"{name} is in inspection: it is released by its goods receipt, once every required test "
+                          "has passed")
+        if st not in ("quarantined", "inspection"):
             raise Refused(f"{name} is {st}: only held stock is released")
         if expired(lot, today):
             raise Refused(f"{name} expired on {lot['expiry']}: expired stock is not released; write it off")
         if not whole:
             raise Refused(f"{name} is released whole; hold the rest apart first")
+        if receipt and not by_receipt:
+            why = _receipt_holds(hub, receipt, name)
+            if why:
+                raise Refused(why)
         where = here
         if move.get("location"):
             to = _place(hub, move.get("location"))
@@ -375,7 +384,7 @@ def plan(hub, move: dict, pol: dict, today: str) -> dict:
         elif _purpose(_location(hub, here)) in HOLDING:
             raise Refused(f"{name} is in a quarantine location: say where it goes once released")
         entry["status_after"], entry["location_after"] = "available", where
-        signoff = "a release puts held stock back into use"
+        signoff = "" if by_receipt else "a release puts held stock back into use"   # its receipt's release is signed
     elif kind in ("scrap", "return"):
         gone = "scrapped" if kind == "scrap" else "returned"
         entry["quantity_after"] = _qty(have - take)
@@ -412,12 +421,30 @@ def _earlier(hub, lot: dict, today: str, taken: dict | None = None, cache: dict 
 
 
 def _plan_receive(hub, move: dict, pol: dict, today: str) -> dict:
+    """A delivery: one lot (or a line per serial). On a goods receipt (the move's ``authority``) the receipt is
+    checked as the policy asks (``receipt_check``) and, when the policy inspects what comes in, the stock waits in
+    inspection. Without one it comes in only under a policy that asks for none of that."""
     part = _read(hub, move.get("part"), "Part", "part")
     use = part_in_use(hub, part)
     if use is None:
         raise Refused(f"{_name(part)} is {part.get('status')}: only a part in use is received")
     entries = _new_stock(hub, part, use, move, today, "received", "receive into storage or receiving, then hold it")
-    return {"kind": "receive", "entries": entries, "signoff": "", "note": ""}
+    by, note = _ref_text(move.get("authority")), ""
+    if by.startswith("GoodsReceipt/"):
+        gr = _read(hub, by, "GoodsReceipt", "goods receipt")
+        receipt_check(hub, gr, part, pol, today)
+        if pol["inspection"]:
+            for e in entries:
+                e["status_after"] = "inspection"
+            note = "it waits in inspection until its goods receipt releases it"
+    else:
+        asks = [words for k, words in (("po_required", "against a placed purchase order"),
+                                       ("approved_suppliers_only", "from an approved supplier"),
+                                       ("inspection", "inspected before it is used")) if pol.get(k)]
+        if asks:
+            raise Refused(f"under the policy in force a delivery comes in only on a goods receipt ({'; '.join(asks)}): "
+                          "receive it on one")
+    return {"kind": "receive", "entries": entries, "signoff": "", "note": note}
 
 
 def _new_stock(hub, part: dict, use: dict, rec: dict, today: str, verb: str, instead: str) -> list[dict]:
@@ -700,6 +727,8 @@ def post(hub, actor: dict, run_id: str, ref: str, move: dict, p: dict, pol: dict
                 "part_revision": e.get("part_revision"), "parent": e.get("parent") or None,
                 **({"built_by": ref, "contains": p["contains"][i]} if build else
                    {"built_by": whole["built_by"]} if (whole or {}).get("built_by") else {}),
+                **({"receipt": authority} if authority.startswith("GoodsReceipt/") and not whole else
+                   {"receipt": whole["receipt"]} if (whole or {}).get("receipt") else {}),
                 "received": move.get("moved") or move.get("built") or today}, run_id=run_id, start_workflow=False)
             e["lot"], e["lot_number"] = f"StockItem/{made['id']}", number
             new.append(e["lot"])
@@ -991,7 +1020,7 @@ def act_order_check(engine, run, step, params, actor):
     except Refused as r:
         hub.update_record(actor, ref, {"return_reason": str(r)}, run_id=run["id"])
         return {"ok": False, "problem": str(r)}
-    lines = [{**row, "received": ZERO} for row in po.get("lines") or []]
+    lines = [{**row, "received": ZERO, "accepted": ZERO} for row in po.get("lines") or []]
     priced = [_qty(r.get("quantity")) * _dec(r["unit_price"]) for r in lines if r.get("unit_price") not in (None, "")]
     total = sum(priced, Decimal(0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if priced else None
     hub.update_record(actor, ref, {"lines": lines, "open_lines": len(lines), "supplier_name": sup.get("name") or "",
@@ -1020,10 +1049,338 @@ def act_order_place(engine, run, step, params, actor):
     return {"ok": True, "problem": ""}
 
 
+# ------------------------------------------------------------------ receiving and inspection
+def _came_in(gr: dict) -> bool:
+    """Whether a goods receipt's stock came in and was not rejected: its receive move posted (the receipt may still be
+    on its way into inspection), not rejected (or being rejected now) nor cancelled."""
+    return bool(gr.get("move")) and gr.get("status") not in ("rejected", "cancelled") and not gr.get("reject_reason")
+
+
+def _key(rec: dict) -> str:
+    """A record as a person names it: its key (GR-4), else its reference."""
+    return (rec.get("meta") or {}).get("key") or f"{rec.get('resourceType')}/{rec.get('id')}"
+
+
+def _receipts_on(hub, po_ref: str) -> list[dict]:
+    """The goods receipts that name an order."""
+    refs = [row["from_ref"] for row in hub.db.links.find({"to_ref": po_ref, "rel": "receipt-on"}, fields=["from_ref"])]
+    got = hub.records.read_many(refs)
+    return [got[r] for r in refs if r in got]
+
+
+def order_line(po: dict, gr: dict, part: dict) -> int:
+    """The order line (counting from 1) a receipt delivers: the one it names, else the first for its part."""
+    lines, pref = po.get("lines") or [], f"Part/{part['id']}"
+    if gr.get("line") not in (None, ""):
+        n = int(gr["line"])
+        if not 1 <= n <= len(lines):
+            raise Refused(f"{_key(po)} has no line {n}")
+        if _ref_text(lines[n - 1].get("part")) != pref:
+            raise Refused(f"line {n} of {_key(po)} orders another part, not {_name(part)}")
+        return n
+    n = next((i for i, row in enumerate(lines, 1) if _ref_text(row.get("part")) == pref), None)
+    if n is None:
+        raise Refused(f"{_key(po)} orders no {_name(part)}")
+    return n
+
+
+def receipt_check(hub, gr: dict, part: dict, pol: dict, today: str) -> int | None:
+    """Refused when a goods receipt may not bring its stock in under the policy in force: against an order, only one
+    placed and a line of it for the part, nothing over what the line ordered (every receipt on the line summed, the
+    policy's tolerance over it), from the order's supplier; from a supplier suspended or disqualified never; and, as
+    the policy asks, only against an order (``po_required``) and only from a supplier approved in date for the part
+    (``approved_suppliers_only``). Returns the order line it delivers, or None."""
+    gref, n = f"GoodsReceipt/{gr['id']}", None
+    if _ref_text(gr.get("part")) != f"Part/{part['id']}":
+        raise Refused("the stock received is not the receipt's part")
+    sup_ref = _ref_text(gr.get("supplier"))
+    po_ref = _ref_text(gr.get("order"))
+    if po_ref:
+        po = _read(hub, po_ref, "PurchaseOrder", "purchase order")
+        if po.get("status") != "placed":
+            raise Refused(f"{_key(po)} is {po.get('status')}: stock is received only against an order placed with "
+                          "its supplier")
+        n = order_line(po, gr, part)
+        if sup_ref and sup_ref != _ref_text(po.get("supplier")):
+            raise Refused(f"{_key(po)} is from {po.get('supplier_name') or 'another supplier'}: a receipt against it "
+                          "comes from the same supplier")
+        sup_ref = _ref_text(po.get("supplier"))
+        tol = pol.get("over_receipt_pct")
+        if tol is not None:
+            ordered, q = _qty(po["lines"][n - 1].get("quantity")), _qty(gr.get("quantity"))
+            already = sum((_qty(r.get("quantity")) for r in _receipts_on(hub, po_ref)
+                           if f"GoodsReceipt/{r['id']}" != gref and _came_in(r)
+                           and str(r.get("line") or "") == str(n)), ZERO)
+            if already + q > ordered * (1 + _dec(tol) / 100):
+                over = f"{_say(tol)}% over it" if _dec(tol) else "nothing over it"
+                raise Refused(f"line {n} of {_key(po)} ordered {_say(ordered)}; {_say(already)} came in on earlier "
+                              f"receipts and this brings {_say(q)}: the policy in force takes {over}")
+    elif pol.get("po_required"):
+        raise Refused("under the policy in force stock is received only against a placed purchase order: say which "
+                      "order it delivers")
+    if sup_ref:
+        sup = _read(hub, sup_ref, "Supplier", "supplier")
+        why = supplier_problem(hub, sup, [part], pol, today, "received")
+        if why:
+            raise Refused(why)
+    elif pol.get("approved_suppliers_only"):
+        raise Refused("say who it came from: under the policy in force stock is received only from an approved "
+                      "supplier")
+    return n
+
+
+def _receipt_holds(hub, receipt: str, name: str) -> str | None:
+    """Why stock that came in on ``receipt`` is not released by a plain release move, or None: until its receipt is
+    released, only that receipt releases it (a part of it held during inspection stays held), and stock its receipt
+    rejected is not put into use by a release."""
+    gr = _location(hub, receipt) or {}
+    if gr.get("status") in ("draft", "inspection"):
+        return f"{name} came in on {_key(gr)}, still in inspection: it is used only once that receipt releases it"
+    if gr.get("status") == "rejected":
+        return f"{name} was rejected when it was received ({_key(gr)}): it is not put into use by a release"
+    return None
+
+
+def _tests_of(hub, part_ref: str) -> list[dict]:
+    """A part's tests in use, by name."""
+    refs = [row["from_ref"] for row in hub.db.links.find({"to_ref": part_ref, "rel": "test-of"}, fields=["from_ref"])]
+    got = hub.records.read_many(refs)
+    return sorted((got[r] for r in refs if r in got and got[r].get("status", "active") == "active"),
+                  key=lambda t: (str(t.get("name") or ""), t["id"]))
+
+
+def _results_of(hub, lot_ref: str, counting: str = "") -> list[dict]:
+    """A lot's recorded test results (none voided). ``counting``: a result being recorded now (judged, on its way to
+    recorded), counted as one."""
+    refs = [row["from_ref"] for row in hub.db.links.find({"to_ref": lot_ref, "rel": "result-of"}, fields=["from_ref"])]
+    got = hub.records.read_many(refs)
+    return [got[r] for r in refs if r in got and (got[r].get("status") == "recorded"
+                                                  or (r == counting and got[r].get("status") == "entered"))]
+
+
+def lot_tests(hub, lot: dict, counting: str = "") -> tuple[bool, list[tuple[str, str]]]:
+    """Whether a lot has passed its part's tests: every required test has a recorded pass and no recorded result
+    failed. With each test's standing: (name, "passed" / "failed" / "not yet recorded"), required ones marked.
+    ``counting``: a result being recorded now, counted as recorded."""
+    results = _results_of(hub, f"StockItem/{lot['id']}", counting)
+    ok, rows = True, []
+    for t in _tests_of(hub, _ref_text(lot.get("part"))):
+        mine = [r.get("result") for r in results if _ref_text(r.get("template")) == f"TestTemplate/{t['id']}"]
+        stands = "failed" if "fail" in mine else "passed" if "pass" in mine else "not yet recorded"
+        if stands == "failed" or (t.get("required") and stands != "passed"):
+            ok = False
+        rows.append((f"{t.get('name')}{' (required)' if t.get('required') else ''}", stands))
+    return ok, rows
+
+
+def receipt_tests(hub, actor: dict, run_id: str, ref: str, counting: str = "") -> bool:
+    """Count a goods receipt's tests again: each lot it brought in, and the receipt (``tests_passed`` when every lot
+    has passed; ``test_summary`` in words). Returns whether they all passed. ``counting``: a result being recorded
+    now, counted as recorded."""
+    gr = _location(hub, ref) or {}
+    lots = [x for x in (_location(hub, _ref_text(r)) for r in gr.get("lots") or []) if x]
+    every, lines = bool(lots), []
+    for lot in lots:
+        ok, rows = lot_tests(hub, lot, counting)
+        every = every and ok
+        if lot.get("tests_passed") is not ok and lot.get("status") not in GONE:
+            hub.update_record(actor, f"StockItem/{lot['id']}", {"tests_passed": ok}, run_id=run_id)
+        said = "; ".join(f"{name}: {stands}" for name, stands in rows) or "no tests"
+        lines.append(f"{_stock_name(lot)}: {said}" if len(lots) > 1 else said)
+    if gr.get("status") not in ("released", "rejected", "cancelled"):
+        hub.update_record(actor, ref, {"tests_passed": every, "test_summary": "\n".join(lines)}, run_id=run_id)
+    return every
+
+
+def refresh_order(hub, actor: dict, run_id: str, po_ref: str) -> None:
+    """An order's lines counted again from its goods receipts: received (what came in and was not rejected) and
+    accepted (what was released for use); a line is still to come until accepted reaches what it ordered. Only a
+    placed order is counted (one closed is kept as it was closed)."""
+    po = _location(hub, po_ref) if po_ref else None
+    if not po or po.get("status") != "placed":
+        return
+    got: dict = {}
+    for gr in _receipts_on(hub, po_ref):
+        if _came_in(gr) and gr.get("line") not in (None, ""):
+            q, (r, a) = _qty(gr.get("quantity")), got.get(int(gr["line"]), (ZERO, ZERO))
+            took = gr["status"] == "released" or bool(gr.get("released_on"))   # released, or being released now
+            got[int(gr["line"])] = (r + q, a + (q if took else ZERO))
+    lines = [{**row, "received": got.get(i, (ZERO, ZERO))[0], "accepted": got.get(i, (ZERO, ZERO))[1]}
+             for i, row in enumerate(po.get("lines") or [], 1)]
+    still = sum(1 for row in lines if _qty(row["accepted"]) < _qty(row.get("quantity")))
+    hub.update_record(actor, po_ref, {"lines": lines, "open_lines": still}, run_id=run_id)
+
+
+def _posted(hub, actor: dict, run_id: str, move: dict, p: dict, pol: dict, authority: str) -> str:
+    """A stock move its record's workflow made and posts at once (no signature of its own: ``authority``, the
+    record whose signed step it is, is kept on it). Returns its reference."""
+    made = hub.create_record(actor, "StockMove", {**move, "authority": authority, "status": "posted",
+                                                  "needs_signoff": ""}, run_id=run_id, start_workflow=False)
+    mref = f"StockMove/{made['id']}"
+    post(hub, actor, run_id, mref, {**move, "authority": authority}, p, pol, authority)
+    return mref
+
+
+def act_receive(engine, run, step, params, actor):
+    """inventory.receive: a goods receipt's stock posted in by a receive move (checked as the policy in force asks:
+    ``receipt_check``), the move and the lots it made written on the receipt, its order line counted. ``ok``,
+    ``problem`` (also written on it as why it was sent back), ``inspect`` (the stock waits in inspection: the policy
+    inspects what comes in)."""
+    hub = engine.hub
+    ref = str(params.get("receipt") or run["record"])
+    gr, pol, today = _read(hub, ref, "GoodsReceipt", "goods receipt"), policy_in_force(hub), _today(hub)
+    move = {"kind": "receive", "part": gr.get("part"), "quantity": gr.get("quantity"),
+            "location": gr.get("location"), "lot_number": gr.get("lot_number") or "",
+            "supplier_lot": gr.get("supplier_lot") or "", "serials": gr.get("serials") or "",
+            "expiry": gr.get("expiry") or None, "moved": gr.get("received") or today,
+            "reason": f"received on {_key(gr)}", "authority": ref}
+    try:
+        part = _read(hub, _ref_text(gr.get("part")), "Part", "part")
+        p = plan(hub, {k: v for k, v in move.items() if v not in (None, "")}, pol, today)
+        line = receipt_check(hub, gr, part, pol, today)
+    except Refused as r:
+        hub.update_record(actor, ref, {"return_reason": str(r)}, run_id=run["id"])
+        return {"ok": False, "problem": str(r), "inspect": False}
+    mref = _posted(hub, actor, run["id"], {k: v for k, v in move.items() if v not in (None, "") and k != "authority"},
+                   p, pol, ref)
+    lots = [e["lot"] for e in p["entries"]]
+    sup = _location(hub, _ref_text(gr.get("supplier")) or _ref_text((_location(hub, _ref_text(gr.get("order")))
+                                                                      or {}).get("supplier")))
+    hub.update_record(actor, ref, {
+        "lots": lots, "lot": lots[0], "move": mref, "part_code": part.get("code") or "",
+        "supplier_name": (sup or {}).get("name") or "", "return_reason": "",
+        **({"line": line} if line else {}), **({"received": today} if not gr.get("received") else {}),
+        **({} if pol["inspection"] else {"released_on": today})}, run_id=run["id"])
+    receipt_tests(hub, actor, run["id"], ref)
+    refresh_order(hub, actor, run["id"], _ref_text(gr.get("order")))
+    return {"ok": True, "problem": "", "inspect": bool(pol["inspection"])}
+
+
+def act_release_receipt(engine, run, step, params, actor):
+    """inventory.release-receipt: a goods receipt signed for release: its stock still in inspection released into use
+    by release moves, each with the receipt as its authority, once its tests are counted again and every required one
+    has passed. ``ok``, ``problem`` (also written on it: it stays in inspection)."""
+    hub = engine.hub
+    ref = str(params.get("receipt") or run["record"])
+    gr, pol, today = _read(hub, ref, "GoodsReceipt", "goods receipt"), policy_in_force(hub), _today(hub)
+    plans = []
+    try:
+        waiting = [x for x in (_location(hub, _ref_text(r)) for r in gr.get("lots") or [])
+                   if x and x.get("status") == "inspection"]
+        if not waiting:
+            raise Refused("nothing it brought in is still in inspection: reject it, or open a nonconformance for what "
+                          "was held")
+        if not receipt_tests(hub, actor, run["id"], ref):
+            raise Refused("not every required test has passed (a result was voided or failed since): "
+                          + ((_location(hub, ref) or {}).get("test_summary") or ""))
+        for lot in waiting:
+            move = {"kind": "release", "lot": f"StockItem/{lot['id']}", "part": lot.get("part"), "moved": today,
+                    "reason": f"released for use on {_key(gr)}"}
+            plans.append((move, plan(hub, {**move, "authority": ref}, pol, today)))
+    except Refused as r:
+        hub.update_record(actor, ref, {"return_reason": str(r)}, run_id=run["id"])
+        return {"ok": False, "problem": str(r)}
+    for move, p in plans:
+        _posted(hub, actor, run["id"], move, p, pol, ref)
+    hub.update_record(actor, ref, {"released_on": today, "return_reason": ""}, run_id=run["id"])
+    refresh_order(hub, actor, run["id"], _ref_text(gr.get("order")))
+    return {"ok": True, "problem": ""}
+
+
+def act_reject_receipt(engine, run, step, params, actor):
+    """inventory.reject-receipt: a goods receipt rejected at inspection: its stock still in inspection held where it
+    stands, by hold moves with the receipt as their authority, and why written on it. ``moves``: the holds."""
+    hub = engine.hub
+    ref = str(params.get("receipt") or run["record"])
+    gr, pol, today = _read(hub, ref, "GoodsReceipt", "goods receipt"), policy_in_force(hub), _today(hub)
+    why = str(params.get("reason") or "").strip() or "rejected at inspection"
+    moves = []
+    for lot in (x for x in (_location(hub, _ref_text(r)) for r in gr.get("lots") or []) if x):
+        if lot.get("status") != "inspection":
+            continue
+        move = {"kind": "hold", "lot": f"StockItem/{lot['id']}", "part": lot.get("part"), "moved": today,
+                "reason": f"rejected on {_key(gr)}: {why}"}
+        moves.append(_posted(hub, actor, run["id"], move, plan(hub, move, pol, today), pol, ref))
+    hub.update_record(actor, ref, {"reject_reason": why}, run_id=run["id"])
+    refresh_order(hub, actor, run["id"], _ref_text(gr.get("order")))   # rejected stock is still to come
+    return {"moves": moves}
+
+
+def act_judge(engine, run, step, params, actor):
+    """inventory.judge: a test result judged against its test's limits as it is recorded (a measured value within
+    them, else what was seen), and the lot's goods receipt's tests counted again. A voided one is not judged: its
+    receipt is counted without it. ``ok``, ``problem`` (also written on it), ``result``, ``voided``."""
+    hub = engine.hub
+    ref = str(params.get("result") or run["record"])
+    tr = _read(hub, ref, "TestResult", "test result")
+    lot = _read(hub, _ref_text(tr.get("lot")), "StockItem", "stock (the lot or serial)")
+    if tr.get("status") == "voided":
+        _recount(hub, actor, run["id"], lot)
+        return {"ok": True, "problem": "", "result": tr.get("result") or "", "voided": True}
+    try:
+        t = _read(hub, _ref_text(tr.get("template")), "TestTemplate", "test")
+        result, how = judge(t, lot, tr)
+    except Refused as r:
+        hub.update_record(actor, ref, {"return_reason": str(r)}, run_id=run["id"])
+        return {"ok": False, "problem": str(r), "result": "", "voided": False}
+    hub.update_record(actor, ref, {"result": result, "judged": how, "test_name": t.get("name") or "",
+                                   "return_reason": "", **({} if tr.get("tested_on") else {"tested_on": _today(hub)})},
+                      run_id=run["id"])
+    _recount(hub, actor, run["id"], lot, counting=ref)   # it lands in recorded once this has run
+    return {"ok": True, "problem": "", "result": result, "voided": False}
+
+
+def judge(t: dict, lot: dict, tr: dict) -> tuple[str, str]:
+    """(result, how it was judged) of a test result, or Refused: it is a test of the lot's part, in use; its evidence
+    attached when the test asks for it; a measured value within the test's limits passes (unless what was seen says
+    it failed), one outside them fails; a test with no limits is passed or failed as seen."""
+    if _ref_text(t.get("part")) != _ref_text(lot.get("part")):
+        raise Refused(f"{t.get('name')} is a test of another part, not of {_stock_name(lot)}")
+    if t.get("status") == "retired":
+        raise Refused(f"{t.get('name')} is retired: record a test in use")
+    if lot.get("status") in GONE:
+        raise Refused(f"{_stock_name(lot)} is {lot.get('status')}: nothing of it is left to test")
+    if t.get("needs_attachment") and not tr.get("evidence"):
+        raise Refused(f"{t.get('name')} asks for its evidence: attach it")
+    lo, hi, unit = t.get("min"), t.get("max"), f" {t['unit']}" if t.get("unit") else ""
+    seen = tr.get("observed") or ""
+    if lo in (None, "") and hi in (None, ""):
+        if seen not in ("pass", "fail"):
+            raise Refused(f"say whether {t.get('name')} passed (what was seen)")
+        return seen, f"{'passed' if seen == 'pass' else 'failed'} as seen"
+    if tr.get("value") in (None, ""):
+        raise Refused(f"say what was measured for {t.get('name')}{' (in' + unit + ')' if unit else ''}")
+    v = _dec(tr["value"])
+    limits = " to ".join(_say(x) if x not in (None, "") else "" for x in (lo, hi)) if lo not in (None, "") and \
+        hi not in (None, "") else (f"at least {_say(lo)}" if lo not in (None, "") else f"at most {_say(hi)}")
+    out = (lo not in (None, "") and v < _dec(lo)) or (hi not in (None, "") and v > _dec(hi))
+    if out:
+        return "fail", f"{_say(v)}{unit}: outside {limits}{unit}"
+    if seen == "fail":
+        return "fail", f"{_say(v)}{unit} is within {limits}{unit}, but it was seen to fail"
+    return "pass", f"{_say(v)}{unit}: within {limits}{unit}"
+
+
+def _recount(hub, actor: dict, run_id: str, lot: dict, counting: str = "") -> None:
+    """A lot's tests counted again, and its goods receipt's when it has one. ``counting``: a result being recorded
+    now, counted as recorded."""
+    receipt = _ref_text(lot.get("receipt"))
+    if receipt and (_location(hub, receipt) or {}).get("lots") and \
+            f"StockItem/{lot['id']}" in [_ref_text(r) for r in _location(hub, receipt)["lots"]]:
+        receipt_tests(hub, actor, run_id, receipt, counting)
+        return
+    ok, _ = lot_tests(hub, lot, counting)
+    if lot.get("tests_passed") is not ok and lot.get("status") not in GONE:
+        hub.update_record(actor, f"StockItem/{lot['id']}", {"tests_passed": ok}, run_id=run_id)
+
+
 ACTIONS = {"inventory.policy": act_policy, "inventory.check": act_check, "inventory.post": act_post,
            "inventory.policy-check": act_policy_check, "inventory.policy-in-force": act_policy_in_force,
            "inventory.expire": act_expire, "inventory.supplier-check": act_supplier_check,
-           "inventory.order-check": act_order_check, "inventory.order-place": act_order_place}
+           "inventory.order-check": act_order_check, "inventory.order-place": act_order_place,
+           "inventory.receive": act_receive, "inventory.release-receipt": act_release_receipt,
+           "inventory.reject-receipt": act_reject_receipt,
+           "inventory.judge": act_judge}
 
 
 def summarize(rec: dict) -> str:
@@ -1052,6 +1409,16 @@ def summarize(rec: dict) -> str:
         lines = rec.get("lines") or []
         return (f"Purchase order{' from ' + rec['supplier_name'] if rec.get('supplier_name') else ''}: "
                 f"{len(lines)} line{'' if len(lines) == 1 else 's'} ({rec.get('status', '')})")
+    if t == "GoodsReceipt":
+        what = " ".join(x for x in (_say(rec.get("quantity")), rec.get("part_code") or "",
+                                    f"lot {rec['lot_number']}" if rec.get("lot_number") else "") if x)
+        return (f"Goods receipt: {what}{' from ' + rec['supplier_name'] if rec.get('supplier_name') else ''} "
+                f"({rec.get('status', '')})")
+    if t == "TestTemplate":
+        return f"Test: {rec.get('name', '')}{' (required)' if rec.get('required') else ''} ({rec.get('status', '')})"
+    if t == "TestResult":
+        return (f"Test result: {rec.get('test_name') or ''}{': ' + rec['result'] if rec.get('result') else ''} "
+                f"({rec.get('status', '')})")
     return ""
 
 

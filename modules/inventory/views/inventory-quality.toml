@@ -1,0 +1,45 @@
+id = "inventory-quality"
+title = "Stock quality"
+summary = "What waits in inspection, the tests recorded on it, the suppliers due for review, and the quality work waiting on someone."
+
+[[widget]]
+kind = "table"
+title = "In inspection"
+type = "GoodsReceipt"
+where = "record.status == 'inspection'"
+columns = ["part", "lot_number", "quantity", "supplier", "order", "received", "tests_passed", "test_summary", "return_reason"]
+
+[[widget]]
+kind = "table"
+source = "items"
+title = "Lots to release or reject"
+workflow = "inventory-receive"
+status = ["open", "claimed"]
+
+[[widget]]
+kind = "table"
+title = "Results not yet recorded"
+type = "TestResult"
+where = "record.status == 'entered'"
+columns = ["lot", "template", "value", "observed", "equipment", "return_reason"]
+
+[[widget]]
+kind = "table"
+title = "Failed results"
+type = "TestResult"
+where = "record.status == 'recorded' and record.result == 'fail'"
+columns = ["lot", "test_name", "value", "judged", "equipment", "tested_on"]
+
+[[widget]]
+kind = "table"
+title = "Suppliers due for review"
+type = "Supplier"
+where = "record.status == 'approved' and record.approved_until != null and record.approved_until <= today + 60d"
+columns = ["name", "scope", "approved_until", "contact", "phone"]
+
+[[widget]]
+kind = "table"
+title = "Receipts rejected"
+type = "GoodsReceipt"
+where = "record.status == 'rejected'"
+columns = ["part", "lot_number", "quantity", "supplier", "order", "received", "reject_reason"]

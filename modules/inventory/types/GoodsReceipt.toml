@@ -1,0 +1,218 @@
+# One lot received (InvenTree's receive action, as a record of its own): what came in, against which order line, its
+# lot and the supplier's lot, its expiry, the packing slip and certificate. One receipt per lot, so each lot's fate
+# (released, rejected) is signed on its own. It names the inventory-receive workflow: receiving it checks it (the
+# order line placed, the supplier approved in date for the part, nothing over what was ordered, as the policy in force
+# asks) and posts the lot. Under a policy that inspects what comes in (regulated) the lot waits in inspection: its
+# tests are recorded on it, and quality releases it (someone other than whoever received it) once every required test
+# has passed, or rejects it. Below that the lot is in use as soon as it is received.
+id = "GoodsReceipt"
+key = "GR"
+label = "Goods receipt"
+plural = "Goods receipts"
+data_class = "inventory"
+title = "Receipt[ of {part_code}][ lot {lot_number}][ from {supplier_name}]"
+date = "received"
+flag = "status"
+order = 49
+workflow = { id = "inventory-receive", when = "record.status in ['draft', 'inspection']" }
+summary = "One lot received: what came in, against which order line, and whether it was released for use."
+
+[[field]]
+name = "part"
+type = "reference"
+target = ["Part"]
+rel = "receipt-of"
+required = true
+
+[[field]]
+name = "order"
+label = "Purchase order"
+type = "reference"
+target = ["PurchaseOrder"]
+rel = "receipt-on"
+help = "the order it delivers (under a policy that receives only against an order, it must name one)"
+
+[[field]]
+name = "line"
+label = "Order line"
+type = "number"
+min = 1
+help = "which of the order's lines it delivers, counting from 1 (left empty: the line for this part)"
+
+[[field]]
+name = "supplier"
+type = "reference"
+target = ["Supplier"]
+rel = "received-from"
+help = "who it came from (with an order, the order's supplier)"
+
+[[field]]
+name = "quantity"
+type = "decimal"
+scale = 3
+required = true
+above = 0
+help = "how many came in, in the part's own unit"
+
+[[field]]
+name = "location"
+label = "Received into"
+type = "reference"
+target = ["Location"]
+rel = "received-into"
+required = true
+help = "where it is put while it waits: a receiving area, or storage"
+
+[[field]]
+name = "lot_number"
+label = "Lot number"
+max_length = 60
+help = "for a lot-tracked part: the lot on the label (one is made up when left empty)"
+
+[[field]]
+name = "supplier_lot"
+label = "Supplier's lot"
+max_length = 60
+
+[[field]]
+name = "serials"
+label = "Serial numbers"
+type = "text"
+help = "for a serial-tracked part: one per line"
+
+[[field]]
+name = "expiry"
+type = "date"
+help = "for a part with a shelf life: the expiry on the label"
+
+[[field]]
+name = "received"
+label = "Received on"
+type = "date"
+
+[[field]]
+name = "packing_slip"
+label = "Packing slip"
+type = "attachment"
+
+[[field]]
+name = "certificate"
+label = "Certificate of conformance"
+type = "attachment"
+
+[[field]]
+name = "condition"
+label = "Condition on arrival"
+type = "text"
+help = "what was seen as it was unpacked: packaging intact, labels legible, temperature on arrival"
+
+[[field]]
+name = "notes"
+type = "text"
+
+[[field]]
+name = "part_code"
+label = "Part code"
+max_length = 60
+by = "workflow"
+
+[[field]]
+name = "supplier_name"
+label = "Supplier's name"
+max_length = 200
+by = "workflow"
+
+[[field]]
+name = "lots"
+label = "What it received"
+type = "list"
+by = "workflow"
+
+[[field]]
+name = "received_lot"
+label = "Stock received"
+path = "lots.*"
+type = "reference"
+target = ["StockItem"]
+rel = "received-as"
+by = "workflow"
+
+[[field]]
+name = "lot"
+label = "Lot"
+type = "reference"
+target = ["StockItem"]
+rel = "receipt-lot"
+by = "workflow"
+help = "the lot it brought in (for serials, the first)"
+
+[[field]]
+name = "move"
+label = "Received by"
+type = "reference"
+target = ["StockMove"]
+rel = "receipt-move"
+by = "workflow"
+help = "the stock move that brought it in"
+
+[[field]]
+name = "tests_passed"
+label = "Every required test passed"
+type = "boolean"
+by = "workflow"
+
+[[field]]
+name = "test_summary"
+label = "Tests"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "released_on"
+label = "Released on"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "return_reason"
+label = "Why it was sent back"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "reject_reason"
+label = "Why it was rejected"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "cancel_reason"
+label = "Why it was cancelled"
+type = "text"
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["draft", "inspection", "released", "rejected", "cancelled"]
+
+[lifecycle]
+field = "status"
+initial = "draft"
+locked = ["inspection"]
+final = ["released", "rejected", "cancelled"]
+abandoned = { inspection = "inspection" }   # its stock stays in inspection: only its workflow releases or rejects it
+
+[[lifecycle.transition]]
+from = ["draft"]
+to = "inspection"
+label = "Receive"
+
+# The moves its workflow makes (released at once, released or rejected at inspection, sent back) are the
+# inventory-receive workflow's edges; only the moves people make by hand are listed here.
+
+[[lifecycle.transition]]
+from = ["draft"]
+to = "cancelled"
+label = "Cancel the receipt"
+asks = ["cancel_reason"]
+requires = ["cancel_reason"]

@@ -11,6 +11,7 @@ title = "{code} {name}"
 flag = "status"
 order = 39
 unique = ["code"]
+covers = ["TestTemplate"]   # its approval covers its tests: they do not change while it is in review
 # A new part is in use at once, unless the policy in force asks for each part to be approved first (regulated): then
 # it waits in draft, is submitted, and quality signs it. A part being revised keeps being used as last approved.
 workflow = { id = "inventory-part", when = "record.status in ['draft', 'in-review']" }

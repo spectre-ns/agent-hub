@@ -1,0 +1,84 @@
+# A test a part's received stock is put through (InvenTree's part test template): what is checked, how, and the limits
+# a measured value must fall within. It is part of the part, and the part's approval covers it: while the part is in
+# review its tests do not change, and one changed after the part was approved leaves that approval not current. Each
+# lot a goods receipt brings in waits in inspection until every required test has a recorded pass on it (and no
+# recorded fail): only then is its release offered.
+id = "TestTemplate"
+key = "TT"
+label = "Test"
+plural = "Tests"
+data_class = "inventory"
+title = "{name}"
+part_of = "part"
+flag = "status"
+order = 51
+active = "record.status == 'active'"
+summary = "A test a part's received stock is put through: what is checked, how, and its limits."
+
+[[field]]
+name = "part"
+type = "reference"
+target = ["Part"]
+rel = "test-of"
+required = true
+
+[[field]]
+name = "name"
+required = true
+max_length = 200
+help = "what is checked: Visual inspection, Seal strength, Label matches the order"
+
+[[field]]
+name = "required"
+label = "Required for release"
+type = "boolean"
+help = "a lot is released only once this test has a recorded pass on it"
+
+[[field]]
+name = "min"
+label = "Lowest value"
+type = "decimal"
+scale = 6
+help = "a measured value below this fails; leave both limits empty for a check passed or failed by eye"
+
+[[field]]
+name = "max"
+label = "Highest value"
+type = "decimal"
+scale = 6
+help = "a measured value above this fails"
+
+[[field]]
+name = "unit"
+max_length = 40
+help = "the unit its value is measured in: mm, N, g"
+
+[[field]]
+name = "method"
+type = "text"
+help = "how it is done: the procedure, the sample, the equipment it is measured with"
+
+[[field]]
+name = "needs_attachment"
+label = "Evidence attached"
+type = "boolean"
+help = "a result is recorded only with its evidence attached (a photo, a printout, the instrument's report)"
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["active", "retired"]
+
+[lifecycle]
+field = "status"
+initial = "active"
+
+[[lifecycle.transition]]
+from = ["active"]
+to = "retired"
+label = "Retire the test"
+
+[[lifecycle.transition]]
+from = ["retired"]
+to = "active"
+label = "Use the test again"

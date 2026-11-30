@@ -1,0 +1,120 @@
+# One test's result on one lot or serial (InvenTree's stock item test result): the value measured or what was seen,
+# who recorded it and when (its history), the equipment it was measured with and the evidence. It is part of the lot.
+# Its workflow (inventory-result) judges it against its test's limits as it is recorded, and the lot's goods receipt
+# then knows whether every required test has passed. Once recorded it is never edited: a wrong result is voided, with
+# the reason, and a new one recorded.
+id = "TestResult"
+key = "TR"
+label = "Test result"
+plural = "Test results"
+data_class = "inventory"
+title = "{test_name}[: {result}]"
+part_of = "lot"
+date = "tested_on"
+flag = "result"
+order = 52
+workflow = { id = "inventory-result", when = "record.status in ['entered', 'voided']" }
+summary = "One test's result on a lot: the value or what was seen, the equipment, the evidence, pass or fail."
+
+[[field]]
+name = "lot"
+label = "Stock"
+type = "reference"
+target = ["StockItem"]
+rel = "result-of"
+required = true
+
+[[field]]
+name = "template"
+label = "Test"
+type = "reference"
+target = ["TestTemplate"]
+rel = "result-for"
+required = true
+
+[[field]]
+name = "value"
+label = "Measured value"
+type = "decimal"
+scale = 6
+help = "for a test with limits: what was measured, in the test's unit"
+
+[[field]]
+name = "observed"
+label = "Seen"
+type = "choice"
+choices = ["pass", "fail"]
+help = "for a check with no limits: whether it passed"
+
+[[field]]
+name = "equipment"
+label = "Equipment"
+max_length = 120
+help = "what it was measured with: the instrument's identifier, so its calibration can be traced"
+
+[[field]]
+name = "evidence"
+type = "attachment"
+help = "a photo, a printout, the instrument's report"
+
+[[field]]
+name = "tested_on"
+label = "Tested on"
+type = "date"
+
+[[field]]
+name = "notes"
+type = "text"
+
+[[field]]
+name = "test_name"
+label = "Test name"
+max_length = 200
+by = "workflow"
+
+[[field]]
+name = "result"
+type = "choice"
+choices = ["pass", "fail"]
+by = "workflow"
+help = "judged against the test's limits as it was recorded"
+
+[[field]]
+name = "judged"
+label = "How it was judged"
+by = "workflow"
+max_length = 300
+
+[[field]]
+name = "return_reason"
+label = "Why it was not recorded"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "void_reason"
+label = "Why it was voided"
+type = "text"
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["entered", "recorded", "voided"]
+
+[lifecycle]
+field = "status"
+initial = "entered"
+locked = ["recorded", "voided"]   # voided is kept as it was, and its workflow runs once more: the lot is counted without it
+
+# Recording it is the inventory-result workflow's edge, once it is judged; voiding it is a move people make by hand.
+[[lifecycle.transition]]
+from = ["entered"]
+to = "recorded"
+label = "Record the result"
+
+[[lifecycle.transition]]
+from = ["recorded"]
+to = "voided"
+label = "Void"
+asks = ["void_reason"]
+requires = ["void_reason"]

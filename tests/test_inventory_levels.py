@@ -304,3 +304,299 @@ def test_the_purchasing_view_shows_orders_suppliers_and_the_work_waiting(shop):
     run = _run(hub, ref, "inventory-purchase")
     assert [(r["run_id"], r["step_id"]) for r in rows["Orders waiting on someone"]] == [(run["id"], "approve")]
     assert rows["Supplier approvals waiting"] == [] and rows["Supplier reviews waiting"] == []
+
+
+# ------------------------------------------------------------------------------------------- receiving and inspection
+def _loc(hub, name="Supply room"):
+    return f"Location/{next(x for x in hub.records.search('Location', limit=None) if x['name'] == name)['id']}"
+
+
+def _test(hub, who, code="GZ-10", name="Seal intact", required=True, **more):
+    """A test of the part ``code`` (its received stock is put through it)."""
+    t = hub.create_record(who, "TestTemplate", {"part": _pref(hub, code), "name": name, "required": required, **more})
+    return f"TestTemplate/{t['id']}"
+
+
+def _receipt(hub, who, quantity=20, code="GZ-10", receive=True, **more):
+    """A goods receipt of ``quantity`` of ``code`` into the supply room, written by ``who`` and received (moved to
+    inspection by hand: its workflow posts it, holds it there, or sends it back) when ``receive``."""
+    more.setdefault("lot_number", f"GZ{hub.db.next_seq('test.lot'):04d}")
+    if code == "GZ-10":
+        more.setdefault("expiry", _days(hub, 700))
+    gr = hub.create_record(who, "GoodsReceipt", {"part": _pref(hub, code), "quantity": quantity,
+                                                 "location": _loc(hub), **more})
+    ref = f"GoodsReceipt/{gr['id']}"
+    if receive:
+        hub.update_record(who, ref, {"status": "inspection"})
+    return ref
+
+
+def _result(hub, who, gr, test, **values):
+    """A test result recorded by ``who`` on the lot goods receipt ``gr`` brought in."""
+    r = hub.create_record(who, "TestResult", {"lot": _read(hub, gr)["lot"], "template": test, **values})
+    return _read(hub, f"TestResult/{r['id']}")
+
+
+def _placed(hub, rana, amara, lines=(("GZ-10", 20, "1.25"),), **more):
+    """At regulated: a supplier approved for gauze (by ``amara``) and an order from it, approved and placed."""
+    sup = more.pop("sup", None) or _approved(hub, rana, amara, **more)
+    ref = _order(hub, rana, sup, lines=lines, requirements="Certificate of conformance with each lot")
+    _sign(hub, amara, ref, "inventory-purchase", "approve", "approve")
+    assert _place(hub, rana, ref)["status"] == "placed"
+    return sup, ref
+
+
+def test_at_basic_a_goods_receipt_brings_its_lot_straight_into_use_and_a_move_still_receives(shop):
+    hub, rana = shop, M(shop, "rana")
+    from test_rules import _move
+    plain = _move(hub, rana, "receive", 5, part=_pref(hub, "GL-M"), location=_loc(hub))
+    assert plain["status"] == "posted"   # as before: no goods receipt asked for
+    ref = _receipt(hub, rana, 12)   # no order, no supplier: none asked for
+    gr = _read(hub, ref)
+    assert (gr["status"], gr["released_on"], gr["return_reason"]) == ("released", _today(hub), "")
+    lot = _read(hub, gr["lot"])
+    assert (lot["status"], lot["quantity"], lot["receipt"], lot["lot"]) == ("available", 12, ref, gr["lot_number"])
+    move = _read(hub, gr["move"])
+    assert (move["kind"], move["status"], move["authority"]) == ("receive", "posted", ref)
+    assert gr["lots"] == [gr["lot"]] and gr["part_code"] == "GZ-10"
+    assert not _runs(hub, "inventory-receive", ref, "running")   # released: no one's work
+    assert _part(hub, "GZ-10")["available"] == 52
+
+
+def test_at_basic_an_order_counts_what_its_receipts_bring_in_and_completes(shop):
+    hub, rana = shop, M(shop, "rana")
+    sup = next(f"Supplier/{s['id']}" for s in hub.records.search("Supplier", limit=None))
+    po = _order(hub, rana, sup, lines=(("GZ-10", 20, "1.25"), ("GL-M", 2, "8.5")))
+    _place(hub, rana, po)
+    first = _read(hub, _receipt(hub, rana, 15, order=po))
+    assert (first["status"], first["line"], first["supplier_name"]) == ("released", 1, "Northline Medical Supply")
+    got = _read(hub, po)
+    assert [(float(r["received"]), float(r["accepted"])) for r in got["lines"]] == [(15, 15), (0, 0)]
+    assert (got["status"], got["open_lines"]) == ("placed", 2)
+    # basic has no over-receipt tolerance: what came is what came
+    assert _read(hub, _receipt(hub, rana, 10, order=po))["status"] == "released"
+    assert _read(hub, _receipt(hub, rana, 2, code="GL-M", order=po, lot_number=""))["status"] == "released"
+    got = _read(hub, po)
+    assert (got["status"], got["open_lines"]) == ("complete", 0)
+    # a line that orders another part is not the one it delivers
+    other = _order(hub, rana, sup, lines=(("GZ-10", 5, "1.25"),))
+    _place(hub, rana, other)
+    wrong = _read(hub, _receipt(hub, rana, 1, code="GL-M", order=other, lot_number=""))
+    assert wrong["status"] == "draft" and "orders no" in wrong["return_reason"]
+
+
+def test_at_regulated_stock_comes_in_only_on_a_receipt_against_a_placed_order_line_and_never_over_it(shop):
+    from test_rules import _move
+    hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
+    _policy(hub, rana, "regulated")
+    plain = _move(hub, rana, "receive", 5, part=_pref(hub, "GL-M"), location=_loc(hub))
+    assert plain["status"] == "rejected" and "only on a goods receipt" in plain["reject_reason"]
+    loose = _read(hub, _receipt(hub, rana, 5))
+    assert loose["status"] == "draft" and "only against a placed purchase order" in loose["return_reason"]
+    assert not loose.get("lot")   # nothing posted
+    sup, po = _placed(hub, rana, amara)
+    written = _order(hub, rana, sup, requirements="CoC")   # in approval, not placed
+    got = _read(hub, _receipt(hub, rana, 5, order=written))
+    assert got["status"] == "draft" and "is in-approval" in got["return_reason"]
+    other = _supplier(hub, rana, name="Bay Medical", propose=False)
+    got = _read(hub, _receipt(hub, rana, 5, order=po, supplier=other))
+    assert got["status"] == "draft" and "comes from the same supplier" in got["return_reason"]
+    over = _receipt(hub, rana, 25, order=po)
+    got = _read(hub, over)
+    assert got["status"] == "draft" and "ordered 20" in got["return_reason"] and "nothing over it" in \
+        got["return_reason"]
+    assert len(_runs(hub, "inventory-receive", over)) == 2   # sent back: the next pass waits with its writer
+    hub.update_record(rana, over, {"quantity": 12})
+    hub.update_record(rana, over, {"status": "inspection"})
+    gr = _read(hub, over)
+    assert (gr["status"], gr["supplier_name"], gr["line"], gr["return_reason"]) == \
+        ("inspection", "Harbour Surgical", 1, "")
+    lot = _read(hub, gr["lot"])
+    assert (lot["status"], lot["receipt"]) == ("inspection", over)
+    assert _part(hub, "GZ-10")["available"] == 40   # on hand, never available while it waits
+    line = _read(hub, po)["lines"][0]
+    assert (float(line["received"]), float(line["accepted"])) == (12, 0)
+    # every receipt on the line is summed: 12 came in, and 9 more is over the 20 ordered
+    got = _read(hub, _receipt(hub, rana, 9, order=po))
+    assert "12 came in on earlier receipts" in got["return_reason"]
+    assert _read(hub, _receipt(hub, rana, 8, order=po))["status"] == "inspection"
+    # nothing in inspection is used, nor released by a move: only its receipt releases it
+    issue = _move(hub, rana, "issue", 1, lot=lot)
+    assert issue["status"] == "rejected"
+    back = _move(hub, rana, "release", lot=_read(hub, gr["lot"]))
+    assert back["status"] == "rejected" and "released by its goods receipt" in back["reject_reason"]
+
+
+def test_at_regulated_a_lot_waits_in_inspection_until_its_required_tests_pass_and_someone_else_releases_it(shop):
+    from test_rules import _move
+    hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
+    seal = _test(hub, rana, name="Seal intact")
+    peel = _test(hub, rana, name="Peel strength", min="1.5", max="4", unit="N", needs_attachment=True)
+    _test(hub, rana, name="Box label legible", required=False)
+    _policy(hub, rana, "regulated")
+    sup, po = _placed(hub, rana, amara)
+    ref = _receipt(hub, rana, 20, order=po, expiry=_days(hub, 30))   # first to expire: first issued once released
+    gr = _read(hub, ref)
+    assert gr["status"] == "inspection" and gr["tests_passed"] is False
+    assert "Peel strength (required): not yet recorded" in gr["test_summary"]
+    run = _run(hub, ref, "inventory-receive")
+    assert _step(hub, run, "release-own") == "skipped"
+    i = item_for(hub, run, "release")
+    assert hub.engine.item(i)["role"] == "stock-quality"
+    with pytest.raises(Denied):   # whoever received it does not release it
+        hub.engine.claim(rana, i)
+    hub.engine.claim(amara, i)
+    with pytest.raises(Invalid):   # offered only once every required test has passed
+        hub.engine.decide(amara, i, "release")
+
+    blank = _result(hub, rana, ref, peel, equipment="FG-02", evidence={"url": "file:peel-0.pdf"})
+    assert blank["status"] == "entered" and "say what was measured for Peel strength (in N)" in blank["return_reason"]
+    nothing = _result(hub, rana, ref, peel, equipment="FG-02", value="2.5")
+    assert nothing["status"] == "entered" and "asks for its evidence" in nothing["return_reason"]
+    hub.update_record(rana, f"TestResult/{nothing['id']}", {"status": "recorded"})   # recorded again: still refused
+    assert _read(hub, f"TestResult/{nothing['id']}")["status"] == "entered"
+    weak = _result(hub, rana, ref, peel, value="5.2", equipment="FG-02", evidence={"url": "file:peel-1.pdf"})
+    assert (weak["status"], weak["result"], weak["test_name"]) == ("recorded", "fail", "Peel strength")
+    assert weak["judged"] == "5.2 N: outside 1.5 to 4 N"
+    with pytest.raises((Denied, Invalid)):   # recorded: never edited
+        hub.update_record(rana, f"TestResult/{weak['id']}", {"value": "3"})
+    assert "Peel strength (required): failed" in _read(hub, ref)["test_summary"]
+    hub.update_record(amara, f"TestResult/{weak['id']}", {"status": "voided",
+                                                          "void_reason": "Fixture slipped; retested."})
+    assert _read(hub, f"TestResult/{weak['id']}")["status"] == "voided"
+    assert "Peel strength (required): not yet recorded" in _read(hub, ref)["test_summary"]
+    good = _result(hub, rana, ref, peel, value="2.5", equipment="FG-02", evidence={"url": "file:peel-2.pdf"})
+    assert (good["result"], good["judged"]) == ("pass", "2.5 N: within 1.5 to 4 N")
+    unsaid = _result(hub, rana, ref, seal)   # a check with no limits says what was seen
+    assert unsaid["status"] == "entered" and "say whether Seal intact passed" in unsaid["return_reason"]
+    _result(hub, amara, ref, seal, observed="pass")
+    gr = _read(hub, ref)
+    assert gr["tests_passed"] is True and _read(hub, gr["lot"])["tests_passed"] is True
+    assert "Box label legible: not yet recorded" in gr["test_summary"]   # not required: no bar to release
+
+    hub.engine.decide(amara, i, "release")
+    gr = _read(hub, ref)
+    assert (gr["status"], gr["released_on"]) == ("released", _today(hub))
+    lot = _read(hub, gr["lot"])
+    assert lot["status"] == "available"
+    release = next(m for m in hub.records.search("StockMove", limit=None) if m["kind"] == "release"
+                   and m.get("lot") == gr["lot"])
+    assert (release["status"], release["authority"], release["needs_signoff"]) == ("posted", ref, "")
+    assert [s["meaning"] for s in hub.signatures(amara, ref)] == [
+        "I release this lot for use: its identity, quantity and condition were checked and every required test passed"]
+    got = _read(hub, po)
+    assert (got["status"], got["open_lines"], float(got["lines"][0]["accepted"])) == ("complete", 0, 20)
+    used = _move(hub, rana, "issue", 1, lot=lot)
+    assert used["status"] in ("posted", "submitted"), used.get("reject_reason")
+
+
+def test_at_regulated_a_rejected_lot_is_held_and_is_still_to_come_on_its_order(shop):
+    from test_rules import _move
+    hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
+    _policy(hub, rana, "regulated")
+    sup, po = _placed(hub, rana, amara)
+    ref = _receipt(hub, rana, 20, order=po)
+    got = _sign(hub, amara, ref, "inventory-receive", "release", "reject", "Pouches crushed in transit.")
+    assert (got["status"], got["reject_reason"]) == ("rejected", "Pouches crushed in transit.")
+    lot = _read(hub, got["lot"])
+    assert lot["status"] == "quarantined"
+    hold = next(m for m in hub.records.search("StockMove", limit=None) if m["kind"] == "hold"
+                and m.get("lot") == got["lot"])
+    assert (hold["status"], hold["authority"]) == ("posted", ref)
+    assert [s["meaning"] for s in hub.signatures(amara, ref)] == ["I reject this lot: it does not conform, and it is held"]
+    line = _read(hub, po)["lines"][0]
+    assert (float(line["received"]), float(line["accepted"]), _read(hub, po)["open_lines"]) == (0, 0, 1)
+    back = _move(hub, rana, "release", lot=lot, location=_loc(hub))
+    assert back["status"] == "rejected" and "was rejected when it was received" in back["reject_reason"]
+    again = _receipt(hub, rana, 20, order=po)   # the replacement: the line has room for it again
+    assert _read(hub, again)["status"] == "inspection"
+
+
+def test_a_receipt_from_a_supplier_whose_approval_lapsed_or_that_was_suspended_is_refused(shop):
+    hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
+    _policy(hub, rana, "regulated")
+    sup, po = _placed(hub, rana, amara, until=10)
+    hub.engine._now = hub.engine.now() + timedelta(days=11)
+    try:
+        got = _read(hub, _receipt(hub, rana, 5, order=po))
+        assert got["status"] == "draft" and "approval lapsed on" in got["return_reason"]
+    finally:
+        hub.engine._now = None
+    hub.update_record(amara, sup, {"status": "suspended", "suspend_reason": "Recall of lot HS-1"})
+    got = _read(hub, _receipt(hub, rana, 5, order=po))
+    assert got["status"] == "draft" and "Harbour Surgical is suspended" in got["return_reason"]
+    hub.update_record(rana, f"GoodsReceipt/{got['id']}",
+                      {"status": "cancelled", "cancel_reason": "Sent back to the supplier unopened."})
+    assert _read(hub, f"GoodsReceipt/{got['id']}")["status"] == "cancelled"
+
+
+def test_at_tracked_a_receipt_is_in_use_at_once_and_the_over_receipt_tolerance_counts_every_receipt(shop):
+    hub, rana = shop, M(shop, "rana")
+    _policy(hub, rana, "tracked")
+    _test(hub, rana)   # a test written, but nothing inspects at tracked
+    sup = _supplier(hub, rana, propose=False)
+    po = _order(hub, rana, sup)
+    _place(hub, rana, po)
+    first = _read(hub, _receipt(hub, rana, 15, order=po))
+    assert first["status"] == "released" and _read(hub, first["lot"])["status"] == "available"
+    got = _read(hub, _receipt(hub, rana, 7, order=po))   # 22 of 20: over the 5% tracked allows
+    assert got["status"] == "draft" and "15 came in on earlier receipts" in got["return_reason"]
+    assert "5% over it" in got["return_reason"]
+    assert _read(hub, _receipt(hub, rana, 6, order=po))["status"] == "released"   # 21 of 20: within it
+    assert _read(hub, po)["status"] == "complete"
+
+
+def test_a_one_person_shop_inspects_and_releases_its_own_receipt(shop):
+    hub, rana = shop, M(shop, "rana")
+    _policy(hub, rana, "tracked", signoff="self", inspection=True)
+    seal = _test(hub, rana)
+    ref = _receipt(hub, rana, 10)   # no order asked for: only inspection is on
+    run = _run(hub, ref, "inventory-receive")
+    assert _read(hub, ref)["status"] == "inspection" and _step(hub, run, "release") == "skipped"
+    _result(hub, rana, ref, seal, observed="pass")
+    got = _sign(hub, rana, ref, "inventory-receive", "release-own", "release")
+    assert got["status"] == "released" and _read(hub, got["lot"])["status"] == "available"
+
+
+def test_a_result_is_judged_against_its_own_part_and_a_voided_one_no_longer_counts(shop):
+    hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
+    _policy(hub, rana, "tracked", signoff="self", inspection=True)
+    seal = _test(hub, rana)
+    gloves = _test(hub, rana, code="GL-M", name="Box sealed")
+    ref = _receipt(hub, rana, 10)
+    wrong = _result(hub, rana, ref, gloves, observed="pass")
+    assert wrong["status"] == "entered" and "is a test of another part" in wrong["return_reason"]
+    seen = _result(hub, rana, ref, seal, observed="pass")
+    assert _read(hub, ref)["tests_passed"] is True
+    hub.update_record(rana, f"TestResult/{seen['id']}", {"status": "voided", "void_reason": "Wrong lot."})
+    gr = _read(hub, ref)
+    assert gr["tests_passed"] is False and "not yet recorded" in gr["test_summary"]
+    i = item_for(hub, _run(hub, ref, "inventory-receive"), "release-own")
+    hub.engine.claim(rana, i)
+    with pytest.raises(Invalid):   # no longer offered
+        hub.engine.decide(rana, i, "release")
+    with pytest.raises((Denied, Invalid)):   # voided: kept as it was
+        hub.update_record(rana, f"TestResult/{seen['id']}", {"notes": "x"})
+    again = _result(hub, rana, ref, seal, observed="pass")
+    assert again["status"] == "recorded" and _read(hub, ref)["tests_passed"] is True
+    assert _sign(hub, rana, ref, "inventory-receive", "release-own", "release")["status"] == "released"
+
+
+def test_the_quality_view_shows_what_waits_in_inspection_and_the_suppliers_due_for_review(shop):
+    from practicehub import views
+    hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
+    _policy(hub, rana, "regulated")
+    sup, po = _placed(hub, rana, amara, until=30)
+    _approved(hub, rana, amara, name="Far Off", until=200)
+    seal = _test(hub, rana)
+    ref = _receipt(hub, rana, 20, order=po)
+    _result(hub, rana, ref, _test(hub, rana, name="Peel", min="1", max="2"), value="3")
+    _result(hub, rana, ref, seal)   # waits: nothing said
+    view = hub.view("inventory-quality")
+    rows = {w["title"]: views.rows_for(hub, amara, w)[0] for w in view.widgets}
+    assert [r["id"] for r in rows["In inspection"]] == [ref.split("/")[1]]
+    run = _run(hub, ref, "inventory-receive")
+    assert [(r["run_id"], r["step_id"]) for r in rows["Lots to release or reject"]] == [(run["id"], "release")]
+    assert len(rows["Results not yet recorded"]) == 1 and len(rows["Failed results"]) == 1
+    assert [r["name"] for r in rows["Suppliers due for review"]] == ["Harbour Surgical"]
+    assert rows["Receipts rejected"] == []
