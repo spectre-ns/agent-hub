@@ -1,0 +1,23 @@
+id = "dms-training-ask"
+title = "Ask whoever must read a document in force"
+summary = """Each morning, everyone a document in force names (by a role they hold, or by name) who has not been asked
+to read its revision, or signed it, is asked to: someone given a role since it came into force reads it too."""
+
+# A sweep over every document in force that names who must read it, started by the clock: one run a morning, about no
+# record. The asking itself is dms-review's when a revision is approved; this catches whoever has joined a role since
+# (a role given is no event a workflow starts on). Its [start] has automations and no state to enter, so the run ends
+# once they have run. days: how long each of them has to read a revision, unless the document says (training_days);
+# keep it the same as on dms-review's approve edge.
+
+[trigger]
+schedule = "daily 06:15"
+
+[start]
+label = "Who must read the documents in force"
+
+[[start.do]]
+id = "ask"
+title = "Ask whoever has not been asked to read a document in force"
+action = "dms.ask-trainees"
+[start.do.params]
+days = 30

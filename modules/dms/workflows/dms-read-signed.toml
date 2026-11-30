@@ -1,0 +1,35 @@
+id = "dms-read-signed"
+title = "A document signed as read"
+summary = """Someone signed on a document that they read and understood it: their training record for that revision,
+if they had one waiting, is completed by that signature."""
+record = "Document"
+
+# Started by the signature itself (record.signed:Document, with its meaning): the person signed on the document's own
+# page, not on their training record. Their training record's move to read and understood is a signed move, so it is
+# made by that same signature, as them (record.update with by_signature): its stamp names them and its check holds as
+# for any move. Their reading (dms-training) is then done. Anyone may sign a document as read; who was not asked to
+# read that revision has no record waiting, and nothing more is done. Its [start] has automations and no state to
+# enter, so the run ends once they have run.
+
+[trigger]
+event = "record.signed:Document"
+when = "event.meaning == 'I have read and understood this document'"
+
+[start]
+label = "Signed as read"
+
+[[start.do]]
+id = "find"
+title = "Find their training record for the revision they signed"
+action = "dms.open-training"
+
+[[start.do]]
+id = "complete"
+title = "Complete it by their signature"
+when = "find.training != ''"
+action = "record.update"
+[start.do.params]
+ref = "{{find.training}}"
+by_signature = true
+[start.do.params.set]
+status = "completed"

@@ -106,6 +106,17 @@ review_by = "{{run.today + 1y}}"
 returned_because = ""
 revise_asked = false
 
+# The revision comes into force: each person the document names (by a role they hold, or by name) who has not signed
+# it is asked to read it, by a training record of their own (dms-training); what is still waiting to be read of an
+# earlier revision is withdrawn, replaced by this one. days: how long each has to read it, unless the document says
+# (training_days); keep it the same as dms-training-ask's.
+[[edge.do]]
+id = "ask-trainees"
+title = "Ask whoever must read it"
+action = "dms.ask-trainees"
+[edge.do.params]
+days = 30
+
 [[edge]]
 id = "return"
 label = "Return to the author"
@@ -206,6 +217,14 @@ id = "obsolete"
 label = "Make obsolete"
 from = "retiring"
 to = "obsolete"
+
+# nobody is to read it any more: what was still waiting to be read is withdrawn, and what was read is kept
+[[edge.do]]
+id = "withdraw-training"
+title = "Withdraw the training still waiting"
+action = "dms.withdraw-training"
+[edge.do.params]
+reason = "the document was made obsolete"
 
 [[edge]]
 id = "keep"

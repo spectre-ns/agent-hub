@@ -218,6 +218,8 @@ def act_record_update(engine, run, step, params, actor):
     rec = engine.hub.records.read(rtype, rid)
     if not rec:
         raise ValueError(f"record.update: there is no {ref}")
+    if params.get("by_signature"):
+        return _move_by_signature(engine, run, ref, rec, params)
     # increment: a list of fields, each up by one (a document's revision), or a table of field = amount (stock on hand
     # up by what was received); decrement: a table, down by the amount. The amount is checked to be a number here,
     # after its placeholder is filled: a move of "two boxes" fails the step rather than writing nonsense.
@@ -249,6 +251,33 @@ def act_record_update(engine, run, step, params, actor):
         cur[parts[-1]] = value
     engine.hub.update_record(actor, ref, rec, run_id=run["id"])
     return {"reference": ref}
+
+
+def _move_by_signature(engine, run, ref: str, rec: dict, params: dict) -> dict:
+    """record.update with ``by_signature = true``: the move is made by the person's signature that started this run (a
+    workflow on ``record.signed:<Type>``), as that person, through a transition signed with that signature's meaning
+    (``sign``); its stamps name them, and its checks hold as for any move. It only moves the record: its state field
+    is all it sets. A run no signature started makes no such move, and a transition signed otherwise is refused."""
+    hub = engine.hub
+    rt = hub.record_type(ref.split("/", 1)[0])
+    lc = (rt.lifecycle if rt else None) or {}
+    sets = params.get("set") or {}
+    if not lc or set(sets) - {lc["field"], lc["path"]} or len(sets) != 1 or any(
+            params.get(k) for k in ("increment", "decrement", "append")):
+        raise ValueError("record.update by_signature only moves the record: it sets its state field and nothing else")
+    to = next(iter(sets.values()))
+    root = hub.db.events.get(run.get("root_event")) or {}
+    sig = hub.db.events.get(root["cause"]) if root.get("cause") is not None else None
+    if not sig or sig.get("action") != "record.signed" or not sig.get("signature") \
+            or sig.get("actor_kind") != "person" or not hub.db.members.get(sig["actor"]):
+        raise ValueError("record.update by_signature: this run was not started by a person's signature")
+    meaning = ((sig.get("data") or {}).get("signed") or {}).get("meaning")
+    t = rt.transition(schema.first(rec, lc["path"]), to)
+    if not t or t.get("sign") != meaning:
+        raise ValueError(f"record.update by_signature: moving it to {to!r} is not a move signed {meaning!r}")
+    hub.update_record(hub.member(sig["actor"]), ref, schema.put(dict(rec), lc["path"], to), run_id=run["id"],
+                      cause=sig["_id"], _signature=sig["_id"])
+    return {"reference": ref, "signature": sig["_id"]}
 
 
 def act_workflow_start(engine, run, step, params, actor):
@@ -2270,9 +2299,10 @@ class Engine:
                 m = self.hub.member(who)
             except Exception:  # noqa: BLE001
                 m = None
-            if m and m["status"] == "active" and step.role in m["roles"]:
+            # a step with no role is that one person's own work (assign_to): theirs if they are an active person
+            if m and m["status"] == "active" and (step.role in m["roles"] if step.role else m["kind"] == "person"):
                 assignee = m["id"]
-        role, persons_only = step.role, bool(step.persons_only)
+        role, persons_only = step.role, bool(step.persons_only) or not step.role
         if run.get("record") and step.role and self.hub.restrictions.of_subject(
                 self.hub.restrictions.subject_of_ref(run["record"]) or ""):
             role, persons_only, assignee = self._directive_route(run, step, assignee)
@@ -2297,8 +2327,8 @@ class Engine:
             history=[self._entry(step, route, item_id)], **route))
         self.hub.db.items.update({"_id": parent["id"]}, {"$push": {"children": item_id, "wave": item_id},
                                                          "$set": {"updated_at": utcnow()}})
-        if not route["assignee"] and route["role"] and not self.hub.active_holders(
-                route["role"], persons_only=bool(route["persons_only"])):
+        if not route["assignee"] and (not route["role"] or not self.hub.active_holders(
+                route["role"], persons_only=bool(route["persons_only"]))):
             self._nobody_holds(run, step, item_id, cause)
         else:
             self._nobody_may_take(run, step, item_id, cause)
@@ -2317,8 +2347,8 @@ class Engine:
             "note": "", "cause": cause, "escalated": 0, "escalate_next": None, "step_started_at": utcnow(),
             "waiting": "", "wave": kids, "history": (parent.get("history") or []) + [self._entry(step, route, parent["id"])],
             "updated_at": utcnow(), **route})
-        if not route["assignee"] and route["role"] and not hub.active_holders(
-                route["role"], persons_only=bool(route["persons_only"])):
+        if not route["assignee"] and (not route["role"] or not hub.active_holders(
+                route["role"], persons_only=bool(route["persons_only"]))):
             self._nobody_holds(run, step, parent["id"], cause)
         else:
             self._nobody_may_take(run, step, parent["id"], cause)
@@ -2467,11 +2497,16 @@ class Engine:
         return item.get("step_title") or item.get("title") or ""
 
     def _nobody_holds(self, run: dict, step, item_id: str, cause: int) -> None:
-        """Work for a role nobody switched on holds is never left to wait unseen: it is raised with the step's
-        escalation role, or, when nobody holds that either, with each policy owner on duty."""
+        """Work for a role nobody switched on holds, or one person's own work (``assign_to`` and no role) whose person
+        is not an active person here, is never left to wait unseen: it is raised with the step's escalation role (a
+        person's own work has none: the practice's), or, when nobody holds that either, with each policy owner on
+        duty."""
         hub = self.hub
         what = "Urgent: " if step.priority == "urgent" else ""
-        text = f"{what}nobody on duty holds the role {step.role}: \u201c{step.title}\u201d is waiting ({item_id})"
+        text = (f"{what}nobody on duty holds the role {step.role}: \u201c{step.title}\u201d is waiting ({item_id})"
+                if step.role else  # one person's own work (assign_to, no role): they are not an active person here
+                f"{what}\u201c{step.title}\u201d is one person's own work, and they are not an active person here: it "
+                f"is waiting ({item_id})")
         seq = hub.track.append({"id": "hub", "kind": "automation", "name": "Practice Hub"}, "item.unstaffed",
                                f"item:{item_id}", cause=cause,
                                data={"role": step.role, "escalated_to": step.escalate_to, "priority": step.priority})
@@ -2638,6 +2673,9 @@ class Engine:
         is_agent = member["kind"] != "person"
         if item["assignee"] and item["assignee"] != member["id"]:
             return False, "it is assigned to someone else"
+        if not item["role"] and item["kind"] in ("task", "gate") and (is_agent or item["assignee"] != member["id"]):
+            # no role: one person's own work (assign_to), done by them alone; nobody takes it in their place
+            return False, "it is one person's own work: only they do it"
         run = self.run(item["run_id"])
         wf, _ = hub.workflow(run["workflow_id"], run["version"])
         step = wf.step(item["step_id"])
@@ -2876,6 +2914,8 @@ class Engine:
         holiday is known before the work is late."""
         if item["kind"] in ("notice", "hold") or item["status"] not in ("open", "claimed"):
             return False
+        if not item.get("role"):  # one person's own work (assign_to, no role): it is not moved to anyone else
+            return False
         held = self.holder(item)
         if not held or held == member["id"]:
             return False
@@ -3034,6 +3074,15 @@ class Engine:
         rows = hub.db.items.find({"status": {"$in": ["open", "claimed"]}, "kind": {"$in": ["task", "gate"]},
                                   "$or": [{"claimed_by": mid}, {"assignee": mid}]}, sort="n")
         for row in rows:
+            if not row.get("role"):  # one person's own work (assign_to, no role): it stays theirs, and is raised
+                run = self.run(row["run_id"])
+                wf, _ = hub.workflow(run["workflow_id"], run["version"])
+                hub.db.items.set(row["id"], {"status": "open", "claimed_by": None, "note": reason,
+                                             "updated_at": utcnow()})
+                self.alert(run, wf.step(row["step_id"]), f"Waiting on {name}, who cannot do it now: "
+                           f"“{self.what(row)}” is their own work ({reason})", cause=row["cause"],
+                           priority=row["priority"])
+                continue
             hub.db.items.set(row["id"], {"status": "open", "claimed_by": None, "assignee": None, "note": reason,
                                          "updated_at": utcnow()})
             seq = hub.track.append(actor, "item.released", f"item:{row['id']}", run_id=row["run_id"],
@@ -3614,11 +3663,13 @@ class Engine:
             self.alert(run, None, words, role=hub.practice.get("escalation_role"), cause=seq, priority="urgent")
         return run_id
 
-    def on_record(self, change: str, rt, rec: dict, before: dict | None, actor: dict, cause: int) -> list[dict]:
-        """A record was created, updated or moved through its lifecycle: start the workflows listening for
+    def on_record(self, change: str, rt, rec: dict, before: dict | None, actor: dict, cause: int,
+                  event: dict | None = None) -> list[dict]:
+        """A record was created, updated, moved through its lifecycle or signed: start the workflows listening for
         ``record.<change>:<Type>`` whose ``trigger.when`` holds: of its own type or any type above it (a change to an
         individual is a change to a client). The record change is the cause; the workflow was approved to start this
-        way, so no starter role is needed. A run never restarts its own workflow."""
+        way, so no starter role is needed. A run never restarts its own workflow. ``event``: what else the event
+        carries for ``trigger.when`` and the run (a signature's ``meaning``, ``by`` and ``seq``)."""
         ref = f"{rt.id}/{rec['id']}"
         kin = (rt.id, *rt.ancestors)
         events = {f"record.{change}:{t}" for t in kin}
@@ -3631,7 +3682,8 @@ class Engine:
                 continue
             if str(actor.get("id", "")).startswith(f"workflow:{wf.id}@"):
                 continue
-            ctx = {"event": {"type": wf.event, "change": change, "ref": ref}, "record": rec, "before": before or {}}
+            ctx = {"event": {**(event or {}), "type": wf.event, "change": change, "ref": ref}, "record": rec,
+                   "before": before or {}}
             if not self._starts_on(wf, wf.event, ctx):
                 continue
             starter = actor if actor.get("kind") in ("person", "agent", "service") else self.automation_actor_for(wf)
@@ -3736,7 +3788,7 @@ class Engine:
                                        data={"due_at": item["due_at"], "level": level + 1})
                 what = self.what(item)
                 text = (f"Overdue: {what}" if level == 0 else f"Still not done ({level + 1}): {what}")
-                text += ". You may take it over."
+                text += ". You may take it over." if item.get("role") else "."  # no role: one person's own work
                 once = dict(cause=seq, escalates=item["id"])
                 if held:  # never only to the one who is late: whoever else holds the escalation role, else the next
                     self.alert(run, step, text, role=step.escalate_to, priority=item.get("priority"), besides=held,
