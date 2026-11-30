@@ -409,6 +409,29 @@ def test_an_unsure_agent_escalates_to_people(hub):
     assert hub.engine.eligibility(jo, it)[0]
 
 
+def test_work_is_said_to_be_an_agents_only_when_an_agent_here_could_take_it(hub):
+    """A step that lets agents do it is shown as work an agent may do only while an agent of the hub could take it as
+    ``eligibility`` would: it holds the step's role, its profile allows the step's risk and has its skill, and its
+    sponsor is active. With none, the workflow's pages say a person does it."""
+    from practicehub.web.server import App
+    wf = next(r["workflow"] for r in hub.workflows() if r["workflow"].id == "prescription-renewal")
+    prepare = next(s for s in wf.steps if s.id == "prepare")
+    agent = M(hub, "clinical-admin-agent")
+    page = lambda: App(hub, dev=False).page_workflow({"me": M(hub, "rana"), "query": {},
+                                                      "path": "/workflows/prescription-renewal"}, "prescription-renewal")
+    assert prepare.agents_may and prepare.risk == "medium" and hub.engine.agents_could(prepare)
+    assert "an agent may do it" in page()
+    for profile in ({**agent["profile"], "max_risk": "low"},  # the step's risk is beyond it
+                    {**agent["profile"], "skills": ["lab-triage"]}):  # it lacks the step's skill
+        hub.db.members.set(agent["id"], {"profile": profile})
+        assert not hub.engine.agents_could(prepare) and "an agent may do it" not in page()
+    hub.db.members.set(agent["id"], {"profile": agent["profile"]})
+    hub.db.members.set(agent["sponsor"], {"status": "inactive"})  # no active sponsor: it takes no work
+    assert not hub.engine.agents_could(prepare)
+    hub.db.members.set(agent["sponsor"], {"status": "active"})
+    assert hub.engine.agents_could(prepare)
+
+
 def test_a_check_that_is_for_a_person_sends_the_work_to_one_at_once_and_the_model_is_not_asked_again(firm):
     """A guard's problem that is not the model's to fix (``FOR_A_PERSON``: whose a slip is, whether it is on file)
     sends the work to a person at once, with why: asked again, a model would only change what it read to get past
@@ -10678,6 +10701,63 @@ def test_a_workflows_move_is_stamped_with_whoever_did_the_work_it_follows(hub, f
     rec = hub.records.read(*ref.split("/"))
     assert rec["status"] == "done" and rec["finished_by"] == "dr-liam", rec
     assert rec["finished_on"] == hub.engine.now().date().isoformat()
+
+
+# ------------------------------------------------------------------ a field a later move decides
+DECIDED_JOB = JOB.replace('label = "Outcome"\ntype = "text"\n', 'label = "Outcome"\ntype = "text"\nby = "move"\n', 1)
+
+
+def test_a_field_a_later_move_decides_is_given_by_that_move_never_at_create_or_in_a_plain_edit(hub):
+    """A field marked ``by = "move"`` (the outcome the Finish move asks for) is not on the create or the edit form, a
+    new record or a plain edit that gives it is refused, and the move that asks for it writes it: its screen still asks
+    for it. So what a move decided stays as that move wrote it."""
+    from practicehub import schema
+    from practicehub.web.server import App
+    rana, amara, liam = M(hub, "rana"), M(hub, "dr-amara"), M(hub, "dr-liam")
+    hub.approve(amara, "type", "Job", hub.propose("type", rana, DECIDED_JOB.format(top=""), "jobs")["version"])
+    rt = hub.record_type("Job")
+    assert schema.decided_by_move(rt) == {"outcome": ["Finish"]}
+    assert "outcome" not in {f["name"] for f in schema.form_fields(rt)}
+    assert "outcome" in {f["name"] for f in schema.form_fields(rt, moves=True)}  # for its move's screen
+    app = App(hub, dev=False)
+    new = app.page_record_new({"me": liam, "query": {}, "path": "/records/Job/new"}, "Job")
+    assert 'name="title"' in new and 'name="outcome"' not in new and 'name="hours"' in new
+    said = re.escape("Outcome is given by the move that asks for it (Finish), not written by hand")
+    with pytest.raises(Invalid, match=said):
+        hub.create_record(liam, "Job", {"title": "Done already", "outcome": "Fixed"})
+    ref = f"Job/{hub.create_record(liam, 'Job', {'title': 'Fix the autoclave'})['id']}"
+    hub.move_record(liam, ref, "doing")
+    with pytest.raises(Invalid, match=said):
+        hub.update_record(liam, ref, {"outcome": "Fixed"})
+    move = app.page_move({"me": liam, "query": {"to": "done"}, "path": f"/records/{ref}/move"}, *ref.split("/"))
+    assert 'name="outcome"' in move
+    hub.move_record(liam, ref, "done", {"outcome": "Fixed", "hours": 2})
+    assert hub.records.read(*ref.split("/"))["outcome"] == "Fixed"
+    with pytest.raises(Invalid, match=said):
+        hub.update_record(liam, ref, {"outcome": "Fixed, then broke again"})
+    hub.update_record(liam, ref, {"hours": 3})  # what no move decides is edited as before
+    assert hub.records.read(*ref.split("/"))["outcome"] == "Fixed"
+
+
+def test_a_field_only_a_move_gives_is_asked_for_by_one_not_required_and_on_no_create_screen():
+    """``by = "move"`` is checked as the type is read: a move asks for the field, it is not required (a new record
+    could never give it) and no create or edit screen shows it. A field inside one a workflow writes (a list's items)
+    is the workflow's, off every form like it."""
+    from practicehub import schema
+    from practicehub.workflows import DefinitionError
+    decided = DECIDED_JOB.format(top="")
+    for bad, says in ((decided.replace('asks = ["outcome", "hours"]\nrequires = ["outcome"]\n', 'asks = ["hours"]\n'),
+                       "no move of the type does"),
+                      (decided.replace('by = "move"\n', 'by = "move"\nrequired = true\n'), "cannot be required"),
+                      (decided + '[[screen]]\nid = "create"\nfields = ["title", "outcome"]\n',
+                       "given only by the move that asks for it, not on the create form")):
+        with pytest.raises(DefinitionError, match=says):
+            schema.parse(bad)
+    rt = schema.parse('id = "Log"\ndata_class = "x"\n[[field]]\nname = "title"\n[[field]]\nname = "entries"\n'
+                      'type = "list"\nby = "workflow"\n[[field]]\nname = "entry"\npath = "entries.*"\n'
+                      'type = "reference"\ntarget = ["Log"]\n')
+    assert schema.written_by(rt, rt.field("entry")) == "workflow"
+    assert [f["name"] for f in schema.form_fields(rt)] == ["title"]
 
 
 # ------------------------------------------------------------------ unique over a reference

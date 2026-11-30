@@ -4234,6 +4234,23 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if f.get("by") == "workflow" and schema.get(before, f["path"]) != schema.get(after, f["path"]):
                 raise Denied(f"{f['label']} changes only through a workflow (it is not edited by hand)")
 
+    def _moved_fields(self, rt, member: dict, run_id: str | None, before: dict, after: dict) -> None:
+        """A field marked ``by = "move"`` (a decision a later step makes, and signs) is given by the lifecycle move
+        that asks for it, in that move's own write; a workflow step or an import may write it too. A new record or a
+        plain edit that changes it is refused, so what a signed move decided stays as it was signed."""
+        decided = schema.decided_by_move(rt)
+        if not decided or self._by_workflow(member, run_id) or getattr(self, "_upgrading", False):
+            return
+        old = schema.first(before, rt.lifecycle["path"]) if before else None
+        new = schema.first(after, rt.lifecycle["path"])
+        t = rt.transition(old, new) if before and old != new else None
+        said = lambda rec, path: [v for v in schema.get(rec, path) if v not in (None, "", [], {})]
+        for n, moves in decided.items():
+            f = rt.field(n)
+            if said(before, f["path"]) != said(after, f["path"]) and not (t and n in t["asks"]):
+                raise Invalid(f"{f['label']} is given by the move that asks for it ({' or '.join(moves)}), not "
+                              f"written by hand")
+
     def _check_number_kept(self, rt, before: dict | None, after: dict) -> None:
         """A type's own number (``[number]``) is the hub's to give, once: nobody writes it (no person, workflow or
         import), it never changes once given, and a record numbered by its date keeps that date. So no number is ever
@@ -4658,6 +4675,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if member.get("kind") != "automation":  # an import brings a record in as it was; nobody else stamps one
             self._check_stamps_kept(rt, {}, data)
         self._workflow_fields(rt, member, run_id, {}, data)
+        self._moved_fields(rt, member, run_id, {}, data)
         data = visibility.guard_write(self, member, rt, None, data)  # a field of a class they may not write
         over = overbook.strip() if overbook and overbook.strip() and rt.is_a("Booking") else None
         if over and self.may_overbook(member, rt):
@@ -4761,6 +4779,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self._check_number_kept(rt, before, after)
             self._check_stamps_kept(rt, before, after)
             self._workflow_fields(rt, member, run_id, before, after)
+            self._moved_fields(rt, member, run_id, before, after)
             after = visibility.guard_write(self, member, rt, before, after)  # untouched: kept; changed: refused
             if rt.part_of and schema.first(before, rt.part_of["path"]) != schema.first(after, rt.part_of["path"]):
                 raise Invalid(f"a {rt.label.lower()} stays part of the record it was made in: "

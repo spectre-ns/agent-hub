@@ -65,6 +65,7 @@ name = "out_of_service_because"
 label = "Why it is out of service"
 type = "text"
 show = true
+by = "move"
 
 [[field]]
 name = "status"

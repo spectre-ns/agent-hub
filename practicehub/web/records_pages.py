@@ -504,8 +504,9 @@ class RecordPages:
         return REQ_NOTE if REQ in controls else ""
 
     @staticmethod
-    def _editable(rt) -> list[dict]:
-        return schema.form_fields(rt)
+    def _editable(rt, moves: bool = False) -> list[dict]:
+        """What a form edits; ``moves``: also what a lifecycle move decides (``by = "move"``), for its own screen."""
+        return schema.form_fields(rt, moves=moves)
 
     def _value_html(self, f, rec) -> str:
         vals = [v for v in schema.get(rec, schema.locate(rec, f["path"], f.get("with"))) if v not in (None, "", [], {})]
@@ -948,7 +949,7 @@ class RecordPages:
         named = {n for t in screen for n in t["fields"]} if screen is not None else None
         hidden = {f["name"] for f in visibility.hidden_fields(self.hub, me, rt, write=True)}
         return [f for f in rt.fields if f["type"] == "attachment" and SIMPLE.fullmatch(f["path"])
-                and f.get("show", True) is not False and f.get("by") != "workflow" and f["name"] not in hidden
+                and f.get("show", True) is not False and schema.written_by(rt, f) == "anyone" and f["name"] not in hidden
                 and (named is None or f["name"] in named)]
 
     def _new_files_html(self, rt, me, kept: dict | None) -> str:
@@ -1110,7 +1111,7 @@ class RecordPages:
                     raise
                 return False, None
         data = {}
-        fields = self._editable(rt)
+        fields = self._editable(rt, moves=only is not None)  # ``only``: a move's screen, which gives what it decides
         if only is None and op is not None and rt.screen(op) is not None:
             only = [n for t in rt.screen(op) for n in t["fields"]]
             if op == "edit":
@@ -1379,7 +1380,7 @@ class RecordPages:
             return seed
         copy = {k: v for k, v in src.items() if k not in ("id", "meta")}
         for f in rt.fields:
-            if f.get("by") == "workflow" or (rt.lifecycle and f["path"] == rt.lifecycle["path"]) \
+            if schema.written_by(rt, f) != "anyone" or (rt.lifecycle and f["path"] == rt.lifecycle["path"]) \
                     or f["type"] == "attachment":
                 copy = schema.put(copy, f["path"], None)
         return {**{k: v for k, v in copy.items() if v is not None}, **(seed or {}), "resourceType": rt.id}
@@ -2582,7 +2583,7 @@ class RecordPages:
         shown = rec
         if form is not None:  # after a refusal: what the member typed, not what is saved
             shown = self._typed(rt, form, before=rec, only=names)
-        editable = {f["name"] for f in self._editable(rt)}
+        editable = {f["name"] for f in self._editable(rt, moves=True)}
         inputs = "".join(self._input({**rt.field(a["name"]), "required": a["required"]}, shown, me)
                          for a in m["asks"] if a["name"] in editable)  # in the transition's order
         asked = {a["label"] for a in m["asks"]}
@@ -2949,6 +2950,7 @@ class RecordPages:
         me, hub = req["me"], self.hub
         installed = hub.installed_modules()
         may = me["kind"] == "person" and hub.is_policy_owner(me)
+        reasons = self.module_reasons()  # why each installed one is here: the pack, its overlay, another module
         rows = []
         for d in sorted(packmod.MODULES_DIR.glob("*/module.toml")):
             try:  # read what it says it is; its code is not run to list it
@@ -2975,6 +2977,8 @@ class RecordPages:
                 act = f'<span class="muted">{e("; ".join(why))}</span>'
             else:
                 act = f'<a class="btn" href="/modules/{e(m.id)}">Review and install</a>'
+            if m.id in reasons:
+                act += f'<br><span class="muted module-why">{e(reasons[m.id][1][0].upper() + reasons[m.id][1][1:])}</span>'
             adds = sorted(m.type_sources) + [f"+ {did}" for (_, did) in m.extensions]
             rows.append(f'<tr><td><b>{e(m.practice.get("name", m.id))}</b><br><span class="muted">{e(m.id)} '
                         f'v{e(str(m.version))}</span></td><td>{e(m.practice.get("summary", ""))}</td>'

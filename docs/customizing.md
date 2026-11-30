@@ -32,9 +32,9 @@ Everything a practice manager changes day to day is under **Settings**. Nothing 
 
 | Page | Path | What you change there |
 |---|---|---|
-| Practice | `/settings/practice` | the practice's name, contact details and time zone |
+| Practice | `/settings/practice` | the practice's name, contact details and time zone. It also shows the pack it runs (for a custom overlay, the pack it is built on) and why each module is here: the pack builds on it, the overlay adds it, or another module needs it |
 | Team | `/team` | people, agents and services: their roles, sponsors, and an agent's model, skills and risk limit |
-| Modules | `/modules` | which modules are installed |
+| Modules | `/modules` | which modules are installed, each installed one with why it is here |
 | Workflows | `/workflows` | how work moves: draw it in the diagram editor, or edit its TOML |
 | Record types | `/define/types` | what you keep records of: fields, lifecycle states, signature meanings |
 | Record structure | `/define/structure` | what is part of what, and the links between records |

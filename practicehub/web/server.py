@@ -24,6 +24,7 @@ import tomllib
 from .. import blocks as blockmod
 from .. import expr
 from .. import export as exportmod
+from .. import pack as packmod
 from .. import schema
 from .. import workflows as wfmod
 from ..backends import engines
@@ -811,7 +812,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                             f'<li><a href="{e(h)}"><svg viewBox="0 0 24 24" aria-hidden="true">{ICONS[ic]}</svg>'
                             f'<b>{e(w)}</b><span class="muted">{e(d)}</span></a></li>' for h, w, d, ic in links)
                         + "</ul></section>")
-        facts = [("Name", p.get("name")), ("Kind", (p.get("kind") or "").replace("-", " ")),
+        facts = [("Name", p.get("name")), ("Kind", (p.get("kind") or "").replace("-", " ")), *self._pack_facts(),
                  ("Privacy law", p.get("privacy_law")), *self._residency_facts(p)]
         rows = "".join(f"<tr><th>{e(k)}</th><td>{e(v)}</td></tr>" for k, v in facts if v)
         if rows:
@@ -861,9 +862,13 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                                  f'value="{e(v)}"{" checked" if v in chosen else ""}> <span>{e(words)}</span></label>')
         chips = "".join(chip(t.id, t.plural) for t in types)
         starts = "".join(chip("start:" + w.id, w.title or w.id) for w in (x["workflow"] for x in self.hub.workflows()))
-        fixed = [("Kind", (p.get("kind") or "").replace("-", " ")), ("Jurisdiction", p.get("jurisdiction")),
-                 ("Privacy law", p.get("privacy_law")), *self._residency_facts(p)]
+        fixed = [("Kind", (p.get("kind") or "").replace("-", " ")), *self._pack_facts(),
+                 ("Jurisdiction", p.get("jurisdiction")), ("Privacy law", p.get("privacy_law")),
+                 *self._residency_facts(p)]
         rows = "".join(f"<tr><th>{e(k)}</th><td>{e(v)}</td></tr>" for k, v in fixed if v)
+        reasons = self.module_reasons()
+        mods = "".join(f'<tr><th scope="row">{e(name)} <span class="muted">({e(mid)})</span></th><td>{e(why)}</td></tr>'
+                       for mid, (name, why) in reasons.items())
         body = (f'{ok}{err}<form method="post" action="/settings/practice" class="card settings stack" style="max-width:760px">'
                 f'<h2>The practice</h2>{"".join(inputs)}<datalist id="tz-list">{tzs}</datalist>'
                 f'<h2>When work is stuck</h2><div class="field"><label>Who hears<select name="escalation_role" '
@@ -877,7 +882,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 f'Save the practice\'s settings</button><a class="btn" href="/settings">Cancel</a></div></form>'
                 f'<section class="admin-group"><h2>Who the practice is</h2><p class="muted">From its pack: these change '
                 f'only when a policy owner reviews a pack upgrade and another puts it into force.</p>'
-                f'<table class="kv">{rows}</table></section>')
+                f'<table class="kv">{rows}</table>'
+                + (f'<h3>Its modules, and why each is here</h3><table class="kv" id="practice-modules">{mods}</table>'
+                   if mods else "") + '</section>')
         return self.layout(req, "Practice", body, crumbs=[("/settings", "Settings"), (None, "Practice")])
 
     def post_practice(self, req):
@@ -972,6 +979,30 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         reviewed setting): "Anthropic, outside Canada", once each. A record's values go there, never a file."""
         rows = ((self.hub.pack.models if self.hub.pack else None) or {}).get("hosted") or []
         return list(dict.fromkeys(f"{r['provider']}, {r['region']}" for r in rows if r.get("agents")))
+
+    def _pack_facts(self) -> list[tuple[str, str]]:
+        """The pack the practice runs, and for a custom overlay the pack it is built on (``pack.base``)."""
+        pack = self.hub.pack
+        if pack is None:
+            return []
+        if pack.base:
+            return [("Pack", f"{pack.name}: a custom overlay on the {pack.base} pack, version {pack.version}")]
+        return [("Pack", f"{pack.name}, version {pack.version}")]
+
+    MODULE_REASONS = {"requires": "the {} pack builds on it", "overlay": "the {} overlay adds it",
+                      "pack": "the {} pack names it", "module": "{} builds on it"}
+
+    def module_reasons(self) -> dict[str, tuple[str, str]]:
+        """Each installed module, in install order, and why it is here in words (``pack.module_reasons``): what the
+        pack builds on, what a custom overlay adds, what another module needs; else a policy owner installed it."""
+        pack = self.hub.pack
+        if pack is None:
+            return {}
+        names = {m.id: m.practice.get("name", m.id) for m in pack.modules}
+        return {mid: (names.get(mid, mid),
+                      "; ".join(self.MODULE_REASONS[w].format(names.get(who, who) if w == "module" else who)
+                                for w, who in why) or "a policy owner installed it here")
+                for mid, why in packmod.module_reasons(pack, self.hub.installed_modules()).items()}
 
     def _residency_facts(self, p: dict) -> list[tuple[str, str]]:
         away = self._read_off_premises()
@@ -1893,7 +1924,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if step and item["kind"] in ("task", "gate"):
             risk = f'<span class="badge risk-{e(step.risk)}">{e(step.risk)}</span>'
             dl += [("Step", e(step.title)), ("Agent risk", risk),
-                   ("Agents", "may do this" if step.agents_may and not item["persons_only"] else "a person must do this")]
+                   ("Agents", "an agent here may do this" if self.hub.engine.agents_could(step)
+                    and not item["persons_only"] else "a person must do this")]
             if step.kind == "gate":
                 dl.append(("Decided by", "a person, who signs" if step.signer == "person" else
                            "a person, who signs; or an agent within criteria, whose decision is its attestation, not a signature"))
@@ -2412,10 +2444,17 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return f'<ul class="activity">{"".join(rows)}</ul>' if rows else '<p class="muted">No activity yet.</p>'
 
     # ------------------------------------------------------------------------------------------ runs
+    def _agent_work(self, wf) -> set[str]:
+        """The steps of a workflow an agent of this hub could take as its members stand now
+        (``Engine.agents_could``): the work its pages mark as an agent's to take."""
+        could = self.hub.engine.agents_could
+        return {s.id for s in wf.steps if could(s)}
+
     @staticmethod
-    def _flow_json(wf, run=None, links=None, viewer=None) -> str:
+    def _flow_json(wf, run=None, links=None, viewer=None, agents=()) -> str:
         """The workflow as the flow diagram draws it. With a run and a ``viewer``: a step the member may not see
-        is drawn as one, without its title, condition or state (which branch ran is what it would tell)."""
+        is drawn as one, without its title, condition or state (which branch ran is what it would tell).
+        ``agents``: the steps an agent of the hub could take (``_agent_work``), marked so."""
         hide = {s.id for s in wf.steps if viewer and run and viewer.step_state(wf, run, s.id) is None}
         alias = {sid: f"hidden-{i + 1}" for i, sid in enumerate(s.id for s in wf.steps if s.id in hide)}
         name = lambda sid: alias.get(sid, sid)
@@ -2425,7 +2464,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                               {"title": s.title, "kind": s.kind, "role": s.role, "action": s.action,
                                "when": None if viewer and run and viewer.step_state(wf, run, s.id) == "if-needed"
                                and not viewer.full(wf) else (cond_words(wf, s.when) or None),
-                               "agents_may": s.agents_may and s.kind != "automation", "timing": step_timing(s)})}
+                               "agents_may": s.id in agents, "timing": step_timing(s)})}
                           for s in wf.steps]}
         if run:
             states = viewer.run_steps(wf, run) if viewer else run["steps"]
@@ -2438,10 +2477,13 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         fid = f"flow-{wf.id}-{run['id'] if run else 'def'}"
         leg = ('<div class="legend"><span><span class="ki task">T</span> something a person does</span><span>'
                '<span class="ki gate">D</span> a decision someone signs</span><span><span class="ki automation">A</span> '
-               'done automatically</span><span><span class="badge agent">AI</span> an assistant may do it</span>'
-               '<span>- - - only when needed</span></div>') if legend else ""
+               f'done automatically</span>{self.AGENT_KEY}<span>- - - only when needed</span></div>') if legend else ""
         return (f'<div class="flowwrap"><svg data-flow="{fid}"></svg></div>{leg}'
-                f'<script type="application/json" id="{fid}">{self._flow_json(wf, run, links, viewer)}</script>')
+                f'<script type="application/json" id="{fid}">'
+                f'{self._flow_json(wf, run, links, viewer, self._agent_work(wf))}</script>')
+
+    # the key to the mark on work an agent of the hub could take (``_agent_work``), in every diagram's legend
+    AGENT_KEY = '<span><span class="badge agent">AI</span> marks work an agent here could do</span>'
 
     def _states_view(self, wf, marks: dict | None = None) -> str:
         """A workflow written as states and edges (practicehub/states.py), as its page shows it: where the record
@@ -2451,6 +2493,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         that record has been in, the one it is in, and the edges it took, each said in a word beside its name."""
         shape = wf.shape
         marks = marks or {}
+        agents = self._agent_work(wf)
         tones = {st["id"]: st.get("tone") for st in shape["states"]}
         names = {st["id"]: st.get("label") or self.human(st["id"]) for st in shape["states"]}
 
@@ -2463,8 +2506,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             if st.kind != "automation":
                 who = self._role_name(st.role) if st.role else ""
                 bits.append(f"by {e(who)}" if who else "")
-                if st.agents_may:
-                    bits.append('<span class="badge agent">AI</span> an assistant may do it')
+                if st.id in agents:
+                    bits.append('<span class="badge agent">an agent may do it</span>')
                 if st.due:
                     bits.append(f"within {e(duration_text(st.due))}")
                 if getattr(st, "priority", None) == "urgent":
@@ -2675,7 +2718,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         rows = []
         for w in self.hub.workflows():
             wf = w["workflow"]
-            agents = sum(1 for s in wf.steps if s.agents_may and s.kind != "automation")
+            agents = len(self._agent_work(wf))
             prop = f' <span class="badge proposed">{w["proposed"]} proposed</span>' if w["proposed"] else ""
             rows.append(f'<tr><td><a href="/workflows/{e(wf.id)}"><b>{e(wf.title)}</b></a>{prop}'
                         f'<div class="muted">{e(wf.summary[:160])}</div></td><td>v{w["row"]["version"]}</td>'
@@ -2750,6 +2793,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         visual = data is not None and not old
         boot = json.dumps({"data": data if visual else None, "catalog": self._catalog(), "problems": problems or [],
                            "words": condition_words(data) if visual else {}, "old": old,
+                           "agent_work": self._draft_agent_work(source) if visual else [],
                            "locked_id": bool(wid)}, default=str).replace("</", "<\\/")
         title = "Create workflow"
         crumbs = [("/workflows", "Workflows")]
@@ -2774,8 +2818,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             '<div class="flowwrap wf-canvas" id="wf-canvas"></div>'
             '<div class="legend"><span><span class="ki task">T</span> task</span><span><span class="ki gate">D</span> '
             'decision (signed)</span><span><span class="ki automation">A</span> automation: a stop of its own on the '
-            'way</span><span><span class="badge agent">AI</span> an agent may do it</span><span>- - - only when its '
-            'condition holds</span></div></div>'
+            f'way</span>{self.AGENT_KEY}<span>- - - only when its condition holds</span></div></div>'
             '<div class="ed-panel" id="wf-panel"></div></div></div>'
             f'<div id="wf-text"{" hidden" if visual else ""}><textarea id="wf-toml" class="code" rows="30" '
             f'spellcheck="false" aria-label="Workflow text">{"" if visual else e(source)}</textarea></div>'
@@ -2822,19 +2865,27 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         except wfmod.DefinitionError as exc:
             problems = exc.problems
         return {"ok": not problems, "problems": problems, "data": data, "source": source,
-                "old": is_old_form(data), "words": condition_words(data)}
+                "old": is_old_form(data), "words": condition_words(data),
+                "agent_work": self._draft_agent_work(source)}
 
-    def _workflow_graph(self, source: str, fallback: str) -> str:
+    def _draft_agent_work(self, source: str) -> list[str]:
+        """``_agent_work`` of a workflow's text as it is edited (none while it cannot be read)."""
+        try:
+            return sorted(self._agent_work(wfmod.parse(source)))
+        except Exception:  # noqa: BLE001 - its problems are said by the check, not here
+            return []
+
+    def _workflow_graph(self, wf, source: str, fallback: str) -> str:
         """The workflow drawn as the editor draws it (states, the automations on the way, the ways out), read only;
         without the script, its states as a list."""
         data = tomllib.loads(source)
         boot = json.dumps({"data": data, "catalog": self._catalog(), "problems": [], "words": condition_words(data),
-                           "old": False, "readonly": True}, default=str).replace("</", "<\\/")
+                           "old": False, "readonly": True, "agent_work": sorted(self._agent_work(wf))},
+                          default=str).replace("</", "<\\/")
         return ('<div id="wf-editor" class="wf-view"><div class="flowwrap wf-canvas" id="wf-canvas"></div>'
                 '<div class="legend"><span><span class="ki task">T</span> task</span><span><span class="ki gate">D</span> '
                 'decision (signed)</span><span><span class="ki automation">A</span> automation: a stop of its own on the '
-                'way</span><span><span class="badge agent">AI</span> an agent may do it</span><span>- - - only when its '
-                'condition holds</span></div></div>'
+                f'way</span>{self.AGENT_KEY}<span>- - - only when its condition holds</span></div></div>'
                 f'<noscript>{fallback}</noscript><script type="application/json" id="wf-boot">{boot}</script>')
 
     def page_workflow(self, req, wid):
@@ -2850,10 +2901,11 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if wf:
             if wf.shape:
                 main.append(f'<p>{e(wf.summary)}</p><div class="section"><h2>Where it stops, and how it moves on</h2>'
-                            f'{self._workflow_graph(active["source"], self._states_view(wf) + self._flow(wf))}</div>')
+                            f'{self._workflow_graph(wf, active["source"], self._states_view(wf) + self._flow(wf))}</div>')
             else:
                 main.append(f'<p>{e(wf.summary)}</p><div class="section"><h2>How it flows</h2>{self._flow(wf)}</div>')
-            agents = [s.title for s in wf.steps if s.agents_may and s.kind != "automation"]
+            could = self._agent_work(wf)
+            agents = [s.title for s in wf.steps if s.id in could]
             dl = [("Active", f"v{active['version']}"), ("About", e(wf.record or "nothing in particular")),
                   ("Started by", e(", ".join(wf.starters) or "—")), ("On event", e(wf.event or "—")),
                   ("Steps", str(len(wf.steps))), ("Agents may do", e(", ".join(agents) or "nothing"))]

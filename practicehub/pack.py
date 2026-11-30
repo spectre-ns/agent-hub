@@ -110,6 +110,9 @@ class Pack:
     extensions: dict = field(default_factory=dict)  # (kind, id) -> TOML that adds to another part's type or view
     portal: dict = field(default_factory=dict)      # [portal]: the online booking portal (``practicehub/portal.py``)
     models: dict = field(default_factory=dict)      # [[models.hosted]]: models off the premises, and who may use them
+    base: str = ""                   # a custom overlay's: the pack it is built on (its ``base``); "" for a pack itself
+    named_modules: dict = field(default_factory=dict)  # each module a ``modules`` list names: "overlay" or "pack", by
+    #                                                    whose pack.toml names it (``module_reasons``)
 
     @property
     def name(self) -> str:
@@ -543,8 +546,8 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
                             f"was installed (it was "
                             f"{expect_sha256[:12] or 'absent'}, it is {mod_sha[:12] or 'absent'} now): it is not run "
                             f"until a policy owner upgrades the module")
-    doc = _overlaid([tomllib.loads((d / ("pack.toml" if kind == "practice" else "module.toml")).read_text())
-                     for d in layers])
+    docs = [tomllib.loads((d / ("pack.toml" if kind == "practice" else "module.toml")).read_text()) for d in layers]
+    doc = _overlaid(docs)
     if kind == "module":
         doc["practice"] = doc.pop("module", {})
     skills = {}
@@ -582,7 +585,10 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
                 kind=kind, module_sha256=mod_sha, digest=digest(pack_dir), requires=[r for r, _ in needs],
                 requires_version={r: v for r, v in needs if v},
                 extensions=_merged_ext(layers), portal=dict(doc.get("portal") or {}),
-                models=_models(doc.get("models"), f"the {kind} {pack_dir.name}"))
+                models=_models(doc.get("models"), f"the {kind} {pack_dir.name}"),
+                base=str(docs[-1].get("base") or "") if len(layers) > 1 else "",
+                named_modules={m: "overlay" if len(layers) > 1 and "modules" in docs[-1] else "pack"
+                               for m in doc.get("modules", []) or []} if kind == "practice" else {})
     if any(r.get("id") == "everyone" for r in pack.roles):
         raise ValueError("roles: 'everyone' is reserved: [grants.everyone] gives every member read access")
     if set(pack.grants.get("everyone", {})) - {"read"}:
@@ -710,6 +716,23 @@ def parse_require(where: str, text) -> tuple[str, str | None]:
 def version_key(v) -> tuple:
     """A module version to compare: "6" < "6.1" < "10"; words in it count as nothing."""
     return tuple(int(x) if x.isdigit() else 0 for x in str(v or "0").split("."))
+
+
+def module_reasons(pack: Pack, installed: list[str]) -> dict[str, list[tuple[str, str]]]:
+    """Why each installed module of a practice is there, as its pack was read (``_layers``): ``{module: [(why,
+    who)]}``. ``why`` is ``requires`` (the pack builds on it: its ``[practice] requires``, installed with it whatever
+    an overlay says; ``who`` the pack, an overlay's base), ``overlay`` (a custom overlay's ``modules`` adds it;
+    ``who`` the overlay), ``pack`` (the pack's own ``modules`` names it) or ``module`` (``who``, another installed
+    module, builds on it). None: a policy owner installed it on the practice's own, on the Modules page."""
+    builds_on = {m.id: m.requires for m in pack.modules}
+    out = {}
+    for mid in installed:
+        why = [("requires", pack.base or pack.dir.name)] if mid in pack.requires else []
+        if mid in pack.named_modules:
+            why.append((pack.named_modules[mid], pack.dir.name))
+        why += [("module", other) for other in installed if other != mid and mid in builds_on.get(other, ())]
+        out[mid] = why
+    return out
 
 
 def needs_words(m: Pack) -> list[str]:

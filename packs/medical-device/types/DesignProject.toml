@@ -112,6 +112,7 @@ name = "cancel_reason"
 label = "Why it was cancelled"
 type = "text"
 show = true
+by = "move"
 
 [[field]]
 name = "status"
