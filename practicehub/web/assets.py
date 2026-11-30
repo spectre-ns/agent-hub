@@ -600,6 +600,7 @@ button.link:hover{text-decoration:underline;color:var(--link-hover)}
 
 pre{background:var(--sunken);padding:8px 12px;border-radius:3px;overflow-x:auto;font-size:12px;line-height:16px}
 pre.wrap{white-space:pre-wrap}
+.paras p{margin:0 0 8px;overflow-wrap:anywhere}.paras p:last-child{margin-bottom:0}
 pre.diff .add{color:var(--success-fg)}pre.diff .del{color:var(--danger-fg)}
 ul.plain{list-style:none;padding:0;margin:0}ul.plain li{padding:4px 0}
 details summary{cursor:pointer}details.card[open]>summary{margin-bottom:12px}
@@ -1818,7 +1819,8 @@ function editor(root) {
     return `${m[1]} ${{ m: "minute", h: "hour", d: "day", w: "week" }[m[2]]}${m[1] === "1" ? "" : "s"}`; };
   const timingOf = (s) => [s.for ? "waits " + dur(s.for) : "", s.at ? "waits until a set time" : "",
     s.until ? "waits until " + said(s.until) : "", s.timeout ? "gives up after " + dur(s.timeout) : "",
-    s.due ? "due in " + dur(s.due) : ""].filter(Boolean).join("; ");
+    s.due ? (/^\d+[mhdw]$/.test(String(s.due).trim()) ? "due in " + dur(s.due) : "due by a date the record holds") : ""]
+    .filter(Boolean).join("; ");
 
   // ---- the states, as the workflow's page shows them, each part a button that selects it
   function choose(type, obj, owner) { sel = obj ? { type, obj, owner } : null; redraw(); renderPanel(); }

@@ -359,6 +359,7 @@ def test_at_basic_a_goods_receipt_brings_its_lot_straight_into_use_and_a_move_st
     move = _read(hub, gr["move"])
     assert (move["kind"], move["status"], move["authority"]) == ("receive", "posted", ref)
     assert gr["lots"] == [gr["lot"]] and gr["part_code"] == "GZ-10"
+    assert gr["received_by"] == "rana" and not gr.get("supplier")   # its Receive move names who received it
     assert not _runs(hub, "inventory-receive", ref, "running")   # released: no one's work
     assert _part(hub, "GZ-10")["available"] == 52
 
@@ -370,6 +371,7 @@ def test_at_basic_an_order_counts_what_its_receipts_bring_in_and_completes(shop)
     _place(hub, rana, po)
     first = _read(hub, _receipt(hub, rana, 15, order=po))
     assert (first["status"], first["line"], first["supplier_name"]) == ("released", 1, "Northline Medical Supply")
+    assert first["supplier"] == sup   # the order's supplier, written on it: the record names it, not only its words
     got = _read(hub, po)
     assert [(float(r["received"]), float(r["accepted"])) for r in got["lines"]] == [(15, 15), (0, 0)]
     assert (got["status"], got["open_lines"]) == ("placed", 2)

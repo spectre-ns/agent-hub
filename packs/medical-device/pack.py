@@ -465,22 +465,30 @@ def _supply(hub, parts: dict):
 
     for lot, quantity, days, thinnest, certified in (("BM-2410", 300, -6, "1.24", True),
                                                      ("BM-2411", 200, -1, "1.27", False)):
+        slip = pdf.render("Bay Moulding Ltd: packing slip", f"Ship to: Fundy Medical Instruments, receiving\n\nOrder: "
+                          f"BM-SO-5521 (Fundy's purchase order)\n\nSL-120 mouthpiece, single patient (BM-MP-22)\n\n"
+                          f"Lot {lot}: {quantity} pieces in {quantity // 100} cartons", "Demo document: fictional")
+        coc = None
+        if certified:  # the certificate came with the lot; BM-2411's has not come yet
+            text = (f"Customer: Fundy Medical Instruments\n\nOrder: BM-SO-5521\n\nPart: SL-120 mouthpiece, single "
+                    f"patient (BM-MP-22)\n\nLot: {lot}, {quantity} pieces\n\nResin: medical-grade polypropylene, "
+                    f"lot R-7731\n\nWall thickness: 1.22 to 1.31 mm, ten pieces measured\n\nWe certify that this lot "
+                    f"was made and inspected to the purchase order's requirements and our quality agreement.")
+            coc = pdf.render("Bay Moulding Ltd: certificate of conformance", text, "Demo document: fictional")
         gr = _ref("GoodsReceipt", hub.create_record(ken, "GoodsReceipt", {
             "part": parts["SL-120"], "order": po, "quantity": quantity, "location": stores, "lot_number": lot,
-            "received": _days(hub, days), "condition": "Cartons sealed and dry; labels match the packing slip."}))
+            "received": _days(hub, days), "condition": "Cartons sealed and dry; labels match the packing slip.",
+            "packing_slip": hub.add_file(ken, "GoodsReceipt", slip, f"{lot} packing slip.pdf", "application/pdf"),
+            **({"certificate": hub.add_file(ken, "GoodsReceipt", coc, f"{lot} certificate.pdf", "application/pdf")}
+               if coc else {})}))
         hub.update_record(ken, gr, {"status": "inspection"})
         got = hub.records.read(*gr.split("/", 1))
         hub.create_record(ken, "TestResult", {"lot": got["lot"], "template": wall, "value": thinnest,
                                               "instrument": caliper, "tested_on": _days(hub, days)})
         if certified:
-            text = (f"Customer: Fundy Medical Instruments\n\nOrder: BM-SO-5521\n\nPart: SL-120 mouthpiece, single "
-                    f"patient (BM-MP-22)\n\nLot: {lot}, {quantity} pieces\n\nResin: medical-grade polypropylene, "
-                    f"lot R-7731\n\nWall thickness: 1.22 to 1.31 mm, ten pieces measured\n\nWe certify that this lot "
-                    f"was made and inspected to the purchase order's requirements and our quality agreement.")
-            pdf_bytes = pdf.render("Bay Moulding Ltd: certificate of conformance", text, "Demo document: fictional")
             hub.create_record(ken, "TestResult", {
                 "lot": got["lot"], "template": cert, "observed": "pass", "tested_on": _days(hub, days),
-                "evidence": hub.add_file(ken, "TestResult", pdf_bytes, f"{lot} certificate.pdf", "application/pdf")})
+                "evidence": hub.add_file(ken, "TestResult", coc, f"{lot} certificate.pdf", "application/pdf")})
             _decide(hub, "ines", gr, "release", "release", "Identity, quantity and condition checked; both tests "
                                                           "passed.")
 

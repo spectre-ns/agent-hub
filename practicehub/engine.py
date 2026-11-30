@@ -26,7 +26,7 @@ import secrets
 import socket
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from . import blocks as blockmod
 from . import clock
@@ -2305,10 +2305,31 @@ class Engine:
                                            status="waiting", cause=cause, persons_only=0))
         return item_id
 
+    def _due_by(self, run: dict, due: str) -> str | None:
+        """When work due by a date (``due = "{{record.due}} - 2d"``) is due, as a track time: a date at the end of
+        that day in the practice, a time as it is, then moved by the duration. None when the run's record (or what
+        else it names) holds no date or time there: the work then has no due time."""
+        m = wfmod.due_from(due)
+        tz = self.zone()
+        value = wfmod.render(m.group(1), self._live_ctx(run))
+        if isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\d", value.strip()):
+            value = value.strip() + "T23:59:00"  # a day: due by its end, as a person reads "due 26 December"
+        elif isinstance(value, date) and not isinstance(value, datetime):
+            value = datetime(value.year, value.month, value.day, 23, 59)
+        when = _moment(value, tz)
+        if when is None:
+            return None
+        if m.group(2):
+            secs = wfmod.duration_seconds(m.group(3))
+            when += timedelta(seconds=secs if m.group(2) == "+" else -secs)
+        return clock.stamp(when, tz)
+
     def _route(self, run: dict, step, person: str | None = None) -> dict:
         """Who a step's work goes to, and by when: role, assignee, persons_only, due_at, priority."""
         due_at = None
-        if step.due:
+        if step.due and wfmod.due_from(step.due):  # by a date the record holds: worked out now, from what it says
+            due_at = self._due_by(run, step.due)
+        elif step.due:
             secs = wfmod.duration_seconds(step.due)
             tz = self.zone()  # counted in real time, from the instant: a due time across a clock change is not off
             due_at = clock.stamp(clock.utc(self.now(), tz) + timedelta(seconds=secs), tz)

@@ -4858,10 +4858,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                         for path in (rt.lifecycle["path"], *asked):
                             r = schema.put(r, path, None)
                         return {k: v for k, v in r.items() if k != "meta"}
-                    if strip(before) != strip(after):
-                        moves = [t["label"] for t in rt.lifecycle["transition"] if old in t["from"] and t["by"] != "workflow"]
-                        raise Invalid(f"a {rt.label.lower()} that is {old} is not edited: "
-                                      + (f"{' or '.join(moves)} first" if moves else "its open work moves it on first"))
+                    if strip(before) != strip(after):  # say what reopens it, not a move that only moves it on
+                        raise Invalid(f"a {rt.label.lower()} that is {old} is not edited. "
+                                      f"{schema.reopened_words(rt, old)}")
                 if old != new:
                     t = rt.transition(old, new)
                     # a workflow's entry (where a run starting on the record again puts it) is no move of a person's

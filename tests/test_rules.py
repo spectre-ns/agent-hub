@@ -1197,6 +1197,44 @@ def test_an_empty_ref_never_updates_the_runs_own_record(hub):
                           {"id": "a", "kind": "automation"})
 
 
+def test_work_due_by_a_date_its_record_holds_is_due_when_the_record_says(company):
+    """Rule: a step's ``due`` is a duration from when its work opens ("2d"), or a date the record (or the run) holds,
+    written as a wait's ``at`` is, moved by a duration or not ("{{record.due}} - 2d"): the work is due at the end of
+    that day in the practice, worked out as it opens, so the work says the date its record does. A report due on
+    the 26th is reviewed by the 24th and filed by the 26th, not "in 2 days". Anything else is refused, and the work's
+    page says it in words (``workflows.due_words``)."""
+    from datetime import datetime, timedelta
+    from practicehub import clock
+    from practicehub import workflows as wfmod
+    from test_medical_device import _agents, _complaint, _decided, _item, _today
+    work = lambda due: wfmod.parse(
+        'id = "w"\ntitle = "W"\nrecord = "Patient"\n[trigger]\nstarters = ["x"]\n[start]\nto = "s"\n'
+        '[[edge]]\nid = "e"\nfrom = "s"\nto = "t"\n[[state]]\nid = "t"\n'
+        f'[[state]]\nid = "s"\n[[state.work]]\nid = "a"\nkind = "task"\nrole = "x"\ndue = "{due}"\n'
+        '[[state.work.fields]]\nname = "n"\n').step("a")
+    for good in ("2d", "{{record.due}}", "{{record.due}} - 2d", "{{record.on}}+4h"):
+        assert work(good).due == good
+    for bad in ("tomorrow", "{{record.due}} soon", "{{record.due}} - 2x", "{{a}} {{b}}"):
+        with pytest.raises(wfmod.DefinitionError, match="due is a duration"):
+            work(bad)
+    assert wfmod.due_words("2d") == "in 2 days"
+    assert wfmod.due_words("{{record.due}} - 2d", {"due": "Due"}) == "2 days before the date in Due"
+    assert wfmod.due_words("{{record.filed_by}}") == "by the date in Filed by"
+    hub = company
+    omar = hub.member("omar")
+    ref = _complaint(hub, _today(hub) - timedelta(days=3))
+    _agents(hub)
+    _decided(hub, ref)
+    _agents(hub)  # the agent drafts each report
+    fda = hub.read_record(omar, ref)["fda_report"]
+    tz = hub.engine.zone()
+    end = clock.utc(datetime.fromisoformat(hub.read_record(omar, fda)["due"] + "T23:59:00"), tz)
+    review = _item(hub, fda, "check-draft")
+    assert review["due_at"] == clock.stamp(end - timedelta(days=2), tz)
+    hub.engine.decide(omar, review["id"], "approve", "Accurate as far as is known.")
+    assert _item(hub, fda, "file")["due_at"] == clock.stamp(end, tz)
+
+
 def test_overdue_work_is_escalated_once_per_time_allowed(quality):
     from datetime import datetime, timedelta
     hub = quality
@@ -4153,6 +4191,62 @@ def test_a_requirement_is_reviewed_and_approved_by_a_change_board_member_and_the
         hub.update_record(rana, ref, {"status": "verified"})
     with pytest.raises(Invalid, match="a verification of it has passed and been reviewed"):
         hub.update_record(HUB_ITSELF, ref, {"status": "verified"})
+
+
+def test_a_locked_record_says_what_reopens_it_and_never_names_a_move_that_only_moves_it_on(products):
+    """Rule: a locked record is not edited, and what refuses the edit (and its page) says how it changes: the move a
+    person makes back to a state it is edited in; else the move a workflow makes so; else that it only moves on. A
+    move to another locked or final state (making a requirement obsolete) is never named as the way to change it
+    (``schema.reopened_by``)."""
+    from practicehub import schema
+    hub = products
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    ref = _requirement(hub, rana)
+    _sign(hub, amara, ref, "plm-requirement", "approve", "approve", "Clear, and it can be checked")
+    ways = schema.reopened_by(hub.record_type("Requirement"), "approved")
+    assert ways["hand"] == [] and ways["workflow"] == ["Held for revision by a change order"]
+    assert {"Make obsolete", "Verified"} <= set(ways["on"])
+    with pytest.raises(Invalid) as refused:
+        hub.update_record(rana, ref, {"statement": "A pouch shall show it was opened."})
+    assert "It changes once a workflow reopens it: Held for revision by a change order." in str(refused.value)
+    assert "obsolete" not in str(refused.value).lower()
+    assert schema.reopened_by(hub.record_type("InventoryPolicy"), "in-force")["hand"] == ["Revise"]
+    assert schema.reopened_words(hub.record_type("InventoryPolicy"), "in-force") == "Revise to change it."
+    assert schema.reopened_by(hub.record_type("Requirement"), "obsolete") == {
+        "hand": [], "workflow": [], "on": [], "cancelled": []}
+    # a change order under review: the board's rejection reopens it, and so does its review being cancelled; an
+    # approval a check refuses (it sends the change back) is still the approval, which moves it on
+    ways = schema.reopened_by(hub.record_type("ChangeOrder"), "review")
+    assert ways["workflow"] == ["Reject"] and ways["on"] == ["Approve"] and ways["cancelled"] == ["Draft"]
+    assert schema.reopened_words(hub.record_type("ChangeOrder"), "review") == (
+        "It changes once a workflow reopens it: Reject, or once its work is cancelled (back to Draft).")
+
+
+def test_not_filled_in_names_only_what_a_person_fills_in_and_a_field_may_say_what_empty_means(products):
+    """Rule: a record page's "Not filled in" lists only what a person fills in on its form: not a field a workflow
+    or a move writes (a receipt's Received by, which its Receive move stamps), nor one a move asks for (why it was
+    cancelled) (``schema.filled_in_by_hand``). A field's ``empty`` says, in a few words, what leaving it empty means
+    where that is not "nothing" (a policy's switch left empty takes its level's setting): its form's empty choice
+    and its page say those words. A choice's empty card is never "None" beside a choice that is."""
+    from practicehub import schema
+    from practicehub.workflows import DefinitionError
+    from practicehub.web.records_pages import RecordPages
+    hub = products
+    rt = hub.record_type("GoodsReceipt")
+    assert schema.written_by(rt, rt.field("received_by")) == "workflow"
+    assert not schema.filled_in_by_hand(rt, rt.field("received_by"))
+    assert not schema.filled_in_by_hand(rt, rt.field("cancel_reason"))
+    assert schema.filled_in_by_hand(rt, rt.field("notes"))
+    pol = hub.record_type("InventoryPolicy")
+    assert RecordPages._unset_words(pol.field("signoff")) == "As its level sets"
+    assert RecordPages._unset_words(pol.field("fefo")) == "As its level sets"
+    head = 'id = "X"\ndata_class = "x"\n[[field]]\nname = "n"\ntype = "choice"\nchoices = ["none", "some"]\n'
+    plain = schema.parse(head)
+    assert plain.field("n")["empty"] is None and RecordPages._unset_words(plain.field("n"), [("none", "None")]) == "Not set"
+    assert schema.parse(head + 'empty = "As its level sets"\n').field("n")["empty"] == "As its level sets"
+    for bad in ('empty = ""\n', 'empty = 3\n', f'empty = "{"x" * 61}"\n'):
+        with pytest.raises(DefinitionError, match="empty is a few words"):
+            schema.parse(head + bad)
 
 
 def test_the_author_of_a_requirement_does_not_approve_it_and_one_returned_says_why(products):
@@ -8461,6 +8555,8 @@ def test_nothing_written_over_nothing_is_no_change_and_the_history_tells_none(hu
 def test_a_value_reads_as_a_person_writes_it_while_what_leaves_the_hub_stays_exact(hub):
     """Rule: a page says a value as a person writes it; what leaves the hub keeps it exact. ``decimals.words`` keeps
     the two places of an amount (12.30) and drops the zeros that only pad any other (200.000 is 200, 2.500 is 2.5),
+    and those of a measure in a unit even at two places (a tolerance of 0.00 % is 0 %, of 2.50 % is 2.5 %; a
+    currency's three capitals, CAD, are money's),
     where ``decimals.text`` keeps every place; ``schema.words`` says a number so. A view's cell says a reference by
     its record's key and title (``views.ref_words``) to
     a reader who may read it, a member by name, true and false as Yes and No
@@ -8473,6 +8569,8 @@ def test_a_value_reads_as_a_person_writes_it_while_what_leaves_the_hub_stays_exa
     from test_view_numbers import _sale, _show, _types
     assert [decimals.words(Decimal(x)) for x in ("12.30", "200.000", "2.500", "0.005", "100", "-1.50")] == \
         ["12.30", "200", "2.5", "0.005", "100", "-1.50"]
+    assert [decimals.words(Decimal(x), "%") for x in ("0.00", "2.50", "12.30")] == ["0", "2.5", "12.3"]
+    assert decimals.words(Decimal("200.00"), "CAD") == "200.00"  # money in its currency keeps its cents
     assert decimals.text(Decimal("200.000")) == "200.000" and schema.words(Decimal("200.000")) == "200"
     _types(hub)
     acc = hub.create_record(M(hub, "sam"), "Account", {"name": "Front till"})  # billing writes accounts

@@ -1,7 +1,8 @@
 # How much control the practice's stock is under: basic (a corner store: nothing is signed), tracked (a small clinic:
 # adjustments, write-offs and releases are signed) or regulated (ISO 13485 / 21 CFR 820: parts and suppliers are
 # approved, deliveries inspected and released, held stock leaves only by a nonconformance). A switch left empty takes
-# its level's setting; one set may be stricter than the level, never looser. As it is sent for signing, its workflow
+# its level's setting (its form and page say "As its level sets", each switch's help what each level sets); one
+# set may be stricter than the level, never looser. As it is sent for signing, its workflow
 # writes the level's setting into each switch left empty, so the policy signed (and its page) shows every control in
 # force. With no policy signed, basic holds.
 id = "InventoryPolicy"
@@ -26,44 +27,58 @@ name = "signoff"
 label = "Sign-off"
 type = "choice"
 choices = ["none", "self", "second"]
-help = "for adjustments, write-offs, returns, releases and counts beyond tolerance: none, the author may sign (self), or someone else (second)"
+help = "for adjustments, write-offs, returns, releases and counts beyond tolerance: none, the author may sign (self), or someone else (second). Left empty, its level's: basic none, tracked second (self at the least), regulated second"
+empty = "As its level sets"
 
 [[field]]
 name = "part_approval"
 label = "Parts approved before use"
 type = "boolean"
+help = "left empty, its level's: basic and tracked off, regulated on"
+empty = "As its level sets"
 
 [[field]]
 name = "po_required"
 label = "Receive only against a purchase order"
 type = "boolean"
+help = "left empty, its level's: basic and tracked off, regulated on"
+empty = "As its level sets"
 
 [[field]]
 name = "approved_suppliers_only"
 label = "Approved suppliers only"
 type = "boolean"
+help = "left empty, its level's: basic and tracked off, regulated on"
+empty = "As its level sets"
 
 [[field]]
 name = "inspection"
 label = "Deliveries inspected and released"
 type = "boolean"
+help = "left empty, its level's: basic and tracked off, regulated on"
+empty = "As its level sets"
 
 [[field]]
 name = "nc_required"
 label = "Held stock leaves only by a nonconformance"
 type = "boolean"
+help = "left empty, its level's: basic and tracked off, regulated on"
+empty = "As its level sets"
 
 [[field]]
 name = "exact_genealogy"
 label = "Each serial built names exactly what went into it"
 type = "boolean"
-help = "a build making several serials must say which each component serial goes into; off, an unnamed one is linked to every serial the build made (a recall over-includes)"
+help = "a build making several serials must say which each component serial goes into; off, an unnamed one is linked to every serial the build made (a recall over-includes). Left empty, its level's: basic and tracked off, regulated on"
+empty = "As its level sets"
 
 [[field]]
 name = "fefo"
 label = "First expiry, first out"
 type = "choice"
 choices = ["off", "suggest", "enforce"]
+help = "left empty, its level's: basic off, tracked suggest, regulated enforce"
+empty = "As its level sets"
 
 [[field]]
 name = "count_tolerance_pct"
@@ -72,7 +87,8 @@ type = "decimal"
 scale = 2
 unit = "%"
 min = 0
-help = "how far counts may move a lot from what was last signed for before a count needs a signature"
+help = "how far counts may move a lot from what was last signed for before a count needs a signature. Left empty, its level's: basic none, tracked 2 %, regulated 0 %"
+empty = "As its level sets"
 
 [[field]]
 name = "over_receipt_pct"
@@ -81,12 +97,16 @@ type = "decimal"
 scale = 2
 unit = "%"
 min = 0
+help = "left empty, its level's: basic none, tracked 5 %, regulated 0 %"
+empty = "As its level sets"
 
 [[field]]
 name = "default_tracking"
 label = "New parts are tracked by"
 type = "choice"
 choices = ["none", "lot", "serial"]
+help = "left empty, its level's: basic none, tracked and regulated lot"
+empty = "As its level sets"
 
 [[field]]
 name = "reason"

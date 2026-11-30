@@ -10,6 +10,7 @@ label = "Change order"
 plural = "Change orders"
 data_class = "products"
 date = "raised"
+title = "{title}"
 flag = "status"
 order = 31
 workflow = { id = "plm-change", when = "record.status in ['draft', 'review', 'approved', 'releasing', 'rejected']" }

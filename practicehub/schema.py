@@ -108,6 +108,9 @@ answer that becomes a record, an engine calling the API.
                                   #   lifecycle move that asks for it (and a workflow): a later step's decision, so not
                                   #   on the create or edit form, refused in a plain edit, and what a signed move
                                   #   decided stays as it was signed. Neither is required
+    # empty = "As its level sets" # what leaving it empty means, where that is not "nothing": a form's empty choice
+                                  #   says it (an optional choice's blank card, a yes or no left unset, a number's
+                                  #   placeholder). A value something else fills in later says so here
 
     [[field]]
     name = "file"
@@ -510,7 +513,7 @@ KEYS = {
     "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "labels", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
               "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph",
-              "identifier", "agents"},
+              "identifier", "agents", "empty"},
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
@@ -639,6 +642,9 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     for k in ("label", "help", "rel", "data_class"):
         if k in raw and not isinstance(raw[k], str):
             problems.append(f"{where}: {k} is text, not {raw[k]!r}")
+    if "empty" in raw and (not isinstance(raw["empty"], str) or not raw["empty"].strip() or len(raw["empty"]) > 60):
+        problems.append(f'{where}: empty is a few words for what leaving it empty means (at most 60), e.g. '
+                        f'"As its level sets"')
     ml = raw.get("max_length")
     if ml is not None and (isinstance(ml, bool) or not isinstance(ml, int) or ml < 1):
         problems.append(f"{where}: max_length is a whole number of characters, not {ml!r}")
@@ -748,7 +754,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
          "roles": list(raw.get("roles") or []), "required_unless": unless or None, "pin": raw.get("pin") is True,
          "scale": scale if typ == "decimal" else None, "unit": unit or None, "from_file": raw.get("from_file") or None,
          "graph": dict(graph) if graph else None, "identifier": raw.get("identifier") is True,
-         "agents": raw.get("agents") is True}
+         "agents": raw.get("agents") is True, "empty": str(raw.get("empty") or "").strip() or None}
     if typ == "decimal":  # its bounds, exactly
         f["min"], f["max"], f["above"] = (None if v is None else decimals.to_decimal(v)
                                           for v in (f["min"], f["max"], f["above"]))
@@ -2826,6 +2832,54 @@ def written_by(rt: RecordType, f: dict) -> str:
                                         for g in rt.fields):
         return "workflow"
     return f.get("by") or "anyone"
+
+
+def reopened_by(rt: RecordType, st) -> dict[str, list[str]]:
+    """How a record locked in state ``st`` comes to be edited again, as the labels of the moves out of it: ``hand``,
+    those a person makes to a state that is edited (neither locked nor final: Revise); ``workflow``, those to such a
+    state only a workflow makes (a change order holding an approved requirement in draft for its revision); ``on``,
+    the rest, which move it on and never reopen it (Make obsolete, Release for use); ``cancelled``, the states its
+    work being cancelled part way leaves it in (``abandoned``), when that reopens it. A workflow's entry (where a run
+    started again puts it) is no way out, and a decision that moves it on is not named as reopening it where, refused,
+    it sends it back (an approval a check refuses). Its page and a refused edit say what really changes it from these."""
+    lc = rt.lifecycle or {}
+    shut = set(lc.get("locked") or []) | set(lc.get("final") or [])
+    out: dict[str, list[str]] = {"hand": [], "workflow": [], "on": [], "cancelled": []}
+    for t in lc.get("transition", []):
+        if st not in t["from"] or t.get("entry") or t["to"] == st:
+            continue
+        kind = "on" if t["to"] in shut else "cancelled" if t.get("abandon") else \
+            "workflow" if t["by"] == "workflow" else "hand"
+        label = rt.state_label(t["to"]) if kind == "cancelled" else t["label"]
+        if label not in out[kind]:
+            out[kind].append(label)
+    out["workflow"] = [w for w in out["workflow"] if w not in out["on"]]
+    return out
+
+
+def reopened_words(rt: RecordType, st) -> str:
+    """What changes a record locked in ``st``, in a sentence its page and a refused edit both say: the move a person
+    makes back (``Revise to change it.``); else what a workflow does; else that it only moves on (``reopened_by``)."""
+    ways = reopened_by(rt, st)
+    cancel = f"once its work is cancelled (back to {' or '.join(ways['cancelled'])})" if ways["cancelled"] else ""
+    if ways["hand"]:
+        return f"{' or '.join(ways['hand'])} to change it."
+    if ways["workflow"]:
+        return (f"It changes once a workflow reopens it: {'; '.join(ways['workflow'])}"
+                + (f", or {cancel}." if cancel else "."))
+    if cancel:
+        return f"It changes only {cancel}."
+    if ways["on"]:
+        return f"It is not reopened: it only moves on ({' or '.join(ways['on'])})."
+    return "It is kept as it is."
+
+
+def filled_in_by_hand(rt: RecordType, f: dict) -> bool:
+    """Whether a field left empty is one a person has not filled in yet: not a workflow's (nor a move's stamp), not
+    a move's decision (``by = "move"``) and not what a move asks for as it is made (why it was cancelled). Those are
+    empty until that step or move comes, so a record's page does not name them among what is not filled in."""
+    return (written_by(rt, f) == "anyone"
+            and not any(f["name"] in t.get("asks", []) for t in (rt.lifecycle or {}).get("transition", [])))
 
 
 def decided_by_move(rt: RecordType) -> dict[str, list[str]]:
