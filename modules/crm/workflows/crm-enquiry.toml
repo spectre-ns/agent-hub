@@ -149,7 +149,8 @@ ref = "{{run.record}}"
 [edge.do.params.set]
 owner = "{{reply.owner}}"
 
-# the reply was refused: the outbox row says why, and its owner answers another way or marks it lost
+# the reply was refused when it was queued, so the outbox has no row for it: why is beside "Email the reply" (the
+# work's block, and the History), and its owner answers another way or marks it lost
 [[state]]
 id = "not-sent"
 label = "Not sent"
@@ -167,8 +168,9 @@ due = "2d"
 escalate_to = "relationship-manager"
 moves = ["lost"]
 context = ["record:relationships", "reply"]
-instructions = """The hub refused the reply: they asked not to be written to, or they gave no email address (the
-outbox says which). Answer them another way they asked for (a call), or mark the enquiry lost, saying why."""
+instructions = """The hub refused the reply: they asked not to be written to, or they gave no email address. It was
+never queued, so the Outbox has no row for it: the reason is beside “Email the reply” above, and in the History.
+Answer them another way they asked for (a call), or mark the enquiry lost, saying why."""
 [[state.work.fields]]
 name = "how"
 label = "How you answered them"
