@@ -187,7 +187,8 @@ def act_withdraw_training(engine, run, step, params, actor):
 def act_training_overdue(engine, run, step, params, actor):
     """dms.training-overdue: a training record not read by its due date is overdue (the run's record, chosen by the
     morning's clock). The document's owner is told, or, when they are the one late or are not on duty, a document
-    controller; the trainee is reminded. Nothing when it was read or withdrawn since the clock chose it."""
+    controller; the trainee is reminded. Both notices are about the training record, so they are done once it is read
+    or withdrawn. Nothing when it was read or withdrawn since the clock chose it."""
     hub = engine.hub
     ref = _ref(params.get("training")) or str(run.get("record") or "")
     rec = hub.records.read(*ref.split("/", 1)) if "/" in ref else None
@@ -203,11 +204,12 @@ def act_training_overdue(engine, run, step, params, actor):
     who = rec.get("trainee_name") or rec.get("trainee")
     trainee = str(rec.get("trainee") or "")
     engine.alert(run, step, f"Training overdue: {who} has not read {what} (due {rec['due_on']})",
-                 assignee=str(doc.get("owner") or "") or None, role="document-controller", besides=trainee or None)
+                 assignee=str(doc.get("owner") or "") or None, role="document-controller", besides=trainee or None,
+                 about=ref)
     m = hub.db.members.get(trainee) if trainee else None
     if m and m.get("kind") == "person" and m.get("status") == "active":  # their reading is still theirs: reminded
         engine.alert(run, step, f"Overdue: read {what} and sign that you understood it (it was due {rec['due_on']})",
-                     assignee=trainee)
+                     assignee=trainee, about=ref)
     return {"overdue": True, "summary": f"{who} has not read {what}: overdue, and the document's owner was told."}
 
 

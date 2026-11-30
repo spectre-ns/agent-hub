@@ -298,6 +298,32 @@ def test_training_not_read_by_its_due_date_is_overdue_and_the_documents_owner_is
     assert hub.engine.run(run["id"])["status"] == "completed"
 
 
+def test_an_overdue_readings_notices_are_done_once_it_is_read_or_withdrawn(dms):
+    """The owner's "Training overdue" and the reader's "Overdue: read" are about the training record: once it is
+    read, or withdrawn (here, the document made obsolete), nothing is left to do about them, and they are done."""
+    hub = dms
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    ref = _in_force(hub, "Eye wash", ["noor", "jo"], training_days=5)
+    noor, jo = _one(hub, ref, "noor"), _one(hub, ref, "jo")
+    hub.engine.tick(_morning(hub, 6))
+
+    def open_about(rec):   # who still has an open notice about this one reading: the owner, the reader
+        return sorted(r["assignee"] for r in _notices(hub, "rana", f"Training overdue: {rec['trainee_name']} ")
+                      + _notices(hub, rec["trainee"], "Overdue: read") if r["status"] == "open")
+    assert open_about(noor) == ["noor", "rana"] and open_about(jo) == ["jo", "rana"]
+    hub.move_record(M(hub, "noor"), noor["ref"], "completed", signature=READ)   # read late: done
+    assert open_about(noor) == [] and open_about(jo) == ["jo", "rana"]
+    closed = hub.db.events.find({"action": "notice.closed", "actor": "noor"})
+    assert len(closed) == 2 and {e["data"]["why"] for e in closed} == {
+        "the training record it is about is read and understood"}
+    hub.update_record(rana, ref, {"status": "retiring", "obsolete_reason": "We no longer use it"})
+    g = item_for(hub, open_run(hub, "dms-review", ref), "retire")
+    hub.engine.claim(amara, g)
+    hub.engine.decide(amara, g, "obsolete")
+    assert hub.records.read(*jo["ref"].split("/", 1))["status"] == "withdrawn"
+    assert open_about(jo) == []
+
+
 def test_whoever_is_given_a_role_later_is_asked_the_next_morning_unless_they_signed_it(dms):
     hub = dms
     rana = M(hub, "rana")

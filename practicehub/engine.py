@@ -2671,7 +2671,8 @@ class Engine:
         nobody. ``besides`` (whoever is late with the work) is never the only one told: when they are the role's
         only holder on duty, each other person holding it is told by name, else the next in line is; when nobody
         else is on duty at all, they are told themselves (by name), and with nobody on duty the notice waits on the
-        role. ``escalates`` (an overdue item) keeps one notice row per item and recipient."""
+        role. ``escalates`` (an overdue item) keeps one notice row per item and recipient. ``about`` (a record's
+        reference) closes the notice once that record is final (``close_notices_about``)."""
         hub = self.hub
         out: list[str] = []
         late = _besides(besides)
@@ -3924,6 +3925,10 @@ class Engine:
         carries for ``trigger.when`` and the run (a signature's ``meaning``, ``by`` and ``seq``)."""
         ref = f"{rt.id}/{rec['id']}"
         kin = (rt.id, *rt.ancestors)
+        state = rec.get((rt.lifecycle or {}).get("field") or "")
+        if change == "transitioned" and rt.is_final(state):
+            self.close_notices_about([f"{t}/{rec['id']}" for t in kin], actor, cause,
+                                     f"the {rt.label.lower()} it is about is {rt.state_label(state).lower()}")
         events = {f"record.{change}:{t}" for t in kin}
         if change == "transitioned":
             events |= {f"record.updated:{t}" for t in kin}
@@ -3948,6 +3953,17 @@ class Engine:
                                       data={"workflow": wf.id, "event": wf.event, "error": str(exc)})
         self.recheck_waits(cause, ref)
         return started
+
+    def close_notices_about(self, refs: list[str], actor: dict, cause: int | None, why: str) -> list[str]:
+        """The notices about a record (``about``: its reference, by its own type or one above it) are done once it
+        is final: nothing is left to do about it. Each closing is on the track with why."""
+        rows = self.hub.db.items.find({"kind": "notice", "status": {"$in": ["open", "claimed"]},
+                                       "output.about": {"$in": refs}}, fields=["run_id"])
+        for row in rows:
+            self.hub.db.items.set(row["_id"], {"status": "done", "updated_at": utcnow()})
+            self.hub.track.append(actor, "notice.closed", f"item:{row['_id']}", run_id=row.get("run_id"), cause=cause,
+                                  data={"why": why})
+        return [row["_id"] for row in rows]
 
     def automation_actor_for(self, wf) -> dict:
         return {"id": f"trigger:{wf.id}", "kind": "automation", "name": wf.title, "status": "active"}

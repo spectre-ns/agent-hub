@@ -9852,6 +9852,25 @@ def test_repeated_escalations_of_one_item_are_one_notice_row_with_a_count(hub):
     assert len(hub.db.items.find({"kind": "notice", "escalates": iid, "role": "physician"})) == 2
 
 
+def test_a_notice_about_a_record_is_done_once_that_record_is_final(hub):
+    """A notice about a record (``about``: its reference) is done once the record is final: nothing is left to do
+    about it, and its closing is on the track, by whoever made the move, with why. A notice about another record,
+    or about none, stays until it is read."""
+    _type(hub, POSTING, "Posting")
+    amara = M(hub, "dr-amara")
+    run = hub.engine.start(M(hub, "jo"), "patient-question", record=_patient(hub), inputs={"question": "My knee"})
+    fees, rent = (f"Posting/{hub.create_record(amara, 'Posting', {'memo': m})['id']}" for m in ("fees", "rent"))
+    told = hub.engine.alert(run, None, "Post the fees", assignee="rana", about=fees)
+    kept = hub.engine.alert(run, None, "Post the rent", assignee="rana", about=rent)
+    kept += hub.engine.alert(run, None, "Read the ledger", assignee="rana")
+    assert [hub.engine.item(i)["status"] for i in told + kept] == ["open"] * 3
+    hub.update_record(amara, fees, {"status": "posted"})
+    assert [hub.engine.item(i)["status"] for i in told + kept] == ["done", "open", "open"]
+    ev = hub.db.events.find_one({"action": "notice.closed", "subject": f"item:{told[0]}"})
+    assert ev["actor"] == "dr-amara" and ev["run_id"] == run["id"]
+    assert ev["data"]["why"] == "the posting it is about is posted"
+
+
 # ------------------------------------------------------------------- a lab result: closed by its review, not by hand
 def test_a_reviewed_result_is_closed_by_its_review_and_never_by_hand(hub):
     """A result its review is walking is moved only along the review's edges: nobody closes it by hand. The
