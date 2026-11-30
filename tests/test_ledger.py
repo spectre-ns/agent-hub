@@ -217,9 +217,17 @@ def test_an_adjusting_entry_waits_for_a_manager_who_did_not_write_it_and_a_wrong
         firm.create_record(firm.member("colleen"), "JournalEntry", {
             "client": cref, "date": e["date"], "kind": "reversing", "source": "hand", "status": "draft",
             "reversal_of": ref, "lines": r["lines"]})
-    # one an agent proposed waits for approval too, however plain
-    ag = _entry(firm, "colleen", cref, [("5150", "4.95", None), ("1060", None, "4.95")], source="agent",
-                drafted_by="tax-agent")
+    # one an agent proposed waits for approval too, however plain. Its drafter is written as a workflow writes it
+    # (statement-categorise, receipt-intake): a person may not name an agent as having drafted what they wrote
+    with _no("Drafted by is for a person"):
+        _entry(firm, "colleen", cref, [("5150", "4.95", None), ("1060", None, "4.95")], source="agent",
+               drafted_by="tax-agent")
+    hub_writes = {"id": "hub", "kind": "automation", "name": "Practice Hub"}
+    ag = "JournalEntry/" + firm.create_record(hub_writes, "JournalEntry", {
+        "client": cref, "date": firm.engine.now().date().isoformat(), "kind": "entry", "source": "agent",
+        "status": "draft", "description": "Bank fee", "drafted_by": "tax-agent",
+        "lines": [{"account": _acct(firm, cref, "5150"), "debit": D("4.95")},
+                  {"account": _acct(firm, cref, "1060"), "credit": D("4.95")}]})["id"]
     run_all_local(firm, log=quiet)
     assert _read(firm, ag)["status"] == "approval"
 
