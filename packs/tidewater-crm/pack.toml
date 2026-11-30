@@ -5,7 +5,7 @@
 # its engagement), under [practice.crm] in packs/accounting-office/pack.toml.
 #
 # Changes (its version is its base's, so they are noted here by the base's version they were made on):
-# on 1.19: its agents work only on the firm's own model, in Canada (no [[models.hosted]]), and its portal says what
+# on 1.21: its agents work only on the firm's own model, in Canada (no [[models.hosted]]), and its portal says what
 #  an enquiry is used for (a reply and, with consent, the firm's news) and that what clients send is worked on here
 #  ([portal] privacy and the slips notice; the rest of [portal] is the base's, copied).
 base = "accounting-office"
@@ -30,7 +30,7 @@ hosted = []
 member = "client-portal"
 title = "Tidewater CPA: client portal"
 welcome = "Send us everything for your return (slips, receipts, statements), approve your return, or sign this year's engagement."
-privacy = "What you give here is used only for your work with Tidewater CPA, under PIPEDA: what you send and answer, to prepare and file your returns; an enquiry, to reply to it (and to send you our news, if you ask for it). It is all kept in Canada and worked on here: our agents run on the firm's own model, in Canada, and a person at the firm checks their work."
+privacy = "What you give here is used only for your work with Tidewater CPA, under PIPEDA: what you send and answer, to do the work you engage us for (your returns, your financial statements); an enquiry, to reply to it (and to send you our news, if you ask for it). It is all kept in Canada and worked on here: our agents run on the firm's own model, in Canada, and a person at the firm checks their work."
 contact_line = "For anything else, call the office at 902-555-0140."
 
 [portal.wording]
@@ -74,6 +74,26 @@ workflow = "client-sign"
 about = { type = "Engagement", when = "record.status in ['proposed', 'overdue'] and record.client_signed_on == null", input = "about" }
 questions = [{ input = "answer", label = "Your answer", choices = { approve = "I have read the engagement letter and accept it", question = "I have a question first" } }]
 max_upcoming = 3
+
+[portal.kinds.approve-statements]
+label = "Approve your financial statements"
+description = """
+Your financial statements for the year, as we prepared them from your books (attached to our message). Approving \
+them says they are yours to give to your bank or shareholders."""
+mode = "request"
+slot = "none"
+workflow = "client-sign"
+max_upcoming = 3
+
+[portal.kinds.approve-statements.about]
+type = "FinancialStatements"
+when = "record.status in ['with-client', 'approval-overdue'] and record.client_signed_on == null"
+input = "about"
+
+[[portal.kinds.approve-statements.questions]]
+input = "answer"
+label = "Your answer"
+choices = { approve = "I have read the financial statements and approve them", question = "I have a question first" }
 
 # The questions about the client's year that the return needs beyond their slips: answered once a year, for a return
 # still gathering. Each is a choice, a figure or a date (nothing in their own words, so nothing to screen); what they
