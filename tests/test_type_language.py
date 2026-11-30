@@ -545,11 +545,17 @@ def test_a_type_under_another_narrows_and_never_changes_it(src, want):
 
 
 def test_narrowing_a_field_keeps_what_it_does_not_say():
-    """A field named again gives only what it changes: the rest is its parent's. Fewer choices keep their labels."""
+    """A field named again gives only what it changes: the rest is its parent's. Fewer choices keep their labels and
+    their tones."""
     rt = under('[[field]]\nname = "code"\nlabel = "Part code"\nmax_length = 8\n'
                '[[field]]\nname = "weight"\nmin = 5\nmax = 50\n[[field]]\nname = "lead"\nroles = ["nurse"]\n')
     assert rt.field("code")["required"] and rt.field("code")["max_length"] == 8 and rt.field("code")["label"] == "Part code"
     assert (rt.field("weight")["min"], rt.field("weight")["max"]) == (5, 50) and rt.field("lead")["roles"] == ["nurse"]
+    toned = schema.parse(PARENT.replace('choices = ["a", "b", "c"]\n',
+                                        'choices = ["a", "b", "c"]\ntones = { a = "done", c = "attention" }\n'))
+    fewer = schema.parse(UNDER + '[[field]]\nname = "grade"\nchoices = ["a", "b"]\n', parent=toned)
+    assert (toned.field("grade")["tones"], fewer.field("grade")["tones"]) == ({"a": "done", "c": "attention"},
+                                                                             {"a": "done"})
 
 
 def test_types_read_together_resolve_their_own_chains():

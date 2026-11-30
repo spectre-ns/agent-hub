@@ -1795,12 +1795,19 @@ class RecordPages:
 
     def _flag_loz(self, rt, rec) -> str:
         """That choice as a lozenge beside the record's title, as a lifecycle's state is shown: in the choice's words
-        and its word's tone (a held lot reads Quarantined, in the attention tone)."""
+        and its tone (a held lot reads Quarantined, in the attention tone)."""
         f = self._flag_field(rt)
         v = schema.first(rec, f["path"]) if f and rec else None
         if v in (None, ""):
             return ""
-        return f'<span class="loz {self._state_tone(v, rt)}">{e(self._choice_label(f, v))}</span>'
+        return f'<span class="loz {self._choice_tone(f, v, rt)}">{e(self._choice_label(f, v))}</span>'
+
+    def _choice_tone(self, f, v, rt=None) -> str:
+        """How a choice reads at a glance: the tone its field gives it (``tones``: a test passed is done, one failed
+        wants someone's eye), else as a state of that word reads (a lot available is done; a word the hub does not
+        know is quiet, never an alarm)."""
+        declared = ((f or {}).get("tones") or {}).get(str(v))
+        return self.TONE_CLASS[declared] if declared else self._state_tone(v, rt)
 
     def _state_loz(self, st, rt=None) -> str:
         """A status lozenge, in words (the lifecycle's label for it), in its state's tone."""
@@ -1840,8 +1847,11 @@ class RecordPages:
         return ""
 
     def _flag_of(self, rt, r) -> str:
-        """A record's flag in a list (its type's ``flag`` path): a choice in its words, the tone by its code. Not one
-        whose path is the lifecycle's: the Status column says it already."""
+        """A record's flag in a list (its type's ``flag`` path), in its words. A choice its field gives a tone reads in
+        it, as beside the record's title; a result's words read as a result's (critical, high: the alarm; normal,
+        low: quiet); any other choice reads as its record's page reads it (a lot available is done, a word the hub
+        does not know is quiet), so a good value is never drawn as an alarm; anything else written there is something
+        to look at. Not one whose path is the lifecycle's: the Status column says it already."""
         if not rt.flag or (rt.lifecycle and rt.flag == rt.lifecycle["path"]):
             return ""
         v = schema.first(r, rt.flag)
@@ -1849,12 +1859,16 @@ class RecordPages:
             v = v.get("text") or (v.get("coding") or [{}])[0].get("display")
         if v in (None, ""):
             return ""
-        s = str(v).lower()
-        tone = ("critical" if s in ("critical", "high", "hh", "ll", "urgent", "overdue") else
-                "normal" if s in ("normal", "low", "n", "routine") else "abnormal")
         f = rt.field(rt.flag)
-        words = self._choice_label(f, v) if f and f["type"] == "choice" else str(v)
-        return f'<span class="flag flag-{tone}">{e(words)}</span>'
+        choice = f is not None and f["type"] == "choice"
+        words = self._choice_label(f, v) if choice else str(v)
+        if not (choice and str(v) in (f.get("tones") or {})):
+            s = str(v).lower()
+            tone = ("critical" if s in ("critical", "high", "hh", "ll", "urgent", "overdue") else
+                    "normal" if s in ("normal", "low", "n", "routine") else None if choice else "abnormal")
+            if tone:
+                return f'<span class="flag flag-{tone}">{e(words)}</span>'
+        return f'<span class="loz {self._choice_tone(f, v)}">{e(words)}</span>'
 
     def _day(self, v) -> str:
         """A record's date in a row: a day as it is; a time as the practice reads it (one the hub kept as an

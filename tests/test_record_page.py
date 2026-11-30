@@ -1033,3 +1033,70 @@ def test_a_value_naming_a_member_says_their_name_and_text_keeps_its_lines_and_it
     assert schema.unlabelled("Known: the lot.", "Not yet known") == "Known: the lot."
     assert schema.unlabelled("Not yet known", "Not yet known") == "Not yet known"
     assert keep_dates("Report <FDA>, due 2026-12-26") == 'Report &lt;FDA&gt;, due <span class="nobr">2026-12-26</span>'
+
+
+GAUGE = ('id = "Gauge"\ndata_class = "clinical"\nflag = "{flag}"\n[[field]]\nname = "level"\ntype = "choice"\n'
+         'choices = ["normal", "high", "odd"]\n{tones}[[field]]\nname = "note"\n{note}')
+
+
+def test_a_list_draws_a_flag_in_its_tone_and_a_good_value_never_as_an_alarm(company_web):
+    """A type's flag beside each of its records in a list reads as beside the record's own title: a choice its field
+    gives a tone (``tones``) in it, any other in the tone of its word (a lot available is done, one held wants
+    attention), so a test passed, a lot available or an instrument found in tolerance is never drawn as an alarm. A
+    result's own words keep the flag (high is critical, normal is quiet), and so does free text written there. A tone
+    that is not one, for a value that is not one of the choices or on a field with none is refused."""
+    from practicehub import schema
+    from practicehub.workflows import DefinitionError
+    from test_medical_device import _one, _ref, _today
+    hub, web = company_web
+    omar, ken = token(hub, "omar"), hub.member("ken")
+
+    def flags(ref):
+        """Each listed record's title on ``ref``'s page, with the lozenges and flags its row draws."""
+        page = call(web, "GET", f"/records/{ref}", omar)[1]
+        assert "flag-abnormal" not in page, ref
+        return {html.unescape(re.sub(r"<[^>]+>", "", title)):
+                re.findall(r'<span class="(loz [a-z]+|flag flag-[a-z]+)">([^<]*)</span>', row)
+                for title, row in re.findall(r'<tr><td class="t"><a href="[^"]*">(.*?)</a>(.*?)</tr>', page, re.S)}
+
+    lots = flags(_one(hub, "Part", code="SL-120"))  # its lots, by their status (a choice the hub knows the word of)
+    assert (lots["SL-120 lot BM-2410"], lots["SL-120 lot BM-2411"], lots["SL-120 lot BM-2409"]) == (
+        [("loz success", "Available")], [("loz inprogress", "Inspection")], [("loz moved", "Quarantined")])
+    passed = flags(_one(hub, "StockItem", lot="BM-2410"))  # its tests, by their result: its state, then its flag
+    assert passed["Wall thickness: pass"] == [("loz success", "Recorded"), ("loz success", "Pass")]
+    lot = _one(hub, "StockItem", lot="BM-2411")
+    hub.create_record(ken, "TestResult", {"lot": lot, "template": _one(hub, "TestTemplate", name="Wall thickness"),
+                                          "value": "0.95", "tested_on": _today(hub).isoformat(),
+                                          "instrument": _one(hub, "Equipment", asset_tag="FMI-EQ-003")})
+    assert flags(lot)["Wall thickness: fail"] == [("loz success", "Recorded"), ("loz moved", "Fail")]
+    flow, day = _one(hub, "Equipment", asset_tag="FMI-EQ-001"), _today(hub)
+    found = {}
+    for result, more in (("in-tolerance", {}), ("out-of-tolerance", {"impact": "Nothing it measured was out."})):
+        rec = hub.create_record(ken, "Calibration", {"equipment": flow, "calibrated_on": day.isoformat(),
+                                                     "result": result, "standard": "RS-3", **more,
+                                                     "next_due": day.replace(year=day.year + 1).isoformat()})
+        found[result] = _ref("Calibration", rec)
+    calibrations = flags(flow)  # each named by its result's words (its labels), drawn in its result's tone
+    assert [calibrations[f"Calibration of {day}: {said}"] for said in ("In tolerance", "Out of tolerance")] == [
+        [("loz success", "In tolerance")], [("loz moved", "Out of tolerance")]]
+    page = call(web, "GET", f"/records/{found['out-of-tolerance']}", omar)[1]
+    status = page.split('class="rec-status"', 1)[1].split("</div>", 1)[0]
+    assert '<span class="loz moved">Out of tolerance</span>' in status  # as beside its own title
+    # a result's words keep the flag; free text written there is something to look at
+    app = App(hub, dev=False)
+    gauge, noted = (schema.parse(GAUGE.format(flag=f, tones="", note="")) for f in ("level", "note"))
+    assert [app._flag_of(gauge, {"level": v}) for v in ("high", "normal", "odd")] == [
+        '<span class="flag flag-critical">High</span>', '<span class="flag flag-normal">Normal</span>',
+        '<span class="loz default">Odd</span>']
+    assert app._flag_of(noted, {"note": "Over the risk line"}) == \
+        '<span class="flag flag-abnormal">Over the risk line</span>'
+    toned = schema.parse(GAUGE.format(flag="level", tones='tones = { high = "done" }\n', note=""))
+    assert app._flag_of(toned, {"level": "high"}) == '<span class="loz success">High</span>'  # its own tone first
+    for tones, note, said in (
+            ('tones = { odd = "loud" }\n', "", "field level: tones: odd is 'loud', not one of waiting, active, "
+                                                "attention, done, ended"),
+            ('tones = { gone = "done" }\n', "", "field level: tones: 'gone' is not one of its choices"),
+            ("", 'tones = { a = "done" }\n', "field note: tones say how its choices read; it has none")):
+        with pytest.raises(DefinitionError) as exc:
+            schema.parse(GAUGE.format(flag="level", tones=tones, note=note))
+        assert said in exc.value.problems

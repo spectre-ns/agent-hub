@@ -49,7 +49,8 @@ answer that becomes a record, an engine calling the API.
     subject = false               # true: work is about records of this type (Patient, Client, Matter)
     strict = true                 # refuse top-level keys no field declares
     date = "effectiveDateTime"    # the path that dates a record (charts and lists sort by it, newest first)
-    flag = "interpretation.0.text"  # a path whose value is shown as a flag (abnormal, high, overdue...)
+    flag = "interpretation.0.text"  # a path whose value is shown as a flag beside a record in a list (abnormal,
+                                  #   high, overdue...): a choice in the tone its field's ``tones`` give it
     version = "revision"          # the field (a number or text of one value) its readers number its versions by: a
                                   #   record that pins one names the version it keeps by it ("revision 4"), not by the
                                   #   hub's own count of its writes
@@ -87,6 +88,9 @@ answer that becomes a record, an engine calling the API.
                                   #   attachment json object list table
     choices = ["preliminary", "final", "amended"]
     # labels = { amended = "Corrected" }   # a choice's words where its code is not words (AMB = "In clinic")
+    # tones = { amended = "attention" }    # how a choice reads where it is shown as a lozenge (the type's flag, in
+                                  #   a list and beside its title): waiting | active | attention | done | ended; one
+                                  #   it gives none reads as a state of that word does (quiet where the hub has none)
     # choices_from = "services"   # in place of choices and labels: a provider of the pack's (pack.py PROVIDERS) gives
                                   #   both ([{value, label}]) as the practice has them now; a form offers them, and
                                   #   a value it no longer gives is kept (catalog _with_provided_choices)
@@ -534,7 +538,7 @@ KEYS = {
          "navigator", "layout", "standard", "consent", "booking", "workflow", "unique", "number", "reverses", "covers",
          "period", "closing", "check", "contact"},
     "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "choices_from", "labels",
-              "max_length", "min",
+              "tones", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
               "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph",
               "identifier", "agents", "people", "empty", "note"},
@@ -734,6 +738,17 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
         else:
             problems += [f"{where}: labels: {k!r} is not one of its choices" for k in labels
                          if k not in [str(c) for c in choices]]
+    tones = raw.get("tones")  # how a choice reads at a glance where it is shown as a lozenge (its type's flag)
+    if tones is not None:
+        if not isinstance(tones, dict) or not all(isinstance(v, str) for v in tones.values()):
+            problems.append(f"{where}: tones is a table of choice = " + " | ".join(TONES))
+        elif not choices:
+            problems.append(f"{where}: tones say how its choices read; it has none")
+        else:
+            problems += [f"{where}: tones: {k!r} is not one of its choices" for k in tones
+                         if k not in [str(c) for c in choices]]
+            problems += [f"{where}: tones: {k} is {t!r}, not one of {', '.join(TONES)}" for k, t in tones.items()
+                         if t not in TONES]
     target = raw.get("target")
     if target is not None and not (isinstance(target, str) or _strings(target)):
         problems.append(f"{where}: target is a record type, or a list of them")
@@ -810,7 +825,8 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     f = {"name": name, "path": path, "type": typ, "label": raw.get("label") or default_label(name),
          "required": raw.get("required", False), "help": raw.get("help", ""),
          "target": [target] if isinstance(target, str) else list(target), "rel": raw.get("rel") or None,
-         "choices": list(choices or []), "labels": dict(labels or {}), "choices_from": raw.get("choices_from") or None,
+         "choices": list(choices or []), "labels": dict(labels or {}), "tones": dict(tones or {}),
+         "choices_from": raw.get("choices_from") or None,
          "max_length": ml, "min": raw.get("min"), "max": raw.get("max"), "above": raw.get("above"),
          "list": raw.get("list", False), "show": raw.get("show", True),
          "advanced": raw.get("advanced", False), "with": dict(raw.get("with") or {}),
@@ -1047,6 +1063,9 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
         if fd and fd.get("labels"):  # nothing that shows a state reads them: its words are said once
             problems.append(f"field {lf}: a state's words are lifecycle.labels (its workflow names its own states), "
                             f"not the field's labels")
+        if fd and fd.get("tones"):  # and its tone, likewise
+            problems.append(f"field {lf}: a state's tone is lifecycle.tones (its workflow gives its own states "
+                            f"theirs), not the field's tones")
         states = lc.get("states") or (fd or {}).get("choices") or []
         if not _strings(states):
             problems.append("lifecycle.states: a list of words")
@@ -2327,9 +2346,10 @@ def _merge(parent: RecordType, own: dict) -> tuple[dict, list[str]]:
                 merged.append(x)
             elif k == "field":  # a field it narrows: its parent's, with what it changes
                 old, new = merged[i], {**merged[i], **x}
-                if "choices" in x and "labels" not in x and isinstance(old.get("labels"), dict) \
-                        and isinstance(x["choices"], list):
-                    new["labels"] = {c: w for c, w in old["labels"].items() if c in x["choices"]}
+                for said in ("labels", "tones"):  # its parent's words and tones for the choices it keeps
+                    if "choices" in x and said not in x and isinstance(old.get(said), dict) \
+                            and isinstance(x["choices"], list):
+                        new[said] = {c: w for c, w in old[said].items() if c in x["choices"]}
                 merged[i] = new
             elif k == "screen":  # a screen of the same id is its own
                 merged[i] = x
