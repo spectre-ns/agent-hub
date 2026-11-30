@@ -2348,6 +2348,20 @@ def test_a_subjects_file_exports_as_a_bundle_leaving_out_what_the_member_may_not
     assert ev[0]["data"]["left_out"] > 0 and ev[1]["data"]["left_out"] == 0
 
 
+def test_a_subjects_page_links_its_own_record_where_its_fields_moves_and_history_are(server, hub):
+    """A subject's page is their file; their own record (every field, its moves, signatures and history) is a page of
+    its own. A subject's ref opens the file, so no other page links the record: the file's tools do."""
+    sub = hub.pack.subject
+    p = hub.records.search(sub["type"])[0]
+    ref = f"{p['resourceType']}/{p['id']}"
+    jo = token(hub, "jo")
+    page = html.unescape(call(server, "GET", f"/{sub['path']}/{p['id']}", jo)[1])
+    tools = page.split('class="file-tools"', 1)[1].split("</div>", 1)[0]
+    assert f'<a class="btn secondary" href="/records/{ref}">Open this {sub["label"].lower()}\'s record</a>' in tools
+    code, rec = call(server, "GET", f"/records/{ref}", jo)
+    assert code == 200 and 'href="?tab=details" aria-current=page>Details</a>' in rec and 'href="?tab=history"' in rec
+
+
 def test_a_type_that_is_not_a_fhir_resource_has_no_fhir_export_on_the_web(server, hub):
     from practicehub import export
     t = next((t for t, rt in hub.record_types().items() if not rt.abstract and not export.is_fhir(rt)
