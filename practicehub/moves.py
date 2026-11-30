@@ -83,6 +83,10 @@ class MovesMixin:
         opened = self.open_step(rt, ref) if opened is None else opened
         if opened and "*" not in t["from"]:
             run, wf, step, item = opened
+            if to in step.moves and not self.step_makes_move(step, to) and actor.get("kind") == "agent":
+                # ``moves`` are a person's by hand (a correction, stepping out): an agent doing the work makes only
+                # the moves of its own edges, by its answer
+                return f"moving it to {where} while '{step.title}' is open is a person's to do, by hand"
             if to == step.state or to in step.moves:
                 holder = self._holder_name(item)
                 held_by = item.get("claimed_by") if item.get("status") == "claimed" else item.get("assignee")
@@ -103,9 +107,10 @@ class MovesMixin:
         """Why the move's checks refuse it for the record as it is (``rec``: moved there), said before anyone tries,
         when nothing its screen asks for could make them hold; else None."""
         asked = {f"record.{n}" for n in t["asks"]}
-        if t.get("check") and not any(p.split(".")[0:2] == q.split(".") for c in t["check"]
-                                      for src in (c["must"], c.get("when")) if src for p in expr.paths(src)
-                                      for q in asked):
+        # a check that is code may read any field: what the screen asks for might make it hold
+        if t.get("check") and not any(c.get("code") and asked for c in t["check"]) \
+                and not any(p.split(".")[0:2] == q.split(".") for c in t["check"]
+                            for src in (c.get("must"), c.get("when")) if src for p in expr.paths(src) for q in asked):
             moved = self.stamped(rt, t, schema.put(dict(rec), rt.lifecycle["path"], t["to"]), actor)  # made by them
             return self.move_check_refusal(rt, ref, t, moved)
         return None

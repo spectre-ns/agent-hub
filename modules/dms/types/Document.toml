@@ -72,7 +72,8 @@ help = "what this revision changes, for the reviewer and for readers"
 name = "trainees"
 label = "Who must read it"
 type = "list"
-help = """roles (by id, e.g. physician) and people (by member id), one per line: each active person among them is
+people = true   # each line a role's id or a member's id: shown by the role's or the person's name
+help ="""roles (by id, e.g. physician) and people (by member id), one per line: each active person among them is
 asked to read every revision once it is in force, and to sign that they understood it"""
 
 [[field]]
@@ -112,6 +113,7 @@ by = "workflow"   # the controller's comment when they returned it, shown to its
 name = "obsolete_reason"
 label = "Why make it obsolete"
 type = "text"
+by = "move"   # given only in the move that proposes making it obsolete: never on the edit form
 
 [lifecycle]
 field = "status"

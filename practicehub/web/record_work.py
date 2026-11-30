@@ -53,6 +53,8 @@ class RecordWork:
         back = f"{url}#work"
         again = req.get("_work") or {}
         status: list[str] = [self._state_loz(st, rt)] if rt is not None and rt.lifecycle and st is not None else []
+        if rt is not None and not rt.lifecycle and rec:  # no lifecycle: its flag, when that is a choice, says its state
+            status += [x for x in (self._flag_loz(rt, rec),) if x]
         stuck: list[str] = []
         steps: list[str] = []
         quiet: list[str] = []
@@ -62,7 +64,7 @@ class RecordWork:
         by_move = {m["to"] for m in screen["may"] if m.get("does")}
         for run, wf in self.own_runs(me, ref):
             here = next((x for x in wf.shape["states"] if x["id"] == run.get("at")), None)
-            if here and status and run["at"] not in rt.states():  # a stop only the run keeps
+            if here and status and rt.lifecycle and run["at"] not in rt.states():  # a stop only the run keeps
                 tone = self.TONE_CLASS.get(here.get("tone") or "", "default")
                 status[0] = f'<span class="loz {tone}">{e(here.get("label") or run["at"])}</span>'
             n = self._pass_number(run)
@@ -120,7 +122,8 @@ class RecordWork:
                               f'<span class="rs-item">{self.holder_html(item)}{self._urgency(item)}</span>')
                 stuck.append(self._blocked_html(item))
                 if visible:
-                    stuck.append(self._pass_strip(me, run))  # which pass this is, and how the one before ended
+                    # how the time before ended (which time it is, the status above says)
+                    stuck.append(self._pass_strip(me, run, lead=False))
                 if visible and item["kind"] in ("task", "gate"):
                     done_by_move = step.state and step.state in by_move
                     mine = again if again.get("iid") == item["id"] else {}

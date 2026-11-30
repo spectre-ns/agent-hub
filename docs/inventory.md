@@ -27,7 +27,8 @@ Each switch can be set on its own, stricter than its level but never looser: `ap
 approval, an inspection or a nonconformance unless its own policy turns one on. A one-person shop sets
 `signoff = "self"` and signs its own work: no second-person rule stops it.
 
-A switch left empty takes its level's setting. As the policy is sent for signing, its workflow
+A switch left empty takes its level's setting: its form and its page say "As its level sets" (the field's `empty`),
+and each switch's help says what each level sets. As the policy is sent for signing, its workflow
 (`inventory.policy-fill`) writes that setting into each empty switch, so what is signed, and the policy's page, says
 every control in force. What is in force does not change: `effective` reads a switch set to its level's value as it
 reads an empty one. The switches it wrote are kept in `from_level`. Revised or sent back, the policy's next pass
@@ -49,7 +50,8 @@ switch its author set stays as set. Basic has no tolerances, so they stay empty 
 ## Receiving and inspection
 
 - **Goods receipt** (`GR`): one lot against an order line. It records the part, how many, the lot and the supplier's
-  lot, the expiry, the packing slip and the certificate. Under a policy that orders through placed orders, buys from
+  lot, the expiry, the packing slip and the certificate. Its Receive move names who received it (`received_by`), and
+  a receipt against an order that names no supplier is given its order's. Under a policy that orders through placed orders, buys from
   approved suppliers or inspects, the receipt is checked against a placed line, a supplier approved in date for the part,
   and the line's quantity summed over all of its receipts (within the policy's tolerance).
 - **Tests and results**: a part names the tests its received stock goes through, with their limits

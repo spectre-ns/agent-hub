@@ -8,10 +8,10 @@ kind = "board"
 title = "Enquiries by stage"
 type = "Enquiry"
 group_by = "status"
-columns = ["title", "from", "owner", "value"]
+columns = ["title", "from", "service", "urgency", "owner", "value"]
 
 [[widget]]
 kind = "count"
 title = "Open enquiries"
 type = "Enquiry"
-where = "record.status in ['new', 'contacted', 'qualified']"
+where = "record.status in ['new', 'to-answer', 'not-sent', 'contacted', 'qualified']"

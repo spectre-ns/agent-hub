@@ -38,6 +38,7 @@ from .models import default_model
 from .records import LocalRecordStore, RecordStore
 from .track import Track, hub_secret
 from . import decimals
+from . import expr
 
 RISK_ORDER = {"low": 0, "medium": 1, "high": 2}
 APPROVAL_WORKFLOW = "approval-notice"  # the home of a notice that a change waits for a policy owner's approval
@@ -111,6 +112,18 @@ def initials(name: str) -> str:
 
 # a key as someone types it: a type's key (or the practice's code) and a number, T1-12 or hfm-40
 KEY_TEXT = re.compile(r"\s*([A-Za-z][A-Za-z0-9]{0,7})-([0-9]{1,9})\s*")
+
+
+def _signed_comment(data: dict) -> str:
+    """The comment a signature was given with: the one it signed (a decision's), else the event's own (a record
+    signed), else the decision's output."""
+    sg = data.get("signed") or {}
+    return str(sg.get("comment") or data.get("comment") or (data.get("output") or {}).get("comment") or "")
+
+
+def _and(words: list[str]) -> str:
+    """"a", "a and b", "a, b and c"."""
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1] if words else ""
 
 
 def member_ref(mid: str) -> str:
@@ -1011,6 +1024,46 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 if t == row.get("type") and v in said and self._may_find(member, t, f):
                     return {"key": row.get("key") or v, "ref": row["_id"], "identifier": v}
         return None
+
+    def names_starting(self, member: dict | None, text: str, limit: int = 10) -> list[dict]:
+        """The records named by a key, an own number or an identifier that starts with ``text`` (SOP-11 for SOP-110,
+        WI-2 for WI-210; in any case), for a member who may be told what each names: ``[{"name", "key", "ref"}]``, the
+        shortest name first, then in their order (WI-21 before WI-210, SOP-110 before SOP-115), at most ``limit``. Each
+        is what :meth:`find_key` makes of that name, so it names the record ``[[name]]`` links, and only what that would
+        tell the member. Words (no digit or hyphen in them, or a space) start no name here: they are searched for."""
+        said = (text or "").strip()
+        if not (0 < len(said) <= 60 and schema.NUMBER_TEXT.fullmatch(said) and re.search(r"[0-9-]", said)):
+            return []
+        start = re.escape(said)
+        types = self.record_types()
+        keyed = sorted(t for t in types if self._may_find(member, t))
+        numbered = sorted(t for t, rt in types.items() if rt.number and not rt.number.get("scope")
+                          and self._may_find(member, t, rt.field(rt.number["field"])))
+        named = [(t, f) for t, rt in types.items() for f in rt.fields
+                 if f.get("identifier") and "*" not in f["path"] and self._may_find(member, t, f)]
+        names: set[str] = set()
+
+        def shortest(flt: dict, field: str) -> None:  # the first ``limit`` by length, then as written
+            n = f"${field}"
+            names.update(r["n"] for r in self.db.records.aggregate([
+                {"$match": flt},
+                {"$project": {"n": n, "len": {"$cond": [{"$eq": [{"$type": n}, "string"]}, {"$strLenCP": n}, 999]}}},
+                {"$sort": {"len": 1, "n": 1}}, {"$limit": limit}]) if isinstance(r.get("n"), str))
+        if keyed:  # a key is written in capitals (T1-12): its index finds those that start so
+            shortest({"key": {"$regex": "^" + re.escape(said.upper())}, "type": {"$in": keyed}}, "key")
+        if numbered:
+            shortest({"number": {"$regex": "^" + start, "$options": "i"}, "type": {"$in": numbered}}, "number")
+        for t, f in named:  # as find_key reads it: the field's first value
+            shortest({"type": t, f"data.{f['path']}": {"$regex": "^" + start, "$options": "i"}}, f"data.{f['path']}")
+        out, refs = [], set()
+        for name in sorted(names, key=lambda n: (len(n), n.upper(), n)):
+            got = self.find_key(member, name)
+            if got and got.get("ref") and got["ref"] not in refs:
+                refs.add(got["ref"])
+                out.append({"name": name, "key": got["key"], "ref": got["ref"]})
+                if len(out) >= limit:
+                    break
+        return out
 
     def names_of(self, rt: schema.RecordType, rec: dict) -> list[str]:
         """What people name a record by, besides its title: its key (T1-12), its own number (``[number]``) and its
@@ -1926,6 +1979,19 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if not short:
             return rt.label
         return short if short.lower().startswith(rt.label.lower()) else f"{rt.label} {short}"
+
+    def named_by(self, value) -> tuple[str, str]:
+        """What one value of a ``people = true`` field names, as (kind, words): ``("role", its name)`` for a role's
+        id (everyone who holds it), ``("member", their name)`` for a member's id, else ``("", the value as
+        written)``. A role is looked for first, as such a field's readers do."""
+        v = str(value or "").strip()
+        role = self.db.roles.get(v) if v else None
+        if role is not None:
+            return "role", str(role.get("name") or v)
+        m = self.db.members.get(v) if v else None
+        if m is not None:
+            return "member", str(m.get("name") or v)
+        return "", v
 
     def active_holders(self, rid: str, *, persons_only: bool = False) -> list[dict]:
         """Members who hold this role and are switched on (people only, for work only a person may do)."""
@@ -4865,10 +4931,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                         for path in (rt.lifecycle["path"], *asked):
                             r = schema.put(r, path, None)
                         return {k: v for k, v in r.items() if k != "meta"}
-                    if strip(before) != strip(after):
-                        moves = [t["label"] for t in rt.lifecycle["transition"] if old in t["from"] and t["by"] != "workflow"]
-                        raise Invalid(f"a {rt.label.lower()} that is {old} is not edited: "
-                                      + (f"{' or '.join(moves)} first" if moves else "its open work moves it on first"))
+                    if strip(before) != strip(after):  # say what reopens it, not a move that only moves it on
+                        raise Invalid(f"a {rt.label.lower()} that is {old} is not edited. "
+                                      f"{schema.reopened_words(rt, old)}")
                 if old != new:
                     t = rt.transition(old, new)
                     # a workflow's entry (where a run starting on the record again puts it) is no move of a person's
@@ -4877,6 +4942,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     if t["by"] == "workflow" and not self._by_workflow(member, run_id) and _signature is None:
                         raise Denied(f"only a workflow moves a {rt.label.lower()} to {new!r}")
                     why = self.state_move_refusal(rt, ref, t, after, run_id) if _signature is None else None
+                    if why is None and _signature is None and member.get("kind") == "agent" \
+                            and not self._by_workflow(member, run_id) \
+                            and self.state_move_waited_on(rt, ref, after, new) == "moves":
+                        # a state the open work lists in ``moves`` is a person's to move it to, by hand
+                        why = (f"moving it to {rt.state_label(new).lower()} while its work is open is a person's "
+                               f"to do, by hand")
                     if why:
                         raise Denied(why)
                     early = self.move_not_open_yet(rt, t, before, member, run_id)
@@ -4983,7 +5054,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def move_check_refusal(self, rt, ref: str, t: dict, rec: dict) -> str | None:
         """Why a move's checks (``[[lifecycle.transition.check]]``) refuse it for the record as it would be once
         moved, in the pack's words; None when they hold. The parts and the records pointing at it that a check reads
-        are read for the hub, whatever the mover may see: the refusal says only the check's message."""
+        are read for the hub, whatever the mover may see: the refusal says only the check's message. A check that
+        names code (``code``) is run as :meth:`code_check_problems` runs it, and says its own problems."""
         checks = t.get("check") or []
         if not checks:
             return None
@@ -4993,12 +5065,35 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         for key in sorted({k for c in checks for k in c.get("linked") or []}):
             tid, fname = key.split(".", 1)
             linked.setdefault(tid, {})[fname] = self._linked_for_check(ref, tid, fname)
-        ctx = schema.check_context(rt, rec, self.engine.now().date().isoformat(), parts, linked)
-        failed = [c["message"] for c in checks if not schema.check_holds(c, ctx)]
+        today = self.engine.now().date().isoformat()
+        ctx = schema.check_context(rt, rec, today, parts, linked)
+        failed = []
+        for c in checks:
+            if not c.get("code"):
+                if not schema.check_holds(c, ctx):
+                    failed.append(c["message"])
+            elif expr.holds(c.get("when"), ctx):  # while its when holds (none: always)
+                failed += self.code_check_problems(rt, c["code"], ctx["record"], today)
         if not failed:
             return None
         return (f"to move {schema.with_article(rt.label.lower())} to {rt.state_label(t['to']).lower()}: "
                 f"{'; '.join(failed)}")
+
+    def code_check_problems(self, rt, code: str, record: dict, today: str) -> list[str]:
+        """What a move's check that names code (``code = "<id>"``: ``CHECKS`` in a pack's or module's pack.py) says
+        does not hold of ``record`` (the record as it would be once moved, by its field names and as stored), in
+        words; [] when it holds. It is given ``hub`` (to read what the practice has on file: its settings, other
+        records), ``today`` and ``record_type`` (its type) when it takes them; it reads, never writes. It fails
+        closed: a check that is not loaded (its code waits for review, or nothing brings it) refuses the move."""
+        fn = (self.pack.checks if self.pack else {}).get(code)
+        if fn is None:
+            why = self.code_not_running("type", rt.id) if self.pack else None
+            return [f"it cannot be checked now ({code}): the code that checks it is not running"
+                    + (f" ({why})" if why else "")]
+        problems = fn(record, **packmod.taken(fn, hub=self, today=today, record_type=rt)) or []
+        if isinstance(problems, str):
+            problems = [problems]
+        return [str(p) for p in problems if p]
 
     def _parts_for_check(self, ref: str, pid: str) -> list[dict]:
         """A record's parts of type ``pid`` as a move's check reads them: each ``{record, signed}``, ``signed``
@@ -5405,7 +5500,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                                      fields=["run_id"])
                 current = bool(later) and all(v["run_id"] == sg.get("run") for v in later)
             out.append({"seq": e["seq"], "at": e["at"], "by": e["actor"], "name": who["name"] if who else e["actor"],
-                        "meaning": sg.get("meaning"), "version": sg.get("version"), "comment": d.get("comment", ""),
+                        "meaning": sg.get("meaning"), "version": sg.get("version"), "comment": _signed_comment(d),
                         "outcome": (sg.get("decision") or sg.get("outcome")) if gate else None,
                         "run": sg.get("run") if gate else None, "step": d.get("step") if gate else None,
                         "current": current,
@@ -5424,11 +5519,70 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                                       "version": {"$gt": d.get("version", 1)}}, fields=["run_id"])
                 current = bool(later) and all(v["run_id"] == a["run_id"] for v in later)
             out.append({"seq": g["seq"], "at": g["at"], "by": g["actor"], "name": who["name"] if who else g["actor"],
-                        "meaning": sg.get("meaning"), "version": d.get("version"), "comment": gd.get("comment", ""),
+                        "meaning": sg.get("meaning"), "version": d.get("version"), "comment": _signed_comment(gd),
                         "outcome": sg.get("outcome"), "run": a["run_id"], "step": gd.get("step"), "current": current,
                         "attested": a["seq"], "valid": self.track.verify_signature({**g, "data": gd})})
         out.sort(key=lambda x: x["seq"], reverse=True)
         return out
+
+    def signed_covers(self, member: dict, ref: str, sig: dict) -> str:
+        """What a signature (``signatures``) covers, in words, so it stays tied to what was signed: "This version",
+        or the version it was given on and what changed after it, as ``member`` may see it ("Signed version 2,
+        before T-4 was linked and Amount changed"). A signature covers its version and what its own
+        work did after it (a decision carried out, an approved record published); the rest changed after it."""
+        if sig.get("current"):
+            return "This version"
+        ver = sig.get("version")
+        said = f"Signed version {ver}" if ver else "Signed an earlier version"
+        rtype, rid = ref.split("/", 1)
+        rt = self.record_type(rtype)
+        rows = self.db.record_versions.find({"type": rtype, "id": rid, "version": {"$gte": ver}},
+                                            sort=[("version", ASC)], fields=["version", "run_id", "data"]) \
+            if ver and rt else []
+        # what else it covers (``_record_digest``): the records it pins and the parts its type covers
+        around = [f["label"] for f in schema.pins(rt)] + [
+            (self.record_type(t).label if self.record_type(t) else t) for t in rt.covers] if rt else []
+        elsewhere = f"{said}, before what it covers changed ({_and(around)})" if around else said
+        if len(rows) < 2 or rows[0]["version"] != ver:
+            return elsewhere
+        base = rows[0]
+        for r in rows[1:]:  # what the signing work went on to do is what the signature decided
+            if not sig.get("run") or r.get("run_id") != sig["run"]:
+                break
+            base = r
+        old, new = self.redact(member, base["data"]) or {}, self.redact(member, rows[-1]["data"]) or {}
+        linked, changed, moved = [], [], []
+        state = (rt.lifecycle or {}).get("path")
+        for f in rt.fields:
+            if "*" in f["path"]:
+                continue
+            if f["path"] == state:  # its state, by the lifecycle's word for it
+                to = schema.first(new, state)
+                if to and to != schema.first(old, state):
+                    moved.append(f"it moved to {rt.state_label(to)}")
+                continue
+            a = [x for v in schema.get(old, f["path"]) for x in (v if isinstance(v, list) else [v])
+                 if x not in (None, "", [], {})]
+            b = [x for v in schema.get(new, f["path"]) for x in (v if isinstance(v, list) else [v])
+                 if x not in (None, "", [], {})]
+            if a == b:
+                continue
+            refs = f["type"] == "reference" or any(g["path"] == f["path"] + ".*" and g["type"] == "reference"
+                                                   for g in rt.fields)
+            was, now = {schema.ref_of(x) for x in a}, {schema.ref_of(x) for x in b}
+            added = sorted(r for r in now - was if r and "/" in r)
+            keys = [self.key_of(r) if self.record_type(r.split("/")[0]) and self.may_read(member, r.split("/")[0])
+                    else None for r in added]
+            if refs and added and all(keys) and was <= now and len(keys) <= 3:  # a record linked, by its key
+                linked.append(f"{_and(keys)} {'was' if len(keys) == 1 else 'were'} linked")
+            else:
+                changed.append(f["label"])
+        if changed:
+            more = len(changed) - 3
+            linked.append((_and(changed) if more <= 0 else f"{', '.join(changed[:3])} and {more} more")
+                          + " changed")
+        linked += moved
+        return f"{said}, before {_and(linked)}" if linked else elsewhere if around else f"{said}, before a later change"
 
     def chart(self, member: dict, subject: str) -> dict:
         """Every record about a subject the member may read, grouped by data class; what they may not read is

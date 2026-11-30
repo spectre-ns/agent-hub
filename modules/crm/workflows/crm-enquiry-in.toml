@@ -1,0 +1,77 @@
+id = "crm-enquiry-in"
+title = "An enquiry comes in"
+summary = """An enquiry sent to the hub from outside (the practice's own website form, a mail connector) as the event
+crm.enquiry, by a service member that holds the enquiry-intake role: it is filed as an enquiry, with who asked, how to
+reach them, what they asked, when, and whether they may be written to. Filing it starts its own work (crm-enquiry)."""
+
+# It only acts: it files the enquiry and ends. The enquiry it files is walked by its own workflow, which its type names.
+# The portal's enquiry form files one directly ([portal.asks.enquiry] in module.toml); this is the way in for any other
+# sender: POST /api/events {"type": "crm.enquiry", "data": {...}} with the sender's token.
+
+[trigger]
+starters = ["enquiry-intake"]
+event = "crm.enquiry"
+
+[[input]]
+name = "name"
+label = "Their name"
+type = "string"
+required = true
+
+[[input]]
+name = "email"
+label = "Email"
+type = "string"
+required = true
+
+[[input]]
+name = "phone"
+label = "Phone"
+type = "string"
+
+[[input]]
+name = "organisation"
+label = "Organisation"
+type = "string"
+
+[[input]]
+name = "message"
+label = "What they asked"
+type = "text"
+required = true
+
+# implied: they asked, so a reply may go; express: they also asked for the practice's news; none: do not email them
+[[input]]
+name = "consent"
+label = "May we write to them"
+type = "choice"
+choices = ["implied", "express", "none"]
+required = true
+
+[[input]]
+name = "source"
+label = "Where it was sent from"
+type = "string"
+help = "the sender's own words for it: the website's contact form, a mailbox"
+
+[start]
+label = "Received"
+
+[[start.do]]
+id = "file"
+title = "File the enquiry"
+action = "record.create"
+[start.do.params]
+type = "Enquiry"
+[start.do.params.data]
+title = "Enquiry from {{input.name}}"
+name = "{{input.name}}"
+email = "{{input.email}}"
+phone = "{{input.phone}}"
+organisation = "{{input.organisation}}"
+message = "{{input.message}}"
+source = "{{input.source}}"
+received = "{{run.today}}"
+consent = "{{input.consent}}"
+consent_date = "{{run.today}}"
+consent_source = "the enquiry they sent on {{run.today}}"

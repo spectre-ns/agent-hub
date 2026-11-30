@@ -153,7 +153,7 @@ id = "write-notices"
 title = "Write what was told"
 action = "record.update"
 [edge.do.params]
-append = { notified = "{{run.today}}, {{notify.by}}: {{notify.told}}" }
+append = { notified = "{{run.today}}, {{notify.by_name}}: {{notify.told}}" }
 
 [[state]]
 id = "effectiveness"
@@ -185,7 +185,7 @@ id = "note-effective"
 title = "Note the check"
 action = "record.update"
 [edge.do.params]
-append = { effectiveness = "{{run.today}}, {{check-effective.by}}: effective. {{check-effective.comment}}" }
+append = { effectiveness = "{{run.today}}, {{check-effective.by_name}}: effective. {{check-effective.comment}}" }
 
 [[edge]]
 id = "more"
@@ -197,7 +197,7 @@ id = "note-more"
 title = "Note what is missing"
 action = "record.update"
 [edge.do.params]
-append = { effectiveness = "{{run.today}}, {{check-effective.by}}: not yet effective. {{check-effective.comment}}" }
+append = { effectiveness = "{{run.today}}, {{check-effective.by_name}}: not yet effective. {{check-effective.comment}}" }
 
 [[state]]
 id = "closed"

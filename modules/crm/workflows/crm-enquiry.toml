@@ -1,0 +1,279 @@
+id = "crm-enquiry"
+title = "Answer an enquiry"
+summary = """An enquiry is read first by an agent: what kind it is, which of the practice's services it is about, how
+soon it should be answered, whether it looks like spam, whom on file it matches, and a reply. A person then owns it:
+they send the reply (through the outbox, only if the enquirer may be written to), and mark it qualified, won or lost.
+Won opens what the practice sets up (its [practice.crm] won), or records what it became by hand."""
+record = "Enquiry"
+
+# The Enquiry type names this workflow: an enquiry made by hand, through the portal's enquiry form, or by the
+# crm-enquiry-in workflow (an event from the practice's website) starts it, and its status is this work's position.
+# Written as the enquiry's states and the edges between them (practicehub/states.py). The agent only suggests: what it
+# read is written on the enquiry for the person who answers it, and it decides nothing. Spam is a suggestion: only a
+# person marks it lost. Lost is a move by hand, open from every stage before the end to the person whose work it is
+# then (moves = ["lost"]; never the agent's); it ends the work.
+
+[start]
+to = "new"
+label = "Received"
+
+[[state]]
+id = "new"
+label = "New"
+tone = "waiting"
+
+[[state.work]]
+id = "read"
+title = "Read the enquiry"
+kind = "task"
+role = "enquiry-reader"
+skill = "crm-enquiry-read"
+risk = "low"
+due = "1d"
+escalate_to = "relationship-manager"
+people_role = "relationship-manager"
+moves = ["lost"]              # when the agent gives it back to people (people_role), they may mark it lost instead
+context = ["record:relationships", "provider:crm-services", "provider:crm-on-file"]
+own_record_only = true
+instructions = """Read what they asked and say what kind of enquiry it is, which of the practice's services it is
+about (one it offers), how soon it should be answered, whether it looks like spam for this practice (say why), and
+whom on file it matches, if anyone. Draft a short reply that thanks them and says someone will be in touch. Never
+promise a price, a date or an outcome, and never say anything was sent: a person reads the draft and sends it."""
+
+# what was read is written on the enquiry (the person who answers it sees it there), and it goes to be answered
+[[edge]]
+id = "read"
+label = "Read"
+from = "new"
+to = "to-answer"
+
+[[edge.do]]
+id = "noted"
+title = "Note what was read in it"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+kind = "{{read.kind}}"
+service = "{{read.service}}"
+urgency = "{{read.urgency}}"
+spam = "{{read.spam}}"
+spam_reason = "{{read.spam_reason}}"
+
+[[edge.do]]
+id = "matched"
+title = "Note whom on file it matches"
+when = "read.match"
+action = "record.update"
+after = ["noted"]
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+"match.reference" = "{{read.match}}"
+
+[[state]]
+id = "to-answer"
+label = "To answer"
+tone = "attention"
+
+[[state.work]]
+id = "reply"
+title = "Answer the enquiry"
+kind = "task"
+role = "relationship-manager"
+assign_to = "{{record.owner}}"   # its owner, when it has one; else anyone with the role
+review_of = "read"
+persons_only = true
+due = "2d"
+escalate_to = "relationship-manager"
+moves = ["lost"]              # not one for the practice (spam, not work it does): lost, saying why
+context = ["record:relationships", "read"]
+instructions = """Read what they asked and what the agent made of it (its suggestions are on the enquiry). Say who
+owns the enquiry from now on: they answer it and see it through. Then change the draft as needed and send it by email
+(it goes only if they may be written to: the hub checks, and a reply it refuses comes back as Not sent), or say you
+answered another way (a call). If it is spam or not work the practice does, mark it Lost instead, saying why."""
+[[state.work.fields]]
+name = "owner"
+label = "Owner"
+type = "member"
+required = true
+help = "the person who answers it and sees it through"
+[[state.work.fields]]
+name = "subject"
+type = "string"
+[[state.work.fields]]
+name = "body"
+type = "text"
+
+[[edge]]
+id = "send"
+label = "Send the reply by email"
+from = "to-answer"
+to = "contacted"
+
+[[edge.do]]
+id = "owned"
+title = "Note who owns it"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+owner = "{{reply.owner}}"
+
+[[edge.do]]
+id = "email"
+title = "Email the reply"
+action = "message.send"
+on_fail = "not-sent"          # refused (they asked not to be written to, or no address): its owner answers another way
+after = ["owned"]
+[edge.do.params]
+channel = "email"
+purpose = "commercial"
+to = "{{run.record}}"         # the address they gave (Enquiry contact = "email"), if their consent holds
+subject = "{{reply.subject}}"
+body = "{{reply.body}}"
+
+[[edge]]
+id = "another-way"
+label = "Answered another way"
+from = "to-answer"
+to = "contacted"
+
+[[edge.do]]
+id = "owned-another-way"
+title = "Note who owns it"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+owner = "{{reply.owner}}"
+
+# the reply was refused: the outbox row says why, and its owner answers another way or marks it lost
+[[state]]
+id = "not-sent"
+label = "Not sent"
+tone = "attention"
+help = "The reply was refused: they asked not to be written to, or they gave no address."
+
+[[state.work]]
+id = "answer"
+title = "The reply was not sent"
+kind = "task"
+role = "relationship-manager"
+assign_to = "{{record.owner}}"
+persons_only = true
+due = "2d"
+escalate_to = "relationship-manager"
+moves = ["lost"]
+context = ["record:relationships", "reply"]
+instructions = """The hub refused the reply: they asked not to be written to, or they gave no email address (the
+outbox says which). Answer them another way they asked for (a call), or mark the enquiry lost, saying why."""
+[[state.work.fields]]
+name = "how"
+label = "How you answered them"
+type = "text"
+required = true
+help = "a call, a letter: what you told them"
+
+[[edge]]
+id = "answered"
+label = "Answered another way"
+from = "not-sent"
+to = "contacted"
+
+[[state]]
+id = "contacted"
+label = "Contacted"
+tone = "active"
+
+[[state.work]]
+id = "qualify"
+title = "Qualify the enquiry"
+kind = "task"
+role = "relationship-manager"
+assign_to = "{{record.owner}}"
+persons_only = true
+moves = ["lost"]
+context = ["record:relationships"]
+instructions = """Talk it through with them. Once it is work the practice can take on, mark it qualified, with its
+estimated value if you know it; if it is not going ahead, mark it lost, saying why."""
+[[state.work.fields]]
+name = "value"
+label = "Estimated value"
+type = "decimal"
+scale = 2
+min = 0
+help = "what the work is worth to the practice in a year, if you know"
+
+[[edge]]
+id = "qualified"
+label = "Qualified"
+from = "contacted"
+to = "qualified"
+
+[[edge.do]]
+id = "valued"
+title = "Note its estimated value"
+when = "qualify.value != null"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+value = "{{qualify.value}}"
+
+[[state]]
+id = "qualified"
+label = "Qualified"
+tone = "active"
+
+[[state.work]]
+id = "win"
+title = "Win the enquiry"
+kind = "task"
+role = "relationship-manager"
+assign_to = "{{record.owner}}"
+persons_only = true
+moves = ["lost"]
+context = ["record:relationships"]
+instructions = """Once they agree to go ahead, mark it won: what the practice sets up for a won enquiry is opened
+from what it knows (a client, their engagement), and the enquiry points at it. If the practice sets nothing up, pick
+what it became. If they do not go ahead, mark it lost, saying why."""
+[[state.work.fields]]
+name = "became"
+label = "What it became"
+type = "reference"
+help = "only where the practice opens nothing for a won enquiry, or it became a record already on file"
+
+# won: what the practice sets up for a won enquiry ([practice.crm] won) is opened, and Became points at it; with
+# nothing set up, Became is what the person said it became
+[[edge]]
+id = "won"
+label = "Won"
+from = "qualified"
+to = "won"
+
+[[edge.do]]
+id = "picked"
+title = "Note what it became"
+when = "win.became and not record.became"   # picked on the Won screen, the move wrote it already
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+"became.reference" = "{{win.became}}"
+
+[[edge.do]]
+id = "opened"
+title = "Open what it became"
+action = "crm.won"
+after = ["picked"]
+
+[[state]]
+id = "won"
+label = "Won"
+tone = "done"
+
+[[state]]
+id = "lost"
+label = "Lost"
+tone = "ended"

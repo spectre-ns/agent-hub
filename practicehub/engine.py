@@ -26,7 +26,7 @@ import secrets
 import socket
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from . import blocks as blockmod
 from . import clock
@@ -243,7 +243,12 @@ def act_record_update(engine, run, step, params, actor):
             raise ValueError(f"record.update: {path} is not a number")
         params = {**params, "set": {**(params.get("set") or {}), path: (cur or 0) + by}}
     params = _record_update_append(rec, params)
-    for path, value in (params.get("set") or {}).items():
+    sets = params.get("set") or {}
+    if sets and all(_blank(v) and _blank(expr.lookup(rec, p)) for p, v in sets.items()):
+        # clearing what was never set (a reason it was sent back, on a record never sent back): no new version, and
+        # the move that ran it does not list it (``record_activity``)
+        return {"reference": ref, "unchanged": True}
+    for path, value in sets.items():
         cur = rec
         parts = path.split(".")
         for p in parts[:-1]:
@@ -251,6 +256,11 @@ def act_record_update(engine, run, step, params, actor):
         cur[parts[-1]] = value
     engine.hub.update_record(actor, ref, rec, run_id=run["id"])
     return {"reference": ref}
+
+
+def _blank(v) -> bool:
+    """No value: absent, null, empty text or an empty list."""
+    return v is None or v == "" or v == []
 
 
 def _move_by_signature(engine, run, ref: str, rec: dict, params: dict) -> dict:
@@ -982,7 +992,8 @@ class Engine:
                 continue
             if s.kind == "task" and s.state == new_state and not any(f.get("required") for f in s.fields):
                 how, done = "moved", {"state": "done", "item": st.get("item"), "by": actor["id"], "moved": True}
-                run["ctx"][s.id] = {"by": actor["id"], "by_kind": actor.get("kind"), "moved_to": new_state}
+                run["ctx"][s.id] = {"by": actor["id"], "by_kind": actor.get("kind"), "by_name": actor.get("name") or actor["id"],
+                                    "moved_to": new_state}
             elif s.when and not expr.holds(s.when, live):
                 how, done = "withdrawn", {"state": "skipped", "item": st.get("item"), "withdrawn": True}
                 run["ctx"][s.id] = {"withdrawn": True, "moved_to": new_state, "moved_by": actor["id"]}
@@ -1010,7 +1021,7 @@ class Engine:
         ``run`` and ``input``), about the subject. Written by the workflow (its own run), never started again by it."""
         hub = self.hub
         rt = hub.record_type(wf.record)
-        values = wfmod.render(dict(wf.new_record), {"run": ctx["run"], "input": ctx["input"]})
+        values = self._render(dict(wf.new_record), {"run": ctx["run"], "input": ctx["input"]})
         rec = self._by_field_names(rt, [(subject_field["name"], subject), *values.items()], "new_record")
         actor = self.automation_actor({"workflow_id": wf.id, "version": row["version"], "title": wf.title})
         made = hub.create_record(actor, wf.record, rec, cause=cause, run_id=run_id, start_workflow=False)
@@ -1431,7 +1442,7 @@ class Engine:
             step = wf.step(step_id)
             actor = self.automation_actor(run)
             try:
-                params = wfmod.render(step.params, self._live_ctx(run))
+                params = self._render(step.params, self._live_ctx(run))
                 block, engine, inputs, meta = self._block_call(run, step, params)
             except Exception as exc:
                 seq = self._step_failed(run, wf, step, actor, exc, st.get("cause"),
@@ -1638,7 +1649,7 @@ class Engine:
                         self._queue_job(run, wf, step, actor, cause)
                         break
                     live = self._live_ctx(run)
-                    params = wfmod.render(step.params, live) if not step.for_each else {}
+                    params = self._render(step.params, live) if not step.for_each else {}
                     extra: dict = {}
                     try:
                         with hub.db:  # a savepoint: an automation that fails halfway leaves nothing behind
@@ -1732,7 +1743,7 @@ class Engine:
             return self._end_wait(run, step, cause, {"waited_for": [], "woke_at": timer}, "step.done")
         waited = None
         if step.for_each:
-            items = wfmod.render(step.for_each, live) or []
+            items = self._render(step.for_each, live) or []
             if not isinstance(items, list):
                 items = [items]
             waited = []
@@ -1807,7 +1818,7 @@ class Engine:
             when = self.instant() + timedelta(seconds=wfmod.duration_seconds(step.wait_for))
         else:
             m = wfmod.AT.fullmatch(step.at)
-            value = wfmod.render(m.group(1), live)
+            value = self._render(m.group(1), live)
             when = _moment(value, tz)
             if when is None:
                 raise ValueError(f"it waits until {m.group(1).strip()}, which is {value!r}: not a date or a time")
@@ -1926,7 +1937,7 @@ class Engine:
                 need(wf.id, wf.title, s, same=True)
             elif s.kind == "automation" and s.action == "workflow.start":
                 try:
-                    params = wfmod.render(s.params, live) or {}
+                    params = self._render(s.params, live) or {}
                     child = hub.workflow(str(params.get("workflow") or ""))[0]
                 except Exception:  # noqa: BLE001 - a workflow not there (yet): nothing to ask about
                     continue
@@ -2017,20 +2028,31 @@ class Engine:
         except Exception:  # noqa: BLE001 - over what is not there yet
             return False
 
+    def _render(self, value, ctx: dict):
+        """``workflows.render``, naming who did a step where a sentence says it (``Hub.member``'s name)."""
+        return wfmod.render(value, ctx, names=self._member_words)
+
+    def _member_words(self, mid: str) -> str:
+        row = self.hub.db.members.get(str(mid))
+        return str((row or {}).get("name") or mid)
+
     def _live_ctx(self, run) -> dict:
         """The run's context plus ``record``: its record as it is now. Read fresh each time and never stored, so a
-        step sees what earlier steps (and people) wrote."""
+        step sees what earlier steps (and people) wrote. ``run.today`` is the practice's date as the step or edge is
+        done, not the day the run began: a review approved a week after it started is in force from the approval."""
         rec = None
         if run.get("record") and "/" in str(run["record"]):
             rec = self.hub.records.read(*str(run["record"]).split("/", 1))
-        return {**run["ctx"], "record": rec or {}}
+        ctx = run.get("ctx") or {}
+        now = {**(ctx.get("run") or {}), "today": clock.local(self.instant(), self.zone()).date().isoformat()}
+        return {**ctx, "run": now, "record": rec or {}}
 
     @staticmethod
     def _ref_of(item):
         return item.get("reference") if isinstance(item, dict) and "reference" in item else item
 
     def _for_each(self, run, step, fn, actor, live):
-        items = wfmod.render(step.for_each, live)
+        items = self._render(step.for_each, live)
         if items is None or items == "":
             items = []
         if isinstance(items, (str, dict)) and self._ref_of(items):  # one reference: a list of one
@@ -2049,7 +2071,7 @@ class Engine:
             if step.where and not expr.holds(step.where, ctx):
                 passed_over.append(each)
                 continue
-            params = wfmod.render(step.params, ctx)
+            params = self._render(step.params, ctx)
             rendered.append(params)
             outputs.append(fn(self, run, step, params, actor) or {})
         return {"each": outputs, "passed_over": passed_over}, rendered
@@ -2120,7 +2142,7 @@ class Engine:
             if step.when and not expr.holds(step.when, live):
                 continue
             fn = CORE_ACTIONS.get(step.action) or (hub.pack.actions.get(step.action) if hub.pack else None)
-            params = wfmod.render(step.params, live)
+            params = self._render(step.params, live)
             try:
                 if fn is None:
                     raise ValueError(f"there is no action {step.action!r}")
@@ -2305,10 +2327,31 @@ class Engine:
                                            status="waiting", cause=cause, persons_only=0))
         return item_id
 
+    def _due_by(self, run: dict, due: str) -> str | None:
+        """When work due by a date (``due = "{{record.due}} - 2d"``) is due, as a track time: a date at the end of
+        that day in the practice, a time as it is, then moved by the duration. None when the run's record (or what
+        else it names) holds no date or time there: the work then has no due time."""
+        m = wfmod.due_from(due)
+        tz = self.zone()
+        value = wfmod.render(m.group(1), self._live_ctx(run))
+        if isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\d", value.strip()):
+            value = value.strip() + "T23:59:00"  # a day: due by its end, as a person reads "due 26 December"
+        elif isinstance(value, date) and not isinstance(value, datetime):
+            value = datetime(value.year, value.month, value.day, 23, 59)
+        when = _moment(value, tz)
+        if when is None:
+            return None
+        if m.group(2):
+            secs = wfmod.duration_seconds(m.group(3))
+            when += timedelta(seconds=secs if m.group(2) == "+" else -secs)
+        return clock.stamp(when, tz)
+
     def _route(self, run: dict, step, person: str | None = None) -> dict:
         """Who a step's work goes to, and by when: role, assignee, persons_only, due_at, priority."""
         due_at = None
-        if step.due:
+        if step.due and wfmod.due_from(step.due):  # by a date the record holds: worked out now, from what it says
+            due_at = self._due_by(run, step.due)
+        elif step.due:
             secs = wfmod.duration_seconds(step.due)
             tz = self.zone()  # counted in real time, from the instant: a due time across a clock change is not off
             due_at = clock.stamp(clock.utc(self.now(), tz) + timedelta(seconds=secs), tz)
@@ -2322,7 +2365,7 @@ class Engine:
                 kept.pop(key)
                 self.hub.db.runs.set(run["id"], {"picks": kept})
         if who is None and step.assign_to:  # offered to that member only if they hold the step's role and are active
-            who = wfmod.render(step.assign_to, self._live_ctx(run))
+            who = self._render(step.assign_to, self._live_ctx(run))
             who = (who.get("reference") if isinstance(who, dict) else who) or ""
             who = str(who).split("/")[-1]
         if who:
@@ -2386,7 +2429,7 @@ class Engine:
 
     def _people_of(self, run: dict, step) -> list[str]:
         """The members a step done once per person is for: its ``for_each``, as member ids."""
-        got = wfmod.render(step.for_each, self._live_ctx(run))
+        got = self._render(step.for_each, self._live_ctx(run))
         if got is None or got == "":
             got = []
         if not isinstance(got, list):
@@ -3346,7 +3389,7 @@ class Engine:
         block = self.block_of(run, step)
         if block and block.runtime == "prompt":
             # the injected prompt: author-written values are filled in; values read from the run stay data
-            params = wfmod.render(step.params, run["ctx"])
+            params = self._render(step.params, run["ctx"])
             inputs = self._block_inputs(block, step, params)
             literal = {k for k, v in step.params.items() if not wfmod.TEMPLATE.search(str(v))}
             literal |= {f["name"] for f in block.inputs if f["name"] not in step.params}
@@ -3719,7 +3762,9 @@ class Engine:
         seq = hub.track.append(member, action, f"item:{item['id']}", run_id=run["id"], cause=cause or item["cause"],
                                data=data, signed=signed)
         run = self.run(run["id"])
-        answer = {**values, "by": member["id"], "by_kind": member["kind"], "event": seq,
+        # ``by_name``: who did it as their name then, for text a later step writes ("2026-11-30, Paul Mercer: approved")
+        answer = {**values, "by": member["id"], "by_kind": member["kind"], "by_name": member.get("name") or member["id"],
+                  "event": seq,
                   **({"approved_by": approved_by} if approved_by else {}),
                   # a signature keeps what it meant: a note filed from it names its signer's meaning
                   **({"signature": seq, "meaning": signed.get("meaning") or ""} if signed

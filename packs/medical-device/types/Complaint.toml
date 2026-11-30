@@ -164,13 +164,15 @@ target = ["AdverseEventReport"]
 rel = "reported-as"
 
 # the open report to each regulator: a complaint decided again (its investigation changed what was known) opens a
-# report only to a regulator it has none open with; a supplemental report is filed under the report itself
+# report only to a regulator it has none open with; a supplemental report is filed under the report itself. Kept
+# for the workflow to read, not shown: each is listed among the Adverse event reports above
 [[field]]
 name = "fda_report"
 label = "FDA report"
 type = "reference"
 target = ["AdverseEventReport"]
 by = "workflow"
+show = false  # the same report as one of Adverse event reports: listed there, once
 
 [[field]]
 name = "hc_report"
@@ -178,6 +180,7 @@ label = "Health Canada report"
 type = "reference"
 target = ["AdverseEventReport"]
 by = "workflow"
+show = false  # the same report as one of Adverse event reports: listed there, once
 
 # the investigation
 [[field]]

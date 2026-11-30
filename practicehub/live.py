@@ -139,9 +139,7 @@ class Live:
             return f"you may read {rt.plural.lower()} but not change them"
         st = self._locked_state(rt, rec)
         if st:
-            moves = [t["label"] for t in rt.lifecycle["transition"] if st in t["from"] and t["by"] != "workflow"]
-            return (f"a {rt.label.lower()} that is {st} is not edited"
-                    + (f": {' or '.join(moves)} first" if moves else ""))
+            return f"a {rt.label.lower()} that is {st} is not edited. {schema.reopened_words(rt, st)}"
         return None
 
     def _members(self, s: dict) -> list[dict]:

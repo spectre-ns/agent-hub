@@ -45,7 +45,7 @@ list = true
 name = "inputs"
 label = "Inputs reviewed"
 type = "table"
-help = "what the review looked at, one row per input: each topic the standard asks for, and what it showed"
+help = "what the review looked at, one row per input: each topic the standard asks for, and what it showed (those the practice has every review cover are laid out as it is prepared)"
 
 [[field.column]]
 name = "topic"
@@ -58,8 +58,7 @@ required = true
 [[field.column]]
 name = "summary"
 label = "What it showed"
-type = "text"
-required = true
+type = "text"   # left to write on the rows laid out as it is prepared; recording it as held needs each one written
 
 [[field]]
 name = "figures"
@@ -131,6 +130,7 @@ name = "cancel_reason"
 label = "Why it was cancelled"
 type = "text"
 show = true
+by = "move"  # given as the cancel move is made, never in a plain edit
 
 [[field]]
 name = "status"
@@ -155,6 +155,11 @@ to = "held"
 label = "Record as held"
 asks = ["held_on", "attendees"]
 requires = ["held_on", "attendees", "inputs", "outputs"]
+
+# each input it reviewed says what it showed, and it reviewed each one the practice has every review cover
+# (review_inputs_required in [practice.qms]: for ISO 13485, the inputs 5.6.2 lists); the refusal names those not yet
+[[lifecycle.transition.check]]
+code = "qms.review-inputs"
 
 [[lifecycle.transition]]
 from = ["preparing"]          # once it is held, its workflow approves it or a quality manager cancels the run

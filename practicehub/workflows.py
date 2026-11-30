@@ -80,7 +80,10 @@ revised is approved again. Its ``role``, if given, gets a notice saying what the
 or ``at = "{{input.appointment}} - 1d"`` (one placeholder giving a date, a wall time or an instant, optionally moved
 by ``+``/``-`` a duration); the clock's tick ends it then, in the practice's time zone.
 
-A task or gate may have a deadline (``due = "2d"``, ``"4h"``, ``"30m"``); when it passes, the item is flagged overdue
+A task or gate may have a deadline (``due = "2d"``, ``"4h"``, ``"30m"``), or be due by a date the record (or the run)
+holds, as a wait's ``at`` is written: ``due = "{{record.due}}"`` or ``"{{record.due}} - 2d"`` (a date is due at the
+end of that day, in the practice's time zone; worked out as the work is opened, and with no such date the work has no
+due time); when it passes, the item is flagged overdue
 ``not_by`` lists earlier steps whose doer may not also do this one, and may name ``run`` (whoever started the run)
 and ``record.editors`` (whoever wrote the record as it stands: created it or changed its fields since it was last in
 its lifecycle's ``in_use`` state; an author never approves their own revision, and an earlier one does not count).
@@ -133,6 +136,35 @@ def schedule_problem(text) -> str | None:
         if not 15 <= minutes <= 1440:
             return SCHEDULE_HELP
     return None
+
+
+def due_from(due) -> re.Match | None:
+    """A step's ``due`` that names a date (``"{{record.due}} - 2d"``, as a wait's ``at`` does), else None."""
+    m = AT.fullmatch(str(due or ""))
+    return m if m and TEMPLATE.fullmatch(m.group(1)) else None
+
+
+_UNIT_WORDS = {"m": "minute", "h": "hour", "d": "day", "w": "week"}
+
+
+def due_words(due, labels: dict | None = None) -> str:
+    """A step's ``due`` in the words that follow "due": "in 2 days"; one from a date, "by the date in Due", "2 days
+    before the date in Due". ``labels``: the record type's field labels by name, to name the field as its form does."""
+    def span(d):
+        n, u = DURATION.fullmatch(d).groups()
+        return f"{int(n)} {_UNIT_WORDS[u]}{'' if int(n) == 1 else 's'}"
+    text = str(due or "").strip()
+    if DURATION.fullmatch(text):
+        return "in " + span(text)
+    m = due_from(text)
+    if not m:
+        return text
+    inner = m.group(1)[2:-2].strip()
+    name = inner[7:] if re.fullmatch(r"record\.[A-Za-z_][A-Za-z0-9_]*", inner) else None
+    what = f"the date in {(labels or {}).get(name) or name.replace('_', ' ').capitalize()}" if name else inner
+    if not m.group(2):
+        return f"by {what}"
+    return f"{span(m.group(3))} {'before' if m.group(2) == '-' else 'after'} {what}"
 
 
 def duration_seconds(text: str) -> int | None:
@@ -499,8 +531,9 @@ def parse(source: str, catalog=None) -> Workflow:
                             f"list, like {{actions = \"{{{{run.today}}}}: {{{{act.plan}}}}\"}}")
         if step.for_each and step.block:
             problems.append(f"{where}: for_each runs an action; a block step runs once")
-        if step.due and duration_seconds(step.due) is None:
-            problems.append(f"{where}: due is a duration like '30m', '4h', '2d' or '1w'")
+        if step.due and duration_seconds(step.due) is None and not due_from(step.due):
+            problems.append(f"{where}: due is a duration like '30m', '4h', '2d' or '1w', or one placeholder giving a "
+                            f"date or a time, optionally moved by a duration, e.g. \"{{{{record.due}}}} - 2d\"")
         if (step.due or step.escalate_to or step.assign_to) and kind in ("automation", "wait"):
             problems.append(f"{where}: due, escalate_to and assign_to are for tasks and decisions")
         if step.own_record_only and not any(c.startswith("record:") for c in step.context):
@@ -707,20 +740,36 @@ def acts_only_source(wid: str, title: str, summary: str, step: str, step_title: 
             f'[[start.do]]\nid = {q(step)}\ntitle = {q(step_title)}\naction = "context.set"\n')
 
 
-def render(value, ctx: dict):
+def render(value, ctx: dict, names=None):
     """Fill {{path}} placeholders from the run context. A string that is exactly one placeholder keeps the value's
     type (a list stays a list). ``{{run.today + 1y}}`` is a date moved on: ``+``/``-`` a number of days, weeks,
-    months or years (``30d``, ``2w``, ``6m``, ``1y``)."""
+    months or years (``30d``, ``2w``, ``6m``, ``1y``).
+
+    ``names`` (a member's id to their name): who did a step (``{{review.by}}``) written inside a sentence is named
+    the way a reader knows them ("2026-11-30, Jane Smith: …"). Where it is the value itself, alone, beside only
+    other placeholders or in a reference (``Practitioner/{{sign.by}}``), it stays the member's id."""
     if isinstance(value, str):
         m = TEMPLATE.fullmatch(value.strip())
         if m:
             return _fill(m, ctx)
-        return TEMPLATE.sub(lambda mm: _text(_fill(mm, ctx)), value)
+        prose = names is not None and bool(TEMPLATE.sub("", value).strip())
+
+        def fill(mm):
+            v = _fill(mm, ctx)
+            if prose and v and isinstance(v, str) and _who_did(mm, value):
+                return names(v)
+            return _text(v)
+        return TEMPLATE.sub(fill, value)
     if isinstance(value, dict):
-        return {k: render(v, ctx) for k, v in value.items()}
+        return {k: render(v, ctx, names) for k, v in value.items()}
     if isinstance(value, list):
-        return [render(v, ctx) for v in value]
+        return [render(v, ctx, names) for v in value]
     return value
+
+
+def _who_did(m, text: str) -> bool:
+    """The placeholder is who did a step (``{{<step>.by}}``), not part of a reference (``Type/{{x.by}}``)."""
+    return m.group(1).rsplit(".", 1)[-1] == "by" and not m.group(2) and not text[:m.start()].endswith("/")
 
 
 def _text(v) -> str:

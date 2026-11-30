@@ -103,11 +103,18 @@ answer that becomes a record, an engine calling the API.
     # data_class = "clinical"     # a field of its own data class: only who may read that class sees it (on every
                                   #   page, list, export and history), only who may write it sets it. The type's class
                                   #   still says who sees the record exists, lists it and creates it.
+    # people = true               # a list (or a string) whose values name roles or members by id (who is to sign
+                                  #   it off): each is shown by its name, a role's as the role's, never its id
+    # show = "record.x != 'y'"    # shown on a record only while the condition holds of it (show = false: never);
+                                  #   the value is kept
     # by = "move"                 # who writes it: anyone (the default); "workflow", only a workflow step (stock on
                                   #   hand; a field inside one is the workflow's too), off every form; "move", only a
                                   #   lifecycle move that asks for it (and a workflow): a later step's decision, so not
                                   #   on the create or edit form, refused in a plain edit, and what a signed move
                                   #   decided stays as it was signed. Neither is required
+    # empty = "As its level sets" # what leaving it empty means, where that is not "nothing": a form's empty choice
+                                  #   says it (an optional choice's blank card, a yes or no left unset, a number's
+                                  #   placeholder). A value something else fills in later says so here
 
     [[field]]
     name = "file"
@@ -179,6 +186,9 @@ answer that becomes a record, an engine calling the API.
                                   #   {record, signed} too (``count(linked.Task.project.*, it.record.status != 'done')``).
                                   #   Both are read for the hub, whatever the mover may see; the refusal says only the
                                   #   message. A task whose move it refuses is not done
+    # [[lifecycle.transition.check]]   # or code, for a rule a condition cannot say (one that reads the practice's
+    # code = "<module>.<check>"   #   settings): CHECKS in a pack's or module's pack.py, which says what does not
+                                  #   hold itself (no must or message; when still limits it). Not loaded, it refuses
     # [lifecycle.labels]          # a state's words, where its code is not words: onleave = "On leave"
 
 A type that names its own workflow (``workflow``) lists the values its state field takes and the moves people make
@@ -510,12 +520,12 @@ KEYS = {
     "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "labels", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
               "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph",
-              "identifier", "agents"},
+              "identifier", "agents", "people", "empty"},
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
                    "check", "stamp"},
-    "check": {"when", "must", "message"},
+    "check": {"when", "must", "message", "code"},
     "signature": {"meaning", "roles", "states", "moves_to", "readers", "not_by"},
     "link": {"rel", "label", "to", "many", "help", "back"},
     "screen": {"id", "on", "tab", "fields", "label"},
@@ -528,7 +538,8 @@ KEYS = {
     "booking": {"marked", "overbook", "overbook_label", "overbook_reason", "overbook_priority", "request",
                 "request_inputs"},
 }
-FIELD_BOOLS = ("required", "list", "show", "advanced", "fact", "match", "live", "pin", "identifier", "agents")
+FIELD_BOOLS = ("required", "list", "show", "advanced", "fact", "match", "live", "pin", "identifier", "agents",
+               "people")
 # A key that is another table's word for what this one calls something else, and is nowhere near it in spelling: a
 # screen lists its ``fields``; a move ``asks`` for them.
 OTHER_WORD = {"transition": {"fields": "asks"}}
@@ -644,11 +655,26 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     else:
         problems += [f"{where}: {k} is for a table field" for k in ("column", "min_rows", "max_rows") if k in raw]
     for k in FIELD_BOOLS:
+        if k == "show" and isinstance(raw.get(k), str):  # shown on a record only while a condition holds of it
+            try:
+                read = expr.paths(raw[k])
+                why = "" if read and all(p == "record" or p.startswith("record.") for p in read) \
+                    else "it reads nothing of the record"
+            except expr.ExprError as exc:
+                why = str(exc)
+            if why:
+                problems.append(f"{where}: show is true or false, or a condition over record "
+                                f"(e.g. \"record.status != 'withdrawn'\"), not {raw[k]!r}: {why}")
+            continue
         if k in raw and not isinstance(raw[k], bool):
-            problems.append(f"{where}: {k} is true or false, not {raw[k]!r}")
+            problems.append(f"{where}: {k} is true or false, not {raw[k]!r}"
+                            + (" (or a condition over record)" if k == "show" else ""))
     for k in ("label", "help", "rel", "data_class"):
         if k in raw and not isinstance(raw[k], str):
             problems.append(f"{where}: {k} is text, not {raw[k]!r}")
+    if "empty" in raw and (not isinstance(raw["empty"], str) or not raw["empty"].strip() or len(raw["empty"]) > 60):
+        problems.append(f'{where}: empty is a few words for what leaving it empty means (at most 60), e.g. '
+                        f'"As its level sets"')
     ml = raw.get("max_length")
     if ml is not None and (isinstance(ml, bool) or not isinstance(ml, int) or ml < 1):
         problems.append(f"{where}: max_length is a whole number of characters, not {ml!r}")
@@ -707,6 +733,9 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
         problems.append(f"{where}: pin is for a reference field (it keeps the version of the record it points at)")
     elif raw.get("pin") is True and "*" in str(raw.get("path") or ""):
         problems.append(f"{where}: a pinned reference is one field (list = true for several), not a path through a list")
+    if raw.get("people") is True and typ not in ("list", "string"):
+        problems.append(f"{where}: people is for a list (or a string) whose values name roles or members by id, "
+                        f"each shown by its name (this one is {typ})")
     if raw.get("agents") is True and typ != "member":
         problems.append(f"{where}: agents is for a member field (an agent may be chosen for it, not only a person)")
     if "roles" in raw and not (_strings(raw["roles"]) and raw["roles"]):
@@ -758,7 +787,8 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
          "roles": list(raw.get("roles") or []), "required_unless": unless or None, "pin": raw.get("pin") is True,
          "scale": scale if typ == "decimal" else None, "unit": unit or None, "from_file": raw.get("from_file") or None,
          "graph": dict(graph) if graph else None, "identifier": raw.get("identifier") is True,
-         "agents": raw.get("agents") is True}
+         "agents": raw.get("agents") is True, "people": raw.get("people") is True,
+         "empty": str(raw.get("empty") or "").strip() or None}
     if typ == "decimal":  # its bounds, exactly
         f["min"], f["max"], f["above"] = (None if v is None else decimals.to_decimal(v)
                                           for v in (f["min"], f["max"], f["above"]))
@@ -1591,14 +1621,42 @@ def _check_checks(rt: RecordType, raw, where: str, *, parts: bool = False) -> tu
         must = "record.total == record.amount + sum(record.lines.*.amount)"
         message = "the total is the amount and its lines"
 
+    A move's check may instead name code (``code = "<id>"``): a check in the pack.py of a pack or module
+    (``CHECKS``), for a rule a condition cannot say, such as one that reads the practice's settings. It says what
+    does not hold itself, so it has no ``must`` or ``message``; ``when`` still limits it.
+
     Returns the checks (``{when, must, message, parts}``: the part types it reads; a move's also ``linked``, the
-    ``<type>.<field>`` pairs it reads) and the problems."""
+    ``<type>.<field>`` pairs it reads; one that names code ``{when, code, message, parts, linked}``) and the
+    problems."""
     problems: list[str] = []
     out = []
     for i, c in enumerate(_tables({"check": raw}, "check", problems, where)):
         at = f"{where} {i + 1}"
         problems += _unknown(at, c, "check")
         must, when, msg = c.get("must"), c.get("when"), c.get("message")
+        if c.get("code") is not None:
+            code = c["code"]
+            if not parts:
+                problems.append(f"{at}: code is named only by a move's check ([[lifecycle.transition.check]])")
+            elif not isinstance(code, str) or not code.strip():
+                problems.append(f"{at}: code names a check in a pack's or module's pack.py (CHECKS), e.g. "
+                                f"code = \"<module>.<check>\"")
+            elif must is not None or msg is not None:
+                problems.append(f"{at}: a check that names code says itself what does not hold: give it code (and "
+                                f"when, if wanted), not must or message")
+            elif when is not None and not (isinstance(when, str) and when.strip()):
+                problems.append(f"{at}: when is a condition, e.g. when = \"record.status != 'draft'\"")
+            else:
+                read: set[str] = set()
+                linked: set[str] = set()
+                try:
+                    bad = _check_rule_paths(rt, expr.paths(when), parts, read, linked) if when else []
+                except expr.ExprError as exc:
+                    bad = [str(exc)]
+                problems += [f"{at}: when: {p}" for p in bad]
+                out.append({"when": when, "code": code.strip(), "message": "", "parts": sorted(read),
+                            "linked": sorted(linked)})
+            continue
         if not isinstance(msg, str) or not msg.strip():
             problems.append(f"{at}: message says, in words, what does not hold (\"the total is the amount plus "
                             f"its lines\")")
@@ -1678,7 +1736,8 @@ def _check_rule_paths(rt: RecordType, paths: list[str], parts: bool, read: set,
 
 
 def check_holds(c: dict, ctx: dict) -> bool:
-    """Whether a check holds of its context: its ``when`` does not, or its ``must`` does."""
+    """Whether a check holds of its context: its ``when`` does not, or its ``must`` does. (One that names code is
+    run by the hub: ``Hub.move_check_refusal``.)"""
     return not expr.holds(c.get("when"), ctx) or expr.holds(c["must"], ctx)
 
 
@@ -2131,7 +2190,7 @@ NEVER_INHERITED = ("id", "label", "plural", "slug", "abstract")
 ADDED_KEYS = ("field", "check", "signature", "link", "unique", "screen")  # the parent's, then its own
 # A field it narrows keeps these as its parent's field has them.
 FIELD_STAYS = ("type", "path", "list", "data_class", "by", "pin", "rel", "with", "live", "scale", "unit",
-               "required_unless", "columns", "from_file", "graph", "identifier")
+               "required_unless", "columns", "from_file", "graph", "identifier", "people")
 
 
 def parse_all(sources: dict[str, str]) -> dict[str, RecordType]:
@@ -2284,6 +2343,18 @@ def choice_words(f: dict | None, v) -> str:
     if v is None:
         return ""
     return str(((f or {}).get("labels") or {}).get(str(v)) or v)
+
+
+def unlabelled(text: str, label: str | None) -> str:
+    """A text value without its own field's label leading it: "Still missing: the signed form" under the label
+    Still missing reads "The signed form" (the label is said beside it already). Anything else as it is."""
+    if not label or not isinstance(text, str):
+        return text
+    m = re.match(re.escape(label.strip()) + r"\s*:\s+(?=\S)", text, re.IGNORECASE)
+    if not m:
+        return text
+    rest = text[m.end():]
+    return rest[:1].upper() + rest[1:]
 
 
 def state_words(st) -> str:
@@ -2838,6 +2909,54 @@ def written_by(rt: RecordType, f: dict) -> str:
     return f.get("by") or "anyone"
 
 
+def reopened_by(rt: RecordType, st) -> dict[str, list[str]]:
+    """How a record locked in state ``st`` comes to be edited again, as the labels of the moves out of it: ``hand``,
+    those a person makes to a state that is edited (neither locked nor final: Revise); ``workflow``, those to such a
+    state only a workflow makes (a change order holding an approved requirement in draft for its revision); ``on``,
+    the rest, which move it on and never reopen it (Make obsolete, Release for use); ``cancelled``, the states its
+    work being cancelled part way leaves it in (``abandoned``), when that reopens it. A workflow's entry (where a run
+    started again puts it) is no way out, and a decision that moves it on is not named as reopening it where, refused,
+    it sends it back (an approval a check refuses). Its page and a refused edit say what really changes it from these."""
+    lc = rt.lifecycle or {}
+    shut = set(lc.get("locked") or []) | set(lc.get("final") or [])
+    out: dict[str, list[str]] = {"hand": [], "workflow": [], "on": [], "cancelled": []}
+    for t in lc.get("transition", []):
+        if st not in t["from"] or t.get("entry") or t["to"] == st:
+            continue
+        kind = "on" if t["to"] in shut else "cancelled" if t.get("abandon") else \
+            "workflow" if t["by"] == "workflow" else "hand"
+        label = rt.state_label(t["to"]) if kind == "cancelled" else t["label"]
+        if label not in out[kind]:
+            out[kind].append(label)
+    out["workflow"] = [w for w in out["workflow"] if w not in out["on"]]
+    return out
+
+
+def reopened_words(rt: RecordType, st) -> str:
+    """What changes a record locked in ``st``, in a sentence its page and a refused edit both say: the move a person
+    makes back (``Revise to change it.``); else what a workflow does; else that it only moves on (``reopened_by``)."""
+    ways = reopened_by(rt, st)
+    cancel = f"once its work is cancelled (back to {' or '.join(ways['cancelled'])})" if ways["cancelled"] else ""
+    if ways["hand"]:
+        return f"{' or '.join(ways['hand'])} to change it."
+    if ways["workflow"]:
+        return (f"It changes once a workflow reopens it: {'; '.join(ways['workflow'])}"
+                + (f", or {cancel}." if cancel else "."))
+    if cancel:
+        return f"It changes only {cancel}."
+    if ways["on"]:
+        return f"It is not reopened: it only moves on ({' or '.join(ways['on'])})."
+    return "It is kept as it is."
+
+
+def filled_in_by_hand(rt: RecordType, f: dict) -> bool:
+    """Whether a field left empty is one a person has not filled in yet: not a workflow's (nor a move's stamp), not
+    a move's decision (``by = "move"``) and not what a move asks for as it is made (why it was cancelled). Those are
+    empty until that step or move comes, so a record's page does not name them among what is not filled in."""
+    return (written_by(rt, f) == "anyone"
+            and not any(f["name"] in t.get("asks", []) for t in (rt.lifecycle or {}).get("transition", [])))
+
+
 def decided_by_move(rt: RecordType) -> dict[str, list[str]]:
     """The type's ``by = "move"`` fields, each with the labels of the moves that ask for it: they are given in those
     moves (and by a workflow), never at create or in a plain edit, so what a signed move decided stays as it signed."""
@@ -2873,8 +2992,26 @@ def list_columns(rt: RecordType) -> list[dict]:
     return heads
 
 
+def shows(rt: RecordType | None, f: dict, rec: dict) -> bool:
+    """Whether a record shows the field: ``show = false`` never; a condition over the record (``show =
+    "record.status != 'withdrawn'"``: a due date nobody owes once the work is withdrawn) while it holds; else always.
+    The condition reads the record as stored and by its type's field names. Only how it reads: the value is kept."""
+    s = f.get("show", True)
+    if isinstance(s, str):
+        try:
+            return expr.holds(s, {"record": {**(_named_values(rt, rec) if rt else {}), **rec}})
+        except expr.ExprError:
+            return True
+    return s is not False
+
+
 def record_date(rt: RecordType | None, rec: dict) -> str:
+    """The record's date (its type's ``date``), or when it last changed where it has none, or its date field is not
+    shown on it (``shows``)."""
     v = first(rec, rt.date) if rt else None
+    df = next((f for f in rt.fields if f["path"] == rt.date), None) if rt and rt.date and v is not None else None
+    if df is not None and not shows(rt, df, rec):
+        v = None
     if isinstance(v, dict):  # a period
         v = v.get("start") or v.get("end")
     return str(v or (rec.get("meta") or {}).get("lastUpdated", ""))

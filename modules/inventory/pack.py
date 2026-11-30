@@ -1296,11 +1296,12 @@ def act_receive(engine, run, step, params, actor):
     mref = _posted(hub, actor, run["id"], {k: v for k, v in move.items() if v not in (None, "") and k != "authority"},
                    p, pol, ref)
     lots = [e["lot"] for e in p["entries"]]
-    sup = _location(hub, _ref_text(gr.get("supplier")) or _ref_text((_location(hub, _ref_text(gr.get("order")))
-                                                                      or {}).get("supplier")))
+    sref = _ref_text(gr.get("supplier")) or _ref_text((_location(hub, _ref_text(gr.get("order"))) or {}).get("supplier"))
+    sup = _location(hub, sref)
     hub.update_record(actor, ref, {
         "lots": lots, "lot": lots[0], "move": mref, "part_code": part.get("code") or "",
         "supplier_name": (sup or {}).get("name") or "", "return_reason": "",
+        **({"supplier": sref} if sup and not gr.get("supplier") else {}),  # with an order, the order's supplier
         **({"line": line} if line else {}), **({"received": today} if not gr.get("received") else {}),
         **({} if pol["inspection"] else {"released_on": today})}, run_id=run["id"])
     receipt_tests(hub, actor, run["id"], ref)

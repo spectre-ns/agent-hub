@@ -1,12 +1,12 @@
-# The device history record of one lot or serial built (ISO 13485 7.5.1, 7.5.8, 7.5.9, 8.2.6; 21 CFR 820 as the QMSR
-# keeps it): what was built, when and how many, which build made it (its genealogy is the build's: inventory), the
-# master record's documents as they stood, every acceptance test and its result, the label and UDI, and any deviation.
-# Production completes it; quality, who did not build it, releases the lot or rejects it. A lot is released only when
-# every acceptance test passed.
+# The production record of one lot or serial built (ISO 13485 7.5.1, 7.5.8, 7.5.9, 8.2.6; 21 CFR 820 as the QMSR
+# keeps it; before the QMSR it was the device history record, hence its id and key): what was built, when and how
+# many, which build made it (its genealogy is the build's: inventory), the master record's documents as they stood,
+# every acceptance test and its result, the label and UDI, and any deviation. Production completes it; quality, who
+# did not build it, releases the lot or rejects it. A lot is released only when every acceptance test passed.
 id = "DeviceHistoryRecord"
 key = "DHR"
-label = "Device history record"
-plural = "Device history records"
+label = "Production record"
+plural = "Production records"
 data_class = "production"
 strict = true
 title = "{number}[, lot {lot}]"

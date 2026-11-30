@@ -146,11 +146,12 @@ overflow-y:auto;background:var(--bg)}
 .subnav a:hover{background:var(--neutral);color:var(--fg);text-decoration:none}
 .subnav a[aria-current=page]{background:var(--selected,var(--neutral));color:var(--selected-fg,var(--brand));font-weight:600}
 .subnav a.top{font-weight:500}
-.subnav .pagetree details{display:block}.subnav .pagetree details>summary{float:left;width:16px;padding:4px 0;cursor:pointer;
+.subnav .pagetree li.branch{position:relative}.subnav .pagetree details{display:block}
+.subnav .pagetree details>summary{position:absolute;left:0;top:0;width:16px;padding:4px 0;cursor:pointer;
 color:var(--subtlest);list-style:none;text-align:center}
 .subnav .pagetree details>summary::-webkit-details-marker{display:none}
 .subnav .pagetree details>summary::before{content:"\25B8"}.subnav .pagetree details[open]>summary::before{content:"\25BE"}
-.subnav .pagetree details>a{margin-left:16px}.subnav .pagetree a.leaf{margin-left:16px}
+.subnav .pagetree a.branch,.subnav .pagetree a.leaf{margin-left:16px}
 .subnav .add{display:inline-block;margin:0 8px 8px;font-size:13px}
 .shell{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:calc(100vh - 56px)}
 .side{background:var(--surface);border-right:1px solid var(--border);padding:16px 8px;position:sticky;top:56px;
@@ -599,7 +600,8 @@ button.link{background:transparent;color:var(--link);padding:0 4px}
 button.link:hover{text-decoration:underline;color:var(--link-hover)}
 
 pre{background:var(--sunken);padding:8px 12px;border-radius:3px;overflow-x:auto;font-size:12px;line-height:16px}
-pre.wrap{white-space:pre-wrap}
+pre.wrap{white-space:pre-wrap}.lines{white-space:pre-wrap;overflow-wrap:anywhere}.nobr{white-space:nowrap}
+.paras p{margin:0 0 8px;overflow-wrap:anywhere}.paras p:last-child{margin-bottom:0}
 pre.diff .add{color:var(--success-fg)}pre.diff .del{color:var(--danger-fg)}
 ul.plain{list-style:none;padding:0;margin:0}ul.plain li{padding:4px 0}
 details summary{cursor:pointer}details.card[open]>summary{margin-bottom:12px}
@@ -1818,7 +1820,8 @@ function editor(root) {
     return `${m[1]} ${{ m: "minute", h: "hour", d: "day", w: "week" }[m[2]]}${m[1] === "1" ? "" : "s"}`; };
   const timingOf = (s) => [s.for ? "waits " + dur(s.for) : "", s.at ? "waits until a set time" : "",
     s.until ? "waits until " + said(s.until) : "", s.timeout ? "gives up after " + dur(s.timeout) : "",
-    s.due ? "due in " + dur(s.due) : ""].filter(Boolean).join("; ");
+    s.due ? (/^\d+[mhdw]$/.test(String(s.due).trim()) ? "due in " + dur(s.due) : "due by a date the record holds") : ""]
+    .filter(Boolean).join("; ");
 
   // ---- the states, as the workflow's page shows them, each part a button that selects it
   function choose(type, obj, owner) { sel = obj ? { type, obj, owner } : null; redraw(); renderPanel(); }

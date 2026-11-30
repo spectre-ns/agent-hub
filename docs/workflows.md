@@ -491,7 +491,8 @@ make that move now:
 
 A correction open from every state (`from = ["*"]`) stays anyone's who may write the record. A person's work, or a
 wait, may list `moves = ["<state>", ...]`: the states a person may move the record to by hand while it is open
-(starting the work, stepping out of a visit and back).
+(starting the work, stepping out of a visit and back). Only a person makes them: an agent doing the work, or holding
+its role, moves the record only along the work's own edges, by its answer.
 
 **A write that is not a move can start the work again.** A record type names its workflow with
 `workflow = { id = "...", when = "...", again = "..." }`. Take a write that does not move the record, such as a lab
@@ -600,7 +601,12 @@ move. dms-read-signed is the example: a reader who signs a document completes th
 
 `{{path}}` in params is filled from the run: `run.record`, `run.subject`, `input.<name>`, `<work>.<field>`,
 `<work>.by`, `<work>.outcome` (the edge chosen) and `record` (the record as it is now). Values are substituted as data
-and never evaluated.
+and never evaluated. `{{<work>.by}}` inside a sentence (`"{{run.today}}, {{review.by}}: approved"`) is the member's
+name, as a reader knows them; where it is the whole value, sits only beside other placeholders, or is part of a
+reference (`Practitioner/{{sign.by}}`), it is the member's id, as a member field or a reference needs.
+
+A `record.update` whose `set` only clears values the record does not hold (a reason it was sent back, on a record
+never sent back) changes nothing: it makes no new version, and the move that ran it does not list it.
 
 An automation with `for_each = "{{record.documents}}"` runs its action once per item of the list, in order, all or
 nothing; `{{each}}` is the item and `each_record` the record it points at. `where = "each_record.status ==
@@ -685,6 +691,11 @@ to = "to-file"
 
 A task or gate may have `due = "2d"` (or `"4h"`, `"30m"`): when it passes, the item is flagged overdue, and with
 `escalate_to = "<role>"` a notice goes to that role. `priority = "urgent"` puts the work at the top of every queue.
+Work that is due by a date the record holds says so, written as a wait's `at` is: `due = "{{record.due}}"` or
+`due = "{{record.due}} - 2d"`. A date is due at the end of that day in the practice's time zone, a time as it is,
+then moved by the duration; it is worked out as the work opens, so the work says the date its record does (a report
+due on the 26th is reviewed by the 24th and filed by the 26th, not "in 2 days"). A record with no date there gives
+the work no due time.
 
 ```toml
 [deadline]

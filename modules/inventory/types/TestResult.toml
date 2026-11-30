@@ -107,6 +107,7 @@ by = "workflow"
 name = "void_reason"
 label = "Why it was voided"
 type = "text"
+by = "move"   # given only in the move that asks for it: never on the edit form
 
 [[field]]
 name = "status"

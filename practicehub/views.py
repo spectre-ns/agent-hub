@@ -720,6 +720,9 @@ def _words_value(hub, member: dict, rtype: str | None):
                 return mid
         if f["type"] == "reference":
             return ref_words(hub, member, v)
+        if f.get("people") and isinstance(v, str):  # a role or a member, by name
+            kind, words = hub.named_by(v)
+            return f"{words} (role)" if kind == "role" else words
         return v
 
     def value(row: dict, path: str):
@@ -729,12 +732,13 @@ def _words_value(hub, member: dict, rtype: str | None):
         if f is None:
             return _value(row, path)
         # a list: each of its values as its item's field says (``requirements`` of ``requirements.*``, or a list field)
-        item = f if f.get("list") else next((g for g in rt.fields if g["path"] == f["path"] + ".*"), None)
+        item = f if f.get("list") or f.get("people") else next((g for g in rt.fields
+                                                                 if g["path"] == f["path"] + ".*"), None)
         raw = schema.first(row, f["path"])
         if item is not None and isinstance(raw, list):
             said = [one(item, x) for x in raw]
             return ", ".join(str(x) for x in said if x not in (None, "")) or None
-        if f["type"] not in ("reference", "member", "choice"):
+        if f["type"] not in ("reference", "member", "choice") and not f.get("people"):
             return _value(row, f["path"])
         return one(f, _value(row, f["path"]) if f["type"] == "choice" else raw)
     return value
@@ -871,9 +875,10 @@ def _signature_value(hub):
         if path == "type":
             rt = hub.record_type(row.get("type") or "")
             return rt.label if rt else row.get("type")
-        if path == "current":
+        if path == "current":  # not current: which version it was given on and what changed after it
             v = row.get("current")
-            return None if v is None else "Yes" if v else "No"
+            since = row.get("covers") or ""
+            return None if v is None else "Yes" if v else f"No: {since[:1].lower()}{since[1:]}" if since else "No"
         return _value(row, path)
     return value
 
@@ -948,16 +953,20 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
     return rows, note
 
 
-def _mark_current(hub, rows: list[dict]) -> None:
+def _mark_current(hub, rows: list[dict], member: dict) -> None:
     """Whether each sign-off shown still covers its record as it is (``Hub._signatures_of``), for these rows only:
-    a later write leaves an earlier signature not current, as the record's page says."""
+    a later write leaves an earlier signature not current, as the record's page says; and, when not, what it
+    covers in words (``Hub.signed_covers``: the version signed and what changed after it, as the member sees it)."""
     by: dict = {}
     for r in rows:
         if r["record"] not in by:
             t, rid = r["record"].split("/", 1)
             raw = hub.records.read(t, rid)
-            by[r["record"]] = {x["seq"]: x["current"] for x in hub._signatures_of(r["record"], raw)} if raw else {}
-        r["current"] = by[r["record"]].get(r["seq"])
+            by[r["record"]] = {x["seq"]: x for x in hub._signatures_of(r["record"], raw)} if raw else {}
+        sig = by[r["record"]].get(r["seq"])
+        r["current"] = sig["current"] if sig else None
+        if sig and not sig["current"]:
+            r["covers"] = hub.signed_covers(member, r["record"], sig)
 
 
 def _sort_key(v):
@@ -1070,7 +1079,7 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None) -> list[dict
         if w["source"] == "signatures":
             shown = d.get("rows") if "rows" in d else [r for v in d.get("groups", {}).values() for r in v]
             if w["kind"] in ("table", "list"):
-                _mark_current(hub, d["rows"])
+                _mark_current(hub, d["rows"], member)
             named = [recs[r["record"]] for r in shown if r["record"] in recs]
             if named:  # each row shows the title of the record it is on
                 hub.note_list(member, list({id(x): x for x in named}.values()), how="view", what=f"view:{view.id}")

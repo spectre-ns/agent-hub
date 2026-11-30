@@ -389,12 +389,16 @@ def export_bpmn(workflow) -> str:
                 _expr(ted, "timeDate", str(s["at"]))
         node(sid, lane_of(s), depth[sid], w, h)
         if s.get("due") and kind != "wait":
+            dated = wfmod.due_from(s["due"]) is not None  # due by a date the record holds, as a wait's at
             b = ET.SubElement(proc, q(BPMN, "boundaryEvent"), {
-                "id": f"Due_{sid}", "name": f"Due in {s['due']}" + (f", then {_pretty(s['escalate_to'])}"
-                                                                     if s.get("escalate_to") else ""),
+                "id": f"Due_{sid}", "name": (f"Due {wfmod.due_words(s['due'])}" if dated else f"Due in {s['due']}")
+                + (f", then {_pretty(s['escalate_to'])}" if s.get("escalate_to") else ""),
                 "attachedToRef": sid, "cancelActivity": "false"})
             ted = ET.SubElement(b, q(BPMN, "timerEventDefinition"), {"id": f"Due_{sid}_def"})
-            _expr(ted, "timeDuration", duration_iso(s["due"]))
+            if dated:
+                _expr(ted, "timeDate", str(s["due"]))
+            else:
+                _expr(ted, "timeDuration", duration_iso(s["due"]))
             nodes[f"Due_{sid}"] = {"boundary": sid, "w": 36, "h": 36}
 
     # ---- flows: splits where conditional branches leave one step, joins where a step waits for several

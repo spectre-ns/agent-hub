@@ -1195,6 +1195,9 @@ def test_the_wiki_names_each_check_offers_records_to_link_and_files_a_page_from_
     got = json.loads(call(server, "GET", "/api/links/suggest?type=WikiPage&q=sop-014", sam)[1])["records"]
     assert got[0] == {"target": "SOP-014", "words": hub.short_title(sop),
                       "about": f"Controlled document · SOP-014 · {sop['meta']['key']}"}
+    # a number begun offers what it starts first, as it would be named (SOP-01 for SOP-014), then records by words
+    got = json.loads(call(server, "GET", "/api/links/suggest?type=WikiPage&q=sop-01", sam)[1])["records"]
+    assert got[0]["target"] == "SOP-014" and got[0]["words"] == hub.short_title(sop)
     words = sop["title"].split()[0]
     got = json.loads(call(server, "GET", f"/api/links/suggest?type=WikiPage&q={urllib.parse.quote(words)}", sam)[1])
     assert {"target": sop["meta"]["key"], "words": hub.short_title(sop)} in [
@@ -1289,6 +1292,11 @@ def test_a_wiki_has_a_second_column_of_spaces_and_the_open_spaces_page_tree(hub,
     assert ">Clinic handbook</a>" in nav and ">Meetings</a>" in nav            # every space
     assert f'href="/records/WikiPage/{oncall["id"]}" aria-current="page"' in nav  # this page, in its space's tree
     assert '<ul class="pagetree">' in nav and "Add under Clinic handbook" in nav
+    # a page with pages under it is listed by its title, folded or not: only what is under it folds away
+    how = pages["How we work"]
+    assert (f'<li class="branch"><a class="branch" href="/records/WikiPage/{how["id"]}">How we work</a>'
+            f'<details><summary>') in nav
+    assert ">Hand hygiene</a>" in nav.split(">How we work</a>", 1)[1].split("</details>", 1)[0]
     assert "Old rota" not in nav                                              # archived pages are left out
     archived = call(server, "GET", f"/records/WikiPage/{old['id']}", sam)[1]  # unless it is the one open
     assert 'aria-current="page">Old rota</a>' in re.search(r'<nav class="subnav".*?</nav>', archived, re.S).group(0)
@@ -1317,6 +1325,33 @@ def test_an_assembly_shows_its_bill_and_where_it_is_used_and_its_changes(hub, se
     assert "Assemblies" in view and "WC-100" in view and "WC-201" not in view   # a part with a bill only
     # sam reads parts but is not given change orders' quality context; the part page still opens
     assert call(server, "GET", f"/records/Part/{kit['id']}", token(hub, "sam"))[0] == 200
+
+
+def test_a_field_left_empty_on_purpose_says_what_that_means_and_a_lot_shows_its_status(hub, server):
+    """A field's ``empty`` says what leaving it empty means: a policy's switch left empty takes its level's setting,
+    and its form (the empty card of a choice, the unset answer of a yes or no, a number's placeholder) and its page
+    say "As its level sets", never "None" beside a choice that is none, nor "Not recorded", nor a made-up number. A
+    tolerance at two places reads as a measure (0 %, not 0.00 %). A type with a flag and no lifecycle (a stock lot)
+    shows its flag beside its title, as a lozenge, and not again among its fields."""
+    rana, amara = token(hub, "rana"), token(hub, "dr-amara")
+    assert call(server, "POST", "/modules/inventory/review-code", amara)[0] == 303
+    assert call(server, "POST", "/modules", rana, form={"name": "inventory"})[0] == 303
+    for m in hub.pack.modules:   # inventory alone
+        m.module.demo(hub)
+    form = call(server, "GET", "/records/InventoryPolicy/new", rana)[1]
+    assert form.count("As its level sets") >= 11 and "1234.50" not in form and "Not recorded" not in form
+    pol = hub.create_record(M(hub, "rana"), "InventoryPolicy", {"level": "tracked", "count_tolerance_pct": "0",
+                                                               "reason": "A small clinic."})
+    page = call(server, "GET", f"/records/InventoryPolicy/{pol['id']}", rana)[1]
+    assert "<th>First expiry, first out</th><td class='muted'>As its level sets</td>" in page
+    assert "0 <span" in page or ">0 %<" in page, page[page.find("Count tolerance"):][:200]
+    assert "0.00" not in page[page.find("Count tolerance"):][:200]
+    nf = page[page.find("Not filled in"):][:400] if "Not filled in" in page else ""
+    assert "First expiry" not in nf and "Sign-off" not in nf
+    lot = next(x for x in hub.records.search("StockItem", limit=None) if x.get("status") == "available")
+    page = call(server, "GET", f"/records/StockItem/{lot['id']}", rana)[1]
+    assert re.search(r'<span class="loz [a-z]+">Available</span>', page)
+    assert "<tr><th>Status</th><td>" not in page   # not again among its fields
 
 
 def test_a_reference_to_any_record_is_typed_as_its_address(hub, server):
@@ -2914,6 +2949,22 @@ def test_urgent_work_comes_first_one_row_per_record_with_a_counter(hub, server):
                      form=[("id", n["id"]) for n in mine] + [("_back", "/")])
     assert status in (200, 303)
     assert all(hub.engine.item(n["id"])["status"] == "done" for n in mine)
+
+
+def test_an_urgent_row_s_title_opens_the_record_its_work_is_on_and_does_not_name_that_record_again(hub, server):
+    """Your home page's Urgent row is titled by the work and the record it walks ("Patient follow-up: Ellen
+    MacLeod", ``Hub.run_title``): the title opens that record, and the row does not name the record again beside
+    it. What else the work's start named (the result) is still said."""
+    run, call_ = _critical_call_escalated(hub)
+    hub.db.items.set(call_, {"due_at": "2020-01-01T00:00:00Z"})
+    page = call(server, "GET", "/", token(hub, "dr-amara"))[1]
+    band = page.split('class="urgent-band"', 1)[1].split("</section>", 1)[0]
+    head = band.split('<div class="u-head">', 1)[1].split("</div>", 1)[0]
+    href = App(hub, dev=False).record_href(run["record"])  # the follow-up the result's review asked for
+    assert head.startswith(f'<b><a href="{href}">') and head.count(href) == 1  # opened by the title, not again
+    title = head.split('">', 1)[1].split("</a>", 1)[0]
+    assert "Ellen MacLeod" in title and head.count(title) == 1
+    assert "Potassium 6.9 mmol/L" in head.split("u-value", 1)[1]  # the result its start named
 
 
 def test_a_chart_shows_urgent_work_under_its_banner_at_every_width(hub, server):

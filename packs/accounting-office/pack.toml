@@ -139,7 +139,11 @@
 #  one entry that brings the books to it) and posted. The same file again writes nothing new; a closed month is
 #  refused. The firm's own entries go back out as a journal file QuickBooks Online or Xero imports (BooksExport).
 #  "Reverse it" leaves out a unique key's optional fields, so an imported entry can be reversed.
-version = "1.18"
+# 1.19: with the crm module installed (an overlay, as tidewater-crm), an enquiry is read by an agent for the firm's
+#  services ([practice.crm] services), and a won enquiry opens its client (a Business when it named one, else an
+#  Individual) and, for one of the firm's services, that service's engagement for the year, for a partner to accept
+#  ([practice.crm] won). Without crm, nothing changes.
+version = "1.19"
 
 # The models off the premises the firm has decided its data may be sent to, and the agents that may use them: a
 # profile naming one for any other agent is refused, and nothing is sent unless the hub's server allows it too.
@@ -190,6 +194,56 @@ task = "Email this to {to}"
 deadline_minutes = 240
 deliver_role = "admin"
 task = "Reach the client another way"
+
+# For a firm that installs the crm module (an overlay naming it in modules; tidewater-crm does): the services an
+# enquiry may be about, for the agent that reads it to pick from, and what a won enquiry opens. A won enquiry from a
+# business (it named one) opens a Business client, else an Individual, with the name and contact details it gave and
+# a note of what they asked and their consent; then, when it was about one of the firm's services, that service's
+# engagement for the year, which a partner accepts first, as every engagement (engagement workflow). The enquiry's
+# Became points at the client. Without crm these are not read.
+[practice.crm]
+services = [
+  { value = "t1", label = "Personal tax (T1)" },
+  { value = "bookkeeping", label = "Monthly bookkeeping" },
+  { value = "t2", label = "Corporate year-end (T2)" },
+  { value = "gst-hst", label = "GST/HST returns" },
+  { value = "payroll", label = "Payroll" },
+]
+
+[[practice.crm.won]]
+id = "client"
+type = "Business"
+when = "record.organisation"
+[practice.crm.won.values]
+name = "{{record.organisation}}"
+email = "{{record.email}}"
+phone = "{{record.phone}}"
+services = "{{enquiry.services}}"
+active = true
+notes = """Came to the firm as the enquiry {{enquiry.reference}}, from {{record.name}} of {{record.organisation}}, \
+won {{run.today}}. They asked: {{record.message}} Consent to messages: {{enquiry.consent}}."""
+
+[[practice.crm.won]]
+id = "client"
+type = "Individual"
+[practice.crm.won.values]
+name = "{{record.name}}"
+email = "{{record.email}}"
+phone = "{{record.phone}}"
+services = "{{enquiry.services}}"
+active = true
+notes = """Came to the firm as the enquiry {{enquiry.reference}}, won {{run.today}}. They asked: {{record.message}} \
+Consent to messages: {{enquiry.consent}}."""
+
+[[practice.crm.won]]
+id = "engagement"
+type = "Engagement"
+when = "record.service in ['t1', 'bookkeeping', 't2', 'gst-hst', 'payroll']"
+[practice.crm.won.values]
+client = "{{client.reference}}"
+client_name = "{{enquiry.who}}"
+service = "{{record.service}}"
+year = "{{enquiry.year}}"
 
 # ---------------------------------------------------------------------------------------------------------- subject
 [subject]

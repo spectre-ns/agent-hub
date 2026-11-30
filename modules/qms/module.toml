@@ -25,14 +25,26 @@ name = "Quality"
 # 8: a practice names more records its management reviews count ([[practice.qms.review_figures]] in its pack: a type,
 #  the topic, and if wanted the words, the date field and the choice fields to count by), such as the complaints
 #  received and the reports filed with a regulator; a practice that names none gets the same figures as before.
-version = "8"
-changes = """A management review counts more than CAPAs and audits when the practice asks it to. A practice names, in
-its pack's [practice] table, each more type its reviews count ([[practice.qms.review_figures]]): the type, the topic of
-the figures it goes under (complaints, regulatory-reporting...), and if wanted what is counted (its words), the date
-field that puts a record in the period (complaints by the day received, reports by the day filed) and the choice
-fields to count them by (each state, by default, or the regulator). A type the practice does not have is passed over.
-A practice that names none gets the same figures as before. An audit or a review whose title already says what it
-is is named by that title alone (7). Nothing is removed: earlier versions' records carry over."""
+# 9: a practice names the inputs every management review covers (review_inputs_required in [practice.qms]: topics of
+#  a review's inputs, such as the twelve ISO 13485 5.6.2 lists). A review being prepared starts with a row for each
+#  (qms.review-inputs), what it showed left to write, and is not recorded as held while one is not written: the
+#  refusal names them (the move's check, code qms.review-inputs). A row's "what it showed" may wait while the review
+#  is prepared; recording it as held still needs each row's written. A practice that names none is held to its rows.
+#  The figures counted by state say each state in the counted type's words ("now: Investigation"), in its order.
+#  A CAPA's actions name who planned and who did them by name ("Ines Doucet"), not their member id.
+#  Why a CAPA, an audit or a review was cancelled is given as it is cancelled (by = "move"), never in a plain edit.
+version = "9"
+changes = """A practice names the inputs every management review covers (review_inputs_required in its pack's
+[practice.qms] table: topics of a review's inputs, such as complaints, audits and corrective-action). A review being
+prepared starts with a row for each, what it showed left to write, and it is not recorded as held while any is not
+written: the refusal names each one, in words. A row's "what it showed" may now wait while the review is prepared, so a
+row can be laid out first; recording the review as held still needs each row's written. A practice that names none gets
+no rows laid out and is held to the rows it wrote, as before. A review already being prepared when this version comes in
+is not laid out again: recording it as held names what it still needs. The figures a review counts by state say each
+state in the counted type's words, as its page does ("complaints received in the period, now: Investigation", not its
+code), in the type's order; a review's figures already counted keep their words until counted again. Nothing is removed:
+earlier versions' records carry over. A CAPA's actions now name who planned or did each by name, not by member id. Why a
+CAPA, an audit or a review was cancelled is given as it is cancelled, never in a plain edit."""
 summary = "Corrective and preventive actions linked to the controlled documents they change, internal audits and management reviews."
 shortcuts = ["CAPA", "Audit", "ManagementReview"]
 requires = ["dms"]

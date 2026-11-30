@@ -118,11 +118,13 @@ by = "workflow"
 name = "suspend_reason"
 label = "Why it is suspended"
 type = "text"
+by = "move"   # given only in the move that asks for it: never on the edit form
 
 [[field]]
 name = "disqualify_reason"
 label = "Why it is disqualified"
 type = "text"
+by = "move"   # given only in the move that asks for it: never on the edit form
 
 [[field]]
 name = "notes"

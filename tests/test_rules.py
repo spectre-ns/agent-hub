@@ -1197,6 +1197,44 @@ def test_an_empty_ref_never_updates_the_runs_own_record(hub):
                           {"id": "a", "kind": "automation"})
 
 
+def test_work_due_by_a_date_its_record_holds_is_due_when_the_record_says(company):
+    """Rule: a step's ``due`` is a duration from when its work opens ("2d"), or a date the record (or the run) holds,
+    written as a wait's ``at`` is, moved by a duration or not ("{{record.due}} - 2d"): the work is due at the end of
+    that day in the practice, worked out as it opens, so the work says the date its record does. A report due on
+    the 26th is reviewed by the 24th and filed by the 26th, not "in 2 days". Anything else is refused, and the work's
+    page says it in words (``workflows.due_words``)."""
+    from datetime import datetime, timedelta
+    from practicehub import clock
+    from practicehub import workflows as wfmod
+    from test_medical_device import _agents, _complaint, _decided, _item, _today
+    work = lambda due: wfmod.parse(
+        'id = "w"\ntitle = "W"\nrecord = "Patient"\n[trigger]\nstarters = ["x"]\n[start]\nto = "s"\n'
+        '[[edge]]\nid = "e"\nfrom = "s"\nto = "t"\n[[state]]\nid = "t"\n'
+        f'[[state]]\nid = "s"\n[[state.work]]\nid = "a"\nkind = "task"\nrole = "x"\ndue = "{due}"\n'
+        '[[state.work.fields]]\nname = "n"\n').step("a")
+    for good in ("2d", "{{record.due}}", "{{record.due}} - 2d", "{{record.on}}+4h"):
+        assert work(good).due == good
+    for bad in ("tomorrow", "{{record.due}} soon", "{{record.due}} - 2x", "{{a}} {{b}}"):
+        with pytest.raises(wfmod.DefinitionError, match="due is a duration"):
+            work(bad)
+    assert wfmod.due_words("2d") == "in 2 days"
+    assert wfmod.due_words("{{record.due}} - 2d", {"due": "Due"}) == "2 days before the date in Due"
+    assert wfmod.due_words("{{record.filed_by}}") == "by the date in Filed by"
+    hub = company
+    omar = hub.member("omar")
+    ref = _complaint(hub, _today(hub) - timedelta(days=3))
+    _agents(hub)
+    _decided(hub, ref)
+    _agents(hub)  # the agent drafts each report
+    fda = hub.read_record(omar, ref)["fda_report"]
+    tz = hub.engine.zone()
+    end = clock.utc(datetime.fromisoformat(hub.read_record(omar, fda)["due"] + "T23:59:00"), tz)
+    review = _item(hub, fda, "check-draft")
+    assert review["due_at"] == clock.stamp(end - timedelta(days=2), tz)
+    hub.engine.decide(omar, review["id"], "approve", "Accurate as far as is known.")
+    assert _item(hub, fda, "file")["due_at"] == clock.stamp(end, tz)
+
+
 def test_overdue_work_is_escalated_once_per_time_allowed(quality):
     from datetime import datetime, timedelta
     hub = quality
@@ -3911,6 +3949,30 @@ def test_a_page_links_a_record_by_its_key_or_the_number_people_call_it_and_only_
             schema.parse('id = "X"\ndata_class = "wiki"\n[[field]]\nname = "n"\n' + bad)
 
 
+def test_a_key_or_number_begun_offers_the_records_whose_names_start_so_shortest_first_and_only_to_their_readers(wiki):
+    """What a key, a number or an identifier being typed starts (SOP-11: SOP-110 and SOP-115; WI-2: WI-21 before WI-210),
+    in any case, the shortest name first, then in their order: each as ``find_key`` names it, so the link box offers
+    the record ``[[name]]`` links. Only to who may be told what it names; words start no name (they are searched)."""
+    hub, amara = wiki, M(wiki, "dr-amara")
+    made = {}
+    for n in ("SOP-240", "SOP-115", "SOP-110", "WI-210", "WI-21"):
+        doc = hub.create_record(HUB_ITSELF, "Document", {"title": n, "number": n, "status": "draft", "owner": "dr-amara"})
+        made[n] = f"Document/{doc['id']}"
+    got = hub.names_starting(amara, " sop-11 ")
+    assert [(g["name"], g["ref"]) for g in got] == [("SOP-110", made["SOP-110"]), ("SOP-115", made["SOP-115"])]
+    assert [g["name"] for g in hub.names_starting(amara, "WI-2")] == ["WI-21", "WI-210"]
+    for g in got + hub.names_starting(amara, "wi-2"):
+        assert hub.find_key(amara, g["name"])["ref"] == g["ref"] and g["key"] == hub.key_of(g["ref"])
+    key = hub.key_of(made["WI-210"])  # a key begun: keys that start so, shortest first
+    begun = [g["name"] for g in hub.names_starting(amara, key[:len(key.split("-")[0]) + 2].lower())]  # DOC-1 of DOC-12
+    assert key in begun and begun == sorted(begun, key=lambda n: (len(n), n)) and len(begun) <= 10
+    assert [g["name"] for g in hub.names_starting(amara, key, limit=1)] == [key]
+    for words in ("sop", "", "SOP 11", "x" * 61 + "-1"):
+        assert hub.names_starting(amara, words) == [], words
+    outsider = M(hub, "scribe-agent")
+    assert not hub.may_read(outsider, "Document") and hub.names_starting(outsider, "SOP-11") == []
+
+
 def test_a_wiki_page_never_sits_under_itself(wiki):
     hub, sam = wiki, M(wiki, "sam")
     home, oncall = _page(hub, "Clinic handbook"), _page(hub, "On-call guide")
@@ -4153,6 +4215,62 @@ def test_a_requirement_is_reviewed_and_approved_by_a_change_board_member_and_the
         hub.update_record(rana, ref, {"status": "verified"})
     with pytest.raises(Invalid, match="a verification of it has passed and been reviewed"):
         hub.update_record(HUB_ITSELF, ref, {"status": "verified"})
+
+
+def test_a_locked_record_says_what_reopens_it_and_never_names_a_move_that_only_moves_it_on(products):
+    """Rule: a locked record is not edited, and what refuses the edit (and its page) says how it changes: the move a
+    person makes back to a state it is edited in; else the move a workflow makes so; else that it only moves on. A
+    move to another locked or final state (making a requirement obsolete) is never named as the way to change it
+    (``schema.reopened_by``)."""
+    from practicehub import schema
+    hub = products
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    ref = _requirement(hub, rana)
+    _sign(hub, amara, ref, "plm-requirement", "approve", "approve", "Clear, and it can be checked")
+    ways = schema.reopened_by(hub.record_type("Requirement"), "approved")
+    assert ways["hand"] == [] and ways["workflow"] == ["Held for revision by a change order"]
+    assert {"Make obsolete", "Verified"} <= set(ways["on"])
+    with pytest.raises(Invalid) as refused:
+        hub.update_record(rana, ref, {"statement": "A pouch shall show it was opened."})
+    assert "It changes once a workflow reopens it: Held for revision by a change order." in str(refused.value)
+    assert "obsolete" not in str(refused.value).lower()
+    assert schema.reopened_by(hub.record_type("InventoryPolicy"), "in-force")["hand"] == ["Revise"]
+    assert schema.reopened_words(hub.record_type("InventoryPolicy"), "in-force") == "Revise to change it."
+    assert schema.reopened_by(hub.record_type("Requirement"), "obsolete") == {
+        "hand": [], "workflow": [], "on": [], "cancelled": []}
+    # a change order under review: the board's rejection reopens it, and so does its review being cancelled; an
+    # approval a check refuses (it sends the change back) is still the approval, which moves it on
+    ways = schema.reopened_by(hub.record_type("ChangeOrder"), "review")
+    assert ways["workflow"] == ["Reject"] and ways["on"] == ["Approve"] and ways["cancelled"] == ["Draft"]
+    assert schema.reopened_words(hub.record_type("ChangeOrder"), "review") == (
+        "It changes once a workflow reopens it: Reject, or once its work is cancelled (back to Draft).")
+
+
+def test_not_filled_in_names_only_what_a_person_fills_in_and_a_field_may_say_what_empty_means(products):
+    """Rule: a record page's "Not filled in" lists only what a person fills in on its form: not a field a workflow
+    or a move writes (a receipt's Received by, which its Receive move stamps), nor one a move asks for (why it was
+    cancelled) (``schema.filled_in_by_hand``). A field's ``empty`` says, in a few words, what leaving it empty means
+    where that is not "nothing" (a policy's switch left empty takes its level's setting): its form's empty choice
+    and its page say those words. A choice's empty card is never "None" beside a choice that is."""
+    from practicehub import schema
+    from practicehub.workflows import DefinitionError
+    from practicehub.web.records_pages import RecordPages
+    hub = products
+    rt = hub.record_type("GoodsReceipt")
+    assert schema.written_by(rt, rt.field("received_by")) == "workflow"
+    assert not schema.filled_in_by_hand(rt, rt.field("received_by"))
+    assert not schema.filled_in_by_hand(rt, rt.field("cancel_reason"))
+    assert schema.filled_in_by_hand(rt, rt.field("notes"))
+    pol = hub.record_type("InventoryPolicy")
+    assert RecordPages._unset_words(pol.field("signoff")) == "As its level sets"
+    assert RecordPages._unset_words(pol.field("fefo")) == "As its level sets"
+    head = 'id = "X"\ndata_class = "x"\n[[field]]\nname = "n"\ntype = "choice"\nchoices = ["none", "some"]\n'
+    plain = schema.parse(head)
+    assert plain.field("n")["empty"] is None and RecordPages._unset_words(plain.field("n"), [("none", "None")]) == "Not set"
+    assert schema.parse(head + 'empty = "As its level sets"\n').field("n")["empty"] == "As its level sets"
+    for bad in ('empty = ""\n', 'empty = 3\n', f'empty = "{"x" * 61}"\n'):
+        with pytest.raises(DefinitionError, match="empty is a few words"):
+            schema.parse(head + bad)
 
 
 def test_the_author_of_a_requirement_does_not_approve_it_and_one_returned_says_why(products):
@@ -6224,9 +6342,12 @@ def test_an_agent_is_mentioned_only_where_it_may_read_and_never_changes_the_text
     lv = hub._live = Live(hub)
     p = next(r for r in hub.records.search("WikiPage", limit=None) if r["title"] == "Backups")
     ref, jo = f"WikiPage/{p['id']}", M(hub, "jo")
+    from practicehub.mentions import mentions_of
+    assert "scribe-agent" not in [m["id"] for m in mentions_of(hub).answerers(ref)]  # the box offers people alone
     with pytest.raises(Invalid):
         lv.comment(jo, ref, "@scribe-agent please look")
     hub.authz.write([("role:wiki-reader", "assignee", member_ref("scribe-agent"))])
+    assert "scribe-agent" in [m["id"] for m in mentions_of(hub).answerers(ref)]  # an agent that answers: said so
     c = lv.comment(jo, ref, "@scribe-agent please look", quote="IT only")
     s = lv.suggest(M(hub, "scribe-agent"), ref, c["id"], "body", "IT only", "nobody")["replies"][-1]
     assert hub.records.read("WikiPage", p["id"])["body"] == p["body"]
@@ -7003,6 +7124,169 @@ def test_today_is_the_practices_date_not_the_servers(hub, monkeypatch):
         time.tzset()
 
 
+def test_run_today_is_the_day_a_step_or_edge_is_done_not_the_day_its_run_began(quality):
+    """Rule: ``{{run.today}}`` in a step's or an edge's params, and in its conditions, is the practice's date when
+    that step or edge is done (``Engine._live_ctx``), not the day its run began, which the run keeps
+    (``ctx.run.today``). A document put up for review on 2 November and approved on 11 November is in force from
+    the 11th, and due for review a year after that, not after the day its review began."""
+    from test_module_workflows import open_run
+    hub = quality
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    hub.engine._now = _utc(2026, 11, 2, 15, 0)  # 11:00 in Halifax
+    d = hub.create_record(rana, "Document", {"title": "Sterile field", "body": "Keep it sterile.", "owner": "rana"})
+    ref = f"Document/{d['id']}"
+    run = open_run(hub, "dms-review", ref)
+    assert hub.engine.run(run["id"])["ctx"]["run"]["today"] == "2026-11-02"
+    hub.update_record(rana, ref, {"status": "in-review"})
+    hub.engine._now = _utc(2026, 11, 12, 2, 0)  # 22:00 on the 11th in Halifax: the practice's date, not UTC's
+    assert hub.engine._live_ctx(hub.engine.run(run["id"]))["run"]["today"] == "2026-11-11"
+    i = item_for(hub, run, "approve")
+    hub.engine.claim(amara, i)
+    hub.engine.decide(amara, i, "approve")
+    doc = hub.records.read(*ref.split("/", 1))
+    assert doc["status"] == "approved"
+    assert (doc["effective"], doc["review_by"]) == ("2026-11-11", "2027-11-11")
+    assert hub.engine.run(run["id"])["ctx"]["run"]["today"] == "2026-11-02"  # the day it began, as it was
+
+
+def test_a_step_done_keeps_its_doers_name_for_the_text_a_later_step_writes(quality):
+    """Rule: a step done keeps who did it as their id (``{{step.by}}``, for a member field) and as their name then
+    (``{{step.by_name}}``, for words a later step writes: "2026-11-30, Amara Okafor: approved"), never only the id."""
+    from test_module_workflows import open_run
+    hub = quality
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    d = hub.create_record(rana, "Document", {"title": "Sterile field", "body": "Keep it sterile.", "owner": "rana"})
+    ref = f"Document/{d['id']}"
+    run = open_run(hub, "dms-review", ref)
+    hub.update_record(rana, ref, {"status": "in-review"})
+    i = item_for(hub, run, "approve")
+    hub.engine.claim(amara, i)
+    hub.engine.decide(amara, i, "approve")
+    done = hub.engine.run(run["id"])["ctx"]["approve"]
+    assert (done["by"], done["by_name"]) == ("dr-amara", amara["name"])
+    assert hub.engine._render("{{approve.by_name}}: approved", hub.engine.run(run["id"])["ctx"]) == \
+        f"{amara['name']}: approved"
+
+
+def test_a_persons_move_out_of_an_automated_state_heads_what_it_set_going(quality):
+    """Rule: where a person moves a record out of a state its workflow only routes from (approved, Revise), the edge
+    the route then takes is that person's move (``ActivityMixin._moved_by_hand``): its banner is headed by it, with
+    who and when, never as following on from whatever moved the record before ("After “Signed as read”")."""
+    from test_module_workflows import open_run
+    hub = quality
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    d = hub.create_record(rana, "Document", {"title": "Sterile field", "body": "Keep it sterile.", "owner": "rana"})
+    ref = f"Document/{d['id']}"
+    run = open_run(hub, "dms-review", ref)
+    hub.update_record(rana, ref, {"status": "in-review"})
+    i = item_for(hub, run, "approve")
+    hub.engine.claim(amara, i)
+    hub.engine.decide(amara, i, "approve")
+    hub.update_record(rana, ref, {"status": "draft"})  # Revise, by hand
+    moves = hub.record_activity(rana, ref)
+    revised = [m for m in moves if m["edge"] == "revised"][-1]
+    assert revised["after_person"] is True and revised["who"] == "rana" and revised["at"], revised
+    assert hub.db.events.find_one({"seq": revised["seq"]})["action"] == "record.transitioned"
+
+
+READING = '''id = "Reading"
+key = "RDX"
+data_class = "clinical"
+date = "due_on"
+[[field]]
+name = "title"
+[[field]]
+name = "revision"
+type = "number"
+[[field]]
+name = "status"
+type = "choice"
+choices = ["open", "read", "withdrawn"]
+[[field]]
+name = "due_on"
+label = "Due"
+type = "date"
+show = "record.status != 'withdrawn'"
+[[field]]
+name = "readers"
+label = "Who must read it"
+type = "list"
+people = true
+[[field]]
+name = "why_withdrawn"
+label = "Why withdraw it"
+type = "text"
+by = "move"
+[[field]]
+name = "kept_by"
+label = "Kept by"
+by = "workflow"
+[lifecycle]
+field = "status"
+initial = "open"
+[[lifecycle.transition]]
+from = ["open"]
+to = "read"
+label = "Read"
+[[lifecycle.transition]]
+from = ["open"]
+to = "withdrawn"
+label = "Withdraw"
+asks = ["why_withdrawn"]
+'''
+
+
+def test_a_record_shows_each_field_as_its_type_says_of_it(hub):
+    """Rule: a field's ``show`` may be a condition over the record (``schema.shows``): where it does not hold, the
+    record's page, its peek and a list leave the field out, and its date (the type's ``date``) is not the record's date
+    then (``schema.record_date``: when it last changed); the value is kept. A field of role and member ids (``people =
+    true``) reads as the roles' and the people's names. A field only a move or a workflow writes (``by``) is never
+    named under "Not filled in", nor on the edit form. A board grouped by anything but a lifecycle keeps a written
+    value as it is (SOP-110 is not "SOP 110") and says a code in words, and a number on a card says its column."""
+    from practicehub import schema
+    from practicehub.web.server import App
+    from test_view_numbers import _show, _type
+    _type(hub, READING, "Reading")
+    rana = M(hub, "dr-amara")  # a physician: writes and reads clinical records
+    rt, app = hub.record_type("Reading"), App(hub, dev=False)
+    app._local.me = rana
+    kept = hub.create_record(rana, "Reading", {"title": "SOP-110 Complaint handling", "revision": 5, "status": "open",
+                                               "due_on": "2026-12-30", "readers": ["physician", "jo"]})
+    gone = hub.create_record(rana, "Reading", {"title": "SOP-111 Recalls", "due_on": "2026-12-29"})
+    hub.update_record(rana, f"Reading/{gone['id']}", {"status": "withdrawn", "why_withdrawn": "SOP-112 replaced it"})
+
+    def details(rec, **q):
+        page = app.page_record({"me": rana, "query": q, "path": f"/records/Reading/{rec['id']}"}, "Reading", rec["id"])
+        return page, re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", page.split("<table class='kv'>", 1)[1]
+                                                   .split("</table>", 1)[0]))
+    page, shown = details(kept)
+    assert "Due 2026-12-30" in shown and "Physician" in shown and hub.member("jo")["name"] in shown, shown
+    assert "physician" not in shown and " jo " not in f" {shown} "
+    assert "Why withdraw it" not in shown and "Kept by" not in shown  # nobody's to fill in
+    page, shown = details(gone)
+    assert "Due" not in shown and "2026-12-29" not in shown, shown  # withdrawn: why, not by when
+    assert "Why withdraw it SOP-112 replaced it" in shown and "Kept by" not in shown
+    assert "Not filled in Revision, Who must read it" in shown  # anyone may fill those in
+    assert "2026-12-29" not in app.record_words_html(hub.records.read("Reading", gone["id"]))
+    stored = hub.records.read("Reading", gone["id"])
+    assert stored["due_on"] == "2026-12-29"  # kept: only not shown
+    assert schema.record_date(rt, stored) == stored["meta"]["lastUpdated"]
+    assert schema.record_date(rt, hub.records.read("Reading", kept["id"])) == "2026-12-30"
+    listed = app.page_records({"me": rana, "query": {}, "path": "/records/Reading"}, "Reading")
+    assert "2026-12-29" not in listed
+    edit = app.page_record({"me": rana, "query": {"edit": "1"}, "path": f"/records/Reading/{kept['id']}"}, "Reading",
+                           kept["id"])
+    assert 'name="title"' in edit and 'name="why_withdrawn"' not in edit and 'name="kept_by"' not in edit
+    from practicehub.workflows import DefinitionError
+    for cond in ("record.status ==", "no"):  # broken, or reads nothing of the record
+        with pytest.raises(DefinitionError, match="show is true or false, or a condition over record"):
+            schema.parse(READING.replace("show = \"record.status != 'withdrawn'\"", f'show = "{cond}"'))
+    w = _show(hub, "dr-amara", kind="board", type="Reading", group_by="title", columns=["title", "revision", "due_on"])
+    board = re.sub(r"<[^>]+>", " ", app.view_widget({"me": rana, "query": {}, "path": "/"}, rana, w, live=False))
+    assert "SOP-110 Complaint handling" in board and "SOP 110" not in board, board
+    assert "Revision 5" in board and "2026-12-30" in board
+
+
 def test_a_due_time_is_the_right_instant(hub):
     """A step due in 4 hours, started at 20:30 in Halifax, is due at 04:30 UTC the next day, and is overdue by
     the practice's clock exactly then (not four hours early or late)."""
@@ -7739,6 +8023,84 @@ def test_record_update_appends_one_entry_per_pass_and_never_an_empty_one():
     assert any("append is a table" in p for p in exc.value.problems)
 
 
+def test_an_update_that_only_clears_what_the_record_never_had_changes_nothing_and_is_not_told(quality):
+    """Rule: a workflow's record.update that would only clear values the record does not hold (a review approved
+    that was never sent back clears why it was sent back) changes nothing: no new version, and neither the move that
+    ran it on the record's page nor its history tells it. Clearing a value the record holds is a change, made and
+    told."""
+    from test_qms import open_run
+    hub = quality
+    hub.authz.write([("role:top-management", "assignee", member_ref("noor"))])
+    rana, noor = M(hub, "rana"), M(hub, "noor")
+    today = hub.engine.now().date().isoformat()
+
+    def held(title):
+        r = hub.create_record(rana, "ManagementReview", {
+            "title": title, "period_from": "2026-01-01", "period_through": "2026-06-30",
+            "inputs": [{"topic": "feedback", "summary": "Good."}],
+            "outputs": [{"decision": "Hire a second auditor", "kind": "resources"}]})
+        ref = f"ManagementReview/{r['id']}"
+        hub.update_record(rana, ref, {"status": "held", "held_on": today, "attendees": ["rana", "noor"]})
+        return ref
+
+    def decide(ref, outcome, comment=""):
+        g = item_for(hub, open_run(hub, "qms-management-review", ref), "approve")
+        hub.engine.claim(noor, g)
+        hub.engine.decide(noor, g, outcome, comment)
+
+    def version(ref):
+        return int(hub.records.read(*ref.split("/"))["meta"]["versionId"])
+
+    def told(ref):  # what each move ran, on the record's page and in its history
+        page = [s["title"] for m in hub.record_activity(rana, ref) for s in m["ran"]]
+        history = [s["title"] for st in hub.record_journey(rana, ref)["stages"] for m in st["moves"]
+                   for s in m["steps"]]
+        return page, history
+
+    clear = "No longer returned"
+    ref = held("Never sent back")
+    before = version(ref)
+    decide(ref, "approve")
+    rec = hub.records.read(*ref.split("/"))
+    assert rec["status"] == "approved" and not rec.get("returned_because")
+    assert version(ref) == before + 1  # the move, and nothing more
+    page, history = told(ref)
+    assert clear not in page and clear not in history
+    # sent back, prepared and held again, then approved: the reason it was sent back is cleared, and that is told
+    ref = held("Sent back once")
+    decide(ref, "return", "Say who the auditor reports to")
+    assert hub.records.read(*ref.split("/"))["returned_because"] == "Say who the auditor reports to"
+    hub.update_record(rana, ref, {"status": "held"})
+    before = version(ref)
+    decide(ref, "approve")
+    rec = hub.records.read(*ref.split("/"))
+    assert rec["status"] == "approved" and not rec.get("returned_because") and version(ref) == before + 2
+    page, history = told(ref)
+    assert clear in page and clear in history
+
+
+def test_who_did_a_step_is_named_in_a_sentence_and_stays_their_id_where_it_is_the_value(hub):
+    """Rule: ``{{<step>.by}}`` inside a sentence a workflow writes on a record ("{{run.today}}, {{review.by}}: ...",
+    a CAPA's actions, a design review) names that member the way a reader knows them, as the engine renders every
+    step's params. Where it is the value itself, sits only beside other placeholders, or is part of a reference
+    (``Practitioner/{{sign.by}}``), it stays the member's id, as a member field or a reference needs."""
+    from practicehub.workflows import render
+    ctx = {"review": {"by": "ines", "comment": "Fine."}, "sign": {"by": "omar"}, "run": {"today": "2026-11-30"}}
+    names = {"ines": "Ines Doucet", "omar": "Omar Haddad"}.get
+    assert render("{{run.today}}, {{review.by}}: {{review.comment}}", ctx, names) == "2026-11-30, Ines Doucet: Fine."
+    assert render("{{review.by}}", ctx, names) == "ines"
+    assert render("{{review.by}}{{sign.by}}", ctx, names) == "inesomar"
+    assert render("Practitioner/{{sign.by}}", ctx, names) == "Practitioner/omar"
+    assert render({"owner": "{{review.by}}", "notes": ["Checked by {{sign.by}}."]}, ctx, names) == {
+        "owner": "ines", "notes": ["Checked by Omar Haddad."]}
+    assert render("Checked by {{sign.by}}.", ctx) == "Checked by omar."  # given no names: as it was
+    assert render("Due {{run.today + 1d}}, {{review.comment}}", ctx, names) == "Due 2026-12-01, Fine."
+    # the engine renders a step's params so, by the member's name; one it does not know stays as it is
+    said = hub.engine._render({"note": "{{act.by}}: done", "owner": "{{act.by}}"}, {"act": {"by": "rana"}})
+    assert said == {"note": f"{M(hub, 'rana')['name']}: done", "owner": "rana"}
+    assert hub.engine._render("{{act.by}}: done", {"act": {"by": "nobody"}}) == "nobody: done"
+
+
 def test_work_nobody_may_take_is_never_blocked_unseen(hub):
     """An open task or decision whose role is held, but only by people separation of duties keeps out of it, is
     reported with each of them and why (``blocked_holders``); a notice, work with no role, and work someone may take
@@ -8224,6 +8586,26 @@ def test_a_move_that_does_a_step_gives_the_work_it_sets_going_to_the_people_its_
     assert hub.engine.item(item_for(hub, run, "file"))["assignee"] == "dr-liam"
 
 
+def test_a_step_s_moves_are_a_person_s_by_hand_never_an_agent_s(hub):
+    """Rule: the states an open step lists in ``moves`` (a correction, stepping out: Lost, Doing) are a person's to
+    move the record to, by hand. An agent holding the step's role does the work and makes only the moves of its own
+    edges, by its answer: a hand move to one of them, on the record's page or by an edit, is refused to it in words,
+    even one whose approved profile lets it write records directly. A person with the role makes it as before."""
+    _jobs(hub)
+    amara = M(hub, "dr-amara")
+    hub._create_member(amara, {"id": "job-agent", "kind": "agent", "name": "Job agent", "sponsor": "dr-amara",
+                               "roles": ["physician"], "profile": {"model": "standin", "direct_writes": True}})
+    agent = M(hub, "job-agent")
+    ref, run = _job(hub)
+    for move in (lambda: hub.move_record(agent, ref, "doing"),
+                 lambda: hub.update_record(agent, ref, {"status": "doing"})):
+        with pytest.raises(Denied, match="a person's to do, by hand"):
+            move()
+    assert hub.records.read(*ref.split("/"))["status"] == "open"
+    hub.move_record(amara, ref, "doing")
+    assert hub.records.read(*ref.split("/"))["status"] == "doing"
+
+
 def test_a_move_that_does_a_step_is_judged_on_the_record_it_found_not_on_what_its_own_write_fills(hub):
     """Rule: a step that is not for the record's editors (``not_by = ["record.editors"]``), done by a move, is refused
     to whoever wrote or changed the record before that move. The fields the move itself writes (what it asks for,
@@ -8525,6 +8907,8 @@ def test_nothing_written_over_nothing_is_no_change_and_the_history_tells_none(hu
 def test_a_value_reads_as_a_person_writes_it_while_what_leaves_the_hub_stays_exact(hub):
     """Rule: a page says a value as a person writes it; what leaves the hub keeps it exact. ``decimals.words`` keeps
     the two places of an amount (12.30) and drops the zeros that only pad any other (200.000 is 200, 2.500 is 2.5),
+    and those of a measure in a unit even at two places (a tolerance of 0.00 % is 0 %, of 2.50 % is 2.5 %; a
+    currency's three capitals, CAD, are money's),
     where ``decimals.text`` keeps every place; ``schema.words`` says a number so. A view's cell says a reference by
     its record's key and title (``views.ref_words``) to
     a reader who may read it, a member by name, true and false as Yes and No
@@ -8537,6 +8921,8 @@ def test_a_value_reads_as_a_person_writes_it_while_what_leaves_the_hub_stays_exa
     from test_view_numbers import _sale, _show, _types
     assert [decimals.words(Decimal(x)) for x in ("12.30", "200.000", "2.500", "0.005", "100", "-1.50")] == \
         ["12.30", "200", "2.5", "0.005", "100", "-1.50"]
+    assert [decimals.words(Decimal(x), "%") for x in ("0.00", "2.50", "12.30")] == ["0", "2.5", "12.3"]
+    assert decimals.words(Decimal("200.00"), "CAD") == "200.00"  # money in its currency keeps its cents
     assert decimals.text(Decimal("200.000")) == "200.000" and schema.words(Decimal("200.000")) == "200"
     _types(hub)
     acc = hub.create_record(M(hub, "sam"), "Account", {"name": "Front till"})  # billing writes accounts
@@ -10927,6 +11313,63 @@ def test_a_moves_check_reads_only_records_whose_reference_field_points_at_it(hub
     assert any("read as linked.<type>.<its reference field>.*" in p for p in problems("count(linked.Note) > 0"))
     assert any("read only by a move's check" in p for p in problems("count(linked.Note.about.*) > 0", move=False))
     assert hub.propose("type", rana, DOSSIER + DOSSIER_LINKED)
+
+
+DOSSIER_CODE = '''[[lifecycle.transition.check]]
+code = "practice.titled"
+when = "record.title != 'exempt'"
+'''
+
+
+def test_a_move_s_check_may_be_code_that_reads_the_practice_and_one_not_loaded_refuses_the_move(hub, monkeypatch):
+    """A move's check may name code (``code``: ``CHECKS`` in a pack's or module's pack.py) for a rule a condition
+    cannot say, such as one the practice sets: it is given the record as it would be once moved (by its fields'
+    names), the hub to read the practice's settings, and the record's type, and says what does not hold in its own
+    words. ``when`` limits it. A check that is not loaded refuses the move rather than let it through unchecked. Only
+    a move's check names code, and one that does has no must or message of its own."""
+    rana, jo = M(hub, "rana"), M(hub, "jo")
+    _type(hub, DOSSIER + DOSSIER_CODE, "Dossier")
+    d = f"Dossier/{hub.create_record(jo, 'Dossier', {'title': 'Year end'})['id']}"
+    with pytest.raises(Denied, match=re.escape("to move a dossier to done: it cannot be checked now "
+                                               "(practice.titled): the code that checks it is not running")):
+        hub.move_record(jo, d, "done")
+    seen = []
+
+    def titled(record, hub, record_type):  # a pack's code: reads, never writes
+        seen.append((record["title"], record["status"], record_type.id))
+        want = hub.practice.get("titles") or []
+        return [f"its title is one of {' or '.join(want)}"] if want and record["title"] not in want else []
+
+    monkeypatch.setitem(hub.pack.checks, "practice.titled", titled)
+    assert hub.move_record(jo, d, "done")["status"] == "done"  # the practice names no titles
+    assert seen == [("Year end", "done", "Dossier")] * len(seen) and seen
+    hub.db.set_setting("practice", {**hub.db.get_setting("practice"), "titles": ["Half year", "Quarter"]})
+    d = f"Dossier/{hub.create_record(jo, 'Dossier', {'title': 'Year end'})['id']}"
+    refused = "to move a dossier to done: its title is one of Half year or Quarter"
+    with pytest.raises(Denied, match=re.escape(refused)):
+        hub.move_record(jo, d, "done")
+    with pytest.raises(Invalid, match=re.escape(refused)):
+        hub.update_record(HUB_ITSELF, d, {"status": "done"})
+    assert [(m["to"], m["why"]) for m in hub.transition_screen(jo, d)["may_not"]] == [("done", refused)]
+    hub.update_record(jo, d, {"title": "Quarter"})
+    assert hub.move_record(jo, d, "done")["status"] == "done"
+    exempt = f"Dossier/{hub.create_record(jo, 'Dossier', {'title': 'exempt'})['id']}"
+    assert hub.move_record(jo, exempt, "done")["status"] == "done"  # its when does not hold
+
+    def problems(body, *, move=True):
+        with pytest.raises(Invalid) as e:
+            hub.propose("type", rana, DOSSIER + body if move else DOSSIER.replace("[lifecycle]", body + "[lifecycle]"))
+        return e.value.problems
+
+    at = "lifecycle.transition to 'done': check 1: "
+    assert any("code is named only by a move's check" in p
+               for p in problems('[[check]]\ncode = "practice.titled"\n', move=False))
+    assert any(at + "a check that names code says itself what does not hold" in p
+               for p in problems('[[lifecycle.transition.check]]\ncode = "practice.titled"\nmessage = "m"\n'))
+    assert any(at + "code names a check in a pack's or module's pack.py (CHECKS)" in p
+               for p in problems('[[lifecycle.transition.check]]\ncode = ""\n'))
+    assert any(at + "when: record.nope: there is no field 'nope'" in p
+               for p in problems('[[lifecycle.transition.check]]\ncode = "practice.titled"\nwhen = "record.nope == 1"\n'))
 
 
 JOB_CHECKED =JOB.replace('requires = ["outcome"]\n', 'requires = ["outcome"]\n[[lifecycle.transition.check]]\n'

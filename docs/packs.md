@@ -451,6 +451,19 @@ The field must be a reference that can point at this type. Both are read for the
 the mover is told only the message. A record's own `[[check]]` reads neither: a part, or a record pointing at it, is
 written apart from it. A workflow's edge into the state keeps the same checks.
 
+A rule a condition cannot say, such as one that reads the practice's settings, is a move's check that names code: a
+function in the `pack.py` of the pack or module that brings it (`CHECKS`, below). It says itself what does not hold, so
+it has no `must` or `message`; `when` still limits it. qms holds a management review to the inputs the practice names
+(`[practice.qms] review_inputs_required`) this way:
+
+```toml
+[[lifecycle.transition.check]]
+code = "qms.review-inputs"        # "to move a management review to approval: ... (not yet: Feedback, Audits)"
+```
+
+A check that is not loaded (its code waits for review, or nothing brings it) refuses the move: it is never made
+unchecked. Only a move's check names code.
+
 A move can also record who made it and when (`stamp`):
 
 ```toml
@@ -587,7 +600,9 @@ measure = "sum(lines.*.amount_in - lines.*.amount_out)"
 
 Sign-offs (`source = "signatures"`) list each signature on a record and each signed gate or hold decision: `at`,
 `by` (the person), `meaning`, `record`, `type`, `title`, `version`, `comment`, and, in a table or list, `current`
-(whether it still covers the record as it is now; not filtered or charted on). A chart or line of sign-offs counts
+(whether it still covers the record as it is now; not filtered or charted on). One that no longer does says which
+version was signed and what changed after it, as the record's Signatures tab does ("No: signed version 3, before
+Lines changed"; `Hub.signed_covers`). A chart or line of sign-offs counts
 them (`group_by = "by"`, `x = "at:month"`). The newest 5000 are read, and a record withheld from the reader as a
 whole is left out, with a note saying how many.
 
@@ -677,6 +692,7 @@ Everything is optional. These module-level names are picked up:
 | `ACTIONS = {"name": fn(engine, run, step, params, actor)}` | deterministic actions for automation steps |
 | `PROVIDERS = {"name": fn(engine, run, step, member)}` | computed context (`provider:<name>`) |
 | `GUARDS = {"skill-id": fn(values, ctxview) -> [problems]}` | extra checks on any answer for that skill, from a person or an agent. `ctxview` is what the answerer was shown (`context`, `run`, `step`, `item`), and `by`: who answers (`id`, and `kind`, `person` or `agent`), for a rule that holds an agent only. A guard that takes `hub` is given the hub, to check against what the practice has on file (its rates, its settings); it reads, never writes. A prompt block is guarded by `"block:<id>"`, or by its `extends` skill's guard |
+| `CHECKS = {"id": fn(record) -> [problems]}` | a move's check that is code (`[[lifecycle.transition.check]] code = "<id>"`): given the record as it would be once moved (its fields, by name), it says in words what does not hold. One that takes `hub` is given the hub, to read the practice's settings and what it has on file (it reads, never writes); `today`, the practice's date; `record_type`, the record's type. One not loaded refuses the move |
 | `STANDINS = {"skill-id": fn(ctx) -> {answer, escalate, reason}}` | deterministic answers, so tests and a demo's past need no model (`ModelGateway(hub, scripted=True)`). `"block:<id>"` answers a prompt block, `"mention"` an agent's reply where it is mentioned (`fn(ctx) -> {body}`; `ctx` is what it was given there: `mention`, `record`, `thread`), and `"chat"` an agent's next move in a chat (`fn(ctx) -> {text, calls: [{name, args}]}`; `ctx` has the chat's `messages`, the `tools` by name and the `system` prompt) |
 | `demo(hub)` | demo records and runs, for `init --demo` |
 | `DEMO_REPLACES = ["inventory", ...]` | modules whose own demos (written for any practice) are not run beside the practice's: its `demo` makes their records itself, as that practice keeps them |
@@ -692,7 +708,7 @@ Everything is optional. These module-level names are picked up:
 
 A pack whose code outgrows one file puts more of it in `lib/<name>.py`, a module a file. Each runs first, in name
 order, as a module of its own, and sees `pack` (pack.py's module, for its helpers, at call time) and `lib`. pack.py
-runs last and reaches them as `lib.<name>`, so its `ACTIONS` and `GUARDS` may name their functions
+runs last and reaches them as `lib.<name>`, so its `ACTIONS`, `GUARDS` and `CHECKS` may name their functions
 (`"ledger.post": lib.ledger.post`). One hash covers pack.py and every `lib/` file. Only the bytes that were hashed
 run, and a change to any of them is reviewed as a change to pack.py is. A custom overlay brings neither.
 
