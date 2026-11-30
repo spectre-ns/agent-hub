@@ -9075,6 +9075,100 @@ def test_work_set_going_is_offered_only_to_people_it_would_let_take_it_and_a_bar
     assert hub.engine.eligibility(paul, review)[0] and not hub.engine.eligibility(june, review)[0]
 
 
+# A vendor proposed is approved by a physician, two ways as the policy its move reads says: by someone other than
+# whoever wrote it (second), or by them too. {head} is how a run comes to walk the move to proposed: started by it,
+# the policy read on the start edge, or walking it already, read on the edge out of draft.
+VENDOR = """id = "Vendor"
+data_class = "visits"
+{top}
+[[field]]
+name = "title"
+required = true
+[[field]]
+name = "status"
+type = "choice"
+choices = ["draft", "proposed", "approved"]
+[lifecycle]
+field = "status"
+initial = "draft"
+[[lifecycle.transition]]
+from = ["draft"]
+to = "proposed"
+label = "Propose"
+"""
+VENDOR_FLOW = """id = "vendor-flow"
+title = "Approve a vendor"
+record = "Vendor"
+{head}
+[[state]]
+id = "proposed"
+[[state.work]]
+id = "approve"
+title = "Approve the vendor"
+kind = "gate"
+role = "physician"
+meaning = "I approve this vendor"
+when = "policy.signoff == 'second'"
+not_by = ["record.editors"]
+[[state.work]]
+id = "approve-own"
+title = "Approve the vendor"
+kind = "gate"
+role = "physician"
+meaning = "I approve this vendor"
+when = "policy.signoff != 'second'"
+[[edge]]
+id = "approve"
+from = "proposed"
+to = "approved"
+[[edge]]
+id = "send-back"
+from = "proposed"
+to = "draft"
+[[state]]
+id = "approved"
+"""
+POLICY = '[[{on}.do]]\nid = "policy"\ntitle = "Read the policy"\naction = "context.set"\nparams = {{ signoff = "second" }}\n'
+VENDOR_STARTED = '[start]\nto = "proposed"\n' + POLICY.format(on="start") + '[[state]]\nid = "draft"\n'
+VENDOR_WALKED = ('[start]\nto = "draft"\n[[state]]\nid = "draft"\n[[state.work]]\nid = "write"\n'
+                 'title = "Write it and propose it"\nkind = "wait"\nuntil = "record.status != \'draft\'"\n'
+                 '[[edge]]\nid = "propose"\nfrom = "draft"\nto = "proposed"\n' + POLICY.format(on="edge"))
+
+
+@pytest.mark.parametrize("walked", [False, True])
+def test_work_a_move_s_own_automations_decide_goes_to_the_person_chosen_whichever_way_they_decide(hub, walked):
+    """Rule: what the run walking a move has not made yet (the move's own automations: the policy its edge reads) is
+    read as not there when the move asks who does the work it sets going (``Hub.move_assignments``). Work whose
+    condition reads it may go either way, so the same work written another way (same title and role, at the same
+    state, its condition reading it too) is asked in the same question, under each of its ``keys``: the person
+    chosen, under any of them, is given whichever one the move sets going (``Engine.pick_problems``), never the
+    role, and only those every way would let take it are offered, the others barred with why: in the run walking
+    the record, or in the one the move starts, as its mover starts it."""
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    _type(hub, VENDOR.format(top=""), "Vendor")
+    hub.approve_workflow(amara, "vendor-flow", hub.propose_workflow(
+        rana, VENDOR_FLOW.format(head=VENDOR_WALKED if walked else VENDOR_STARTED), "vendors")["version"])
+    _type(hub, VENDOR.format(top='workflow = { id = "vendor-flow", when = "record.status in %s" }'
+                             % (["draft", "proposed"] if walked else ["proposed"])).replace(
+        'initial = "draft"', 'initial = "draft"\nabandoned = { proposed = "draft" }'), "Vendor")
+    ref = f"Vendor/{hub.create_record(amara, 'Vendor', {'title': 'Harbour Surgical'})['id']}"
+    assert bool(hub.engine.runs(record=ref)) == walked
+    (need,) = hub.move_assignments(ref, "proposed", amara)
+    assert (need["key"], need["keys"], need["title"]) == \
+        ("vendor-flow/approve-own", ["vendor-flow/approve-own", "vendor-flow/approve"], "Approve the vendor")
+    # whoever wrote it may not approve it if the policy says second, so she is not offered it either way
+    assert [m["id"] for m in need["people"]] == ["dr-liam"]
+    assert [(b["id"], b["why"]) for b in need["barred"]] == \
+        [("dr-amara", "whoever wrote or changed this record does not also approve it")]
+    with pytest.raises(Invalid, match="“Approve the vendor” may not go to Dr. Amara Okafor"):
+        hub.move_record(amara, ref, "proposed", assign={"vendor-flow/approve-own": "dr-amara"}, assign_required=True)
+    pick = {"vendor-flow/approve" if walked else "vendor-flow/approve-own": "dr-liam"}  # under either key
+    hub.move_record(amara, ref, "proposed", assign=pick, assign_required=True)
+    run = next(r for r in hub.engine.runs(record=ref) if r["status"] == "running")
+    assert run["steps"]["approve-own"]["state"] == "skipped"
+    assert hub.engine.item(item_for(hub, run, "approve"))["assignee"] == "dr-liam"   # not "Waiting for Physician"
+
+
 def test_a_member_field_names_a_person_unless_it_says_an_agent_may_be_chosen(hub):
     """Rule: a ``member`` field (and a table's member column) names a person: a write by hand that puts an agent, a
     service or the hub's own automation there is refused in words, and its picker offers only active people (and
@@ -9502,6 +9596,126 @@ def test_a_journey_folds_what_the_viewer_may_not_read_and_never_names_the_edge_a
     assert "Book it soon" not in blob and "ordinary slot" not in blob and noor["name"] not in blob
     assert [m["label"] for m in hub.record_activity(jo, visit) if m["edge"] == "book-it-soon"] == [""]
     assert [m["label"] for m in hub.record_activity(amara, visit) if m["edge"] == "book-it-soon"] == ["Book it soon"]
+
+
+# ------------------------------------------------------------------ what a decision says follows it
+FOLLOWS = '''id = "follows"
+title = "Follows"
+record = "Patient"
+[trigger]
+starters = ["front-desk"]
+[start]
+to = "review"
+[[state]]
+id = "review"
+[[state.work]]
+id = "decide"
+kind = "gate"
+title = "Decide it"
+role = "physician"
+meaning = "I decided it"
+[[edge]]
+id = "accept"
+from = "review"
+to = "accepted"
+[[edge.do]]
+id = "hold"
+title = "Hold it"
+action = "context.set"
+params = { ok = true, items = ["a", "b"] }
+[[edge.do]]
+id = "refused"
+title = "Return it: it could not be held"
+action = "context.set"
+when = "not hold.ok"
+to = "returned"
+[[edge.do]]
+id = "fan"
+title = "Open each of its items"
+action = "context.set"
+when = "hold.ok and record.gender != 'none'"
+for_each = "{{hold.items}}"
+params = { item = "{{each}}" }
+[[edge.do]]
+id = "noted"
+title = "Note that its items are open"
+action = "context.set"
+when = "hold.ok and fan.each != null"
+params = { noted = true }
+[[edge.do]]
+id = "stale"
+title = "Note it on a record that has no gender"
+action = "context.set"
+when = "record.gender == 'none'"
+[[edge]]
+id = "decline"
+from = "review"
+to = "returned"
+[[state]]
+id = "accepted"
+label = "Accepted"
+[[state.work]]
+id = "follow-up"
+kind = "task"
+title = "Follow it up"
+role = "nurse"
+[[state.work.fields]]
+name = "done"
+type = "boolean"
+[[state]]
+id = "returned"
+label = "Returned"
+[[state.work]]
+id = "rework"
+kind = "task"
+title = "Rework it"
+role = "practice-manager"
+[[state.work.fields]]
+name = "done"
+type = "boolean"
+[[edge]]
+id = "followed"
+from = "accepted"
+to = "closed"
+[[edge]]
+id = "reworked"
+from = "returned"
+to = "closed"
+[[state]]
+id = "closed"
+'''
+
+
+def test_what_a_decision_says_follows_it_is_read_as_if_its_move_goes_through(hub):
+    """Rule: what a decision's dialog says follows an outcome, and whom it asks to choose for (``assignments_needed``,
+    refused without them), is read as if the move goes through (``Engine.outcome_follows``, ``Engine._as_made``). An
+    edge automation's output is not made before the decision, so it is taken as made, unless that would divert the
+    record from where the edge goes: what runs only when an earlier step failed (``not hold.ok``), and the work
+    waiting where it would send the record, is not said to follow nor asked for; what runs only when it worked
+    (``hold.ok``, a ``for_each`` with a ``when``) is, with the work where the edge goes. A ``when`` already false on
+    the record is not said to follow. The run then does what the dialog said."""
+    jo, rana, amara = M(hub, "jo"), M(hub, "rana"), M(hub, "dr-amara")
+    p = hub.propose_workflow(jo, FOLLOWS, "follows")
+    hub.approve_workflow(rana, "follows", p["version"])
+    pat = "Patient/" + hub.records.search("Patient", limit=1)[0]["id"]
+    assert hub.records.read(*pat.split("/")).get("gender") != "none"
+    run = hub.engine.run(hub.engine.start(jo, "follows", record=pat)["id"])
+    step = hub.workflow("follows")[0].step("decide")
+    titles = lambda outcome: [s.title for s in hub.engine.outcome_follows(run, step, outcome)]  # noqa: E731
+    assert titles("accept") == ["Hold it", "Open each of its items", "Note that its items are open",
+                                "Move to Accepted", "Follow it up"]
+    assert titles("decline") == ["Move to Returned", "Rework it"]
+    assert [n["key"] for n in hub.engine.assignments_needed(run, step, "accept", amara)] == ["follows/follow-up"]
+    assert [n["key"] for n in hub.engine.assignments_needed(run, step, "decline", amara)] == ["follows/rework"]
+    iid = item_for(hub, run, "decide")
+    with pytest.raises(Invalid, match="choose who does “Follow it up”") as no:
+        hub.engine.decide(amara, iid, "accept", "", assign={}, assign_required=True)
+    assert "Rework it" not in str(no.value)
+    hub.engine.decide(amara, iid, "accept", "", assign={"follows/follow-up": "noor"}, assign_required=True)
+    run = hub.engine.run(run["id"])
+    assert run["at"] == "accepted" and run["steps"]["refused"]["state"] == "skipped"
+    assert [o["item"] for o in run["ctx"]["fan"]["each"]] == ["a", "b"] and run["ctx"]["noted"] == {"noted": True}
+    assert hub.engine.item(item_for(hub, run, "follow-up"))["assignee"] == "noor"
 
 
 # ------------------------------------------------------------------ what an agent's model thought
