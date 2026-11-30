@@ -24,6 +24,7 @@ import tomllib
 from .. import blocks as blockmod
 from .. import expr
 from .. import export as exportmod
+from .. import fields as fieldmod
 from .. import pack as packmod
 from .. import schema
 from .. import workflows as wfmod
@@ -2281,7 +2282,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         prefill = dict(ctx.get("draft") or {})
         prefill.update(self._form_output(kept))
         fields = "".join(self._field(f, ctx["choices"].get(f["name"]), prefill.get(f["name"]))
-                         for f in ctx["fields"] if f["name"] != "outcome" or not step.outcomes)
+                         for f in ctx["fields"] if (f["name"] != "outcome" or not step.outcomes)
+                         and fieldmod.asked(f, outcome))  # only what this way of ending it asks
         label = self.outcome_word(step, outcome) if outcome else "Done"
         about = self.hub.run_title(me, run)
         follows = eng.outcome_follows(run, step, outcome) if outcome else []

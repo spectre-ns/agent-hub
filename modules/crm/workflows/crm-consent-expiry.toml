@@ -42,21 +42,28 @@ kind = "task"
 role = "relationship-manager"
 assign_to = "{{record.account_owner}}"
 persons_only = true
-due = "30d"
+# due as it lapses: by the end of its last day (it lapses on the day two years on, when the hub refuses it)
+due = "{{record.consent_date + 2y}} - 1d"
 escalate_to = "relationship-manager"
 context = ["record:directory"]
 instructions = """This contact's implied consent to commercial messages lapses in under 30 days, two years after it
-was given. Ask them for express consent and record how they gave it, or note a new business dealing that implies it
-afresh (its date and what it was), or let it lapse: after that, the hub sends them no commercial message."""
+was given. Ask them for express consent and record when and how they gave it, or note a new business dealing that
+implies it afresh (its date and what it was), or let it lapse: after that, the hub sends them no commercial message."""
+# asked, and required, only when it is renewed: letting it lapse records nothing
 [[state.work.fields]]
 name = "date"
 label = "Given on"
 type = "date"
-help = "express or implied: when it was given"
+required = true
+outcomes = ["express", "implied"]
+help = "the day they said yes, or the day of the new dealing"
 [[state.work.fields]]
 name = "source"
 label = "How it was given"
 type = "string"
+required = true
+outcomes = ["express", "implied"]
+help = "their email reply, a signed form, or the new dealing"
 
 [[edge]]
 id = "express"
@@ -67,7 +74,6 @@ to = "renewed"
 [[edge.do]]
 id = "record-consent"
 title = "Record the consent"
-when = "renew.date != null and renew.source != null"
 action = "record.update"
 [edge.do.params]
 ref = "{{run.record}}"
@@ -86,7 +92,6 @@ to = "renewed"
 [[edge.do]]
 id = "record-implied"
 title = "Record the renewed implied consent"
-when = "renew.date != null and renew.source != null"
 action = "record.update"
 [edge.do.params]
 ref = "{{run.record}}"

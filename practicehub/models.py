@@ -78,6 +78,7 @@ import time
 import urllib.error
 import urllib.request
 from . import decimals
+from .fields import when_asked
 
 ANTHROPIC_VERSION = "2026-10-21"
 DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5"
@@ -411,7 +412,8 @@ def build_prompt(agent: dict, ctx: dict, practice: str = "the practice", rules=(
     if step["kind"] == "gate":
         parts.append(f"This is a decision. Choose one outcome of: {', '.join(step['outcomes'])}. "
                      f"Your decision means: {step.get('meaning') or 'as stated'}.")
-    fields = "\n".join(f"- {f['name']} ({f['type']}{', required' if f.get('required') else ''})"
+    fields = "\n".join((f"- {f['name']} ({f['type']}{', required' if f.get('required') else ''})"
+                        if f.get("outcomes") is None else f"- {f['name']} ({f['type']}) {when_asked(f)}")
                        + (f": {f['help']}" if f.get("help") else "") for f in ctx["fields"])
     parts.append("Fields to fill:\n" + fields)
     if ctx.get("choices"):

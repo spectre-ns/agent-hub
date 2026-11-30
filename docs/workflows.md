@@ -694,8 +694,9 @@ A task or gate may have `due = "2d"` (or `"4h"`, `"30m"`): when it passes, the i
 Work that is due by a date the record holds says so, written as a wait's `at` is: `due = "{{record.due}}"` or
 `due = "{{record.due}} - 2d"`. A date is due at the end of that day in the practice's time zone, a time as it is,
 then moved by the duration; it is worked out as the work opens, so the work says the date its record does (a report
-due on the 26th is reviewed by the 24th and filed by the 26th, not "in 2 days"). A record with no date there gives
-the work no due time.
+due on the 26th is reviewed by the 24th and filed by the 26th, not "in 2 days"). The placeholder may move the date
+as any may: `due = "{{record.consent_date + 2y}} - 1d"` is due by the end of the last day an implied consent given
+then still holds. A record with no date there gives the work no due time.
 
 ```toml
 [deadline]
@@ -872,10 +873,13 @@ parentheses.
 The types are `string`, `text`, `number`, `boolean`, `date`, `datetime`, `choice` (with `choices = [...]` or
 `choices_from = "<context entry>"`), `list` and `member`. The options are `required`, `default`, `help`, `min`, `max`
 and `max_length`; a choice may give `labels` (each value in words), and a `member` field `roles` (only holders of one
-may be picked: an answer naming anyone else is refused). A field answering one of the record's own fields takes that
-field's label when it gives none of its own, so a draft, and an earlier step's answer where a later step reads it,
-read as the record does; an action's answer, which names no fields, is said by the record's own fields it shares. A
-choice that decides where the record goes is better written as edges out of the state.
+may be picked: an answer naming anyone else is refused). On a task with outcomes (a state with several edges out: the
+edge ids), a field may name the `outcomes` that ask it, e.g. `outcomes = ["reached"]`: only those ways of ending it show
+the field in their dialog and, if it is `required`, refuse an answer without it; any other way it is neither asked nor
+taken, whatever is sent. Naming a way the task does not end is refused. A field answering one of the record's own fields
+takes that field's label when it gives none of its own, so a draft, and an earlier step's answer where a later step
+reads it, read as the record does; an action's answer, which names no fields, is said by the record's own fields it
+shares. A choice that decides where the record goes is better written as edges out of the state.
 
 ## Risk
 
