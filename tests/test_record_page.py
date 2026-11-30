@@ -482,6 +482,21 @@ def test_the_history_tells_a_move_once_with_what_it_ran_and_nothing_of_the_edges
     assert "skipped" not in journey and not re.search(r'href="/runs/run-', journey)
 
 
+def test_a_move_named_by_the_state_it_enters_says_that_word_once_in_the_history(hub, server):
+    """An edge whose label is the state it enters (the visit's "Booked", into Booked) heads its move in History with
+    that state once, never "Booked → Booked"; a move with words of its own still says them and where it went."""
+    from test_journey import _visit
+    _, ref = _visit(hub, upto="planned")  # asked for, read by a nurse, booked by the scheduling agent
+    page = call(server, "GET", f"/records/{ref}?tab=history", token(hub, "dr-amara"))[1]
+    journey = page.split('<section id="journey"', 1)[1].split("</section>", 1)[0]
+    heads = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", h)).strip()
+             for h in re.findall(r'<div class="jr-move-head">(.*?)</div>', journey, flags=re.S)]
+    (booked,) = [h for h in heads if "Booked" in h]
+    assert booked.split()[:2] == ["↓", "Booked"] and booked.count("Booked") == 1 and "→" not in booked
+    asked = heads[0]
+    assert asked.split()[:5] == ["↓", "Asked", "for", "→", "Being"]  # its own words, then where it went
+
+
 def test_a_move_summary_counts_what_ran_what_did_not_go_through_and_what_it_started():
     from practicehub.web.records_pages import ran_summary
     ran = [{"state": "done", "started": [{"ref": "Task/1"}]}, {"state": "done"}, {"state": "failed"},
