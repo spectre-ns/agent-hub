@@ -117,6 +117,56 @@ def test_a_returned_document_goes_back_to_its_author_and_the_next_pass_is_review
     assert gate["by"] == "dr-amara" and gate.get("outcome") == "return"
 
 
+def test_a_documents_revision_and_effective_date_are_its_workflows_never_typed(docs):
+    """Only dms-review writes a document's Revision (revising it numbers the next) and Effective from (approving it
+    puts that revision in force): no form or tool offers either, a person who writes one is refused, at create as in
+    a draft's edit, and a draft never lists them as not filled in."""
+    from practicehub import mcp
+    from practicehub.web.server import App
+    hub = docs
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    app = App(hub, dev=False)
+    new = str(app.page_record_new({"me": rana, "query": {}, "path": "/records/Document/new"}, "Document"))
+    assert 'name="title"' in new and 'name="revision"' not in new and 'name="effective"' not in new
+    for typed in ({"revision": 9}, {"effective": "2020-01-01"}):
+        with pytest.raises(Denied, match="changes only through a workflow"):
+            hub.create_record(rana, "Document", {"title": "Spill kit", **typed})
+    d = hub.create_record(rana, "Document", {"title": "Spill kit", "body": "Absorb.", "owner": "rana"})
+    ref = f"Document/{d['id']}"
+    page = str(app.page_record({"me": rana, "query": {}, "path": f"/records/{ref}"}, *ref.split("/", 1)))
+    empty = "".join(re.findall(r"<th>Not filled in</th><td[^>]*>([^<]*)</td>", page))
+    assert "Revision" not in empty and "Effective from" not in empty
+    tools = {t["name"]: t for sv in mcp.servers(hub) if not sv.get("unavailable")
+             for t in mcp.tools(hub, sv["id"], rana)}
+    for tool in ("create_document", "update_document"):
+        props = tools[tool]["inputSchema"]["properties"]
+        assert "title" in props and "revision" not in props and "effective" not in props
+    def _approve():
+        hub.update_record(rana, ref, {"status": "in-review"})
+        i = item_for(hub, open_run(hub, "dms-review", ref), "approve")
+        hub.engine.claim(amara, i)
+        hub.engine.decide(amara, i, "approve")
+    _approve()
+    approved = hub.records.read("Document", d["id"])
+    assert approved["effective"] == hub.engine.now().date().isoformat()   # the day its approval put it in force
+    hub.update_record(rana, ref, {"status": "draft"})   # Revise: the workflow numbers the new revision
+    draft = hub.records.read("Document", d["id"])
+    assert draft["revision"] == int(approved.get("revision") or 0) + 1
+    edit = str(app.page_record({"me": rana, "query": {"edit": "1"}, "path": f"/records/{ref}"}, *ref.split("/", 1)))
+    form = edit[edit.index('id="edit"'):]
+    form = form[:form.index("</form>")]
+    assert 'name="body"' in form and 'name="change_summary"' in form   # what the author writes this revision
+    assert 'name="revision"' not in form and 'name="effective"' not in form
+    for typed in ({"revision": 9}, {"effective": "2020-01-01"}):
+        with pytest.raises(Denied, match="changes only through a workflow"):
+            hub.update_record(rana, ref, typed)
+    hub.update_record(rana, ref, {"body": "Absorb, then bag it."})   # the rest of the draft is still hers to write
+    kept = hub.records.read("Document", d["id"])
+    assert (kept["revision"], kept["effective"]) == (draft["revision"], approved["effective"])
+    _approve()   # in force again from the day of this approval
+    assert hub.records.read("Document", d["id"])["effective"] == hub.engine.now().date().isoformat()
+
+
 def test_only_the_document_workflow_moves_it_and_another_workflow_only_through_a_move_it_waits_on(docs):
     hub = docs
     rana = M(hub, "rana")

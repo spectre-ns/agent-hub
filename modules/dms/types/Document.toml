@@ -30,6 +30,7 @@ identifier = true  # what people call it: [[SOP-014]] in a page links it, and th
 
 [[field]]
 name = "revision"
+by = "workflow"   # numbered by its own workflow alone (dms-review): never typed, so on no form and refused by hand
 type = "number"
 help = "its workflow adds one when it is revised after approval"
 
@@ -47,6 +48,7 @@ help = "who writes its revisions: each revision is their work"
 name = "effective"
 label = "Effective from"
 type = "date"
+by = "workflow"   # the day its approval put this revision in force (dms-review's publish): never typed, as revision
 
 [[field]]
 name = "file"
