@@ -3614,7 +3614,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         rows = "".join(f'<tr><td>{self.subject_link(f"{p.get("resourceType") or st}/{p["id"]}", self.hub.title(p))}</td>'
                        + kind(p) + "".join(f"<td>{self._fact(fs.get(h))}</td>" for h in heads) + "</tr>"
                        for p, fs in zip(subs, facts))
-        reg = self._register_form(me, kind=req["query"].get("kind")) if self.hub.may_write(me, st) else ""
+        reg = self._register_form(me, kind=req["query"].get("kind")) if self._may_create(me, st) else ""
         body = (f'<form class="inline"><input name="q" value="{e(q)}" placeholder="search"><button class="secondary">'
                 f'Search</button></form><table><tr><th>{e(self.subj["label"])}</th>' + ("<th>Type</th>" if kinds else "")
                 + "".join(f"<th>{e(self.fact_label(h))}</th>" for h in heads) + f"</tr>{rows}</table>"
@@ -3635,7 +3635,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         who this may already be; registering anyway is a choice made on purpose. A subject type with kinds under it
         (individuals and businesses) asks which kind first; ``kind`` is the one chosen, whose form it is."""
         st, label = self.subj["type"], self.subj["label"].lower()
-        kinds = [t for t in self.hub.concrete([st]) if self.hub.record_type(t) and self._may_write(me, t)]
+        kinds = [t for t in self.hub.concrete([st]) if self.hub.record_type(t) and self._may_create(me, t)]
         if kind not in kinds:
             kind = kinds[0] if len(kinds) == 1 else None
         if kind is None:

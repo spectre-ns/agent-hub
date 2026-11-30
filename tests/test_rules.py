@@ -12311,6 +12311,59 @@ message = "a promise is for more than nothing"
     assert str(hub.create_record(amara, "Promise", {"due": "2999-01-01", "money": {"value": 3}})["money"]["value"]) == "3.00"
 
 
+def test_a_type_whose_check_only_a_workflow_meets_is_offered_to_nobody_by_hand(hub):
+    """A check that reads only fields a person never gives (``by = "workflow"`` or ``"move"``, stamps, the number)
+    and does not hold without them refuses every record made by hand, so only a workflow makes one
+    (``schema.made_only_by_workflow``). Nothing offers anyone New for it (``Hub.may_create``): not its list's Create,
+    not New on the page of the record it names, not Create's pick nor MCP's create tool; its create form says who makes
+    one instead of showing an empty form. A check that reads a field a person gives leaves New offered."""
+    from practicehub import mcp
+    from practicehub.web.server import App
+    src = '''id = "Handout"
+key = "HND"
+label = "Handout"
+data_class = "clinical"
+[[field]]
+name = "patient"
+type = "reference"
+target = ["Patient"]
+rel = "handout-for"
+by = "workflow"
+[[field]]
+name = "note"
+[[check]]
+must = "record.patient != null"
+message = "a handout names who it is for: the intake workflow makes it"
+'''
+    _type(hub, src, "Handout")
+    amara, app = M(hub, "dr-amara"), App(hub, dev=False)
+    pat = hub.records.search("Patient", limit=1)[0]
+    pref = f"Patient/{pat['id']}"
+    hub.create_record(HUB_ITSELF, "Handout", {"patient": pref, "note": "diet"})  # a workflow makes one
+    assert hub.may_write(amara, "Handout") and not hub.may_create(amara, "Handout")
+    listed = app.page_records({"me": amara, "query": {}, "path": "/records/Handout"}, "Handout")
+    assert "No handouts yet" not in listed and 'href="/records/Handout/new"' not in listed
+    page = app.page_record({"me": amara, "query": {}, "path": f"/records/{pref}"}, "Patient", pat["id"])
+    assert "Handout" in page and "/records/Handout/new" not in page and "New handout" not in page
+    assert "/records/Handout/new" not in app._create_pick(amara)
+    with pytest.raises(Denied) as e:
+        app.page_record_new({"me": amara, "query": {"patient": pref}, "path": "/records/Handout/new"}, "Handout")
+    assert str(e.value) == ("A handout is made by a workflow, not by hand: "
+                            "a handout names who it is for: the intake workflow makes it")
+    tools = {t["name"] for sv in mcp.servers(hub) if not sv.get("unavailable") for t in mcp.tools(hub, sv["id"], amara)}
+    assert "read_handout" in tools and "create_handout" not in tools
+    # a check a person can meet: New is offered again, everywhere
+    _type(hub, src.replace('"record.patient != null"', '"record.patient != null or record.note != null"'), "Handout")
+    assert hub.may_create(amara, "Handout")
+    assert 'href="/records/Handout/new"' in app.page_records({"me": amara, "query": {}, "path": "/records/Handout"},
+                                                             "Handout")
+    assert "New handout" in app.page_record({"me": amara, "query": {}, "path": f"/records/{pref}"}, "Patient", pat["id"])
+    assert "Create a handout" in app.page_record_new({"me": amara, "query": {}, "path": "/records/Handout/new"},
+                                                     "Handout")
+    assert "create_handout" in {t["name"] for sv in mcp.servers(hub) if not sv.get("unavailable")
+                                for t in mcp.tools(hub, sv["id"], amara)}
+
+
 DOSSIER = '''id = "Dossier"
 key = "DOS"
 data_class = "visits"

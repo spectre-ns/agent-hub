@@ -3179,6 +3179,16 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def may_write(self, member: dict, rtype: str) -> bool:
         return self.can(member, "writer", f"data_class:{self.class_of(rtype)}") and self.writes_directly(member)
 
+    def may_create(self, member: dict, rtype: str) -> bool:
+        """Whether the member may make a record of the type by hand, so a page offers New for it and MCP a create
+        tool: they may write it, and it (or, for an abstract type, one of the types under it) is not one only a
+        workflow makes (``schema.made_only_by_workflow``: its check refuses every record a person could give)."""
+        if not self.may_write(member, rtype):
+            return False
+        rt = self._type(rtype)
+        kinds = (self.concrete([rtype]) if rt.abstract else []) or [rtype]
+        return any(not schema.made_only_by_workflow(self.record_type(t) or rt) for t in kinds)
+
     @staticmethod
     def writes_directly(member: dict) -> bool:
         """Whether the member may change records by hand (a page, the API, a tool), given the write grant. People and

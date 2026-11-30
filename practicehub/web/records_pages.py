@@ -1448,7 +1448,7 @@ class RecordPages:
         if req["query"].get("parent"):  # the old way to add under a record: its create form now has its own page
             raise self._redirect(f"/records/{rtype}/new?parent={urllib.parse.quote(req['query']['parent'])}")
         create = (f'<a class="btn primary" href="/records/{e(rtype)}/new" data-modal>Create</a>'
-                  if hub.may_write(me, rtype) and not self.is_subject_type(rtype) and not rt.part_of else "")
+                  if self._may_create(me, rtype) and not self.is_subject_type(rtype) and not rt.part_of else "")
         if rt.part_of:
             ol = self._owner_label(rt)
             table = (f'<div class="flash info"><p>Each {e(self._lower(rt.label))} is part of {e(a_an(ol))}: open one '
@@ -1515,9 +1515,12 @@ class RecordPages:
             raise Denied(f"{me['name']} may not add {rt.plural.lower()}")
         lc = rt.lifecycle
         q = req["query"]
-        kinds = [t for t in hub.concrete([rtype]) if self._may_write(me, t)]
+        kinds = [t for t in hub.concrete([rtype]) if self._may_create(me, t)]
         if (rt.abstract or len(kinds) > 1) and kept is None and error is None and q.get("kind") != rtype:
             return self._kind_pick(req, rt, kinds)
+        if (why := schema.made_only_by_workflow(rt)) and not rt.abstract:  # a page never makes one: say who does
+            one = a_an(self._lower(rt.label))
+            raise Denied(f"{one[0].upper()}{one[1:]} is made by a workflow, not by hand: {why}")
         under = q.get("parent", "") or (kept or {}).get("_parent", "")
         seed = {k: v for k, v in (kept or {}).items() if k not in ("_parent", "_owner", "_files")} or None
         if rt.parent and under.startswith(rtype + "/"):
@@ -1668,13 +1671,13 @@ class RecordPages:
         short = self.shortcuts(me)
         rest = [t for t, rt in sorted(hub.record_types().items(), key=lambda kv: (kv[1].order, kv[0]))
                 if t not in short and t not in hub.member_types() and not rt.abstract and not self.is_subject_type(t)
-                and not rt.part_of and self._may_write(me, t)]
+                and not rt.part_of and self._may_create(me, t)]
 
         def li(t):
             rt = hub.record_type(t)
             return (f'<li><a href="/records/{e(t)}/new" data-modal><b>{e(rt.label)}</b>'
                     f'<span class="muted">{e(rt.summary)}</span></a></li>')
-        short = [t for t in short if self._may_write(me, t) and not hub.record_type(t).part_of]
+        short = [t for t in short if self._may_create(me, t) and not hub.record_type(t).part_of]
         return ((f'<ul class="pick">{"".join(li(t) for t in short)}</ul>' if short else "")
                 + (f'<details{" open" if not short else ""}><summary>Everything else</summary><ul class="pick">'
                    f'{"".join(li(t) for t in rest)}</ul></details>' if rest else ""))
@@ -1686,6 +1689,13 @@ class RecordPages:
     def _may_write(self, me, rtype) -> bool:
         try:
             return bool(self.hub.may_write(me, rtype))
+        except (Denied, Invalid):
+            return False
+
+    def _may_create(self, me, rtype) -> bool:
+        """Whether a page offers this member New (Create, Add) for the type: ``Hub.may_create``."""
+        try:
+            return bool(self.hub.may_create(me, rtype))
         except (Denied, Invalid):
             return False
 
@@ -1927,7 +1937,7 @@ class RecordPages:
             recs = sorted(recs, key=lambda r: schema.record_date(rt, r), reverse=True)  # by when, latest first
             f = self._owner_field(rt)
             add = (f'<a class="btn secondary" href="/records/{e(t)}/new?{e(f["name"])}={e(q)}" data-modal>'
-                   f'Add {e(self._lower(rt.label))}</a>' if self._may_write(me, t) else "")
+                   f'Add {e(self._lower(rt.label))}</a>' if self._may_create(me, t) else "")
             none = "" if recs else f'<span class="muted none">None recorded</span>'
             out.append(f'<section class="chart-section{"" if recs else " empty-part"}" id="part-{e(t)}" '
                        f'aria-labelledby="part-{e(t)}-h"><header>'
@@ -1967,7 +1977,7 @@ class RecordPages:
             fld = next((f for f in rt.fields if f["type"] == "reference" and not f["path"].endswith(".*")
                         and f["rel"] in g["rels"] and rtype in hub.concrete(f["target"])), None)
             new = (f'<a class="btn subtle" href="/records/{e(t)}/new?{e(fld["name"])}={e(q)}" data-modal>'
-                   f'New {e(self._lower(rt.label))}</a>' if fld and self._may_write(me, t) else "")
+                   f'New {e(self._lower(rt.label))}</a>' if fld and self._may_create(me, t) else "")
             hn = "h2" if about else "h3"
             (own if about else links).append(
                          f'<section class="chart-section" id="link-{e(t)}" aria-labelledby="link-{e(t)}-h"><header>'
@@ -2336,7 +2346,7 @@ class RecordPages:
             if locked and schema.sealed(rt, st):
                 reverse = (f' <a class="btn secondary" href="/records/{e(rtype)}/new?{e(rt.reverses["field"])}='
                            f'{e(urllib.parse.quote(ref, safe=""))}" data-modal>Reverse it</a>'
-                           if rt.reverses and rt.is_final(st) and may_write else "")
+                           if rt.reverses and rt.is_final(st) and self._may_create(me, rtype) else "")
                 main.append(f'<div class="flash info"><p>{e(a_an(rt.label)[0].upper() + a_an(rt.label)[1:])} that is '
                             f'<b>{e(rt.state_label(st))}</b> is '
                             + ("final: nothing changes it." + (" A record that reverses it corrects it." if rt.reverses
@@ -2374,7 +2384,7 @@ class RecordPages:
             if rt.parent and not editing:
                 kids = hub.children(me, ref)
                 add = (f' <a class="btn secondary" href="/records/{e(rtype)}/new?parent={e(urllib.parse.quote(ref))}" data-modal>'
-                       f'Add {e(a_an(self._lower(rt.label)))} under this one</a>' if may_write else "")
+                       f'Add {e(a_an(self._lower(rt.label)))} under this one</a>' if self._may_create(me, rtype) else "")
                 main.append(f"<section class='children'><h2>Under this {e(self._lower(rt.label))}{add}</h2>" + (
                     "<ul class='plain'>" + "".join(
                         f'<li><a href="{e(self.record_href(f"{k["resourceType"]}/{k["id"]}"))}">{e(hub.title(k))}</a>'
@@ -2583,10 +2593,10 @@ class RecordPages:
         if top is not None:
             inner, _ = branch(0, 0)
             add = (f'<a class="btn subtle add" href="/records/{e(rtype)}/new?parent={e(urllib.parse.quote(nav["top"]))}" data-modal>'
-                   f'+ Add under {e(hub.title(top))}</a>' if hub.may_write(me, rtype) else "")
+                   f'+ Add under {e(hub.title(top))}</a>' if self._may_create(me, rtype) else "")
             add += "".join(f'<a class="btn subtle add" href="/records/{e(t)}/new?parent={e(urllib.parse.quote(nav["top"]))}"'
                            f' data-modal>+ New {e(hub.record_type(t).label)}</a>'
-                           for t in hub.tree_types(rtype)[1:] if hub.may_write(me, t))
+                           for t in hub.tree_types(rtype)[1:] if self._may_create(me, t))
             pages = (f'<div class="sec">{e(hub.title(top))}</div>{add}'
                      + (f'<ul class="pagetree">{inner}</ul>' if inner else '<p class="muted">No pages under it yet.</p>'))
         return (f'<nav class="subnav" aria-label="{e(label)} and pages"><details class="spaces" '

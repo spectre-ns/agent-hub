@@ -518,9 +518,10 @@ def tools(hub, sid: str, member: dict) -> list[dict]:
         fs = [f for f in editable(rt) if f not in unset]
         props, req = _fields_props(hub, fs)
         start = f" It starts as {rt.lifecycle['initial']!r}." if rt.lifecycle and rt.lifecycle.get("initial") else ""
-        add({"name": f"create_{n}", "title": f"New {lab.lower()}",
-             "description": f"Make a {lab.lower()}.{start}", "inputSchema": _obj(props, req),
-             "annotations": {**WRITE, "title": f"New {lab.lower()}"}, "_call": ("create", rt.id)})
+        if hub.may_create(member, rt.id):  # not a type only a workflow makes (schema.made_only_by_workflow)
+            add({"name": f"create_{n}", "title": f"New {lab.lower()}",
+                 "description": f"Make a {lab.lower()}.{start}", "inputSchema": _obj(props, req),
+                 "annotations": {**WRITE, "title": f"New {lab.lower()}"}, "_call": ("create", rt.id)})
         if fs:
             uprops, _ = _fields_props(hub, fs, all_optional=True)
             uprops = {"id": ID_PROP, "version": VERSION_PROP, **uprops,
