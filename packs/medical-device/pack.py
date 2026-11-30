@@ -182,10 +182,20 @@ def _quiet(*_):
 
 
 def _agents_work(hub):
-    """Every agent works its inbox, as `practicehub agents run` would, but answered by the pack's stand-ins."""
+    """Every agent works its inbox, as `practicehub agents run` does: with the model its profile names (the hub's
+    default when it was added), through the hub's own gateway, so what a demo shows an agent wrote is what the model
+    wrote. An answer the pack's guards refuse is asked again, then goes to a person, as the runner does; a model that
+    fails or is unsure leaves the work with a person too, and the demo goes on around it. Only where the hub's default
+    is the stand-in (tests, an install without a model) does every agent answer from the pack's stand-ins."""
     from practicehub.agents.runner import run_all_local
-    from practicehub.models import ModelGateway
-    run_all_local(hub, ModelGateway(hub, scripted=True), log=_quiet)
+    from practicehub.models import ModelGateway, default_model
+    scripted = default_model().partition("/")[0] == "standin"
+    run_all_local(hub, ModelGateway(hub, scripted=True) if scripted else hub.models, log=_quiet)
+
+
+def _status(hub, ref: str) -> str | None:
+    rtype, _, rid = ref.partition("/")
+    return (hub.records.read(rtype, rid) or {}).get("status")
 
 
 def _ref(rtype, rec) -> str:
@@ -378,13 +388,14 @@ def demo(hub):
         "description": "Comparing the two on the same patients, the SpiroLite reads about 5 % higher. No patient "
                        "was harmed; they are checking it."})
     _agents_work(hub)
-    hub.move_record(hub.member("omar"), cut, "investigation", {
-        "us_report": "fda-30", "ca_report": "hc-10",
-        "reportability_reason": "The device malfunctioned (the mouthpiece cracked) and contributed to an injury that "
-                                "needed medical intervention (stitches): a serious injury under 803.3 and a serious "
-                                "deterioration in health under the MDR, s. 59."}, signature="Reportability decided",
-                   assign={"md-complaint/investigate": "ines"})
-    _agents_work(hub)  # the agent drafts both reports
+    if _status(hub, cut) == "reportability":  # triaged; one a model left with a person waits for them
+        hub.move_record(hub.member("omar"), cut, "investigation", {
+            "us_report": "fda-30", "ca_report": "hc-10",
+            "reportability_reason": "The device malfunctioned (the mouthpiece cracked) and contributed to an injury "
+                                    "that needed medical intervention (stitches): a serious injury under 803.3 and a "
+                                    "serious deterioration in health under the MDR, s. 59."},
+                        signature="Reportability decided", assign={"md-complaint/investigate": "ines"})
+        _agents_work(hub)  # the agent drafts both reports
     _contain(hub, cut, parts)
     _audit_and_review(hub, docs)
     _wiki(hub)
@@ -606,8 +617,9 @@ def _audit_and_review(hub, docs):
 
 
 def _wiki(hub):
-    """With the wiki: the company's own pages, written together and not controlled; and with wiki-sop, the line
-    clearance how-to filed as a controlled document, a draft for its author to send for review."""
+    """With the wiki: the company's own pages, written together and not controlled. The line clearance how-to names
+    the procedures at the bench (WI-210, TP-220) and is left unfiled: with wiki-sop, a document author makes it a
+    controlled document from its page (**Make a controlled document**)."""
     if not hub.record_type("WikiPage"):
         return
     from practicehub.hub import member_ref
@@ -641,7 +653,7 @@ Anyone who hears that a device did not do what it should, or that someone was hu
 > day the company first heard of it.
 """, home, labels=["complaints"])
     how = page("How we work", "How the line does things day to day, written together.", home, labels=["how-to"])
-    clearance = page("Line clearance", """
+    page("Line clearance", """
 Before the first unit of a lot, and between lots:
 
 1. Remove every part, label and record of the last lot from the bench.
@@ -649,6 +661,3 @@ Before the first unit of a lot, and between lots:
 3. Check the work instruction ([[WI-210]]) and test procedure ([[TP-220]]) at the bench are the revisions in force.
 4. A second person checks the bench and signs the lot's line clearance.
 """, how, labels=["how-to", "production"])
-    if "wiki-sop" in hub.installed_modules():  # June, a document author, makes it a controlled document
-        hub.engine.start(hub.member("june"), "wiki-sop-file", record=f"WikiPage/{clearance['id']}",
-                         inputs={"number": "SOP-240"})

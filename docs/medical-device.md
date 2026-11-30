@@ -15,6 +15,14 @@ for its own records.
 PRACTICEHUB_DATABASE_NAME=devices practicehub --state state-devices init --pack medical-device --demo
 ```
 
+The demo's agent reads its two complaints and drafts the reports decided on with the hub's own model (the default,
+`PRACTICEHUB_DEFAULT_MODEL` or else `ollama/qwen3.5:4b`), as `practicehub agents run` does: what the demo shows the
+agent wrote is what the model wrote. An answer the guards refuse is asked once more, then left with a person; a model
+that fails or is unsure leaves the work with a person too, and the demo goes on around it (a complaint whose triage is
+left open waits for it before anyone decides its reportability). Only where the default is `standin` (the tests) are
+its answers the pack's stand-ins. On `packs/ironbound`, the wiki's Line clearance page is left unfiled, so a document
+author makes it a controlled document from its page (**Make a controlled document**).
+
 ## How the work is split
 
 An agent reads each complaint as it comes in, and drafts each adverse event report a person decided to make. It says
