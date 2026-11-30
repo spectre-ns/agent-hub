@@ -9833,8 +9833,8 @@ def test_a_record_s_open_work_is_its_own_and_a_card_of_states_and_edges_says_the
 def test_a_journey_folds_what_the_viewer_may_not_read_and_never_names_the_edge_a_hidden_step_chose(hub):
     """Rule: ``Hub.record_journey(viewer, ref)`` tells the record's history nested by stage, and tells a viewer no
     more than the flat history does. A piece of work they may not see is a fold with its data classes and a count:
-    no title, no one's name, no choice. A stop only the workflow keeps is a stage only for who may see the step that
-    put the record there. Which way a record left a state is what the work there decided
+    no title, no one's name, no choice. A stop only the record's own workflow keeps is a stage only for who may see
+    the step that put the record there. Which way a record left a state is what the work there decided
     (``Viewer.edge_visible``): who may not see that work is told where the record went (its own history) but not
     the edge's name, who chose it, or the ways out it was chosen over; ``Hub.record_activity`` names it no more."""
     _jobs(hub)
@@ -10115,6 +10115,57 @@ def test_a_task_with_one_way_on_says_what_follows_it_and_asks_who_does_that(hub)
     run = hub.engine.run(run["id"])
     assert run["at"] == "review" and run["ctx"]["valued"] == {"noted": True} and run["steps"]["rush"]["state"] == "skipped"
     assert hub.engine.item(item_for(hub, run, "check"))["assignee"] == "dr-liam"
+
+
+# A workflow about a job that is not the one its type names: sending the sheet ends at a stop of its own run's (the
+# job is still open, as a wiki page filed in document control is still published).
+JOB_SHEET = """id = "job-sheet"
+title = "Send the job sheet"
+record = "Job"
+[trigger]
+starters = ["physician"]
+[start]
+to = "sent"
+label = "Sent the sheet"
+[[start.do]]
+id = "copy"
+title = "Copy the sheet for the office"
+action = "context.set"
+params = { copied = true }
+[[state]]
+id = "sent"
+label = "With the office"
+"""
+
+
+def test_a_journey_names_who_made_the_record_and_another_workflow_s_stop_is_not_where_the_record_is(hub):
+    """Rule: the first stage of ``Hub.record_journey`` names whoever made the record, and the move it was started
+    from only when the run that made it (or the run that run started) is its first: work someone begins on it later
+    is that work's, not the record's making. A stop is a stage only of the record's own workflow (the one its type
+    names; any workflow, for a type with no states): another workflow's stop is where its run is, so its edge is told
+    in the stage the record stayed in, without where the run went or the step that took it there."""
+    from conftest import follow_up_run
+    from tests.test_clinic_records import _flagged_review
+    _jobs(hub, walked=False)
+    rana, amara, liam = M(hub, "rana"), M(hub, "dr-amara"), M(hub, "dr-liam")
+    hub.approve_workflow(amara, "job-sheet", hub.propose_workflow(rana, JOB_SHEET, "sheets")["version"])
+    importer = {"id": "import:jobs", "kind": "automation", "name": "Import", "status": "active"}
+    ref = f"Job/{hub.create_record(importer, 'Job', {'title': 'Fix the autoclave'})['id']}"  # no person, no run
+    hub.engine.start(liam, "job-sheet", record=ref)  # a week on, say: Liam was not who made it
+    j = hub.record_journey(amara, ref)
+    (open_,) = j["stages"]  # the job is still open: "With the office" is where the sheet's run is
+    assert (open_["label"], open_["kind"], open_["now"]) == ("Open", "lifecycle", True)
+    assert open_["entered"]["how"] == "created" and open_["entered"]["from"] is None
+    assert open_["entered"]["by"]["kind"] == "automatic" and open_["by"]["kind"] == "automatic"  # not Liam
+    (sent,) = open_["moves"]  # something done while it was open
+    assert (sent["label"], sent["to"], sent["to_label"], sent["by"]["id"]) == ("Sent the sheet", None, "", "dr-liam")
+    assert [s["title"] for s in sent["steps"]] == ["Copy the sheet for the office"]  # not "Move to With the office"
+    assert "With the office" not in json.dumps(j)
+    # a record a move made says so: the follow-up a result's review started began with it
+    run, result = _flagged_review(hub, "call-patient", "please call")
+    fu = follow_up_run(hub, run)
+    first = hub.record_journey(amara, fu["record"])["stages"][0]["entered"]
+    assert (first["how"], first["from"], first["label"]) == ("started", result, "Call the patient")
 
 
 # ------------------------------------------------------------------ what an agent's model thought

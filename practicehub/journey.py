@@ -2,7 +2,9 @@
 
 ``Hub.record_timeline`` (moves.py) tells a record's history as one list; this tells the same history nested, as the
 record's page shows it. A **stage** is a stretch the record spent in one state (a value of its state field, or a stop
-only its workflow keeps). In a stage are its **lines**: the work done there (a person's task, a decision, a wait, an
+only its own workflow keeps; another workflow's stop is its run's, and the move there is told in the stage the record
+stayed in). The first stage names whoever made the record, and the work it came from only when a run made it. In a
+stage are its **lines**: the work done there (a person's task, a decision, a wait, an
 automated state's own work), each with who did it and whether that was a person, an agent or the workflow; the
 record's edits; and what its work began or ended. Out of a stage lead its **moves**: the one that ended it, and any
 that were tried and did not go through. A move made along a workflow's edge carries the edge's **steps** (its
@@ -334,7 +336,11 @@ class _Journey:
     # ------------------------------------------------------------------ where the record went, in order
     def boundaries(self, insts: list[dict]) -> list[dict]:
         """Each change of where the record is, oldest first: a move of its state field (by hand, by an edge of a run
-        about it, or by the hub), and a stop only its workflow keeps. All the changes one edge made are one."""
+        about it, or by the hub), and a stop only its own workflow keeps (the one its type names; for a type with no
+        states, any workflow that walks it). All the changes one edge made are one. Another workflow's stop is where
+        its run is, not the record, which stays in the state it was in: its edge is marked ``_kept``, to be told in
+        that stage."""
+        own = (self.rt.workflow or {}).get("id")
         by_edge = {(i["_run"], i["_edge"]): i for i in insts}
         bounds: list[dict] = []
         for c in self.changes:
@@ -358,8 +364,11 @@ class _Journey:
             wf, run_id = inst["_wf"], inst["_run"]
             landed = [(e["seq"], e, self.step(wf, sid)) for sid in inst["_steps"]
                       for e in self.by_step.get((run_id, sid)) or [] if e["action"] == "action.ran"]
-            landed = [(seq, e, s) for seq, e, s in landed if s is not None and s.state and s.state not in self.states
-                      and self.view.step_visible(wf, s.id)[0]]  # a stop is the workflow's to tell, not the record's
+            landed = [(seq, e, s) for seq, e, s in landed if s is not None and s.state and s.state not in self.states]
+            if landed and self.lc and wf.id != own:
+                inst["_kept"] = True  # another workflow's stop: its run is there, the record stayed where it was
+                continue
+            landed = [x for x in landed if self.view.step_visible(wf, x[2].id)[0]]  # the workflow's to tell
             if landed:
                 seq, e, s = max(landed, key=lambda x: x[0])
                 inst["_moved"] = True
@@ -396,9 +405,14 @@ class _Journey:
         entered = None
         if first is not None:
             by = self.who(first["actor"])
-            if by and by["kind"] == "automatic" and run0 and run0.get("started_by"):
+            # the first run tells how the record came only when it came with it: the run made it, or the run that
+            # made it started this one; work begun on it later (a week on, say) is a move, not its making
+            made = first.get("run")
+            came = run0 is not None and made is not None and made in (
+                run0["id"], ((run0.get("ctx") or {}).get("run") or {}).get("parent"))
+            if by and by["kind"] == "automatic" and came and run0.get("started_by"):
                 by = self.who(run0["started_by"]) or by  # a workflow made it: who asked for the work says more
-            origin = self.hub.engine.started_by(run0) if run0 else None
+            origin = self.hub.engine.started_by(run0) if came else None
             entered = {"how": "started" if origin else first["kind"], "by": by,
                        "label": (origin or {}).get("label"), "from": (origin or {}).get("ref")}
         state0 = first["state"] if first is not None and self.lc else None
@@ -455,8 +469,11 @@ class _Journey:
         for inst in sorted(insts, key=lambda i: i["_seq"]):
             if inst["_moved"]:
                 continue
-            if inst["status"] == "done" and inst["_plain"]:
+            if inst["status"] == "done" and inst["_plain"] and not inst.get("_kept"):
                 continue  # the workflow followed a move already made, and ran nothing: the move itself tells it
+            if inst.get("_kept"):  # it took the record nowhere: where its run went, and the step there, are the run's
+                inst["to"] = None
+                inst["steps"] = [s for s in inst["steps"] if not s["lands"]]
             inst["to_label"] = self.label(inst["to"], inst["_wf"]) if inst.get("to") else ""
             after = self.follows(inst, made, bounds)
             if after is not None and after is not inst:

@@ -381,7 +381,11 @@ physicians", "Ask a nurse to call the patient"):
   still going on (`GET /records/<Type>/<id>/activity`, with a Refresh link without JavaScript), and folds to one line
   once settled.
 - **History** tells the record's whole journey, nested (`Hub.record_journey`, `practicehub/journey.py`). Across
-  the top are the stages it has been in, in order. Under that is one block per stage: when it got there and how
+  the top are the stages it has been in, in order: a stop its own workflow keeps is one, but another workflow's
+  stop is where that run is, not the record (a record another workflow has filed elsewhere is still where it was),
+  so that move is told in the stage the record stayed in, without where the run went. The first stage names whoever made the record (no one, when the
+  hub did), or the move it was started from when a run made it; work begun on it later is not its making. Under
+  that is one block per stage: when it got there and how
   long it stayed; the work done there, each line marked by who did it (a person, an agent, a service, or
   automation: the legend's marks); and each move out of it (the edge's label, or the type's own words for a move
   made by hand, then the state it went to; a label that is that state's own word is said once, as the state) with

@@ -377,7 +377,8 @@ class MovesMixin:
 
     def _record_changes(self, viewer: dict, rt, ref: str) -> list[dict]:
         """Each write of the record, oldest first, as the viewer may know it: ``{"seq", "at", "actor", "kind"}`` and,
-        by kind: ``filed`` (a version seeded with no event; ``seq`` -1), ``created`` (``state``), ``move`` (``from``,
+        by kind: ``filed`` (a version seeded with no event; ``seq`` -1), ``created`` (``state``; ``run``: the run
+        whose step made it, None when no run did), ``move`` (``from``,
         ``to``, ``run``: the run that made it, None by hand; ``moved``: the transition's seq; ``cause``: what caused
         the write; ``said``: the values it wrote, ``[label, words]``; ``signed``: ``{"meaning", "actor"}`` of the
         signature that made the move, never one given over the version it wrote afterwards), ``edit``
@@ -433,7 +434,8 @@ class MovesMixin:
             row = {"seq": e["seq"], "at": v["at"], "actor": v["actor"], "cause": e.get("cause"),
                    "unread": len(seen_) < len(changed), "hide": None, "comment": v.get("comment") or None}
             if prev is None:
-                row.update(kind="created", state=schema.first(data, lc["path"]) if lc else None, unread=False)
+                row.update(kind="created", state=schema.first(data, lc["path"]) if lc else None, unread=False,
+                           run=e.get("run_id"))
             elif mv:
                 # the signature that made this move: given just before its write, over the version it wrote. One given
                 # over that version afterwards (a reader's, on the record's page) moved nothing: it is a line of its own
