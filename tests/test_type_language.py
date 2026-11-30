@@ -382,6 +382,26 @@ def test_a_types_checks_name_its_fields_and_a_moves_checks_its_parts():
         assert want in problems(HEAD + STATUS + bad), (bad, problems(HEAD + STATUS + bad))
 
 
+def test_a_moves_check_reads_the_records_that_point_at_it_as_linked_type_field():
+    """A move's check reads the records whose reference field points at its record as linked.<type>.<field>.*, each
+    its record and signed (the catalog checks the type and field); a record's own check does not."""
+    move = '[[lifecycle.transition.check]]\nmust = "{m}"\nmessage = "m"\n'
+    rt = ok(HEAD + STATUS + move.format(m="count(linked.Task.project.*, 'Done' in it.signed) > 0"))
+    assert rt.transition("draft", "final")["check"][0]["linked"] == ["Task.project"]
+    for bad, want in (
+            (move.format(m="count(linked.Task.project) > 0"),
+             "lifecycle.transition to 'final': check 1: must: linked.Task.project: the records that point at this "
+             "one are read as linked.<type>.<its reference field>.*, each with its record.<field> and signed"),
+            (move.format(m="count(linked.Task.project.*, it.status == 'x') > 0"),
+             "linked.Task.project.*.status: the records that point at this one are read as linked.<type>."),
+            (move.format(m="count(linked.Task.project.*, it.record == 'x') > 0"),
+             "linked.Task.project.*.record: the records that point at this one are read as linked.<type>.")):
+        assert want in "\n".join(problems(HEAD + STATUS + bad)), (bad, problems(HEAD + STATUS + bad))
+    own = '[[check]]\nmust = "count(linked.Task.project.*) == 0"\nmessage = "m"\n'
+    assert "check 1: must: linked.Task.project.*: the records that point at this one are read only by a move's " \
+           "check ([[lifecycle.transition.check]]): each is written apart from this record" in problems(HEAD + own)
+
+
 def test_a_moves_stamp_is_one_member_date_or_time_field_the_move_alone_sets():
     """``stamp`` on a move names fields the move sets as it is made: each one member, date or datetime field, not the
     state, not a list and not one the move asks for; each is then off every form (``by = "workflow"``)."""

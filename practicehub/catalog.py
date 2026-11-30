@@ -656,8 +656,9 @@ class CatalogMixin:
 
     def _part_problems(self, rt: schema.RecordType, known: set) -> list[str]:
         """What ``covers`` and ``[period]`` name must be so: a covered type is part of this one (its ``part_of``
-        points here), and a period is closed by a type that closes one (``[closing]``) over the same scope. A type
-        named but not readable yet (a pack installing its types one by one) is checked when it is."""
+        points here), a move's check reads parts that are part of it and records whose reference field points at it
+        (``linked.<type>.<field>``), and a period is closed by a type that closes one (``[closing]``) over the same
+        scope. A type named but not readable yet (a pack installing its types one by one) is checked when it is."""
         out = []
         for t in rt.covers:
             prt = self.record_type(t) if t != rt.id else None
@@ -687,6 +688,26 @@ class CatalogMixin:
                                 bits = path.split(".")
                                 if bits[:2] == ["parts", pid] and len(bits) > 4 and prt.field(bits[4]) is None:
                                     out.append(f"{where}: a {prt.label.lower()} has no field {bits[4]!r}")
+                for key in c.get("linked") or []:  # and the records of a type whose reference field names this one
+                    tid, fname = key.split(".", 1)
+                    lrt = rt if tid == rt.id else self.record_type(tid)
+                    f = lrt.field(fname) if lrt is not None else None
+                    where = f"lifecycle.transition to {t['to']!r}: check: linked.{key}"
+                    if tid not in known:
+                        out.append(f"{where}: there is no record type {tid!r}")
+                    elif lrt is None:
+                        continue
+                    elif f is None or f["type"] != "reference":
+                        out.append(f"{where}: a {lrt.label.lower()} has no reference field {fname!r}")
+                    elif not any(x in ("*", schema.ROOT) or x == rt.id or rt.is_a(x) for x in f["target"]):
+                        out.append(f"{where}: a {lrt.label.lower()}'s {f['label'].lower()} does not point at a "
+                                   f"{rt.label.lower()}")
+                    else:
+                        for src in (c["must"], c.get("when")):
+                            for path in expr.paths(src) if src else []:
+                                bits = path.split(".")
+                                if bits[:3] == ["linked", tid, fname] and len(bits) > 5 and lrt.field(bits[5]) is None:
+                                    out.append(f"{where}: a {lrt.label.lower()} has no field {bits[5]!r}")
         p = rt.period
         if p:
             crt = self.record_type(p["closed_by"])

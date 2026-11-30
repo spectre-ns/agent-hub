@@ -427,8 +427,24 @@ message = "every review point is signed"
 ```
 
 Only a move's check reads its record's parts, `parts.<part type>.*` (a type whose `part_of` points here), each with
-its `record` and `signed` (the meanings of its current signatures). They are read for the hub, whatever the mover may
-see; the mover is told only the message. A workflow's edge into the state keeps the same checks.
+its `record` and `signed` (the meanings of its current signatures). It can also read the records that point at it,
+`linked.<type>.<reference field>.*`: the records of that type (its family) whose field names this one, one reference
+or an item of a list (`list.*`), each with its `record` and `signed` the same way. A project waits for its
+requirements (plm's), and a requirement for a verification that passed and was reviewed:
+
+```toml
+[[lifecycle.transition.check]]
+must = "count(linked.Requirement.of.*, it.record.status != 'verified' and it.record.status != 'obsolete') == 0"
+message = "every requirement of it is verified"
+
+[[lifecycle.transition.check]]   # on the Requirement's move to verified
+must = "count(linked.Verification.requirement.*, 'I confirm this verification passed' in it.signed) > 0"
+message = "a verification of it has passed and been reviewed"
+```
+
+The field must be a reference that can point at this type. Both are read for the hub, whatever the mover may see;
+the mover is told only the message. A record's own `[[check]]` reads neither: a part, or a record pointing at it, is
+written apart from it. A workflow's edge into the state keeps the same checks.
 
 A move can also record who made it and when (`stamp`):
 

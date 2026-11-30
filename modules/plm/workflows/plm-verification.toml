@@ -1,0 +1,163 @@
+id = "plm-verification"
+title = "Verify requirements"
+summary = """One verification from planned to passed or failed: the person it is planned for runs it and records the
+result; a second person, never whoever ran it, reviews it and signs. Passed, the approved requirements it verifies
+are verified; failed, those it had verified are approved (unverified) again; or it is run again."""
+record = "Verification"
+
+# The Verification type names this workflow: a verification planned or executed is walked by it, and its status is
+# this work's position. Written as the verification's states and the edges between them (practicehub/states.py),
+# listed in the order a run of it goes through them. Sent back to be run again, it goes back to planned, which ends the
+# pass; the next run walks it again, and whoever ran it still does not review it.
+
+[start]
+to = "planned"
+label = "Planned"
+
+[[start.do]]
+id = "from-executed"
+title = "Walk it from executed"
+when = "record.status == 'executed'"
+to = "executed"
+
+[[state]]
+id = "planned"
+label = "Planned"
+tone = "active"
+
+[[state.work]]
+id = "execute"
+title = "Run the verification and record the result"
+kind = "task"
+role = "verification-engineer"
+assign_to = "{{record.executor}}"   # the person it is planned for; anyone with the role when it names nobody
+# its one way on is the move to executed: recording the result on its page does this task
+due = "14d"
+escalate_to = "verification-engineer"
+context = ["record:verification", "record:products", "record:documents"]
+instructions = """Run it to its protocol (or its own steps), attach the evidence on its page, then record the result
+and what was found. A deviation from the protocol is written down with why the result still stands. Whoever runs it
+does not review it."""
+[[state.work.fields]]
+name = "result"
+label = "Result"
+type = "choice"
+choices = ["pass", "fail", "deviation"]
+labels = { pass = "Pass", fail = "Fail", deviation = "Pass with a deviation" }
+required = true
+[[state.work.fields]]
+name = "findings"
+label = "What was found"
+type = "text"
+required = true
+[[state.work.fields]]
+name = "deviation"
+label = "Deviation"
+type = "text"
+help = "where the run departed from its protocol, and why the result still stands"
+
+[[edge]]
+id = "execute"
+label = "Record the result"
+from = "planned"
+to = "executed"
+
+[[state]]
+id = "executed"
+label = "Executed"
+tone = "attention"
+
+[[state.work]]
+id = "review"
+title = "Review the verification"
+kind = "gate"
+role = "verification-engineer"
+signer = "person"
+not_by = ["execute", "record.executed_by"]   # whoever ran it does not review it
+meaning = "I confirm this verification passed"
+meanings = { fail = "I confirm this verification failed", repeat = "I return this verification to be run again" }
+context = ["record:verification", "record:products", "record:documents"]
+due = "5d"
+escalate_to = "verification-engineer"
+instructions = """Check it was run to its protocol, that its evidence shows what its acceptance criteria ask for, and
+that any deviation leaves the result standing. Pass it, and the approved requirements it verifies are verified; fail
+it, and those it had verified are not any more (what to do about it, a change or a corrective action, is raised on its
+own); or send it back to be run again, with why."""
+
+[[edge]]
+id = "pass"
+label = "Passed"
+from = "executed"
+to = "passed"
+when = "record.result == 'pass' or record.result == 'deviation'"
+
+[[edge.do]]
+id = "verify"
+title = "Mark each approved requirement it verifies as verified"
+action = "record.update"
+for_each = "{{record.requirements}}"
+where = "each_record.status == 'approved'"   # one held by a change, or not yet approved, is verified again after it
+[edge.do.params]
+ref = "{{each}}"
+[edge.do.params.set]
+status = "verified"
+
+[[edge.do]]
+id = "passed"
+title = "Write the reviewer's note on the verification"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+review_note = "Passed: {{review.comment}}"
+
+[[edge]]
+id = "fail"
+label = "Failed"
+from = "executed"
+to = "failed"
+
+[[edge.do]]
+id = "unverify"
+title = "Mark each requirement it had verified as not verified"
+action = "record.update"
+for_each = "{{record.requirements}}"
+where = "each_record.status == 'verified'"
+[edge.do.params]
+ref = "{{each}}"
+[edge.do.params.set]
+status = "approved"
+
+[[edge.do]]
+id = "failed"
+title = "Write the reviewer's note on the verification"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+review_note = "Failed: {{review.comment}}"
+
+[[edge]]
+id = "repeat"
+label = "Run it again"
+from = "executed"
+to = "planned"                  # back with whoever runs it: the next pass is the next run's
+
+[[edge.do]]
+id = "repeated"
+title = "Write why it is run again on the verification"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+review_note = "Run it again: {{review.comment}}"
+
+[[state]]
+id = "passed"
+label = "Passed"
+tone = "done"
+
+[[state]]
+id = "failed"
+label = "Failed"
+tone = "done"

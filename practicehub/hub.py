@@ -1399,8 +1399,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def upgrade_module(self, actor: dict, name: str) -> dict:
         """Move an installed module to the version on disk. Its new code runs from now on (signed into the track by
-        the person upgrading); new definitions arrive active, as on install; a definition the module changed is
-        proposed, for another policy owner to approve, and so is one the practice had changed itself."""
+        the person upgrading); new definitions arrive active, as on install (its new types all in before any is
+        checked, so they may point at each other); a definition the module changed is proposed, for another policy
+        owner to approve, and so is one the practice had changed itself."""
         if actor.get("kind") != "person":
             raise Denied("a module is upgraded by a person")
         self.require(actor, "policy_owner", "practice:main", "upgrade modules")
@@ -1457,8 +1458,19 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 for label in plan["removed"]:
                     kind, did = label.split(" ", 1)
                     self._retire_now(actor, kind, did, f"The {new.id} module {new.version} no longer has it")
-                for kind, did, src in self._module_definitions(new):
+                defs = list(self._module_definitions(new))
+                # its new types all go in, then each is checked, as on install: they may point at each other
+                fresh = [(did, src) for kind, did, src in defs if kind == "type" and f"type {did}" in plan["new"]]
+                for did, src in fresh:
+                    self._put_version(actor, "type", did, src, f"Installed with the {new.id} module {new.version}",
+                                      new.id, root, "type.installed")
+                self._defs_reset()
+                for did, src in fresh:
+                    self._check_source("type", did, src)
+                for kind, did, src in defs:
                     label = f"{kind} {did}"
+                    if label in plan["new"] and kind == "type":
+                        continue
                     if label in plan["new"]:
                         self._check_source(kind, did, src)
                         self._put_version(actor, kind, did, src, f"Installed with the {new.id} module {new.version}",
@@ -3485,7 +3497,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def in_use_version(self, member: dict, ref: str) -> dict | None:
         """While a record is being revised, the last version of it in its lifecycle's ``in_use`` state (the approved
-        document staff keep working from). None when the record is in that state now, or never was."""
+        document staff keep working from). None when the record is in that state now, or never was, or says just
+        what that version said (moved on from it with nothing changed, as a requirement verified after approval)."""
         rt = self.record_type(ref.split("/", 1)[0])
         lc = rt.lifecycle if rt else None
         if not lc or not lc.get("in_use"):
@@ -3495,7 +3508,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             return None  # in use now, or withdrawn (obsolete): nothing older is to be followed
         for v in self.record_history(member, ref):
             if schema.first(v["data"], lc["path"]) == lc["in_use"]:
-                return v
+                return None if self._own_digest(v["data"]) == self._own_digest(rec) else v
         return None
 
     def hand_links(self, member: dict, ref: str) -> dict[str, list[str]]:
@@ -4810,14 +4823,18 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def move_check_refusal(self, rt, ref: str, t: dict, rec: dict) -> str | None:
         """Why a move's checks (``[[lifecycle.transition.check]]``) refuse it for the record as it would be once
-        moved, in the pack's words; None when they hold. The parts a check reads are read for the hub, whatever the
-        mover may see: the refusal says only the check's message."""
+        moved, in the pack's words; None when they hold. The parts and the records pointing at it that a check reads
+        are read for the hub, whatever the mover may see: the refusal says only the check's message."""
         checks = t.get("check") or []
         if not checks:
             return None
         named = sorted({p for c in checks for p in c["parts"]})
         parts = {pid: self._parts_for_check(ref, pid) for pid in named}
-        ctx = schema.check_context(rt, rec, self.engine.now().date().isoformat(), parts)
+        linked: dict = {}
+        for key in sorted({k for c in checks for k in c.get("linked") or []}):
+            tid, fname = key.split(".", 1)
+            linked.setdefault(tid, {})[fname] = self._linked_for_check(ref, tid, fname)
+        ctx = schema.check_context(rt, rec, self.engine.now().date().isoformat(), parts, linked)
         failed = [c["message"] for c in checks if not schema.check_holds(c, ctx)]
         if not failed:
             return None
@@ -4833,6 +4850,28 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         for r in self._part_records(ref, prt):
             sigs = self._signatures_of(f"{r['resourceType']}/{r['id']}", r)
             out.append({"record": {**schema._named_values(prt, r), **r},
+                        "signed": sorted({s["meaning"] for s in sigs if s["current"] and s["valid"] and s["meaning"]})})
+        return out
+
+    def _linked_for_check(self, ref: str, tid: str, fname: str) -> list[dict]:
+        """The records of type ``tid`` (its family) whose reference field ``fname`` names ``ref`` (one reference, or
+        an item of a list), as a move's check reads them: each ``{record, signed}``, as a part is."""
+        lrt = self.record_type(tid)
+        f = lrt.field(fname) if lrt else None
+        if f is None or f["type"] != "reference":
+            return []
+        out, seen = [], set()
+        for x in self.db.links.find({"to_ref": ref, "rel": f["rel"], "from_ref": self.family_rx(tid)},
+                                    fields=["from_ref"]):
+            if x["from_ref"] in seen:
+                continue
+            seen.add(x["from_ref"])
+            r = self.records.read(*x["from_ref"].split("/", 1))
+            if not r or ref not in {schema.ref_of(v) for v in schema.get(r, f["path"])}:
+                continue
+            rrt = self.record_type(r["resourceType"]) or lrt
+            sigs = self._signatures_of(x["from_ref"], r)
+            out.append({"record": {**schema._named_values(rrt, r), **r},
                         "signed": sorted({s["meaning"] for s in sigs if s["current"] and s["valid"] and s["meaning"]})})
         return out
 

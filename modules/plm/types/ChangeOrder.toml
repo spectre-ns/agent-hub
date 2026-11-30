@@ -1,8 +1,9 @@
-# A change order: why parts change, which parts (inventory's) and documents it changes, and (when it came from one)
-# the CAPA it answers. It names the plm-change workflow, which walks its status from draft to implemented: making one
-# starts it, and a change order returned or rejected and revised is walked again from draft. Approved, its parts are
-# held in draft for their next revision and its documents are revised; once the documents are all approved again it
-# waits to be released (releasing), and releasing puts its parts back in use at the next revision.
+# A change order: why parts change, which parts (inventory's), requirements and documents it changes, and (when it
+# came from one) the CAPA it answers. It names the plm-change workflow, which walks its status from draft to
+# implemented: making one starts it, and a change order returned or rejected and revised is walked again from draft.
+# Approved, its parts and requirements are held in draft for their next revision and its documents are revised; once
+# the documents are all approved again it waits to be released (releasing), and releasing puts its parts back in use
+# and its requirements back to approved at their next revision.
 id = "ChangeOrder"
 key = "ECO"
 label = "Change order"
@@ -12,7 +13,7 @@ date = "raised"
 flag = "status"
 order = 31
 workflow = { id = "plm-change", when = "record.status in ['draft', 'review', 'approved', 'releasing', 'rejected']" }
-summary = "A change to parts in use and their documents: reviewed, made at new revisions, released."
+summary = "A change to parts in use, their requirements and documents: reviewed, made at new revisions, released."
 
 [[field]]
 name = "title"
@@ -57,6 +58,20 @@ path = "parts.*"
 type = "reference"
 target = ["Part"]
 rel = "changes"
+
+[[field]]
+name = "requirements"
+label = "Requirements changed"
+type = "list"
+help = "the approved requirements it changes: held in draft once it is approved, approved again at their next revision when it is released"
+
+[[field]]
+name = "requirement"
+label = "Requirement changed"
+path = "requirements.*"
+type = "reference"
+target = ["Requirement"]
+rel = "revises"
 
 [[field]]
 name = "documents"

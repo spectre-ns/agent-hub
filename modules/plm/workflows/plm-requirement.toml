@@ -1,0 +1,133 @@
+id = "plm-requirement"
+title = "Approve a requirement"
+summary = """A requirement from draft to approved: its author writes it and sends it for review; a change board member
+who did not write it approves it (and signs), and its revision goes up, or returns it with why. Approved, it changes
+only under a change order: held by one, it waits in draft until that change is released, and is not sent for review
+on its own."""
+record = "Requirement"
+
+# The Requirement type names this workflow: a requirement in draft or in review is walked by it, and its status is
+# this work's position. Written as the requirement's states and the edges between them (practicehub/states.py), listed
+# in the order a revision goes through them. Returned, it goes back to draft, which ends the pass; the next run walks
+# it again, and who wrote it still does not approve it. Approved or verified, nothing walks it: a change order holding
+# it starts this again from draft, and a verification moves it between approved and verified.
+
+[start]
+to = "draft"
+label = "Written"
+
+[[start.do]]
+id = "from-in-review"
+title = "Walk it from review"
+when = "record.status == 'in-review'"
+to = "in-review"
+
+[[state]]
+id = "draft"
+label = "Draft"
+tone = "active"
+
+[[state.work]]
+id = "write"
+title = "Write the requirement and send it for review"
+kind = "wait"
+until = "record.status != 'draft'"   # sent for review, put back by the change that held it, or made obsolete
+instructions = """Say what it must do or be, where it comes from, what satisfies it and how it is verified, then send
+it for review on its page; whoever writes it does not approve it. Returned, its page says why. A requirement a change
+order holds is revised under that change: it is approved again at its next revision when the change is released."""
+
+[[edge]]
+id = "sent"
+label = "Send for review"
+from = "draft"
+to = "in-review"
+when = "record.status == 'in-review'"
+
+[[edge]]
+id = "released"
+label = "Approved again by the change that held it"
+from = "draft"
+to = "approved"
+when = "record.status == 'approved'"
+
+[[edge]]
+id = "restored"
+label = "Let go by the change that held it, as it was"
+from = "draft"
+to = "verified"
+when = "record.status == 'verified'"
+
+[[edge]]
+id = "withdrawn"
+label = "Make obsolete"
+from = "draft"
+to = "obsolete"
+when = "record.status == 'obsolete'"
+
+[[state]]
+id = "in-review"
+label = "In review"
+tone = "attention"
+
+[[state.work]]
+id = "approve"
+title = "Approve the requirement"
+kind = "gate"
+role = "change-board"
+signer = "person"
+not_by = ["record.editors"]   # whoever wrote it does not approve it
+meaning = "I approve this requirement"
+meanings = { return = "I return this requirement to its author" }
+context = ["record:products", "record:inventory", "record:documents"]
+due = "5d"
+escalate_to = "change-board"
+instructions = """Check it says one thing that can be checked, that it follows from what it derives from, and that its
+acceptance criteria and method say how it will be verified. Approve it, and it is locked at its next revision; or
+return it with what is missing, and it goes back to its author."""
+
+[[edge]]
+id = "approve"
+label = "Approve"
+from = "in-review"
+to = "approved"
+
+[[edge.do]]
+id = "approved"
+title = "Number the approved revision"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.increment]
+revision = 1
+[edge.do.params.set]
+returned_because = ""
+
+[[edge]]
+id = "return"
+label = "Return to its author"
+from = "in-review"
+to = "draft"                    # back with its author: the next pass is the next run's
+
+[[edge.do]]
+id = "returned"
+title = "Write why it was returned on the requirement"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+returned_because = "{{approve.comment}}"
+
+[[state]]
+id = "approved"
+label = "Approved"
+tone = "done"
+
+[[state]]
+id = "verified"
+label = "Verified"
+tone = "done"
+
+[[state]]
+id = "obsolete"
+label = "Obsolete"
+tone = "done"

@@ -2,7 +2,10 @@
 # inventory's part, with its bill of materials and the controlled documents (dms) that specify it; PLM adds the change
 # order: reviewed and signed by the change board, then each part it names is held in draft (stock and builds keep using
 # the revision last released) and each document is opened for revision; the documents go through document control
-# again, and a product owner releases the change, putting the parts back in use at their next revision.
+# again, and a product owner releases the change, putting the parts back in use at their next revision. It also keeps
+# requirements (what a product, or any record, must do or be, derived one from another, each satisfied by parts and
+# documents) under the same change control, and the verifications that show they are met, each reviewed by a second
+# person.
 # A sub-module of quality (qms): a change order may come from a CAPA, and the CAPA shows it on its Linked tab.
 # It knows nothing about any one practice.
 
@@ -20,17 +23,22 @@ name = "Product lifecycle"
 #  it shows that key.
 # 6: the product is inventory's part. The Product type is removed: a change order changes parts, whose bill of
 #  materials is the product's structure; approved, it holds them in draft, and its release puts them back in use.
-version = "6"
-changes = """The item is inventory's part: PLM now requires inventory, and its Product type is removed (a product's
-number, family, parts and specifications are a part's code, category, bill of materials and specifications). A change
-order names the parts it changes; approved, it holds them in draft (stock and builds keep using the revision last
-released), and its release puts them back in use at their next revision. One change at a time holds a part: a part
-another change holds, or one in its own review, refuses the approval and the change goes back to its author. A
-cancelled change lets go of its parts as they were before it held them. Whoever revised a part under the change does
-not also release it. Products made under version 5 are not carried over: remove the module and install it again
-(install inventory 7 first)."""
-summary = "Change orders that take parts and their bills of materials to a new revision, with their documents."
-shortcuts = ["ChangeOrder", "Part"]
+# 7: requirements (REQ) and verifications (VER), with their workflows, a verification engineer role, a verification
+#  data class and a requirements view; a change order also changes requirements, held and released as its parts are.
+version = "7"
+changes = """Requirements and verifications. A requirement (REQ) says what a product (a part), or any record, must do
+or be: it derives from another, names the parts and documents that satisfy it and how it is verified; a change board
+member who did not write it approves it (signed), or returns it with why, and approved it is locked at its revision.
+It changes only under a change order, which now names requirements as well as parts: approved, the change holds them
+in draft, one change at a time, and its release approves them again at their next revision. A verification (VER) is
+one run of a test, inspection, analysis or demonstration of requirements: the person it is planned for records the
+result (stamped with who ran it and when) and its evidence; a second person, never whoever ran it, signs it passed,
+and its approved requirements become verified, or failed, and those it had verified are approved (unverified) again.
+A move of any type can check the records that point at it (linked.<type>.<field>), so a pack's type can require its
+requirements verified. New: the verification engineer role, the verification data class and the plm-requirements
+view. Version 6 records carry over as they are."""
+summary = "Change orders that take parts, their bills of materials and requirements to a new revision, and the verifications that show requirements are met."
+shortcuts = ["ChangeOrder", "Part", "Requirement", "Verification"]
 requires = ["dms", "qms", "inventory>=7"]   # inventory 7 has the bill of materials and the held part
 
 [[roles]]
@@ -41,20 +49,34 @@ description = "Owns parts and their bills of materials: proposes changes to them
 [[roles]]
 id = "change-board"
 name = "Change board"
-description = "Reviews change orders and signs to approve or reject them. Never the one who wrote the change."
+description = "Reviews change orders and requirements and signs to approve or reject them. Never the one who wrote the change or the requirement."
+
+[[roles]]
+id = "verification-engineer"
+name = "Verification engineer"
+description = "Runs verifications of requirements and records their results and evidence, and reviews and signs verifications someone else ran."
 
 [[data_classes]]
 id = "products"
 name = "Product changes"
-description = "Change orders: the changes made to parts and their documents. No patient information."
+description = "Change orders and requirements: the changes made to parts and their documents, and what the products must do. No patient information."
+
+[[data_classes]]
+id = "verification"
+name = "Verification"
+description = "Verifications: how requirements were checked, their results and evidence."
 
 [grants.everyone]   # everyone who works here may see what is changing, and why
 read = ["products"]
 
 [grants.product-owner]   # parts are inventory's: the product owner revises them while a change holds them
-read = ["products", "documents", "quality", "inventory"]
+read = ["products", "documents", "quality", "inventory", "verification"]
 write = ["products", "documents", "inventory"]
 
 [grants.change-board]
-read = ["products", "documents", "quality"]
+read = ["products", "documents", "quality", "verification"]
 write = ["products"]
+
+[grants.verification-engineer]   # runs and reviews verifications; reads what they verify, writes only verifications
+read = ["products", "documents", "inventory", "verification"]
+write = ["verification"]

@@ -1,0 +1,46 @@
+id = "plm-requirements"
+title = "Requirements"
+summary = "Requirements by where they are, each traced to what it derives from, what satisfies it and whether it is verified, and the verifications open."
+
+[[widget]]
+kind = "board"
+title = "Requirements by status"
+type = "Requirement"
+group_by = "status"
+columns = ["title", "kind", "revision"]
+
+# the trace: each requirement, what it derives from, what satisfies it, how it is verified and where it is (verified:
+# a verification of it passed and was reviewed)
+[[widget]]
+kind = "tree"
+title = "Requirements, each under the one it derives from"
+type = "Requirement"
+where = "record.status != 'obsolete'"
+columns = ["kind", "satisfied_by", "method", "revision", "status"]
+
+[[widget]]
+kind = "table"
+title = "Trace"
+type = "Requirement"
+where = "record.status != 'obsolete'"
+columns = ["title", "parent", "product", "satisfied_by", "method", "status"]
+
+[[widget]]
+kind = "table"
+title = "Verifications"
+type = "Verification"
+columns = ["title", "requirements", "method", "executed_by", "executed_on", "result", "status"]
+
+[[widget]]
+kind = "table"
+source = "items"
+title = "Verifications to run or review"
+workflow = "plm-verification"
+status = ["open", "claimed"]
+
+[[widget]]
+kind = "table"
+source = "signatures"
+title = "Verification sign-offs"
+type = "Verification"
+columns = ["at", "by", "meaning", "record", "current"]

@@ -394,16 +394,34 @@ policy owner reviews a module's code and another installs it (`practicehub modul
     or to ask for a revision, which the document's own workflow opens. Staff sign that they have read it.
 - **qms**, quality: corrective and preventive actions that send the documents they change back for review. It needs
   dms.
-- **plm**, product lifecycle: change control over the parts the practice makes, assembles or supplies. The item is
-  inventory's part, with its bill of materials and the controlled documents that specify it. It needs inventory, qms
-  and dms.
+- **plm**, product lifecycle: change control over the parts the practice makes, assembles or supplies, and the
+  requirements they meet. The item is inventory's part, with its bill of materials and the controlled documents that
+  specify it. It needs inventory, qms and dms.
+  - **Requirements:** one thing a product (a part), or any other record, must do or be. A requirement derives from
+    another (a need, then what the product must do to meet it), so they form a tree. Each names what satisfies it
+    (parts and documents), how it is verified (test, inspection, analysis or demonstration) and its acceptance
+    criteria. `plm-requirement` walks it from draft to in review. A change board member who did not write or edit it
+    signs the approval, or returns it to its author with why. Approved, it is locked at its revision and changes only
+    under a change order.
+  - **Verifications:** one run that shows whether requirements are met. It names its requirements, the protocol it is
+    run to (a document, or its own steps), what this run must show, and who runs it. `plm-verification` gives the run
+    to that person, who records the result (pass, fail, or pass with a deviation), what was found and the evidence.
+    A verification engineer who did not run it reviews and signs it. Passed, the approved requirements it verifies
+    are verified; failed, those it had verified are approved (unverified) again, and what to do about it is raised on
+    its own. The Requirements view lists them by status, traces each one to where it comes from, what satisfies it
+    and whether it is verified, and shows the verifications open and their sign-offs.
+  - **A pack's type checks its requirements:** a move's check reads the records that point at it
+    (`linked.<type>.<field>`), so a project or a part can wait for its requirements:
+    `must = "count(linked.Requirement.of.*, it.record.status != 'verified' and it.record.status != 'obsolete') == 0"`
+    (a part's are `linked.Requirement.product`).
   - **Change orders:** the change board signs to approve one, and its author never does. Each part it names is then
     held in draft (`held_by`): stock and builds keep using the revision last released, and the part is not approved
-    on its own. One change at a time holds a part: when one it names is held by another change, or is in its own
+    on its own. Each requirement it names is held in draft the same way, and approved again at its next revision by
+    the release. One change at a time holds a part: when one it names is held by another change, or is in its own
     review, the approval is refused and the change goes back to its author with why. Each document it names opens for
     revision and goes through document control again. A product owner signs the release, which puts the parts back in
-    use at their next revision: not the board member who approved it, nor anyone who revised a part it names since
-    that part was last in use. Cancelled, a change lets go of its parts as they were before it held them (edits made
+    use at their next revision: not the board member who approved it, nor anyone who revised a part or requirement it
+    names since that one was last in use. Cancelled, a change lets go of its parts as they were before it held them (edits made
     under it stay in each part's history). A part dropped from the change before it is approved again is let go the
     same way. Documents opened by an earlier pass are not opened again.
   - **CAPAs:** a change order may answer a CAPA, which then lists it on its Linked tab.
@@ -411,6 +429,8 @@ policy owner reviews a module's code and another installs it (`practicehub modul
     code, category, bill of materials and specifications). Products are not carried over. Upgrade inventory to 6
     first (plm 6 requires it), then remove plm and install it again: an upgrade that would remove a type that still
     has records, or a workflow with work under way, is refused.
+  - **From version 7:** requirements and verifications are added. An upgrade from 6 keeps its change orders and their
+    work as they are.
 - **wiki**: pages of formatted text in a tree. A page with nothing above it is a space's home page.
   - **Links:** a page links another by its title (`[[On-call guide]]`), any record as `[[Type/id]]`, and a piece of
     work as `[[work:<id>]]`. The record shows the page on its Linked tab, so a controlled document or a CAPA lists the
@@ -663,7 +683,8 @@ practicehub/          the core: hub, engine, workflows, blocks, sandbox, backend
   integrations/       Keycloak; Collabora (discovery, proof keys, blank documents) and its WOPI host
 packs/                practice packs (general-practice, accounting-office): roles, data classes, grants, members,
                       workflows, skills, blocks, stand-in answers; and an overlay on one of them (harbourview)
-modules/              dms (document control), qms (quality), plm, wiki, wiki-sop, inventory, crm
+modules/              dms (document control), qms (quality), plm (changes, requirements), wiki, wiki-sop,
+                      inventory, crm
 tests/                rules, web (real HTTP), a practice of another kind
 deploy/               docker compose, Helm chart, LiteLLM config, env example
 docs/                 getting started, customizing, workflows, packs, the booking portal

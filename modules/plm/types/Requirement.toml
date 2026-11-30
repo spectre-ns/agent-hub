@@ -1,0 +1,182 @@
+# A requirement: one thing a product (inventory's part), or any other record, must do or be, said so it can be checked.
+# Requirements form a tree: one derives from another (a need, then what the product must do to meet it). Each names
+# what satisfies it (parts and controlled documents) and how it is verified. It names the plm-requirement workflow,
+# which walks it from draft through review: a change board member who did not write it approves it, or returns it to
+# its author with why. Approved, it is locked: it changes only under a change order, which holds it in draft for its
+# next revision and approves it again at that revision when the change is released. A verification of it that passes
+# and is reviewed makes it verified; one that fails makes it approved (unverified) again.
+#
+# Another type finds its requirements by their "Of" field (or "Product", for a part), and a move of it can check them:
+#
+#   [[lifecycle.transition.check]]
+#   must = "count(linked.Requirement.of.*, it.record.status != 'verified' and it.record.status != 'obsolete') == 0"
+#   message = "every requirement of it is verified"
+id = "Requirement"
+key = "REQ"
+label = "Requirement"
+plural = "Requirements"
+data_class = "products"
+title = "{title}"
+parent = "parent"
+flag = "status"
+order = 32
+workflow = { id = "plm-requirement", when = "record.status in ['draft', 'in-review']" }
+summary = "What a product must do or be: where it comes from, what satisfies it, and how it is verified."
+
+[[field]]
+name = "title"
+required = true
+max_length = 200
+
+[[field]]
+name = "statement"
+label = "Requirement"
+type = "markdown"
+required = true
+help = "what it must do or be, in one or two sentences that can be checked: \"shall\", with a number where there is one"
+
+[[field]]
+name = "kind"
+type = "choice"
+choices = ["need", "product", "software", "hardware", "interface", "standard"]
+labels = { need = "Need (what its users need)", product = "Product", software = "Software", hardware = "Hardware", interface = "Interface", standard = "A standard it meets" }
+
+[[field]]
+name = "parent"
+label = "Derived from"
+type = "reference"
+target = ["Requirement"]
+rel = "derives-from"
+help = "the requirement this one comes from; leave it empty for one at the top (a need)"
+
+[[field]]
+name = "rationale"
+label = "Why"
+type = "markdown"
+
+[[field]]
+name = "acceptance"
+label = "Acceptance criteria"
+type = "markdown"
+help = "what a verification of it must show for it to pass"
+
+[[field]]
+name = "method"
+label = "Verified by"
+type = "choice"
+choices = ["test", "inspection", "analysis", "demonstration"]
+
+[[field]]
+name = "product"
+type = "reference"
+target = ["Part"]
+rel = "requirement-of-part"
+help = "the part (an assembly, most often) it is a requirement of"
+
+[[field]]
+name = "of"
+type = "reference"
+target = ["*"]
+rel = "requirement-of"
+help = "any other record it is a requirement of (a project, a contract, a service)"
+
+[[field]]
+name = "satisfied_by"
+label = "Satisfied by"
+type = "list"
+help = "the parts and controlled documents that meet it"
+
+[[field]]
+name = "satisfier"
+label = "Satisfies it"
+path = "satisfied_by.*"
+type = "reference"
+target = ["Part", "Document"]
+rel = "satisfied-by"
+
+[[field]]
+name = "owner"
+type = "member"
+help = "who keeps it right"
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["draft", "in-review", "approved", "verified", "obsolete"]
+
+[[field]]
+name = "revision"
+type = "number"
+by = "workflow"   # one up at each approval: its own, or the release of a change that held it
+
+[[field]]
+name = "held_by"
+label = "Held by"
+type = "reference"
+target = ["ChangeOrder"]
+rel = "held-by"
+by = "workflow"
+help = "the change order that holds it in draft: it is approved again at its next revision when that change is released, not on its own"
+
+[[field]]
+name = "returned_because"
+label = "Returned because"
+type = "text"
+by = "workflow"
+show = true
+
+[[field]]
+name = "obsolete_reason"
+label = "Why it is obsolete"
+type = "text"
+
+[lifecycle]
+field = "status"
+initial = "draft"
+in_use = "approved"
+abandoned = { "in-review" = "draft" }   # a review cancelled part way: back to its author
+locked = ["in-review", "approved", "verified", "obsolete"]   # what was approved is what is verified
+
+[[lifecycle.transition]]
+from = ["draft"]
+to = "in-review"
+label = "Send for review"
+requires = ["statement"]
+[[lifecycle.transition.check]]
+must = "not record.held_by"
+message = "a change order holds it: it is approved again when that change is released"
+
+# Approving and returning it are the plm-requirement workflow's edges. The moves below are made from outside its own
+# run: a change order holds it (approved or verified, back to draft) and lets it go (a release is its edge); a
+# verification passes or fails.
+
+[[lifecycle.transition]]
+from = ["approved", "verified"]
+to = "draft"
+label = "Held for revision by a change order"
+by = "workflow"
+
+[[lifecycle.transition]]
+from = ["approved", "draft"]   # a verification passes; a change that held it lets it go as it was
+to = "verified"
+label = "Verified"
+by = "workflow"
+[[lifecycle.transition.check]]
+must = "count(linked.Verification.requirement.*, 'I confirm this verification passed' in it.signed) > 0"
+message = "a verification of it has passed and been reviewed"
+
+[[lifecycle.transition]]
+from = ["verified"]
+to = "approved"
+label = "Not verified: a verification of it failed"
+by = "workflow"
+
+[[lifecycle.transition]]
+from = ["draft", "approved", "verified"]
+to = "obsolete"
+label = "Make obsolete"
+asks = ["obsolete_reason"]
+requires = ["obsolete_reason"]
+[[lifecycle.transition.check]]
+must = "not record.held_by"
+message = "a change order holds it: cancel that change, or let it release it, first"
