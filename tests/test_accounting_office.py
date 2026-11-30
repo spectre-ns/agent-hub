@@ -1102,6 +1102,25 @@ def test_no_engagement_letter_goes_out_before_a_partner_accepts_it_for_the_firm(
     assert ev["actor"] == "anne" and ev["data"]["signed"]["meaning"] == ACCEPT
 
 
+def test_an_engagement_s_work_names_its_client_once(firm):
+    """An engagement's title already names its client ("Personal tax (T1) 2025 · Noah Gallant"), so its work is
+    named for it alone, in the partner's list as everywhere (``Hub.run_title``): not "· Noah Gallant" said again. A
+    title that does not name its client is still followed by their name."""
+    anne = firm.member("anne")
+    cref, eref = _new_engagement(firm)
+    run = _run_on(firm, eref, "engagement")
+    title = firm.run_title(anne, run)
+    assert title == "Engagement Personal tax (T1) 2025 · Noah Gallant", title
+    (row,) = [i for i in firm.engine.inbox(anne) if i["run_id"] == run["id"]]
+    assert row["run_title"] == title and row["run_title"].count("Noah Gallant") == 1
+    # one whose title does not name its client (the client renamed since; no name copied) is followed by it
+    sophie = firm.member("sophie")
+    firm.update_record(sophie, cref, {"name": "Noé Gallant"})
+    assert firm.run_title(anne, run) == "Engagement Personal tax (T1) 2025 · Noah Gallant · Noé Gallant"
+    firm.update_record(sophie, eref, {"client_name": ""})
+    assert firm.run_title(anne, run) == "Engagement Personal tax (T1) 2025 · Noé Gallant"
+
+
 def test_only_a_partner_accepts_an_engagement_never_a_manager_or_an_agent(firm):
     """Accepting is a partner's signature; and nobody skips it by opening an engagement already past it."""
     rob, agent, sophie = firm.member("rob"), firm.member("documents-agent"), firm.member("sophie")
