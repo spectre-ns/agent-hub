@@ -1127,6 +1127,70 @@ def test_the_portals_colours_follow_the_theme():
     assert "font-size:18px" in pa.PORTAL_CSS and ".portal label,.portal legend{font-size:16px" in pa.PORTAL_CSS
 
 
+def _laid_out(page: str, width: int) -> dict:
+    """A portal page as a headless Chrome lays it out ``width`` pixels wide, with the portal's own styles: each
+    button's words, whether they are inside the button and on how many lines, and whether the page is wider than the
+    window. Skipped without Chrome."""
+    import os
+    import subprocess
+    import tempfile
+    from practicehub.web.assets import CSS
+    from practicehub.web.portal_app import PORTAL_CSS
+    from test_wiki_editor import _chrome
+    exe = _chrome()
+    if not exe:
+        pytest.skip("no headless Chrome here")
+    probe = """<pre id="out"></pre><script>
+    const buttons = [...document.querySelectorAll(".btn")].map((b) => {
+      const r = document.createRange(); r.selectNodeContents(b);
+      const t = r.getBoundingClientRect(), o = b.getBoundingClientRect();
+      return {text: b.textContent, lines: Math.round(t.height / 20),
+              inside: t.left >= o.left - 0.5 && t.right <= o.right + 0.5 && t.top >= o.top - 0.5 && t.bottom <= o.bottom + 0.5};
+    });
+    document.getElementById("out").textContent = JSON.stringify(
+      {buttons, wide: document.documentElement.scrollWidth > window.innerWidth});
+    </script>"""
+    page = page.replace('<link rel="stylesheet" href="/static/portal.css">', f"<style>{CSS}{PORTAL_CSS}</style>")
+    page = page.replace("</body>", probe + "</body>")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "p.html")
+        Path(path).write_text(page, encoding="utf-8")
+        env = dict(os.environ)
+        if os.environ.get("PRACTICEHUB_TEST_CHROME_LIBS"):
+            env["LD_LIBRARY_PATH"] = os.environ["PRACTICEHUB_TEST_CHROME_LIBS"]
+        try:
+            out = subprocess.run([exe, "--headless", "--disable-gpu", "--no-sandbox", f"--user-data-dir={tmp}/u",
+                                  f"--window-size={width},900", "--dump-dom", "file://" + path],
+                                 capture_output=True, text=True, timeout=60, env=env)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            pytest.skip(f"Chrome did not run: {exc}")
+    if out.returncode != 0 or '<pre id="out">' not in out.stdout:
+        pytest.skip("Chrome did not run: " + out.stderr[-300:])
+    return json.loads(html.unescape(out.stdout.split('<pre id="out">', 1)[1].split("</pre>", 1)[0]))
+
+
+def test_a_buttons_words_wrap_inside_it_and_never_run_out_of_both_ends(hub):
+    """A portal's buttons say what they do in the practice's words, which may be a long sentence (the home page's
+    "Sign in to ..." says what signing in is for). Its words wrap onto more lines inside the button, on a phone and on
+    a desktop alike: a button kept to one line ran its words out of both ends, white on the page's white, and read
+    "gn in to send us your documents, ... sign your engageme"."""
+    from practicehub.web import portal_app as pa
+    rule = re.search(r"^\.portal \.btn\{([^}]*)\}", pa.PORTAL_CSS, re.M).group(1)
+    assert "white-space:normal" in rule and "height:auto" in rule, "a portal button wraps, and grows to its words"
+    long = "Sign in to send us your documents, approve what we prepared for you or sign this year's agreement"
+    pack = _pack(hub)
+    pack.portal.setdefault("wording", {}).update(sign_in=long, sign_in_send=long)
+    hub.pack = pack
+    page = Browser(portal_app(hub)).go("GET", "/")[2]
+    assert f'<a class="btn primary" href="/sign-in">{html.escape(long)}</a>' in page
+    for width in (390, 1280):
+        got = _laid_out(page, width)
+        sign_in = next(b for b in got["buttons"] if b["text"] == long)
+        assert sign_in["inside"], (width, got)
+        assert sign_in["lines"] >= 2, (width, got)
+        assert all(b["inside"] for b in got["buttons"]) and not got["wide"], (width, got)
+
+
 # ------------------------------------------------------------------------------------- a kind about one's own record
 def _about(hub, when="record.clinical_status == 'active'"):
     """new-concern, about one of the person's own active conditions: the request's because_of names it."""
