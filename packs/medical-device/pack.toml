@@ -35,8 +35,10 @@ jurisdiction = "Nova Scotia, Canada"
 data_residency = "Canada"
 timezone = "America/Halifax"
 escalation_role = "regulatory-affairs"
+# the records worked every day, in the sidebar's Practice section before the modules' (documents, CAPAs, parts...)
+shortcuts = ["Complaint", "DesignProject", "DeviceHistoryRecord", "AdverseEventReport"]
 # the modules its own types and workflows are written on: installed with it, first, and not removed while it runs
-requires = ["dms>=6", "qms>=6", "inventory>=10", "plm>=7"]
+requires = ["dms>=6", "qms>=6", "inventory>=10", "plm>=8"]
 
 [subject]
 type = "Device"

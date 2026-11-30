@@ -107,6 +107,21 @@ def test_each_role_reads_only_the_records_it_is_granted(company):
             "description": "x"})
 
 
+def test_a_device_s_facts_are_named_as_its_type_writes_them_and_the_sidebar_lists_the_records_worked_each_day(
+        company):
+    """A device's banner names its facts by their labels (UDI device identifier, FDA class), not as a key raised
+    (Udi device identifier); the sidebar's Practice section lists complaints, design projects, device history records
+    and adverse event reports before the modules' records."""
+    from practicehub.web.server import App
+    hub = company
+    app, omar = App(hub, dev=False), hub.member("omar")
+    banner = app.subject_banner(omar, _one(hub, "Device", model_number="SL-100"))
+    for label in ("Model number", "UDI device identifier", "FDA class", "Health Canada class"):
+        assert f"<dt>{label}</dt>" in banner, banner
+    assert "Udi device identifier" not in banner and "Fda class" not in banner
+    assert app.shortcuts(omar)[:4] == ["Complaint", "DesignProject", "DeviceHistoryRecord", "AdverseEventReport"]
+
+
 # ------------------------------------------------------------------------------------------------- complaints
 def test_a_complaint_is_read_by_the_agent_and_its_reportability_is_a_persons_signed_decision(company):
     hub = company
@@ -215,13 +230,19 @@ def test_a_complaint_closed_with_a_corrective_action_opens_one_raised_from_it(co
 # --------------------------------------------------------------------------------------------- the quality system
 def test_an_internal_audit_is_reported_by_its_lead_and_its_nonconformity_opens_a_capa_raised_from_it(company):
     """The demo's audit of complaint handling: led by Paul, in Ines's area; its minor nonconformity opened a CAPA, its
-    observation none, and next year's audit is planned. The management review being prepared counts it."""
+    observation none, and next year's audit is planned. The CAPA names the procedure it affects, SOP-110, revised
+    through it and approved again: it waits for someone who did not investigate it to say whether the action worked.
+    The management review being prepared counts it."""
     hub = company
     audit = _one(hub, "Audit", title="Complaint handling", status="closed")
     rec = hub.read_record(hub.member("omar"), audit)
     assert (rec["lead_auditor"], rec["auditee"]) == ("paul", "ines")
     (capa,) = [c for c in hub.records.search("CAPA", limit=None) if c.get("source") == audit]
-    assert capa["kind"] == "corrective" and capa["status"] == "open"
+    assert capa["kind"] == "corrective" and capa["status"] == "verification" and capa["owner"] == "ines"
+    assert capa["documents"] == [_one(hub, "Document", number="SOP-110")] and "SOP-110" in capa["plan"]
+    verify = _item(hub, _ref("CAPA", capa), "verify")
+    assert not hub.engine.eligibility(hub.member("ines"), verify)[0]   # she investigated it
+    assert hub.engine.eligibility(hub.member("omar"), verify) == (True, "")
     (nxt,) = [a for a in hub.records.search("Audit", limit=None) if a.get("previous") == audit]
     assert nxt["status"] == "planned" and nxt["scope"] == rec["scope"]
     review = _one(hub, "ManagementReview", status="preparing")
@@ -233,8 +254,9 @@ def test_an_internal_audit_is_reported_by_its_lead_and_its_nonconformity_opens_a
 
 
 def test_a_procedure_revised_after_the_audit_is_read_by_whoever_it_names_each_signing_for_themselves(company):
-    """SOP-110's revision 4, written by Ines for the audit's finding and approved by Omar, asked both to read it (ISO
-    13485 6.2): Omar signed it as read, Ines has still to. Production read its procedures when they were imported."""
+    """SOP-110's revision 4, opened by the audit's CAPA, written by Ines and approved by Omar, asked both to read it
+    (ISO 13485 6.2): Omar signed it as read, Ines has still to. Production read its procedures when they were
+    imported."""
     hub = company
     sop = _one(hub, "Document", number="SOP-110")
     doc = hub.read_record(hub.member("omar"), sop)
@@ -456,7 +478,7 @@ def test_the_design_inputs_are_requirements_each_approved_and_the_verification_w
     _approve_the_last_input(hub)
     hub.engine.complete(june, _item(hub, project, "define-inputs")["id"], {"summary": "DI-301 and its requirements."})
     _gate(hub, "paul", project, "review-inputs", "approve-inputs", "Complete and verifiable.")
-    spec = _one(hub, "Document", title="SpiroLite SL-100: device specification")   # the SL-200 builds on it
+    spec = _one(hub, "Document", number="SPEC-301")   # the SL-200's specification, June's draft
     hub.update_record(june, project, {"outputs": [spec]})
     hub.engine.complete(june, _item(hub, project, "make-outputs")["id"], {"summary": "The SL-200 specification."})
     _gate(hub, "paul", project, "review-outputs", "approve-outputs", "Meets the inputs.")
@@ -478,6 +500,54 @@ def test_the_design_inputs_are_requirements_each_approved_and_the_verification_w
     hub.engine.complete(june, _item(hub, project, "verify")["id"], {"summary": "Every requirement verified."})
     gate = _item(hub, project, "review-verification")
     assert not hub.engine.eligibility(june, gate)[0] and hub.engine.eligibility(ines, gate) == (True, "")
+
+
+def test_the_trace_names_each_input_s_part_what_satisfies_it_and_how_its_verification_stands(company):
+    """The trace (plm's Requirements view) of the Mini: each requirement is of its part, SL-200, the Mini's own; the
+    weight is met by the part and its specification (a design output), and names the weighing planned for it. Run, it
+    waits for its review; reviewed by someone who did not run it, it passed and the requirement is verified (ISO 13485
+    7.3.3 to 7.3.6; 21 CFR 820.30)."""
+    hub = company
+    june = hub.member("june")
+    part, spec = _one(hub, "Part", code="SL-200"), _one(hub, "Document", number="SPEC-301")
+    assert hub.read_record(june, _one(hub, "Device", model_number="SL-200"))["part"] == part
+    project = _one(hub, "DesignProject", title="SpiroLite Mini")
+    assert {r.get("product") for r in hub.records.search("Requirement") if r.get("of") == project} == {part}
+    weight = _one(hub, "Requirement", title="Weighs under 120 g")
+    weighing = _one(hub, "Verification", title="Weigh five SL-200 prototypes")
+
+    def trace():
+        r = hub.read_record(june, weight)
+        return r["satisfied_by"], r.get("verification"), r.get("verification_result"), r["status"]
+    assert trace() == ([part, spec], weighing, "planned", "approved")
+    run = _item(hub, weighing, "execute")
+    hub.engine.claim(june, run["id"])
+    hub.engine.complete(june, run["id"], {"result": "pass", "findings": "112 to 116 g, battery and mouthpiece fitted."})
+    assert trace()[1:] == (weighing, "executed", "approved")
+    _gate(hub, "paul", weighing, "review", "pass", "The weights match the balance's printout.")
+    assert trace()[1:] == (weighing, "passed", "verified")
+
+
+def test_a_change_to_an_approved_input_waits_for_the_change_board_and_approved_holds_it_for_its_next_revision(company):
+    """The demo's change in progress (ISO 13485 7.3.9): June raised a change order to tighten the Mini's volume
+    accuracy and sent it for review. Until the board approves it the requirement stands as approved, and June, who
+    wrote it, does not approve it. Approved by Omar, the requirement is held in draft for its next revision and the
+    design inputs are opened for revision."""
+    hub = company
+    june = hub.member("june")
+    eco = _one(hub, "ChangeOrder", title="Tighten the Mini's volume accuracy to 2.5 %")
+    accuracy = _one(hub, "Requirement", title="Volume accuracy")
+    rec = hub.read_record(june, eco)
+    assert (rec["status"], rec["requirements"], rec["owner"]) == ("review", [accuracy], "june")
+    req = hub.read_record(june, accuracy)
+    assert req["status"] == "approved" and not req.get("held_by")
+    review = _item(hub, eco, "review")
+    assert not hub.engine.eligibility(june, review)[0]
+    assert hub.engine.eligibility(hub.member("ruth"), review) == (True, "")
+    _gate(hub, "omar", eco, "review", "approve", "Agreed: the pilot clinics' standard, and no part changes.")
+    req = hub.read_record(june, accuracy)
+    assert (req["status"], req["held_by"]) == ("draft", eco)
+    assert hub.read_record(june, _one(hub, "Document", number="DI-301"))["status"] == "draft"
 
 
 def test_a_risk_file_is_reviewed_only_with_its_hazards_controlled_and_its_residual_risk_accepted_by_management(
@@ -504,10 +574,7 @@ def test_a_risk_file_is_reviewed_only_with_its_hazards_controlled_and_its_residu
 def test_a_device_is_released_for_sale_only_once_its_design_is_transferred_and_it_is_cleared(company):
     hub = company
     mini = _one(hub, "Device", model_number="SL-200")
-    part = hub.create_record({"id": "import:test", "kind": "automation", "name": "Import", "status": "active"},
-                             "Part", {"code": "SL-200", "name": "SpiroLite Mini", "category": "assembly",
-                                      "unit": "each", "tracking": "lot", "owner": "june"})
-    hub.update_record(hub.member("june"), mini, {"part": _ref("Part", part)})
+    assert hub.read_record(hub.member("june"), mini)["part"] == _one(hub, "Part", code="SL-200")
     with pytest.raises(Invalid) as exc:
         hub.move_record(hub.member("omar"), mini, "released", signature="Released for sale")
     said = " ".join(exc.value.problems)

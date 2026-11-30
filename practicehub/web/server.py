@@ -3114,7 +3114,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                     facts = ""
                     if pack and self.is_subject_type(r.get("resourceType") or "") and hasattr(pack, "facts"):
                         # who they are and how to reach them (and whom to call), in the open: an urgent task needs it
-                        rows = "".join(f"<tr><th>{e(self.human(k))}</th><td>{self._fact_html(v)}</td></tr>"
+                        rows = "".join(f"<tr><th>{e(self.fact_label(k))}</th><td>{self._fact_html(v)}</td></tr>"
                                        for k, v in self.hub.facts(r).items() if v not in (None, ""))
                         facts = f"<table class='kv'>{rows}</table>"
                     lines.append(f'<li>{facts and "<b>" + head + "</b>" + facts}'
@@ -3142,6 +3142,15 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if isinstance(v, str) and v.startswith("member:"):
             return self.who(v.removeprefix("member:"))
         return e(str(v))
+
+    @classmethod
+    def fact_label(cls, key) -> str:
+        """A headline fact's name: as its type's label or its pack writes it, first letter raised (ID card number,
+        Emergency contact); one written as a key (found_in_chart) as words."""
+        text = str(key)
+        if not text or re.search(r"[_-]|[a-z][A-Z]", text):
+            return cls.human(text)
+        return text[:1].upper() + text[1:]
 
     @staticmethod
     def human(key) -> str:
@@ -3403,7 +3412,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         reg = self._register_form(me, kind=req["query"].get("kind")) if self.hub.may_write(me, st) else ""
         body = (f'<form class="inline"><input name="q" value="{e(q)}" placeholder="search"><button class="secondary">'
                 f'Search</button></form><table><tr><th>{e(self.subj["label"])}</th>' + ("<th>Type</th>" if kinds else "")
-                + "".join(f"<th>{e(h.capitalize())}</th>" for h in heads) + f"</tr>{rows}</table>"
+                + "".join(f"<th>{e(self.fact_label(h))}</th>" for h in heads) + f"</tr>{rows}</table>"
                 + (f"<p class='muted'>The {SHOWN} most recently changed are shown. Search by a name, a key or "
                    f"another detail to find any other.</p>" if more else "")
                 + ("<p class='muted'>No one matches. Check the spelling, or search by another detail.</p>"

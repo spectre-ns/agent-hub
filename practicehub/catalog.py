@@ -460,11 +460,11 @@ class CatalogMixin:
         if rt is None:
             return {}
         marked = [f for f in rt.fields if f.get("fact")]
-        if marked:
-            return {f["label"].lower(): schema.words(schema.first(rec, f["path"])) or None for f in marked}
+        if marked:  # named by their labels as the type writes them (ID card number, not Id card number)
+            return {f["label"]: schema.words(schema.first(rec, f["path"])) or None for f in marked}
         base = schema.bases().get(rt.base or "")
         seen = schema.project(rt, rec, self.member_types())
-        return {bf["label"].lower(): seen.get(bf["name"]) for bf in (base.fields if base else [])
+        return {bf["label"]: seen.get(bf["name"]) for bf in (base.fields if base else [])
                 if bf["name"] in ("identifier", "contact")}
 
     def duplicates(self, rtype: str, rec: dict) -> list[dict]:

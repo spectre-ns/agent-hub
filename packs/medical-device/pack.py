@@ -308,9 +308,20 @@ def demo(hub):
     hub.move_record(hub.member("june"), risk, "in-review")
     hub.move_record(hub.member("ruth"), risk, "approved", signature="Residual risk accepted")
 
-    # the device in design: its project walked through planning, its inputs now being written
-    mini = _ref("Device", hub.create_record(hub.member("june"), "Device", {
+    # the device in design: its project walked through planning, its inputs now being written. June has begun its
+    # specification (a design output, her draft) and its part (a draft until quality approves it, under the policy)
+    june = hub.member("june")
+    mini_spec = _ref("Document", hub.create_record(june, "Document", {
+        "title": "SpiroLite Mini SL-200: device specification", "number": "SPEC-301", "owner": "june",
+        "body": "## Physical\n\nUnder 120 g with its battery and a mouthpiece fitted: housing 62 g, flow sensor 18 g, "
+                "board 14 g, battery 16 g, mouthpiece 8 g (118 g).\n\n## Performance\n\nVolume accuracy as SL-100 "
+                "(SPEC-201).\n\n## Link\n\nBluetooth Low Energy to the clinic's tablet."}))
+    mini_part = _ref("Part", hub.create_record(june, "Part", {
+        "code": "SL-200", "name": "SpiroLite Mini", "category": "assembly", "unit": "each", "tracking": "lot",
+        "owner": "june", "specs": [mini_spec]}))
+    mini = _ref("Device", hub.create_record(june, "Device", {
         "name": "SpiroLite Mini", "model_number": "SL-200", "us_class": "II", "ca_class": "II", "owner": "june",
+        "part": mini_part,
         "intended_use": "Measures lung function (FEV1, FVC) in adults, at home visits, by a trained health "
                         "professional."}))
     mini_risk = _ref("RiskFile", hub.create_record(hub.member("june"), "RiskFile", {
@@ -325,7 +336,8 @@ def demo(hub):
     _complete(hub, "june", project, "write-plan", {"summary": "Plan written; risk file opened."})
     _decide(hub, "paul", project, "review-plan", "approve-planning", "The plan covers each phase and its review.")
     hub.update_record(hub.member("june"), project, {"inputs": [docs["inputs-mini"]]})
-    _requirements(hub, project)
+    reqs = _requirements(hub, project, mini_part, mini_spec)
+    _change(hub, reqs["accuracy"], docs)
 
     # equipment: the flow calibrator falls due in ten days (its calibration is asked for), the torque driver later
     hub.create_record(me, "Equipment", {
@@ -476,12 +488,13 @@ def _contain(hub, cut: str, parts: dict):
                        "lot's walls are under 1.1 mm."})
 
 
-def _requirements(hub, project: str):
-    """The Mini's design inputs as requirements (plm), each derived from the user need: June wrote them, Omar (on the
-    change board, and no author of them) approved three; the Bluetooth link is still a draft, so the inputs are not
-    yet reviewed. The weighing that will verify the weight is planned."""
+def _requirements(hub, project: str, part: str, spec: str) -> dict:
+    """The Mini's design inputs as requirements (plm) of its part, each derived from the user need: June wrote them,
+    Omar (on the change board, and no author of them) approved three; the Bluetooth link is still a draft, so the
+    inputs are not yet reviewed. The weight and the accuracy are met by the part and its specification (the trace's
+    Satisfied by), and the weighing that will verify the weight is planned (its Verification)."""
     june = hub.member("june")
-    common = {"of": project, "owner": "june"}
+    common = {"of": project, "owner": "june", "product": part}
 
     def req(data: dict) -> str:
         return _ref("Requirement", hub.create_record(june, "Requirement", {**common, **data}))
@@ -491,10 +504,12 @@ def _requirements(hub, project: str):
                 "acceptance": "Five clinicians carry it on a day of visits and say it fits."})
     weight = req({"title": "Weighs under 120 g", "kind": "product", "parent": need, "method": "inspection",
                   "statement": "The device, with its battery and a mouthpiece fitted, weighs less than 120 g.",
-                  "acceptance": "Five prototype units each weigh under 120 g on a calibrated balance."})
+                  "acceptance": "Five prototype units each weigh under 120 g on a calibrated balance.",
+                  "satisfied_by": [part, spec]})
     accuracy = req({"title": "Volume accuracy", "kind": "standard", "parent": need, "method": "test",
                     "statement": "Volume within 3 % or 50 mL, whichever is greater, from 0.5 to 8 L (ISO 26782).",
-                    "acceptance": "Each prototype within limits at 1, 3 and 7 L on the flow calibrator (TP-220)."})
+                    "acceptance": "Each prototype within limits at 1, 3 and 7 L on the flow calibrator (TP-220).",
+                    "satisfied_by": [spec]})
     req({"title": "Sends each test to the clinic's tablet", "kind": "interface", "parent": need,
          "method": "demonstration", "statement": "Each completed test reaches the clinic's tablet over Bluetooth Low "
                                                   "Energy within 10 s, with the patient's chart number."})
@@ -505,6 +520,23 @@ def _requirements(hub, project: str):
         "title": "Weigh five SL-200 prototypes", "requirements": [weight], "method": "inspection", "executor": "june",
         "acceptance": "Each of the five weighs under 120 g, battery and mouthpiece fitted.",
         "steps": "1. Fit a battery and a mouthpiece.\n2. Weigh each unit on the balance.\n3. Record each weight."})
+    return {"need": need, "weight": weight, "accuracy": accuracy}
+
+
+def _change(hub, accuracy: str, docs: dict):
+    """A design change in progress (ISO 13485 7.3.9): clinics piloting the Mini test to a tighter volume accuracy than
+    its approved requirement asks. June raises a change order against the requirement and the design inputs, and sends
+    it for review: it waits for the change board (Ruth or Omar, never June). Approved, it would hold the requirement
+    in draft for its next revision and open DI-301 for revision."""
+    june = hub.member("june")
+    eco = _ref("ChangeOrder", hub.create_record(june, "ChangeOrder", {
+        "title": "Tighten the Mini's volume accuracy to 2.5 %", "raised": _days(hub, -2), "owner": "june",
+        "reason": "Two of the clinics piloting the Mini test to the ATS/ERS 2019 spirometry standard, which allows the "
+                  "spirometer 2.5 %. The approved requirement (Volume accuracy) allows 3 %.",
+        "requirements": [accuracy], "documents": [docs["inputs-mini"]],
+        "impact": "The requirement's statement and acceptance, and DI-301. No stock or builds: the Mini is still in "
+                  "design. The flow sensor's bench data shows 2.1 % at worst, so no part changes."}))
+    hub.update_record(june, eco, {"status": "review"})
 
 
 def _audit_and_review(hub, docs):
@@ -528,10 +560,17 @@ def _audit_and_review(hub, docs):
                    "reports were filed in time. One minor nonconformity."})
     hub.update_record(paul, audit, {"status": "reporting"})
     _decide(hub, "paul", audit, "report", "close", "Reported to Ines and Omar.")
-    # the finding's correction: Ines revises the procedure, Omar approves it, and the revision in force asks both of
-    # them to read it; Omar has, Ines has not yet
+    # the finding's correction comes through its CAPA: Ines, investigating, names the procedure it affects, and the
+    # plan agreed opens SOP-110 for revision. She revises it, Omar approves it, and the revision in force asks both of
+    # them to read it (Omar has, Ines has not yet). The CAPA waits for its verification: did the action work?
     ines, sop = hub.member("ines"), docs["complaints"]
-    hub.update_record(ines, sop, {"status": "draft"})
+    (capa,) = [_ref("CAPA", c) for c in hub.records.search("CAPA", limit=None) if c.get("source") == audit]
+    hub.update_record(ines, capa, {"owner": "ines", "documents": [sop]})
+    _complete(hub, "ines", capa, "investigate", {
+        "root_cause": "SOP-110 says the record tells what the complainant was told, but not when that is written or "
+                      "who checks it: two complaints went to investigation without it.",
+        "plan": "Revise SOP-110: the reply is written on the complaint before it is investigated, and one with no "
+                "reply yet says so."})
     hub.update_record(ines, sop, {
         "body": "Every complaint is entered the day it is received, read, decided for reporting by regulatory affairs, "
                 "investigated, and closed by quality. What the complainant was told, and when, is written on the "

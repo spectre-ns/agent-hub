@@ -1812,7 +1812,7 @@ class RecordPages:
         p = hub.redact(me, hub.records.read(*ref.split("/", 1)))
         if not p:
             return ""
-        facts = "".join(f'<div><dt>{e(self.human(k))}</dt><dd>{self._fact_html(v)}</dd></div>'
+        facts = "".join(f'<div><dt>{e(self.fact_label(k))}</dt><dd>{self._fact_html(v)}</dd></div>'
                         for k, v in hub.facts(p).items() if v not in (None, ""))
         name = (f'<h1 class="name">{e(hub.short_title(p))}</h1>' if heading else
                 f'<p class="name"><a href="{e(self.record_href(ref))}">{e(hub.short_title(p))}</a></p>')

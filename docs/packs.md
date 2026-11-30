@@ -521,7 +521,7 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 | `measure` | `sum(path)`, `avg(path)`, `min(path)` or `max(path)` (min and max also of a date); on a number, a chart or a line; `sum(a - b)` a net of two |
 | `rows` | a table of the type (`"lines"`): a number, a chart or a line of records counts each of its rows once |
 | `x`, `series` | a line's date and what it draws a line for |
-| `workflow`, `role`, `status` | for work items and runs |
+| `workflow`, `role`, `status` | for work items and runs (work items are work: a notice, such as the one telling someone their work was moved, is listed only when `where` names `row.kind`) |
 | `links` | `[{ label, href }]` for `links` |
 | `grid` | `{ x, y, w, h }`; no two widgets overlap |
 
