@@ -295,7 +295,13 @@ offers only them, and a create, an edit or a step's answer naming anyone else is
 who has since left the role, still saves). A `choice` whose list is the practice's own setting takes it from a
 pack's provider (`choices_from = "crm-services"`, a name in a `pack.py`'s `PROVIDERS`, in place of `choices` and
 `labels`): the form offers that list, a new value outside it is refused, every page says a value by the provider's
-label, and a value kept from before (a service since dropped) still saves. A list of
+label, and a value kept from before (a service since dropped) still saves. A type's `flag` names a field shown
+beside each of its records in a list (a test's result, a lot's status): a choice there reads in its words, in the tone
+its field's `tones` give it (`tones = { pass = "done", fail = "attention" }`, one of waiting, active, attention, done
+and ended, as a lifecycle's `tones`), else as a state of that word reads (available is done, quarantined wants
+attention, a word the hub does not know is quiet), so a good value is never drawn as an alarm. A result's own words
+(critical, high; normal, low) keep the flag's alarm and its quiet, and so does free text written in a field that is
+not a choice (why a person must look). A lifecycle field takes its tones from `lifecycle.tones`, not here. A list of
 roles and people by id (who must read a document) says `people = true`: each reads as the role's or the person's
 name. `show = false` keeps a field off the record's page; `show = "record.status != 'withdrawn'"` keeps it off only
 where the condition does not hold (a due date nobody owes once the work is withdrawn): its value is kept. A type can

@@ -5920,9 +5920,9 @@ ERRAND_STRANDED = ("lifecycle.abandoned: only the errand-flow workflow moves a r
 
 def test_a_state_s_words_and_tone_are_said_once(hub):
     """Rule: a lifecycle state is named, and given its tone, in one place. The field that holds the state says no
-    ``labels`` of its own (nothing that shows a state reads them). A state the type's own workflow has is named and
-    toned by that workflow: the type's ``lifecycle.labels`` and ``tones`` are for a value the workflow has no state
-    for. Both are refused whichever side is changed: the type, or the workflow gaining the state."""
+    ``labels`` or ``tones`` of its own (nothing that shows a state reads them). A state the type's own workflow has
+    is named and toned by that workflow: the type's ``lifecycle.labels`` and ``tones`` are for a value the workflow
+    has no state for. Both are refused whichever side is changed: the type, or the workflow gaining the state."""
     from practicehub import schema
     from practicehub.catalog import lifecycle_fit
     from practicehub.workflows import DefinitionError, parse
@@ -5931,6 +5931,11 @@ def test_a_state_s_words_and_tone_are_said_once(hub):
                                                              'choices = ["a", "b", "c"]\nlabels = { a = "Ay" }\n'))
     assert exc.value.problems == ["field status: a state's words are lifecycle.labels (its workflow names its own "
                                   "states), not the field's labels"]
+    with pytest.raises(DefinitionError) as exc:  # nor its own tones (a choice's, for one that holds no state)
+        schema.parse(WIDGET.format(life="", rows="").replace('choices = ["a", "b", "c"]\n',
+                                                             'choices = ["a", "b", "c"]\ntones = { a = "done" }\n'))
+    assert exc.value.problems == ["field status: a state's tone is lifecycle.tones (its workflow gives its own states "
+                                  "theirs), not the field's tones"]
     said = ('[lifecycle.labels]\nasked = "Asked for"\ndropped = "Given up"\n'
             '[lifecycle.tones]\nasked = "waiting"\ndropped = "ended"\n')
     twice = [ERRAND_SAYS_A_NAME_TWICE,

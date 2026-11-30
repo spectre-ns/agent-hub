@@ -41,6 +41,7 @@ name = "result"
 label = "As found"
 type = "choice"
 choices = ["in-tolerance", "out-of-tolerance"]
+tones = { "in-tolerance" = "done", "out-of-tolerance" = "attention" }   # out of tolerance wants quality's eye
 required = true
 
 [[field]]

@@ -88,6 +88,7 @@ by = "workflow"
 name = "result"
 type = "choice"
 choices = ["pass", "fail"]
+tones = { pass = "done", fail = "attention" }   # a pass is not drawn as an alarm; a failure wants someone's eye
 by = "workflow"
 help = "judged against the test's limits as it was recorded"
 
