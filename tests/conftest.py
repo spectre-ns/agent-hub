@@ -23,7 +23,10 @@ from practicehub.hub import Hub  # noqa: E402
 
 # A block's wall clock is longer here: the parallel suite on every core can take more than the hub's few seconds just
 # to start the block's interpreter, and a block that overran fails closed (a general-practice request then goes to a
-# nurse's call-back), failing a test that is about something else. The CPU limit still stops a block that runs away.
+# nurse's call-back), failing a test that is about something else. Its CPU allowance is longer too: when the machine is
+# short of memory, the time the kernel spends finding pages for the interpreter is charged to the block, and a 0.05 s
+# block was stopped for it. The CPU limit still stops a block that runs away.
+sandbox.CPU_SECONDS = max(sandbox.CPU_SECONDS, 10)
 _run_code = sandbox.run_code
 
 

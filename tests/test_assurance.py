@@ -173,7 +173,7 @@ def test_a_compilation_runs_from_its_engagement_to_the_archived_file(firm):
         firm.move_record(rob, a1, "review", {"conclusion": "Understood."})
     firm.move_record(priya, a1, "review", {"conclusion": "Understood: a compilation for the bank."})
     run_all_local(firm, log=quiet)
-    with _no("whoever is on its prepared by does not also do this"):
+    with _no("whoever prepared it does not also do this"):
         firm.move_record(priya, a1, "reviewed", signature=REVIEWED)
     firm.move_record(anne, a1, "reviewed", signature=REVIEWED)
     run_all_local(firm, log=quiet)
