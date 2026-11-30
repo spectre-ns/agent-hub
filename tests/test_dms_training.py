@@ -98,6 +98,27 @@ def test_a_revision_coming_into_force_asks_each_person_it_names_and_never_an_age
     assert not _trainings(hub, plain)
 
 
+def test_the_documents_page_says_who_was_asked_in_the_modules_words_and_links_each_training_record(dms):
+    """The approve move's block on the document says what asking did, in the action's own words, and lists each
+    training record it made, linked: not only "done"."""
+    from practicehub.web.server import App
+    hub = dms
+    rana = M(hub, "rana")
+    ref = _in_force(hub, "Cold chain", ["billing", "noor"])
+    made = [rows[0]["ref"] for _, rows in sorted(_trainings(hub, ref).items())]
+    (asked,) = [r for m in hub.record_activity(rana, ref) for r in m["ran"] if r["step"] == "ask-trainees"]
+    assert asked["state"] == "done" and asked["said"] == "Asked 2 people to read it."
+    assert sorted(s["ref"] for s in asked["started"]) == sorted(made) and all(s["run"] for s in asked["started"])
+    app = App(hub, dev=False)
+    block = app._activity_html(rana, ref, "/x")
+    assert "<b>Ask whoever must read it</b>" in block and "Asked 2 people to read it." in block
+    assert all(f'href="{app.record_href(t)}"' in block for t in made)
+    # the History says the same of that move
+    (said,) = [s["said"] for st in hub.record_journey(rana, ref)["stages"] for mv in st["moves"]
+               for s in mv.get("steps") or [] if s["title"] == "Ask whoever must read it"]
+    assert said == "Asked 2 people to read it."
+
+
 def test_a_document_says_how_long_its_readers_have(dms):
     hub = dms
     ref = _in_force(hub, "Spill kit", ["noor"], training_days=7)

@@ -29,7 +29,7 @@ import hashlib
 from datetime import datetime, timezone
 
 from . import schema, visibility
-from .activity import _action, _has
+from .activity import _action, _has, said_of
 from .states import ARRIVE, FAILED
 from .store import ASC
 
@@ -85,7 +85,7 @@ class JourneyMixin:
                      "failed" | "fell-back", "at", "by", "values", "unread", "signed", "comment", "steps",
                      "not_needed", "hidden", "not_taken", "then"}
             step  = {"title", "status": "queued" | "running" | "done" | "failed" | "held", "lands", "at", "ms",
-                     "error", "retried", "message", "message_id", "message_why", "started"}
+                     "error", "said", "retried", "message", "message_id", "message_why", "started"}
 
         ``by`` is ``{"id", "name", "kind"}`` (a member; ``kind``: person, agent, service or automatic). ``status`` of a piece of
         work: open (no one has it), taken (someone does: an agent's is being worked on now), held (waiting for a
@@ -287,7 +287,7 @@ class _Journey:
                 output = (run.get("ctx") or {}).get(sid)
                 if status == "done" and isinstance(output, dict) and output.get("unchanged"):
                     continue  # it changed nothing (``act_record_update``): nothing to tell, as on the record's page
-                started = hub._started_by_step(self.viewer, run, output, _action(wf, sid))
+                started = hub._started_by_step(self.viewer, run, output, _action(wf, sid), mine)
                 msg = hub._message_of(self.viewer, output) or {}
                 message = msg.get("status")
                 last = mine[-1] if mine else None
@@ -299,6 +299,7 @@ class _Journey:
                     "ms": (steps.get(sid) or {}).get("ms"),
                     "since": (steps.get(sid) or {}).get("started_at") or (steps.get(sid) or {}).get("queued_at"),
                     "error": (steps.get(sid) or {}).get("error") if status == "failed" and not withheld else None,
+                    "said": said_of(output) if status == "done" and not withheld else None,
                     "retried": [{"at": e["at"], "by": self.who(e["actor"], e.get("actor_kind")),
                                  "reason": (e.get("data") or {}).get("reason") or None}
                                 for e in mine if e["action"] == "step.retried"],

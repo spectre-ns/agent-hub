@@ -505,6 +505,16 @@ def test_won_opens_the_client_and_the_engagement_the_practice_sets_up(office):
         client, "bookkeeping", year, "acceptance")
     (erun,) = [r for r in office.engine.runs() if r["record"] == engagement]
     assert erun["workflow_id"] == "engagement" and erun["status"] == "running"
+    # the enquiry's page says what Won opened: the client and the engagement, each a link, not only "done"
+    from practicehub.web.server import App
+    app = App(office, dev=False)
+    (opened,) = [r for m in office.record_activity(anne, cafe) for r in m["ran"] if r["step"] == "opened"]
+    assert [s["ref"] for s in opened["started"]] == [client, engagement]
+    assert opened["started"][1]["run"] == erun["id"] and all(s["readable"] for s in opened["started"])
+    block = app._activity_html(anne, cafe, "/x")
+    assert "After “Won”" in block and "2 records started" in block
+    for ref in (client, engagement):
+        assert f'href="{app.record_href(ref)}"' in block
     # a person, for a service the practice offers: an Individual, and its engagement
     t1 = enquiry(office, anne, title="My tax return", name="Owen Fraser", email="owen@example.org",
                  message="I need my personal tax return done this spring.")
@@ -530,6 +540,9 @@ def test_won_with_what_it_became_picked_opens_nothing(office):
     run = walk_to(office, anne, e, "won", became=known)
     assert run["ctx"]["opened"] == {"made": [], "became": known, "how": "given by hand"}
     assert schema.ref_of(office.read_record(anne, e)["became"]) == known
+    # the client it names was on file already: the move lists it as nothing it opened
+    (opened,) = [r for m in office.record_activity(anne, e) for r in m["ran"] if r["step"] == "opened"]
+    assert opened["state"] == "done" and opened["started"] == []
     assert len(office.records.search("Engagement", limit=None)) == before and len(office.records.search("Business", limit=None)) == 1
 
 

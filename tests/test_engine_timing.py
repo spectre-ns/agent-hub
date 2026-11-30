@@ -147,6 +147,10 @@ def test_a_wait_for_a_duration_ends_on_the_tick_after_it(hub):
     hub.engine.tick(_utc(2026, 11, 26, 0, 31))   # within the 15 minutes the tick otherwise waits between checks
     assert _state(hub, run, "w") == "done" and _state(hub, run, "call") == "active"
     assert hub.db.events.count({"action": "step.done", "run_id": run["id"], "data.step": "w"}) == 1
+    (moved,) = [m for m in hub.record_activity(M(hub, "dr-amara"), _pat(hub)) if m["run"] == run["id"]
+                and m["edge"] == "w-done"]  # the hub's own move, when the time came: it heads its block
+    assert moved["after_person"] is True and moved["who"].startswith("workflow:cool-off@")
+    assert (moved["set_off"]["wait"], moved["set_off"]["time"], moved["set_off"]["ref"]) == ("W", True, None)
 
 
 def test_a_wait_at_a_moment_reads_the_run_and_the_practices_zone(hub):
@@ -206,6 +210,10 @@ def test_a_wait_that_times_out_ends_as_timed_out_and_later_steps_branch_on_it(hu
     assert after["steps"]["chase"]["state"] == "done" and after["ctx"]["chase"]["timed_out"] is True
     assert (after["steps"]["call"]["state"], after["steps"]["file"]["state"]) == ("active", "skipped")
     assert hub.db.events.count({"action": "step.timed_out", "run_id": run["id"]}) == 1
+    (moved,) = [m for m in hub.record_activity(M(hub, "dr-amara"), _pat(hub)) if m["run"] == run["id"]
+                and m["edge"] == "no-form"]  # the hub's own move, when the wait ran out of time
+    assert moved["after_person"] is True and moved["set_off"]["timed_out"] is True
+    assert (moved["set_off"]["wait"], moved["set_off"]["ref"]) == ("Wait for the form", None)
 
 
 def test_a_wait_that_ends_in_time_has_not_timed_out(hub):
@@ -214,6 +222,9 @@ def test_a_wait_that_ends_in_time_has_not_timed_out(hub):
     after = hub.engine.run(run["id"])
     assert after["ctx"]["chase"]["timed_out"] is False
     assert (after["steps"]["call"]["state"], after["steps"]["file"]["state"]) == ("skipped", "active")
+    (moved,) = [m for m in hub.record_activity(M(hub, "dr-amara"), _pat(hub)) if m["run"] == run["id"]
+                and m["edge"] == "form-in"]  # over as it began: it follows on from the start, nothing set it off
+    assert moved["after_person"] is False and moved["set_off"] is None
 
 
 # ------------------------------------------------------------------------------------------------ run deadlines
