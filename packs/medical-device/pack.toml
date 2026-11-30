@@ -35,7 +35,8 @@
 #  obsolete is given in that move).
 # 3: Paul LeBlanc is a product owner too, beside June Pyke. A change order's release is kept from whoever revised a
 #  part or a requirement it names, so with one product owner a change whose requirement she revised could be released
-#  by nobody.
+#  by nobody. The demo's Mini talks to the clinic's tablet over a "wireless link" (DI-301, SPEC-301 and its
+#  requirement), naming no standard by its trademark.
 version = "3"
 
 [practice]

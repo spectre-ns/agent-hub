@@ -262,7 +262,7 @@ def demo(hub):
              "investigated, and closed by quality. The record says what the complainant was told."),
             ("inputs-mini", "SpiroLite Mini SL-200: design inputs", "DI-301", 1,
              "## User needs\n\nA spirometer small enough for a home visit bag.\n\n## Requirements\n\n"
-             "- Volume accuracy as SL-100.\n- Weight under 120 g.\n- Bluetooth link to the clinic's tablet."),
+             "- Volume accuracy as SL-100.\n- Weight under 120 g.\n- Wireless link to the clinic's tablet."),
     ):
         rec = hub.create_record(me, "Document", {"title": title, "number": number, "revision": rev,
                                                  "status": "approved", "owner": OWNERS.get(key, "omar"),
@@ -325,7 +325,7 @@ def demo(hub):
         "title": "SpiroLite Mini SL-200: device specification", "number": "SPEC-301", "owner": "june",
         "body": "## Physical\n\nUnder 120 g with its battery and a mouthpiece fitted: housing 62 g, flow sensor 18 g, "
                 "board 14 g, battery 16 g, mouthpiece 8 g (118 g).\n\n## Performance\n\nVolume accuracy as SL-100 "
-                "(SPEC-201).\n\n## Link\n\nBluetooth Low Energy to the clinic's tablet."}))
+                "(SPEC-201).\n\n## Link\n\nA wireless link to the clinic's tablet."}))
     mini_part = _ref("Part", hub.create_record(june, "Part", {
         "code": "SL-200", "name": "SpiroLite Mini", "category": "assembly", "unit": "each", "tracking": "lot",
         "owner": "june", "specs": [mini_spec]}))
@@ -520,7 +520,7 @@ def _contain(hub, cut: str, parts: dict):
 
 def _requirements(hub, project: str, part: str, spec: str) -> dict:
     """The Mini's design inputs as requirements (plm) of its part, each derived from the user need: June wrote them,
-    Omar (on the change board, and no author of them) approved three; the Bluetooth link is still a draft, so the
+    Omar (on the change board, and no author of them) approved three; the wireless link is still a draft, so the
     inputs are not yet reviewed. The weight and the accuracy are met by the part and its specification (the trace's
     Satisfied by), and the weighing that will verify the weight is planned (its Verification)."""
     june = hub.member("june")
@@ -541,8 +541,8 @@ def _requirements(hub, project: str, part: str, spec: str) -> dict:
                     "acceptance": "Each prototype within limits at 1, 3 and 7 L on the flow calibrator (TP-220).",
                     "satisfied_by": [spec]})
     req({"title": "Sends each test to the clinic's tablet", "kind": "interface", "parent": need,
-         "method": "demonstration", "statement": "Each completed test reaches the clinic's tablet over Bluetooth Low "
-                                                  "Energy within 10 s, with the patient's chart number."})
+         "method": "demonstration", "statement": "Each completed test reaches the clinic's tablet over the wireless "
+                                                  "link within 10 s, with the patient's chart number."})
     for ref in (need, weight, accuracy):
         hub.update_record(june, ref, {"status": "in-review"})
         _decide(hub, "omar", ref, "approve", "approve", "Clear, verifiable, and traced to the need.")

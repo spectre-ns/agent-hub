@@ -95,6 +95,19 @@ def test_the_company_runs_on_the_modules_it_builds_on_with_its_own_demo_and_its_
     assert hub.pack_problem is None and hub.track.verify()["ok"]
 
 
+def test_the_demo_s_device_talks_over_a_wireless_link_and_no_record_names_a_trademark(company):
+    """The Mini's design inputs (DI-301), its specification (SPEC-301) and its requirement say "wireless link": the
+    demo's text names no standard by its trademark, so a page showing any of them can be filmed or shared."""
+    hub = company
+    june = hub.member("june")
+    for number in ("DI-301", "SPEC-301"):
+        body = hub.read_record(june, _one(hub, "Document", number=number))["body"]
+        assert "wireless link to the clinic's tablet." in body.lower(), body
+    link = hub.read_record(june, _one(hub, "Requirement", title="Sends each test to the clinic's tablet"))
+    assert "over the wireless link within 10 s" in link["statement"]
+    assert not [r["_id"] for r in hub.db.records.find() if "bluetooth" in str(r.get("data")).lower()]
+
+
 def test_each_role_reads_only_the_records_it_is_granted(company):
     hub = company
     cut = _one(hub, "Complaint", summary="Mouthpiece cracked during a test; patient's lip cut")
