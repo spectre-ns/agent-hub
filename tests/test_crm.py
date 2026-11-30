@@ -102,6 +102,10 @@ def test_an_interaction_is_part_of_its_contact_or_organisation(firm):
     rec = firm.read_record(lee, it)
     assert rec["logged_by"] == "lee"  # its workflow notes who logged it
     assert firm.owner_of(rec) == org
+    # named by its kind's words, as its Details say it, not the code kept ("call: ...")
+    assert firm.title(rec) == "Call: Delivery dates for next quarter."
+    run = next(r for r in firm.engine.runs() if r["record"] == it)
+    assert firm.run_title(lee, run) == "Follow up an interaction: Call: Delivery dates for next quarter."
     with pytest.raises(Invalid):  # an interaction stays with the one it was with
         firm.update_record(lee, it, {"with": ana})
 
