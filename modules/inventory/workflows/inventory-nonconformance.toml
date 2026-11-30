@@ -240,6 +240,8 @@ instructions = """Check its disposition was carried out: what was released, retu
 stock inspected again. Close it; close it with a corrective action once the corrective action is linked on its page; or
 reopen it (say why)."""
 
+# Closing releases stock only when it was reworked (inventory.nc-close); released, returned or written off, it was
+# moved at its disposition and closing writes only the day. One automation for each, so its block says what was done.
 [[edge]]
 id = "close"
 label = "Close"
@@ -248,13 +250,20 @@ to = "closed"
 
 [[edge.do]]
 id = "closing"
+title = "Record the day it was closed"
+when = "record.disposed != 'rework'"
+action = "inventory.nc-close"
+
+[[edge.do]]
+id = "releasing"
 title = "Release reworked stock and close it"
+when = "record.disposed == 'rework'"
 action = "inventory.nc-close"
 
 [[edge.do]]
 id = "not-closed"
 title = "Keep it in verification: the reworked stock cannot be released"
-when = "not closing.ok"         # inventory.nc-close wrote why on it
+when = "record.disposed == 'rework' and not releasing.ok"   # inventory.nc-close wrote why on it
 to = "verification"             # ends the pass: the next run starts in verification
 
 [[edge]]
@@ -265,13 +274,20 @@ to = "closed"
 
 [[edge.do]]
 id = "closing-with-ca"
+title = "Record the day it was closed"
+when = "record.disposed != 'rework'"
+action = "inventory.nc-close"
+
+[[edge.do]]
+id = "releasing-with-ca"
 title = "Release reworked stock and close it"
+when = "record.disposed == 'rework'"
 action = "inventory.nc-close"
 
 [[edge.do]]
 id = "not-closed-with-ca"
 title = "Keep it in verification: the reworked stock cannot be released"
-when = "not closing-with-ca.ok"
+when = "record.disposed == 'rework' and not releasing-with-ca.ok"
 to = "verification"
 
 [[edge]]
