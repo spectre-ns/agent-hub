@@ -32,6 +32,10 @@ whatever the agent read, goes to a person for the reportability decision. A pers
 | A verification's result | a verification engineer who did not run it | I confirm this verification passed |
 | The acceptance of a device's residual risk | management, not the risk file's owner or its writers | Residual risk accepted |
 | A device released for sale | regulatory affairs | Released for sale |
+| A supplier's approval, for a scope and until a date | stock quality, not the supplier's writer | its approval |
+| A purchase order | the inventory manager, not its writer | its approval |
+| A received lot's release, once its required tests pass | stock quality, not its receiver | I release this lot for use: its identity, quantity and condition were checked and every required test passed |
+| A nonconformance's disposition | stock quality, not its reporter | I approve this disposition of the nonconforming stock |
 | A lot's release | quality, not its builder | the release check |
 | An adverse event report's draft, and its filing | regulatory affairs | Filed with the regulator |
 | A field action, and whether it was effective | management; quality | the gates' outcomes |
@@ -58,8 +62,15 @@ date and the regulator's reference.
 
 The modules it builds on, installed with it (`[practice] requires`): **dms** (controlled documents and training), **qms** (CAPA,
 internal audits and management reviews),
-**inventory** (parts, lots and serials, builds and genealogy) and **plm** (change orders, requirements and
+**inventory** (parts, lots and serials, builds and genealogy; approved suppliers, purchase orders, receiving
+inspection and nonconformance, under its regulated policy) and **plm** (change orders, requirements and
 verifications).
+
+The demo signs the inventory policy at its regulated level: stock comes in only on a goods receipt against a placed
+order from a supplier approved for the part, and waits in inspection until its required tests pass and someone
+other than its receiver releases it. Its mouthpiece supplier is approved, a flow sensor maker waits for quality, one
+lot of mouthpieces is released and one waits for its certificate, and the cut-lip complaint's mouthpiece lot is held
+by a nonconformance found from that complaint.
 
 ## ISO 13485:2016 and 21 CFR 820
 
@@ -79,14 +90,18 @@ verifications).
 | 7.3.10 (traceability) | Inputs traced to their need, their outputs and their verification | A requirement names its parent, what satisfies it (parts, documents) and the verifications of it; the plm Requirements view shows the trace |
 | 7.3.9 | Design changes | plm change orders |
 | 7.3.10 | Design and development files | The design project, its reviews and its documents |
+| 7.4.1 | Purchasing process: suppliers evaluated and approved | inventory suppliers: approved by stock quality (never the supplier's writer) for a scope and until a date, reviewed before it lapses; at the regulated level a part is bought only from a supplier approved for it |
+| 7.4.2 | Purchasing information | A purchase order's lines and its requirements (what the supplier must meet and send), approved by the inventory manager, never its writer, before it is placed |
+| 7.4.3, 8.2.6 | Verification of purchased product | A goods receipt against a placed order line, never over it; the lot waits in inspection until the part's required tests are recorded and pass (a measured value against its limits, the equipment used, the evidence attached), and stock quality, never its receiver, releases or rejects it |
 | 7.5.1 | Production control | Device history record, completed by its builder |
 | 7.5.8; 820.45 | Identification; labeling | The UDI on each lot or serial; the label is one of the lot's documents |
 | 7.5.9 | Traceability | inventory: lots, serials and the genealogy of each build |
 | 8.2.1, 8.2.2; 820.35(a) | Feedback; complaint handling and its records | Complaint: device, date received, lot, serial, UDI, the reporter and their contact, what happened, the investigation (who and when are stamped), the corrective action, the reply to the complainant, and whether it was reportable and why |
 | 8.2.3 | Reporting to regulatory authorities | Adverse event reports (below) |
 | 8.2.4 | Internal audit | qms internal audit: its scope and the documents it audits against, its findings graded; the lead auditor, never the auditee, signs its report; closing it opens a CAPA for each major or minor nonconformity, raised from the audit, and can plan the next one |
+| 8.3, 8.3.2 | Control of nonconforming product; its disposition | inventory nonconformance: opening one holds its lots at once; the disposition (use as is under a written concession, rework, return under the supplier's RMA, scrap) is signed by stock quality, never its reporter; held stock leaves quarantine only by it. One found from a complaint names it (`source`), so the complaint's Linked tab shows it. A receipt rejected at inspection opens one |
 | 8.3.3 | Nonconforming product found after delivery | Field action |
-| 8.3.2 | Release of product | A lot with a failed acceptance test is not submitted for release; quality releases it, never its builder or an agent; a released record is final |
+| 8.2.6 | Release of product | A lot with a failed acceptance test is not submitted for release; quality releases it, never its builder or an agent; a released record is final |
 | 8.5.2 | Corrective action | qms CAPA, opened from a complaint's close or an audit's finding, and naming the record it was raised from |
 
 ## Post-market reporting
@@ -108,6 +123,9 @@ What the pack does not do yet:
   its consignees by hand; nothing yet records which lot went to whom.
 - **Supplemental reports** (21 CFR 803.56). A report once filed is final; new information is a new report, opened
   by hand.
+- **Builds from stock.** A device history record names the documents and tests of a lot, but does not yet consume
+  its components' stock or name the inventory build that made it, so the genealogy from a device lot to its
+  mouthpiece lot is told in the nonconformance's words, not linked.
 - **Process validation** (ISO 13485 7.5.6) and **servicing** (7.5.4): no records of their own.
 - **Retention periods** (4.2.5): the hub keeps everything; it does not yet say how long a record must be kept.
 - **A management review's inputs** (5.6.2) are listed by topic, but nothing yet refuses a review held without one of

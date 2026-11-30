@@ -341,6 +341,74 @@ def test_a_lot_with_a_failed_acceptance_test_is_not_submitted_and_a_released_lot
         hub.update_record(hub.member("ruth"), good, {"deviations": "Changed after release"})
 
 
+# ----------------------------------------------------------------------------------------- purchasing and stock
+def test_mouthpieces_come_in_only_on_an_inspected_receipt_and_someone_other_than_their_receiver_releases_them(
+        company):
+    from practicehub import pdf
+    from test_rules import _move
+    hub = company
+    ken, ines = hub.member("ken"), hub.member("ines")
+    policy = hub.read_record(ines, _one(hub, "InventoryPolicy", status="in-force"))
+    assert policy["level"] == "regulated"
+    mouthpiece = _one(hub, "Part", code="SL-120")
+    plain = _move(hub, ken, "receive", 10, part=mouthpiece, location=_one(hub, "Location", name="Stores"),
+                  lot_number="BM-2499")
+    assert plain["status"] == "rejected" and "only on a goods receipt" in plain["reject_reason"]
+    assert hub.read_record(ken, _one(hub, "Supplier", name="Bay Moulding Ltd"))["status"] == "approved"
+    assert hub.read_record(ken, _one(hub, "Supplier", name="Cobequid Sensors"))["status"] == "proposed"
+    assert hub.read_record(ken, _one(hub, "GoodsReceipt", lot_number="BM-2410"))["status"] == "released"
+
+    waiting = _one(hub, "GoodsReceipt", lot_number="BM-2411")
+    gr = hub.read_record(ken, waiting)
+    assert gr["status"] == "inspection" and \
+        "Certificate of conformance (required): not yet recorded" in gr["test_summary"]
+    assert hub.read_record(ken, gr["lot"])["status"] == "inspection"
+    release = _item(hub, waiting, "release")
+    assert not hub.engine.eligibility(ken, release)[0]   # whoever received it does not release it
+    assert not hub.engine.eligibility(hub.member("complaint-agent"), release)[0]
+    hub.engine.claim(ines, release["id"])
+    with pytest.raises(Invalid):   # its certificate has not come
+        hub.engine.decide(ines, release["id"], "release")
+    cert = hub.add_file(ken, "TestResult", pdf.render("Bay Moulding Ltd: certificate of conformance",
+                                                      "Lot BM-2411, 200 pieces: walls 1.24 to 1.30 mm."),
+                        "BM-2411 certificate.pdf", "application/pdf")
+    hub.create_record(ken, "TestResult", {"lot": gr["lot"], "observed": "pass", "evidence": cert,
+                                          "template": _one(hub, "TestTemplate", name="Certificate of conformance")})
+    hub.engine.decide(ines, release["id"], "release", "Identity, quantity and condition checked; both tests passed.")
+    gr = hub.read_record(ken, waiting)
+    assert gr["status"] == "released" and hub.read_record(ken, gr["lot"])["status"] == "available"
+    assert [s["meaning"] for s in hub.signatures(ines, waiting)] == [
+        "I release this lot for use: its identity, quantity and condition were checked and every required test passed"]
+
+
+def test_the_cut_lip_complaints_mouthpiece_lot_is_held_and_its_disposition_is_signed_by_someone_who_did_not_report_it(
+        company):
+    hub = company
+    ines, omar = hub.member("ines"), hub.member("omar")
+    cut = _one(hub, "Complaint", summary="Mouthpiece cracked during a test; patient's lip cut")
+    ref = _one(hub, "Nonconformance", source=cut)
+    assert {"rel": "found from", "ref": ref} in hub.linked(ines, cut)   # on the complaint's Linked tab
+    nc = hub.read_record(ines, ref)
+    assert (nc["status"], nc["found_in"], nc["reported_by"], nc["holds_stock"]) == ("open", "complaint", "ines", True)
+    lot = hub.read_record(ines, nc["held"][0])
+    assert (lot["lot"], lot["status"], int(lot["quantity"])) == ("BM-2409", "quarantined", 120)
+
+    hub.update_record(ines, ref, {
+        "status": "disposition", "disposition": "return", "rma": "BM-RMA-0412",
+        "investigation": "Ten pieces measured 0.92 to 1.05 mm at the wall: under the 1.1 mm minimum. BM-2410 and "
+                         "BM-2411 measured within tolerance at receiving."})
+    dispose = _item(hub, ref, "dispose")
+    assert not hub.engine.eligibility(ines, dispose)[0]   # whoever reported it never signs its disposition
+    assert not hub.engine.eligibility(hub.member("complaint-agent"), dispose)[0]
+    hub.engine.claim(omar, dispose["id"])
+    hub.engine.decide(omar, dispose["id"], "dispose", "Returned to Bay Moulding under its RMA.")
+    nc = hub.read_record(omar, ref)
+    assert (nc["status"], nc["disposed"], nc["holds_stock"]) == ("verification", "return", False)
+    gone = hub.read_record(omar, nc["held"][0])
+    assert (gone["status"], int(gone["quantity"])) == ("returned", 0)
+    assert [s["meaning"] for s in hub.signatures(omar, ref)] == ["I approve this disposition of the nonconforming stock"]
+
+
 # ----------------------------------------------------------------------------------------------- design and risk
 def _approve_the_last_input(hub):
     """The demo leaves one of the Mini's requirements a draft: June sends it for review and Omar approves it."""

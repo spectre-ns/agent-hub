@@ -69,6 +69,14 @@ rel = "nc-receipt"
 help = "the receipt it was found on, when it was found at receiving"
 
 [[field]]
+name = "source"
+label = "Found from"
+type = "reference"
+target = ["*"]
+rel = "found from"
+help = "the record it was found from, when not a receipt: the complaint, audit finding or build that showed it"
+
+[[field]]
 name = "investigation"
 type = "text"
 help = "what was looked into, the cause found, and whether other lots are affected"

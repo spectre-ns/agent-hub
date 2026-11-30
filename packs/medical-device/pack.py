@@ -275,6 +275,7 @@ def demo(hub):
         "tracking": "lot", "owner": "june", "specs": [docs["spec"]],
         "bom": [{"part": parts["SL-110"], "quantity": 1}, {"part": parts["SL-130"], "quantity": 1},
                 {"part": parts["SL-120"], "quantity": 1}]}))
+    _supply(hub, parts)
 
     # the device on the market: imported as released (its design history file is in the old system)
     spiro = _ref("Device", hub.create_record(me, "Device", {
@@ -372,8 +373,107 @@ def demo(hub):
                                 "deterioration in health under the MDR, s. 59."}, signature="Reportability decided",
                    assign={"md-complaint/investigate": "ines"})
     _agents_work(hub)  # the agent drafts both reports
+    _contain(hub, cut, parts)
     _audit_and_review(hub, docs)
     _wiki(hub)
+
+
+def _supply(hub, parts: dict):
+    """The mouthpieces' supply chain (inventory, at its regulated level). What was left of the last mouthpiece lot,
+    BM-2409, came over from the old system as opening stock (lot SL-2610-001 was built with it). Then Ines signed the
+    regulated policy: from here on stock comes in only on a goods receipt against a placed order, from an approved
+    supplier, and waits in inspection until its required tests pass and someone other than its receiver releases it.
+    Ken wrote Bay Moulding up for the mouthpieces and Ines approved it; a flow sensor maker waits for her. Ken's order
+    for 500 mouthpieces, approved by Ines, came in as two lots: BM-2410 tested and released, BM-2411 still in
+    inspection (its certificate has not come)."""
+    from practicehub import pdf
+
+    me, ken, ines = IMPORTER, hub.member("ken"), hub.member("ines")
+    site = hub.create_record(me, "Location", {"name": "Fundy plant", "kind": "site", "structural": True})
+    inside = {"within": _ref("Location", site)}
+    stores = _ref("Location", hub.create_record(me, "Location", {"name": "Stores", "kind": "room",
+                                                                 "purpose": "storage", **inside}))
+    hub.create_record(me, "Location", {"name": "Quarantine cage", "kind": "shelf", "purpose": "quarantine", **inside})
+    opening = hub.create_record(me, "StockMove", {"kind": "receive", "part": parts["SL-120"], "quantity": 120,
+                                                  "location": stores, "lot_number": "BM-2409",
+                                                  "reason": "opening stock, from the old system"})
+    hub.update_record(me, _ref("StockMove", opening), {"status": "submitted"})
+    hub.create_record(me, "Equipment", {
+        "name": "Digital caliper", "asset_tag": "FMI-EQ-003", "kind": "digital caliper, 0 to 150 mm, 0.01 mm",
+        "location": "Receiving", "used_for": "SL-120 wall thickness at receiving", "calibration_due": _days(hub, 120),
+        "status": "in-service"})
+
+    policy = _ref("InventoryPolicy", hub.create_record(ines, "InventoryPolicy", {"level": "regulated"}))
+    hub.update_record(ines, policy, {"status": "in-review"})
+    _decide(hub, "ines", policy, "sign-own", "in-force", "Purchasing, receiving and nonconforming stock to ISO 13485 "
+                                                         "7.4, 7.5.8 and 8.3.")
+
+    def supplier(name, scope, code, part, price, **more):
+        ref = _ref("Supplier", hub.create_record(ken, "Supplier", {"name": name, "scope": scope,
+                                                                   "approved_until": _days(hub, 365), **more}))
+        hub.create_record(ken, "SupplierPart", {"part": parts[part], "supplier": ref, "supplier_code": code,
+                                                "unit_price": price, "lead_time_days": 21, "primary": True})
+        hub.update_record(ken, ref, {"status": "proposed"})
+        return ref
+
+    bay = supplier("Bay Moulding Ltd", "Injection-moulded mouthpieces (SL-120), to Fundy's drawing", "BM-MP-22",
+                   "SL-120", "0.42", contact="Quality desk", phone="555-0172", change_notification=True,
+                   address="14 Wharf Road, Dartmouth, Nova Scotia")
+    _decide(hub, "ines", bay, "approve", "approve", "Quality agreement signed; first articles measured in "
+                                                    "tolerance; change notification agreed.")
+    supplier("Cobequid Sensors", "Differential pressure flow sensors (SL-110)", "CS-FS-14", "SL-110", "18.50",
+             contact="Sales desk", phone="555-0188")   # proposed: waiting for quality
+
+    wall = _ref("TestTemplate", hub.create_record(ines, "TestTemplate", {
+        "part": parts["SL-120"], "name": "Wall thickness", "required": True, "min": "1.1", "max": "1.4", "unit": "mm",
+        "method": "Digital caliper (FMI-EQ-003): the thinnest of ten pieces from the lot"}))
+    cert = _ref("TestTemplate", hub.create_record(ines, "TestTemplate", {
+        "part": parts["SL-120"], "name": "Certificate of conformance", "required": True, "needs_attachment": True,
+        "method": "The supplier's certificate for the lot, checked against the order's requirements"}))
+
+    po = _ref("PurchaseOrder", hub.create_record(ken, "PurchaseOrder", {
+        "supplier": bay, "lines": [{"part": parts["SL-120"], "quantity": 500, "unit_price": "0.42"}],
+        "requirements": "Moulded to Fundy's SL-120 drawing in medical-grade polypropylene. A certificate of conformance "
+                        "with each lot: the lot number, the resin lot and the wall thickness measured. Tell Fundy "
+                        "before any change of material, tool or process."}))
+    hub.update_record(ken, po, {"status": "in-approval"})
+    _decide(hub, "ines", po, "approve", "approve", "Approved supplier, in its scope; requirements as agreed.")
+    _complete(hub, "ken", po, "place", {"supplier_reference": "BM-SO-5521"})
+
+    for lot, quantity, days, thinnest, certified in (("BM-2410", 300, -6, "1.24", True),
+                                                     ("BM-2411", 200, -1, "1.27", False)):
+        gr = _ref("GoodsReceipt", hub.create_record(ken, "GoodsReceipt", {
+            "part": parts["SL-120"], "order": po, "quantity": quantity, "location": stores, "lot_number": lot,
+            "received": _days(hub, days), "condition": "Cartons sealed and dry; labels match the packing slip."}))
+        hub.update_record(ken, gr, {"status": "inspection"})
+        got = hub.records.read(*gr.split("/", 1))
+        hub.create_record(ken, "TestResult", {"lot": got["lot"], "template": wall, "value": thinnest,
+                                              "equipment": "FMI-EQ-003", "tested_on": _days(hub, days)})
+        if certified:
+            text = (f"Customer: Fundy Medical Instruments\n\nOrder: BM-SO-5521\n\nPart: SL-120 mouthpiece, single "
+                    f"patient (BM-MP-22)\n\nLot: {lot}, {quantity} pieces\n\nResin: medical-grade polypropylene, "
+                    f"lot R-7731\n\nWall thickness: 1.22 to 1.31 mm, ten pieces measured\n\nWe certify that this lot "
+                    f"was made and inspected to the purchase order's requirements and our quality agreement.")
+            pdf_bytes = pdf.render("Bay Moulding Ltd: certificate of conformance", text, "Demo document: fictional")
+            hub.create_record(ken, "TestResult", {
+                "lot": got["lot"], "template": cert, "observed": "pass", "tested_on": _days(hub, days),
+                "evidence": hub.add_file(ken, "TestResult", pdf_bytes, f"{lot} certificate.pdf", "application/pdf")})
+            _decide(hub, "ines", gr, "release", "release", "Identity, quantity and condition checked; both tests "
+                                                          "passed.")
+
+
+def _contain(hub, cut: str, parts: dict):
+    """The cut-lip complaint's mouthpiece came from lot BM-2409: Ines opens a nonconformance on what is left of it,
+    found from the complaint, and the lot is held at once. Its disposition waits for stock quality (never Ines, who
+    reported it)."""
+    ines = hub.member("ines")
+    lot = next(x for x in hub.records.search("StockItem", limit=None)
+               if x.get("part") == parts["SL-120"] and x.get("lot") == "BM-2409")
+    hub.create_record(ines, "Nonconformance", {
+        "part": parts["SL-120"], "lots": [_ref("StockItem", lot)], "found_in": "complaint", "source": cut,
+        "description": "Lot SL-2610-001 was built with mouthpieces from BM-2409. One cracked during a forced "
+                       "exhalation and cut a patient's lip. The 120 left in stock are held until we know whether the "
+                       "lot's walls are under 1.1 mm."})
 
 
 def _requirements(hub, project: str):

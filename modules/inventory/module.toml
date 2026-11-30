@@ -27,7 +27,8 @@ name = "Inventory"
 #  that disposition, and a rejected receipt or expired stock opens one.
 version = "10"
 changes = """Nonconformance (NC): stock that does not conform, wherever it was found (receiving, production, a
-complaint), with the lots affected, what was found, the investigation and its disposition. Opening one holds every
+complaint), with the lots affected, what was found, the record it was found from (a complaint, an audit finding),
+the investigation and its disposition. Opening one holds every
 lot it names that is still in stock at once, by posted hold moves that name it (containment needs no signature).
 Whoever investigates proposes the disposition: use as is (only with a written concession), rework (the stock stays
 held until the rework is verified, then released), return to the supplier (only with its return authorisation),
