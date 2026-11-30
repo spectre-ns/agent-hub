@@ -1,5 +1,10 @@
-# An enquiry: someone asking about the practice's services, worked from new to won or lost. A won enquiry may point at
-# the record it became, whatever type the practice keeps for that (a generic reference). Not a FHIR resource.
+# An enquiry: someone asking about the practice's services, worked from new to won or lost. It comes in by hand, through
+# the portal's enquiry form, or from the practice's own website (an event, ``crm.enquiry``), with who asked, how to
+# reach them, what they asked, when, and whether they may be written to. Its workflow (crm-enquiry) has an agent read
+# it first: what kind of enquiry it is, which of the practice's services it is about, how urgent, whether it looks like
+# spam, whom on file it matches, and a reply. A person owns it, sends the reply and marks it won or lost. A won enquiry
+# points at the record it became, whatever type the practice keeps for that (a generic reference): picked by hand, or
+# opened by its workflow as the practice says (``[practice.crm] won``). Not a FHIR resource.
 # Business data only: what they asked about, never health information about anyone.
 id = "Enquiry"
 key = "ENQ"
@@ -10,12 +15,45 @@ date = "received"
 flag = "status"
 order = 40
 title = "{title}"
-summary = "Someone asking about the practice's services: new, contacted, qualified, then won or lost."
+summary = "Someone asking about the practice's services: read, answered, then won or lost."
+contact = "email"   # a reply to an enquiry goes to the address they gave
+# a new enquiry is walked from where it comes in; one already won or lost is over
+workflow = { id = "crm-enquiry", when = "record.status == 'new'" }
 
 [[field]]
 name = "title"
 label = "Enquiry"
 required = true
+help = "what it is about, in a few words"
+
+[[field]]
+name = "name"
+label = "Their name"
+
+[[field]]
+name = "email"
+label = "Email"
+help = "where a reply goes"
+
+[[field]]
+name = "phone"
+label = "Phone"
+
+[[field]]
+name = "organisation"
+label = "Organisation"
+help = "the business or organisation they wrote for, as they gave it"
+
+[[field]]
+name = "message"
+label = "What they asked"
+type = "text"
+help = "their words, as they came in: never health information"
+
+[[field]]
+name = "source"
+label = "How it came in"
+help = "the portal, the practice's website, a call, a walk-in"
 
 [[field]]
 name = "from"
@@ -23,6 +61,7 @@ label = "From"
 type = "reference"
 target = ["Person", "Organization"]
 rel = "enquiry from"
+help = "the contact or organisation on file it is from"
 
 [[field]]
 name = "received"
@@ -36,9 +75,8 @@ type = "member"
 
 [[field]]
 name = "service"
-label = "What they asked about"
-type = "text"
-help = "the service they asked about, in business terms: never health information"
+label = "Service"
+help = "the service they asked about: one the practice offers (its [practice.crm] services), else in words"
 
 [[field]]
 name = "value"
@@ -51,12 +89,76 @@ min = 0
 name = "status"
 label = "Stage"
 type = "choice"
-choices = ["new", "contacted", "qualified", "won", "lost"]
+choices = ["new", "to-answer", "not-sent", "contacted", "qualified", "won", "lost"]
+
+# what the agent read in it: suggestions for the person who answers it, written by its workflow only
+[[field]]
+name = "kind"
+label = "Kind of enquiry"
+type = "choice"
+choices = ["new-work", "more-work", "question", "referral", "supplier", "job", "other"]
+labels = { new-work = "New work", more-work = "More work from a client", question = "A question", referral = "A referral", supplier = "A supplier or vendor", job = "A job applicant", other = "Something else" }
+by = "workflow"
+
+[[field]]
+name = "urgency"
+label = "Urgency"
+type = "choice"
+choices = ["today", "soon", "routine"]
+labels = { today = "Today", soon = "This week", routine = "Routine" }
+by = "workflow"
+
+[[field]]
+name = "spam"
+label = "Looks like spam"
+type = "boolean"
+by = "workflow"
+help = "a suggestion only: a person reads it and marks it lost if it is"
+
+[[field]]
+name = "spam_reason"
+label = "Why it looks like spam"
+by = "workflow"
+
+[[field]]
+name = "match"
+label = "On file"
+type = "reference"
+target = ["Person", "Organization"]
+by = "workflow"
+help = "the contact or organisation on file it seems to be from: a suggestion; set From if it is right"
+
+# whether they may be written to (CASL): asking is implied consent to a reply, for six months; express if they also
+# asked for the practice's news; none if they asked not to be emailed
+[[field]]
+name = "consent"
+label = "Consent to messages"
+type = "choice"
+choices = ["implied", "express", "none"]
+labels = { implied = "A reply only", express = "A reply, and the practice's news", none = "Do not email them" }
+help = "implied: they asked, so a reply may go (for six months); express: they also asked for news; none: do not email"
+
+[[field]]
+name = "consent_date"
+label = "Consent given on"
+type = "date"
+
+[[field]]
+name = "consent_source"
+label = "How consent was given"
+help = "e.g. the portal's enquiry form, a call"
+
+[[field]]
+name = "consent_withdrawn"
+label = "Consent withdrawn on"
+type = "date"
+help = "they asked not to be contacted: no message goes, whatever the consent above"
 
 [[field]]
 name = "lost_reason"
 label = "Why it was lost"
 type = "text"
+by = "move"
 
 [[field]]
 name = "became"
@@ -64,22 +166,23 @@ label = "Became"
 type = "reference"
 target = ["*"]
 rel = "became"
-help = "the record this enquiry became (a client, an engagement)"
+by = "move"
+help = "the record this enquiry became (a client, an engagement): leave it empty to have what the practice sets up opened"
 
+[consent]
+kind = "consent"
+date = "consent_date"
+source = "consent_source"
+withdrawn = "consent_withdrawn"
+lasts = { express = "", implied = "6m" }
+
+# The crm-enquiry workflow moves it from new to to-answer (read), and on to contacted (answered) or not-sent (the
+# reply was refused). These are the moves made by hand: each is also its open work's, when the workflow walks it
+# (qualifying it, winning it), and Lost is open from every stage before the end, to a person whose work it is now.
 [lifecycle]
 field = "status"
 initial = "new"
 locked = ["won", "lost"]
-
-[[lifecycle.transition]]
-from = ["new"]
-to = "contacted"
-label = "Contacted"
-
-[[lifecycle.transition]]
-from = ["contacted"]
-to = "qualified"
-label = "Qualified"
 
 [[lifecycle.transition]]
 from = ["qualified"]
@@ -88,7 +191,7 @@ label = "Won"
 screen = "won"
 
 [[lifecycle.transition]]
-from = ["new", "contacted", "qualified"]
+from = ["new", "to-answer", "not-sent", "contacted", "qualified"]
 to = "lost"
 label = "Lost"
 screen = "lost"
@@ -98,7 +201,8 @@ requires = ["lost_reason"]
 # screens' (the stage starts at new)
 [[screen]]
 id = "create"
-fields = ["title", "from", "received", "owner", "service", "value"]
+fields = ["title", "name", "email", "phone", "organisation", "message", "source", "from", "received", "owner",
+          "service", "value", "consent", "consent_date", "consent_source"]
 
 [[screen]]
 id = "won"

@@ -1,0 +1,9 @@
+# Tidewater Chartered Professional Accountants, with the relationships module (CRM): the accounting-office pack with
+# the module it recommends for leads and proposals before a client signs an engagement. A custom overlay: it changes
+# only what it says here, and its version is its base's. Fictional: the firm, its people and its contacts are made up.
+# What crm reads from the base: the firm's services an enquiry may be about, and what a won enquiry opens (a client and
+# its engagement), under [practice.crm] in packs/accounting-office/pack.toml.
+base = "accounting-office"
+
+# organisations, contacts, interactions, enquiries and consent to commercial messages: installed with the practice
+modules = ["crm"]

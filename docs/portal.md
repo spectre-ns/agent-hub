@@ -97,7 +97,7 @@ accepts only forms posted from that address.
 ## What it does, as whom
 
 The portal acts as the `[portal] member`. In the clinic, that member holds `patient-portal`, which writes contact
-details, intake, messages and visits, and reads no clinical record. It makes only four kinds of change:
+details, intake, messages and visits, and reads no clinical record. It makes only five kinds of change:
 
 - **A booking or a request** starts the kind's workflow about the person (`hub.engine.start`). In the clinic, both
   kinds start the practice's own `appointment-request`. It makes the visit (an Encounter) and screens the reason
@@ -114,6 +114,9 @@ details, intake, messages and visits, and reads no clinical record. It makes onl
   `slip-intake` reads), the bank and card statements in it, each read line by line into a `Statement`, and the
   receipts in it, each a `Receipt` that `receipt-intake` reads and places. A question about a receipt (what was it
   for?) comes to the client as a message on the portal.
+- **What anyone asks** (an ask: an enquiry, signed in or not) becomes a record of the ask's type (`Portal.ask`), made
+  through `hub.create_record`, so its type's own workflow takes it in. With the crm module, each is an `Enquiry` that
+  `crm-enquiry` gives an agent to read and a person to answer.
 
 The code makes and cancels bookings in exactly one place each: `Portal._book` and `Portal._cancel` in
 `practicehub/portal.py`.
@@ -208,7 +211,7 @@ It is checked when the pack loads, and a mistake stops the load with a clear pro
 | `privacy` | required; shown on every page |
 | `public_origin` | the https address people use (behind a proxy) |
 | `per_minute` | sign-ins and registrations from everyone in a minute (default 60) |
-| `wording.*` | `booking sent no_match duplicate clash requested booked registered cancelled emergency working too_many at_limit over_limit safety busy failed closed visit_next request_next no_cancel_soon no_cancel about choose_about nothing_about uploaded upload_limit choose_files notice_first noticed front home coming_up nothing_coming choose sign_in sign_in_send` |
+| `wording.*` | `booking sent no_match duplicate clash requested booked registered cancelled emergency working too_many at_limit over_limit safety busy failed closed visit_next request_next no_cancel_soon no_cancel about choose_about nothing_about uploaded upload_limit choose_files notice_first noticed front home coming_up nothing_coming choose sign_in sign_in_send asked ask_here` |
 | `over_limit.workflow`, `over_limit.input` | what takes a person's own words once they are at a kind's limit (below) |
 | `identity.type` | the type whose records sign in: the practice's subject type (the default) or a type under it, such as `Individual` under `Client`. Records of every type under it sign in too, each as its own type, and a person who registers online is made as this type, so it may be abstract only when no one registers online |
 | `identity.born`, `born_label`, `identifier_label`, `inputmode` | the date-of-birth field (of that type, or of a type above it); the labels; `numeric` for a number card |
@@ -217,6 +220,7 @@ It is checked when the pack loads, and a mistake stops the load with a clear pro
 | `register.fields`, `register.pending`, `intake_workflow` | the form for someone new, the values that keep them a request, and the workflow that takes them in. A field is a name, or `{field, label, help, required}` in the portal's words (`required = true` only adds to what the type requires) |
 | `session_minutes` | 5 to 120, default 30 |
 | `uploads.<id>` | what a signed-in person may send (below) |
+| `asks.<id>` | what anyone may send without signing in, such as an enquiry (below). A module may add one |
 
 Each `[portal.kinds.<id>]` takes these keys.
 
@@ -359,6 +363,57 @@ read. The portal sends the files to the hub's `upload` operation as `files = [{n
 The send is a form like any other: it carries the session's form token and its own submit token, so a second tap or
 a reload keeps the files once, and `/done/<id>` shows **Sent** with the names kept, **Send more**, and **Your
 bookings**.
+
+## What anyone may ask (`[portal.asks.<id>]`)
+
+Anyone may send the practice a question without signing in: an enquiry from someone who is not a client yet. The
+home page lists each ask under **Write to us** (`wording.ask_here`), at `/ask/<id>`. What they send becomes a record
+of the ask's type, written as the portal's member, and that type's own workflow takes it in. The crm module adds one
+(`[portal.asks.enquiry]` in `modules/crm/module.toml`; shortened here):
+
+```toml
+[portal.asks.enquiry]
+label = "Ask about our services"
+type = "Enquiry"
+fields = [
+  { field = "name", label = "Your name", required = true },
+  { field = "email", label = "Your email", required = true, help = "where we reply" },
+  { field = "message", label = "What you would like to ask", required = true },
+  { field = "consent", label = "What we may email you", required = true, choices = { implied = "Only a reply to this", express = "A reply, and the practice's news" } },
+]
+today = ["received", "consent_date"]
+done = "Thank you. We have your message, and someone at the practice will reply."
+
+[portal.asks.enquiry.values]
+title = "Enquiry from {{ask.name}}"
+source = "The portal's enquiry form"
+consent_source = "They asked through the portal's enquiry form on {{today}}"
+```
+
+| Key | |
+|---|---|
+| `label`, `description` | what the person sees it as (`label` is required) |
+| `type` | the record type each one becomes: not abstract, naming a workflow of the pack (nothing sent lies unread), with a data class the portal member's roles may write |
+| `fields` | the type's fields a person fills in: a name, or `{field, label, help, required, choices}`. Only words (`string`, `text`) or a choice, never a field a workflow or a move writes, nor the type's state. `choices` gives the words for each of the field's choices they may pick, and only those may be picked |
+| `values` | the fields each record gets, as they are or with `{{ask.<field>}}` (what they wrote in an asked field) and `{{today}}` |
+| `today` | the type's date fields set to the day it was sent |
+| `done` | what the page says once it is sent (default `wording.asked`) |
+
+The hub checks an ask when it starts the portal. Every field must exist, and a field the type requires must be
+asked or given. An ask in the practice's own `[portal]` must name a type its member may write. An ask a module adds
+is offered only once the practice gives the portal's member a role that writes its type: for the enquiry form, the
+crm module's `enquiry-intake`. Until then it is not listed and `/ask/<id>` is not found.
+
+**Its sponsor reaches as far.** The portal member's sponsor issues its token, so they must reach what it writes.
+The office administrator who sponsors it in the accounting office does not reach enquiries. A member admin names a
+relationship manager as its sponsor first, and that person issues the portal's token
+(`practicehub token client-portal --as <them> --portal`). The crm module's demo names one.
+
+**What is kept.** Each field is trimmed: a line to 200 characters, a text to 4,000, control characters removed. An
+empty required field, or a choice that is not offered, is refused with the problem on the page, and what they wrote
+is kept in the form. Asks from one address are counted as registrations are (five in the lockout window), and count
+towards everyone's `per_minute` ceiling. The form carries a submit token, so a second tap or a reload files it once.
+`/done/<id>` shows `done`, never the record it became.
 
 ## Gaps
 

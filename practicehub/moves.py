@@ -83,6 +83,10 @@ class MovesMixin:
         opened = self.open_step(rt, ref) if opened is None else opened
         if opened and "*" not in t["from"]:
             run, wf, step, item = opened
+            if to in step.moves and not self.step_makes_move(step, to) and actor.get("kind") == "agent":
+                # ``moves`` are a person's by hand (a correction, stepping out): an agent doing the work makes only
+                # the moves of its own edges, by its answer
+                return f"moving it to {where} while '{step.title}' is open is a person's to do, by hand"
             if to == step.state or to in step.moves:
                 holder = self._holder_name(item)
                 held_by = item.get("claimed_by") if item.get("status") == "claimed" else item.get("assignee")
