@@ -1,0 +1,259 @@
+# The file of one assurance engagement (a compilation, a review or an audit of a client's financial statements for a
+# year): its working papers (WorkingPaper, part of it), the trial balance and the statements it reports on, and the
+# report the engagement partner signs. Part of its client; opened when its engagement is signed, and its team, basis
+# and intended use are copied from it. It is planned, its work is done and reviewed paper by paper, it is completed
+# (no review note left open, management's acknowledgement of the statements on file) and the engagement partner signs
+# its report, which goes to the client with the statements. Within 60 days of the report (CAS 230, CSQM 1) a manager
+# assembles and archives it: it is final, and a working paper added after that is a dated addendum.
+id = "EngagementFile"
+key = "FILE"
+label = "Engagement file"
+plural = "Engagement files"
+data_class = "engagement-file"
+strict = true
+title = "{kind} file to {year_end}[ · {client_name}]"
+short_title = "{kind} file to {year_end}"
+date = "year_end"
+part_of = "client"
+order = 32
+unique = [["engagement"]]
+summary = "One compilation, review or audit: its working papers, the statements it reports on, and its report."
+workflow = { id = "engagement-file", when = "record.status in ['planning', 'fieldwork']" }
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "engagement"
+label = "Engagement"
+type = "reference"
+target = ["Engagement"]
+required = true
+
+[[field]]
+name = "client_name"
+label = "Client name"
+type = "string"
+
+[[field]]
+name = "kind"
+label = "Kind of engagement"
+type = "choice"
+choices = ["compilation", "review", "audit"]
+labels = { compilation = "Compilation", review = "Review", audit = "Audit" }
+required = true
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["planning", "fieldwork", "completion", "report", "issued", "archived"]
+required = true
+
+[[field]]
+name = "year_end"
+label = "Year end"
+type = "date"
+required = true
+
+[[field]]
+name = "year_from"
+label = "Year from"
+type = "date"
+required = true
+
+[[field]]
+name = "basis"
+label = "Basis of accounting"
+type = "choice"
+choices = ["aspe", "income-tax", "cash", "other"]
+labels = { aspe = "ASPE", income-tax = "Income tax basis", cash = "Cash basis", other = "Other special purpose" }
+required = true
+
+[[field]]
+name = "intended_use"
+label = "What the statements are for"
+type = "text"
+max_length = 600
+
+[[field]]
+name = "engagement_partner"
+label = "Engagement partner"
+type = "member"
+required = true
+
+[[field]]
+name = "team"
+label = "Engagement team"
+type = "member"
+list = true
+
+[[field]]
+name = "quality_reviewer"
+label = "Engagement quality reviewer"
+type = "member"
+
+[[field]]
+name = "trial_balance"
+label = "The year's trial balance"
+type = "reference"
+target = ["TrialBalance"]
+pin = true
+by = "workflow"
+help = "Its final trial balance, as it was when the file took it: what the papers and the statements are made from"
+
+[[field]]
+name = "statements"
+label = "The financial statements"
+type = "reference"
+target = ["FinancialStatements"]
+by = "workflow"
+
+[[field]]
+name = "acknowledged_on"
+label = "Management acknowledged the statements on"
+type = "date"
+help = """The day the client approved the final statements, taking responsibility for them (on the portal, or \
+recorded from paper on the statements' page)"""
+
+[[field]]
+name = "acknowledged_how"
+label = "How management acknowledged them"
+type = "choice"
+choices = ["portal", "paper", "email"]
+labels = { portal = "On the portal", paper = "On paper", email = "Signed copy by email" }
+
+[[field]]
+name = "report"
+label = "The report"
+type = "markdown"
+by = "workflow"
+
+[[field]]
+name = "report_pdf"
+label = "The report and statements (PDF)"
+type = "attachment"
+by = "workflow"
+
+[[field]]
+name = "issued_by"
+label = "Report signed by"
+type = "member"
+
+[[field]]
+name = "issued_on"
+label = "Report dated"
+type = "date"
+
+[[field]]
+name = "archive_by"
+label = "Archive by"
+type = "date"
+by = "workflow"
+help = "60 days after the report's date: the file is assembled and archived by then"
+
+[[field]]
+name = "archived_by"
+label = "Archived by"
+type = "member"
+
+[[field]]
+name = "archived_on"
+label = "Archived on"
+type = "date"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[check]]
+must = "record.year_from <= record.year_end"
+message = "the year starts on or before its last day"
+
+[[check]]
+must = "record.team != null and record.engagement_partner in record.team"
+message = "the engagement partner is one of the team"
+
+[[signature]]
+meaning = "I sign this report for the firm"
+roles = ["partner"]
+states = ["report"]
+
+[lifecycle]
+field = "status"
+initial = "planning"
+final = ["archived"]
+# what the partner signs is the report and what it is on: back to the work to change it
+locked = ["report", "issued"]
+
+[[lifecycle.transition]]
+from = ["planning"]
+to = "fieldwork"
+label = "Planning done"
+[[lifecycle.transition.check]]
+must = "count(parts.WorkingPaper.*, it.record.area == 'planning') > 0"
+message = "the planning papers are on the file first"
+[[lifecycle.transition.check]]
+must = "count(parts.WorkingPaper.*, it.record.area == 'planning' and it.record.status != 'reviewed') == 0"
+message = "each planning paper is reviewed first"
+
+[[lifecycle.transition]]
+from = ["fieldwork"]
+to = "completion"
+label = "The work is done"
+[[lifecycle.transition.check]]
+must = "record.trial_balance != null and record.statements != null"
+message = "the year's final trial balance and its statements are on the file first"
+[[lifecycle.transition.check]]
+must = "count(parts.WorkingPaper.*, it.record.status != 'reviewed') == 0"
+message = "each working paper is reviewed first"
+
+[[lifecycle.transition]]
+from = ["completion"]
+to = "report"
+label = "Ready for the report"
+[[lifecycle.transition.check]]
+must = "count(parts.WorkingPaper.*, it.record.status != 'reviewed') == 0"
+message = "each working paper is reviewed first"
+[[lifecycle.transition.check]]
+must = "count(linked.ReviewNote.file.*, it.record.status != 'cleared') == 0"
+message = "every review note is cleared first"
+[[lifecycle.transition.check]]
+must = "record.acknowledged_on != null"
+message = "management acknowledges the final statements first (the client approves them)"
+
+[[lifecycle.transition]]
+from = ["report"]
+to = "issued"
+label = "Sign and issue the report"
+sign = "I sign this report for the firm"
+requires = ["report"]
+stamp = ["issued_by", "issued_on"]
+[[lifecycle.transition.check]]
+must = "record.issued_by == record.engagement_partner"
+message = "the engagement partner signs the report"
+[[lifecycle.transition.check]]
+must = "count(linked.ReviewNote.file.*, it.record.status != 'cleared') == 0"
+message = "every review note is cleared first"
+
+[[lifecycle.transition]]
+from = ["report", "completion"]
+to = "fieldwork"
+label = "Back to the work"
+asks = ["note"]
+requires = ["note"]
+
+[[lifecycle.transition]]
+from = ["issued"]
+to = "archived"
+label = "Assemble and archive the file"
+stamp = ["archived_by", "archived_on"]
+[[lifecycle.transition.check]]
+must = "count(parts.WorkingPaper.*, it.record.status != 'reviewed') == 0"
+message = "each working paper is reviewed first"

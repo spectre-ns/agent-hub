@@ -139,11 +139,40 @@
 #  one entry that brings the books to it) and posted. The same file again writes nothing new; a closed month is
 #  refused. The firm's own entries go back out as a journal file QuickBooks Online or Xero imports (BooksExport).
 #  "Reverse it" leaves out a unique key's optional fields, so an imported entry can be reversed.
-# 1.19: with the crm module installed (an overlay, as tidewater-crm), an enquiry is read by an agent for the firm's
+# 1.19: reports from the books, every figure worked out in code. At a client's fiscal year end their trial balance
+#  (TrialBalance, year-end) is opened: code drafts each fixed asset's amortization (FixedAsset, the register) for a
+#  manager's approval, the bookkeeper adjusts the year and sends it for review, and a manager or partner who did not
+#  prepare it makes it final, signed. From it: the financial statements (FinancialStatements, financial-statements:
+#  balance sheet, income, retained earnings or owner's equity, cash flows, this year beside last, and their notes,
+#  the agent drafting two notes' words with no figure in them, statement-notes), signed by a partner who did not keep
+#  the books and approved by the client on the portal; and a corporation's T2 figures (T2Figures, t2-figures: GIFI
+#  100 and 125, Schedules 1 and 8, as a CSV and a PDF for the tax software). As each month closes: the client's
+#  management report (ManagementReport, management-report: each account this month, last month, last year, the year
+#  to date and its budget, Budget; the agent's commentary in words, management-commentary), when their bookkeeping
+#  engagement says so (management_reports); and a GST/HST return when one is due (SalesTaxReturn, sales-tax-return,
+#  by the engagement's filing_frequency), reviewed, signed, then filed outside the hub and recorded. The agent's two
+#  skills are proposed for a policy owner to approve (1.19-bookkeeping-agent-reports). A client's Reports tab shows
+#  them over a period. An entry its own check posts is posted before the months and years are counted again (a month in
+#  review counted it as still waiting, and refused to close).
+# 1.20: assurance engagements: a compilation (CSRS 4200), a review (CSRE 2400) or an audit (CAS) of a client's year.
+#  The engagement names its partner, its team, any quality reviewer from outside the team, the basis of accounting
+#  and what the statements are for; a partner asks the team for their independence (Independence: each declares it,
+#  or says they are not) and accepts it once they have. Signed, it opens its engagement file (EngagementFile,
+#  engagement-file): planning papers (WorkingPaper, working-paper: for a compilation, the understanding memo the new
+#  assurance agent drafts, assurance-memo, with no figure in it); once the year's trial balance is final, the file
+#  takes it and its statements, and code makes the lead sheets (each account this year and last, the change flagged)
+#  and, for a compilation, the checklist for reading the statements. Each paper is reviewed by someone who did not
+#  prepare it; a reviewer's question is a review note (ReviewNote, review-note), answered and cleared. The client's
+#  approval of the statements is management's acknowledgement; code drafts the report from its standard's words (a
+#  compilation's, CSRS 4200), the engagement partner signs it, and it goes to the client with the statements, every
+#  page saying what they are ("Unaudited – see Compilation Engagement Report"). A manager archives the file within
+#  sixty days: it is final, and a paper added after is an addendum. The agent is added and its skill proposed for a
+#  policy owner to approve (1.20-assurance-agent). The demo compiles Harbourview Bakery's 2025 statements.
+# 1.21: with the crm module installed (an overlay, as tidewater-crm), an enquiry is read by an agent for the firm's
 #  services ([practice.crm] services), and a won enquiry opens its client (a Business when it named one, else an
 #  Individual) and, for one of the firm's services, that service's engagement for the year, for a partner to accept
 #  ([practice.crm] won). Without crm, nothing changes.
-version = "1.19"
+version = "1.21"
 
 # The models off the premises the firm has decided its data may be sent to, and the agents that may use them: a
 # profile naming one for any other agent is refused, and nothing is sent unless the hub's server allows it too.
@@ -309,6 +338,11 @@ id = "bookkeeping-assistant"
 name = "Bookkeeping assistant"
 description = "Categorises transactions and proposes reconciliations for a bookkeeper to approve."
 
+[[roles]]
+id = "assurance-assistant"
+name = "Assurance assistant (drafts)"
+description = "Drafts the words of working papers on an engagement file, with no figure in them. Never concludes or signs."
+
 # Services.
 
 [[roles]]
@@ -339,12 +373,14 @@ record_types = ["TaxSlip", "Receipt"]
 [[data_classes]]
 id = "tax"
 name = "Tax returns and working papers"
-record_types = ["T1Return"]
+record_types = ["T1Return", "T2Figures"]
 
 [[data_classes]]
 id = "books"
 name = "Clients' books: transactions, reconciliations, month-ends"
-record_types = ["Statement", "Account", "JournalEntry", "PeriodClose", "BankReconciliation"]
+record_types = ["Statement", "Account", "JournalEntry", "PeriodClose", "BankReconciliation", "BooksImport",
+                "BooksExport", "TrialBalance", "FixedAsset", "FinancialStatements", "ManagementReport", "Budget",
+                "SalesTaxReturn"]
 
 [[data_classes]]
 id = "payroll"
@@ -355,6 +391,11 @@ record_types = []      # fields of their own class: Individual.sin, Business.bn
 id = "engagement"
 name = "Engagements and billing"
 record_types = ["Engagement", "Invoice"]
+
+[[data_classes]]
+id = "engagement-file"
+name = "Engagement files: working papers, review notes, independence, the report"
+record_types = ["EngagementFile", "WorkingPaper", "ReviewNote", "Independence"]
 
 [[data_classes]]
 id = "correspondence"
@@ -371,20 +412,21 @@ record_types = ["TaxRate", "StandardChart"]
 # answers go in through its workflow steps); the portal writes what a client gives and reads nothing it did not.
 
 [grants.partner]
-write = ["profile", "client-documents", "tax", "books", "payroll", "engagement", "correspondence", "rates"]
+write = ["profile", "client-documents", "tax", "books", "payroll", "engagement", "engagement-file", "correspondence",
+         "rates"]
 policy_owner = true
 member_admin = true
 
 [grants.manager]
-write = ["profile", "client-documents", "tax", "books", "engagement", "correspondence", "rates"]
+write = ["profile", "client-documents", "tax", "books", "engagement", "engagement-file", "correspondence", "rates"]
 policy_owner = true              # a second policy owner: approvals never wait on one person
 
 [grants.senior]
-write = ["client-documents", "tax", "correspondence"]
+write = ["client-documents", "tax", "engagement-file", "correspondence"]
 read = ["profile", "books", "engagement", "rates"]
 
 [grants.staff]
-write = ["client-documents", "tax", "correspondence"]
+write = ["client-documents", "tax", "engagement-file", "correspondence"]
 read = ["profile", "engagement", "rates"]
 
 [grants.bookkeeper]
@@ -410,6 +452,9 @@ read = ["profile", "client-documents", "tax", "rates"]
 
 [grants.bookkeeping-assistant]
 read = ["profile", "books"]
+
+[grants.assurance-assistant]
+read = ["profile", "books", "engagement", "engagement-file"]
 
 [grants.client-portal]
 write = ["client-documents", "correspondence"]
@@ -504,6 +549,26 @@ workflow = "client-sign"
 about = { type = "Engagement", when = "record.status in ['proposed', 'overdue'] and record.client_signed_on == null", input = "about" }
 questions = [{ input = "answer", label = "Your answer", choices = { approve = "I have read the engagement letter and accept it", question = "I have a question first" } }]
 max_upcoming = 3
+
+[portal.kinds.approve-statements]
+label = "Approve your financial statements"
+description = """
+Your financial statements for the year, as we prepared them from your books (attached to our message). Approving \
+them says they are yours to give to your bank or shareholders."""
+mode = "request"
+slot = "none"
+workflow = "client-sign"
+max_upcoming = 3
+
+[portal.kinds.approve-statements.about]
+type = "FinancialStatements"
+when = "record.status in ['with-client', 'approval-overdue'] and record.client_signed_on == null"
+input = "about"
+
+[[portal.kinds.approve-statements.questions]]
+input = "answer"
+label = "Your answer"
+choices = { approve = "I have read the financial statements and approve them", question = "I have a question first" }
 
 # The questions about the client's year that the return needs beyond their slips: answered once a year, for a return
 # still gathering. Each is a choice, a figure or a date (nothing in their own words, so nothing to screen); what they
@@ -676,7 +741,21 @@ name = "Bookkeeping agent"
 title = "Categorises transactions and proposes reconciliations"
 sponsor = "colleen"
 roles = ["bookkeeping-assistant"]
-profile = { max_risk = "medium", skills = ["statement-categorise", "receipt-categorise", "account-map"] }
+profile = { max_risk = "medium", skills = ["statement-categorise", "receipt-categorise", "account-map",
+                                           "statement-notes", "management-commentary"] }
+
+# ASSURANCE agents
+
+# drafts the memos on an engagement file (its words: code puts every figure there); the senior, who would write a memo
+# by hand and does not review it, answers for it. It runs on the hub's own model, on the premises
+[[members]]
+id = "assurance-agent"
+kind = "agent"
+name = "Assurance agent"
+title = "Drafts the memos on an engagement file"
+sponsor = "priya"
+roles = ["assurance-assistant"]
+profile = { max_risk = "low", skills = ["assurance-memo"] }
 
 # T2 agents: none yet.
 

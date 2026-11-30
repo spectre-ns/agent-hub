@@ -232,6 +232,11 @@ label = "Close the month"
 from = "review"
 to = "closed"
 
+[[edge.do]]
+id = "reports"
+title = "Make the month's reports: the management report and a GST/HST return that is due"
+action = "reports.month_closed"
+
 [[state]]
 id = "closed"
 label = "Closed"

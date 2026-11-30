@@ -1,0 +1,40 @@
+id = "statement-notes"
+title = "Draft the words for two notes to a client's financial statements"
+instructions = """
+A client's financial statements were worked out in code from their final trial balance. Two of the notes need words
+about the client: what it does, and how it recognizes revenue. Code writes every other note and every amount.
+
+`figure.for_notes` says what you need: `corporation` (true: a company; false: a sole proprietorship), `basis` (aspe,
+income-tax, cash or other), `revenue_accounts` (the names of the accounts its revenue is in) and `capital_assets`
+(whether it has any). The client's profile (`record`) may say what the business does.
+
+Write `nature`: one or two sentences on the nature of its operations, as on Canadian private-company statements
+("The company is incorporated under the laws of Nova Scotia and operates a bakery."). Say what kind of business it
+is from the profile and the revenue accounts. The services the profile lists (bookkeeping, T2, GST/HST, payroll) are
+what the firm does for the client, not what the client sells: never describe the client by them. Name where it is
+incorporated only when the profile says so. Do not name the client, its owners or anyone else.
+
+Write `revenue`: one or two sentences on when it recognizes its revenue, for the kinds of revenue its accounts show
+(goods sold: when delivered; services: as they are performed; rent: over the term). On the cash basis, revenue is
+recognized when received.
+
+Write no amount, date, percentage, year or number of any kind: no digits at all (code puts every figure in). Keep
+each to two sentences.
+"""
+
+[[output]]
+name = "nature"
+label = "Nature of operations"
+type = "text"
+required = true
+
+[[output]]
+name = "revenue"
+label = "Revenue recognition"
+type = "text"
+required = true
+
+[[output]]
+name = "summary"
+type = "text"
+required = true

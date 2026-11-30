@@ -30,6 +30,15 @@ action = "engagement.renewal_date"
 when = "record.status == 'planned'"
 to = "planned"
 
+# a compilation, review or audit whose partner asked its team for their independence (a move by hand from the
+# acceptance task): each of them is asked, and a partner accepts it once they have declared
+[[start.do]]
+id = "independence"
+title = "Ask the team to declare their independence"
+action = "assurance.independence"
+when = "record.status == 'independence'"
+to = "independence"
+
 [[state]]
 id = "planned"
 label = "Next season"
@@ -58,13 +67,16 @@ title = "Accept the engagement"
 kind = "task"
 role = "partner"
 persons_only = true
-moves = ["not-accepted"]
+when = "record.status == 'acceptance'"
+moves = ["not-accepted", "independence"]
 due = "3d"
 context = ["record:engagement", "record:profile"]
 instructions = """Decide whether the firm takes this engagement on (or keeps the client for another year): independence
 and conflicts, whether the firm has the competence and the time, and anything that puts the client's integrity in
 doubt. Accept it on the engagement's page, signed, saying what you considered; then the letter is written and sent.
-If the firm should not act, do not accept it: the work ends there."""
+If the firm should not act, do not accept it: the work ends there. A compilation, review or audit names its
+engagement partner, its team and the basis of accounting on the engagement's page first, then asks for their
+independence (Ask for independence): each of the team declares it, then a partner accepts it."""
 [[state.work.fields]]
 name = "acceptance_note"
 label = "What you considered"
@@ -74,6 +86,36 @@ type = "text"
 id = "accepted"
 label = "Accepted"
 from = "acceptance"
+to = "drafting"
+
+[[state]]
+id = "independence"
+label = "Waiting for the team's independence"
+tone = "waiting"
+
+[[state.work]]
+id = "accept-assured"
+title = "Accept the engagement once the team is independent"
+kind = "task"
+role = "partner"
+persons_only = true
+when = "record.status == 'independence'"
+moves = ["not-accepted", "acceptance"]
+due = "1w"
+context = ["record:engagement", "record:profile"]
+instructions = """Each of the team (and the quality reviewer, if there is one) was asked to declare their
+independence of the client: their declarations are on the engagement's page. Once each has, decide whether the firm
+takes the engagement on, and accept it on its page, signed. A review or an audit is not accepted while anyone on it
+is not independent; a compilation may be, and its report says so. To change the team, take it back to acceptance."""
+[[state.work.fields]]
+name = "acceptance_note"
+label = "What you considered"
+type = "text"
+
+[[edge]]
+id = "accepted-assured"
+label = "Accepted"
+from = "independence"
 to = "drafting"
 
 [[state]]
