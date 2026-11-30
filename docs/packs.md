@@ -522,7 +522,7 @@ A view (`views/<id>.toml`) is a page of widgets on a 12-column grid. Whoever ope
 id = "orders"
 title = "Orders"
 nav = true                    # in the sidebar
-roles = ["manager"]           # whose sidebar; none: everyone's
+roles = ["manager"]           # who sees it and may open it, by its address too; none: everyone (a policy owner always)
 
 [[widget]]
 kind = "line"                 # count, table, list, board, chart, line, tree, links

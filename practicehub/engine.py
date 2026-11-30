@@ -1268,12 +1268,17 @@ class Engine:
         happened: which step waits for a fix, and which steps go on without it."""
         hub = self.hub
         wf, _ = hub.workflow(run["workflow_id"], run["version"])
-        held = sorted(self._waiting_on(wf, step.id))
-        titles = [wf.step(s).title for s in held]
+        fb = next((s for s in wf.steps if s.id == FAILED.format(step=step.id) and s.on_edge), None)
         text = f"{step.title} failed: {exc}"
-        if titles:
-            text += ". Waiting on it: " + "; ".join(titles)
-        text += ". Other steps go on. Fix the cause, then retry the step from the run's page."
+        if fb is not None:  # on_fail: the record goes on without it, so it is not waited on and not retried
+            where = next((x.get("label") for x in (wf.shape or {}).get("states", []) if x.get("id") == fb.state),
+                         None) or fb.state
+            text += f". The record goes to “{where}” instead; the step is not tried again."
+        else:
+            titles = [wf.step(s).title for s in sorted(self._waiting_on(wf, step.id))]
+            if titles:
+                text += ". Waiting on it: " + "; ".join(titles)
+            text += ". Other steps go on. Fix the cause, then retry the step from the run's page."
         self.alert(run, step, text, role=hub.practice.get("escalation_role"), cause=seq, priority="urgent")
         told = set()
         for sid, out in (run.get("ctx") or {}).items():
@@ -1286,8 +1291,9 @@ class Engine:
 
     def _fail_over(self, run: dict, wf, step, actor: dict, cause) -> None:
         """An edge's automation written with ``on_fail`` (states.py) failed: its record goes where that says and the
-        run goes on from there. What waited on it to move the record along its edge is skipped; the failure stays
-        recorded and told, and the step is not retried (the record went on without it)."""
+        run goes on from there. What waited on it on its edge (the move along it, the automations after it) is
+        skipped; the failure stays recorded and told, and the step is not retried (the record went on without it):
+        the run counts it as finished, so it completes once the rest is done."""
         fid = FAILED.format(step=step.id)
         fb = next((s for s in wf.steps if s.id == fid and s.on_edge), None)
         if fb is None or run["steps"].get(fid, {}).get("state") != "pending":
@@ -1295,7 +1301,7 @@ class Engine:
         hub = self.hub
         for sid in sorted(self._waiting_on(wf, step.id) - {fid}):
             s = wf.step(sid)
-            if s.state and s.on_edge == fb.on_edge and run["steps"][sid]["state"] == "pending":
+            if s.on_edge == fb.on_edge and run["steps"][sid]["state"] == "pending":  # its edge's: never runs now
                 run["steps"][sid] = {"state": "skipped"}
                 hub.track.append(actor, "step.skipped", f"step:{sid}", run_id=run["id"], cause=cause,
                                  data={"step": sid, "failed": step.id})
@@ -1676,7 +1682,7 @@ class Engine:
                     self._save(run)
                 break
         run = self.run(run_id)
-        if run["status"] == "running" and all(s["state"] in ("done", "skipped") for s in run["steps"].values()):
+        if run["status"] == "running" and all(_finished(s) for s in run["steps"].values()):
             run["status"] = "completed"
             self._save(run)
             seq = hub.track.append(self.automation_actor(run), "run.completed", run["record"] or "", run_id=run_id,
@@ -3987,6 +3993,12 @@ def _alive(pid: int) -> bool:
     except OSError:  # it is there, and not ours to signal
         return True
     return True
+
+
+def _finished(st: dict) -> bool:
+    """Whether a step of a run is finished: done, skipped, or failed with its record sent on without it
+    (``on_fail``), which is never run again. A run whose steps are all finished completes."""
+    return st["state"] in ("done", "skipped") or (st["state"] == "failed" and bool(st.get("failed_over")))
 
 
 def _timing(step) -> dict:

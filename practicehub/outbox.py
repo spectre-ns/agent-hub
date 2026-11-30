@@ -31,7 +31,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import expr
+from . import schema
 from .db import utcnow
 
 DEFAULTS = {
@@ -123,7 +123,10 @@ class OutboxMixin:
         rec = self.records.read(*own.split("/", 1)) if own else None
         if rec is None:
             raise ValueError(f"there is no {to}")
-        address = expr.lookup(rec, path)
+        # where the field is in this record, read as the record page reads it: through lists (telecom.1.value), and
+        # an email beside its ``with`` (system = email) wherever it sits in the list
+        f = next((f for f in rt.fields if f["path"] == path), None)
+        address = schema.first(rec, schema.locate(rec, path, (f or {}).get("with")))
         if not isinstance(address, str) or not address.strip():
             name = self.title(rec) or f"{rt.label} {to.split('/', 1)[1]}"
             raise ValueError(f"{name} has no {channel} address on record")

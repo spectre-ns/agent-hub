@@ -73,8 +73,8 @@ class RecordWork:
                 status.append(f'<span class="rs-item" title="{e(f"{wf.title}, walked {n} times on this record{how}")}">'
                               f'{e(wf.title)}, {e(self._ordinal(n))} time</span>')
             for sid, sst in (run.get("steps") or {}).items():
-                if (sst or {}).get("state") != "failed":
-                    continue
+                if (sst or {}).get("state") != "failed" or sst.get("failed_over"):
+                    continue  # failed with the record sent on without it (on_fail): not stuck, and not retried
                 shown = viewer.step_state(wf, run, sid) is not None
                 title = wf.step(sid).title if shown else ""
                 said = (viewer.run_withheld(run) or str(sst.get("error") or "")) if shown else ""
@@ -183,7 +183,8 @@ class RecordWork:
 
     # ------------------------------------------------------------------------------- what a move set going
     MESSAGE_WORDS = {"queued": "waiting to be sent", "sending": "being sent", "sent": "sent",
-                     "delivered": "delivered", "failed": "not delivered"}
+                     "delivered": "delivered", "failed": "not delivered", "refused": "refused, not delivered"}
+    MESSAGE_BAD = ("failed", "refused")
     RECENT = 600  # seconds: a settled move this recent still shows its list open
 
     def activity_of(self, me, ref: str) -> list[dict]:
@@ -233,6 +234,8 @@ class RecordWork:
                 recent = False
         body = [self._ran_list_html(me, lead.get("ran") or [])]
         for m in cascade[1:]:
+            if not m.get("ran"):
+                continue  # a move that ran nothing (the next pass entering where it began): nothing to say
             body.append(f'<h4 class="ra-then">Then, “{e(m.get("label") or "")}”</h4>'
                         + self._ran_list_html(me, m.get("ran") or []))
         live = ""
@@ -246,7 +249,8 @@ class RecordWork:
         data_live = f' data-live="{e(self.activity_url(ref))}"' if not settled else ""
         if any(r.get("state") in ("queued", "running") for r in ran):
             data_live += " data-busy"  # a job in the queue or under way: the script asks again sooner
-        opened = " open" if not settled or recent else ""
+        # still going, just done, or a message it sent refused or not delivered: open, so the outcome is seen
+        opened = " open" if not settled or recent or any(r.get("message") in self.MESSAGE_BAD for r in ran) else ""
         return (f'<section id="activity" class="rw-activity" aria-labelledby="rw-activity-h" data-at="{e(at_attr)}"'
                 f'{data_live}><details class="ra-fold"{opened}><summary><h3 id="rw-activity-h" class="ra-h">'
                 f'After “{e(lead.get("label") or "")}”</h3>'
@@ -288,10 +292,16 @@ class RecordWork:
                         '<span class="ra-word going">under way</span>'
                         + (f' <span class="muted small">since {self._at(r["since"])}</span>' if r.get("since") else ""))
             elif r.get("message"):
-                word = self.MESSAGE_WORDS.get(r["message"], r["message"])
-                mark = "✕" if r["message"] == "failed" else "✓" if r["message"] in ("sent", "delivered") else "…"
+                word = e(self.MESSAGE_WORDS.get(r["message"], r["message"]))
+                bad = r["message"] in self.MESSAGE_BAD
+                mark = "✕" if bad else "✓" if r["message"] in ("sent", "delivered") else "…"
+                if r.get("message_id") is not None and self._may_open_outbox(me):  # the message itself, in the outbox
+                    oid = e(str(r["message_id"]))
+                    word = f'<a href="/outbox?msg={oid}#msg-{oid}">{word}</a>'
                 said = (f'<span class="ra-mark" aria-hidden="true">{mark}</span> '
-                        f'<span class="ra-word{" bad" if r["message"] == "failed" else ""}">{e(word)}</span>')
+                        f'<span class="ra-word{" bad" if bad else ""}">{word}</span>')
+                if r.get("message_why") and bad:
+                    said += f' <span class="muted small">{e(str(r["message_why"])[:200])}</span>' 
             else:
                 said = '<span class="ra-mark" aria-hidden="true">✓</span> <span class="ra-word">done</span>'
                 if r.get("ms") is not None:  # a job that ran by itself: how long it took

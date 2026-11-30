@@ -2325,13 +2325,17 @@ def test_a_type_that_is_not_a_fhir_resource_has_no_fhir_export_on_the_web(server
 
 # ------------------------------------------------------------------------------- words, not codes (names, labels, titles)
 def test_a_mention_in_a_comment_shows_the_member_not_their_id(hub):
-    """An @id in what someone wrote shows that member: avatar, name linking to their page, the agent badge; the text
-    keeps the id. An @ of nobody, or inside an e-mail address, stays as written."""
+    """An @id in what someone wrote shows that member: avatar, name linking to their page, the agent badge (none
+    when the name says it already: "Intake agent" is not read as "Intake agent agent"); the text keeps the id. An @
+    of nobody, or inside an e-mail address, stays as written."""
     app = App(hub, dev=False)
     agent = next(m for m in hub.members("agent"))
     out = app.mention_text(f"Ask @dr-amara, then @{agent['id']}.\nmail jo@dr-amara.example or @nobody <b>")
     assert '<a href="/team/dr-amara">Dr. Amara Okafor</a>' in out and 'data-member="dr-amara"' in out
-    assert f'<a href="/team/{agent["id"]}">{html.escape(agent["name"])}</a> <span class="badge agent">' in out
+    named = f'<a href="/team/{agent["id"]}">{html.escape(agent["name"])}</a>'
+    assert "agent" in agent["name"].lower() and f"{named}</span>" in out and 'class="av agent"' in out
+    assert app._kind_tag({**agent, "name": "Ada"}) == ' <span class="badge agent">agent</span>'
+    assert app._kind_tag({**agent, "name": "Agents of change"}) != ""   # the word itself, not a longer one
     assert 'class="av' in out and "<br>" in out and "jo@dr-amara.example" in out and "@nobody" in out
     assert "<b>" not in out and "&lt;b&gt;" in out
 

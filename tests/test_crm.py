@@ -109,6 +109,30 @@ def test_an_enquiry_moves_through_the_pipeline_and_a_lost_one_says_why(firm):
     assert board["counts"] == {"lost": 1, "won": 1}
 
 
+def test_a_new_enquiry_asks_what_is_known_and_won_picks_what_it_became(firm):
+    """The form for a new enquiry asks what is known when it comes in, not why it was lost or what it became (those
+    are the Lost and Won screens'). What it became is any record, picked from those the member reads by name or key,
+    not an address typed."""
+    import re
+    from practicehub.web.server import App
+    lee, kim = firm.member("lee"), firm.member("kim")
+    client = firm.create_record(kim, "Client", {"name": [{"text": "Avery Boudreau"}]})
+    ref = f"Client/{client['id']}"
+    app = App(firm, dev=False)
+    page = app.page_record_new({"me": lee, "query": {}, "path": "/records/Enquiry/new"}, "Enquiry")
+    asked = set(re.findall(r'name="([a-z_]+)"', page))
+    assert {"title", "from", "received", "owner", "value"} <= asked and not {"lost_reason", "became"} & asked
+    became = firm.record_type("Enquiry").field("became")
+    app._local.me = lee
+    html = app._input(became, None, lee)
+    assert 'list="dl-' in html and "Avery Boudreau (Client) · " in html and "Type/id" not in html
+    picked = next(o for o in re.findall(r'<option value="([^"]+)">', html) if o.startswith("Avery Boudreau"))
+    assert app._coerce(became, picked) == app._coerce(became, ref) == app._coerce(became, "Avery Boudreau")
+    assert schema.ref_of(app._coerce(became, firm.key_of(ref))) == ref
+    with pytest.raises(Invalid, match="no record is called"):
+        app._coerce(became, "Nobody at all")
+
+
 def test_reception_reads_the_directory_and_not_the_pipeline(firm):
     lee, kim = firm.member("lee"), firm.member("kim")
     org = make(firm, lee, "Organization", {"name": "Maritime Mutual", "kind": "insurer", "crm_status": "prospect"})
@@ -146,9 +170,10 @@ def test_a_due_follow_up_goes_to_the_owner_an_agent_drafts_and_a_person_sends(fi
     send = item_for(firm, run, "send")
     assert firm.engine.item(send)["assignee"] == "lee"
     assert not firm.engine.eligibility(agent, firm.engine.item(send))[0]  # an agent never sends
-    firm.engine.complete(lee, send, {"how": "send", "subject": "Following up", "body": "Hello Raj"})
+    firm.engine.complete(lee, send, {"outcome": "emailed", "subject": "Following up", "body": "Hello Raj"})
     row = firm.db.outbox.find_one({"run_id": run["id"]})
     assert row["recipient"] == raj and row["purpose"] == "commercial" and row["status"] == "queued"
+    assert row["address"] == "raj@example.com"  # the contact's email, copied on: a connector can deliver it
     assert firm.engine.run(run["id"])["status"] == "completed"
     firm.engine.tick(morning(firm))  # asked once for this date: the next run waits for its next date
     runs = [r for r in firm.engine.runs() if r["workflow_id"] == "crm-follow-up"]
@@ -165,11 +190,73 @@ def test_a_follow_up_to_a_contact_without_consent_is_refused_and_the_person_told
     firm.engine.tick(morning(firm))
     run_all_local(firm, log=quiet)
     run = next(r for r in firm.engine.runs() if r["workflow_id"] == "crm-follow-up")
-    firm.engine.complete(lee, item_for(firm, run, "send"), {"how": "send", "subject": "Hi", "body": "Hello"})
+    firm.engine.complete(lee, item_for(firm, run, "send"), {"outcome": "emailed", "subject": "Hi", "body": "Hello"})
     run = firm.engine.run(run["id"])
     assert run["steps"]["email"]["state"] == "failed" and "no consent" in run["steps"]["email"]["error"]
     assert firm.db.outbox.find_one({"run_id": run["id"]}) is None
-    assert any("no consent" in i["title"] for i in firm.engine.inbox(lee) if i["kind"] == "notice")
+    told = [i["title"] for i in firm.engine.inbox(lee) if i["kind"] == "notice" and "no consent" in i["title"]]
+    assert told and all("“Not sent”" in t and "retry" not in t for t in told)  # where it went, not "try again"
+    # not followed up: it is Not sent, the Done mark skipped, and its owner answers again
+    intr = run["record"]
+    assert firm.read_record(lee, intr)["status"] == "not-sent" and run["status"] == "running"
+    assert run["steps"]["done"]["state"] == "skipped" and run["steps"]["emailed--to"]["state"] == "skipped"
+    answer = item_for(firm, run, "answer")
+    assert firm.engine.item(answer)["assignee"] == "lee"
+    # its page: Not sent, the email did not go through (why), no Stuck banner and no "Try it again" for a policy owner
+    from practicehub.web.server import App
+    app = App(firm, dev=False)
+    rt = firm.record_type("Interaction")
+    for who in (lee, firm.member(next(m["id"] for m in firm.members("person") if firm.is_policy_owner(m)))):
+        head, body = app.record_work({"me": who}, intr, rt, firm.records.read(*intr.split("/", 1)), "not-sent", "/x")
+        assert "Not sent" in head and "Stuck" not in body and "Try it again" not in body
+    block = app._activity_html(lee, intr, "/x")
+    assert "After “Send it by email”" in block and "did not go through" in block and "no consent" in block
+    firm.engine.complete(lee, answer, {"outcome": "not-needed-instead"})
+    run = firm.engine.run(run["id"])
+    assert run["status"] == "completed" and firm.read_record(lee, intr)["status"] == "logged"
+    nxt = [r for r in firm.engine.runs() if r["workflow_id"] == "crm-follow-up" and r["id"] != run["id"]]
+    assert len(nxt) == 1 and nxt[0]["ctx"]["run"]["previous"] == run["id"]
+
+
+def test_a_follow_up_email_refused_at_delivery_shows_on_the_interaction_linked_to_the_outbox(firm):
+    """Consent withdrawn after the email was queued: delivering it by hand is refused, the outbox page says so at
+    its row (not an error page), and the interaction, though its next follow-up has begun, still shows its last
+    email's outcome, linked to the message."""
+    from practicehub.web.server import App, Redirect
+    drafter(firm)
+    lee = firm.member("lee")
+    raj = _follow_up(firm, {"consent": "express", "consent_date": shift_date(today(firm), "-", 30, "d"),
+                            "consent_source": "Signed form"})
+    firm.engine.tick(morning(firm))
+    run_all_local(firm, log=quiet)
+    run = next(r for r in firm.engine.runs() if r["workflow_id"] == "crm-follow-up")
+    firm.engine.complete(lee, item_for(firm, run, "send"), {"outcome": "emailed", "subject": "Hi", "body": "Hello"})
+    intr, row = run["record"], firm.db.outbox.find_one({"run_id": run["id"]})
+    assert firm.engine.run(run["id"])["status"] == "completed"
+    rt = firm.record_type("Person")
+    rec = firm.records.read(*raj.split("/", 1))
+    f = rt.field("consent_withdrawn")
+    firm.update_record(lee, raj, schema.set_in(dict(rec), schema.locate(rec, f["path"], f["with"]).split("."),
+                                               today(firm), f["with"]))
+    app = App(firm, dev=False)
+    # the firm names no message class: lee reads what the message holds, and the outbox
+    firm.authz.write([(f"data_class:{c}", "reader", member_ref("lee"))
+                      for c in {*row["classes"], "correspondence"}])
+    lee = firm.member("lee")
+    with pytest.raises(Redirect) as went:
+        app.post_outbox_delivered({"me": lee, "body": b"note=phoned+him", "query": {}}, str(row["id"]))
+    assert went.value.to == f"/outbox?refused={row['id']}#msg-{row['id']}"
+    assert firm.db.outbox.get(row["id"])["status"] == "refused"
+    page = app.page_outbox({"me": lee, "query": {"refused": str(row["id"])}, "path": "/outbox", "headers": {}})
+    assert "was not delivered: it is refused" in page and "withdrew consent" in page
+    assert "Refused: no consent" in page and "Raj Pillai" in page  # worded, and the contact named
+    moves = firm.record_activity(lee, intr)
+    assert moves[-1]["after_person"] is False  # the next pass's start follows on from the last follow-up
+    email = next(r for m in moves for r in m["ran"] if r["step"] == "email")
+    assert email["message"] == "refused" and email["message_id"] == row["id"] and "withdrew" in email["message_why"]
+    block = app._activity_html(lee, intr, "/x")
+    assert "Email the contact" in block and "refused, not delivered" in block
+    assert f'href="/outbox?msg={row["id"]}#msg-{row["id"]}"' in block and "<details class=\"ra-fold\" open>" in block
 
 
 def test_implied_consent_lapsing_within_30_days_is_flagged_for_its_owner(firm):

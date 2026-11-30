@@ -3,7 +3,8 @@
     id = "results-today"
     title = "Results to review"
     nav = true                     # show it in the sidebar
-    roles = ["physician"]          # who sees it in the sidebar (empty: everyone); records still need read access
+    roles = ["physician"]          # who sees it and may open it (empty: everyone; a policy owner always may);
+                                   #   records still need read access
     summary = "What the lab sent today"
 
     [[widget]]

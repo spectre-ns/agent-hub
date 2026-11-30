@@ -1127,8 +1127,17 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             m = self.hub.member(mid)
         except NotFound:
             return e(mid)
-        tag = f' <span class="badge {m["kind"]}">{m["kind"]}</span>' if m["kind"] != "person" else ""
-        return f'<span class="who">{self._av(m)}<a href="/team/{e(m["id"])}">{e(m["name"])}</a>{tag}</span>'
+        return f'<span class="who">{self._av(m)}<a href="/team/{e(m["id"])}">{e(m["name"])}</a>{self._kind_tag(m)}</span>'
+
+    @staticmethod
+    def _kind_tag(m: dict) -> str:
+        """The badge after a member's name saying what it is (an agent, a service): none for a person, nor when the
+        name says it already ("Relationship agent", never read as "Relationship agent agent"). The avatar is square
+        for either."""
+        kind = str(m.get("kind") or "")
+        if kind == "person" or re.search(rf"\b{re.escape(kind)}\b", str(m.get("name") or ""), re.IGNORECASE):
+            return ""
+        return f' <span class="badge {e(kind)}">{e(kind)}</span>'
 
     def mention_text(self, text: str) -> str:
         """Text someone wrote (a comment, a reply), escaped, with each ``@id`` of a member shown as that member: avatar,
@@ -1145,9 +1154,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             mem = cache[mid]
             if mem is None:
                 return m.group(0)
-            tag = f' <span class="badge {e(mem["kind"])}">{e(mem["kind"])}</span>' if mem["kind"] != "person" else ""
             return (f'<span class="at who" data-member="{e(mid)}">{self._av(mem)}'
-                    f'<a href="/team/{e(mid)}">{e(mem["name"])}</a>{tag}</span>')
+                    f'<a href="/team/{e(mid)}">{e(mem["name"])}</a>{self._kind_tag(mem)}</span>')
         out = e(text or "").replace("\n", "<br>")
         return re.sub(r"(?<![\w@/&#;])@([a-z0-9][a-z0-9_.-]*[a-z0-9])", one, out)
 
@@ -4731,10 +4739,32 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
 
     OUTBOX_STATUS = {"queued": "Waiting for the connector", "sending": "Being sent", "sent": "Sent",
                      "failed": "Failed", "delivered": "Delivered by hand",
+                     "refused": "Refused: no consent",
                      "withdrawn": "Withdrawn (a sign-in code, used or expired)"}
 
+    def _recipient_html(self, me, r) -> str:
+        """Whom a message is to, named: a member, a role, or the record it is sent to by its title (linked for whoever
+        reads its type; a restricted record is named neutrally). The stored recipient when none of these reads."""
+        to = str(r.get("recipient") or "")
+        kind, _, rest = to.partition(":")
+        if kind == "member" and rest:
+            return e(self.member_name(rest))
+        if kind == "role" and rest:
+            try:
+                return "anyone in " + e(self.hub.role(rest).get("name") or rest)
+            except Exception:  # noqa: BLE001 - a role since removed
+                return e(to)
+        if "/" in to and self.hub.record_type(to.split("/", 1)[0]) is not None \
+                and self.hub.may_read(me, to.split("/", 1)[0]):
+            own = self.hub.resolve_ref(to)
+            rec = self.hub.records.read(*own.split("/", 1)) if own else None
+            if rec is not None:
+                return self._family_link(own, rec)
+        return e(to)
+
     def _message_status(self, r) -> str:
-        cls = {"sent": "done", "delivered": "done", "withdrawn": "done", "failed": "overdue"}.get(r["status"], "due")
+        cls = {"sent": "done", "delivered": "done", "withdrawn": "done", "failed": "overdue",
+               "refused": "overdue"}.get(r["status"], "due")
         out = f'<span class="badge {cls}">{e(self.OUTBOX_STATUS.get(r["status"], r["status"]))}</span>'
         if r["status"] in ("queued", "sending") and r.get("escalated"):
             out += ' <span class="badge overdue">Late</span>'
@@ -4779,7 +4809,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                  f'<p>The message is not shown. {kept}</p>' if kept else
                  '<p class="muted">The message is not shown: it holds information you do not read.</p>')
         why = f'<p class="muted">{e(r["note"])}</p>' if r.get("note") and not kept else ""
-        return (f'<div class="card"><p>{e(r["channel"].capitalize())} message #{r["id"]} to {e(r["recipient"])}: '
+        return (f'<div class="card"><p>{e(r["channel"].capitalize())} message #{r["id"]} to {self._recipient_html(me, r)}: '
                 f'{self._message_status(r)}</p>{words}{why}{self._deliver_form(me, r)}'
                 f'<p class="muted"><a href="/outbox#msg-{r["id"]}">In the outbox</a></p></div>')
 
@@ -4789,6 +4819,22 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             raise Denied(f"the outbox holds messages to {self.subj['plural'].lower()}: it is read by members who read "
                          f"correspondence")
         rows = self.hub.db.outbox.find({}, sort=[("id", -1)], limit=200)
+        flash = ""
+        q = req.get("query") or {}
+        try:
+            gone = int(q.get("refused") or 0)
+            asked = int(q.get("msg") or 0)  # a message linked to from its work: shown even if older than the rest
+        except (TypeError, ValueError):
+            gone = asked = 0
+        if asked and not any(r["id"] == asked for r in rows):
+            rows += [r for r in [self.hub.db.outbox.get(asked)] if r is not None]
+        refused = self.hub.db.outbox.get(gone) if gone else None
+        if refused is not None and refused.get("status") == "refused":
+            # the stored refusal, never words from the address: who may read the message reads why it was refused
+            why = (f': {e(refused["note"])}' if refused.get("note") and self.hub.may_read_message(me, refused)
+                   else "")
+            flash = (f'<div class="flash error" role="alert"><p>Message #{refused["id"]} was not delivered: it is '
+                     f'refused{why}.</p></div>')
         body = []
         for r in rows:
             classes = self.hub.message_classes_of(r)
@@ -4803,17 +4849,18 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                      f'<b>{e(r["subject"])}</b><div class="muted">Not shown: it holds '
                      f'{e(", ".join(self._class_name(c) for c in classes if not self.hub.can(me, "reader", f"data_class:{c}")))} '
                      f'information you do not read.</div>')
-            note = (f'<div class="muted">{"Why" if r["status"] == "failed" else "Note"}: {e(r["note"])}</div>'
+            note = (f'<div class="muted">{"Why" if r["status"] in ("failed", "refused") else "Note"}: {e(r["note"])}</div>'
                     if r.get("note") and readable else "")
             body.append(f'<tr id="msg-{r["id"]}"><td class="muted">{self._at(r["at"])}</td>'
-                        f'<td>{e(r["channel"])}</td><td>{e(r["recipient"])}</td><td>{words}</td>'
+                        f'<td>{e(r["channel"])}</td><td>{self._recipient_html(me, r)}</td><td>{words}</td>'
                         f'<td>{"<a href=" + e(self.run_href(r["run_id"])) + ">the work</a>" if r["run_id"] else ""}</td>'
                         f'<td>{self._message_status(r)}{note}{self._deliver_form(me, r)}</td></tr>')
         body = "".join(body)
-        return self.layout(req, "Outbox", "<p class='muted'>Messages the practice has queued to send (portal, fax, "
-                           "pages). A delivery connector sends each one and reports it sent or failed; one still waiting "
-                           "past its channel's deadline is escalated, and a page is given to a person to phone. Whoever "
-                           "reads a message may mark it delivered by hand, saying how.</p>"
+        return self.layout(req, "Outbox", flash + "<p class='muted'>Messages the practice has queued to send (portal, "
+                           "fax, pages). A delivery connector sends each one and reports it sent or failed; one still "
+                           "waiting past its channel's deadline is escalated, and a page is given to a person to phone. "
+                           "Whoever reads a message may mark it delivered by hand, saying how. A commercial message "
+                           "whose consent no longer holds is refused, not delivered.</p>"
                            f"<table><tr><th>When</th><th>Channel</th><th>To</th><th>Message</th><th></th>"
                            f"<th>Status</th></tr>{body}</table>")
 
@@ -4821,7 +4868,14 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         me = req["me"]
         if not self._may_open_outbox(me):
             raise Denied("the outbox is read by members who read correspondence")
-        self.hub.outbox_delivered_by_hand(me, oid, str(self.form(req).get("note", "")))
+        try:
+            self.hub.outbox_delivered_by_hand(me, oid, str(self.form(req).get("note", "")))
+        except Invalid:
+            row = self.hub.db.outbox.get(int(oid))
+            if row is None or row.get("status") != "refused":
+                raise  # not said how, or no longer open: the form's own refusal
+            # refused at delivery (consent no longer holds): the outbox again at that row, saying so
+            raise Redirect(f"/outbox?refused={int(oid)}#msg-{int(oid)}")
         raise Redirect(f"/outbox#msg-{int(oid)}")
 
     # ---- the delivery connector's API
