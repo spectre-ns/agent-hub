@@ -533,6 +533,19 @@ def test_the_demo_has_every_t1_state_and_work_in_each_person_s_inbox(monkeypatch
     december = {r["id"] for r in hub.db.runs.find({"record": f"PeriodClose/{closes[-1]['id']}"})}
     assert any(i["run_id"] in december and i["step_id"] == "review" and i.get("role") == "manager"
                for i in open_items)
+    # Chen Design's books, kept in QuickBooks Online: its chart and two year-ends' trial balances imported, signed
+    # by Colleen; July's journal mapped, for her to confirm. Nothing of theirs is closed here.
+    chen = next(f"Business/{b['id']}" for b in hub.records.search("Business", limit=None)
+                if b["name"] == "Chen Design Inc.")
+    imports = sorted(hub.records.search("BooksImport", subject=chen, limit=None), key=lambda r: r["meta"]["key"])
+    assert [(r["report"], r["status"]) for r in imports] == [
+        ("chart", "imported"), ("trial-balance", "imported"), ("trial-balance", "imported"), ("journal", "confirming")]
+    assert len(hub.records.search("Account", subject=chen, limit=None)) == 15
+    tbs = hub.records.search("JournalEntry", subject=chen, limit=None)
+    assert sorted(e["date"][5:] for e in tbs) == ["06-30", "06-30"] and {e["status"] for e in tbs} == {"posted"}
+    assert hub.records.search("PeriodClose", subject=chen, limit=None) == []
+    july = {r["id"] for r in hub.db.runs.find({"record": f"BooksImport/{imports[-1]['id']}"})}
+    assert any(i["run_id"] in july and i["step_id"] == "confirm" for i in open_items)
 
 
 def test_a_return_is_keyed_once_and_all_its_work_and_a_reopen_show_that_key(firm):

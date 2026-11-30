@@ -1354,7 +1354,8 @@ class RecordPages:
     def _reversal_seed(self, me, rt, q, seed: dict | None, kept: dict | None) -> dict | None:
         """"Reverse it": the new record's form holds what the record it reverses says (as the member may read it),
         to change as the pack's practice is (amounts the other way, say): the core copies, never negates. Not its
-        state, number or what only a workflow writes."""
+        state, number or what only a workflow writes; nor a unique key's fields that are not required, since a copy
+        of the whole key would be refused as the record it reverses (a key for a record from elsewhere, say)."""
         rv = rt.reverses
         got = q.get(rv["field"]) if rv else None
         if not rv or kept or not isinstance(got, str) or not got.startswith(rt.id + "/"):
@@ -1368,6 +1369,12 @@ class RecordPages:
             if f.get("by") == "workflow" or (rt.lifecycle and f["path"] == rt.lifecycle["path"]) \
                     or f["type"] == "attachment":
                 copy = schema.put(copy, f["path"], None)
+        for key in rt.unique:
+            fs = [rt.field(n) for n in key]
+            if all(f and schema.first(copy, f["path"]) not in (None, "") for f in fs):
+                for f in fs:
+                    if not f.get("required"):
+                        copy = schema.put(copy, f["path"], None)
         return {**{k: v for k, v in copy.items() if v is not None}, **(seed or {}), "resourceType": rt.id}
 
     def _seed_from_links(self, me, rt, seed: dict | None, kept: dict | None) -> dict | None:
