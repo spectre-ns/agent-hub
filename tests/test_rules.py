@@ -1772,6 +1772,45 @@ def test_what_only_a_workflow_writes_is_its_note_on_a_record_not_what_was_approv
     assert hub.in_use_version(jo, ref)["data"]["text"] == "Wash your hands"
 
 
+def test_what_changed_since_the_version_in_use_is_only_what_the_records_page_shows(hub):
+    """Rule: what a signer is shown changed in a record since its version in use (beside Decide on its page, and with
+    what they sign on the step's own) is in the fields the record's page shows (``schema.shows``): one it leaves out
+    (``show = false``: the note a periodic review keeps of when it was asked; a ``show`` condition that does not hold
+    of it now) is no change, nor a line of what is signed. A record in its ``in_use`` state now is the version in use
+    (its periodic review reads it): nothing is compared."""
+    from types import SimpleNamespace
+    from practicehub.web.server import App
+    _type(hub, LEAFLET.replace(
+        '[[field]]\nname = "status"',
+        '[[field]]\nname = "asked"\nlabel = "Review asked for"\ntype = "date"\nby = "workflow"\nshow = false\n'
+        '[[field]]\nname = "until"\nlabel = "Use until"\nshow = "record.status != \'draft\'"\n'
+        '[[field]]\nname = "status"'), "Leaflet")
+    jo, flow = M(hub, "jo"), {"id": "workflow:review", "kind": "automation", "name": "Review"}
+    rt, app = hub.record_type("Leaflet"), App(hub, dev=False)
+    app._local.me = jo
+    ref = f"Leaflet/{hub.create_record(jo, 'Leaflet', {'text': 'Wash your hands', 'until': 'May'})['id']}"
+    hub.update_record(jo, ref, {"status": "approved"})
+    hub.update_record(flow, ref, {"asked": "2026-11-29"})  # its periodic review notes that it asked
+    rec = hub.read_record(jo, ref)
+    assert app._since_in_use(jo, rt, ref, rec, on_record=True) == ""  # in use now: nothing to compare it with
+    assert app._since_in_use(jo, rt, ref, rec) == ""
+    signed = app._signed_record_view(jo, {"record": ref}, SimpleNamespace(kind="gate"))
+    assert "Wash your hands" in signed and "Use until" in signed and "Review asked for" not in signed
+    hub.update_record(jo, ref, {"status": "draft"})
+    hub.update_record(flow, ref, {"asked": "2026-12-01"})  # only the hub's note changed: nothing to read
+    hub.update_record(jo, ref, {"until": "June"})           # nor in what the draft does not show
+    rec = hub.read_record(jo, ref)
+    assert "Unchanged since the version in use" in app._since_in_use(jo, rt, ref, rec, on_record=True)
+    hub.update_record(jo, ref, {"text": "Wash your hands for twenty seconds"})
+    rec = hub.read_record(jo, ref)
+    said = app._since_in_use(jo, rt, ref, rec, on_record=True)
+    assert "What changed since the version in use" in said and "Wash your hands for twenty seconds" in said
+    assert "Review asked for" not in said and "2026-12-01" not in said and "Use until" not in said
+    signed = app._signed_record_view(jo, {"record": ref}, SimpleNamespace(kind="gate"))
+    assert "Wash your hands for twenty seconds" in signed and "What changed since" in signed
+    assert "Review asked for" not in signed and "Use until" not in signed
+
+
 def test_a_wait_step_is_checked(hub):
     from practicehub.workflows import DefinitionError, parse
     head = ('id = "w"\ntitle = "W"\nrecord = "Patient"\n[trigger]\nstarters = ["nurse"]\n[start]\nto = "s"\n'

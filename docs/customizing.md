@@ -297,9 +297,10 @@ pack's provider (`choices_from = "crm-services"`, a name in a `pack.py`'s `PROVI
 `labels`): the form offers that list, a new value outside it is refused, every page says a value by the provider's
 label, and a value kept from before (a service since dropped) still saves. A list of
 roles and people by id (who must read a document) says `people = true`: each reads as the role's or the person's
-name. `show = false` keeps a field off the record's page; `show = "record.status != 'withdrawn'"` keeps it off only
-where the condition does not hold (a due date nobody owes once the work is withdrawn): its value is kept. A type can
-extend one of the core's base types
+name. `show = false` keeps a field off the record's page, and off what a signer is shown changed in it since the
+version in use (a workflow's own note, such as when a review was asked for); `show = "record.status != 'withdrawn'"`
+keeps it off only where the condition does not hold (a due date nobody owes once the work is withdrawn): its value
+is kept. A type can extend one of the core's base types
 (`extends = "Subject"` for whoever the practice serves, `extends = "Booking"` for something on the calendar), so the
 core's pages and every module work with it.
 
