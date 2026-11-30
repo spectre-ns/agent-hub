@@ -374,7 +374,8 @@ physicians", "Ask a nurse to call the patient"):
   the top are the stages it has been in, in order. Under that is one block per stage: when it got there and how
   long it stayed; the work done there, each line marked by who did it (a person, an agent, a service, or
   automation: the legend's marks); and each move out of it (the edge's label, or the type's own words for a move
-  made by hand) with its automations nested under it. On the rail, each stage carries the mark of whoever put the
+  made by hand, then the state it went to; a label that is that state's own word is said once, as the state) with
+  its automations nested under it. On the rail, each stage carries the mark of whoever put the
   record there. Open work says who it now waits on, and who passed it up or gave it back, and why. A move by hand
   that the workflow then followed carries what followed ("Then, by automation"). Automations of the taken edge that were not needed, the other ways out that were not taken, and work
   not needed in a stage each fold to one line; nothing is listed of a state the record never reached. A move that

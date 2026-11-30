@@ -300,9 +300,9 @@ class JourneyPages:
     # ------------------------------------------------------------------------------------------ moves
     def _move_html(self, me, rt, m: dict, day=None, nested: bool = False) -> str:
         how, status = m["how"], m["status"]
-        to = (f'<span class="jr-arrow" aria-label="to">→</span> '
-              f'<span class="loz {self._state_tone(m["to"], rt)}">{e(m.get("to_label") or "")}</span>') \
+        loz = f'<span class="loz {self._state_tone(m["to"], rt)}">{e(m["to_label"])}</span>' \
             if m.get("to_label") else ""
+        to = f'<span class="jr-arrow" aria-label="to">→</span> {loz}' if loz else ""
         if how == "hand":
             name = f'<b>{e(m["label"])}</b>' if m.get("label") else "<b>Moved</b>"
             tag = '<span class="jr-tag">by hand</span>'
@@ -311,6 +311,9 @@ class JourneyPages:
         else:
             name = f'<b>{e(m["label"])}</b>' if m.get("label") else "<b>Moved on</b>"
             tag = ""
+        if loz and how != "auto" and " ".join(str(m.get("label") or "").split()).casefold() \
+                == " ".join(m["to_label"].split()).casefold():
+            name, to = loz, ""  # named by the state it enters ("Proposed", into Proposed): the word once, not twice
         said = {"going": f'<span class="jr-word going">{self.SPIN}under way</span>',
                 "failed": '<span class="ra-word bad">did not go through</span>',
                 "fell-back": '<span class="jr-word">went there instead</span>'}.get(status, "")
