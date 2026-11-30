@@ -466,6 +466,21 @@ policy owner reviews a module's code and another installs it (`practicehub modul
     drain a lot unsigned.
   - **Parts:** each code is unique. When the policy asks for part approval, someone with the stock quality role,
     other than the writer, approves each revision.
+  - **Purchasing:** suppliers, the sources a part is bought from, and purchase orders. Under regulated, quality
+    approves a supplier for a scope, the parts listed and a date, and reviews it before that date lapses. An order is
+    approved by someone other than its author before it is placed. At basic and tracked a supplier is only listed and
+    an order is placed as written.
+  - **Receiving and inspection:** a goods receipt brings in one lot against an order line. Under regulated it is
+    checked against a placed line, a supplier approved in date, and what the line ordered. The lot then waits in
+    inspection until its required tests pass and quality, other than the receiver, releases or rejects it. Test
+    results are judged against their limits and voided, never edited.
+  - **Nonconformance (NC):** stock that does not conform is held at once for the nonconformance. Quality signs its
+    disposition (never whoever reported it): use as is under a written concession, rework (verified by someone other
+    than the reworker), return under an RMA, scrap, or not nonconforming. It closes with its corrective action linked
+    when one was opened. Under regulated, held stock leaves quarantine only this way, and a rejected receipt or
+    expired stock opens one.
+  - **Compliance:** [docs/inventory.md](docs/inventory.md) maps each control to its ISO 13485, 21 CFR 820 and Part 11
+    clause, and says what the software does not satisfy alone.
 
 Each module, and the practice pack, names its **shortcuts** (`shortcuts = ["Part", "StockMove", "Build"]` in
 `[module]`, or in `[practice]`). These are the record types people work in most, listed in the sidebar and first in
@@ -666,5 +681,5 @@ packs/                practice packs (general-practice, accounting-office): role
 modules/              dms (document control), qms (quality), plm, wiki, wiki-sop, inventory, crm
 tests/                rules, web (real HTTP), a practice of another kind
 deploy/               docker compose, Helm chart, LiteLLM config, env example
-docs/                 getting started, customizing, workflows, packs, the booking portal
+docs/                 getting started, customizing, workflows, packs, the booking portal, inventory compliance
 ```
