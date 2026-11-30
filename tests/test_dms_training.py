@@ -117,6 +117,29 @@ def test_training_records_are_made_only_by_document_control(dms):
         hub.update_record(M(hub, "rana"), rec["ref"], {"status": "withdrawn", "withdrawn_because": "no"})
 
 
+def test_no_page_offers_new_training_record_since_document_control_makes_them(dms):
+    """A training record's check names its document, revision and reader, all document control's: no page offers
+    New or Create for one (the document's training list, the list, Create's pick, MCP), and its address says why
+    instead of opening an empty form that Create refuses."""
+    from practicehub import mcp
+    from practicehub.web.server import App
+    hub, rana = dms, M(dms, "rana")
+    ref = _in_force(hub, "Fridge log", ["noor"])
+    app = App(hub, dev=False)
+    doc = app.page_record({"me": rana, "query": {}, "path": f"/records/{ref}"}, *ref.split("/", 1))
+    assert "Training records" in doc and "New training record" not in doc and "/records/TrainingRecord/new" not in doc
+    listed = app.page_records({"me": rana, "query": {}, "path": "/records/TrainingRecord"}, "TrainingRecord")
+    assert 'href="/records/TrainingRecord/new"' not in listed
+    assert "/records/TrainingRecord/new" not in app._create_pick(rana)
+    with pytest.raises(Denied, match="^A training record is made by a workflow, not by hand: a training record names "
+                                     "the document, its revision and who reads it: document control makes it$"):
+        app.page_record_new({"me": rana, "query": {"document": ref}, "path": "/records/TrainingRecord/new"},
+                            "TrainingRecord")
+    tools = {t["name"] for sv in mcp.servers(hub) if not sv.get("unavailable") for t in mcp.tools(hub, sv["id"], rana)}
+    assert "read_trainingrecord" in tools and "create_trainingrecord" not in tools
+    assert "create_document" in tools   # a document is still made by hand
+
+
 # ----------------------------------------------------------------------------------------- done by their signature
 def test_only_the_trainee_completes_their_training_and_only_by_their_own_signature(dms):
     hub = dms

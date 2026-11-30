@@ -2990,6 +2990,26 @@ def filled_in_by_hand(rt: RecordType, f: dict) -> bool:
             and not any(f["name"] in t.get("asks", []) for t in (rt.lifecycle or {}).get("transition", [])))
 
 
+def made_only_by_workflow(rt: RecordType) -> str | None:
+    """Why nobody makes a record of the type by hand (a page, the API, a tool), in its check's words, or None. A
+    ``[[check]]`` that reads only fields a person never gives (a workflow's or a move's: its stamps and its number
+    too) and does not hold of a record without them refuses every record a person could make, so only a workflow or
+    another automation makes one, and nothing offers a person New for it. Any other check may hold of what a person
+    gives: it is left to the write itself (``Hub._check_record``)."""
+    def nobodys(p: str) -> bool:  # a path a record made by hand has nothing at
+        head = p.split(".")[1] if p.startswith("record.") and p.count(".") else None
+        fs = [f for f in rt.fields if head and (f["name"] == head or f["path"].split(".", 1)[0] == head)]
+        return bool(fs) and all(written_by(rt, f) != "anyone" for f in fs)
+    for c in rt.checks:
+        try:
+            read = expr.paths(c["must"]) + (expr.paths(c["when"]) if c.get("when") else [])
+            if read and all(nobodys(p) for p in read) and not check_holds(c, check_context(rt, {}, "")):
+                return c["message"]
+        except (expr.ExprError, KeyError):
+            continue
+    return None
+
+
 def decided_by_move(rt: RecordType) -> dict[str, list[str]]:
     """The type's ``by = "move"`` fields, each with the labels of the moves that ask for it: they are given in those
     moves (and by a workflow), never at create or in a plain edit, so what a signed move decided stays as it signed."""

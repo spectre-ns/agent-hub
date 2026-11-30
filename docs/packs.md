@@ -415,9 +415,12 @@ must = "record.amount == sum(record.lines.*.amount)"
 message = "the amount is the sum of its lines"         # the refusal, in the pack's words
 ```
 
-A check reads the record's fields by name (`record.<field>`, wherever its path puts it) and `today`. A move can
-have checks of its own, kept by whoever makes the move, a person's step that would make it included (the step is not
-finished):
+A check reads the record's fields by name (`record.<field>`, wherever its path puts it) and `today`. A check that
+reads only fields a person never gives (`by = "workflow"` or `"move"`, a stamp, the number) and does not hold without
+them makes the type a workflow's to make: no page offers anyone New or Create for it, nor MCP a create tool, and its
+create form's address says who makes one, in the check's words (dms's training record, which document control makes,
+is one). A move can have checks of its own, kept by whoever makes the move, a person's step that would make it
+included (the step is not finished):
 
 ```toml
 [[lifecycle.transition]]
