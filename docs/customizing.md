@@ -245,7 +245,9 @@ label = "Sign out"
 ```
 
 Field types are `string`, `text`, `markdown`, `number`, `boolean`, `date`, `datetime`, `choice`, `member`,
-`reference`, `attachment`, `list`, `object` and `json`. A type can extend one of the core's base types
+`reference`, `attachment`, `list`, `object` and `json`. A `member` field names a person: its picker offers only
+active people, and a write that puts an agent or a service there is refused. Add `agents = true` to a field an agent
+may be chosen for too (a drafter, say). A type can extend one of the core's base types
 (`extends = "Subject"` for whoever the practice serves, `extends = "Booking"` for something on the calendar), so the
 core's pages and every module work with it.
 

@@ -63,7 +63,7 @@ class MovesMixin:
         if actor.get("status") != "active":
             return f"{actor.get('name') or 'this member'} is not active"
         if t["by"] == "workflow":
-            return f"only its workflow moves a {label} to {where}"
+            return f"only its workflow moves it to {where}"
         if t.get("sign"):
             if actor.get("kind") != "person":
                 return f"moving it to {where} is signed {t['sign']!r}, and only a person signs (an agent never does)"
@@ -74,7 +74,7 @@ class MovesMixin:
             if why:
                 return f"signing {t['sign']!r}: {why}"
         elif not self.may_write(actor, rt.id):
-            return f"moving a {label} needs writing {rt.data_class} records"
+            return f"moving {schema.with_article(label)} needs writing {rt.data_class} records"
         hidden = visibility.hidden_keys(self, actor, rt.id, write=True)
         locked = [rt.field(n)["label"] for n in t["asks"] if rt.field(n)
                   and rt.field(n)["path"].split(".")[0] in hidden and n in t["requires"]]
@@ -94,22 +94,77 @@ class MovesMixin:
                     ok, why = self.engine.eligibility(actor, item)
                     if not ok:
                         return why
-        # the move's checks, said on the button when nothing its screen asks for could make them hold
+        why = self._checks_now(actor, rt, ref, rec, t)
+        if why:
+            return why
+        return self.state_move_refusal(rt, ref, t, rec, None)
+
+    def _checks_now(self, actor: dict, rt, ref: str, rec: dict, t: dict) -> str | None:
+        """Why the move's checks refuse it for the record as it is (``rec``: moved there), said before anyone tries,
+        when nothing its screen asks for could make them hold; else None."""
         asked = {f"record.{n}" for n in t["asks"]}
         if t.get("check") and not any(p.split(".")[0:2] == q.split(".") for c in t["check"]
                                       for src in (c["must"], c.get("when")) if src for p in expr.paths(src)
                                       for q in asked):
-            moved = self.stamped(rt, t, schema.put(dict(rec), rt.lifecycle["path"], to), actor)  # made by them
-            why = self.move_check_refusal(rt, ref, t, moved)
+            moved = self.stamped(rt, t, schema.put(dict(rec), rt.lifecycle["path"], t["to"]), actor)  # made by them
+            return self.move_check_refusal(rt, ref, t, moved)
+        return None
+
+    def move_options(self, actor: dict, rt, ref: str, raw: dict, opened=None) -> list[dict]:
+        """Each way out of where the record ``raw`` is now, as ``{"t", "why"}`` (``why``: in words, why ``actor`` may
+        not make it now, else None), once per action: a move its workflow makes to one of several states along one
+        edge is one. A move only the workflow makes, while a person's step of it is open where the record is, is
+        that step's to make: why ``actor`` may not do the step (each of ``Engine.bars``: the role, and what they did
+        themselves), or else a check of the move that refuses it as the record is now; when nothing does, the
+        step's own form makes it, and it is left out. Where ``abandoned`` sends it is no step's: cancelling its work
+        makes that move. The record page's moves and a board's both read this."""
+        lc = rt.lifecycle
+        cur = schema.first(raw, lc["path"])
+        opened = self.open_step(rt, ref) if opened is None else opened
+        exits = [t for t in lc["transition"] if schema.leaves(lc, t, cur) and t["to"] != cur
+                 and not t.get("entry")]  # a workflow starting on the record again is no way on from here
+        out, seen = [], set()
+        for t in exits:
+            moved = schema.put(dict(raw), lc["path"], t["to"])
+            if t["by"] != "workflow":
+                out.append({"t": t, "why": self.move_refusal(actor, rt, ref, moved, t, opened)})
+                continue
+            key = t.get("edge") or t["label"]
+            if key in seen:
+                continue
+            seen.add(key)
+            why = self._workflow_move_refusal(actor, rt, ref, moved, t, opened, cur)
             if why:
-                return why
-        return self.state_move_refusal(rt, ref, t, rec, None)
+                out.append({"t": t, "why": why})
+        return out
+
+    def _workflow_move_refusal(self, actor: dict, rt, ref: str, moved: dict, t: dict, opened, cur) -> str | None:
+        """Why ``actor`` may not have a move only the workflow makes made (``move_options``), or None when the open
+        step where the record is (theirs to do) makes it."""
+        where = rt.state_label(t["to"]).lower()
+        if actor.get("status") != "active":
+            return f"{actor.get('name') or 'this member'} is not active"
+        if t.get("abandon"):  # where ``abandoned`` sends it: cancelling its work makes this move, never a step
+            return f"only its workflow moves it to {where}, if its work is cancelled"
+        if not opened or opened[2].at_state != cur:
+            return f"only its workflow moves it to {where}"
+        run, wf, step, item = opened
+        holder = self._holder_name(item)
+        held_by = item.get("claimed_by") if item.get("status") == "claimed" else item.get("assignee")
+        if holder and held_by != actor.get("id"):
+            return f"{holder} holds '{step.title}'"
+        bars = self.engine.bars(actor, item)
+        if bars:
+            return "; ".join(bars)
+        return self._checks_now(actor, rt, ref, moved, t)
 
     # ------------------------------------------------------------------ the move
-    def move_assignments(self, ref: str, to: str) -> list[dict]:
+    def move_assignments(self, ref: str, to: str, actor: dict | None = None, values: dict | None = None) -> list[dict]:
         """The people's work a move of the record to ``to`` sets going, each to be given to one person by whoever moves
         it (``Engine.assignable``): the work waiting in ``to`` in the record's own workflow and in the workflows of
-        the runs walking it now, whose condition holds of the record as it would be there."""
+        the runs walking it now, whose condition holds of the record as it would be there. With ``actor`` (who
+        moves it) and ``values`` (what the move writes), only the people the work's ``not_by`` would let take it
+        there are offered: the record as the move stamps it, and the open step the move does done by ``actor``."""
         rtype, _, rid = ref.partition("/")
         rt = self._type(rtype)
         rec = self.records.read(rtype, rid)
@@ -118,6 +173,15 @@ class MovesMixin:
         runs = self.engine.runs(record=ref, limit=20)
         wids = [w for w in [self.record_workflow(rt), *(r["workflow_id"] for r in runs if r["status"] == "running")] if w]
         there = schema.put(dict(rec), rt.lifecycle["path"], to)
+        t = rt.transition(schema.first(rec, rt.lifecycle["path"]), to)
+        after = there
+        for n, v in (values or {}).items():
+            f = rt.field(n)
+            if f and t and n in t["asks"]:
+                after = schema.put(after, f["path"], v)
+        after = self.stamped(rt, t, after, actor) if t and actor else after
+        opened = self.open_step(rt, ref) if actor else None
+        doing = opened[2].id if opened and self.step_makes_move(opened[2], to) else None
         out, seen = [], set()
         for wid in dict.fromkeys(wids):
             try:
@@ -126,10 +190,13 @@ class MovesMixin:
                 continue
             last = next((r for r in runs if r["workflow_id"] == wid), None)
             ctx = {**((last or {}).get("ctx") or {}), "record": there}
+            walking = last if actor and last and last["status"] == "running" else None
             for s in wf.steps:
                 if s.at_state != to or (s.when and not self.engine._holds_quietly(s.when, ctx)):
                     continue
-                n = self.engine.assignable(wf.id, wf.title, s)
+                n = self.engine.assignable(wf.id, wf.title, s, **({"run": walking, "mover": actor, "rec": after,
+                                                                    "doing": doing if opened and opened[0]["id"] ==
+                                                                    walking["id"] else None} if walking else {}))
                 if n and n["key"] not in seen:
                     seen.add(n["key"])
                     out.append(n)
@@ -142,7 +209,8 @@ class MovesMixin:
         ``assign_required`` (a page's move) every one must be chosen. Then ``_move_record``."""
         picks = {}
         if assign is not None or assign_required:
-            picks = self.engine.pick_problems(self.move_assignments(ref, to), assign, required=assign_required)
+            picks = self.engine.pick_problems(self.move_assignments(ref, to, actor, values), assign,
+                                              required=assign_required)
         with self.engine.holding(picks):
             return self._move_record(actor, ref, to, values, signature, comment=comment,
                                      expected_version=expected_version)
@@ -159,7 +227,7 @@ class MovesMixin:
         rtype, _, rid = ref.partition("/")
         rt = self._type(rtype)
         if not rt.lifecycle:
-            raise Invalid(f"a {rt.label.lower()} has no states to move through")
+            raise Invalid(f"{schema.with_article(rt.label.lower())} has no states to move through")
         self.require(actor, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
         values = dict(values or {})
         with self.db:
@@ -169,7 +237,8 @@ class MovesMixin:
             old = schema.first(rec, rt.lifecycle["path"])
             t = rt.transition(old, to)
             if t is None or old == to or t.get("entry"):  # a workflow's entry is where a run puts it, not a person
-                raise Invalid(f"a {rt.label.lower()} does not move from {rt.state_label(old).lower() or 'nowhere'} "
+                raise Invalid(f"{schema.with_article(rt.label.lower())} does not move from "
+                              f"{rt.state_label(old).lower() or 'nowhere'} "
                               f"to {rt.state_label(to).lower()}")
             extra = [k for k in values if k not in t["asks"]]
             if extra:
@@ -240,17 +309,17 @@ class MovesMixin:
         raw = self.records.read(rtype, rid)
         cur = schema.first(raw, rt.lifecycle["path"])
         opened = self.open_step(rt, ref) or False
-        exits = [t for t in rt.lifecycle["transition"] if schema.leaves(rt.lifecycle, t, cur) and t["to"] != cur
-                 and not t.get("entry")]  # a workflow starting on the record again is no way on from here
+        options = self.move_options(actor, rt, ref, raw, opened)
         made = opened[2].state if opened and opened[2].kind == "task" and opened[2].state else None
-        forward = made or next((t["to"] for t in exits if "*" not in t["from"] and t["by"] != "workflow"), None)
+        forward = made or next((o["t"]["to"] for o in options if "*" not in o["t"]["from"]
+                                and o["t"]["by"] != "workflow"), None)
         may, may_not = [], []
-        for t in exits:
+        for o in options:
+            t, why = o["t"], o["why"]
             entry = {"to": t["to"], "label": t["label"], "state_label": rt.state_label(t["to"])}
-            why = self.move_refusal(actor, rt, ref, schema.put(dict(raw), rt.lifecycle["path"], t["to"]), t,
-                                    opened)
             if why:
-                may_not.append({**entry, "why": why})
+                if not any(m["label"] == t["label"] and m["why"] == why for m in may_not):  # an action once
+                    may_not.append({**entry, "why": why})
                 continue
             asks = []
             for n in t["asks"]:
@@ -259,7 +328,7 @@ class MovesMixin:
                     asks.append({**{k: v for k, v in f.items() if k not in ("path",)}, "value": schema.first(rec, f["path"]),
                                  "required": f.get("required") is True or n in t["requires"]})
             may.append({**entry, "asks": asks, "requires": [rt.field(n)["label"] for n in t["requires"]],
-                        "assign": self.move_assignments(ref, t["to"]),
+                        "assign": self.move_assignments(ref, t["to"], actor),
                         "sign": t.get("sign"), "comment": t.get("comment", False), "forward": t["to"] == forward,
                         **({"does": opened[2].title} if opened and self.step_makes_move(opened[2], t["to"]) else {})})
         return {"state": cur, "state_label": rt.state_label(cur), "may": may, "may_not": may_not}

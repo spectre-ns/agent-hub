@@ -500,7 +500,8 @@ KEYS = {
          "period", "closing", "check", "contact"},
     "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "labels", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
-              "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph"},
+              "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph",
+              "agents"},
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
@@ -518,7 +519,7 @@ KEYS = {
     "booking": {"marked", "overbook", "overbook_label", "overbook_reason", "overbook_priority", "request",
                 "request_inputs"},
 }
-FIELD_BOOLS = ("required", "list", "show", "advanced", "fact", "match", "live", "pin")
+FIELD_BOOLS = ("required", "list", "show", "advanced", "fact", "match", "live", "pin", "agents")
 # A key that is another table's word for what this one calls something else, and is nowhere near it in spelling: a
 # screen lists its ``fields``; a move ``asks`` for them.
 OTHER_WORD = {"transition": {"fields": "asks"}}
@@ -542,6 +543,26 @@ def _strings(v) -> bool:
 def default_label(name: str) -> str:
     """A label from a field name: ``serviceProvider`` and ``service_provider`` are both "Service provider"."""
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z][a-z])", " ", name).replace("_", " ").strip().capitalize()
+
+
+def with_article(noun: str) -> str:
+    """``noun`` with its article: "a design project", "an internal audit"."""
+    return f"{'an' if noun[:1].lower() in 'aeiou' else 'a'} {noun}"
+
+
+_PAST = {"written": "wrote", "done": "did", "run": "ran", "taken": "took", "given": "gave", "drawn": "drew",
+         "chosen": "chose", "seen": "saw", "shown": "showed", "undertaken": "undertook", "overseen": "oversaw",
+         "driven": "drove", "begun": "began", "spoken": "spoke", "known": "knew", "risen": "rose"}
+
+
+def member_fact(f: dict) -> str:
+    """What a member field naming someone says about them, to them: "Reported by" is "you reported it", "Lead
+    auditor" is "you are its lead auditor", a list ("Attendees") "you are one of its attendees"."""
+    label = str(f.get("label") or default_label(f.get("name") or "")).strip().lower()
+    head, _, by = label.rpartition(" ")
+    if by == "by" and head and " " not in head:
+        return f"you {_PAST.get(head, head)} it"
+    return f"you are {'one of its' if f.get('list') else 'its'} {label}"
 
 
 def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]]:
@@ -664,6 +685,8 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
         problems.append(f"{where}: pin is for a reference field (it keeps the version of the record it points at)")
     elif raw.get("pin") is True and "*" in str(raw.get("path") or ""):
         problems.append(f"{where}: a pinned reference is one field (list = true for several), not a path through a list")
+    if raw.get("agents") is True and typ != "member":
+        problems.append(f"{where}: agents is for a member field (an agent may be chosen for it, not only a person)")
     if "roles" in raw and not (_strings(raw["roles"]) and raw["roles"]):
         problems.append(f"{where}: roles is a list of role ids, e.g. [\"lead\"]: only members holding one of them")
     elif "roles" in raw and typ != "reference":
@@ -711,7 +734,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
          "live": raw.get("live", False), "data_class": raw.get("data_class") or None,
          "roles": list(raw.get("roles") or []), "required_unless": unless or None, "pin": raw.get("pin") is True,
          "scale": scale if typ == "decimal" else None, "unit": unit or None, "from_file": raw.get("from_file") or None,
-         "graph": dict(graph) if graph else None}
+         "graph": dict(graph) if graph else None, "agents": raw.get("agents") is True}
     if typ == "decimal":  # its bounds, exactly
         f["min"], f["max"], f["above"] = (None if v is None else decimals.to_decimal(v)
                                           for v in (f["min"], f["max"], f["above"]))

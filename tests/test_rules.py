@@ -11,6 +11,7 @@ from bson import json_util
 
 from conftest import M, claim_run, item_for, quiet, run_of, snapshot_onto, visit_run
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
+from test_medical_device import company  # noqa: F401 - company is a fixture: the device maker's hub
 from practicehub.agents.runner import AgentRunner, LocalClient, Refused, run_all_local
 from practicehub.hub import Denied, Invalid, NotFound, member_ref
 from practicehub import decimals, models, visibility
@@ -8072,7 +8073,7 @@ def test_the_transition_screen_lists_the_moves_a_member_may_make_and_why_not_the
     assert "holds 'Do the work'" in why["done"] and "Liam" in why["done"]
     hub.move_record(liam, ref, "done", {"outcome": "Fixed"})
     why = {m["to"]: m["why"] for m in hub.transition_screen(amara, ref)["may_not"]}
-    assert why["approved"] == "a job is moved by its workflow; it is not waiting for approved now"
+    assert why["approved"] == "its workflow moves it, and is not waiting for it to be moved to “Approved” now"
     hub.engine.complete(liam, item_for(hub, run, "file"), {"filed": True})  # its work is over
     scr = hub.transition_screen(amara, ref)
     assert [(m["to"], m["sign"]) for m in scr["may"]] == [("approved", "Approved"), ("cancelled", None)]
@@ -8080,6 +8081,179 @@ def test_the_transition_screen_lists_the_moves_a_member_may_make_and_why_not_the
     assert why == {"approved": "signing 'Approved' needs the medical-director role"}
     why = {m["to"]: m["why"] for m in hub.transition_screen(M(hub, "scribe-agent"), ref)["may_not"]}
     assert "only a person signs" in why["approved"]
+
+
+def _first(hub, rtype, **match) -> str:
+    """The first record of ``rtype`` whose fields hold ``match``, as a reference."""
+    row = next(r for r in hub.records.search(rtype, limit=None) if all(r.get(k) == v for k, v in match.items()))
+    return f"{rtype}/{row['id']}"
+
+
+def test_what_a_member_may_not_do_is_each_move_once_with_the_reason_that_keeps_them_from_it(company):
+    """Rule: the moves out of where a record is that a member may not make are each listed once (a move its workflow
+    makes along one edge, to one of several states, is one action), each with the reason that applies to them, said
+    to them: the ``not_by`` that keeps them off the step that makes it ("you reported it"), the role it needs, someone
+    else holding it, or a check of the move that refuses it as the record is. "Only its workflow moves it" is said
+    only where no step of its workflow is open there, or of where ``abandoned`` sends it if its work is cancelled; a
+    move the open step's own form makes is not listed for whoever may do that step. A board offers a card the moves
+    its record page offers, from the same list (``Hub.move_options``)."""
+    hub = company
+
+    def may_not(who, ref):
+        out = [(m["label"], m["why"]) for m in hub.transition_screen(hub.member(who), ref)["may_not"]]
+        assert len({label for label, _ in out}) == len(out), out  # each action once
+        assert not [w for _, w in out if "only its workflow" in w and not w.endswith("if its work is cancelled")], out
+        return out
+
+    # a nonconformance's disposition, seen by whoever reported it: the gate that approves it is not theirs
+    nc = _first(hub, "Nonconformance", status="open")
+    ines = hub.member("ines")
+    hub.move_record(ines, nc, "disposition", {"investigation": "Cracked in moulding", "disposition": "scrap"})
+    assert may_not("ines", nc) == [("Approve the disposition",
+                                    "you reported it: whoever is on its reported by does not also do this")]
+    # a goods receipt in inspection, seen by its receiver: the role it needs and what they did, once each
+    gr = _first(hub, "GoodsReceipt", status="inspection")
+    out = may_not("ken", gr)
+    assert [label for label, _ in out] == ["Release for use", "Reject"]
+    assert {w for _, w in out} == {"it needs the stock-quality role; you wrote or changed it: whoever wrote or "
+                                   "changed this record does not also approve it"}
+    # a lot waiting for release, seen by whoever built it
+    dhr = _first(hub, "DeviceHistoryRecord", status="release-review")
+    out = dict(may_not("ken", dhr))
+    assert set(out) == {"Release", "Reject", "In production"}
+    assert all("you built it: whoever is on its built by does not also do this" in out[a] for a in ("Release", "Reject"))
+    assert out["In production"] == "only its workflow moves it to in production, if its work is cancelled"
+    # a design project whose inputs are not all approved: the check that refuses it, before anyone tries
+    dp = _first(hub, "DesignProject", status="inputs")
+    assert ("Submit the inputs for review", "to move a design project to design inputs review: every requirement "
+            "of this project is approved before its inputs are reviewed") in may_not("june", dp)
+    # a verification, seen by whoever ran it: its review's every way on, once each, with why
+    v = _first(hub, "Verification", status="planned")
+    june = hub.member("june")
+    assert "executed" not in [m["to"] for m in hub.transition_screen(june, v)["may_not"]]  # her step's to make
+    hub.move_record(june, v, "executed", {"result": "pass", "findings": "All five within 2 g"})
+    assert may_not("june", v) == [(label, "you did 'Run the verification and record the result': whoever did it "
+                                          "does not also do this") for label in ("Passed", "Failed", "Run it again")]
+    # an approved document: what its workflow makes is no one's to make by hand, here or on a board; what people
+    # make (revise it, propose making it obsolete) is offered as the record page offers it
+    doc = _first(hub, "Document", status="approved")
+    rt = hub.record_type("Document")
+    for who in ("ines", "ruth", "ken"):
+        me = hub.member(who)
+        options = hub.move_options(me, rt, doc, hub.records.read(*doc.split("/")))
+        free = [o["t"]["to"] for o in options if not o["why"]]
+        assert all(o["t"]["by"] != "workflow" for o in options if not o["why"]), (who, options)
+        assert free == [m["to"] for m in hub.transition_screen(me, doc)["may"]], who
+        assert {o["t"]["label"]: o["why"] for o in options}["Send back for review"] == \
+            "only its workflow moves it to in review"
+
+
+def test_work_set_going_is_offered_only_to_people_it_would_let_take_it_and_a_barred_pick_is_refused(company):
+    """Rule: the people offered to do a piece of work a move or a step sets going are those who hold its role and
+    whom its ``not_by`` would not keep off it once the move is made (``Engine.assignable``, by
+    ``Engine.not_by_bar``: whoever does the step that makes the move counts as having done it, and the record is as
+    the move leaves it); the others are ``barred``, each with why, and a pick of one of them is refused in words,
+    on a page and by the API alike. Whoever is offered may take it (``Engine.eligibility`` agrees)."""
+    hub = company
+    june, paul = hub.member("june"), hub.member("paul")
+    v = _first(hub, "Verification", status="planned")
+    (need,) = hub.move_assignments(v, "executed", june)
+    assert need["title"] == "Review the verification" and [m["id"] for m in need["people"]] == ["paul"]
+    assert need["barred"] == [{"id": "june", "name": "June Pyke", "why": "whoever did 'Run the verification and "
+                                                                         "record the result' does not also do this"}]
+    result = {"result": "pass", "findings": "All five within 2 g"}
+    with pytest.raises(Invalid) as exc:
+        hub.move_record(june, v, "executed", result, assign={need["key"]: "june"})
+    assert "“Review the verification” may not go to June Pyke: whoever did 'Run the verification and record the " \
+           "result' does not also do this" in exc.value.problems
+    assert hub.records.read(*v.split("/"))["status"] == "planned"
+    hub.move_record(june, v, "executed", result, assign={need["key"]: "paul"})
+    review = hub.open_step(hub.record_type("Verification"), v)[3]
+    assert review["assignee"] == "paul"
+    assert hub.engine.eligibility(paul, review)[0] and not hub.engine.eligibility(june, review)[0]
+
+
+def test_a_member_field_names_a_person_unless_it_says_an_agent_may_be_chosen(hub):
+    """Rule: a ``member`` field (and a table's member column) names a person: a write by hand that puts an agent, a
+    service or the hub's own automation there is refused in words, and its picker offers only active people (and
+    whoever it names now). ``agents = true`` says an agent may be chosen too; it is for a member field only. What a
+    workflow writes (a run's write, a field ``by = "workflow"``) is its own doing, and what was there is kept."""
+    from practicehub import schema
+    from practicehub.workflows import DefinitionError
+    src = JOB.format(top="").replace("[[signature]]", '[[field]]\nname = "lead"\nlabel = "Lead"\ntype = "member"\n'
+                                     '[[field]]\nname = "drafter"\nlabel = "Drafted by"\ntype = "member"\n'
+                                     'agents = true\n[[signature]]', 1)
+    rt = schema.parse(src)
+    assert rt.field("drafter")["agents"] and not rt.field("lead")["agents"]
+    with pytest.raises(DefinitionError) as exc:
+        schema.parse(src.replace('label = "Outcome"\ntype = "text"', 'label = "Outcome"\ntype = "text"\nagents = true'))
+    assert any("agents is for a member field" in p for p in exc.value.problems), exc.value.problems
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    hub.approve(amara, "type", "Job", hub.propose("type", rana, src, "jobs")["version"])
+    with pytest.raises(Invalid) as exc:
+        hub.create_record(amara, "Job", {"title": "Fix the autoclave", "lead": "scribe-agent"})
+    assert exc.value.problems == ["Lead is for a person: Scribe agent is an agent"]
+    rec = hub.create_record(amara, "Job", {"title": "Fix the autoclave", "lead": "dr-amara",
+                                           "drafter": "scribe-agent"})
+    ref = f"Job/{rec['id']}"
+    with pytest.raises(Invalid, match="has problems"):
+        hub.update_record(amara, ref, {"lead": "scribe-agent"})
+    hub.update_record(amara, ref, {"title": "Fix the big autoclave"})  # the agent it names already is kept
+    assert hub.records.read("Job", rec["id"])["drafter"] == "scribe-agent"
+
+
+def _triage_refused_once(hub):
+    """A complaint read by the complaint agent, its stand-in's first answer saying no one was hurt (refused by the
+    pack's guard: the complaint says someone was), its second the stand-in's own. Returns the complaint and the gateway
+    and the item, the work not yet handled."""
+    from test_medical_device import _complaint, _item, _today
+    standin = hub.pack.module.STANDINS["complaint-triage"]
+    answers = []
+
+    def triage(ctx):
+        out = standin(ctx)
+        answers.append(out)
+        return out if len(answers) > 1 else {**out, "answer": {**out["answer"], "injury": "none"}}
+    ref = _complaint(hub, _today(hub))
+    return ref, ModelGateway(hub, standins={"complaint-triage": triage}), _item(hub, ref, "read")
+
+
+def test_an_agent_s_answer_the_hub_refused_is_on_the_track_and_in_the_work_s_history(company):
+    """Rule: an agent's answer to its own work that the hub refuses (its fields, the pack's guard, a check) is on the
+    track (``item.answer_refused``): the step, which of its answers to the work it was, and the hub's reasons, never
+    the answer itself. It is written by the hub, so an agent on a remote runner has it written as one here does, and
+    it stays though the refused write is undone. The work's History says it under the work it was for: whoever
+    reviews the answer taken reads that one before it was refused, and why. A person's refused answer is said to
+    them, and is not one of these."""
+    hub = company
+    agent = hub.member("complaint-agent")
+    ref, gw, item = _triage_refused_once(hub)
+    AgentRunner(LocalClient(hub, "complaint-agent"), gw, quiet).handle(agent, hub.engine.item(item["id"]))
+    assert hub.engine.run(item["run_id"])["steps"]["read"]["state"] == "done"
+    (ev,) = hub.db.events.find({"action": "item.answer_refused", "subject": f"item:{item['id']}"})
+    assert (ev["actor"], ev["run_id"], ev["cause"]) == ("complaint-agent", item["run_id"], item["cause"])
+    assert ev["data"] == {"step": "read", "attempt": 1,
+                          "problems": ["the complaint says someone was hurt: harm is not none"]}
+    assert hub.track.verify()["ok"]
+    ines = hub.member("ines")
+    (line,) = [ln for st in hub.record_journey(ines, ref)["stages"] for ln in st["lines"]
+               if ln.get("kind") == "work" and ln.get("refusals")]
+    assert line["status"] == "done" and line["by"]["id"] == "complaint-agent"
+    assert [(r["attempt"], r["by"]["id"], r["problems"]) for r in line["refusals"]] == [
+        (1, "complaint-agent", ["the complaint says someone was hurt: harm is not none"])]
+    # a second refusal of the same work is its second answer; a person's refusal is not tracked as one
+    other = _triage_refused_once(hub)[2]
+    for n in (1, 2):
+        with pytest.raises(Invalid):
+            hub.engine.complete(agent, other["id"], {"category": "other", "injury": "none", "malfunction": False,
+                                                     "may_be_reportable": False, "summary": "Broke", "reason": "-"})
+    assert [e["data"]["attempt"] for e in hub.db.events.find(
+        {"action": "item.answer_refused", "subject": f"item:{other['id']}"})] == [1, 2]
+    lot = _first(hub, "DeviceHistoryRecord", status="release-review")
+    check = hub.open_step(hub.record_type("DeviceHistoryRecord"), lot)[3]
+    with pytest.raises(Invalid):
+        hub.engine.decide(ines, check["id"], "no-such-outcome", "")
+    assert not hub.db.events.find({"action": "item.answer_refused", "subject": f"item:{check['id']}"})
 
 
 def test_a_record_s_history_tells_its_edits_moves_and_steps_in_words_folding_what_the_viewer_may_not_read(hub):

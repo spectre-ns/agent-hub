@@ -673,6 +673,9 @@ run, and a change to any of them is reviewed as a change to pack.py is. A custom
 Guards are where a practice's hard rules live. A guard is code, and a pack's code runs only as reviewed: while a
 changed `pack.py` (or a `lib/` file) waits for its review and upgrade, the hub runs none of it, and every step whose skill or block came
 with that pack or module takes no answer until it does (its guard cannot run, so the answer is not taken unchecked).
+An agent's answer a guard (or the step's fields, or a check) refuses is on the track as `item.answer_refused`, with
+the step, which answer it was and the hub's reasons, never the answer itself; the hub writes it, so an agent on a
+remote runner has it too, and the record's History says "The hub refused … first answer: …" above the answer taken.
 In the general-practice pack:
 
 - a claim's amount must match the fee schedule;

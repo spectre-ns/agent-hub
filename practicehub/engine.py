@@ -1890,28 +1890,29 @@ class Engine:
                     and (not w.when or self._holds_quietly(w.when, live))]
         return out
 
-    def assignments_needed(self, run: dict, step, outcome: str) -> list[dict]:
+    def assignments_needed(self, run: dict, step, outcome: str, actor: dict | None = None) -> list[dict]:
         """The people's work that ``step`` ended with ``outcome`` sets going, each to be given to one person by whoever
         ends it: in this run (the steps ``outcome_follows`` names) and in the runs its automations start
         (``workflow.start``: the work waiting in the new run's first state). Each is ``{key, title, workflow, role,
         people}``: ``key`` ("<workflow>/<step>") is what the choice is sent under, ``people`` the active people who
-        hold the role. Work that names its own person (``assign_to``), is done once per person (``for_each``), that
-        agents of its role may take, or that nobody holds the role for is not asked about: it goes where it goes."""
+        hold the role and whom nothing else keeps off it (``assignable``: ``actor`` ends ``step``). Work that names
+        its own person (``assign_to``), is done once per person (``for_each``), that agents of its role may take, or
+        that nobody holds the role for is not asked about: it goes where it goes."""
         hub = self.hub
         wf = hub.workflow(run["workflow_id"], run["version"])[0]
         follows = self.outcome_follows(run, step, outcome)
         live = {**self._live_ctx(run), step.id: {"outcome": outcome}}
         out, seen = [], set()
 
-        def need(wid, wtitle, s):
-            n = self.assignable(wid, wtitle, s)
+        def need(wid, wtitle, s, same=False):
+            n = self.assignable(wid, wtitle, s, **({"run": run, "mover": actor, "doing": step.id} if same else {}))
             if n and n["key"] not in seen:
                 seen.add(n["key"])
                 out.append(n)
 
         for s in follows:
             if s.kind in ("task", "gate"):
-                need(wf.id, wf.title, s)
+                need(wf.id, wf.title, s, same=True)
             elif s.kind == "automation" and s.action == "workflow.start":
                 try:
                     params = wfmod.render(s.params, live) or {}
@@ -1927,18 +1928,32 @@ class Engine:
                         need(child.id, child.title, w)
         return out
 
-    def assignable(self, wid: str, wtitle: str, s) -> dict | None:
+    def assignable(self, wid: str, wtitle: str, s, *, run: dict | None = None, mover: dict | None = None,
+                   doing: str | None = None, rec: dict | None = None) -> dict | None:
         """People's work at step ``s`` of workflow ``wid`` as one to be given to a person where it is set going (see
-        ``assignments_needed``), else None."""
+        ``assignments_needed``), else None. ``people`` are those who hold its role; in ``run`` (the work it is set
+        going in), only those its ``not_by`` does not keep off it (``not_by_bar``: ``mover`` finishing ``doing`` has
+        done it; ``rec``, the record as the move leaves it), the others ``barred`` (``{"id", "name", "why"}``), so
+        no one is given work they could not take. None when no one is left: it waits for its role, and says so."""
         if s.kind not in ("task", "gate") or not s.role or s.assign_to or s.for_each:
             return None
         holders = self.hub.active_holders(s.role)
         if not holders or (s.agents_may and any(m["kind"] != "person" for m in holders)):
             return None
-        people = [m for m in holders if m["kind"] == "person"]
+        people, barred = [m for m in holders if m["kind"] == "person"], []
+        if run is not None and s.not_by:
+            kept = []
+            for m in people:
+                why = self.not_by_bar(run, s, m, rec=rec, doing=doing, mover=(mover or {}).get("id"))
+                if why:
+                    barred.append({"id": m["id"], "name": m["name"], "why": why})
+                else:
+                    kept.append(m)
+            people = kept
         if not people:
             return None
-        return {"key": f"{wid}/{s.id}", "title": s.title, "workflow": wtitle, "role": s.role, "people": people}
+        return {"key": f"{wid}/{s.id}", "title": s.title, "workflow": wtitle, "role": s.role, "people": people,
+                "barred": barred}
 
     def holding(self, picks: dict):
         """While a transition is made: ``picks`` (checked) are who its new work goes to (``_route``)."""
@@ -1966,6 +1981,10 @@ class Engine:
                 if required:
                     problems.append(f"choose who does “{n['title']}”")
                 continue
+            kept = next((b for b in n.get("barred") or [] if b["id"] == who), None)
+            if kept:  # the engine would not let them take it: given it, it would wait on them for ever
+                problems.append(f"“{n['title']}” may not go to {kept['name']}: {kept['why']}")
+                continue
             if who not in {m["id"] for m in n["people"]}:
                 problems.append(f"“{n['title']}” is done by someone who holds {n['role']}: {who} does not")
                 continue
@@ -1974,10 +1993,11 @@ class Engine:
             raise Invalid("; ".join(problems), problems)
         return picks
 
-    def check_picks(self, run: dict, step, outcome: str, assign: dict, *, required: bool = False) -> dict:
-        """The people chosen for the work ending ``step`` with ``outcome`` sets going, checked: each one of the people
-        ``assignments_needed`` offers for it (and, ``required``, every one chosen). Returns them by key."""
-        return self.pick_problems(self.assignments_needed(run, step, outcome), assign, required=required)
+    def check_picks(self, run: dict, step, outcome: str, assign: dict, *, required: bool = False,
+                    actor: dict | None = None) -> dict:
+        """The people chosen for the work ``actor`` ending ``step`` with ``outcome`` sets going, checked: each one of
+        the people ``assignments_needed`` offers for it (and, ``required``, every one chosen). Returns them by key."""
+        return self.pick_problems(self.assignments_needed(run, step, outcome, actor), assign, required=required)
 
     @staticmethod
     def _holds_quietly(cond, ctx) -> bool:
@@ -2649,33 +2669,87 @@ class Engine:
         return rows
 
     def eligibility(self, member: dict, item: dict) -> tuple[bool, str]:
-        """Whether this member may take this item, and if not, why (in words a person can act on)."""
+        """Whether this member may take this item, and if not, why (in words a person can act on): the first of
+        ``_refusals``."""
+        for why in self._refusals(member, item):
+            return False, why
+        return True, ""
+
+    def bars(self, member: dict, item: dict) -> list[str]:
+        """Every reason this member may not take this item (the role they do not hold, and the first ``not_by`` that
+        keeps them off it, each said to them: "you reported it: ..."), as a record page tells them what is not theirs
+        to do; none when they may. The same rules as ``eligibility``, which says the first."""
+        out: list[str] = []
+        for why in self._refusals(member, item, you=True):
+            if why not in out:
+                out.append(why)
+        return out
+
+    def not_by_bar(self, run: dict, step, member: dict, *, you: bool = False, rec: dict | None = None,
+                   doing: str | None = None, mover: str | None = None) -> str | None:
+        """Why the step's ``not_by`` keeps ``member`` off its work in ``run``, or None: whoever started the run, the
+        run's record's people (``Hub.not_by_refusal``) or whoever did an earlier step. ``rec``: the record as the
+        work will find it; ``doing``/``mover``: the step being done now and who does it (work a move or decision is
+        about to set going, not given yet: whoever finishes that step has done it). The one rule ``eligibility`` and
+        the people a move offers to give work to (``assignable``) both read."""
+        hub = self.hub
+        wf = hub.workflow(run["workflow_id"], run["version"])[0]
+        for prior in step.not_by:
+            if prior == "run":
+                if run["started_by"] == member["id"]:
+                    return ("you started it: whoever started this does not also do this step" if you else
+                            "whoever started this does not also do this step")
+            elif wfmod.not_by_people(prior):  # the run's record's people: shared with a signature's not_by
+                moved_in = (run["steps"].get(step.id) or {}).get("moved_in")
+                why = hub.not_by_refusal([prior], member, run["record"], rec, before=moved_in, you=you)
+                if why:
+                    return why
+            elif (prior == doing and mover == member["id"]) or self._did(run, prior, member["id"]):
+                try:  # who did which step: the run's step history
+                    title = wf.step(prior).title
+                except KeyError:
+                    title = prior
+                return (f"you did '{title}': whoever did it does not also do this" if you else
+                        f"whoever did '{title}' does not also do this")
+        return None
+
+    def _refusals(self, member: dict, item: dict, *, you: bool = False):
+        """Each reason this member may not take this item, in the order ``eligibility`` judges them. ``you``: the
+        reasons a person's own history gives (``not_by``) said to them, and only the first of those."""
         hub = self.hub
         if member.get("status") != "active":
-            return False, f"{member['name']} is not active"
+            yield f"{member['name']} is not active"
+            return
         if item["status"] == "waiting":
-            return False, item.get("waiting") or "it is waiting for the workflow to go on"
+            yield item.get("waiting") or "it is waiting for the workflow to go on"
+            return
         if item["status"] not in ("open", "claimed"):
-            return False, "this item is finished"
+            yield "this item is finished"
+            return
         if item["status"] == "claimed" and item["claimed_by"] != member["id"]:
             who = hub.db.members.get(item["claimed_by"]) or {}
-            return False, f"{who.get('name') or 'someone else'} is working on it"
+            yield f"{who.get('name') or 'someone else'} is working on it"
+            return
         if item["kind"] == "notice":
             ok = item["assignee"] == member["id"] or (item["role"] and member["id"] in self._holders(item["role"]))
-            return (True, "") if ok else (False, "this notice is for someone else")
+            if not ok:
+                yield "this notice is for someone else"
+            return
         if item["kind"] == "hold":
             if member["kind"] != "person":
-                return False, "only a person approves an agent's high-risk work"
-            if item["assignee"] == member["id"] or (not item["assignee"] and item["role"]
-                                                     and member["id"] in self._holders(item["role"])):
-                return True, ""
-            return False, "this approval is for the agent's sponsor"
+                yield "only a person approves an agent's high-risk work"
+            elif not (item["assignee"] == member["id"] or (not item["assignee"] and item["role"]
+                                                           and member["id"] in self._holders(item["role"]))):
+                yield "this approval is for the agent's sponsor"
+            return
         is_agent = member["kind"] != "person"
         if item["assignee"] and item["assignee"] != member["id"]:
-            return False, "it is assigned to someone else"
+            yield "it is assigned to someone else"
+            return
         if not item["role"] and item["kind"] in ("task", "gate") and (is_agent or item["assignee"] != member["id"]):
             # no role: one person's own work (assign_to), done by them alone; nobody takes it in their place
-            return False, "it is one person's own work: only they do it"
+            yield "it is one person's own work: only they do it"
+            return
         run = self.run(item["run_id"])
         wf, _ = hub.workflow(run["workflow_id"], run["version"])
         step = wf.step(item["step_id"])
@@ -2684,21 +2758,13 @@ class Engine:
         escalated_to_them = (bool(item.get("escalated")) and not is_agent
                              and getattr(step, "escalate_to", None) in member["roles"])
         if not item["assignee"] and item["role"] not in member["roles"] and not escalated_to_them:
-            return False, f"it needs the {item['role']} role"
-        for prior in step.not_by:
-            if prior == "run":
-                if run["started_by"] == member["id"]:
-                    return False, "whoever started this does not also do this step"
-            elif wfmod.not_by_people(prior):  # the run's record's people: shared with a signature's not_by
-                moved_in = (run["steps"].get(step.id) or {}).get("moved_in")
-                why = hub.not_by_refusal([prior], member, run["record"], before=moved_in)
-                if why:
-                    return False, why
-            elif self._did(run, prior, member["id"]):  # who did which step: the run's step history
-                return False, f"whoever did '{wf.step(prior).title}' does not also do this"
+            yield f"it needs the {item['role']} role"
+        why = self.not_by_bar(run, step, member, you=you)
+        if why:
+            yield why
         for c in step.context:
             if c.startswith("record:") and not hub.can(member, "reader", f"data_class:{c[7:]}"):
-                return False, f"it needs to read {c[7:]} records"
+                yield f"it needs to read {c[7:]} records"
         # an earlier step's whole output carries the data classes that step read (a draft note is clinical); naming
         # one field of it (``edit.diagnosis_codes``) is a deliberate disclosure, written in the approved workflow
         from .visibility import step_classes
@@ -2707,39 +2773,48 @@ class Engine:
             if ref in ids and ref != step.id:
                 for dc in sorted(step_classes(wf, wf.step(ref))):
                     if not hub.can(member, "reader", f"data_class:{dc}"):
-                        return False, f"it reads '{wf.step(ref).title}', which holds {dc} data"
+                        yield f"it reads '{wf.step(ref).title}', which holds {dc} data"
         if (not is_agent and run["record"]
                 and hub.restrictions.withholds_from(member, run["record"], reaching=True)):
             # the work shows the file's content: a member a directive keeps from it takes it only in an emergency
-            return False, (f"what it is about is withheld from you at the {hub.subject_word()}'s request: use "
-                           f"emergency access on the file first, or leave it to someone the directive allows")
+            yield (f"what it is about is withheld from you at the {hub.subject_word()}'s request: use "
+                   f"emergency access on the file first, or leave it to someone the directive allows")
         if is_agent:
             if member["kind"] == "service":
-                return False, "services do not take work items"
+                yield "services do not take work items"
+                return
             if run["record"] and hub.restrictions.withholds_from(member, run["record"], reaching=True):
                 # the subject's directive gives an agent nothing of what it withholds: the work's inputs copy it
-                return False, (f"what it is about is withheld from agents at the {hub.subject_word()}'s request: "
-                               f"a person must do this")
+                yield (f"what it is about is withheld from agents at the {hub.subject_word()}'s request: "
+                       f"a person must do this")
+                return
             sponsor = hub.member(member["sponsor"]) if member["sponsor"] else None
             if not sponsor or sponsor["status"] != "active":
-                return False, "its sponsor is not active"
+                yield "its sponsor is not active"
+                return
             if item["persons_only"] or step.persons_only:
-                return False, "this item is for people"
+                yield "this item is for people"
+                return
             if step.kind == "gate" and step.signer == "person":
-                return False, "only a person may sign this"
+                yield "only a person may sign this"
+                return
             if step.kind == "gate":
                 if not step.agent_criteria:
-                    return False, "the workflow gives agents no criteria for this decision"
+                    yield "the workflow gives agents no criteria for this decision"
+                    return
                 if not expr.holds(step.agent_criteria, run["ctx"]):
-                    return False, f"outside the criteria agents may decide within ({step.agent_criteria})"
+                    yield f"outside the criteria agents may decide within ({step.agent_criteria})"
+                    return
             if RISK_ORDER[step.risk] > RISK_ORDER[member["profile"].get("max_risk", "low")]:
-                return False, f"its risk ({step.risk}) is above what {member['name']} may take on"
+                yield f"its risk ({step.risk}) is above what {member['name']} may take on"
+                return
             capability = self.capability_of(run, step)
             if not capability:
-                return False, "the step has no skill for agents"
+                yield "the step has no skill for agents"
+                return
             if capability not in member["profile"].get("skills", []):
-                return False, f"{capability} is not one of {member['name']}'s skills"
-        return True, ""
+                yield f"{capability} is not one of {member['name']}'s skills"
+                return
 
     def _holders(self, role: str) -> list[str]:
         return [s.split(":", 1)[1] for (_, _, s) in self.hub.authz.read(obj=f"role:{role}", relation="assignee")]
@@ -3334,12 +3409,45 @@ class Engine:
 
     def complete(self, member: dict, item_id: str, output: dict, *, assign: dict | None = None,
                  assign_required: bool = False) -> dict:
-        """Finish a task with its fields. ``assign``: who does each piece of work it sets going (``check_picks``)."""
+        """Finish a task with its fields. ``assign``: who does each piece of work it sets going (``check_picks``).
+        An agent's answer refused is on the track (``_answer_refused``)."""
+        from .hub import Invalid
         out = dict(output or {})
-        with self._picking(item_id, str(out.get("outcome") or ""), assign, assign_required):
-            return self._complete(member, item_id, out)
+        try:
+            with self._picking(item_id, str(out.get("outcome") or ""), assign, assign_required, member):
+                return self._complete(member, item_id, out)
+        except Invalid as exc:
+            self._answer_refused(member, item_id, exc)
+            raise
 
-    def _picking(self, item_id: str, outcome: str, assign: dict | None, required: bool):
+    def _answer_refused(self, member: dict, item_id: str, exc, outcome: str | None = None) -> None:
+        """An agent's answer to its own open work that the hub refused, on the track (``item.answer_refused``): the
+        step, which of its answers to the step this was (``attempt``), the outcome a decision chose, and the hub's
+        reasons (``problems``), never the answer itself: the model's words are data, kept with its thinking beside
+        the track. Whoever reviews the work reads in its History that an answer was refused and why, before the one
+        taken. It stays though the refused write is rolled back; a person's refusal is said to them."""
+        from .hub import Conflict
+        if member.get("kind") != "agent" or isinstance(exc, Conflict):  # changed meanwhile: not the answer refused
+            return
+        try:
+            item = self.item(item_id)
+        except Exception:  # noqa: BLE001 - no such item: nothing was answered
+            return
+        mine = item["status"] == "claimed" and item.get("claimed_by") == member["id"] or (
+            item["status"] == "open" and self.eligibility(member, item)[0])
+        if item["kind"] not in ("task", "gate") or not mine:  # not theirs to answer: refused as that, not as an answer
+            return
+        n = self.hub.db.events.count({"subject": f"item:{item_id}", "action": "item.answer_refused",  # (one item
+                                      "run_id": item["run_id"], "data.step": item["step_id"]})  # walks its steps)
+        problems = [str(p)[:300] for p in dict.fromkeys(getattr(exc, "problems", None) or [str(exc)])][:10]
+        data = {"step": item["step_id"], "attempt": n + 1, "problems": problems}
+        if outcome:
+            data["outcome"] = str(outcome)[:80]
+        # kept although a transaction around the refused answer is rolled back
+        self.hub.db.surviving(lambda: self.hub.track.append(member, "item.answer_refused", f"item:{item_id}",
+                                                            run_id=item["run_id"], cause=item.get("cause"), data=data))
+
+    def _picking(self, item_id: str, outcome: str, assign: dict | None, required: bool, member: dict | None = None):
         """While a transition is made: the people chosen for the work it sets going, checked, for ``_route``. A step
         finished with no choice of its own inside a transition already being made (a move on the record's page that
         does the open step) keeps that transition's choices: they are for the work the same move sets going."""
@@ -3349,7 +3457,7 @@ class Engine:
         item = self.item(item_id)
         if item["kind"] in ("task", "gate"):
             run, _, step = self.step_of(item)
-            picks = self.check_picks(run, step, outcome, assign or {}, required=required)
+            picks = self.check_picks(run, step, outcome, assign or {}, required=required, actor=member)
         else:
             self.pick_problems([], assign)
         return self.holding(picks)
@@ -3435,9 +3543,15 @@ class Engine:
 
     def decide(self, member: dict, item_id: str, outcome: str, comment: str = "", *, seen: str | None = None,
                propose: bool = False, assign: dict | None = None, assign_required: bool = False) -> dict:
-        """Decide a gate (``_decide``). ``assign``: who does each piece of work the decision sets going."""
-        with self._picking(item_id, outcome, assign, assign_required):
-            return self._decide(member, item_id, outcome, comment, seen=seen, propose=propose)
+        """Decide a gate (``_decide``). ``assign``: who does each piece of work the decision sets going. An agent's
+        decision refused is on the track (``_answer_refused``)."""
+        from .hub import Invalid
+        try:
+            with self._picking(item_id, outcome, assign, assign_required, member):
+                return self._decide(member, item_id, outcome, comment, seen=seen, propose=propose)
+        except Invalid as exc:
+            self._answer_refused(member, item_id, exc, outcome)
+            raise
 
     def _decide(self, member: dict, item_id: str, outcome: str, comment: str = "", *, seen: str | None = None,
                 propose: bool = False) -> dict:

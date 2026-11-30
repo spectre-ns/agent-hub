@@ -36,7 +36,7 @@ from .store import ASC
 _STEP_ACTIONS = ["run.started", "run.completed", "run.cancelled", "run.stopped", "step.activated", "step.done",
                  "step.skipped", "step.waiting", "step.failed", "step.withdrawn", "step.timed_out", "step.retried",
                  "step.queued", "step.started", "item.claimed", "item.completed", "item.held", "item.released",
-                 "item.escalated", "gate.decided", "action.ran"]
+                 "item.escalated", "gate.decided", "action.ran", "item.answer_refused"]
 _OWN_ACTIONS = ["record.created", "record.updated", "record.transitioned", "record.signed"]
 _GOING = ("queued", "running")
 LIVE_FOR = 600  # seconds an agent's open work, or a message waiting to be sent, keeps the page asking for news
@@ -160,7 +160,8 @@ class _Journey:
                 sort=[("seq", ASC)],
                 fields=["seq", "at", "actor", "actor_kind", "action", "cause", "run_id", "signature", "data.step",
                         "data.output.outcome", "data.error", "data.state", "data.reason", "data.why",
-                        "data.approved_by", "data.attested", "data.failed", "data.ms", "data.how", "data.note"])
+                        "data.approved_by", "data.attested", "data.failed", "data.ms", "data.how", "data.note",
+                        "data.attempt", "data.problems"])
         self.by_seq = {e["seq"]: e for e in self.events}
         self.by_step: dict = {}
         for e in self.events:
@@ -577,7 +578,13 @@ class _Journey:
                 "done_at": None, "seconds": None, "by": None, "for": None, "assigned": None, "people_only": False,
                 "passed": None, "since": None, "chose": None,
                 "signed": False, "approved_by": None, "via_move": via_move, "error": None, "thoughts": thoughts,
-                "what": {"task": "task", "gate": "decision", "wait": "wait"}.get(step.kind, "automatic")}
+                "what": {"task": "task", "gate": "decision", "wait": "wait"}.get(step.kind, "automatic"),
+                # an agent's answers the hub refused (``Engine._answer_refused``), each with the hub's reasons
+                "refusals": [] if withheld else [
+                    {"by": self.who(r["actor"], r.get("actor_kind")), "at": r["at"],
+                     "attempt": (r.get("data") or {}).get("attempt") or n + 1,
+                     "problems": [str(p) for p in (r.get("data") or {}).get("problems") or []]}
+                    for n, r in enumerate(e for e in evs if e["action"] == "item.answer_refused")]}
         if step.kind in ("task", "gate"):
             done = next((e for e in reversed(evs) if e["action"] in ("item.completed", "gate.decided")), None)
             if state == "done" and done is not None:

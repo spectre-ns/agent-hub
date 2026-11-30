@@ -109,6 +109,30 @@ class _Without:
 
 
 class RecordPages:
+    @staticmethod
+    def refusal_html(error, lead: str = "") -> str:
+        """A refusal in words, as every page that was refused shows it: its message (after ``lead``), then each of
+        the reasons it carries (``HubError.problems``) that is not the message itself, as a list: what was wrong, not
+        only that something was. ``error``: the refusal, or its words."""
+        msg = str(error)
+        probs = list(dict.fromkeys(str(p) for p in (getattr(error, "problems", None) or []) if str(p) not in ("", msg)))
+        return (f"<p>{e(lead)}{e(msg)}</p>"
+                + (f'<ul class="problems">{"".join(f"<li>{e(p)}</li>" for p in probs)}</ul>' if probs else ""))
+
+    def member_choices(self, f: dict, current=None) -> list[dict]:
+        """Whom a member field, or a table's member column, offers: the active people, and the active agents too
+        when the field says an agent may be chosen (``agents = true``); with whoever it names now kept, so a form
+        saved again keeps them. A save that adds anyone else is refused (``Hub._check_people_named``)."""
+        kinds = ("person", "agent") if f.get("agents") else ("person",)
+        out = [m for k in kinds for m in self.hub.members(k) if m["status"] == "active"]
+        have = {m["id"] for m in out}
+        for v in current if isinstance(current, list) else [current]:
+            mid = v.removeprefix("member:") if isinstance(v, str) and v else None
+            if mid and mid not in have and self.hub.db.members.exists({"_id": mid}):
+                out.append(self.hub.member(mid))
+                have.add(mid)
+        return sorted(out, key=lambda m: m["name"].lower())
+
     def record_routes(self, R):
         R("GET", r"/records", self.page_record_types)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)", self.page_records)
@@ -558,7 +582,7 @@ class RecordPages:
             if c["type"] in ("choice", "boolean", "member"):
                 opts = ([(str(x), self._choice_label(c, x)) for x in c["choices"]] if c["type"] == "choice" else
                         [("true", "Yes"), ("false", "No")] if c["type"] == "boolean" else
-                        [(m["id"], m["name"]) for m in self.hub.members() if m["status"] == "active"])
+                        [(m["id"], m["name"]) for m in self.member_choices(c, v)])
                 cur = "" if v is None else ("true" if v is True else "false" if v is False else
                                             str(v).removeprefix("member:"))
                 return (f'<select name="{e(n)}"{lab}><option value=""></option>' + "".join(
@@ -1315,7 +1339,7 @@ class RecordPages:
             if (f["type"] == "reference" and not f["path"].endswith(".*") and isinstance(got, str)
                     and got.split("/", 1)[0] in self.hub.concrete(f["target"]) and not (kept or {}).get(f["path"])):
                 seed = schema.put({"resourceType": rtype, **(seed or {})}, f["path"], {"reference": got})
-        err = f'<div class="flash error" role="alert"><p>{e(str(error))}</p></div>' if error else ""
+        err = f'<div class="flash error" role="alert">{self.refusal_html(error)}</div>' if error else ""
         crumbs = [("/records", "Records"), (f"/records/{rtype}", rt.plural), (None, "Create")]
         skip, own, cancel, back = (), "", f"/records/{e(rtype)}", '<a class="btn subtle back" href="/start" data-modal>← Back</a>'
         if rt.part_of:  # a part is added to its owner: which one, first
@@ -2041,7 +2065,7 @@ class RecordPages:
         editing = tab == "details" and editable and bool(req["query"].get("edit"))
         typed = (kept or {}).get("_typed") if editing else None  # a refused edit: what was typed, not what is saved
         shown = typed or rec
-        refused = (f'<div class="flash error" role="alert"><p>{e(str(error))}</p></div>'
+        refused = (f'<div class="flash error" role="alert">{self.refusal_html(error)}</div>'
                    if editing and error else "")
         is_page = rt.layout == "page"
         edit_btn = (f'<a class="btn secondary" href="{url}/export" data-modal>Export</a>' if not editing else "") + (
@@ -2382,8 +2406,8 @@ class RecordPages:
                        'of your own; it is recorded and bound to this version, and it starts no work.</p>'
                        '<label>What your signature means *<input name="meaning" required value="'
                        + e(str(kept.get("meaning", ""))) + '"></label>')
-        err = (f'<div class="error" role="alert"><p>Not signed: {e(str(error))}</p><p>What you typed is kept below.</p>'
-               f'</div>' if error is not None else "")
+        err = (f'<div class="error" role="alert">{self.refusal_html(error, "Not signed: ")}<p>What you typed is kept '
+               f'below.</p></div>' if error is not None else "")
         out.append(f'<h2>Sign this version</h2>{err}<form method="post" action="/records/{e(rt.id)}/{e(rec["id"])}/sign" '
                    f'class="card stack"><input type="hidden" name="seen" value="{hub._record_digest(rec)}">{meaning}<label>Comment<textarea name="comment" rows="2">{e(str(kept.get("comment", "")))}</textarea></label>'
                    f'<p class="sign">Signing is your electronic signature. It covers this version of the record; if the '
@@ -2460,9 +2484,7 @@ class RecordPages:
         url = e(self.record_href(ref)) if rt.part_of else f"/records/{e(rtype)}/{e(rid)}"
         err = ""
         if error is not None:
-            probs = getattr(error, "problems", None) or []
-            err = (f'<div class="flash error" role="alert"><p>{e(str(error))}</p>'
-                   + (f'<ul>{"".join(f"<li>{e(p)}</li>" for p in probs)}</ul>' if probs else "") + "</div>")
+            err = f'<div class="flash error" role="alert">{self.refusal_html(error)}</div>'
         choices = self._link_choices(me, rt, ref, x)
         cur = str(k.get("to") or "")
         if choices:
@@ -2539,7 +2561,7 @@ class RecordPages:
         return self._move_page(req, rt, rec, req["query"].get("to", ""),
                                back=self.safe_back(req["query"].get("_back")))
 
-    def _move_page(self, req, rt, rec, to: str, *, form: dict | None = None, problem: str = "", back: str = ""):
+    def _move_page(self, req, rt, rec, to: str, *, form: dict | None = None, problem="", back: str = ""):
         """The screen of the move to ``to`` (``Hub.transition_screen``): the fields it asks for with what they hold
         now (what was typed, after a refusal), the required ones marked, a comment, and for a signed move the meaning
         signed with a confirmation. A move the member may not make says why, and has no form."""
@@ -2557,8 +2579,8 @@ class RecordPages:
             if no is None:
                 raise Invalid(f"{a_an(rt.label.lower())} does not move to {rt.state_label(to).lower()} from "
                               f"{rt.state_label(screen['state']).lower()}")
-            body = (f'<div data-modal-body>' + (f'<div class="flash error" role="alert"><p>{e(problem)}</p></div>'
-                                                 if problem else "")
+            body = (f'<div data-modal-body>' + (f'<div class="flash error" role="alert">{self.refusal_html(problem)}'
+                                                 f'</div>' if problem else "")
                     + f'<p>{e(hub.short_title(rec))} is {here}. You may not move it to '
                     f'{self._state_loz(to, rt)}: {e(no["why"])}.</p><div class="filters"><a class="btn secondary" '
                     f'href="{e(back or url)}" data-modal-close>Back</a></div></div>')
@@ -2590,7 +2612,7 @@ class RecordPages:
                     f'<label class="check"><input type="checkbox" name="_sign_ok" value="1" required{ticked}> '
                     f'I have read it, and I sign it “{e(m["sign"])}”</label>{self._sign_prompt(me)}'
                     f'<input type="hidden" name="_seen" value="{e(hub._record_digest(raw))}"></div>')
-        err = f'<div class="flash error" role="alert"><p>{e(problem)}</p></div>' if problem else ""
+        err = f'<div class="flash error" role="alert">{self.refusal_html(problem)}</div>' if problem else ""
         ver = e(str((rec.get("meta") or {}).get("versionId", "")))
         said = self.move_confirm(rt, t, rec) if t else ""  # what follows the move, as the type says it
         does = (f'<p class="muted">This is the step “{e(m["does"])}”.</p>' if m.get("does") else "")
@@ -2653,7 +2675,7 @@ class RecordPages:
         st, to = schema.first(rec, rt.lifecycle["path"]), f.get("to", "")
         t = rt.transition(st, to)
         asked = t["asks"] if t else []
-        needed = hub.move_assignments(ref, to) if t else []  # who does the work it sets going: chosen on its screen
+        needed = hub.move_assignments(ref, to, me) if t else []  # who does the work it sets going: chosen on its screen
         screened = bool(t and (asked or t["comment"] or t.get("sign") or t["requires"] or needed))
         back = self.safe_back(f.get("_back"))  # from a board: back to it
         if f.get("_ask") and screened and t["by"] != "workflow":
@@ -2684,7 +2706,7 @@ class RecordPages:
         except (Denied, Invalid) as exc:
             code = 409 if isinstance(exc, Conflict) else 403 if isinstance(exc, Denied) else 422
             if f.get("_screen") or screened:  # the move's screen again, saying why, typed kept
-                raise Rendered(code, self._move_page(req, rt, rec, to, form=f, problem=str(exc), back=back)) from None
+                raise Rendered(code, self._move_page(req, rt, rec, to, form=f, problem=exc, back=back)) from None
             if back:  # from a board: why, in the dialog, the card back where it was
                 raise self.refused_move(req, hub.title(rec), exc, back) from None
             page = self.page_record({**req, "query": {}, "_work": {"error": exc}}, rtype, rid)
@@ -2857,7 +2879,7 @@ class RecordPages:
                 f'<section class="col" data-col="{e(k)}" aria-label="{e(self._state_words(srt, k))}"><header>'
                 f'<span class="col-name">{e(self._state_words(srt, k))}</span>'
                 f'<span class="n">{counts[k]}</span></header>'
-                + "".join(self._view_tile(w, r, moving, back) for r in rows) + "</section>"
+                + "".join(self._view_tile(w, r, moving, back, me) for r in rows) + "</section>"
                 for k, rows in groups.items())
             return (f"<div class='section'>{head}<div class='board'>{cols or '<p class=muted>Nothing yet.</p>'}"
                     f"</div></div>")
@@ -2901,13 +2923,15 @@ class RecordPages:
             return None
         return rt
 
-    def _record_moves(self, rt, rec) -> dict:
-        """Where a record's card may go: the moves its page offers a person (not those only a workflow makes);
-        one that asks for fields or a comment opens its transition screen."""
-        st = schema.first(rec, rt.lifecycle["path"])
+    def _record_moves(self, rt, rec, me) -> dict:
+        """Where a record's card may go: the moves its page offers this member now (``Hub.move_options``: the
+        record page's reasons; not those only a workflow makes, which its step's form makes); one that asks for
+        fields or a comment opens its transition screen."""
+        raw = self.hub.records.read(rt.id, rec["id"]) or rec
         out = {}
-        for t in rt.lifecycle.get("transition", []):
-            if t["by"] == "workflow" or t["to"] == st or not schema.leaves(rt.lifecycle, t, st) or t["to"] in out:
+        for o in self.hub.move_options(me, rt, f"{rt.id}/{rec['id']}", raw):
+            t = o["t"]
+            if o["why"] or t["by"] == "workflow" or t["to"] in out:
                 continue
             asks = bool(t["asks"] or t["comment"])
             out[t["to"]] = {"how": "screen" if asks else "post",
@@ -2917,7 +2941,7 @@ class RecordPages:
                                         + urllib.parse.urlencode({"to": t["to"]})} if asks else {})}
         return out
 
-    def _view_tile(self, w, r, moving=None, back: str = "") -> str:
+    def _view_tile(self, w, r, moving=None, back: str = "", me=None) -> str:
         cols = w["columns"] or [{"label": "Title", "path": "title"}]
         first = w["value"](r, cols[0]["path"])
         rest = " · ".join(str(x) for x in (w["value"](r, c["path"]) for c in cols[1:]) if x not in (None, ""))
@@ -2927,7 +2951,7 @@ class RecordPages:
             return self.board_card(inner, self._view_href(w, r), "", "", "", {}, "", {})
         ver = str((r.get("meta") or {}).get("versionId", ""))
         return self.board_card(inner, self._view_href(w, r), "", f"{moving.id}/{r['id']}", str(first or r["id"]),
-                               self._record_moves(moving, r), f"/records/{moving.id}/{r['id']}/move",
+                               self._record_moves(moving, r, me), f"/records/{moving.id}/{r['id']}/move",
                                {"_version": ver, "_back": back, "_ask": "1"})
 
     # ------------------------------------------------------------------------------------------ modules
