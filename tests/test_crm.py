@@ -28,6 +28,22 @@ def firm(monkeypatch):
     return snapshot_hub("crm:firm", PACK, build, modules=["crm"])
 
 
+OFFICE = str(ROOT / "packs" / "accounting-office")
+
+
+@pytest.fixture
+def office(monkeypatch):
+    """The accounting office with crm: its [practice.crm] names its services, and what a won enquiry opens (a client,
+    and the engagement for the service they asked about). Anne is a relationship manager."""
+    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+
+    def build(h):
+        h.install(OFFICE)
+        h.install_module(INSTALLER, "crm")
+        h.authz.write([("role:relationship-manager", "assignee", member_ref("anne"))])
+    return snapshot_hub("crm:office", OFFICE, build, modules=["crm"])
+
+
 def make(h, actor, rtype, values):
     """A record from its fields' names (``phone`` goes to the telecom entry for phones), as a form would."""
     rt, rec = h.record_type(rtype), {}
@@ -90,23 +106,415 @@ def test_an_interaction_is_part_of_its_contact_or_organisation(firm):
         firm.update_record(lee, it, {"with": ana})
 
 
-def test_an_enquiry_moves_through_the_pipeline_and_a_lost_one_says_why(firm):
+def reader(h, sponsor="lee"):
+    """The agent that reads enquiries, answered by the stand-in model."""
+    h._create_member(h.member(sponsor), {"id": "enquiry-agent", "kind": "agent", "name": "Enquiry agent",
+                                         "sponsor": sponsor, "roles": ["enquiry-reader"],
+                                         "profile": {"model": "standin", "max_risk": "low",
+                                                     "skills": ["crm-enquiry-read"]}})
+    return h.member("enquiry-agent")
+
+
+def enquiry(h, actor, **values):
+    """An enquiry as one comes in, with who asked, how to reach them, what they asked, when, and their consent."""
+    t = today(h)
+    return make(h, actor, "Enquiry", {"title": "Bookkeeping for a café", "name": "Avery Boudreau",
+                                      "email": "avery@example.org", "received": t, "source": "A call",
+                                      "message": "We open a café in the spring. Can you keep our books?",
+                                      "consent": "implied", "consent_date": t, "consent_source": "They called",
+                                      **values})
+
+
+def enquiry_run(h, ref):
+    return next(r for r in h.engine.runs() if r["workflow_id"] == "crm-enquiry" and r["record"] == ref)
+
+
+def walk_to(h, person, ref, stage, **win):
+    """The enquiry read (the agent's work, done first), then answered another way, qualified and (``stage="won"``)
+    won by ``person``, as they would on its page."""
+    run_all_local(h, log=quiet)
+    run = enquiry_run(h, ref)
+    h.engine.complete(person, item_for(h, run, "reply"), {"outcome": "another-way", "owner": person["id"]})
+    if stage in ("qualified", "won"):
+        h.engine.complete(person, item_for(h, h.engine.run(run["id"]), "qualify"), {"value": 2400})
+    if stage == "won":
+        h.engine.complete(person, item_for(h, h.engine.run(run["id"]), "win"), win)
+    return h.engine.run(run["id"])
+
+
+def test_an_enquiry_is_read_answered_qualified_and_won_and_a_lost_one_says_why(firm):
+    """An enquiry is walked by its workflow: the agent reads it, its owner answers it, qualifies it and wins it. A
+    practice that sets nothing up for a won enquiry ([practice.crm] won) picks what it became by hand, as before."""
     lee, kim = firm.member("lee"), firm.member("kim")
+    reader(firm)
     client = firm.create_record(kim, "Client", {"name": [{"text": "Avery Boudreau"}]})
-    e = make(firm, lee, "Enquiry", {"title": "Bookkeeping for a café"})
+    e = enquiry(firm, lee)
     assert firm.read_record(lee, e)["status"] == "new"
-    for st in ("contacted", "qualified"):
-        firm.update_record(lee, e, {"status": st})
+    run = enquiry_run(firm, e)
+    assert firm.engine.item(item_for(firm, run, "read"))["role"] == "enquiry-reader"
+    run = walk_to(firm, lee, e, "qualified")
+    rec = firm.read_record(lee, e)
+    assert (rec["status"], rec["owner"], str(rec["value"])) == ("qualified", "lee", "2400.00")
+    assert rec["service"] == "other"  # the practice names no services: every enquiry is about something else
     with pytest.raises(Invalid):
         firm.update_record(lee, e, {"status": "new"})  # no move back
     firm.update_record(lee, e, {"status": "won", "became": f"Client/{client['id']}"})  # whatever type it became
     assert schema.ref_of(firm.read_record(lee, e)["became"]) == f"Client/{client['id']}"
-    lost = make(firm, lee, "Enquiry", {"title": "Audit of a charity"})
+    run = firm.engine.run(run["id"])
+    assert run["status"] == "completed" and run["ctx"]["opened"] == {
+        "made": [], "became": f"Client/{client['id']}", "how": "given by hand"}
+    # won with nothing picked, where nothing is set up: nothing is opened, and Became stays empty
+    other = enquiry(firm, lee, title="Payroll for a shop")
+    run = walk_to(firm, lee, other, "won")
+    assert run["status"] == "completed" and run["ctx"]["opened"]["how"] == "nothing set up"
+    assert not firm.read_record(lee, other).get("became") and len(firm.records.search("Client", limit=None)) == 1
+    lost = enquiry(firm, lee, title="Audit of a charity")
+    with pytest.raises(Denied, match="enquiry-reader"):  # not yet on its page: the agent reads it first
+        firm.move_record(lee, lost, "lost", {"lost_reason": "Needs an auditor licensed elsewhere."})
+    run_all_local(firm, log=quiet)
     with pytest.raises(Invalid):
-        firm.update_record(lee, lost, {"status": "lost"})
-    firm.update_record(lee, lost, {"status": "lost", "lost_reason": "Needs an auditor licensed elsewhere."})
+        firm.move_record(lee, lost, "lost", {})  # Lost says why
+    firm.move_record(lee, lost, "lost", {"lost_reason": "Needs an auditor licensed elsewhere."})
+    assert enquiry_run(firm, lost)["status"] == "cancelled"  # Lost ends its work
     board = next(w for w in viewmod.compute(firm, lee, firm.view("crm-pipeline")) if w["kind"] == "board")
-    assert board["counts"] == {"lost": 1, "won": 1}
+    assert board["counts"] == {"lost": 1, "won": 2}
+
+
+def test_the_agent_reads_kind_service_urgency_spam_and_a_match_and_drafts_a_reply(office):
+    """The stand-in reads the practice's own services and whom it has on file; what it read is written on the enquiry
+    as suggestions, and its draft waits for the person who answers it. Spam is only suggested: it stays to answer."""
+    anne = office.member("anne")
+    reader(office, "anne")
+    on_file = make(office, anne, "Person", {"name": "Owen Fraser", "email": "owen@fraserjoinery.example"})
+    tax = enquiry(office, anne, title="A new business", name="Owen Fraser", email="owen@fraserjoinery.example",
+                  message="I started a joinery business and need my personal tax return done. Call me, urgent.")
+    spam = enquiry(office, anne, title="Grow your firm", name="Sam Promo", email="sam@promo.example",
+                   message="We can boost your SEO ranking with quality backlinks. Click here.")
+    run_all_local(office, log=quiet)
+    rec = office.read_record(anne, tax)
+    assert (rec["status"], rec["kind"], rec["service"], rec["urgency"], rec["spam"]) == (
+        "to-answer", "new-work", "t1", "today", False)
+    assert schema.ref_of(rec["match"]) == on_file and not rec.get("from")  # a suggestion: From is a person's
+    run = enquiry_run(office, tax)
+    assert run["steps"]["read"]["by"] == "enquiry-agent"
+    draft = run["ctx"]["read"]
+    assert draft["subject"] == "Re: A new business" and "personal tax" in draft["body"]
+    assert office.engine.context(anne, item_for(office, run, "reply"))["draft"]["body"] == draft["body"]
+    rec = office.read_record(anne, spam)
+    assert (rec["status"], rec["kind"], rec["spam"]) == ("to-answer", "supplier", True)
+    assert "seo" in rec["spam_reason"] and rec["service"] == "other"
+
+
+@pytest.mark.parametrize("body,says", [
+    ("Our fee for this is $450 a year.", "price"),
+    ("We charge a flat fee for a café.", "price"),
+    ("Someone will call you on Friday.", "date"),
+    ("We will be in touch within 2 business days.", "date"),
+    ("We guarantee you a bigger refund.", "outcome"),
+    ("We will save you money on your taxes.", "outcome"),
+    ("We have sent you our engagement letter.", "sent"),
+    ("Please find our price list attached.", "sent"),
+    ("We have closed your enquiry.", "only suggested"),
+])
+def test_a_draft_reply_promising_a_price_a_date_or_an_outcome_or_saying_it_was_sent_is_refused(firm, body, says):
+    guard = firm.pack.guards["crm-enquiry-read"]
+    ok = {"kind": "new-work", "service": "t1", "urgency": "routine", "spam": False, "subject": "Re: your enquiry",
+          "body": "Hello Avery,\n\nThank you for getting in touch. Someone from our team will contact you.\n"}
+    assert guard(ok, {}) == []
+    problems = guard({**ok, "body": body}, {})
+    assert problems and any(says in p for p in problems), problems
+
+
+def test_spam_is_only_suggested_with_why_and_never_said_closed(firm):
+    guard = firm.pack.guards["crm-enquiry-read"]
+    ok = {"kind": "supplier", "service": "other", "urgency": "routine", "subject": "Re: SEO", "body": "Thank you."}
+    assert guard({**ok, "spam": True, "spam_reason": "It is advertising."}, {}) == []
+    assert any("spam_reason" in p for p in guard({**ok, "spam": True}, {}))
+    assert any("only suggested" in p for p in guard({**ok, "spam": True, "spam_reason": "Rejected as spam."}, {}))
+
+
+def test_the_guard_refuses_an_agent_s_reading_and_the_agent_never_decides_lost_or_won(firm):
+    """The step's guard holds the agent's answer: a draft with a price is refused, in words. The agent reads and
+    suggests; it is not eligible for the person's work (answering, qualifying, winning), and Lost, a move by hand, is
+    refused to it, at the step it does and after."""
+    lee = firm.member("lee")
+    agent = reader(firm)
+    e = enquiry(firm, lee)
+    run = enquiry_run(firm, e)
+    item = item_for(firm, run, "read")
+    answer = {"kind": "new-work", "service": "other", "urgency": "routine", "spam": False,
+              "subject": "Re: your café", "body": "Bookkeeping is $200 a month."}
+    with pytest.raises(Invalid) as exc:
+        firm.engine.complete(agent, item, answer)
+    assert any("price" in p for p in exc.value.problems)
+    for move in (lambda: firm.move_record(agent, e, "lost", {"lost_reason": "Spam."}),
+                 lambda: firm.update_record(agent, e, {"status": "lost", "lost_reason": "Spam."})):
+        with pytest.raises(Denied):
+            move()
+    run_all_local(firm, log=quiet)
+    run = walk_to(firm, lee, e, "qualified")
+    win = firm.engine.item(item_for(firm, run, "win"))
+    assert win["persons_only"] and not firm.engine.eligibility(agent, win)[0]
+    for to, values in (("won", {}), ("lost", {"lost_reason": "Spam."})):
+        with pytest.raises(Denied):
+            firm.move_record(agent, e, to, values)
+    assert firm.read_record(lee, e)["status"] == "qualified"
+
+
+def test_the_reply_goes_through_the_outbox_only_if_they_may_be_written_to(firm):
+    """Send the reply: the email goes to the address they gave, as a commercial message, through the outbox. One who
+    asked not to be emailed is refused there: the enquiry is Not sent, for its owner to answer another way."""
+    lee = firm.member("lee")
+    reader(firm)
+    e = enquiry(firm, lee)
+    no = enquiry(firm, lee, title="Payroll", email="nomail@example.org", consent="none")
+    run_all_local(firm, log=quiet)
+    for ref in (e, no):
+        firm.engine.complete(lee, item_for(firm, enquiry_run(firm, ref), "reply"),
+                             {"outcome": "send", "owner": "lee", "subject": "Your enquiry", "body": "Hello"})
+    run = enquiry_run(firm, e)
+    row = firm.db.outbox.find_one({"run_id": run["id"]})
+    assert (row["recipient"], row["address"], row["purpose"]) == (e, "avery@example.org", "commercial")
+    assert firm.read_record(lee, e)["status"] == "contacted" and firm.read_record(lee, e)["owner"] == "lee"
+    run = enquiry_run(firm, no)
+    assert firm.db.outbox.find_one({"run_id": run["id"]}) is None
+    assert firm.read_record(lee, no)["status"] == "not-sent"
+    answer = item_for(firm, run, "answer")
+    assert firm.engine.item(answer)["assignee"] == "lee"
+    firm.engine.complete(lee, answer, {"how": "Called them back."})
+    assert firm.read_record(lee, no)["status"] == "contacted"
+
+
+def test_an_enquiry_comes_in_from_the_website_as_an_event_by_a_service_with_a_token(firm):
+    """POST /api/events {"type": "crm.enquiry"} with a service member's token, the member holding enquiry-intake:
+    the enquiry is filed with who asked, how to reach them, what they asked, when and their consent, and its own work
+    starts. No one else files it this way."""
+    import json
+    from practicehub.web.server import App
+    lee, kim = firm.member("lee"), firm.member("kim")
+    firm._create_member(lee, {"id": "web-form", "kind": "service", "name": "Website enquiry form", "sponsor": "lee",
+                              "roles": ["enquiry-intake"]})
+    token = firm.issue_token(lee, "web-form", "website")
+    data = {"name": "Priya Nair", "email": "priya@example.org", "phone": "902-555-0101", "organisation": "",
+            "consent": "express", "source": "The practice's website",
+            "message": "I moved here this year. Can you do my tax return?"}
+    status, _, body = App(firm, dev=False).handle("POST", "/api/events", {
+        "authorization": f"Bearer {token}", "content-type": "application/json"},
+        json.dumps({"type": "crm.enquiry", "data": data}).encode())
+    assert status == 200 and json.loads(body)["handled"], body
+    (rec,) = firm.records.search("Enquiry", limit=None)
+    ref, t = f"Enquiry/{rec['id']}", today(firm)
+    rec = firm.read_record(lee, ref)
+    assert (rec["title"], rec["name"], rec["email"], rec["message"], rec["received"]) == (
+        "Enquiry from Priya Nair", "Priya Nair", "priya@example.org", data["message"], t)
+    assert (rec["consent"], rec["consent_date"], rec["status"]) == ("express", t, "new")
+    assert rec["consent_source"] == f"the enquiry they sent on {t}" and not rec.get("organisation")
+    assert enquiry_run(firm, ref)["steps"]["read"]["state"] == "active"
+    with pytest.raises(Denied):  # reception holds no enquiry-intake
+        firm.engine.emit(kim, "crm.enquiry", data=data)
+    assert len(firm.records.search("Enquiry", limit=None)) == 1
+
+
+# ------------------------------------------------------------------------------- in the accounting office: Won opens
+def crm_code(h):
+    """The module's own code (its pack.py), as the hub loaded it."""
+    return next(p for p in h.pack.modules if p.id == "crm").module
+
+
+def test_won_opens_the_client_and_the_engagement_the_practice_sets_up(office):
+    """accounting-office's [practice.crm] won: an enquiry for a business opens a Business with its name, how to reach
+    them and their consent, and the engagement for the service they asked about, whose own workflow starts (a partner
+    accepts it); Became points at the client. One from a person opens an Individual; one about no service the
+    practice offers opens the client only. crm names none of these types: the practice's setting does."""
+    import json
+    anne = office.member("anne")
+    reader(office, "anne")
+    assert crm_code(office).won_problems(office) == []
+    year = office.engine.now().year
+    cafe = enquiry(office, anne, title="Bookkeeping for a new café", name="Marisol Vega",
+                   organisation="Driftwood Café", email="marisol@driftwood.example", phone="902-555-0123",
+                   message="We open a café in the spring and need monthly bookkeeping. Can we talk?")
+    run = walk_to(office, anne, cafe, "won")
+    assert run["status"] == "completed"
+    rec = office.read_record(anne, cafe)
+    made = run["ctx"]["opened"]["made"]
+    assert rec["status"] == "won" and rec["service"] == "bookkeeping" and len(made) == 2
+    client, engagement = made
+    assert schema.ref_of(rec["became"]) == client and client.startswith("Business/")
+    biz = office.read_record(anne, client)
+    said = json.dumps(biz)
+    assert office.title(biz).startswith("Driftwood Café") and biz["services"] == ["bookkeeping"]
+    assert "marisol@driftwood.example" in said and "902-555-0123" in said
+    assert cafe.split("/")[1] in said or "ENQ-" in said  # the note says which enquiry it came from
+    assert "Consent to messages: A reply only (implied)" in said and "Marisol Vega" in said
+    eng = office.read_record(anne, engagement)
+    assert (schema.ref_of(eng["client"]), eng["service"], eng["year"], eng["status"]) == (
+        client, "bookkeeping", year, "acceptance")
+    (erun,) = [r for r in office.engine.runs() if r["record"] == engagement]
+    assert erun["workflow_id"] == "engagement" and erun["status"] == "running"
+    # a person, for a service the practice offers: an Individual, and its engagement
+    t1 = enquiry(office, anne, title="My tax return", name="Owen Fraser", email="owen@example.org",
+                 message="I need my personal tax return done this spring.")
+    made = walk_to(office, anne, t1, "won")["ctx"]["opened"]["made"]
+    assert [m.split("/")[0] for m in made] == ["Individual", "Engagement"]
+    assert office.title(office.read_record(anne, made[0])).startswith("Owen Fraser")
+    assert office.read_record(anne, made[1])["service"] == "t1"
+    # about something the practice does not offer: the client alone
+    talk = enquiry(office, anne, title="A talk for our members", organisation="Harbour Credit Union",
+                   message="Would you give an evening talk on budgets?")
+    made = walk_to(office, anne, talk, "won")["ctx"]["opened"]["made"]
+    assert [m.split("/")[0] for m in made] == ["Business"]
+
+
+def test_won_with_what_it_became_picked_opens_nothing(office):
+    """Became given by hand on the Won move (a client already on file) is kept: nothing more is opened."""
+    anne = office.member("anne")
+    reader(office, "anne")
+    known = make(office, anne, "Business", {"name": "Fraser Joinery"})
+    before = len(office.records.search("Engagement", limit=None))
+    e = enquiry(office, anne, title="More bookkeeping", organisation="Fraser Joinery",
+                message="We need monthly bookkeeping as well.")
+    run = walk_to(office, anne, e, "won", became=known)
+    assert run["ctx"]["opened"] == {"made": [], "became": known, "how": "given by hand"}
+    assert schema.ref_of(office.read_record(anne, e)["became"]) == known
+    assert len(office.records.search("Engagement", limit=None)) == before and len(office.records.search("Business", limit=None)) == 1
+
+
+@pytest.mark.parametrize("rules,says", [
+    ([{"id": "client", "type": "Client", "values": {"name": "x"}}], "only a kind of record"),
+    ([{"id": "client", "type": "Nope", "values": {"name": "x"}}], "not a record type"),
+    ([{"id": "client", "type": "Business", "values": {"colour": "x"}}], "no field colour"),
+    ([{"id": "record", "type": "Business", "values": {"name": "x"}}], "placeholder's own name"),
+    ([{"id": "client", "type": "Business", "when": "record.service ===", "values": {"name": "x"}}], "does not read"),
+    ([{"id": "client", "type": "Business", "values": {"name": "x"}, "then": "y"}], "not then"),
+    ({"id": "client"}, "a list of tables"),
+])
+def test_a_won_setting_that_cannot_be_used_says_why(office, rules, says):
+    practice = office.db.get_setting("practice", {})
+    office.db.set_setting("practice", {**practice, "crm": {**practice["crm"], "won": rules}})
+    problems = crm_code(office).won_problems(office)
+    assert problems and any(says in p for p in problems), problems
+
+
+# ----------------------------------------------------------------------------- in the accounting office: the portal
+def intake(h):
+    """The practice turns on its portal's enquiry form: the portal's member files enquiries, so its sponsor (who
+    issues its token) is a relationship manager, who reaches them; a member admin (the partner) names him."""
+    h.authz.write([("role:relationship-manager", "assignee", member_ref("rob"))])
+    h.set_sponsor(h.member("anne"), "client-portal", "rob")
+    h.authz.write([("role:enquiry-intake", "assignee", member_ref("client-portal"))])
+    with pytest.raises(Denied, match="only its sponsor"):  # its old sponsor issues it no token now
+        h.issue_token(h.member("sophie"), "client-portal", "x", scope="portal")
+
+
+def _sent(**values):
+    return {"name": "Owen Fraser", "email": "owen@fraserjoinery.example", "phone": "902-555-0199",
+            "organisation": "Fraser Joinery", "consent": "implied",
+            "message": "I started a joinery business and need my personal tax return done. Could someone call me?",
+            **values}
+
+
+def test_the_portal_s_enquiry_form_files_an_enquiry_with_their_consent_once_its_member_may(office):
+    """crm adds an ask to the practice's portal ([portal.asks.enquiry]): anyone may send it without signing in. It
+    is offered once the practice gives its portal's member enquiry-intake, and each one sent is an Enquiry with who
+    asked, how to reach them, what they asked, the day and their consent, filed as the portal's member, so its own
+    work starts on it. Only the choices the ask offers may be picked (never none: they are asking for a reply)."""
+    from practicehub.portal import Portal
+    anne = office.member("anne")
+    assert "enquiry" not in Portal(office, dev=True).asks()
+    intake(office)
+    p = Portal(office, dev=True)
+    a = p.ask_kind("enquiry")
+    fields = p.ask_fields(a)
+    assert [f["name"] for f in fields] == ["name", "email", "phone", "organisation", "message", "consent"]
+    consent = next(f for f in fields if f["name"] == "consent")
+    assert consent["type"] == "choice" and [c for c, _ in consent["choices"]] == ["implied", "express"]
+    assert next(x for x in p.public()["asks"] if x["id"] == "enquiry")["label"] == "Ask about our services"
+    with pytest.raises(Invalid) as exc:
+        p.ask("enquiry", {"name": "Owen", "consent": "none"}, client="10.0.2.1")
+    assert {"Your email: required", "What you would like to ask: required",
+            "What we may email you: choose one"} <= set(exc.value.problems)
+    assert len(office.records.search("Enquiry", limit=None)) == 0
+    got = p.ask("enquiry", _sent(), client="10.0.2.1")
+    t = today(office)
+    rec = office.read_record(anne, got["record"])
+    assert (rec["title"], rec["name"], rec["email"], rec["phone"], rec["organisation"]) == (
+        "Enquiry from Owen Fraser", "Owen Fraser", "owen@fraserjoinery.example", "902-555-0199", "Fraser Joinery")
+    assert (rec["received"], rec["consent"], rec["consent_date"], rec["source"]) == (
+        t, "implied", t, "The portal's enquiry form")
+    assert rec["consent_source"] == f"They asked through the portal's enquiry form on {t}"
+    assert rec["status"] == "new" and office.revision_authors(got["record"]) == {"client-portal"}
+    assert enquiry_run(office, got["record"])["steps"]["read"]["state"] == "active"
+    # the agent reads it as any other
+    reader(office, "anne")
+    run_all_local(office, log=quiet)
+    rec = office.read_record(anne, got["record"])
+    assert (rec["status"], rec["service"]) == ("to-answer", "t1")
+
+
+def test_the_portal_s_pages_offer_the_enquiry_form_and_send_it(office):
+    """The portal's home page lists what anyone may send; the form asks its fields, refuses one sent incomplete
+    (saying why, keeping what was written), files one sent whole once however often it is sent, and says so."""
+    import re
+    from test_portal import Browser
+    from practicehub.web.portal_app import LocalClient, PortalApp
+    from practicehub.web.server import App
+    intake(office)
+    token = office.issue_token(office.member("rob"), "client-portal", "portal process", scope="portal")
+    b = Browser(PortalApp(LocalClient(App(office, dev=True), token), dev=True))
+    status, _, page = b.go("GET", "/")
+    assert status == 200 and 'href="/ask/enquiry"' in page and "Ask about our services" in page
+    status, _, page = b.go("GET", "/ask/enquiry")
+    assert status == 200 and 'type="email"' in page and 'name="message"' in page and "<script" not in page
+    submit = re.search(r'name="_submit" value="([^"]+)"', page).group(1)
+    status, _, page = b.go("POST", "/ask/enquiry", {"_submit": submit, **_sent(email="")})
+    assert status == 422 and "Your email: required" in page and "Fraser Joinery" in page
+    form = {"_submit": submit, **_sent()}
+    status, h, _ = b.go("POST", "/ask/enquiry", form)
+    assert status == 303 and h["Location"].startswith("/done/")
+    assert b.go("POST", "/ask/enquiry", form)[1]["Location"] == h["Location"]
+    assert len(office.records.search("Enquiry", limit=None)) == 1, "one enquiry, however often sent"
+    page = b.go("GET", h["Location"])[2]
+    assert "someone at the practice will reply" in page and "Enquiry/" not in page
+
+
+def test_a_portal_ask_the_portal_could_not_file_is_refused_with_a_clear_problem(office):
+    """Rule (practicehub/portal.py): an ask names a record type the portal's member may write, whose own workflow
+    takes in what is sent; it asks fields a person fills in (words or a choice), never one a workflow or a move
+    writes, and gives or asks every field the type requires. A module's ask is offered once the practice lets its
+    portal's member write it, so it is not a problem before then."""
+    import copy
+    import dataclasses
+    from practicehub.portal import check_config
+    assert check_config(office.pack) == []
+
+    def pack_with(ask, intake=True):
+        members = [dict(m, roles=[*m.get("roles", []), "enquiry-intake"]) if intake and m["id"] == "client-portal"
+                   else m for m in office.pack.members]
+        portal = copy.deepcopy(office.pack.portal)
+        portal["asks"] = {"question": ask}
+        return dataclasses.replace(office.pack, portal=portal, members=members)
+
+    ok = {"label": "Ask us", "type": "Enquiry", "fields": ["name", {"field": "message", "required": True}],
+          "values": {"title": "From {{ask.name}} on {{today}}"}, "today": ["received"]}
+    assert check_config(pack_with(ok)) == []
+    for change, says in (
+            ({"fields": ["name", "kind"]}, "kind is written by workflow"),
+            ({"fields": ["name", "status"]}, "status is written by a move"),
+            ({"fields": ["name", "became"]}, "a person fills in words or picks a choice"),
+            ({"fields": ["name", "favourite"]}, "has no field 'favourite'"),
+            ({"fields": [{"field": "consent", "choices": {"maybe": "Maybe"}}]}, "no choice 'maybe'"),
+            ({"type": "Nope"}, "no record type"),
+            ({"type": "Client"}, "abstract"),
+            ({"values": {"title": "From {{ask.phone}}"}}, "names no field the ask asks"),
+            ({"values": {"title": "From {{run.today}}"}}, "only {{ask.<field>}} and {{today}}"),
+            ({"values": {}}, "needs title"),
+            ({"today": ["name"]}, "no date field 'name'"),
+            ({"colour": "teal"}, "colour")):
+        problems = check_config(pack_with({**ok, **change}))
+        assert problems and any(says in p for p in problems), (change, problems)
+    problems = check_config(pack_with(ok, intake=False))
+    assert any("may not write relationships" in p for p in problems), problems
 
 
 def test_a_new_enquiry_asks_what_is_known_and_won_picks_what_it_became(firm):

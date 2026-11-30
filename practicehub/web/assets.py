@@ -146,11 +146,12 @@ overflow-y:auto;background:var(--bg)}
 .subnav a:hover{background:var(--neutral);color:var(--fg);text-decoration:none}
 .subnav a[aria-current=page]{background:var(--selected,var(--neutral));color:var(--selected-fg,var(--brand));font-weight:600}
 .subnav a.top{font-weight:500}
-.subnav .pagetree details{display:block}.subnav .pagetree details>summary{float:left;width:16px;padding:4px 0;cursor:pointer;
+.subnav .pagetree li.branch{position:relative}.subnav .pagetree details{display:block}
+.subnav .pagetree details>summary{position:absolute;left:0;top:0;width:16px;padding:4px 0;cursor:pointer;
 color:var(--subtlest);list-style:none;text-align:center}
 .subnav .pagetree details>summary::-webkit-details-marker{display:none}
 .subnav .pagetree details>summary::before{content:"\25B8"}.subnav .pagetree details[open]>summary::before{content:"\25BE"}
-.subnav .pagetree details>a{margin-left:16px}.subnav .pagetree a.leaf{margin-left:16px}
+.subnav .pagetree a.branch,.subnav .pagetree a.leaf{margin-left:16px}
 .subnav .add{display:inline-block;margin:0 8px 8px;font-size:13px}
 .shell{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:calc(100vh - 56px)}
 .side{background:var(--surface);border-right:1px solid var(--border);padding:16px 8px;position:sticky;top:56px;

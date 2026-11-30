@@ -48,7 +48,14 @@ ABOUT_KEYS = {"type", "when", "input"}
 ABOUT_LIMIT = 50           # the person's records of the kind's type a choice is made from, newest first
 TOP_KEYS = {"member", "title", "welcome", "privacy", "contact_line", "wording", "identity", "code", "register",
             "intake_workflow", "session_minutes", "kinds", "public_origin", "per_minute", "over_limit", "uploads",
-            "checklists"}
+            "checklists", "asks"}
+# what anyone may send without signing in ([portal.asks.<id>]): a record of its type, filed as the portal's member
+ASK_KEYS = {"label", "description", "type", "fields", "values", "today", "done"}
+ASK_FIELD_KEYS = {"field", "label", "help", "required", "choices"}
+ASK_TYPES = ("string", "text", "choice")   # what a person fills in on an ask: words, or one of the field's choices
+ASK_LIMIT = 5              # asks sent from one address in the lockout window, as registrations are counted
+ASK_TEXT = 4000            # characters of a text field asked; a line is 200
+ASK_PLACEHOLDER = re.compile(r"\{\{\s*(ask\.[a-z_][a-z0-9_]*|today)\s*\}\}")
 CHECKLIST_KEYS = {"label", "type", "when", "items", "intro", "done"}
 UPLOAD_KEYS = {"label", "description", "type", "file", "values", "today", "max_files", "per_day", "accept",
                "notice"}
@@ -93,6 +100,8 @@ WORDING = {  # what the pages say, unless [portal.wording] says otherwise
     "requested": "We have your request. We will contact you about it.",
     "booked": "You are booked on {when} with {with}.",
     "registered": "Thank you. We have your details and will contact you.",
+    "asked": "Thank you. We have your message, and someone at the practice will contact you.",
+    "ask_here": "Write to us",              # over what anyone may send without signing in
     "cancelled": "Your booking on {when} is cancelled.",
     "emergency": "If this is an emergency, call 911 or go to the nearest emergency department now.",
     "working": "We are still taking your request. This page updates in a moment.",
@@ -144,10 +153,10 @@ class Clash(Exception):
 def config(pack) -> dict:
     """The practice's ``[portal]``, with the kinds and uploads its modules add (a module adds them, never changes the
     rest)."""
-    if pack is None:
+    if pack is None or not pack.portal:  # a module adds to the practice's portal; it makes none of its own
         return {}
     cfg = dict(pack.portal or {})
-    for table in ("kinds", "uploads"):
+    for table in ("kinds", "uploads", "asks"):
         got = cfg.get(table) or {}
         if not isinstance(got, dict):
             continue  # check_config says so
@@ -468,6 +477,15 @@ def check_config(pack) -> list[str]:
         if not ID.fullmatch(str(uid)):
             problems.append(f"uploads.{uid}: an id is lower-case letters, digits and dashes")
         problems += upload_problems(f"uploads.{uid}", u, pack, up, portal_roles, mid)
+    asks = cfg.get("asks")
+    if asks is not None and not isinstance(asks, dict):
+        problems.append("asks: a table of what anyone may send without signing in ([portal.asks.<id>])")
+        asks = {}
+    own = (pack.portal or {}).get("asks") or {}
+    for aid, a in (asks or {}).items():
+        if not ID.fullmatch(str(aid)):
+            problems.append(f"asks.{aid}: an id is lower-case letters, digits and dashes")
+        problems += ask_problems(f"asks.{aid}", a, pack, portal_roles if aid in own else set(), mid)
     lists = cfg.get("checklists")
     if lists is not None and not isinstance(lists, dict):
         problems.append("checklists: a table of what a person is shown still to send ([portal.checklists.<id>])")
@@ -578,6 +596,113 @@ def upload_problems(w: str, u, pack, up: list[str], roles: set[str], mid) -> lis
             out.append(f"{w}.values.{n}: {v!r} is not one of {tid}'s choices for {n}")
     out += [f"{w}.today: {tid} has no date field {n!r}" for n in today
             if (fields.get(n) or {}).get("type") != "date"]
+    dc = next((d.get("data_class") for _, d in chain if d.get("data_class")), None)
+    writes = {c for p in pack.all_parts() for r in roles for c in ((p.grants.get(r) or {}).get("write") or [])}
+    if roles and dc not in writes:
+        out.append(f"{w}.type: {mid} may not write {dc} (a {tid}'s data class): what a person sends is written as "
+                   f"the portal's member, so give one of its roles write = [\"{dc}\"] ([grants])")
+    owner = next((d["workflow"] for _, d in chain if isinstance(d.get("workflow"), dict)), None)
+    wid = (owner or {}).get("id")
+    if not wid:
+        out.append(f"{w}.type: {tid} names no workflow (workflow = {{ id = ... }}) to take in what is sent: nothing a "
+                   f"person sends may lie unread")
+    elif _workflow(pack, wid) is None:
+        out.append(f"{w}.type: {tid}'s workflow {wid!r} is not one of the pack's")
+    return out
+
+
+def ask_problems(w: str, a, pack, roles: set[str], mid) -> list[str]:
+    """An ask, ``[portal.asks.<id>]``: what anyone may send the practice without signing in (an enquiry, a question),
+    filed as a record of its ``type``, written as the portal's member, so its type's own workflow takes it in.
+    ``fields``: the type's fields a person fills in, each a name or ``{field, label, help, required, choices}``
+    (``choices``: the words a person sees for each of the field's choices they may pick, and only those): words or
+    a choice, never one a workflow or a move writes, nor its state. ``values``: the fields each record gets, as they
+    are or with ``{{ask.<field>}}`` (what they wrote) and ``{{today}}``; ``today``: its date fields set to the day it
+    was sent; ``done``: what the page says once it is sent. ``roles``: the portal member's roles, for an ask the
+    practice's own ``[portal]`` names (it may write the type's data class); one a module adds is offered once the
+    portal's member may write it (a role given to it)."""
+    if not isinstance(a, dict):
+        return [f"{w}: a table"]
+    out = [f"{w}.{x}: not a setting of an ask (settings: {', '.join(sorted(ASK_KEYS))})"
+           for x in sorted(set(a) - ASK_KEYS)]
+    if not str(a.get("label") or "").strip():
+        out.append(f"{w}.label: what a person sees it as")
+    if "done" in a and (not isinstance(a["done"], str) or not a["done"].strip() or len(a["done"]) > NOTICE_MAX):
+        out.append(f"{w}.done: what the page says once it is sent, in at most {NOTICE_MAX} characters")
+    tid = a.get("type")
+    chain = _chain_docs(pack, tid) if isinstance(tid, str) else []
+    if not chain:
+        return out + [f"{w}.type: there is no record type {tid!r}"]
+    if chain[0][1].get("abstract"):
+        out.append(f"{w}.type: {tid} is abstract: name a type under it")
+    fields = {f.get("name"): f for _, doc in reversed(chain) for f in doc.get("field") or [] if isinstance(f, dict)}
+    state = next(((d.get("lifecycle") or {}).get("field") for _, d in chain if d.get("lifecycle")), None)
+    asked: list[str] = []
+    raw = a.get("fields")
+    if not isinstance(raw, list) or not raw:
+        out.append(f"{w}.fields: the fields of {tid} a person fills in")
+        raw = []
+    for spec in raw:
+        if isinstance(spec, str):
+            spec = {"field": spec}
+        if not isinstance(spec, dict):
+            out.append(f"{w}.fields: each is a field's name, or {{ field = ..., label = ... }}")
+            continue
+        name = spec.get("field")
+        out += [f"{w}.fields.{name}.{x}: not a setting of a field (settings: {', '.join(sorted(ASK_FIELD_KEYS))})"
+                for x in sorted(set(spec) - ASK_FIELD_KEYS)]
+        f = fields.get(name)
+        if not f:
+            out.append(f"{w}.fields: {tid} has no field {name!r}")
+            continue
+        asked.append(name)
+        if (f.get("type") or "string") not in ASK_TYPES or f.get("list") or "*" in str(f.get("path") or ""):
+            out.append(f"{w}.fields.{name}: a person fills in words or picks a choice here, and {name} is a "
+                       f"{f.get('type')}{' list' if f.get('list') else ''}")
+        if f.get("by") in ("workflow", "move") or name == state:
+            out.append(f"{w}.fields.{name}: {name} is written by {f.get('by') or 'a move'}, not by whoever asks")
+        if "required" in spec and not isinstance(spec["required"], bool):
+            out.append(f"{w}.fields.{name}.required: true or false")
+        words = spec.get("choices")
+        if words is not None:
+            have = [str(c) for c in f.get("choices") or []]
+            if not isinstance(words, dict) or not words or not have:
+                out.append(f"{w}.fields.{name}.choices: the words a person sees for each of {name}'s choices they "
+                           f"may pick ({{ choice = \"words\" }}), for a choice only")
+            else:
+                out += [f"{w}.fields.{name}.choices: {tid} has no choice {c!r} for {name}"
+                        for c in sorted(set(words) - set(have))]
+    vals = a.get("values", {})
+    if not isinstance(vals, dict):
+        out.append(f"{w}.values: a table of field = value that each record sent gets")
+        vals = {}
+    today = a.get("today", [])
+    if not isinstance(today, list):
+        out.append(f"{w}.today: a list of {tid}'s date fields set to the day it was sent")
+        today = []
+    for n, v in vals.items():
+        f = fields.get(n)
+        if not f:
+            out.append(f"{w}.values: {tid} has no field {n!r}")
+            continue
+        if n in asked or n in today:
+            out.append(f"{w}.values: {n} is asked, or set to the day it was sent")
+        if f.get("by") == "workflow" or n == state:
+            out.append(f"{w}.values: {n} is written by its workflow, not by whoever asks")
+        for ph in ASK_PLACEHOLDER.findall(str(v)) if isinstance(v, str) else []:
+            if ph != "today" and ph.split(".", 1)[1] not in asked:
+                out.append(f"{w}.values.{n}: {{{{{ph}}}}} names no field the ask asks")
+        if isinstance(v, str) and re.search(r"\{\{", ASK_PLACEHOLDER.sub("", v)):
+            out.append(f"{w}.values.{n}: only {{{{ask.<field>}}}} and {{{{today}}}} are filled in here")
+        if f.get("choices") and not (isinstance(v, str) and ASK_PLACEHOLDER.search(v)) and v not in f["choices"]:
+            out.append(f"{w}.values.{n}: {v!r} is not one of {tid}'s choices for {n}")
+    out += [f"{w}.today: {tid} has no date field {n!r}" for n in today
+            if (fields.get(n) or {}).get("type") != "date"]
+    missing = [n for n, f in fields.items() if f.get("required") and n not in asked and n not in vals
+               and n not in today and "*" not in str(f.get("path") or "")
+               and not (isinstance(f.get("required"), str))]
+    if missing:
+        out.append(f"{w}: a {tid} needs {', '.join(missing)}: ask it (fields) or give it (values)")
     dc = next((d.get("data_class") for _, d in chain if d.get("data_class")), None)
     writes = {c for p in pack.all_parts() for r in roles for c in ((p.grants.get(r) or {}).get("write") or [])}
     if roles and dc not in writes:
@@ -817,6 +942,87 @@ class Portal:
             raise NotFound(f"there is nothing to send called {uid!r}")
         return u
 
+    def asks(self) -> dict[str, dict]:
+        """What anyone may send without signing in (``[portal.asks.<id>]``), as the portal's member may file it now:
+        one a module adds waits until the practice gives the portal's member a role that writes its type."""
+        out = {}
+        for aid, a in (self.cfg.get("asks") or {}).items():
+            rt = self.hub.record_type(a.get("type") or "")
+            if rt is not None and self.hub.may_write(self.member, rt.id):
+                out[aid] = {"id": aid, **a}
+        return out
+
+    def ask_kind(self, aid: str) -> dict:
+        from .hub import NotFound
+        a = self.asks().get(aid)
+        if not a:
+            raise NotFound(f"there is nothing to send called {aid!r}")
+        return a
+
+    def ask_fields(self, a: dict) -> list[dict]:
+        """What an ask asks, in the portal's words: ``{name, label, help, required, type, choices}``, ``type`` text
+        (several lines), string (one) or choice (``choices``: ``[value, words]``)."""
+        rt = self.hub.record_type(a["type"])
+        out = []
+        for spec in a.get("fields") or []:
+            spec = {"field": spec} if isinstance(spec, str) else spec
+            f = rt.field(spec["field"])
+            if f is None:
+                continue
+            words = spec.get("choices") or {c: (f.get("labels") or {}).get(c, c) for c in f.get("choices") or []}
+            out.append({"name": f["name"], "label": spec.get("label") or f.get("label") or f["name"],
+                        "help": spec.get("help") or f.get("help") or "",
+                        "required": bool(spec.get("required") or f.get("required") is True),
+                        "type": "choice" if words else "text" if f["type"] == "text" else "string",
+                        "choices": [[str(c), str(w)] for c, w in words.items()]})
+        return out
+
+    def ask(self, aid: str, values: dict, client: str | None = None) -> dict:
+        """What someone sent without signing in (an ask, ``[portal.asks.<id>]``): a record of the ask's type with
+        what they wrote, the ask's values and the day, written as the portal's member, so its type's own workflow
+        takes it in as it does any record made. Counted per address and against everyone's ceiling, as a
+        registration is, so the form is not a way to fill the practice's files. ``{ask, record}``."""
+        from .hub import Denied, Invalid
+        a = self.ask_kind(aid)
+        key = f"portal ask {client_key(client) or 'unknown'}"
+        now = datetime.now(timezone.utc)
+        if self.hub._locked_until(key, now):
+            raise Denied("Too many messages from here. Try again later, or call the practice.")
+        self._ceiling()
+        self.hub.db.surviving(lambda: self.hub._bump_failures(key, now, ASK_LIMIT))
+        rt = self.hub.record_type(a["type"])
+        given: dict = {}
+        problems = []
+        for f in self.ask_fields(a):
+            v = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", str(values.get(f["name"]) or "")).strip()
+            v = v[:ASK_TEXT] if f["type"] == "text" else " ".join(v.split())[:200]
+            if not v:
+                if f["required"]:
+                    problems.append(f"{f['label']}: required")
+                continue
+            if f["type"] == "choice" and v not in [c for c, _ in f["choices"]]:
+                problems.append(f"{f['label']}: choose one")
+                continue
+            given[f["name"]] = v
+        if problems:
+            raise Invalid("the form has problems", problems)
+        today = self.hub.engine.now().date().isoformat()
+
+        def fill(v):
+            if not isinstance(v, str):
+                return v
+            return ASK_PLACEHOLDER.sub(lambda m: today if m.group(1) == "today"
+                                       else str(given.get(m.group(1).split(".", 1)[1]) or ""), v).strip()
+        rec: dict = {}
+        for name, v in [*given.items(), *((n, fill(v)) for n, v in (a.get("values") or {}).items()),
+                        *((n, today) for n in a.get("today") or [])]:
+            f = rt.field(name)
+            if f is not None and v not in (None, ""):
+                rec = schema.place(rec, f, v)
+        with self.hub.db:
+            made = self.hub.create_record(self.member, rt.id, rec)
+        return {"ask": aid, "record": f"{rt.id}/{made['id']}"}
+
     def kind(self, kid: str) -> dict:
         from .hub import NotFound
         k = self.kinds().get(kid)
@@ -955,7 +1161,9 @@ class Portal:
                 "uploads": [{"id": u["id"], "label": u["label"], "description": u.get("description") or "",
                              "max_files": int(u.get("max_files", MAX_FILES)),
                              "accept": [a for a in ACCEPT if a in (u.get("accept") or DEFAULT_ACCEPT)],
-                             "max_bytes": UPLOAD_FILE} for u in self.uploads().values()]}
+                             "max_bytes": UPLOAD_FILE} for u in self.uploads().values()],
+                "asks": [{"id": a["id"], "label": a["label"], "description": a.get("description") or "",
+                          "done": a.get("done") or "", "fields": self.ask_fields(a)} for a in self.asks().values()]}
 
     # --- counting: lockouts as the staff sign-in counts them (``credentials``), caps in fixed windows of our own
     def _keys(self, client: str | None, identifier: str | None) -> list[tuple[str, int]]:

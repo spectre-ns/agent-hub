@@ -770,6 +770,43 @@ def test_a_company_on_the_pack_that_runs_the_wiki_gets_its_own_pages_not_a_clini
     assert hub.track.verify()["ok"]
 
 
+def test_the_company_s_wiki_agent_answers_a_person_who_mentions_it_on_a_page_and_reads_nothing_else(ironbound):
+    """Ironbound keeps the pack's people and its complaint agent, and adds a wiki agent: it holds Wiki reader alone, so
+    a page's comment box says an agent answers there (a record of the quality system says people alone), and it
+    answers in the thread a person mentions it in. Sponsored by Omar; its model is the hub's default."""
+    import tomllib
+    from pathlib import Path
+    from practicehub.live import live_of
+    from practicehub.web.server import App
+    hub = ironbound
+    base = tomllib.loads((Path(__file__).parent.parent / "packs" / PACK / "pack.toml").read_text())["members"]
+    mine = tomllib.loads((Path(__file__).parent.parent / "packs" / "ironbound" / "pack.toml").read_text())["members"]
+    assert mine[:-1] == base and mine[-1]["id"] == "wiki-agent" and "model" not in mine[-1]["profile"]
+    agent = hub.member("wiki-agent")
+    assert (agent["kind"], agent["status"], agent["sponsor"], hub.roles_of("wiki-agent")) == (
+        "agent", "active", "omar", ["wiki-reader"])
+    assert hub.member("omar")["status"] == "active" and agent["profile"]["max_risk"] == "low"
+    assert hub.may_read(agent, "WikiPage") and not hub.may_read(agent, "Complaint")
+    assert not hub.may_read(agent, "Document")
+    page = next(p for p in hub.records.search("WikiPage", limit=None) if p["title"] == "Line clearance")
+    ref, ken = f"WikiPage/{page['id']}", hub.member("ken")
+    app = App(hub, dev=False)
+    shown = app.page_record({"me": ken, "query": {}, "path": "/records/" + ref}, *ref.split("/", 1))
+    assert "an agent answers here (Wiki agent may read this page)" in shown
+    sop = _one(hub, "Document", number="SOP-110")
+    shown = app.page_record({"me": hub.member("omar"), "query": {}, "path": "/records/" + sop}, *sop.split("/", 1))
+    assert "Write @ to mention a person: they are told in their inbox." in shown  # no agent reads documents
+    c = live_of(hub).comment(ken, ref, "@wiki-agent who signs the line clearance?")
+    said = []
+
+    def mention(ctx):
+        said.append(ctx["record"]["title"])
+        return {"body": "A second person checks the bench and signs it, says step 4."}
+    run_all_local(hub, ModelGateway(hub, standins={"mention": mention}), log=quiet)
+    replies = hub.db.live_comments.get(c["id"])["replies"]
+    assert said == ["Line clearance"] and [(r["by"], r["agent"]) for r in replies] == [("wiki-agent", True)]
+    assert "second person" in replies[0]["body"] and hub.track.verify()["ok"]
+
 
 def test_the_practice_says_it_is_an_overlay_on_its_pack_and_why_each_module_is_here(ironbound):
     from practicehub import pack as packmod

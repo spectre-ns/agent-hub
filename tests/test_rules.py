@@ -3911,6 +3911,30 @@ def test_a_page_links_a_record_by_its_key_or_the_number_people_call_it_and_only_
             schema.parse('id = "X"\ndata_class = "wiki"\n[[field]]\nname = "n"\n' + bad)
 
 
+def test_a_key_or_number_begun_offers_the_records_whose_names_start_so_shortest_first_and_only_to_their_readers(wiki):
+    """What a key, a number or an identifier being typed starts (SOP-11: SOP-110 and SOP-115; WI-2: WI-21 before WI-210),
+    in any case, the shortest name first, then in their order: each as ``find_key`` names it, so the link box offers
+    the record ``[[name]]`` links. Only to who may be told what it names; words start no name (they are searched)."""
+    hub, amara = wiki, M(wiki, "dr-amara")
+    made = {}
+    for n in ("SOP-240", "SOP-115", "SOP-110", "WI-210", "WI-21"):
+        doc = hub.create_record(HUB_ITSELF, "Document", {"title": n, "number": n, "status": "draft", "owner": "dr-amara"})
+        made[n] = f"Document/{doc['id']}"
+    got = hub.names_starting(amara, " sop-11 ")
+    assert [(g["name"], g["ref"]) for g in got] == [("SOP-110", made["SOP-110"]), ("SOP-115", made["SOP-115"])]
+    assert [g["name"] for g in hub.names_starting(amara, "WI-2")] == ["WI-21", "WI-210"]
+    for g in got + hub.names_starting(amara, "wi-2"):
+        assert hub.find_key(amara, g["name"])["ref"] == g["ref"] and g["key"] == hub.key_of(g["ref"])
+    key = hub.key_of(made["WI-210"])  # a key begun: keys that start so, shortest first
+    begun = [g["name"] for g in hub.names_starting(amara, key[:len(key.split("-")[0]) + 2].lower())]  # DOC-1 of DOC-12
+    assert key in begun and begun == sorted(begun, key=lambda n: (len(n), n)) and len(begun) <= 10
+    assert [g["name"] for g in hub.names_starting(amara, key, limit=1)] == [key]
+    for words in ("sop", "", "SOP 11", "x" * 61 + "-1"):
+        assert hub.names_starting(amara, words) == [], words
+    outsider = M(hub, "scribe-agent")
+    assert not hub.may_read(outsider, "Document") and hub.names_starting(outsider, "SOP-11") == []
+
+
 def test_a_wiki_page_never_sits_under_itself(wiki):
     hub, sam = wiki, M(wiki, "sam")
     home, oncall = _page(hub, "Clinic handbook"), _page(hub, "On-call guide")
@@ -6224,9 +6248,12 @@ def test_an_agent_is_mentioned_only_where_it_may_read_and_never_changes_the_text
     lv = hub._live = Live(hub)
     p = next(r for r in hub.records.search("WikiPage", limit=None) if r["title"] == "Backups")
     ref, jo = f"WikiPage/{p['id']}", M(hub, "jo")
+    from practicehub.mentions import mentions_of
+    assert "scribe-agent" not in [m["id"] for m in mentions_of(hub).answerers(ref)]  # the box offers people alone
     with pytest.raises(Invalid):
         lv.comment(jo, ref, "@scribe-agent please look")
     hub.authz.write([("role:wiki-reader", "assignee", member_ref("scribe-agent"))])
+    assert "scribe-agent" in [m["id"] for m in mentions_of(hub).answerers(ref)]  # an agent that answers: said so
     c = lv.comment(jo, ref, "@scribe-agent please look", quote="IT only")
     s = lv.suggest(M(hub, "scribe-agent"), ref, c["id"], "body", "IT only", "nobody")["replies"][-1]
     assert hub.records.read("WikiPage", p["id"])["body"] == p["body"]
@@ -7001,6 +7028,150 @@ def test_today_is_the_practices_date_not_the_servers(hub, monkeypatch):
     finally:
         monkeypatch.delenv("TZ")
         time.tzset()
+
+
+def test_run_today_is_the_day_a_step_or_edge_is_done_not_the_day_its_run_began(quality):
+    """Rule: ``{{run.today}}`` in a step's or an edge's params, and in its conditions, is the practice's date when
+    that step or edge is done (``Engine._live_ctx``), not the day its run began, which the run keeps
+    (``ctx.run.today``). A document put up for review on 2 November and approved on 11 November is in force from
+    the 11th, and due for review a year after that, not after the day its review began."""
+    from test_module_workflows import open_run
+    hub = quality
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    hub.engine._now = _utc(2026, 11, 2, 15, 0)  # 11:00 in Halifax
+    d = hub.create_record(rana, "Document", {"title": "Sterile field", "body": "Keep it sterile.", "owner": "rana"})
+    ref = f"Document/{d['id']}"
+    run = open_run(hub, "dms-review", ref)
+    assert hub.engine.run(run["id"])["ctx"]["run"]["today"] == "2026-11-02"
+    hub.update_record(rana, ref, {"status": "in-review"})
+    hub.engine._now = _utc(2026, 11, 12, 2, 0)  # 22:00 on the 11th in Halifax: the practice's date, not UTC's
+    assert hub.engine._live_ctx(hub.engine.run(run["id"]))["run"]["today"] == "2026-11-11"
+    i = item_for(hub, run, "approve")
+    hub.engine.claim(amara, i)
+    hub.engine.decide(amara, i, "approve")
+    doc = hub.records.read(*ref.split("/", 1))
+    assert doc["status"] == "approved"
+    assert (doc["effective"], doc["review_by"]) == ("2026-11-11", "2027-11-11")
+    assert hub.engine.run(run["id"])["ctx"]["run"]["today"] == "2026-11-02"  # the day it began, as it was
+
+
+def test_a_persons_move_out_of_an_automated_state_heads_what_it_set_going(quality):
+    """Rule: where a person moves a record out of a state its workflow only routes from (approved, Revise), the edge
+    the route then takes is that person's move (``ActivityMixin._moved_by_hand``): its banner is headed by it, with
+    who and when, never as following on from whatever moved the record before ("After “Signed as read”")."""
+    from test_module_workflows import open_run
+    hub = quality
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    d = hub.create_record(rana, "Document", {"title": "Sterile field", "body": "Keep it sterile.", "owner": "rana"})
+    ref = f"Document/{d['id']}"
+    run = open_run(hub, "dms-review", ref)
+    hub.update_record(rana, ref, {"status": "in-review"})
+    i = item_for(hub, run, "approve")
+    hub.engine.claim(amara, i)
+    hub.engine.decide(amara, i, "approve")
+    hub.update_record(rana, ref, {"status": "draft"})  # Revise, by hand
+    moves = hub.record_activity(rana, ref)
+    revised = [m for m in moves if m["edge"] == "revised"][-1]
+    assert revised["after_person"] is True and revised["who"] == "rana" and revised["at"], revised
+    assert hub.db.events.find_one({"seq": revised["seq"]})["action"] == "record.transitioned"
+
+
+READING = '''id = "Reading"
+key = "RDX"
+data_class = "clinical"
+date = "due_on"
+[[field]]
+name = "title"
+[[field]]
+name = "revision"
+type = "number"
+[[field]]
+name = "status"
+type = "choice"
+choices = ["open", "read", "withdrawn"]
+[[field]]
+name = "due_on"
+label = "Due"
+type = "date"
+show = "record.status != 'withdrawn'"
+[[field]]
+name = "readers"
+label = "Who must read it"
+type = "list"
+people = true
+[[field]]
+name = "why_withdrawn"
+label = "Why withdraw it"
+type = "text"
+by = "move"
+[[field]]
+name = "kept_by"
+label = "Kept by"
+by = "workflow"
+[lifecycle]
+field = "status"
+initial = "open"
+[[lifecycle.transition]]
+from = ["open"]
+to = "read"
+label = "Read"
+[[lifecycle.transition]]
+from = ["open"]
+to = "withdrawn"
+label = "Withdraw"
+asks = ["why_withdrawn"]
+'''
+
+
+def test_a_record_shows_each_field_as_its_type_says_of_it(hub):
+    """Rule: a field's ``show`` may be a condition over the record (``schema.shows``): where it does not hold, the
+    record's page, its peek and a list leave the field out, and its date (the type's ``date``) is not the record's date
+    then (``schema.record_date``: when it last changed); the value is kept. A field of role and member ids (``people =
+    true``) reads as the roles' and the people's names. A field only a move or a workflow writes (``by``) is never
+    named under "Not filled in", nor on the edit form. A board grouped by anything but a lifecycle keeps a written
+    value as it is (SOP-110 is not "SOP 110") and says a code in words, and a number on a card says its column."""
+    from practicehub import schema
+    from practicehub.web.server import App
+    from test_view_numbers import _show, _type
+    _type(hub, READING, "Reading")
+    rana = M(hub, "dr-amara")  # a physician: writes and reads clinical records
+    rt, app = hub.record_type("Reading"), App(hub, dev=False)
+    app._local.me = rana
+    kept = hub.create_record(rana, "Reading", {"title": "SOP-110 Complaint handling", "revision": 5, "status": "open",
+                                               "due_on": "2026-12-30", "readers": ["physician", "jo"]})
+    gone = hub.create_record(rana, "Reading", {"title": "SOP-111 Recalls", "due_on": "2026-12-29"})
+    hub.update_record(rana, f"Reading/{gone['id']}", {"status": "withdrawn", "why_withdrawn": "SOP-112 replaced it"})
+
+    def details(rec, **q):
+        page = app.page_record({"me": rana, "query": q, "path": f"/records/Reading/{rec['id']}"}, "Reading", rec["id"])
+        return page, re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", page.split("<table class='kv'>", 1)[1]
+                                                   .split("</table>", 1)[0]))
+    page, shown = details(kept)
+    assert "Due 2026-12-30" in shown and "Physician" in shown and hub.member("jo")["name"] in shown, shown
+    assert "physician" not in shown and " jo " not in f" {shown} "
+    assert "Why withdraw it" not in shown and "Kept by" not in shown  # nobody's to fill in
+    page, shown = details(gone)
+    assert "Due" not in shown and "2026-12-29" not in shown, shown  # withdrawn: why, not by when
+    assert "Why withdraw it SOP-112 replaced it" in shown and "Kept by" not in shown
+    assert "Not filled in Revision, Who must read it" in shown  # anyone may fill those in
+    assert "2026-12-29" not in app.record_words_html(hub.records.read("Reading", gone["id"]))
+    stored = hub.records.read("Reading", gone["id"])
+    assert stored["due_on"] == "2026-12-29"  # kept: only not shown
+    assert schema.record_date(rt, stored) == stored["meta"]["lastUpdated"]
+    assert schema.record_date(rt, hub.records.read("Reading", kept["id"])) == "2026-12-30"
+    listed = app.page_records({"me": rana, "query": {}, "path": "/records/Reading"}, "Reading")
+    assert "2026-12-29" not in listed
+    edit = app.page_record({"me": rana, "query": {"edit": "1"}, "path": f"/records/Reading/{kept['id']}"}, "Reading",
+                           kept["id"])
+    assert 'name="title"' in edit and 'name="why_withdrawn"' not in edit and 'name="kept_by"' not in edit
+    from practicehub.workflows import DefinitionError
+    for cond in ("record.status ==", "no"):  # broken, or reads nothing of the record
+        with pytest.raises(DefinitionError, match="show is true or false, or a condition over record"):
+            schema.parse(READING.replace("show = \"record.status != 'withdrawn'\"", f'show = "{cond}"'))
+    w = _show(hub, "dr-amara", kind="board", type="Reading", group_by="title", columns=["title", "revision", "due_on"])
+    board = re.sub(r"<[^>]+>", " ", app.view_widget({"me": rana, "query": {}, "path": "/"}, rana, w, live=False))
+    assert "SOP-110 Complaint handling" in board and "SOP 110" not in board, board
+    assert "Revision 5" in board and "2026-12-30" in board
 
 
 def test_a_due_time_is_the_right_instant(hub):
@@ -8240,6 +8411,26 @@ def test_a_move_that_does_a_step_gives_the_work_it_sets_going_to_the_people_its_
     run = hub.engine.run(run["id"])
     assert run["steps"]["work"]["state"] == "done"
     assert hub.engine.item(item_for(hub, run, "file"))["assignee"] == "dr-liam"
+
+
+def test_a_step_s_moves_are_a_person_s_by_hand_never_an_agent_s(hub):
+    """Rule: the states an open step lists in ``moves`` (a correction, stepping out: Lost, Doing) are a person's to
+    move the record to, by hand. An agent holding the step's role does the work and makes only the moves of its own
+    edges, by its answer: a hand move to one of them, on the record's page or by an edit, is refused to it in words,
+    even one whose approved profile lets it write records directly. A person with the role makes it as before."""
+    _jobs(hub)
+    amara = M(hub, "dr-amara")
+    hub._create_member(amara, {"id": "job-agent", "kind": "agent", "name": "Job agent", "sponsor": "dr-amara",
+                               "roles": ["physician"], "profile": {"model": "standin", "direct_writes": True}})
+    agent = M(hub, "job-agent")
+    ref, run = _job(hub)
+    for move in (lambda: hub.move_record(agent, ref, "doing"),
+                 lambda: hub.update_record(agent, ref, {"status": "doing"})):
+        with pytest.raises(Denied, match="a person's to do, by hand"):
+            move()
+    assert hub.records.read(*ref.split("/"))["status"] == "open"
+    hub.move_record(amara, ref, "doing")
+    assert hub.records.read(*ref.split("/"))["status"] == "doing"
 
 
 def test_a_move_that_does_a_step_is_judged_on_the_record_it_found_not_on_what_its_own_write_fills(hub):

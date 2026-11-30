@@ -462,6 +462,22 @@ policy owner reviews a module's code and another installs it (`practicehub modul
   the page and gives it a number. A PDF of the page as it is then (standard library, base-14 fonts: Latin-1 text) is
   filed in document control as a new draft that links back to the page, and `dms-review` walks it from there. The
   page is not changed. It needs dms and wiki.
+- **crm**, relationships: organisations and contacts outside the practice, their interactions, follow-ups and
+  enquiries, with consent to commercial messages (CASL). Business data only. It installs alone.
+  - **Enquiries come in** by hand, through the portal's enquiry form (offered once the practice gives its portal's
+    member `enquiry-intake`; see [docs/portal.md](docs/portal.md)), or from the practice's website
+    (`POST /api/events` with `{"type": "crm.enquiry", "data": {...}}`, by a service member holding `enquiry-intake`).
+    Each has who asked, how to reach them, what they asked, when, and their consent.
+  - **An agent reads each one** (`crm-enquiry-read`): what kind it is, which of the practice's services it is about
+    (`[practice.crm] services`), how urgent, whether it looks like spam (with why), whom on file it matches, and a
+    draft reply. It only suggests. Its guard refuses a draft that promises a price, a date or an outcome, or says
+    anything was sent or closed.
+  - **A person works it:** they name its owner, send the reply through the outbox, qualify it, and mark it won or
+    lost. A reply to someone who may not be written to is refused there and the enquiry is Not sent, for its owner to
+    answer another way. The agent makes none of these moves.
+  - **Won opens the work** the practice sets up in `[[practice.crm.won]]` (in the accounting office, the client and
+    the engagement for the service asked about), each record starting its own workflow, and Became points at it. A
+    practice that sets nothing up picks Became by hand.
 
 - **inventory** (after InvenTree): parts and their bills of materials, the lots that hold them (stock items, with
   lot, serial and expiry), the storage locations they are kept in (a tree: site, room, cupboard or fridge), and the
@@ -627,8 +643,10 @@ asked again as that agent: only what its grants let it read), and answers with i
 `POST /api/mentions/<id>/reply {"body"}`, or `POST /api/mentions/<id>/suggest {"field", "find", "text", "body"}` to
 propose a change. Its words show in the thread marked as an agent's; a suggestion changes nothing until a person who
 may change the record accepts it (saved as their change, "Accepted a suggestion from …") or rejects it. An agent that
-may not read the record is not offered in the list as one to pick, and a comment naming it is refused with why. Give an
-agent the wiki's `wiki-reader` role to let it answer there. The track has `mention.created`, `mention.refused`,
+may not read the record is not offered in the list as one to pick, and a comment naming it is refused with why. A
+comment box says an agent answers there only where an active one may read the record, and names them
+(`Mentions.answerers`); elsewhere it offers people alone. Give an agent the wiki's `wiki-reader` role to let it answer
+there (the Ironbound overlay's wiki agent holds it and nothing else). The track has `mention.created`, `mention.refused`,
 `mention.answered` and `suggestion.proposed`/`accepted`/`rejected`. An agent never releases a SOP (the release is a
 person's signature) and never signs.
 

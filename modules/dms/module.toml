@@ -27,7 +27,11 @@ name = "Document control"
 # 8: The Training view's list of every record no longer shows a due date for one read or withdrawn, as if it were
 #  still owed: it says when each was read, or why it was withdrawn; when one is due stays on the boards of what is
 #  still to read.
-version = "8"
+# 9: A revision is in force from the day it is approved, and due for review a year after that, not from the day its
+#  review began. "Who must read it" names the roles and people by name. "Why make it obsolete" is asked only by the
+#  move that proposes it, never on the edit form. A withdrawn training record says why, with no due date. The Training
+#  view keeps a document's number as written (SOP-110) and says a card's revision ("Revision 5").
+version = "9"
 changes = """Document control is where every controlled document lives, the SOPs the wiki used to keep included. A document
 in force has a periodic review: a year after it is approved its owner confirms it is still right (signed) or asks
 for a revision (dms-periodic-review). A document's OpenDocument file is edited together in the browser with
@@ -37,7 +41,7 @@ or people by name): each revision in force asks each of them to read it, a train
 own signature (on the record, or on the document), due in 30 days unless the document says so, then overdue and its
 owner told. Someone given the role later is asked the next morning; a revision replaced or made obsolete before it
 was read withdraws what was waiting. The Training view shows who still has to read what, by when, and what each
-record came to: read on a day, or withdrawn and why."""
+record came to: read on a day, or withdrawn and why. A revision is in force from the day it is approved."""
 summary = "Controlled documents (policies, SOPs, forms) written in OpenDocument, approved, reviewed yearly, read and signed by those who must."
 shortcuts = ["Document"]
 

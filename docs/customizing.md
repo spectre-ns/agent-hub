@@ -111,6 +111,7 @@ Useful `[practice]` settings:
 | `agent_rules` | sentences said to every agent of the practice in its system prompt, such as "You never give tax advice" |
 | `[practice.outbox.<channel>]` | how long a queued message may wait before someone is asked to deliver it by hand |
 | `[practice.<module>]` | what a module the practice runs does for it; see the module's own settings, such as qms's below |
+| `[practice.crm]` | with the crm module: `services`, the services an enquiry may be about (`{value, label}`; the agent picks one or `other`), and `[[practice.crm.won]]`, what a won enquiry opens, in order: `id`, `type`, `when` (over `record`, the enquiry) and `values` (the new record's fields, with `{{record.<field>}}`, `{{enquiry.who}}`, `{{enquiry.consent}}`, `{{enquiry.services}}`, `{{enquiry.year}}`, `{{enquiry.reference}}`, `{{run.today}}` and an earlier one's `{{<id>.reference}}`). Of rules with the same `id`, the first whose `when` holds is opened; Became points at the first record opened, and each starts its own workflow. With none, Became is picked by hand. The accounting office opens a `Business` or an `Individual` and the service's `Engagement` |
 
 A module's settings sit under its id, so an overlay inherits them with the rest of `[practice]`, and they change by a
 reviewed pack upgrade. The quality module's management reviews count CAPAs and audits; `[[practice.qms.review_figures]]`
@@ -270,11 +271,16 @@ label = "Sign out"
 Field types are `string`, `text`, `markdown`, `number`, `boolean`, `date`, `datetime`, `choice`, `member`,
 `reference`, `attachment`, `list`, `object` and `json`. A `markdown` field is formatted text: in it, `[[Its title]]`
 links a record of the same kind by its title, `[[VIS-7]]` any record by its key, and `[[Type/id]]` by its address;
-the record names it back on its Linked tab, and the editor's link box offers both as words are typed. A string field
+the record names it back on its Linked tab, and the editor's link box offers both as words are typed: a key or number
+begun offers first the records whose key, number or identifier starts with it (SOP-11 offers SOP-110, shortest first:
+`Hub.names_starting`), then the records with those words in them. A string field
 people name a record by (a document's number, SOP-014) can say `identifier = true`: `[[SOP-014]]` then links that
 record, and the search box opens it. It need not be unique: of several, the one changed last that the reader may
 find. A `member` field names a person: its picker offers only active people, and a write that puts an agent or a
-service there is refused. Add `agents = true` to a field an agent may be chosen for too (a drafter, say). A type can
+service there is refused. Add `agents = true` to a field an agent may be chosen for too (a drafter, say). A list of
+roles and people by id (who must read a document) says `people = true`: each reads as the role's or the person's
+name. `show = false` keeps a field off the record's page; `show = "record.status != 'withdrawn'"` keeps it off only
+where the condition does not hold (a due date nobody owes once the work is withdrawn): its value is kept. A type can
 extend one of the core's base types
 (`extends = "Subject"` for whoever the practice serves, `extends = "Booking"` for something on the calendar), so the
 core's pages and every module work with it.

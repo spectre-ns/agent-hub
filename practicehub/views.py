@@ -703,6 +703,9 @@ def _words_value(hub, member: dict, rtype: str | None):
                 return mid
         if f["type"] == "reference":
             return ref_words(hub, member, v)
+        if f.get("people") and isinstance(v, str):  # a role or a member, by name
+            kind, words = hub.named_by(v)
+            return f"{words} (role)" if kind == "role" else words
         return v
 
     def value(row: dict, path: str):
@@ -712,12 +715,13 @@ def _words_value(hub, member: dict, rtype: str | None):
         if f is None:
             return _value(row, path)
         # a list: each of its values as its item's field says (``requirements`` of ``requirements.*``, or a list field)
-        item = f if f.get("list") else next((g for g in rt.fields if g["path"] == f["path"] + ".*"), None)
+        item = f if f.get("list") or f.get("people") else next((g for g in rt.fields
+                                                                 if g["path"] == f["path"] + ".*"), None)
         raw = schema.first(row, f["path"])
         if item is not None and isinstance(raw, list):
             said = [one(item, x) for x in raw]
             return ", ".join(str(x) for x in said if x not in (None, "")) or None
-        if f["type"] not in ("reference", "member", "choice"):
+        if f["type"] not in ("reference", "member", "choice") and not f.get("people"):
             return _value(row, f["path"])
         return one(f, _value(row, f["path"]) if f["type"] == "choice" else raw)
     return value

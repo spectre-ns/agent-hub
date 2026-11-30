@@ -194,7 +194,9 @@ def test_the_signer_reads_the_record_and_what_changed_and_each_pass_says_how_the
     amara = token(hub, "dr-amara")
     page = call(server, "GET", f"/items/{i}", amara)[1]  # open work is done on its record's page: it goes there
     assert 'id="work"' in page and "Sharps bins" in page
-    assert "Pass 3" in page and "Say where the bins are" in page and "the pass before ended" in page  # how pass 2 ended
+    # how the 2nd time ended, in a box of its own; which time it is, the status says (never "Pass 3")
+    assert "Say where the bins are" in page and "The time before ended at" in page
+    assert "Pass 3" not in page and "pass before" not in page
     assert "Use the yellow bin by the sink." in page  # the record is the page; beside Decide, what changed in it
     sign = page.split('id="work"')[1]
     assert "What changed since the version in use" in sign and "Use a bin." in sign  # against the approved one

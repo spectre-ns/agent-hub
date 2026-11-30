@@ -575,6 +575,8 @@ class RecordPages:
                     out.append(self.record_link(schema.ref_of(item)) + self._pin_html(f, rec, item))
                 elif f["type"] == "member" and isinstance(item, str):
                     out.append(self.who(item.removeprefix("member:")))
+                elif f.get("people") and isinstance(item, str):  # a role or a member, by name: never an id
+                    out.append(self._named_html(item))
                 elif f["type"] == "datetime" and isinstance(item, str) and self._datetime_words(item):
                     out.append(f'<time datetime="{e(item)}">{e(self._datetime_words(item))}</time>')
                 elif (f["type"] == "choice" and f["path"].endswith(".code") and str(item) not in (f.get("labels") or {})
@@ -589,6 +591,16 @@ class RecordPages:
                 else:
                     out.append(e(str(item)))
         return "<br>".join(out) if out else "<span class='muted'>—</span>"
+
+    def _named_html(self, value: str) -> str:
+        """One value of a ``people = true`` field: a role by its name, marked a role; a member as ``who`` shows
+        them; anything else as written."""
+        kind, words = self.hub.named_by(value)
+        if kind == "role":
+            return f'{e(words)} <span class="muted small">(role)</span>'
+        if kind == "member":
+            return self.who(value.strip())
+        return e(words)
 
     def _table_html(self, f, rows) -> str:
         """A table field's rows as a table: a column's values right-aligned when they are numbers."""
@@ -852,7 +864,7 @@ class RecordPages:
         for f in rt.fields:
             if (f.get("show", True) is False or f.get("advanced") or f in unseen or (lc and f["path"] == lc["path"])
                     or (f["type"] == "list" and any(g["path"] == f["path"] + ".*" for g in rt.fields))
-                    or not self._has_value(f, rec)):
+                    or not self._has_value(f, rec) or not schema.shows(rt, f, rec)):
                 continue
             rows.append((f["label"], self._value_html(f, rec)))
         if not rows:
@@ -1370,7 +1382,8 @@ class RecordPages:
             + f'<td><a href="{e(self.record_href(f"{r.get("resourceType") or rtype}/{r["id"]}"))}">{e(hub.title(r))}</a></td>'
             + kind(r)
             + (f'<td>{self._state_loz(schema.first(r, lc["path"]), rt)}</td>' if lc else "")
-            + "".join(f"<td>{self._value_html(f, r)}</td>" for f in heads) + "</tr>" for r in recs)
+            + "".join(f"<td>{self._value_html(f, r) if schema.shows(rt, f, r) else ''}</td>" for f in heads)
+            + "</tr>" for r in recs)
         table = (f'<div class="tablewrap"><table><tr>' + ("<th>Key</th>" if keyed else "") + f'<th>{e(rt.label)}</th>'
                  + ("<th>Type</th>" if kinds else "") + ("<th>Status</th>" if lc else "")
                  + "".join(f"<th>{e(f['label'])}</th>" for f in heads) + f"</tr>{rows}</table></div>") if recs else (
@@ -1729,6 +1742,16 @@ class RecordPages:
         tone = self._state_tone(st, rt)
         words = rt.state_label(st) if rt is not None else schema.state_words(st)
         return f'<span class="loz {tone}">{e(words)}</span>'
+
+    @staticmethod
+    def _group_words(rt, w, k) -> str:
+        """A board column grouped by something other than a lifecycle, in words: a choice by its label where its field
+        gives one, a code (in-progress) as words, and anything written (a title, AB-12 Roof repair; a name) just
+        as it is."""
+        f = next((x for x in (rt.fields if rt is not None else []) if w["group_by"] in (x["path"], x["name"])), None)
+        if f is not None and f["type"] == "choice" and str(k) in (f.get("labels") or {}):
+            return schema.choice_words(f, k)
+        return schema.state_words(k) if re.fullmatch(r"[a-z0-9][a-z0-9_-]*", str(k)) else str(k)
 
     @staticmethod
     def _state_words(rt, st) -> str:
@@ -2143,10 +2166,11 @@ class RecordPages:
         empty: list = []  # read, a field with nothing in it is not a row: they are named once, below
 
         def row(f):
-            if f in prose or f in unseen:
+            if f in prose or f in unseen or (not req["query"].get("edit") and not schema.shows(rt, f, rec)):
                 return ""
             if not self._has_value(f, rec) and not req["query"].get("edit"):
-                empty.append(f["label"])
+                if schema.written_by(rt, f) == "anyone":  # one only a move or a workflow writes is nobody's to fill in
+                    empty.append(f["label"])
                 return ""
             return f"<tr><th>{e(f['label'])}</th><td>{self._value_html(f, rec)}</td></tr>"
         view = rt.screen("view")
@@ -2381,7 +2405,7 @@ class RecordPages:
             meta.insert(0, '<span class="lozenge editing-flag">Editing</span>')
         else:
             for f in rt.fields:
-                if (f in prose or f.get("show", True) is False or f.get("advanced") or (lc and f["path"] == lc["path"])
+                if (f in prose or not schema.shows(rt, f, rec) or f.get("advanced") or (lc and f["path"] == lc["path"])
                         or f["path"] == rt.parent or (f["type"] == "list"
                                                      and any(g["path"] == f["path"] + ".*" for g in rt.fields))):
                     continue
@@ -2458,8 +2482,10 @@ class RecordPages:
                 if i < len(rows) and rows[i][0] > depth:
                     inner, i = branch(i, depth + 1)
                     opened = " open" if link(r) in nav["open"] else ""
-                    out.append(f'<li><details{opened}><summary><span class="visually-hidden">Show or hide what is under it</span>'
-                               f'</summary>{a(r)}<ul>{inner}</ul></details></li>')
+                    # the page itself is shown folded or not: only what is under it folds away, behind its toggle
+                    out.append(f'<li class="branch">{a(r, "branch")}<details{opened}><summary><span class="visually-hidden">'
+                               f'Show or hide the pages under {e(hub.title(r))}</span></summary><ul>{inner}</ul>'
+                               f'</details></li>')
                 else:
                     out.append(f"<li>{a(r, 'leaf')}</li>")
             return "".join(out), i
@@ -3026,11 +3052,12 @@ class RecordPages:
                 counts = {k: counts.get(k, 0) for k in groups}
             back = self.here(req)
             srt = hub.record_type(w["type"]) if w["source"] == "records" and w.get("type") else None
-            if not (srt and srt.lifecycle and w["group_by"] in (srt.lifecycle["path"], srt.lifecycle.get("field"))):
-                srt = None  # grouped by something else: its values as they are, in words
+            lifecycle = bool(srt and srt.lifecycle and w["group_by"] in (srt.lifecycle["path"],
+                                                                         srt.lifecycle.get("field")))
+            named = (lambda k: self._state_words(srt, k)) if lifecycle else (lambda k: self._group_words(srt, w, k))
             cols = "".join(
-                f'<section class="col" data-col="{e(k)}" aria-label="{e(self._state_words(srt, k))}"><header>'
-                f'<span class="col-name">{e(self._state_words(srt, k))}</span>'
+                f'<section class="col" data-col="{e(k)}" aria-label="{e(named(k))}"><header>'
+                f'<span class="col-name">{e(named(k))}</span>'
                 f'<span class="n">{counts[k]}</span></header>'
                 + "".join(self._view_tile(w, r, moving, back, me) for r in rows) + "</section>"
                 for k, rows in groups.items())
@@ -3110,7 +3137,12 @@ class RecordPages:
     def _view_tile(self, w, r, moving=None, back: str = "", me=None) -> str:
         cols = w["columns"] or [{"label": "Title", "path": "title"}]
         first = w["value"](r, cols[0]["path"])
-        rest = " · ".join(self._cell_words(x) for x in (w["value"](r, c["path"]) for c in cols[1:]) if x not in (None, ""))
+
+        def said(c, x):  # a bare number on a card says what it counts by its column: "Revision 5", never "5"
+            words = self._cell_words(x)
+            number = isinstance(x, (int, float, decimals.Decimal)) and not isinstance(x, bool)
+            return f"{c['label']} {words}" if number and c.get("label") else words
+        rest = " · ".join(said(c, x) for c, x in ((c, w["value"](r, c["path"])) for c in cols[1:]) if x not in (None, ""))
         inner = (f'<div class="t">{e(self._cell_words(first) or r.get("id", ""))}</div>'
                  + (f'<div class="about">{e(rest)}</div>' if rest else ""))
         if not moving:

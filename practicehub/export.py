@@ -249,6 +249,9 @@ def _item_words(hub, member, f, item) -> str:
             return mid
     if f and f["type"] == "attachment" and isinstance(item, dict):
         return str(item.get("name") or item.get("title") or "file")
+    if f and f.get("people") and isinstance(item, str):  # a role or a member, by name
+        kind, words = hub.named_by(item)
+        return f"{words} (role)" if kind == "role" else words
     ref = schema.ref_of(item)
     if ref and (not isinstance(item, dict) or set(item) <= {"reference", "display", "type"}):
         return ref_words(hub, member, ref)
