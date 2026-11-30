@@ -28,6 +28,7 @@ id = "read"
 title = "Read the document and sign that you understood it"
 kind = "task"
 assign_to = "{{record.trainee}}"   # no role: their own reading, which nobody takes over or does for them
+due = "{{record.due_on}}"   # by the record's own Due date (the end of that day), as the Training view says
 when = "record.status in ['assigned', 'overdue']"   # withdrawn (replaced or made obsolete): nothing left to read
 moves = ["overdue", "withdrawn"]   # made by other runs while it waits: late, or withdrawn
 context = ["record:documents"]

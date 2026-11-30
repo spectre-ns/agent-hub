@@ -6,7 +6,7 @@ itself). Not read by its due date it is overdue and the document's owner is told
 made obsolete, before it was read withdraws what was waiting; someone given a role later is asked the next morning.
 Agents and services are never asked."""
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -102,6 +102,29 @@ def test_a_document_says_how_long_its_readers_have(dms):
     hub = dms
     ref = _in_force(hub, "Spill kit", ["noor"], training_days=7)
     assert _one(hub, ref, "noor")["due_on"] == (hub.engine.now().date() + timedelta(days=7)).isoformat()
+
+
+def test_a_reading_is_due_by_its_training_records_due_date(dms):
+    """The reading's work is due when its record says (dms-training's read: ``due = "{{record.due_on}}"``), at the end
+    of that day in the practice: Your work and the record's page show when it is due, and that it is late after."""
+    from practicehub import clock
+    from practicehub import workflows as wfmod
+    hub = dms
+    ref = _in_force(hub, "Spill kit", ["noor"], training_days=7)
+    rec = _one(hub, ref, "noor")
+    run = open_run(hub, "dms-training", rec["ref"])
+    item = hub.engine.item(item_for(hub, run, "read"))
+    tz = hub.engine.zone()
+    end = clock.utc(datetime.fromisoformat(rec["due_on"] + "T23:59:00"), tz)
+    assert item["assignee"] == "noor" and item["due_at"] == clock.stamp(end, tz)
+    wf, _ = hub.workflow("dms-training", run["version"])
+    assert wfmod.due_words(wf.step("read").due, {"due_on": "Due"}) == "by the date in Due"
+    # the morning after, the clock finds it late, as the record's own sweep does: the reading is still hers alone
+    day = date.fromisoformat(rec["due_on"]) + timedelta(days=1)
+    assert item["id"] in hub.engine.tick(datetime(day.year, day.month, day.day, 7, 0))["overdue"]
+    assert hub.records.read(*rec["ref"].split("/", 1))["status"] == "overdue"
+    late = hub.engine.item(item["id"])
+    assert late["assignee"] == "noor" and late["status"] == "open"
 
 
 def test_training_records_are_made_only_by_document_control(dms):
