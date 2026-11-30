@@ -1,0 +1,127 @@
+# One person's training on one revision of a controlled document (ISO 13485 6.2, kept as a record, 4.2.5): they were
+# asked to read it when it came into force, by when, and whether they signed that they read and understood it. One
+# record per person per revision, made by document control (the dms.ask-trainees action) for each active person the
+# document's "Who must read it" names who has not signed that revision; never made by hand, and never for an agent or
+# a service. Its workflow (dms-training) gives the reading to that person alone. Only they complete it, with their own
+# signature: on this record ("Read and understood", stamped with who signed and when, and refused to anyone but the
+# trainee), or on the document itself (its "I have read and understood this document" signature completes their open
+# record for that revision, by that signature). Not read by its due date, it is overdue and the document's owner (or a
+# document controller) is told. A revision replaced or made obsolete before they read it withdraws the record; they are
+# asked to read the new revision instead. Completed and withdrawn records are final: the evidence is kept as it is.
+id = "TrainingRecord"
+key = "TRN"
+label = "Training record"
+plural = "Training records"
+data_class = "documents"
+date = "due_on"
+flag = "status"
+order = 20
+workflow = { id = "dms-training", when = "record.status in ['assigned', 'overdue']" }
+title = "{document_title}[, revision {revision}][: {trainee_name}]"
+# one record per person per revision: asked again, a person who has one is not asked twice
+unique = [["document", "revision", "trainee"]]
+summary = "One person's reading of one revision of a controlled document, signed as understood."
+
+[[field]]
+name = "document"
+type = "reference"
+target = ["Document"]
+by = "workflow"
+
+[[field]]
+name = "revision"
+type = "number"
+by = "workflow"
+help = "the revision of the document they are to read"
+
+[[field]]
+name = "trainee"
+label = "Who reads it"
+type = "member"
+by = "workflow"
+
+[[field]]
+name = "asked_as"
+label = "Asked as"
+by = "workflow"
+help = "why they must read it: the role the document names that they hold, or that it names them"
+
+[[field]]
+name = "due_on"
+label = "Due"
+type = "date"
+by = "workflow"
+
+# the document and the person as they were named when it was asked (its title, and the lists of training, say them)
+[[field]]
+name = "document_title"
+label = "Document title"
+by = "workflow"
+show = false
+
+[[field]]
+name = "trainee_name"
+label = "Name"
+by = "workflow"
+show = false
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["assigned", "overdue", "completed", "withdrawn"]
+
+[[field]]
+name = "completed_by"
+label = "Signed by"
+type = "member"
+
+[[field]]
+name = "completed_on"
+label = "Read on"
+type = "date"
+
+[[field]]
+name = "withdrawn_because"
+label = "Withdrawn because"
+type = "text"
+by = "workflow"
+
+# Document control makes each one, with who reads which revision of what: a field only a workflow sets is not
+# "required" (a person could not give it), so this check is what keeps a record that says none of it from being filed.
+[[check]]
+must = "record.document != null and record.revision != null and record.trainee != null"
+message = "a training record names the document, its revision and who reads it: document control makes it"
+
+[lifecycle]
+field = "status"
+initial = "assigned"
+final = ["completed", "withdrawn"]   # the evidence stays as it is: a later revision is a record of its own
+# the two its workflow holds no work in (made by other runs while the reading waits, or ends): its states name the rest
+labels = { overdue = "Overdue", withdrawn = "Withdrawn" }
+tones = { overdue = "attention", withdrawn = "ended" }
+
+[[lifecycle.transition]]
+from = ["assigned"]
+to = "overdue"
+label = "Overdue"
+by = "workflow"   # the morning after its due date (dms-training-due)
+
+# The trainee's own signature: on this record's page, or on the document (dms-read-signed makes this move by that
+# signature). The move's check keeps it theirs: a signature by anyone else does not complete it.
+[[lifecycle.transition]]
+from = ["assigned", "overdue"]
+to = "completed"
+label = "Read and understood"
+sign = "I have read and understood this document"
+stamp = ["completed_by", "completed_on"]
+confirm = "Sign only once you have read this revision of the document in full."
+[[lifecycle.transition.check]]
+must = "record.completed_by == record.trainee"
+message = "only the person asked to read it signs their own training record: nobody signs for another"
+
+[[lifecycle.transition]]
+from = ["assigned", "overdue"]
+to = "withdrawn"
+label = "Withdraw"
+by = "workflow"   # the revision was replaced, or the document made obsolete, before it was read
+requires = ["withdrawn_because"]

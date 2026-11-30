@@ -392,6 +392,13 @@ policy owner reviews a module's code and another installs it (`practicehub modul
     document numbers the next revision; making it obsolete is a controller's signed decision.
   - **Periodic review:** a year after approval, `dms-periodic-review` asks its owner to sign that it is still right
     or to ask for a revision, which the document's own workflow opens. Staff sign that they have read it.
+  - **Training:** a document may name who must read it (`trainees`: roles, or people). When a revision comes into
+    force, each active person it names who has not signed that revision gets a training record (TRN) of their own,
+    walked by `dms-training` and done only by their own signature, on the record or on the document. Agents and
+    services are never asked. It is due in 30 days unless the document says (`training_days`). Not read by then, it
+    is overdue and the document's owner is told. A revision replaced, or a document made obsolete, before someone
+    read it withdraws their record, and they are asked to read the new revision. Someone given a role later is asked
+    the next morning. The Training view shows what is still to read, by person, by document and by role.
 - **qms**, quality: corrective and preventive actions that send the documents they change back for review. It needs
   dms.
   - **Internal audits:** an audit is planned against controlled documents, carried out by its lead auditor and

@@ -1,0 +1,22 @@
+id = "dms-training-due"
+title = "Training not read by its due date"
+summary = """Each morning, a training record still not read after its due date is overdue: the document's owner (or a
+document controller) is told, and the person asked to read it is reminded. The reading stays theirs."""
+record = "TrainingRecord"
+
+# A sweep, started by the clock: the record's own workflow (dms-training) is waiting for its trainee's signature, and
+# lets this move through (its step's moves). Its [start] has automations and no state to enter, so the run ends once
+# they have run. A wait cannot watch the calendar on its own, so the sweep is what turns a due date into a change.
+
+[trigger]
+schedule = "daily 06:30"
+for_each = "TrainingRecord"
+where = "record.status == 'assigned' and record.due_on != null and record.due_on < run.today"
+
+[start]
+label = "Not read by its due date"
+
+[[start.do]]
+id = "overdue"
+title = "Mark it overdue and tell the document's owner"
+action = "dms.training-overdue"

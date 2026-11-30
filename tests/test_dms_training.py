@@ -1,0 +1,279 @@
+"""Document control keeps training records (ISO 13485 6.2, kept as records 4.2.5): a document says who must read it
+(``trainees``: roles, or people by name). When a revision comes into force each active person it names, or who holds
+a role it names, and has not signed that revision is asked to read it: one TrainingRecord per person per revision,
+walked by dms-training, its work theirs alone and done only by their own signature (on the record, or on the document
+itself). Not read by its due date it is overdue and the document's owner is told; a revision replaced, or a document
+made obsolete, before it was read withdraws what was waiting; someone given a role later is asked the next morning.
+Agents and services are never asked."""
+
+from datetime import datetime, timedelta
+
+import pytest
+
+from conftest import M, item_for, snapshot_onto
+from practicehub.hub import Denied, Invalid
+from test_module_workflows import install, items_of, open_run, runs, step_state
+
+READ = "I have read and understood this document"
+
+
+@pytest.fixture
+def dms(hub):
+    def build(h):
+        install(h, "dms")
+        next(m for m in h.pack.modules if m.id == "dms").module.demo(h)
+    snapshot_onto(hub, "dms-training", build, modules=["dms"])
+    return hub
+
+
+def _in_force(hub, title, trainees, **more):
+    """A document owned by rana, written by her and approved by dr-amara: its first revision is in force."""
+    rana = M(hub, "rana")
+    d = hub.create_record(rana, "Document", {"title": title, "body": "Read it all.", "owner": "rana",
+                                             **({"trainees": trainees} if trainees is not None else {}), **more})
+    ref = f"Document/{d['id']}"
+    _approve(hub, ref)
+    return ref
+
+
+def _approve(hub, ref):
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    run = open_run(hub, "dms-review", ref)
+    hub.update_record(rana, ref, {"status": "in-review"})
+    i = item_for(hub, run, "approve")
+    hub.engine.claim(amara, i)
+    hub.engine.decide(amara, i, "approve")
+    assert hub.records.read(*ref.split("/", 1))["status"] == "approved"
+    return run
+
+
+def _trainings(hub, ref, **where):
+    """{trainee: record} of the document's training records (with ``ref``), those matching ``where``."""
+    refs = [r["from_ref"] for r in hub.db.links.find({"to_ref": ref, "rel": "document"})
+            if r["from_ref"].startswith("TrainingRecord/")]
+    out = {}
+    found = [(r, hub.records.read(*r.split("/", 1))) for r in refs]
+    # in the order they were made: by their key's number (TRN-1, TRN-2...), not by their ids
+    for r, rec in sorted(found, key=lambda x: int(str(x[1]["meta"]["key"]).rsplit("-", 1)[1])):
+        if all(rec.get(k) == v for k, v in where.items()):
+            out.setdefault(rec["trainee"], []).append({**rec, "ref": r})
+    return out
+
+
+def _one(hub, ref, who, **where):
+    got = _trainings(hub, ref, trainee=who, **where).get(who) or []
+    assert len(got) == 1, f"{len(got)} training records for {who} on {ref} ({where})"
+    return got[0]
+
+
+def _notices(hub, to, words):
+    return [r for r in hub.db.items.find({"kind": "notice", "assignee": to}) if words in (r.get("title") or "")]
+
+
+# -------------------------------------------------------------------------------------------------- asked to read it
+def test_a_revision_coming_into_force_asks_each_person_it_names_and_never_an_agent_or_a_service(dms):
+    hub = dms
+    ref = _in_force(hub, "Cold chain", ["billing", "noor", "lab-interface", "intake-agent", "no-such-one"])
+    got = _trainings(hub, ref)
+    # billing is held by sam and by the billing agent; lab-interface by the lab feed (a service); intake-agent is an
+    # agent named by name: only the people are asked, each once
+    assert sorted(got) == ["noor", "sam"]
+    today = hub.engine.now().date()
+    sam, noor = got["sam"][0], got["noor"][0]
+    assert sam["asked_as"] == "Billing" and noor["asked_as"] == "Named on the document"
+    for rec, name in ((sam, "Sam"), (noor, "Noor")):
+        assert rec["status"] == "assigned" and rec["revision"] == 0 and rec["document"] in (ref, {"reference": ref})
+        assert rec["due_on"] == (today + timedelta(days=30)).isoformat()   # 30 days, the module's
+        assert rec["document_title"] == "Cold chain" and rec["trainee_name"].startswith(name)
+    # each reading is walked by its own run, one item, given to that person alone: nobody else, no agent, takes it
+    run = open_run(hub, "dms-training", sam["ref"])
+    (item,) = items_of(hub, run)
+    assert item["assignee"] == "sam" and not item["role"] and step_state(hub, run, "read") == "active"
+    for other in ("rana", "billing-agent", "noor"):
+        with pytest.raises(Denied):
+            hub.engine.claim(M(hub, other), item["id"])
+    assert not hub.engine.may_reassign(M(hub, "rana"), hub.engine.item(item["id"]))
+    # a document that names nobody asks nobody, as before
+    plain = _in_force(hub, "Plain", None)
+    assert not _trainings(hub, plain)
+
+
+def test_a_document_says_how_long_its_readers_have(dms):
+    hub = dms
+    ref = _in_force(hub, "Spill kit", ["noor"], training_days=7)
+    assert _one(hub, ref, "noor")["due_on"] == (hub.engine.now().date() + timedelta(days=7)).isoformat()
+
+
+def test_training_records_are_made_only_by_document_control(dms):
+    hub = dms
+    ref = _in_force(hub, "Fridge log", ["noor"])
+    with pytest.raises((Denied, Invalid)):   # its fields are document control's: nobody files one by hand
+        hub.create_record(M(hub, "rana"), "TrainingRecord", {"document": ref, "revision": 0, "trainee": "jo",
+                                                              "status": "assigned"})
+    rec = _one(hub, ref, "noor")
+    with pytest.raises((Denied, Invalid)):   # nor moves it on, but by the trainee's signature
+        hub.update_record(M(hub, "rana"), rec["ref"], {"status": "overdue"})
+    with pytest.raises((Denied, Invalid)):
+        hub.update_record(M(hub, "rana"), rec["ref"], {"status": "withdrawn", "withdrawn_because": "no"})
+
+
+# ----------------------------------------------------------------------------------------- done by their signature
+def test_only_the_trainee_completes_their_training_and_only_by_their_own_signature(dms):
+    hub = dms
+    ref = _in_force(hub, "Needle stick", ["billing"])
+    rec = _one(hub, ref, "sam")
+    run = open_run(hub, "dms-training", rec["ref"])
+    item = item_for(hub, run, "read")
+    with pytest.raises(Invalid, match="signed"):   # the queue does not sign for them: they sign on the record's page
+        hub.engine.complete(M(hub, "sam"), item, {})
+    with pytest.raises(Denied, match="Sam Comeau holds"):   # a document controller does not sign for sam: it is his
+        hub.move_record(M(hub, "rana"), rec["ref"], "completed", signature=READ)
+    with pytest.raises((Denied, Invalid)):   # agents never sign
+        hub.move_record(M(hub, "billing-agent"), rec["ref"], "completed", signature=READ)
+    with pytest.raises(Invalid):   # it is signed with its meaning
+        hub.move_record(M(hub, "sam"), rec["ref"], "completed")
+    assert hub.records.read(*rec["ref"].split("/", 1))["status"] == "assigned"
+    hub.move_record(M(hub, "sam"), rec["ref"], "completed", signature=READ)
+    done = hub.records.read(*rec["ref"].split("/", 1))
+    assert done["status"] == "completed" and done["completed_by"] == "sam"
+    assert done["completed_on"] == hub.engine.now().date().isoformat()
+    run = hub.engine.run(run["id"])
+    assert run["status"] == "completed" and run["steps"]["read"]["state"] == "done"
+    assert len(items_of(hub, run)) == 1
+    moved = hub.db.events.find_one({"action": "record.transitioned", "subject": rec["ref"], "data.to": "completed"})
+    assert moved["actor"] == "sam"
+    with pytest.raises((Denied, Invalid)):   # kept as it is: the evidence
+        hub.update_record(M(hub, "rana"), rec["ref"], {"completed_on": "2020-01-01"})
+
+
+def test_signing_the_document_itself_as_read_completes_the_readers_training_for_that_revision(dms):
+    hub = dms
+    ref = _in_force(hub, "Hand hygiene", ["nurse"])
+    rec = _one(hub, ref, "noor")
+    seq = hub.sign_record(M(hub, "noor"), ref, READ)["event"]
+    done = hub.records.read(*rec["ref"].split("/", 1))
+    assert done["status"] == "completed" and done["completed_by"] == "noor"
+    moved = hub.db.events.find_one({"action": "record.transitioned", "subject": rec["ref"], "data.to": "completed"})
+    assert moved["actor"] == "noor"   # moved as her, by her own signature on the document
+    signed = runs(hub, "dms-read-signed", ref)
+    assert len(signed) == 1 and signed[0]["status"] == "completed" and signed[0]["started_by"] == "noor"
+    (reading,) = runs(hub, "dms-training", rec["ref"])
+    assert reading["status"] == "completed" and reading["steps"]["read"]["state"] == "done"
+    assert moved["cause"] == seq or hub.db.events.get(moved["cause"])["cause"] == seq   # made by that signature
+    # someone not asked may sign it too: nothing is made or moved for them
+    hub.sign_record(M(hub, "dr-liam"), ref, READ)
+    assert sorted(_trainings(hub, ref)) == ["noor"]
+    assert all(r["status"] == "completed" for r in runs(hub, "dms-read-signed", ref))
+
+
+def test_a_signature_made_otherwise_completes_no_training(dms):
+    """record.update by_signature moves a record only through a move signed with the meaning of the signature that
+    started the run, as its signer; the trainee's record is theirs, so another's signature on the document does not
+    complete it."""
+    hub = dms
+    ref = _in_force(hub, "Waste", ["noor"])
+    rec = _one(hub, ref, "noor")
+    hub.sign_record(M(hub, "jo"), ref, READ)   # jo was not asked: noor's reading is still hers
+    assert hub.records.read(*rec["ref"].split("/", 1))["status"] == "assigned"
+
+
+# -------------------------------------------------------------------------------------- a new revision, made obsolete
+def test_a_new_revision_withdraws_what_was_not_read_and_asks_everyone_to_read_it(dms):
+    hub = dms
+    rana = M(hub, "rana")
+    ref = _in_force(hub, "Autoclave", ["billing", "noor"])
+    first = {who: rows[0] for who, rows in _trainings(hub, ref).items()}
+    hub.sign_record(M(hub, "noor"), ref, READ)   # noor read revision 0; sam did not
+    hub.update_record(rana, ref, {"status": "draft"})   # revision 1 is written: revision 0 is still in force
+    assert hub.records.read(*ref.split("/", 1))["revision"] == 1
+    assert hub.records.read(*first["sam"]["ref"].split("/", 1))["status"] == "assigned"
+    _approve(hub, ref)
+    old = hub.records.read(*first["sam"]["ref"].split("/", 1))
+    assert old["status"] == "withdrawn" and "revision 1" in old["withdrawn_because"]
+    assert not runs(hub, "dms-training", first["sam"]["ref"], "running")   # its reading is over
+    assert hub.records.read(*first["noor"]["ref"].split("/", 1))["status"] == "completed"   # what was read is kept
+    for who in ("sam", "noor"):   # both read the new revision
+        new = _one(hub, ref, who, revision=1)
+        assert new["status"] == "assigned"
+        assert open_run(hub, "dms-training", new["ref"])
+    # asked again (the morning's sweep), nobody is asked twice
+    hub.engine.tick(_morning(hub, 1))
+    assert {w: len(rows) for w, rows in _trainings(hub, ref, revision=1).items()} == {"sam": 1, "noor": 1}
+
+
+def test_making_a_document_obsolete_withdraws_the_training_still_waiting_and_keeps_what_was_read(dms):
+    hub = dms
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    ref = _in_force(hub, "Old fax", ["noor", "jo"])
+    hub.sign_record(M(hub, "noor"), ref, READ)
+    hub.update_record(rana, ref, {"status": "retiring", "obsolete_reason": "We no longer fax"})
+    g = item_for(hub, open_run(hub, "dms-review", ref), "retire")
+    hub.engine.claim(amara, g)
+    hub.engine.decide(amara, g, "obsolete")
+    jo, noor = _one(hub, ref, "jo"), _one(hub, ref, "noor")
+    assert jo["status"] == "withdrawn" and jo["withdrawn_because"] == "the document was made obsolete"
+    assert noor["status"] == "completed"
+    assert not runs(hub, "dms-training", jo["ref"], "running")
+
+
+# ------------------------------------------------------------------------------------------------- overdue, the clock
+def _morning(hub, days):
+    day = hub.engine.now().date() + timedelta(days=days)
+    return datetime(day.year, day.month, day.day, 7, 0)
+
+
+def test_training_not_read_by_its_due_date_is_overdue_and_the_documents_owner_is_told(dms):
+    hub = dms
+    ref = _in_force(hub, "Eye wash", ["noor"], training_days=5)
+    rec = _one(hub, ref, "noor")
+    hub.engine.tick(_morning(hub, 5))   # due today: not yet overdue
+    assert hub.records.read(*rec["ref"].split("/", 1))["status"] == "assigned"
+    hub.engine.tick(_morning(hub, 6))
+    late = hub.records.read(*rec["ref"].split("/", 1))
+    assert late["status"] == "overdue"
+    assert _notices(hub, "rana", "Training overdue")   # the document's owner is told
+    assert _notices(hub, "noor", "Overdue: read")      # and she is reminded
+    run = open_run(hub, "dms-training", rec["ref"])   # the reading is still hers
+    item = hub.engine.item(item_for(hub, run, "read"))
+    assert item["assignee"] == "noor" and step_state(hub, run, "read") == "active"
+    hub.engine.tick(_morning(hub, 7))   # told once
+    assert len(_notices(hub, "rana", "Training overdue")) == 1
+    hub.move_record(M(hub, "noor"), rec["ref"], "completed", signature=READ)   # read late, still read
+    assert hub.records.read(*rec["ref"].split("/", 1))["status"] == "completed"
+    assert hub.engine.run(run["id"])["status"] == "completed"
+
+
+def test_whoever_is_given_a_role_later_is_asked_the_next_morning_unless_they_signed_it(dms):
+    hub = dms
+    rana = M(hub, "rana")
+    ref = _in_force(hub, "Triage", ["nurse"])
+    assert sorted(_trainings(hub, ref)) == ["noor"]
+    hub.sign_record(M(hub, "dr-liam"), ref, READ)   # he read it before he was a nurse
+    for who in ("jo", "dr-liam"):
+        hub.set_roles(rana, who, [*M(hub, who)["roles"], "nurse"])
+        if hub.role_request(who):   # beyond the practice manager's own reach: a second policy owner gives it
+            hub.approve_roles(M(hub, "dr-amara"), who)
+        assert "nurse" in M(hub, who)["roles"]
+    hub.engine.tick(_morning(hub, 1))
+    got = _trainings(hub, ref)
+    assert sorted(got) == ["jo", "noor"]   # dr-liam signed this revision already; an agent is never asked
+    jo = got["jo"][0]
+    assert jo["asked_as"] == "Nurse" and jo["revision"] == 0
+    assert jo["due_on"] == (_morning(hub, 1).date() + timedelta(days=30)).isoformat()
+    assert open_run(hub, "dms-training", jo["ref"])
+
+
+# ---------------------------------------------------------------------------------------------------- the view
+def test_the_training_view_shows_what_is_still_to_read_by_person_document_and_role(dms):
+    hub = dms
+    ref = _in_force(hub, "Masks", ["billing", "noor"])
+    hub.sign_record(M(hub, "noor"), ref, READ)
+    from practicehub import views as viewmod
+    w = {x["title"]: x for x in viewmod.compute(hub, M(hub, "rana"), hub.view("dms-training"))}
+    assert w["Still to read"]["total"] == 1 and w["Overdue"]["total"] == 0   # sam's; noor read it
+    assert w["Still to read, by role"]["counts"] == {"Billing": 1}
+    assert list(w["Still to read, by person"]["groups"]) == ["Sam Comeau"]
+    assert list(w["Still to read, by document"]["groups"]) == ["Masks"]
+    assert sorted(r["trainee"] for r in w["Training records, by document"]["rows"]) == ["noor", "sam"]
+    signed = w["Signed as read"]["rows"]
+    assert [(r["by"], r["record"]) for r in signed] == [("noor", ref)]

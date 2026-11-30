@@ -8477,6 +8477,139 @@ def test_a_step_whose_move_is_signed_is_refused_on_its_item_and_done_by_the_sign
     assert hub.records.read(*ref.split("/", 1))["status"] == "approved"
 
 
+# ------------------------------------------------------------ a task with assign_to and no role: one person's own work
+OWN_WORK = """id = "own-reading"
+title = "Read the policy"
+record = "Patient"
+[trigger]
+starters = ["front-desk"]
+[[input]]
+name = "who"
+required = true
+[start]
+to = "asked"
+[[state]]
+id = "asked"
+[[state.work]]
+id = "read"
+title = "Read the policy and say so"
+kind = "task"
+assign_to = "{{input.who}}"
+[[state.work.fields]]
+name = "note"
+type = "text"
+[[edge]]
+id = "read"
+from = "asked"
+to = "read"
+[[state]]
+id = "read"
+"""
+
+
+def test_a_task_with_no_role_is_its_one_persons_own_work_and_nobody_else_does_it(hub):
+    """Rule: a task with ``assign_to`` and no ``role`` is that one person's own work (``workflows.parse``,
+    ``Engine._route``, ``Engine.eligibility``, ``Engine.may_reassign``): it goes to them when they are an active
+    person; nobody else takes it, does it or is given it, and no agent ever does; it has no ``escalate_to`` or
+    ``people_role``. A task with neither a role nor ``assign_to``, and a gate with no role, are refused as before. When
+    the one it names is not an active person here (an agent, say), it is raised, never left to wait unseen
+    (``Engine._nobody_holds``)."""
+    from practicehub import workflows as wfmod
+    from practicehub.workflows import DefinitionError
+    assert not wfmod.parse(OWN_WORK).step("read").role
+    for bad, says in ((OWN_WORK.replace('assign_to = "{{input.who}}"\n', ""), "say which role does this step"),
+                      (OWN_WORK.replace('assign_to = "{{input.who}}"\n',
+                                        'assign_to = "{{input.who}}"\ndue = "2d"\nescalate_to = "practice-manager"\n'),
+                       "no escalate_to or people_role"),
+                      (OWN_WORK.replace('assign_to = "{{input.who}}"\n',
+                                        'assign_to = "{{input.who}}"\npeople_role = "nurse"\n'),
+                       "no escalate_to or people_role"),
+                      (OWN_WORK.replace('kind = "task"', 'kind = "gate"\nsigner = "person"\nmeaning = "I read it"'),
+                       "say which role does this step")):
+        with pytest.raises(DefinitionError) as exc:
+            wfmod.parse(bad)
+        assert any(says in p for p in exc.value.problems), (says, exc.value.problems)
+    jo, rana, noor = M(hub, "jo"), M(hub, "rana"), M(hub, "noor")
+    w = hub.propose_workflow(jo, OWN_WORK, "own reading")
+    hub.approve_workflow(rana, "own-reading", w["version"])
+    run = hub.engine.start(jo, "own-reading", record=_patient(hub), inputs={"who": "noor"})
+    item = hub.engine.item(item_for(hub, hub.engine.run(run["id"]), "read"))
+    assert item["assignee"] == "noor" and not item["role"]
+    for other in ("jo", "rana", "dr-amara", "clinical-admin-agent"):
+        ok, why = hub.engine.eligibility(M(hub, other), item)
+        assert not ok and why in ("it is assigned to someone else", "it is one person's own work: only they do it")
+        assert not hub.engine.may_reassign(M(hub, other), item)   # a policy owner included: it is not moved to another
+    with pytest.raises((Denied, Invalid)):
+        hub.engine.complete(rana, item["id"], {"note": "read for her"})
+    assert hub.engine.eligibility(noor, item)[0]
+    hub.engine.complete(noor, item["id"], {"note": "Clear"})
+    assert hub.engine.run(run["id"])["status"] == "completed"
+    run = hub.engine.start(jo, "own-reading", record=_patient(hub), inputs={"who": "scribe-agent"})
+    item = hub.engine.item(item_for(hub, hub.engine.run(run["id"]), "read"))
+    assert item["assignee"] is None and not item["role"]   # an agent named: nobody is given it
+    assert not hub.engine.eligibility(M(hub, "scribe-agent"), item)[0] and not hub.engine.eligibility(noor, item)[0]
+    assert hub.db.events.find_one({"action": "item.unstaffed", "subject": f"item:{item['id']}"})   # and it is raised
+
+
+# ------------------------------------------- a record's signature heard by a workflow, and a move made by that signature
+JOB_SIGNED = """id = "job-signed"
+title = "A job signed as approved"
+record = "Job"
+[trigger]
+event = "record.signed:Job"
+when = "event.meaning == 'Approved' and event.by != ''"
+[start]
+label = "Signed"
+[[start.do]]
+id = "move"
+title = "Approve it by that signature"
+action = "record.update"
+[start.do.params]
+ref = "{{run.record}}"
+by_signature = true
+[start.do.params.set]
+status = "approved"
+"""
+
+
+def test_a_signature_on_a_record_starts_the_workflows_that_listen_and_may_make_its_signed_move(hub):
+    """Rule: a person's signature on a record's page (``Hub.sign_record``) is the event ``record.signed:<Type>``
+    (``Engine.on_record``), with ``event.meaning``, ``event.by``, ``event.seq`` and ``event.version`` for
+    ``trigger.when``. A run it started may make a signed move by that signature (``record.update`` with
+    ``by_signature = true``: ``_move_by_signature``): as the signer, through a transition signed with the
+    signature's meaning, setting the state field and nothing else. A run no signature started makes no such move,
+    nor one through a transition signed otherwise, nor one that sets other fields."""
+    from practicehub import engine as engmod
+    _jobs(hub, walked=False)
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    for src in (JOB_SIGNED, JOB_SIGNED.replace('id = "job-signed"', 'id = "job-by-hand"').replace(
+            '[trigger]\nevent = "record.signed:Job"\nwhen = "event.meaning == \'Approved\' and event.by != \'\'"',
+            '[trigger]\nstarters = ["physician"]')):
+        w = hub.propose_workflow(rana, src, "signed")
+        hub.approve_workflow(amara, src.split('"')[1], w["version"])
+    ref = f"Job/{hub.create_record(amara, 'Job', {'title': 'Fix the autoclave'})['id']}"
+    hub.move_record(amara, ref, "doing")
+    hub.move_record(amara, ref, "done", {"outcome": "New seal fitted"})
+    by_hand = hub.engine.start(amara, "job-by-hand", record=ref)   # no signature started it: it moves nothing
+    st = hub.engine.run(by_hand["id"])["steps"]["move"]
+    assert st["state"] == "failed" and "not started by a person's signature" in st["error"], st
+    assert hub.records.read(*ref.split("/"))["status"] == "done"
+    signed = hub.sign_record(amara, ref, "Approved", seen=hub._record_digest(hub.records.read(*ref.split("/"))))
+    (run,) = [r for r in hub.db.runs.find({"workflow_id": "job-signed", "record": ref})]
+    assert run["status"] == "completed" and run["ctx"]["move"]["signature"] == signed["event"]
+    assert hub.records.read(*ref.split("/"))["status"] == "approved"
+    saved = [e for e in hub.db.events.find({"subject": ref, "action": "record.updated"}, sort="seq")][-1]
+    assert saved["actor"] == "dr-amara" and saved["cause"] == signed["event"]   # as the signer, by their signature
+    assert saved["run_id"] == run["id"]
+    automation = {"id": "engine", "kind": "automation", "name": "Engine", "status": "active"}
+    for sets, says in (({"status": "cancelled"}, "not a move signed 'Approved'"),   # approved to cancelled: unsigned
+                       ({"status": "approved", "outcome": "Other"}, "only moves the record")):
+        with pytest.raises(ValueError, match=says):
+            engmod.act_record_update(hub.engine, run, hub.workflow("job-signed")[0].step("move"),
+                                     {"ref": ref, "by_signature": True, "set": sets}, automation)
+    assert hub.records.read(*ref.split("/"))["status"] == "approved"
+
+
 def test_a_type_declares_the_links_people_make_by_hand_and_the_hub_refuses_any_other(hub):
     """``[[link]]`` on a type: the links a person makes from its page, not by filling in a field. The hub refuses a
     rel the type does not declare, a target of a type the link does not allow, a second one of a single link, and

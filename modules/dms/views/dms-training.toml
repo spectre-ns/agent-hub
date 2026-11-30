@@ -1,0 +1,66 @@
+id = "dms-training"
+title = "Training"
+summary = "Who still has to read which controlled document, by person, by document and by role, and every reading signed."
+
+# What is outstanding is a training record still waiting to be read (assigned, or overdue). A matrix of documents
+# against roles is not something a view draws: the boards by document and by role, and the table sorted by
+# document, are its rows and its columns.
+
+[[widget]]
+kind = "count"
+title = "Still to read"
+type = "TrainingRecord"
+where = "record.status in ['assigned', 'overdue']"
+grid = { x = 0, y = 0, w = 3, h = 2 }
+
+[[widget]]
+kind = "count"
+title = "Overdue"
+type = "TrainingRecord"
+where = "record.status == 'overdue'"
+grid = { x = 3, y = 0, w = 3, h = 2 }
+
+[[widget]]
+kind = "chart"
+title = "Still to read, by role"
+type = "TrainingRecord"
+where = "record.status in ['assigned', 'overdue']"
+group_by = "asked_as"
+grid = { x = 6, y = 0, w = 6, h = 4 }
+
+[[widget]]
+kind = "board"
+title = "Still to read, by person"
+type = "TrainingRecord"
+where = "record.status in ['assigned', 'overdue']"
+group_by = "trainee_name"
+columns = [{ label = "Document", path = "document_title" }, { label = "Revision", path = "revision" },
+           { label = "Due", path = "due_on" }, { label = "Status", path = "status" }]
+
+[[widget]]
+kind = "board"
+title = "Still to read, by document"
+type = "TrainingRecord"
+where = "record.status in ['assigned', 'overdue']"
+group_by = "document_title"
+columns = [{ label = "Who", path = "trainee_name" }, { label = "Asked as", path = "asked_as" },
+           { label = "Due", path = "due_on" }, { label = "Status", path = "status" }]
+
+[[widget]]
+kind = "table"
+title = "Training records, by document"
+type = "TrainingRecord"
+columns = [{ label = "Document", path = "document_title" }, { label = "Revision", path = "revision" },
+           { label = "Asked as", path = "asked_as" }, { label = "Who", path = "trainee_name" },
+           { label = "Status", path = "status" }, { label = "Due", path = "due_on" },
+           { label = "Read on", path = "completed_on" }]
+sort = "document_title"
+limit = 200
+
+[[widget]]
+kind = "table"
+title = "Signed as read"
+source = "signatures"
+where = "row.meaning == 'I have read and understood this document'"
+columns = ["at", "by", "record", "title", "current"]
+limit = 50

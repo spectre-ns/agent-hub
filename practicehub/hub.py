@@ -5166,6 +5166,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if moves:
                 self.update_record(member, ref, signed_rec, cause=seq,
                                    _signature=seq, _stamp_at=at)
+            # workflows listening for record.signed:<Type> hear of it (a reader's signature completes their training)
+            self.engine.on_record("signed", rt, self.records.read(rtype, rid) or rec, None, member, seq,
+                                  event={"meaning": meaning, "by": member["id"], "seq": seq, "version": version})
         return {"event": seq, "version": version, "record_sha256": digest}
 
     def attest(self, actor: dict, ref: str, run: dict, step_id: str) -> int:

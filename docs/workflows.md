@@ -521,6 +521,10 @@ with a button per edge (unsigned).
   it goes to this role.
 - `assign_to = "{{run.record.generalPractitioner}}"`: offered first to that member (still only if eligibility
   allows).
+- `assign_to` and no `role`: the work is that one person's own (reading a document they must follow, and signing
+  that they understood it). It goes to them when they are an active person. Nobody else takes it, does it or is
+  given it, an agent never does, and it has no `escalate_to` or `people_role`. When there is nobody to do it (the
+  member it names is an agent, or is not active), the practice's escalation role is told. A gate always names a role.
 - `requires_links = ["report"]` (tasks and gates): the record must have these links before the work is done.
 - `instructions`: shown to whoever does it.
 
@@ -563,6 +567,28 @@ type = "MedicationRequest"
 subject = { reference = "{{run.subject}}" }
 note = [{ text = "{{decide.comment}}" }]
 ```
+
+`record.update` with `by_signature = true` makes a signed move (a transition with `sign`) by the person's signature
+that started the run, as that person. The run must have been started by `record.signed:<Type>` (below), the
+transition must be signed with that signature's meaning, and `set` names the state field alone:
+
+```toml
+[trigger]
+event = "record.signed:Document"     # a person signed on a document's page; event.meaning, event.by,
+when = "event.meaning == 'I have read and understood this document'"   # event.seq, event.version
+
+[[start.do]]
+id = "complete"
+action = "record.update"
+[start.do.params]
+ref = "{{find.training}}"            # another record, whose move is signed with the same meaning
+by_signature = true
+[start.do.params.set]
+status = "completed"
+```
+
+The move's stamps name the signer and its checks hold, as for any move. A run no signature started makes no such
+move. dms-read-signed is the example: a reader who signs a document completes their training record for it.
 
 `{{path}}` in params is filled from the run: `run.record`, `run.subject`, `input.<name>`, `<work>.<field>`,
 `<work>.by`, `<work>.outcome` (the edge chosen) and `record` (the record as it is now). Values are substituted as data
@@ -658,6 +684,11 @@ schedule = "weekly mon,wed,fri 08:00"
 for_each = "Job"                 # one run per record of the workflow's record type
 where = "record.status == 'open'"
 ```
+
+A record's own events start a workflow too: `trigger.event = "record.created:<Type>"`, `record.updated:<Type>`,
+`record.transitioned:<Type>` (moved through its lifecycle), and `record.signed:<Type>` (a person signed it on its
+page, with `event.meaning`, `event.by`, `event.seq` and `event.version` for `trigger.when`). A signed move is heard as
+the move it makes. A type above the record's own hears its records' events as well.
 
 A late run is flagged once, `run.deadline_missed` on the track, and keeps `deadline_at` and `deadline_missed_at` (a
 run that finishes late before the tick sees it is marked too). Schedules: `hourly`, `every 15m` to `every 24h`

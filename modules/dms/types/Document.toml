@@ -63,6 +63,24 @@ label = "What changed"
 type = "text"
 help = "what this revision changes, for the reviewer and for readers"
 
+# Who must read it (ISO 13485 6.2): written with the revision and reviewed with it. When a revision comes into force,
+# each active person holding one of these roles, or named here, who has not signed this revision is asked to read it
+# (a training record of their own, dms-training); someone given the role later is asked the next morning. Agents and
+# services are never asked. Left empty, nobody is asked, and anyone may still sign that they read it.
+[[field]]
+name = "trainees"
+label = "Who must read it"
+type = "list"
+help = """roles (by id, e.g. physician) and people (by member id), one per line: each active person among them is
+asked to read every revision once it is in force, and to sign that they understood it"""
+
+[[field]]
+name = "training_days"
+label = "Days to read it"
+type = "number"
+min = 1
+help = "how long each of them has to read a revision in force before it is overdue (30 when left empty)"
+
 [[field]]
 name = "review_by"
 label = "Review by"
