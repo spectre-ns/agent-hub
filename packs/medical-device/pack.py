@@ -381,8 +381,10 @@ def demo(hub):
 def _supply(hub, parts: dict):
     """The mouthpieces' supply chain (inventory, at its regulated level). What was left of the last mouthpiece lot,
     BM-2409, came over from the old system as opening stock (lot SL-2610-001 was built with it). Then Ines signed the
-    regulated policy: from here on stock comes in only on a goods receipt against a placed order, from an approved
-    supplier, and waits in inspection until its required tests pass and someone other than its receiver releases it.
+    regulated policy: from here on each part is approved before it is used (the imported ones were sent for approval
+    and Ines approved them), and stock comes in only on a goods receipt against a placed order, from an approved
+    supplier, and waits in inspection until its required tests pass (each measured with equipment in calibration) and
+    someone other than its receiver releases it.
     Ken wrote Bay Moulding up for the mouthpieces and Ines approved it; a flow sensor maker waits for her. Ken's order
     for 500 mouthpieces, approved by Ines, came in as two lots: BM-2410 tested and released, BM-2411 still in
     inspection (its certificate has not come)."""
@@ -398,15 +400,24 @@ def _supply(hub, parts: dict):
                                                   "location": stores, "lot_number": "BM-2409",
                                                   "reason": "opening stock, from the old system"})
     hub.update_record(me, _ref("StockMove", opening), {"status": "submitted"})
-    hub.create_record(me, "Equipment", {
+    caliper = _ref("Equipment", hub.create_record(me, "Equipment", {
         "name": "Digital caliper", "asset_tag": "FMI-EQ-003", "kind": "digital caliper, 0 to 150 mm, 0.01 mm",
         "location": "Receiving", "used_for": "SL-120 wall thickness at receiving", "calibration_due": _days(hub, 120),
-        "status": "in-service"})
+        "status": "in-service"}))
 
     policy = _ref("InventoryPolicy", hub.create_record(ines, "InventoryPolicy", {"level": "regulated"}))
     hub.update_record(ines, policy, {"status": "in-review"})
     _decide(hub, "ines", policy, "sign-own", "in-force", "Purchasing, receiving and nonconforming stock to ISO 13485 "
                                                          "7.4, 7.5.8 and 8.3.")
+
+    # the parts came over from the old system in use; the regulated policy approves a part before it is used, so each
+    # owner sends theirs for approval under it and Ines (stock quality, never its author) approves it: revision 1
+    for ref in parts.values():
+        owner = hub.member(hub.records.read(*ref.split("/", 1))["owner"])
+        hub.move_record(owner, ref, "draft", comment="Brought under the regulated inventory policy: approved before "
+                                                     "use.")
+        hub.move_record(owner, ref, "in-review")
+        _decide(hub, "ines", ref, "approve", "approve", "Matches its drawing and specification; tracked by lot.")
 
     def supplier(name, scope, code, part, price, **more):
         ref = _ref("Supplier", hub.create_record(ken, "Supplier", {"name": name, "scope": scope,
@@ -448,7 +459,7 @@ def _supply(hub, parts: dict):
         hub.update_record(ken, gr, {"status": "inspection"})
         got = hub.records.read(*gr.split("/", 1))
         hub.create_record(ken, "TestResult", {"lot": got["lot"], "template": wall, "value": thinnest,
-                                              "equipment": "FMI-EQ-003", "tested_on": _days(hub, days)})
+                                              "instrument": caliper, "tested_on": _days(hub, days)})
         if certified:
             text = (f"Customer: Fundy Medical Instruments\n\nOrder: BM-SO-5521\n\nPart: SL-120 mouthpiece, single "
                     f"patient (BM-MP-22)\n\nLot: {lot}, {quantity} pieces\n\nResin: medical-grade polypropylene, "

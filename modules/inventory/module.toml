@@ -25,22 +25,21 @@ name = "Inventory"
 #  person): used as is under a written concession, reworked and verified, returned under the supplier's return
 #  authorisation, scrapped, or found to conform. Under a policy that asks for one, held stock leaves quarantine only by
 #  that disposition, and a rejected receipt or expired stock opens one.
-version = "10"
-changes = """Nonconformance (NC): stock that does not conform, wherever it was found (receiving, production, a
-complaint), with the lots affected, what was found, the record it was found from (a complaint, an audit finding),
-the investigation and its disposition. Opening one holds every
-lot it names that is still in stock at once, by posted hold moves that name it (containment needs no signature).
-Whoever investigates proposes the disposition: use as is (only with a written concession), rework (the stock stays
-held until the rework is verified, then released), return to the supplier (only with its return authorisation),
-scrap, or not nonconforming after all. Quality signs it (someone other than whoever reported it, when the policy asks
-for a second person) and the held stock is released, returned or written off by posted moves that name it as their
-authority. Quality verifies it was carried out and closes it, with its corrective action linked when one was opened
-(any record a practice keeps one in). It is not voided or cancelled while it holds stock. Stock a nonconformance
-holds is never released, returned or written off by a plain move, nor split. Under a policy that asks for a
-nonconformance for held stock (regulated), held stock leaves quarantine only by a nonconformance's disposition, and a
-receipt rejected at inspection, or stock the daily check finds expired, opens one. The stock quality view lists the
-open ones and the work waiting on them. At the basic and tracked levels nothing opens one, and held stock is
-released as before. Nothing is removed: version 9's records carry over."""
+# 11: what is in force, and what was measured with. A policy signed says every control its level turns on; a
+#  nonconformance's containment keeps when and how each lot was held; a test result names the equipment it was
+#  measured with, checked in service and in calibration on the day it was tested.
+version = "11"
+changes = """An inventory policy sent for signing has each switch left empty written with its level's setting, so what
+is signed (and its page) says every control in force, not only the ones its author set; what is in force is unchanged.
+Revised or sent back, the switches its level wrote are emptied again, so a revision takes its new level's settings;
+a switch its author set stays as set. A nonconformance's containment is its record of what was held, when and how:
+each lot held at once says the day and the hold move, and one already held says so; checking its disposition, or
+reopening it, adds to that and never rewrites it. A test result names the equipment it was measured with, as a record
+(wherever the practice keeps its equipment): it is not recorded when that record is not equipment kept with a
+calibration due date, is out of service, or was due for calibration before the day it was tested. Under a policy that inspects deliveries (regulated), a
+measured value names its equipment wherever the practice keeps its equipment as records. The old equipment text stays,
+as the equipment identifier, for a practice that keeps no equipment records. Nothing is removed: version 10's records
+carry over, and a policy already signed is not rewritten."""
 summary = "Parts and what they are made of, the lots that hold them, where they are kept, and the moves and builds that change them."
 requires = []
 shortcuts = ["Part", "StockMove", "Build", "PurchaseOrder", "GoodsReceipt"]

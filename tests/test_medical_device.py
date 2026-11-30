@@ -381,6 +381,70 @@ def test_mouthpieces_come_in_only_on_an_inspected_receipt_and_someone_other_than
         "I release this lot for use: its identity, quantity and condition were checked and every required test passed"]
 
 
+def test_the_policy_signed_shows_every_control_its_level_turns_on_and_each_part_in_use_was_approved_under_it(company):
+    """Ines chose only the level (regulated): what she signed says every control it turns on, not a page of switches
+    left empty. The parts came over from the old system in use; under that policy a part is approved before it is used,
+    so each was sent for approval and approved by someone who did not write it (ISO 13485 7.4, 7.5.8)."""
+    hub = company
+    ines = hub.member("ines")
+    policy = hub.read_record(ines, _one(hub, "InventoryPolicy", status="in-force"))
+    assert (policy["level"], policy["signoff"], policy["part_approval"], policy["po_required"],
+            policy["approved_suppliers_only"], policy["inspection"], policy["nc_required"], policy["exact_genealogy"],
+            policy["fefo"], policy["default_tracking"]) == \
+        ("regulated", "second", True, True, True, True, True, True, "enforce", "lot")
+    assert (float(policy["count_tolerance_pct"]), float(policy["over_receipt_pct"])) == (0, 0)
+    for code in ("SL-100", "SL-110", "SL-120", "SL-130"):
+        part = _one(hub, "Part", code=code)
+        rec = hub.read_record(ines, part)
+        assert (rec["status"], rec["revision"]) == ("active", 1), code
+        signed = hub.signatures(ines, part)
+        assert [(s["by"], s["meaning"]) for s in signed] == [
+            ("ines", "I approve this part for use: what it is, how it is tracked and its shelf life are right")], code
+
+
+def test_a_measured_value_is_recorded_only_with_equipment_in_service_and_calibrated_through_the_day_it_was_tested(
+        company):
+    """ISO 13485 7.6: the mouthpieces' wall thickness names the caliper it was measured with, a record (its Linked tab
+    lists what it measured). A result measured with equipment whose calibration was due before the day it was tested,
+    or with equipment out of service, waits in entered with why; so does a measured value naming no equipment record,
+    under the regulated policy."""
+    hub = company
+    ken = hub.member("ken")
+    caliper = _one(hub, "Equipment", asset_tag="FMI-EQ-003")
+    walls = [r for r in hub.records.search("TestResult") if r.get("test_name") == "Wall thickness"]
+    assert walls and {(r["status"], r["instrument"]) for r in walls} == {("recorded", caliper)}
+    assert {"rel": "measured-with", "ref": _ref("TestResult", walls[0])} in hub.linked(ken, caliper)
+    lot = hub.read_record(ken, _one(hub, "GoodsReceipt", lot_number="BM-2411"))["lot"]
+    wall = _one(hub, "TestTemplate", name="Wall thickness")
+    today = _today(hub)
+
+    def measured(day=today, **more):
+        rec = hub.create_record(ken, "TestResult", {"lot": lot, "template": wall, "value": "1.26",
+                                                    "tested_on": day.isoformat(), **more})
+        return hub.read_record(ken, _ref("TestResult", rec))
+
+    bare = measured(equipment="FMI-EQ-003")   # an identifier alone: its calibration cannot be checked
+    assert bare["status"] == "entered" and \
+        "say which equipment Wall thickness was measured with" in bare["return_reason"]
+    due = (today - timedelta(days=3)).isoformat()
+    lapsed = _ref("Equipment", hub.create_record(ken, "Equipment", {
+        "name": "Bench caliper", "asset_tag": "FMI-EQ-004", "kind": "digital caliper", "calibration_due": due}))
+    late = measured(instrument=lapsed)
+    assert late["status"] == "entered" and late["return_reason"] == (
+        f"Bench caliper (FMI-EQ-004) was due for calibration on {due}, before it was tested on {today.isoformat()}: "
+        "what it measured cannot be trusted; measure it again with equipment in calibration")
+    before = measured(today - timedelta(days=5), instrument=lapsed)   # it was still in calibration that day
+    assert (before["status"], before["result"]) == ("recorded", "pass")
+    hub.move_record(ken, caliper, "out-of-service", {"out_of_service_because": "Dropped at receiving; jaws misaligned."})
+    off = measured(instrument=caliper)
+    assert off["status"] == "entered" and \
+        "Digital caliper (FMI-EQ-003) is out of service: a result is measured only with equipment in service" in \
+        off["return_reason"]
+    not_equipment = measured(instrument=_one(hub, "Supplier", name="Bay Moulding Ltd"))
+    assert not_equipment["status"] == "entered" and \
+        "is not equipment kept with a calibration due date" in not_equipment["return_reason"]
+
+
 def test_the_cut_lip_complaints_mouthpiece_lot_is_held_and_its_disposition_is_signed_by_someone_who_did_not_report_it(
         company):
     hub = company
@@ -392,11 +456,15 @@ def test_the_cut_lip_complaints_mouthpiece_lot_is_held_and_its_disposition_is_si
     assert (nc["status"], nc["found_in"], nc["reported_by"], nc["holds_stock"]) == ("open", "complaint", "ines", True)
     lot = hub.read_record(ines, nc["held"][0])
     assert (lot["lot"], lot["status"], int(lot["quantity"])) == ("BM-2409", "quarantined", 120)
+    held = nc["containment"]   # when and how it was held: kept as its disposition is checked (containment again)
+    hold = hub.read_record(ines, nc["moves"][0])["meta"]["key"]
+    assert held.startswith("SL-120 lot BM-2409: held at once on ") and f" by hold move {hold}, where it " in held
 
     hub.update_record(ines, ref, {
         "status": "disposition", "disposition": "return", "rma": "BM-RMA-0412",
         "investigation": "Ten pieces measured 0.92 to 1.05 mm at the wall: under the 1.1 mm minimum. BM-2410 and "
                          "BM-2411 measured within tolerance at receiving."})
+    assert hub.read_record(ines, ref)["containment"] == held
     dispose = _item(hub, ref, "dispose")
     assert not hub.engine.eligibility(ines, dispose)[0]   # whoever reported it never signs its disposition
     assert not hub.engine.eligibility(hub.member("complaint-agent"), dispose)[0]

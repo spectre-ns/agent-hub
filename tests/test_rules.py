@@ -4505,6 +4505,32 @@ def test_a_policy_is_never_looser_than_its_level_and_loosening_it_takes_a_second
         ["basic"]
 
 
+def test_a_policy_signed_says_every_control_its_level_turns_on_and_a_revision_takes_its_new_levels(stock):
+    """Rule: a switch left empty is written with its level's setting as the policy is sent for signing, so what is
+    signed (and its page) says every control in force; ``effective`` reads it the same as before. A switch its author
+    set stays as set. Revised, or sent back, the switches its level wrote are emptied again, so a revision given another
+    level takes that level's settings."""
+    hub, rana, amara = stock, M(stock, "rana"), M(stock, "dr-amara")
+    pack = _inv(hub)
+    tight = _policy(hub, rana, "tracked", fefo="enforce")
+    assert tight["status"] == "in-force"
+    assert {k: tight[k] for k in pack.SWITCHES} == {**pack.PRESETS["tracked"], "fefo": "enforce"}
+    assert set(tight["from_level"]) == set(pack.SWITCHES) - {"fefo"}
+    assert {k: v for k, v in pack.policy_in_force(hub).items() if k in pack.SWITCHES} == \
+        {**pack.PRESETS["tracked"], "fefo": "enforce"}
+    ref = f"InventoryPolicy/{tight['id']}"
+    hub.move_record(rana, ref, "draft", comment="Regulated from next month")
+    draft = hub.records.read("InventoryPolicy", tight["id"])
+    assert (draft["fefo"], draft["from_level"]) == ("enforce", [])
+    assert all(draft.get(k) in (None, "") for k in pack.SWITCHES if k != "fefo")
+    assert pack.policy_in_force(hub)["signoff"] == "second"   # the signed version holds while it is revised
+    hub.update_record(rana, ref, {"level": "regulated", "status": "in-review"})
+    reg = _sign(hub, amara, ref, "inventory-policy", "sign-own", "in-force")
+    assert {k: reg[k] for k in pack.SWITCHES} == pack.PRESETS["regulated"]
+    basic = _policy(hub, rana, "basic", signer=amara, step="sign-other")
+    assert {k: basic.get(k) for k in pack.SWITCHES} == pack.PRESETS["basic"]   # no tolerance at basic: left empty
+
+
 def test_a_part_is_approved_before_use_when_the_policy_asks_and_never_by_its_writer(stock):
     hub, rana, amara = stock, M(stock, "rana"), M(stock, "dr-amara")
     # part approval alone (at regulated a delivery also comes in only on a goods receipt: test_inventory_levels.py)

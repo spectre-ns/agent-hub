@@ -138,7 +138,7 @@ by = "workflow"
 name = "containment"
 type = "text"
 by = "workflow"
-help = "what was held for it at once, and anything it names that could not be held (used up, or of another part)"
+help = "what was held for it, when and how (at once by a hold move, or already held), and anything it names that could not be held (used up, or of another part); each pass adds to it, none rewrites it"
 
 [[field]]
 name = "holds_stock"
