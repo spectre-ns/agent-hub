@@ -4298,7 +4298,8 @@ def test_the_author_of_a_requirement_does_not_approve_it_and_one_returned_says_w
 def test_a_change_order_takes_an_approved_requirement_to_its_next_revision(products):
     """Approved, a change order holds each requirement it names in draft, which is then not sent for review on its
     own; the approved revision stays the one in use while it is edited. Whoever revised it does not release the
-    change, and the release approves it again at its next revision; its own workflow ends with it."""
+    change, and the release approves it again at its next revision; its own workflow ends with it. A change that
+    names no part is not called a change of parts, in its work or in what its release signs."""
     hub = products
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
     hub.authz.write([("role:product-owner", "assignee", member_ref("noor"))])
@@ -4319,6 +4320,7 @@ def test_a_change_order_takes_an_approved_requirement_to_its_next_revision(produ
     assert hub.in_use_version(rana, tref)["data"]["statement"] == before["statement"]   # still the one in use
 
     r = item_for(hub, _run(hub, cref, "plm-change"), "release")
+    assert hub.db.items.find_one({"id": r})["title"] == "Make a change"
     with pytest.raises(Denied) as e:                           # rana revised a requirement it names
         hub.engine.claim(rana, r)
     assert "requirements" in str(e.value)
@@ -4329,8 +4331,58 @@ def test_a_change_order_takes_an_approved_requirement_to_its_next_revision(produ
     assert (after["status"], after["revision"], after.get("held_by") or "") == ("approved", 2, "")
     assert "8 N" in after["statement"]
     assert hub.records.read("ChangeOrder", co["id"])["status"] == "implemented"
+    assert sorted(s["meaning"] for s in hub.signatures(rana, cref)) == [
+        "I approve this change order", "I release the new revisions this change order makes"]
     assert not list(hub.db.links.find({"from_ref": tref, "rel": "held-by"}))
     assert _no_run(hub, tref, "plm-requirement")
+
+
+def test_a_requirement_released_at_its_next_revision_no_longer_reads_the_verification_that_ended_before(products):
+    """A verification that ended (passed or failed) was of the revision it ran on. While a change holds the
+    requirement it still reads so (it is still that revision, and cancelled the change lets it go verified); the
+    release, at the next revision, clears it, so the trace names no verification until the new revision is verified
+    again. One still under way at the release is kept, and writes how it ends."""
+    hub = products
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    hub.authz.write([("role:product-owner", "assignee", member_ref("noor"))])
+    tref = _req_ref(hub, "Pouch opens at a tear notch")
+
+    def trace():
+        r = hub.records.read(*tref.split("/"))
+        return r["status"], r["revision"], r.get("verification"), r.get("verification_result")
+
+    def planned(title):
+        v = hub.create_record(amara, "Verification", {"title": title, "requirements": [tref], "executor": "rana",
+                                                      "acceptance": "Ten pouches each open at 10 N or less."})
+        return f"Verification/{v['id']}"
+
+    def passed(vref):
+        hub.update_record(rana, vref, {"status": "executed", "result": "pass", "findings": "6.1 to 7.4 N."})
+        _sign(hub, amara, vref, "plm-verification", "review", "pass", "The readings match the sheet")
+
+    def changed(title, n):
+        co = hub.create_record(rana, "ChangeOrder", {"title": title, "requirements": [tref],
+                                                     "reason": "People in thick gloves could not open it."})
+        cref = f"ChangeOrder/{co['id']}"
+        hub.update_record(rana, cref, {"status": "review"})
+        _sign(hub, amara, cref, "plm-change", "review", "approve", "Agreed")
+        held = trace()
+        hub.update_record(rana, tref, {"acceptance": f"Ten pouches each open at {n} N or less."})
+        _sign(hub, M(hub, "noor"), cref, "plm-change", "release", "release")
+        return held
+
+    first = planned("Pouch opening force, second lot")
+    passed(first)
+    assert trace() == ("verified", 1, first, "passed")
+    assert changed("An easier pouch", 8) == ("draft", 1, first, "passed")   # held: still revision 1, as it was
+    assert trace() == ("approved", 2, None, None)                          # released: revision 2 is not verified
+
+    again = planned("Pouch opening force, at revision 2")
+    assert trace() == ("approved", 2, again, "planned")
+    changed("An easier pouch still", 7)
+    assert trace() == ("approved", 3, again, "planned")                    # under way at the release: kept
+    passed(again)
+    assert trace() == ("verified", 3, again, "passed")
 
 
 def test_a_verification_is_run_by_one_person_and_reviewed_by_another_which_verifies_its_requirement(products):

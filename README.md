@@ -435,10 +435,11 @@ policy owner reviews a module's code and another installs it (`practicehub modul
   - **Change orders:** the change board signs to approve one, and its author never does. Each part it names is then
     held in draft (`held_by`): stock and builds keep using the revision last released, and the part is not approved
     on its own. Each requirement it names is held in draft the same way, and approved again at its next revision by
-    the release. One change at a time holds a part: when one it names is held by another change, or is in its own
-    review, the approval is refused and the change goes back to its author with why. Each document it names opens for
-    revision and goes through document control again. A product owner signs the release, which puts the parts back in
-    use at their next revision: not the board member who approved it, nor anyone who revised a part or requirement it
+    the release, which clears the verification that ended on the revision before (the trace names none until the new
+    revision is verified again; one still under way is kept). One change at a time holds a part: when one it names is
+    held by another change, or is in its own review, the approval is refused and the change goes back to its author
+    with why. Each document it names opens for revision and goes through document control again. A product owner
+    signs the release, which puts the parts back in use at their next revision: not the board member who approved it, nor anyone who revised a part or requirement it
     names since that one was last in use. Cancelled, a change lets go of its parts as they were before it held them (edits made
     under it stay in each part's history). A part dropped from the change before it is approved again is let go the
     same way. Documents opened by an earlier pass are not opened again.
