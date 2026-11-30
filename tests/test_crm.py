@@ -1,6 +1,7 @@
 """The relationships module (CRM), installed in a practice that is not a clinic: the accounting firm of
 tests/packs/accounting. Organisations and contacts, their interactions, enquiries, follow-ups and consent (CASL)."""
 
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -182,6 +183,39 @@ def test_an_enquiry_is_read_answered_qualified_and_won_and_a_lost_one_says_why(f
     assert enquiry_run(firm, lost)["status"] == "cancelled"  # Lost ends its work
     board = next(w for w in viewmod.compute(firm, lee, firm.view("crm-pipeline")) if w["kind"] == "board")
     assert board["counts"] == {"lost": 1, "won": 2}
+
+
+def test_an_enquiry_that_stalls_after_the_first_reply_is_chased(firm):
+    """Qualify the enquiry is due a week after it is answered, and Win the enquiry a month after it is qualified:
+    past either, the work is overdue and the other relationship managers are told, so a stalled enquiry is chased."""
+    lee = firm.member("lee")
+    firm.authz.write([("role:relationship-manager", "assignee", member_ref("kim"))])  # a second relationship manager
+    reader(firm)
+    e = enquiry(firm, lee)
+
+    def stamp(s):
+        return datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+    def due_in(iid):
+        it = firm.engine.item(iid)
+        return it["due_at"] and round((stamp(it["due_at"]) - stamp(it["created_at"])).total_seconds() / 3600)
+
+    def told(iid):
+        return [n["title"] for n in firm.engine.inbox(firm.member("kim"))
+                if n["kind"] == "notice" and n["title"].startswith("Overdue")
+                and n["run_id"] == firm.engine.item(iid)["run_id"]]
+
+    run = walk_to(firm, lee, e, "contacted")
+    qualify = item_for(firm, run, "qualify")
+    assert firm.engine.item(qualify)["assignee"] == "lee" and due_in(qualify) == 7 * 24
+    assert qualify not in firm.engine.tick(firm.engine.now() + timedelta(days=6))["overdue"]
+    assert qualify in firm.engine.tick(firm.engine.now() + timedelta(days=7, hours=1))["overdue"]
+    assert any("Qualify the enquiry" in t for t in told(qualify))
+    firm.engine.complete(lee, qualify, {"value": 2400})
+    win = item_for(firm, firm.engine.run(run["id"]), "win")
+    assert due_in(win) == 30 * 24  # hours from when it was routed
+    assert win in firm.engine.tick(firm.engine.now() + timedelta(days=30, hours=1))["overdue"]
+    assert any("Win the enquiry" in t for t in told(win))
 
 
 def test_the_agent_reads_kind_service_urgency_spam_and_a_match_and_drafts_a_reply(office):
