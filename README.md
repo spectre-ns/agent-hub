@@ -342,6 +342,7 @@ record's key, so the record's work, its reviews and its reopening all read `REQ-
 about your account, an approval) shows the practice's code and the item's number, such as `AC-40`.
 
 A key finds what it names: `/REQ-12` opens the record (any case), the search box takes a key as it takes a name,
+a reference box in a form (a table's cell too) takes the record it names, never one whose words merely hold it,
 `GET /api/keys/REQ-12` says what the key names, and MCP's `find_by_key` does the same for agents. A record
 converted into another type is still found by its old key. A key names nothing to a member who may not read what
 has it: they are told no more than for a key nothing has.
