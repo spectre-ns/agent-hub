@@ -9483,6 +9483,34 @@ def test_a_record_s_history_tells_its_edits_moves_and_steps_in_words_folding_wha
     assert sum(e["hidden"] for e in folds) >= 4 and len(folds) < sum(e["hidden"] for e in folds)
 
 
+def test_a_signature_given_over_what_a_move_wrote_is_a_line_of_its_own_never_the_moves(hub):
+    """Rule: a move in the record's history (``_record_changes``, read by ``record_timeline`` and the journey) carries
+    only the signature that made it. A signature given afterwards over the version the move wrote (a reader's, on the
+    record's page) moved nothing: it is a line of its own, and the move keeps its own signature or none."""
+    _jobs(hub, walked=False)
+    rana, amara, liam = M(hub, "rana"), M(hub, "dr-amara"), M(hub, "dr-liam")
+    p = hub.propose("type", rana, JOB.format(top="").replace("[lifecycle]", '[[signature]]\nmeaning = "Seen"\n'
+                                                                            "[lifecycle]"), "seen")
+    hub.approve(amara, "type", "Job", p["version"])
+    ref = f"Job/{hub.create_record(amara, 'Job', {'title': 'Fix the autoclave'})['id']}"
+    hub.move_record(amara, ref, "doing")
+    hub.move_record(liam, ref, "done", {"outcome": "New seal fitted"})
+    hub.sign_record(amara, ref, "Approved")               # over the version the move to done wrote: it moves nothing
+    hub.move_record(amara, ref, "approved", signature="Approved")
+    hub.sign_record(liam, ref, "Seen")                    # over the version the signed move wrote
+    text = [e["text"] for e in hub.record_timeline(amara, ref)]
+    assert "Moved from doing to done, with Outcome: New seal fitted" in text
+    assert f"Moved from done to approved; signed 'Approved' by {amara['name']}" in text
+    assert f"Signed 'Approved' by {amara['name']}" in text and f"Signed 'Seen' by {liam['name']}" in text
+    assert not any("signed 'Seen'" in t for t in text)
+    stages = hub.record_journey(amara, ref)["stages"]
+    moves = {m["to"]: m for st in stages for m in st["moves"]}
+    assert moves["done"]["signed"] is None
+    assert (moves["approved"]["signed"]["meaning"], moves["approved"]["signed"]["by"]["id"]) == ("Approved", "dr-amara")
+    assert [(ln["meaning"], ln["by"]["id"]) for st in stages for ln in st["lines"] if ln["kind"] == "signature"] == [
+        ("Approved", "dr-amara"), ("Seen", "dr-liam")]
+
+
 def test_nothing_written_over_nothing_is_no_change_and_the_history_tells_none(hub):
     """Rule: the history (``_record_changes``) tells nothing written for nothing (none, "", [] or {} for another of
     them) as no change: no "Changed Outcome" for a box saved empty that was empty. A workflow's write that changes

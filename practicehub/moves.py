@@ -377,7 +377,8 @@ class MovesMixin:
         """Each write of the record, oldest first, as the viewer may know it: ``{"seq", "at", "actor", "kind"}`` and,
         by kind: ``filed`` (a version seeded with no event; ``seq`` -1), ``created`` (``state``), ``move`` (``from``,
         ``to``, ``run``: the run that made it, None by hand; ``moved``: the transition's seq; ``cause``: what caused
-        the write; ``said``: the values it wrote, ``[label, words]``; ``signed``: ``{"meaning", "actor"}``), ``edit``
+        the write; ``said``: the values it wrote, ``[label, words]``; ``signed``: ``{"meaning", "actor"}`` of the
+        signature that made the move, never one given over the version it wrote afterwards), ``edit``
         (``changed``: the labels of the fields changed), ``same`` (saved with no change) and ``signature`` (one that
         moved nothing: ``meaning``). ``unread``: it also changed fields the viewer may not read; ``hide``: it changed
         only such fields (the data classes they are of, and nothing else is told); ``comment``. The one reading of a
@@ -409,8 +410,7 @@ class MovesMixin:
         lead = len(versions) - len(writes)
         at_seq = {e["seq"]: v for e, v in zip(writes[max(0, -lead):], versions[max(0, lead):])}
         moves = {e["cause"]: e for e in events if e["action"] == "record.transitioned"}
-        signed = {(e["data"].get("signed") or {}).get("version"): e for e in events if e["action"] == "record.signed"
-                  and e.get("signature")}
+        signed = [e for e in events if e["action"] == "record.signed" and e.get("signature")]
         out: list[dict] = []
         prev = None
         for v in versions[:max(0, lead)]:
@@ -433,7 +433,12 @@ class MovesMixin:
             if prev is None:
                 row.update(kind="created", state=schema.first(data, lc["path"]) if lc else None, unread=False)
             elif mv:
-                sg = signed.pop(v["version"], None)
+                # the signature that made this move: given just before its write, over the version it wrote. One given
+                # over that version afterwards (a reader's, on the record's page) moved nothing: it is a line of its own
+                sg = next((s for s in signed if s["seq"] < e["seq"]
+                           and (s["data"].get("signed") or {}).get("version") == v["version"]), None)
+                if sg is not None:
+                    signed.remove(sg)
                 row.update(kind="move", **{"from": mv["data"].get("from")}, to=mv["data"].get("to"),
                            run=mv.get("run_id"), moved=mv["seq"], by_kind=mv.get("actor_kind"),
                            said=[[f["label"], words(f, schema.first(data, f["path"]))] for f in seen_
@@ -451,7 +456,7 @@ class MovesMixin:
                 row.update(kind="same")
             out.append(row)
             prev = data
-        for e in signed.values():  # a signature that moved nothing
+        for e in signed:  # a signature that moved nothing
             out.append({"seq": e["seq"], "at": e["at"], "actor": e["actor"], "kind": "signature",
                         "meaning": (e["data"].get("signed") or {}).get("meaning")})
         return out
