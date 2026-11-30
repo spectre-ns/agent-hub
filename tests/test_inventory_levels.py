@@ -510,6 +510,41 @@ def test_at_regulated_a_lot_waits_in_inspection_until_its_required_tests_pass_an
     assert used["status"] in ("posted", "submitted"), used.get("reject_reason")
 
 
+def test_an_order_s_approval_covers_its_lines_not_what_its_receipts_count_on_them(shop):
+    """Rule (``schema.unnoted``, ``Hub._own_digest``): what the receipts count on an approved order (each line's
+    Received and Accepted, and its Lines still to come: notes) is not what was approved, so the approval stays on
+    this version through every receipt to complete; a line's price changed after it leaves it on an earlier one."""
+    hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
+    _policy(hub, rana, "regulated")
+    approval = "I approve this order"
+
+    def reads(ref):
+        sigs = [s for s in hub.signatures(rana, ref) if s["meaning"].startswith(approval)]
+        assert len(sigs) == 1, hub.signatures(rana, ref)
+        return sigs[0]["current"], hub.signed_covers(rana, ref, sigs[0])
+
+    sup, po = _placed(hub, rana, amara)
+    assert reads(po) == (True, "This version")
+    first = _receipt(hub, rana, 12, order=po)
+    line = _read(hub, po)["lines"][0]
+    assert (float(line["received"]), float(line["accepted"]), _read(hub, po)["open_lines"]) == (12, 0, 1)
+    assert reads(po) == (True, "This version")   # a lot waiting in inspection
+    _sign(hub, amara, first, "inventory-receive", "release", "release")
+    assert float(_read(hub, po)["lines"][0]["accepted"]) == 12 and reads(po) == (True, "This version")
+    _sign(hub, amara, _receipt(hub, rana, 8, order=po), "inventory-receive", "release", "release")
+    got = _read(hub, po)
+    assert (got["status"], got["open_lines"], float(got["lines"][0]["accepted"])) == ("complete", 0, 20)
+    assert reads(po) == (True, "This version")   # complete, and still what was approved
+
+    _, other = _placed(hub, rana, amara, sup=sup)
+    gr = _receipt(hub, rana, 5, order=other)
+    run = _run(hub, gr, "inventory-receive")
+    lines = [{**row, "unit_price": "1.50"} for row in _read(hub, other)["lines"]]
+    hub.update_record(hub.engine.automation_actor(run), other, {"lines": lines}, run_id=run["id"])
+    current, covers = reads(other)
+    assert not current and covers.startswith("Signed version") and "Lines changed" in covers, covers
+
+
 def test_at_regulated_a_rejected_lot_is_held_and_is_still_to_come_on_its_order(shop):
     from test_rules import _move
     hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")

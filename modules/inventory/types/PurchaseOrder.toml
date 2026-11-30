@@ -55,6 +55,7 @@ name = "received"
 type = "decimal"
 scale = 3
 by = "workflow"   # counted by the hub, never typed: not on the order's form
+note = true       # the receipts' count, not what was approved: the order's approval stays on this version
 help = "counted by the goods receipts against the line (set to nothing when the order is submitted): what came in and was not rejected"
 
 [[field.column]]
@@ -62,6 +63,7 @@ name = "accepted"
 type = "decimal"
 scale = 3
 by = "workflow"
+note = true
 help = "what of it was released for use: the line is still to come until this reaches what was ordered"
 
 [[field.column]]
@@ -112,6 +114,7 @@ name = "open_lines"
 label = "Lines still to come"
 type = "number"
 by = "workflow"
+note = true
 help = "the lines not yet accepted in full: a lot waiting in inspection, or rejected, is still to come"
 
 [[field]]

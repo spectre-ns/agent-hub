@@ -346,8 +346,9 @@ record says, so a signature does not cover it: the trace written on an approved 
 this version. Neither does where the record is in its lifecycle: a signed decision covers the record as its own run
 left it carrying the decision out, whatever moved it or noted on it since. A real change (the requirement revised
 under a change order, by its own run as well once anything else has written) leaves it on an earlier version; one
-changed back is covered again, as for a plain signature, which compares what the record says. A note is one field, not a pin, a
-stamp or a path through a list, and a type under another keeps its parent's.
+changed back is covered again, as for a plain signature, which compares what the record says. A note is one field, not a
+pin, a stamp or a path through a list, and a type under another keeps its parent's. A table's column only a workflow
+writes may be a note too (below): a signature covers each row without it.
 
 ```toml
 [[field]]
@@ -430,6 +431,13 @@ and the MCP tools' inputs leave it out, the record page shows it, and a person's
 refused ("Lines: Received and Accepted change only through a workflow"). People still add rows and take them out: a
 row taken out takes its values with it, and each row kept keeps its own, in its order (the form keeps them for it; a
 tool's rows, which cannot say them, replace the table's). Otherwise a column takes its table's `by`.
+
+Such a column (or any column of a table that says `by = "workflow"`) may also say `note = true`, as a field may: it is
+the workflow's note on each row, not what the row says, so a signature covers every row without it. The receipts
+against an approved order count `received` and `accepted` on its lines (and `open_lines`, a note field), and its
+approval stays on this version through to complete; a line's part, quantity or price changed after it leaves the
+approval on an earlier version, as before. A column a person writes is not a note ("note is for a field only a
+workflow writes").
 
 ### Checks
 
