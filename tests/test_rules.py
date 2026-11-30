@@ -11153,6 +11153,39 @@ def test_a_model_is_asked_for_every_field_of_its_step_in_the_step_s_order():
     assert got == {"text": None, "kind": "a", "tax": None, "tags": [], "size": None}
 
 
+def test_a_field_asked_only_for_some_of_its_task_s_outcomes_is_required_and_taken_only_for_them():
+    """Rule: a task's field that names ``outcomes`` is asked only when the answer ends one of those ways: there a
+    required one must be filled in; any other way, it is neither required nor taken, whatever was sent. Its outcomes
+    are ways its task ends, or the workflow is refused; a model is told when it is asked and may send it as null."""
+    from practicehub import fields as fieldmod, models, workflows as wfmod
+    text = ('id = "w"\ntitle = "W"\nrecord = "Patient"\n[trigger]\nstarters = ["x"]\n[start]\nto = "s"\n'
+            '[[state]]\nid = "s"\n[[state.work]]\nid = "a"\ntitle = "Call"\nkind = "task"\nrole = "r"\n'
+            '[[state.work.fields]]\nname = "on"\nlabel = "Reached on"\ntype = "date"\nrequired = true\n'
+            'outcomes = ["reached"]\n'
+            '[[edge]]\nid = "reached"\nfrom = "s"\nto = "t"\n[[edge]]\nid = "missed"\nfrom = "s"\nto = "t"\n'
+            '[[state]]\nid = "t"\n')
+    step = wfmod.parse(text).step("a")
+    spec = [{"name": "outcome", "label": "Outcome", "type": "choice", "choices": step.outcomes, "required": True},
+            *step.fields]
+    with pytest.raises(fieldmod.FieldError) as e:
+        fieldmod.coerce(spec, {"outcome": "reached"})
+    assert e.value.problems == ["Reached on is required"]
+    assert fieldmod.coerce(spec, {"outcome": "reached", "on": "2026-01-05"})["on"] == "2026-01-05"
+    assert fieldmod.coerce(spec, {"outcome": "missed", "on": "2026-01-05"}) == {"outcome": "missed", "on": None}
+    assert [f["name"] for f in spec if fieldmod.asked(f, "missed")] == ["outcome"]
+    schema = fieldmod.json_schema(spec)
+    assert schema["required"] == ["outcome"]
+    assert schema["properties"]["on"]["description"] == "(required when outcome is reached)"
+    _, prompt = models.build_prompt({"name": "A"}, {"step": {"kind": "task", "title": "Call", "risk": "low"},
+                                                    "fields": spec, "run": {"title": "Call back"}})
+    assert "- on (date) (required when outcome is reached)" in prompt.splitlines()
+    for bad in ('["called"]', '[]', '"reached"'):
+        with pytest.raises(wfmod.DefinitionError, match="outcomes"):
+            wfmod.parse(text.replace('outcomes = ["reached"]', f"outcomes = {bad}"))
+    with pytest.raises(wfmod.DefinitionError, match="outcomes"):  # one edge out: the task has no outcomes to name
+        wfmod.parse(text.replace('[[edge]]\nid = "missed"\nfrom = "s"\nto = "t"\n', ""))
+
+
 def test_a_condition_adds_multiplies_and_totals_exactly():
     """Conditions do + - * / exactly (0.1 + 0.2 is 0.3), in brackets too; a whole number with a whole number stays
     one. Anything over a missing value or text is null, and so is dividing by zero. sum, min, max and count read

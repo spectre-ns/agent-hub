@@ -594,6 +594,10 @@ def parse(source: str, catalog=None) -> Workflow:
                 problems.append(f"{where}: a task's outcomes are at least two different ways it can end")
             if any(f["name"] == "outcome" for f in step.fields):
                 problems.append(f"{where}: a task with outcomes keeps its outcome in 'outcome'; name the field otherwise")
+        for f in step.fields:  # a field asked only for some of the ways its task ends names its own
+            if f.get("outcomes") is not None and (kind != "task" or set(f["outcomes"]) - set(step.outcomes)):
+                problems.append(f"{where}: field {f['name']!r}: outcomes names the ways this task ends that ask it "
+                                f"({', '.join(step.outcomes) or 'it has none: one edge out, or none'})")
         if kind == "automation" and step.outcomes:
             problems.append(f"{where}: an automation has no outcomes to choose from")
         for cond, label in ((step.when, "when"), (step.agent_criteria, "agent_criteria"), (step.where, "where"),

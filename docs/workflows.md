@@ -872,10 +872,13 @@ parentheses.
 The types are `string`, `text`, `number`, `boolean`, `date`, `datetime`, `choice` (with `choices = [...]` or
 `choices_from = "<context entry>"`), `list` and `member`. The options are `required`, `default`, `help`, `min`, `max`
 and `max_length`; a choice may give `labels` (each value in words), and a `member` field `roles` (only holders of one
-may be picked: an answer naming anyone else is refused). A field answering one of the record's own fields takes that
-field's label when it gives none of its own, so a draft, and an earlier step's answer where a later step reads it,
-read as the record does; an action's answer, which names no fields, is said by the record's own fields it shares. A
-choice that decides where the record goes is better written as edges out of the state.
+may be picked: an answer naming anyone else is refused). On a task with outcomes (a state with several edges out: the
+edge ids), a field may name the `outcomes` that ask it, e.g. `outcomes = ["reached"]`: only those ways of ending it show
+the field in their dialog and, if it is `required`, refuse an answer without it; any other way it is neither asked nor
+taken, whatever is sent. Naming a way the task does not end is refused. A field answering one of the record's own fields
+takes that field's label when it gives none of its own, so a draft, and an earlier step's answer where a later step
+reads it, read as the record does; an action's answer, which names no fields, is said by the record's own fields it
+shares. A choice that decides where the record goes is better written as edges out of the state.
 
 ## Risk
 

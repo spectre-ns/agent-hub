@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from conftest import item_for, quiet, snapshot_hub
-from practicehub import export, mcp, schema
+from practicehub import export, fields, mcp, schema
 from practicehub import views as viewmod
 from practicehub.agents.runner import run_all_local
 from practicehub.expr import shift_date
@@ -803,6 +803,34 @@ def test_implied_consent_lapsing_within_30_days_is_flagged_for_its_owner(firm):
     rec = firm.read_record(lee, soon)
     assert rec["consent"] == "express" and rec["consent_date"] == t and not rec.get("consent_flag")
     assert firm.consent_problem(soon, "commercial") is None
+
+
+def test_a_lapsing_consent_is_renewed_only_with_when_and_how_and_lapses_asking_nothing(firm):
+    lee, t = firm.member("lee"), today(firm)
+    given = shift_date(shift_date(t, "-", 2, "y"), "+", 10, "d")
+    renewed, left = (make(firm, lee, "Person", {"name": n, "account_owner": "lee", "consent": "implied",
+                                                "consent_date": given, "consent_source": "Contract"})
+                     for n in ("Renewed", "Left"))
+    firm.engine.tick(morning(firm))
+    run = {r["record"]: r for r in firm.engine.runs() if r["workflow_id"] == "crm-consent-expiry"}
+    task = item_for(firm, run[renewed], "renew")
+    flagged = firm.read_record(lee, renewed)
+    for outcome in ("express", "implied"):  # a renewal with nothing recorded is no renewal
+        with pytest.raises(Invalid) as exc:
+            firm.engine.complete(lee, task, {"outcome": outcome})
+        assert exc.value.problems == ["Given on is required", "How it was given is required"]
+    assert firm.read_record(lee, renewed) == flagged and firm.engine.run(run[renewed]["id"])["at"] == "to-renew"
+    firm.engine.complete(lee, task, {"outcome": "implied", "date": t, "source": "Engagement letter signed"})
+    rec = firm.read_record(lee, renewed)
+    assert (rec["consent"], rec["consent_date"], rec["consent_source"]) == ("implied", t, "Engagement letter signed")
+    assert not rec.get("consent_flag") and firm.engine.run(run[renewed]["id"])["at"] == "renewed"
+    # letting it lapse asks neither, and takes neither
+    step = firm.workflow("crm-consent-expiry")[0].step("renew")
+    assert [f["name"] for f in step.fields if fields.asked(f, "lapse")] == []
+    firm.engine.complete(lee, item_for(firm, run[left], "renew"), {"outcome": "lapse", "date": t, "source": "x"})
+    rec = firm.read_record(lee, left)
+    assert (rec["consent_date"], rec["consent_source"]) == (given, "Contract")
+    assert rec["consent_flag"].endswith(": not renewed") and firm.engine.run(run[left]["id"])["at"] == "lapsing"
 
 
 def test_its_mcp_server_offers_records_moves_and_views_never_sending(firm):

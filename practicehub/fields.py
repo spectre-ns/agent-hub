@@ -31,9 +31,10 @@ def normalize(spec: dict) -> dict:
          "type": spec.get("type", "string"), "required": bool(spec.get("required", False)),
          "help": spec.get("help", "")}
     # ``hidden``: a workflow input another page fills (not asked on the start form); ``labels``: a choice's words
-    # (``{ soon = "This week" }``); ``roles``: a member field's who may be picked (only someone holding one of them)
+    # (``{ soon = "This week" }``); ``roles``: a member field's who may be picked (only someone holding one of them);
+    # ``outcomes``: on a task with outcomes, the ones it is asked for (``asked``)
     for k in ("choices", "choices_from", "labels", "default", "max_length", "min", "max", "target", "of_record",
-              "active", "hidden", "scale", "unit", "roles"):
+              "active", "hidden", "scale", "unit", "roles", "outcomes"):
         if k in spec:
             f[k] = spec[k]
     return f
@@ -56,6 +57,10 @@ def check_spec(spec: dict) -> list[str]:
                                   and spec.get("type") == "member"):
         problems.append(f"field {spec.get('name')!r}: roles is for a member field: a list of role ids, e.g. "
                         f"[\"lead\"] (only someone holding one of them may be picked)")
+    outs = spec.get("outcomes")
+    if outs is not None and not (isinstance(outs, list) and outs and all(isinstance(o, str) and o for o in outs)):
+        problems.append(f"field {spec.get('name')!r}: outcomes lists the ways its task ends that ask it, e.g. "
+                        f"[\"reached\"] (on a workflow written as states and edges, edge ids)")
     scale = spec.get("scale")
     if spec.get("type") == "decimal":
         if isinstance(scale, bool) or not isinstance(scale, int) or not 0 <= scale <= decimals.MAX_SCALE:
@@ -75,12 +80,23 @@ def choices_for(field: dict, ctx: dict) -> list | None:
     return None
 
 
+def asked(field: dict, outcome) -> bool:
+    """Whether a task's answer that ends with ``outcome`` asks this field: always, unless the field names the
+    outcomes it is for (``outcomes``: why, only when a call was not reached). One not asked is neither required nor
+    taken."""
+    return field.get("outcomes") is None or outcome in field["outcomes"]
+
+
 def coerce(fields: list[dict], raw: dict, ctx: dict | None = None) -> dict:
-    """Coerce and validate ``raw`` against ``fields``. Raises FieldError listing every problem."""
+    """Coerce and validate ``raw`` against ``fields``. Raises FieldError listing every problem. A field the answer's
+    ``outcome`` does not ask (``asked``) is left empty, whatever was sent for it."""
     ctx = ctx or {}
     out, problems = {}, []
     for f in fields:
         name, typ = f["name"], f["type"]
+        if not asked(f, out.get("outcome", raw.get("outcome"))):
+            out[name] = [] if typ == "list" else None
+            continue
         val = raw.get(name, f.get("default"))
         if val in (None, "", []) and typ != "boolean":
             if f.get("required"):
@@ -166,9 +182,16 @@ def json_schema(fields: list[dict], ctx: dict | None = None) -> dict:
                 p["items"] = {"type": "string", "enum": [str(a) for a in allowed]}
             else:
                 p["enum"] = [str(a) for a in allowed]
-        if f.get("help"):
-            p["description"] = f["help"]
+        if f.get("help") or f.get("outcomes"):
+            p["description"] = " ".join(x for x in (f.get("help"), when_asked(f)) if x)
         props[f["name"]] = p
-        if f.get("required"):
+        if f.get("required") and f.get("outcomes") is None:  # one asked only for some outcomes may be null
             required.append(f["name"])
     return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
+
+
+def when_asked(field: dict) -> str:
+    """``(required when outcome is reached)``, for a model: a field asked only for some outcomes says which."""
+    if field.get("outcomes") is None:
+        return ""
+    return f"({'required' if field.get('required') else 'only'} when outcome is {' or '.join(field['outcomes'])})"
