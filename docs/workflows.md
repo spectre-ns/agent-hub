@@ -469,7 +469,7 @@ requires = ["reason"]              # these must hold something once it has moved
 # sign = "Approved"                # the mover signs with this meaning (one of the type's [[signature]] meanings)
 ```
 
-A move that leaves a `requires` field empty is refused, naming the field ("to move a job to 'on-hold', fill in
+A move that leaves a `requires` field empty is refused, naming the field ("to move a job to on hold, fill in
 Reason"). This applies to every move: by hand, by a workflow, or by a signature. A move with `sign` is made only by a
 person's signature with that meaning. An agent never signs, and neither does a plain edit or a workflow.
 

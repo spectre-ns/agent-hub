@@ -1633,8 +1633,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
     def refused_move(self, req, what: str, exc: Exception, back: str):
         """A move the server would not make: why, in the dialog over the board (a page without the script)."""
         code = getattr(exc, "status", None) or (403 if isinstance(exc, Denied) else 422)
-        body = (f'<div data-modal-body><div class="flash error" role="alert"><p>{e(what)} was not moved: {e(str(exc))}'
-                f'</p></div><p><a class="btn secondary" href="{e(back)}" data-modal-close>Back to the board</a></p></div>')
+        body = (f'<div data-modal-body><div class="flash error" role="alert">'
+                f'{self.refusal_html(exc, f"{what} was not moved: ")}</div><p><a class="btn secondary" '
+                f'href="{e(back)}" data-modal-close>Back to the board</a></p></div>')
         return Rendered(code, self.layout(req, "Not moved", body))
 
     def post_board_move(self, req):
@@ -1958,10 +1959,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         actions = ""
         main = [note, self._pass_strip(me, run), self._blocked_html(item)]
         if error is not None:
-            problems = [p for p in (getattr(error, "problems", None) or []) if str(p) != str(error)]
-            main.insert(0, f'<div class="error" role="alert"><p>That did not go through: {e(str(error))}</p>'
-                           + ("<ul>" + "".join(f"<li>{e(str(p))}</li>" for p in problems) + "</ul>" if problems else "")
-                           + "<p>Nothing was saved. What you typed is kept below.</p></div>")
+            main.insert(0, f'<div class="error" role="alert">{self.refusal_html(error, "That did not go through: ")}'
+                           "<p>Nothing was saved. What you typed is kept below.</p></div>")
         # a notice told to this member by name says only what is theirs to know (a review of an emergency access);
         # any other work about a file a directive keeps from them shows the directive's note instead
         withheld = (None if item["kind"] == "notice" and item.get("assignee") == me.get("id")
@@ -2170,14 +2169,16 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         """An outcome that turns the request down, shown as the quiet red button (decline, reject, cancel)."""
         return any(w in outcome for w in ("decline", "reject", "refuse", "cancel", "deny"))
 
-    def _assign_fields(self, run: dict, step, outcome: str, kept: dict) -> str:
+    def _assign_fields(self, run: dict, step, outcome: str, kept: dict, me: dict | None = None) -> str:
         """Who does each piece of people's work this transition sets going (``Engine.assignments_needed``): one person
-        each, chosen here and required. A role's group is who may be chosen, not who it goes to."""
-        return self._assign_selects(self.hub.engine.assignments_needed(run, step, outcome), kept,
+        each, chosen here and required, from those the work would let take it after ``me`` ends ``step``. A role's
+        group is who may be chosen, not who it goes to."""
+        return self._assign_selects(self.hub.engine.assignments_needed(run, step, outcome, me), kept,
                                     here=run["workflow_id"])
 
     def _assign_selects(self, needed: list[dict], kept: dict, *, here: str = "") -> str:
-        """A required choice of one person for each piece of work in ``needed`` (``Engine.assignable``)."""
+        """A required choice of one person for each piece of work in ``needed`` (``Engine.assignable``): only those
+        it would let take it; whoever holds its role and is kept off it is named under the choice, with why."""
         out = []
         for n in needed:
             name = f"assign:{n['key']}"
@@ -2186,9 +2187,12 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                            for m in sorted(n["people"], key=lambda m: m["name"]))
             where = ("" if here and n["key"].startswith(f"{here}/")  # in a record it starts: which
                      else f' <span class="muted">({e(n["workflow"])})</span>')
+            barred = "".join(f'<small class="muted not-offered">Not {e(b["name"])}: {e(b["why"])}.</small>'
+                             for b in n.get("barred") or [])
             out.append(f'<label>Who does “{e(n["title"])}”{where} *<select name="{e(name)}" required>'
                        f'<option value="">Choose a person…</option>{opts}</select>'
-                       f'<small>It goes to this person, not to everyone who holds {e(self.human(n["role"]))}.</small></label>')
+                       f'<small>It goes to this person, not to everyone who holds {e(self.human(n["role"]))}.</small>'
+                       f'{barred}</label>')
         return "".join(out)
 
     def page_decide(self, req, iid, *, kept: dict | None = None, error=None):
@@ -2217,14 +2221,14 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         then = ("".join(f"<li>{e(s.title)}</li>" for s in follows) if follows else "")
         hidden = f'<input type="hidden" name="_back" value="{e(back)}">' if back else ""
         cancel = back or f"/items/{iid}"
-        err = (f'<div class="flash error" role="alert"><p>That did not go through: {e(str(error))}</p>'
+        err = (f'<div class="flash error" role="alert">{self.refusal_html(error, "That did not go through: ")}'
                f'<p>Nothing was decided. What you typed is kept below.</p></div>' if error is not None else "")
         body = (f'<div data-modal-body>{err}<p><b>{e(step.title)}</b> <span class="muted">·</span> {e(about)}</p>'
                 + (f'<div class="card"><p class="muted">What follows</p><ul class="plain then">{then}</ul></div>'
                    if then else '<p class="muted">Nothing else follows from it in this workflow.</p>')
                 + f'<form method="post" action="/items/{e(iid)}/decide" class="card stack">{hidden}'
                 f'<input type="hidden" name="outcome" value="{e(outcome)}"><input type="hidden" name="_dialog" value="1">'
-                f'{self._assign_fields(run, step, outcome, kept)}<label>Comment<textarea name="comment" rows="3">{e(str(kept.get("comment", "")))}</textarea>'
+                f'{self._assign_fields(run, step, outcome, kept, me)}<label>Comment<textarea name="comment" rows="3">{e(str(kept.get("comment", "")))}</textarea>'
                 f'<small>Kept with your decision in the record\'s history.</small></label>'
                 f'<p class="sign">Deciding is your electronic signature: <b>“{e(meaning)}”</b>, over exactly what '
                 f'this step shows you. If it changes before you decide, you are asked to read it again.</p>'
@@ -2270,13 +2274,11 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         cancel = back or f"/items/{iid}"
         err = ""
         if error is not None:
-            problems = [p for p in (getattr(error, "problems", None) or []) if str(p) != str(error)]
-            err = (f'<div class="flash error" role="alert"><p>That did not go through: {e(str(error))}</p>'
-                   + ("<ul>" + "".join(f"<li>{e(str(p))}</li>" for p in problems) + "</ul>" if problems else "")
-                   + '<p>Nothing was saved. What you typed is kept below.</p></div>')
+            err = (f'<div class="flash error" role="alert">{self.refusal_html(error, "That did not go through: ")}'
+                   '<p>Nothing was saved. What you typed is kept below.</p></div>')
         body = (f'<div data-modal-body>{err}<p><b>{e(step.title)}</b> <span class="muted">·</span> {e(about)}</p>'
                 f'{then}<form method="post" action="/items/{e(iid)}/complete" class="card stack">{hidden}'
-                f'<input type="hidden" name="_dialog" value="1">{fields}{self._assign_fields(run, step, outcome, kept)}'
+                f'<input type="hidden" name="_dialog" value="1">{fields}{self._assign_fields(run, step, outcome, kept, me)}'
                 f'<div class="filters"><button class="primary">{e(label)}{": done" if outcome else ""}</button>'
                 f'<a class="btn secondary" href="{e(cancel)}" data-modal-close>Cancel</a></div></form></div>')
         return self.layout(req, label, body, crumbs=[(cancel, about), (None, label)])
@@ -2407,6 +2409,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         "item.claimed": "took the work", "item.released": "gave the work back", "item.escalated": "passed the work up",
         "item.overdue": "noted the work is late", "item.taken_over": "took the work over", "item.held": "held the work "
         "for approval", "item.passed_on": "passed the work on", "item.refused": "refused the work",
+        "item.answer_refused": "gave an answer the hub refused",
         "hold.decided": "decided on the held work", "notice.acknowledged": "read a notice",
         "record.created": "created", "record.updated": "changed", "record.transitioned": "moved on",
         "record.signed": "signed", "record.attested": "attested", "record.viewed": "opened",
@@ -3289,7 +3292,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                                       else [str(val)], multi=typ == "list")
         if choices is not None or typ == "member":
             if typ == "member":
-                choices = [{"value": m["id"], "label": m["name"]} for m in self.hub.members() if m["status"] == "active"]
+                choices = [{"value": m["id"], "label": m["name"]} for m in self.member_choices(f, val)]
             opts = "".join(f'<option value="{e(str(c["value"]))}"{" selected" if str(c["value"]) == str(val) else ""}>'
                            f'{e(self.human(c["label"]) if str(c["label"]) == str(c["value"]) else str(c["label"]))}'
                            f'</option>' for c in choices)

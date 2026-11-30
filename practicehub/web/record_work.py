@@ -123,8 +123,9 @@ class RecordWork:
                     form = ""
                     if not done_by_move and eng.eligibility(me, item)[0]:
                         err = mine.get("error")
-                        form = ((f'<div class="flash error" role="alert"><p>That did not go through: {e(str(err))}'
-                                 f'</p><p>Nothing was saved. What you typed is kept below.</p></div>' if err else "")
+                        form = ((f'<div class="flash error" role="alert">'
+                                 f'{self.refusal_html(err, "That did not go through: ")}'
+                                 f'<p>Nothing was saved. What you typed is kept below.</p></div>' if err else "")
                                 + self._work_form(me, item, item["id"], step, mine.get("kept"), back=back,
                                                   on_record=True))
                     verbs = self._item_actions(me, item, back=back)
@@ -155,7 +156,7 @@ class RecordWork:
         head = (f'<div class="rec-status" aria-label="Where it is">{"".join(status)}</div>' if status else "")
         parts = [p for p in stuck if p]
         if moved_err is not None:
-            parts.insert(0, f'<div class="flash error" role="alert"><p>{e(str(moved_err))}</p></div>')
+            parts.insert(0, f'<div class="flash error" role="alert">{self.refusal_html(moved_err)}</div>')
         if rt is not None:  # what the latest move set going, from work of any status (a closed one's open follow-up)
             parts.append(self._activity_html(me, ref, url))
             parts = [p for p in parts if p]

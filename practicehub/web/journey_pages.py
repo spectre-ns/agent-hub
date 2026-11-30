@@ -258,8 +258,21 @@ class JourneyPages:
             passed = (f'<span class="jr-passed muted small">{self._by(p["by"])} {did}'
                       f' at {self._clock(p["at"], day)}{why}</span>')
         thoughts = "".join(self._thought_html(t, len(ln.get("thoughts") or []) > 1) for t in ln.get("thoughts") or [])
+        refused = "".join(self._refusal_html(r, day) for r in ln.get("refusals") or [])
         return (f'<li class="jr-line jr-work jr-{cls} jr-{e(status)}{going}">{mark}{title} '
-                f'<span class="jr-said">{said}</span> <span class="jr-who">{who}</span>{at}{passed}{thoughts}</li>')
+                f'<span class="jr-said">{said}</span> <span class="jr-who">{who}</span>{at}{passed}{refused}'
+                f'{thoughts}</li>')
+
+    ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
+
+    def _refusal_html(self, r: dict, day=None) -> str:
+        """An agent's answer the hub refused, under the work it was for: whose, which of its answers, and why."""
+        n = r.get("attempt") or 1
+        nth = self.ORDINALS[n - 1] if 0 < n <= len(self.ORDINALS) else f"answer {n}"
+        who = (r.get("by") or {}).get("name") or "the agent"
+        why = "; ".join(r.get("problems") or []) or "it did not pass the hub's checks"
+        return (f'<span class="jr-refused muted small">The hub refused {e(who)}’s {e(nth)} answer at '
+                f'{self._clock(r["at"], day)}: {e(why)}</span>')
 
     def _thought_html(self, t: dict, several: bool) -> str:
         """What the model thought on one attempt, folded: still coming (with the spinner), or how it ended. The page
