@@ -1,0 +1,79 @@
+# One of the firm's standard charts of accounts: for a sole proprietor, a corporation (a CCPC, with each account's
+# GIFI code) or a landlord. A client's own chart is copied from one when their bookkeeping engagement opens, and is
+# theirs from then on: a change here changes no client's chart. Charts are records, not code: a partner or manager
+# changes the firm's, and the pack seeds the three it ships with.
+id = "StandardChart"
+key = "CHART"
+label = "Standard chart of accounts"
+plural = "Standard charts of accounts"
+data_class = "rates"
+strict = true
+title = "{name}"
+order = 91
+unique = [["form"]]
+summary = "A chart of accounts a client's books start from."
+
+[[field]]
+name = "name"
+label = "Name"
+type = "string"
+required = true
+
+[[field]]
+name = "form"
+label = "For"
+type = "choice"
+choices = ["sole-proprietor", "ccpc", "landlord"]
+labels = { sole-proprietor = "A sole proprietor (T2125)", ccpc = "A corporation (CCPC)", landlord = "A landlord (T776)" }
+required = true
+
+[[field]]
+name = "accounts"
+label = "Accounts"
+type = "table"
+min_rows = 1
+max_rows = 200
+
+[[field.column]]
+name = "number"
+label = "Number"
+type = "string"
+required = true
+
+[[field.column]]
+name = "name"
+label = "Name"
+type = "string"
+required = true
+
+[[field.column]]
+name = "kind"
+label = "Kind"
+type = "choice"
+choices = ["asset", "liability", "equity", "revenue", "expense"]
+required = true
+
+[[field.column]]
+name = "group"
+label = "Shown under"
+type = "choice"
+choices = ["cash", "receivables", "inventory", "prepaid", "capital-assets", "clearing", "other-assets", "credit-cards", "payables", "sales-tax", "shareholder-loan", "loans", "suspense", "other-liabilities", "share-capital", "retained-earnings", "owner-capital", "drawings", "revenue", "other-revenue", "cost-of-sales", "operating", "home-office", "amortization", "income-tax"]
+required = true
+
+[[field.column]]
+name = "gifi"
+label = "GIFI"
+type = "number"
+min = 1000
+max = 9999
+
+[[field.column]]
+name = "category"
+label = "On the return"
+type = "choice"
+choices = ["sales", "other-income", "advertising", "meals", "bad-debts", "insurance", "interest", "bank-charges", "business-taxes", "office", "supplies", "professional", "management", "rent", "repairs", "salaries", "travel", "utilities", "fuel", "delivery", "vehicle", "other", "home-heat", "home-utilities", "home-insurance", "home-maintenance", "home-mortgage-interest", "home-property-tax", "capital-8", "capital-10", "capital-10.1", "capital-12", "capital-50", "rent-received", "rental-advertising", "rental-insurance", "rental-interest", "rental-office", "rental-professional", "rental-management", "rental-repairs", "rental-property-tax", "rental-utilities", "rental-salaries", "rental-other", "rental-capital-1", "rental-capital-8", "gst-hst", "transfer", "personal", "ask"]
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"

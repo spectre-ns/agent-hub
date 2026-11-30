@@ -1,0 +1,239 @@
+# An entry in a client's books: its date, its lines (each an account and an amount on one side, debit or credit), and
+# where it came from. Its debits equal its credits, and each line is on one side only, whoever writes it.
+#
+# Most entries are drafted in code: a statement's lines, once each is placed, are posted to the bank or card account
+# against each line's account, one entry for each calendar month of the statement (it pins the statement as it was).
+# They are posted when the month's books are posted (month-end). An entry a person makes by hand is checked and
+# posted (journal-entry); an adjusting, reclassifying, opening or reversing entry, and any an agent proposes, waits for
+# a manager's signed approval, never by whoever wrote it. One sent back is changed and checked again, or withdrawn.
+#
+# Posted is final: nothing changes a posted entry. One that is wrong is corrected by an entry that reverses it, each
+# of its lines on the other side ("Reverse it"). An entry dated in a closed month is not written at all, until a
+# signed reopen. A posted entry is numbered in its client's series (JE-2025-0001...), with no gaps.
+id = "JournalEntry"
+key = "JE"
+label = "Journal entry"
+plural = "Journal entries"
+data_class = "books"
+strict = true
+title = "[{number} · ]{date}[ · {description}]"
+date = "date"
+part_of = "client"
+order = 23
+reverses = "reversal_of"
+summary = "An entry in a client's books: its lines, debits equal to credits."
+# a statement's entries are posted with their month; one reversing an entry (made by "Reverse it", a copy of it) is
+# checked and approved here, whatever it was copied from
+workflow = { id = "journal-entry", when = "record.status in ['draft', 'returned'] and (record.source in ['hand', 'agent', 'code'] or record.reversal_of != null)" }
+
+[number]
+field = "number"
+pattern = "JE-{year}-{seq:04}"
+date = "date"
+when = ["posted"]
+scope = "client"
+
+[period]
+closed_by = "PeriodClose"
+date = "date"
+scope = "client"
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "date"
+label = "Date"
+type = "date"
+required = true
+
+[[field]]
+name = "number"
+label = "Number"
+type = "string"
+help = "Given when it is posted, in the client's series"
+
+[[field]]
+name = "kind"
+label = "Kind"
+type = "choice"
+choices = ["entry", "adjusting", "reclassifying", "opening", "imported", "reversing"]
+labels = { entry = "Entry", adjusting = "Adjusting entry", reclassifying = "Reclassifying entry", opening = "Opening balances", imported = "Imported", reversing = "Reverses an entry" }
+required = true
+
+[[field]]
+name = "source"
+label = "Made by"
+type = "choice"
+choices = ["hand", "statement", "agent", "import", "code"]
+labels = { hand = "A person", statement = "From a statement", agent = "Proposed by an agent", import = "Imported", code = "Worked out here" }
+required = true
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["draft", "approval", "returned", "posted", "withdrawn"]
+required = true
+
+[[field]]
+name = "description"
+label = "Description"
+type = "string"
+
+[[field]]
+name = "statement"
+label = "From the statement"
+type = "reference"
+target = ["Statement"]
+pin = true
+
+[[field]]
+name = "reversal_of"
+label = "Reverses"
+type = "reference"
+target = ["JournalEntry"]
+
+[[field]]
+name = "drafted_by"
+label = "Drafted by"
+type = "member"
+help = "The agent that proposed it, or the person who wrote it"
+
+[[field]]
+name = "lines"
+label = "Lines"
+type = "table"
+min_rows = 2
+max_rows = 400
+
+[[field.column]]
+name = "account"
+label = "Account"
+type = "reference"
+target = ["Account"]
+required = true
+
+[[field.column]]
+name = "debit"
+label = "Debit"
+type = "decimal"
+scale = 2
+min = 0
+
+[[field.column]]
+name = "credit"
+label = "Credit"
+type = "decimal"
+scale = 2
+min = 0
+
+[[field.column]]
+name = "memo"
+label = "Memo"
+type = "string"
+
+[[field.column]]
+name = "tax_code"
+label = "GST/HST"
+type = "choice"
+choices = ["taxable", "zero-rated", "exempt"]
+labels = { taxable = "Taxable", zero-rated = "Zero-rated", exempt = "Exempt" }
+
+[[field.column]]
+name = "source_line"
+label = "Statement line"
+type = "number"
+
+[[field.column]]
+name = "receipt"
+label = "Receipt"
+type = "reference"
+target = ["Receipt"]
+
+[[field]]
+name = "prepared_by"
+label = "Prepared by"
+type = "member"
+
+[[field]]
+name = "approved_by"
+label = "Approved by"
+type = "member"
+
+[[field]]
+name = "posted_on"
+label = "Posted at"
+type = "datetime"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[check]]
+must = "sum(record.lines.*.debit) == sum(record.lines.*.credit)"
+message = "its debits equal its credits"
+
+[[check]]
+must = "count(record.lines.*, it.debit > 0 and it.credit > 0) == 0"
+message = "each line is a debit or a credit, not both"
+
+[[check]]
+must = "count(record.lines.*, not (it.debit > 0 or it.credit > 0)) == 0"
+message = "each line has an amount, on one side"
+
+[[signature]]
+meaning = "I approve this entry"
+roles = ["manager", "partner"]
+states = ["approval"]
+not_by = ["record.editors", "record.prepared_by", "record.drafted_by"]
+
+[lifecycle]
+field = "status"
+initial = "draft"
+final = ["posted"]
+# what is sent for approval is what is approved: it is sent back to be changed
+locked = ["approval", "withdrawn"]
+labels = { withdrawn = "Withdrawn" }
+tones = { withdrawn = "ended" }
+abandoned = { draft = "draft" }
+
+[[lifecycle.transition]]
+from = ["approval"]
+to = "posted"
+label = "Approve and post"
+sign = "I approve this entry"
+stamp = ["approved_by", "posted_on"]
+
+# A draft that needs no approval is posted by its own workflow, or by the month's posting (a statement's entries)
+[[lifecycle.transition]]
+from = ["draft"]
+to = "posted"
+by = "workflow"
+stamp = ["posted_on"]
+
+[[lifecycle.transition]]
+from = ["approval"]
+to = "returned"
+label = "Back to be changed"
+asks = ["note"]
+requires = ["note"]
+
+# Sent back, it is changed and checked again (journal-entry), or withdrawn
+[[lifecycle.transition]]
+from = ["returned"]
+to = "draft"
+label = "Changed: check it again"
+
+[[lifecycle.transition]]
+from = ["returned"]
+to = "withdrawn"
+label = "Withdraw"
+asks = ["note"]
+requires = ["note"]

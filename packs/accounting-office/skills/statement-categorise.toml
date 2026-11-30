@@ -36,6 +36,12 @@ account or SIN numbers. How this client's earlier statements' lines were placed 
 (`as_placed`, each a description and its category, when there are any): place the same payee the same way unless
 the line's description says otherwise. A line the client sent a receipt for says what was bought, in `check.receipts`
 (each the line's number, the shop and what was bought, as `3: Staples #123 — Printer paper`): place it by that.
+
+When `check.categories` is there, the firm keeps the client's books: each line becomes an entry against the account
+standing for its category, so use only the categories in `check.categories` (those their chart of accounts has, and
+transfer, gst-hst, personal and ask). For a company, personal is what the owner took out or paid in (due to the
+shareholder); a supplier of what it makes or sells (flour, packaging, a wholesaler) is supplies, and its payroll
+provider's withdrawals are salaries.
 """
 
 [[output]]

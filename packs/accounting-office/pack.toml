@@ -116,7 +116,19 @@
 #  (Receipt, receipt-intake): the documents agent reads it, the code matches it to a statement's line (that line
 #  counts, never both), and the bookkeeping agent places one no statement has, shown only what was read of it; the
 #  return counts it. The upgrade proposes both skills, for a policy owner to approve (1.16-agents-read-receipts).
-version = "1.16"
+# 1.17: a client's books are kept here (the books section): their chart of accounts (Account), copied from one of
+#  the firm's standard charts (StandardChart, the rates data class: a corporation's with GIFI codes, a sole
+#  proprietor's, a landlord's; the upgrade makes them, 1.17-books-in-the-hub) when their bookkeeping engagement is
+#  signed; journal entries (JournalEntry), numbered in each client's own series, posted final and corrected only by
+#  reversing them; and each month closed (PeriodClose, month-open and month-end): its statements gathered, their
+#  entries posted, each bank account and card reconciled in code (BankReconciliation) and signed by the bookkeeper,
+#  and the month reviewed against the one before and closed, signed, by a manager or partner who did not prepare it.
+#  Nothing dated in a closed month is written until a signed reopen. A statement's lines, placed on the client's
+#  accounts, are drafted as the month's entries; a receipt paid personally is an entry a manager approves; an entry
+#  a person makes, or an agent proposes, is checked in code (journal-entry). For a client whose books are kept here
+#  the T1's schedules are read from the posted entries. Managers write books (they approve entries and close months).
+#  The demo keeps Harbourview Bakery's books for last year: a month closed each month, December in Rob's review.
+version = "1.17"
 
 # The models off the premises the firm has decided its data may be sent to, and the agents that may use them: a
 # profile naming one for any other agent is refused, and nothing is sent unless the hub's server allows it too.
@@ -267,7 +279,7 @@ record_types = ["T1Return"]
 [[data_classes]]
 id = "books"
 name = "Clients' books: transactions, reconciliations, month-ends"
-record_types = ["Statement"]
+record_types = ["Statement", "Account", "JournalEntry", "PeriodClose", "BankReconciliation"]
 
 [[data_classes]]
 id = "payroll"
@@ -287,7 +299,7 @@ record_types = ["Communication"]
 [[data_classes]]
 id = "rates"
 name = "Tax rates: brackets, CPP, EI and HST, by year or from a day"
-record_types = ["TaxRate"]
+record_types = ["TaxRate", "StandardChart"]
 
 # ----------------------------------------------------------------------------------------------------------- grants
 # Writing a class implies reading it. Least privilege: an agent reads what its work needs and writes nothing (its
@@ -299,8 +311,7 @@ policy_owner = true
 member_admin = true
 
 [grants.manager]
-write = ["profile", "client-documents", "tax", "engagement", "correspondence", "rates"]
-read = ["books"]
+write = ["profile", "client-documents", "tax", "books", "engagement", "correspondence", "rates"]
 policy_owner = true              # a second policy owner: approvals never wait on one person
 
 [grants.senior]

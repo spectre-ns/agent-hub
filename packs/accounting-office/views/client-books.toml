@@ -1,0 +1,42 @@
+id = "client-books"
+title = "Books"
+summary = "The client's books kept here, over a period: each account at its end, what moved in it, and the entries."
+roles = ["partner", "manager", "senior", "bookkeeper"]
+of = "Client"
+period = true
+
+[[widget]]
+kind = "chart"
+title = "Each account at the end of the period (debits less credits)"
+type = "JournalEntry"
+where = "record.status == 'posted' and record.date <= period.through"
+rows = "lines"
+measure = "sum(lines.*.debit - lines.*.credit)"
+group_by = "lines.*.account"
+
+[[widget]]
+kind = "chart"
+title = "What moved in the period (debits less credits)"
+type = "JournalEntry"
+where = "record.status == 'posted' and record.date >= period.from and record.date <= period.through"
+rows = "lines"
+measure = "sum(lines.*.debit - lines.*.credit)"
+group_by = "lines.*.account"
+
+[[widget]]
+kind = "count"
+title = "Entries not posted"
+type = "JournalEntry"
+where = "record.status in ['draft', 'approval', 'returned'] and record.date <= period.through"
+
+[[widget]]
+kind = "table"
+title = "Entries in the period"
+type = "JournalEntry"
+where = "record.date >= period.from and record.date <= period.through"
+
+[[widget]]
+kind = "table"
+title = "Months"
+type = "PeriodClose"
+where = "record.through >= period.from and record.period_from <= period.through"

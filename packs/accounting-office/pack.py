@@ -4,7 +4,7 @@ Sectioned like pack.toml, one section per service, each with its own registries,
 
     FOUNDATION   clients, engagements, messages, invoices, the portal's approvals
     T1           personal tax: organizer, slips, the comparison with last year (the risk line), drafting, filing
-    BOOKS        monthly bookkeeping                       (placeholder)
+    BOOKS        monthly bookkeeping: statements placed, a client's books kept here (lib/ledger.py), months closed
     T2           corporate year-end                        (placeholder)
     GST-PAYROLL  GST/HST returns and payroll               (placeholder)
 
@@ -14,7 +14,8 @@ in another section. Everything here is deterministic: the stand-ins answer for t
 never calls the CRA and has no EFILE connector: a partner files from the firm's certified tax software and records
 the CRA's confirmation number here (``t1.filing_recorded`` checks what was recorded, and sends nothing).
 
-This file is run as one module (the hub checks its digest): it imports nothing from beside it.
+This file and the modules beside it in lib/ are run as the pack's code (the hub checks their digest): each module
+is run first, as ``lib.<name>``, seeing this one as ``pack``; it imports nothing else from beside it.
 """
 from __future__ import annotations
 
@@ -783,7 +784,17 @@ def _receipt_year(rc) -> int | None:
     return day.year if day else rc.get("year")
 
 
-def _placed(statements, year):
+def _placed(books, year):
+    """What a T1 counts of a client's books for ``year``: from the entries posted in them, for a client whose books
+    are kept here (:func:`lib.ledger.placed_from_ledger`); otherwise from their statements and receipts
+    (:func:`_placed_books`)."""
+    if any(r.get("resourceType") == "Account" for r in books or ()):
+        return lib.ledger.placed_from_ledger(books, year)
+    return _placed_books([r for r in books or () if r.get("resourceType") not in ("JournalEntry", "Account")],
+                         year)
+
+
+def _placed_books(statements, year):
     """The client's statements and receipts of ``year`` (its books): each category's lines added up (money in is
     positive) with the records they are on, the capital lines one by one, the lines asked about, and the records not
     placed yet (``waiting``: a statement not categorised, an unread one among them; a receipt not read or placed).
@@ -1284,8 +1295,12 @@ def t1_calculate(ret: dict, slips: list[dict], statements=(), client: dict | Non
     schedules = [s for s, on in (("business", ret.get("self_employed") or client.get("self_employed")),
                                  ("rental", ret.get("rental"))) if on]
     receipts = [r for r in waiting if r.get("resourceType") == "Receipt"]
-    waiting = [st for st in waiting if st.get("resourceType") != "Receipt"]
+    entries = [r for r in waiting if r.get("resourceType") == "JournalEntry"]
+    waiting = [st for st in waiting if st.get("resourceType") not in ("Receipt", "JournalEntry")]
     unread = [st for st in waiting if st.get("status") == "unread"]
+    if schedules and entries:
+        c.not_worked_out.append(f"{len(entries)} journal entr{'y' if len(entries) == 1 else 'ies'} of the year not "
+                                f"posted yet: the schedules wait for them")
     if schedules and len(waiting) > len(unread):
         c.not_worked_out.append(f"{len(waiting) - len(unread)} statement(s) of the year not categorised yet: the "
                                 f"schedules wait for them")
@@ -1831,8 +1846,10 @@ def _client_records(hub, client_ref, rtype):
 
 
 def _books(hub, client_ref):
-    """The client's statements and receipts: what their schedules are worked out from (:func:`_placed`)."""
-    return [*_client_records(hub, client_ref, "Statement"), *_client_records(hub, client_ref, "Receipt")]
+    """The client's statements and receipts, and their chart of accounts and entries when their books are kept here:
+    what their schedules are worked out from (:func:`_placed`)."""
+    return [*_client_records(hub, client_ref, "Statement"), *_client_records(hub, client_ref, "Receipt"),
+            *_client_records(hub, client_ref, "Account"), *_client_records(hub, client_ref, "JournalEntry")]
 
 
 def _last_return(returns, year):
@@ -4159,23 +4176,48 @@ def act_t1_statement_check(engine, run, step, params, actor):
     st = _read(hub, run["record"])
     client = _ref(st.get("client"))
     schedules, ret = _schedules(hub, client, st.get("year"))
+    categories = _book_categories(hub, client)
+    if categories:
+        schedules = schedules or [s for s in ("business", "rental")
+                                  if any(c in SCHEDULE_CATEGORIES[s] for c in categories)]
     words = " and ".join(SCHEDULE_WORDS[s] for s in schedules)
     if ret and ret.get("status") in T1_GATHERING:
         refresh_still_needed(hub, actor, run, f"T1Return/{ret['id']}")
     receipts = _client_records(hub, client, "Receipt") if schedules else []
     on = receipt_matches(receipts, [*_client_records(hub, client, "Statement")]) if receipts else {}
     bought = sorted((n, rc) for rc in receipts for sid, n in [on.get(rc["id"], (None, None))] if sid == st["id"])
-    return {"keep": not schedules, "schedules": schedules, "lines": len(st.get("lines") or []),
+    n = len(st.get("lines") or [])
+    return {"keep": not schedules and not categories, "schedules": schedules, "lines": n,
+            **({"categories": categories} if categories else {}),
             "receipts": [f"{n}: {_receipt_words(rc)}" for n, rc in bought],
             "return": f"T1Return/{ret['id']}" if ret else None,
             "business": str((ret or {}).get("business_kind") or "") or None,
-            "summary": (f"The client is {words}: each of its {len(st.get('lines') or [])} lines is placed."
+            "summary": (f"The client's books are kept here: each of its {n} lines is placed on an account of theirs."
+                        if categories else f"The client is {words}: each of its {n} lines is placed."
                         if schedules else "The client is neither self-employed nor has a rental: kept, read.")}
+
+
+def _book_categories(hub, client_ref) -> list[str]:
+    """For a client whose books are kept here, what a line of theirs may be placed on: each category one of their
+    accounts in use stands for, and those not on a return (a transfer, GST/HST, personal, ask). None otherwise."""
+    accounts = lib.ledger.accounts_of(hub, client_ref) if client_ref else []
+    if not accounts:
+        return []
+    have = {a["category"] for a in accounts if a.get("category") and a.get("status") == "active"}
+    return [c for c in CATEGORIES if c in have or c in NOT_ON_RETURN]
 
 
 def _statement_in(ctxview) -> dict:
     return next((r for r in (ctxview.get("context") or {}).get("record:books") or []
                  if r.get("resourceType") == "Statement"), {})
+
+
+def _allowed_categories(check) -> set:
+    """What the statement check says a line may be placed on: the categories of the client's books (``categories``),
+    for a client whose books are kept here; otherwise those of their schedules, and those not on a return."""
+    if check.get("categories"):
+        return set(check["categories"])
+    return {c for s in check.get("schedules") or [] for c in SCHEDULE_CATEGORIES.get(s, ())} | set(NOT_ON_RETURN)
 
 
 def guard_statement_categorise(values, ctxview, hub=None):
@@ -4188,13 +4230,16 @@ def guard_statement_categorise(values, ctxview, hub=None):
     placed, problems = parse_categories(values.get("categories"))
     asked, more = parse_questions(values.get("questions"))
     problems += more
-    allowed = {c for s in (ctx.get("check") or {}).get("schedules") or [] for c in SCHEDULE_CATEGORIES.get(s, ())}
-    allowed |= set(NOT_ON_RETURN)
+    allowed = _allowed_categories(ctx.get("check") or {})
+    books = bool((ctx.get("check") or {}).get("categories"))
     for n, (cat, _) in sorted(placed.items()):
         if n not in numbers:
             problems.append(f"line {n} is not on the statement (its lines are 1 to {len(numbers)})")
         elif cat not in CATEGORIES:
             problems.append(f"line {n}: {cat!r} is not a category ({', '.join(CATEGORIES)})")
+        elif cat not in allowed and books:
+            problems.append(f"line {n}: no account in this client's books stands for {cat}: use one of "
+                            f"{', '.join(sorted(allowed))}")
         elif cat not in allowed:
             theirs = " and ".join(SCHEDULE_WORDS[s] for s in (ctx.get("check") or {}).get("schedules") or [])
             problems.append(f"line {n}: {cat} is not on this client's return (they are {theirs or 'neither'}): use "
@@ -4274,6 +4319,8 @@ STANDIN_RULES = [
     (("cpa", "accounting", "law office", "barristers", "legal"), {"business": "professional",
                                                                  "rental": "rental-professional"}),
     (("google ads", "facebook ads", "meta ads", "linkedin ads"), {"business": "advertising"}),
+    (("sysco", "gordon food", "flour mill", "wholesale", "packaging"), {"business": "supplies"}),
+    (("wagepoint", "ceridian", "payworks", "adp payroll", "payroll run"), {"business": "salaries"}),
     (("sobeys", "superstore", "loblaws", "walmart", "costco", "netflix", "spotify", "nslc", "pharmacy", "shoppers",
       "payroll deposit", "pay deposit", "salary"), {"*": "personal"}),
 ]
@@ -4367,12 +4414,14 @@ def standin_statement_categorise(ctx):
     """Stands in for the bookkeeping agent: each line by the words in its description (STANDIN_RULES), and ask when
     none fits."""
     st = next(iter(_recs(ctx, "books", "Statement")), None)
-    schedules = (ctx["context"].get("check") or {}).get("schedules") or []
+    check = ctx["context"].get("check") or {}
+    schedules = check.get("schedules") or []
+    never = set(CATEGORIES) - _allowed_categories(check)
     if not st or not st.get("lines"):
         return {"answer": {}, "escalate": True, "reason": "the statement's lines are not readable"}
     cats, questions = [], []
     for ln in st["lines"]:
-        cat = rule_category(str(ln.get("description") or ""), schedules)
+        cat = rule_category(str(ln.get("description") or ""), schedules, never=never)
         why = "from its description" if cat != "ask" else "not clear from its description"
         cats.append(f"{ln['n']}: {cat} ({why})")
         if cat == "ask":
@@ -4431,14 +4480,28 @@ def act_t1_statement_categorised(engine, run, step, params, actor):
                               subject=f"A few questions about your {what} statement", body=body,
                               drafted_by=params.get("drafted_by"))
         out["communication"] = sent["communication"]
+    books = lib.ledger.draft_from_statement(hub, actor, run, ref, drafted_by=params.get("drafted_by"))
+    if books is not None:
+        out["entries"] = [*books["drafted"], *books["redrafted"]]
+        out["to_reverse"] = books["differs"]
+        out["months_closed"] = books["closed"]
+        out["months"] = lib.ledger.refresh_closes(hub, actor, run, client, st.get("period_from"))
     _, ret = _schedules(hub, client, st.get("year"))
     reopened = bool(ret) and _reopen_drafted(engine, hub, actor, run, ret, f"a statement was categorised: "
                                                                           f"{hub.key_of(ref) or ref}")
     if ret and ret.get("status") in T1_GATHERING:
         refresh_still_needed(hub, actor, run, f"T1Return/{ret['id']}")
     out["reopened"] = reopened
+    books_words = ""
+    if books is not None:
+        n = len(out["entries"])
+        books_words = "".join((
+            f"; {n} entr{'y' if n == 1 else 'ies'} drafted in the client's books" if n else "",
+            f"; {len(books['differs'])} posted entr{'y' if len(books['differs']) == 1 else 'ies'} no longer agree "
+            f"with it: reverse {'it' if len(books['differs']) == 1 else 'them'}" if books["differs"] else "",
+            f"; not written in a closed month ({', '.join(books['closed'])}): reopen it" if books["closed"] else ""))
     out["summary"] = (f"{out['placed']} line(s) placed" + (f"; the client was asked about {len(qs)}" if qs else "")
-                      + ("; the return goes back to be drafted with it" if reopened else "") + ".")
+                      + books_words + ("; the return goes back to be drafted with it" if reopened else "") + ".")
     return out
 
 
@@ -4463,6 +4526,10 @@ def act_t1_receipt_check(engine, run, step, params, actor):
     rc = _read(hub, ref)
     client, year = _ref(rc.get("client")), _receipt_year(rc)
     schedules, ret = _schedules(hub, client, year)
+    categories = [c for c in _book_categories(hub, client) if c not in RECEIPT_NEVER]
+    if categories:
+        schedules = schedules or [s for s in ("business", "rental")
+                                  if any(c in SCHEDULE_CATEGORIES[s] for c in categories)]
     others = [r for r in _client_records(hub, client, "Receipt") if r["id"] != rc["id"]]
     sid, n = receipt_matches([*others, rc], _client_records(hub, client, "Statement")).get(rc["id"], (None, None))
     _set(hub, actor, ref, run, year=year, statement=f"Statement/{sid}" if sid else None, statement_line=n)
@@ -4473,7 +4540,8 @@ def act_t1_receipt_check(engine, run, step, params, actor):
     summary = ("The client is neither self-employed nor has a rental: kept, read." if not schedules else
                f"Line {n} of {hub.key_of(sref) or sref} is this receipt: it counts there." if sid else
                f"No statement of the client has it, and they are {words}: it is placed on the return.")
-    return {"keep": not schedules, "matched": bool(sid), "schedules": schedules,
+    return {"keep": not schedules and not categories, "matched": bool(sid), "schedules": schedules,
+            **({"categories": categories} if categories else {}),
             "business": str((ret or {}).get("business_kind") or "") or None,
             "vendor": rc.get("vendor"), "date": str(rc.get("date") or "") or None,
             "total": _plain(_dec(rc.get("total"))) if _dec(rc.get("total")) is not None else None,
@@ -4503,6 +4571,9 @@ def act_t1_receipt_categorised(engine, run, step, params, actor):
                               subject=f"A question about your receipt from {vendor}"[:200], body=body,
                               drafted_by=params.get("drafted_by"))
         out["communication"] = sent["communication"]
+    entry = lib.ledger.draft_from_receipt(hub, actor, run, ref, drafted_by=params.get("drafted_by"))
+    if entry:
+        out["entry"] = entry
     _, ret = _schedules(hub, client, year)
     reopened = bool(ret) and cat != "personal" and _reopen_drafted(
         engine, hub, actor, run, ret, f"a receipt was placed on the return: {hub.key_of(ref) or ref}")
@@ -4510,6 +4581,7 @@ def act_t1_receipt_categorised(engine, run, step, params, actor):
         refresh_still_needed(hub, actor, run, f"T1Return/{ret['id']}")
     out["reopened"] = reopened
     out["summary"] = ((f"The client was asked what it was for" if cat == "ask" else f"Placed on {cat}")
+                      + ("; drafted in the client's books, paid personally, for a manager's approval" if entry else "")
                       + ("; the return goes back to be drafted with it" if reopened else "") + ".")
     return out
 
@@ -4581,7 +4653,8 @@ def guard_receipt_categorise(values, ctxview, hub=None):
     ctx = ctxview.get("context") or {}
     schedules = ctx.get("check.schedules") or []
     cat, question = str(values.get("category") or ""), str(values.get("question") or "").strip()
-    allowed = {c for s in schedules for c in SCHEDULE_CATEGORIES.get(s, ())} | {"personal", "ask"}
+    allowed = set(ctx.get("check.categories") or ()) or \
+        {c for s in schedules for c in SCHEDULE_CATEGORIES.get(s, ())} | {"personal", "ask"}
     allowed -= set(RECEIPT_NEVER)
     problems = []
     if cat not in CATEGORIES:
@@ -4777,13 +4850,20 @@ def _summary_receipt(rec):
 
 BOOKS_ACTIONS = {"t1.statement_check": act_t1_statement_check,
                  "t1.statement_categorised": act_t1_statement_categorised, "t1.questions": act_t1_questions,
-                 "t1.receipt_check": act_t1_receipt_check, "t1.receipt_categorised": act_t1_receipt_categorised}
+                 "t1.receipt_check": act_t1_receipt_check, "t1.receipt_categorised": act_t1_receipt_categorised,
+                 "books.entry_check": lib.ledger.act_entry_check, "books.entry_returned": lib.ledger.act_entry_returned,
+                 "books.entry_posted": lib.ledger.act_entry_posted, "books.month_open": lib.ledger.act_month_open,
+                 "books.month_gather": lib.ledger.act_month_gather, "books.month_post": lib.ledger.act_month_post,
+                 "books.month_again": lib.ledger.act_month_again}
 BOOKS_PROVIDERS = {"t1-placed-before": prov_t1_placed_before}
 BOOKS_GUARDS = {"statement-categorise": guard_statement_categorise, "receipt-read": guard_receipt_read,
                 "receipt-categorise": guard_receipt_categorise}
 BOOKS_STANDINS = {"statement-categorise": standin_statement_categorise, "receipt-read": standin_receipt_read,
                   "receipt-categorise": standin_receipt_categorise}
-BOOKS_SUMMARIES = {"Statement": _summary_statement, "Receipt": _summary_receipt}
+BOOKS_SUMMARIES = {"Statement": _summary_statement, "Receipt": _summary_receipt,
+                   "JournalEntry": lib.ledger.summary_entry, "BankReconciliation": lib.ledger.summary_reconciliation,
+                   "PeriodClose": lib.ledger.summary_close}
+ENGAGEMENT_STARTERS["bookkeeping"] = lib.ledger.start_bookkeeping
 
 
 # =====================================================================================================================
@@ -5041,6 +5121,13 @@ def upgrade_rates_amounts(hub, actor):
     return {"amounts_added": added, "rates_corrected": corrected, "rates_made": seed_rates(hub, actor)}
 
 
+def upgrade_books_in_the_hub(hub, actor):
+    """1.17: a client's books are kept here. The firm's standard charts of accounts (a corporation's, a sole
+    proprietor's, a landlord's) are made, for it to review; a client's own is copied from them when their bookkeeping
+    engagement is signed, or their next month is opened."""
+    return {"charts_made": lib.ledger.seed_charts(hub, actor)}
+
+
 UPGRADES = {"1.7-rates-are-records": upgrade_rates_are_records, "1.8-clients-by-kind": upgrade_clients_by_kind,
             "1.9-documents-agent-sees": upgrade_documents_agent_sees,
             "1.10-documents-agent-reads": upgrade_documents_agent_reads,
@@ -5049,7 +5136,8 @@ UPGRADES = {"1.7-rates-are-records": upgrade_rates_are_records, "1.8-clients-by-
             "1.14-senior-sponsors-tax-agent": upgrade_senior_sponsors_tax_agent,
             "1.15-bookkeeping-agent-categorises": upgrade_bookkeeping_agent_categorises,
             "1.15-rates-amounts": upgrade_rates_amounts, "1.16-rates-amounts": upgrade_rates_amounts,
-            "1.16-agents-read-receipts": upgrade_agents_read_receipts}
+            "1.16-agents-read-receipts": upgrade_agents_read_receipts,
+            "1.17-books-in-the-hub": upgrade_books_in_the_hub}
 
 
 def summarize(rec: dict, is_a=None) -> str | None:
@@ -5121,6 +5209,7 @@ def demo_foundation(hub):
     on), one series for both kinds."""
     DEMO_CLIENTS.clear()
     seed_rates(hub, IMPORTER)
+    lib.ledger.seed_charts(hub, IMPORTER)
     n = 0
     for name, born, email, extra in DEMO_PEOPLE:
         n += 1
@@ -5432,7 +5521,83 @@ def demo_t1(hub):
             "aisha": aisha, "fatima": fatima}
 
 
-DEMO_STEPS = [demo_foundation, demo_t1]  # BOOKS, T2 and GST-PAYROLL add theirs after these
+# Harbourview Bakery's chequing account at TD on the first of last year, and how far each month's sales and food
+# costs were off the usual (the summer's tourists, December's orders)
+DEMO_BAKERY_OPENING = Decimal("8412.37")
+DEMO_BAKERY_SEASON = (0, -800, -400, 300, 900, 1600, 2400, 2600, 1200, 500, 900, 3100)
+
+
+def bakery_month(year, month, opening) -> tuple[bytes, Decimal]:
+    """The bakery's month at its bank as TD exports it (no headings: date, words, money out, money in, balance): its
+    sales paid out by Stripe and Square, its food and packaging suppliers, two payroll runs, the phone, insurance and
+    the bank's fee; HST remitted at the start of each quarter. The export, and the balance at the month's end."""
+    import calendar
+    cent, s = Decimal("0.01"), Decimal(DEMO_BAKERY_SEASON[month - 1])
+    last = calendar.monthrange(year, month)[1]
+    rows = [(1, "STRIPE PAYOUT", Decimal("10840.15") + s), (3, "SQUARE DEPOSIT", Decimal("3010.40") + s / 4),
+            (6, "SYSCO FOOD SERVICES", -(Decimal("3105.62") + s / 5)), (10, "ATLANTIC FLOUR MILL", -(1290 + s / 10)),
+            (15, "WAGEPOINT PAYROLL RUN", Decimal("-4180.00")), (18, "EASTLINK BUSINESS", Decimal("-189.95")),
+            (20, "INTACT INSURANCE", Decimal("-312.40")), (24, "PACKAGING PLUS WHOLESALE", Decimal("-286.15")),
+            *([(26, "CRA HST PAYMENT", Decimal("-2140.00"))] if month in (1, 4, 7, 10) else []),
+            (28, "WAGEPOINT PAYROLL RUN", Decimal("-4180.00")), (last, "MONTHLY FEE", Decimal("-24.95"))]
+    bal, out = opening, []
+    for day, words, amount in rows:
+        amount = amount.quantize(cent)
+        bal += amount
+        out.append(f"{month:02d}/{day:02d}/{year},{words},{-amount if amount < 0 else ''},"
+                   f"{amount if amount > 0 else ''},{bal}")
+    return ("\n".join(out) + "\n").encode(), bal
+
+
+def demo_books(hub):
+    """Harbourview Bakery's books, kept here: last year's bookkeeping engagement accepted and signed (its chart of
+    accounts copied); the bakery sent its bank's export each month, and each month was posted, reconciled by Colleen
+    (bookkeeper) and closed by Rob (manager), signed. Rob approved the opening balance. December is in review: Rob is
+    to close it."""
+    import calendar
+    year = hub.engine.now().year - 1
+    name, today = "Harbourview Bakery Ltd.", hub.engine.now().date()
+    cref = DEMO_CLIENTS[name]
+    sophie, anne, rob, colleen, portal = (hub.member(m) for m in ("sophie", "anne", "rob", "colleen", "client-portal"))
+    eng = hub.create_record(sophie, "Engagement", {"client": cref, "client_name": name, "service": "bookkeeping",
+                                                   "year": year, "fee": 450, "fee_basis": "monthly",
+                                                   "status": "acceptance"})
+    eref = f"Engagement/{eng['id']}"
+    hub.move_record(anne, eref, "drafting", {"acceptance_note": "Monthly bookkeeping for the bakery, its bank and"
+                                             " payroll; no conflicts."}, signature=ACCEPT_MEANING)
+    _agents_work(hub)
+    hub.engine.start(portal, "client-sign", record=cref, inputs={"about": eref, "answer": "approve"})
+    _agents_work(hub)
+    balance = DEMO_BAKERY_OPENING
+    for month in range(1, 13):
+        last = date(year, month, calendar.monthrange(year, month)[1])
+        data, balance = bakery_month(year, month, balance)
+        f = hub.add_file(portal, "ReceivedDocument", data, f"td-chequing-{year}-{month:02d}.csv", "text/csv")
+        hub.create_record(portal, "ReceivedDocument", {
+            "client": cref, "status": "received", "source": "portal", "file": f,
+            "received_on": min(last + timedelta(days=3), today).isoformat()})
+        _agents_work(hub)
+        for je in _client_records(hub, cref, "JournalEntry"):
+            if je.get("kind") == "opening" and je.get("status") == "approval":
+                hub.move_record(rob, f"JournalEntry/{je['id']}", "posted", signature="I approve this entry")
+        close = hub.create_record(colleen, "PeriodClose", {"client": cref, "through": last.isoformat(),
+                                                           "period_from": last.replace(day=1).isoformat(),
+                                                           "status": "gathering"})
+        cl = f"PeriodClose/{close['id']}"
+        _agents_work(hub)
+        for rec in _client_records(hub, cref, "BankReconciliation"):
+            if _ref(rec.get("close")) == cl and rec.get("status") == "draft":
+                hub.move_record(colleen, f"BankReconciliation/{rec['id']}", "reconciled",
+                                signature="I reconciled this account to its statement")
+        hub.move_record(colleen, cl, "review")
+        _agents_work(hub)
+        if month < 12:
+            hub.move_record(rob, cl, "closed", signature="I reviewed this month's books and close them")
+            _agents_work(hub)
+    return {"books": cref}
+
+
+DEMO_STEPS = [demo_foundation, demo_t1, demo_books]  # T2 and GST-PAYROLL add theirs after these
 
 
 def demo(hub):
