@@ -1,5 +1,5 @@
 id = "plm-change"
-title = "Change parts"
+title = "Make a change"
 summary = """A change order from draft to released: its author writes it and sends it for review; the change board
 reviews and signs it. An approved change holds each part and requirement it names in draft (stock and builds keep
 using the revision last released) and opens each document it names for revision; the documents go through document
@@ -241,7 +241,7 @@ signer = "person"
 # the board member who approved it (in this pass or one before) does not release it, nor whoever revised a part or
 # requirement it names since it was last in use: the release is a second person's check of the new revision
 not_by = ["review", "record.parts.editors", "record.requirements.editors"]
-meaning = "I release these parts at their new revision"
+meaning = "I release the new revisions this change order makes"
 meanings = { return = "I return this change order without releasing it" }
 context = ["record:products", "record:inventory", "record:documents"]
 due = "7d"

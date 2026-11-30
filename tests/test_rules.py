@@ -4298,7 +4298,8 @@ def test_the_author_of_a_requirement_does_not_approve_it_and_one_returned_says_w
 def test_a_change_order_takes_an_approved_requirement_to_its_next_revision(products):
     """Approved, a change order holds each requirement it names in draft, which is then not sent for review on its
     own; the approved revision stays the one in use while it is edited. Whoever revised it does not release the
-    change, and the release approves it again at its next revision; its own workflow ends with it."""
+    change, and the release approves it again at its next revision; its own workflow ends with it. A change that
+    names no part is not called a change of parts, in its work or in what its release signs."""
     hub = products
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
     hub.authz.write([("role:product-owner", "assignee", member_ref("noor"))])
@@ -4319,6 +4320,7 @@ def test_a_change_order_takes_an_approved_requirement_to_its_next_revision(produ
     assert hub.in_use_version(rana, tref)["data"]["statement"] == before["statement"]   # still the one in use
 
     r = item_for(hub, _run(hub, cref, "plm-change"), "release")
+    assert hub.db.items.find_one({"id": r})["title"] == "Make a change"
     with pytest.raises(Denied) as e:                           # rana revised a requirement it names
         hub.engine.claim(rana, r)
     assert "requirements" in str(e.value)
@@ -4329,6 +4331,8 @@ def test_a_change_order_takes_an_approved_requirement_to_its_next_revision(produ
     assert (after["status"], after["revision"], after.get("held_by") or "") == ("approved", 2, "")
     assert "8 N" in after["statement"]
     assert hub.records.read("ChangeOrder", co["id"])["status"] == "implemented"
+    assert sorted(s["meaning"] for s in hub.signatures(rana, cref)) == [
+        "I approve this change order", "I release the new revisions this change order makes"]
     assert not list(hub.db.links.find({"from_ref": tref, "rel": "held-by"}))
     assert _no_run(hub, tref, "plm-requirement")
 
