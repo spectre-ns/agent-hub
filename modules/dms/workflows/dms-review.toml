@@ -100,6 +100,9 @@ title = "Publish the approved document"
 action = "record.update"
 [edge.do.params]
 ref = "{{run.record}}"
+# A first issue is revision 0, on the document as on its training records: up by nothing, a document with no
+# revision yet is numbered 0 and one with a number keeps it. Each revision after it is numbered when it is opened.
+increment = { revision = 0 }
 [edge.do.params.set]
 effective = "{{run.today}}"
 review_by = "{{run.today + 1y}}"
