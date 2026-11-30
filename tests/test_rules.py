@@ -8695,6 +8695,42 @@ def test_a_step_s_moves_are_a_person_s_by_hand_never_an_agent_s(hub):
     assert hub.records.read(*ref.split("/"))["status"] == "doing"
 
 
+def test_a_signed_move_a_step_lets_through_is_its_signers_whoever_holds_the_step(hub):
+    """Rule: a move an open step lets through (``moves``) that is signed, by a signature naming the roles that sign
+    it, is made by a person holding one of those roles even while someone else holds the step (quality rejecting a lot
+    its builder is still working on): the signature says who decides it, and its own rules (roles, ``not_by``) keep
+    the others off. It ends the step's work as any move to a closing state does. An unsigned move it lets through,
+    and the step's own move, stay its holder's."""
+    rana, amara, liam, noor = M(hub, "rana"), M(hub, "dr-amara"), M(hub, "dr-liam"), M(hub, "noor")
+    job = JOB.replace('"approved", "cancelled"]', '"approved", "cancelled", "stopped"]', 1).replace(
+        "[lifecycle]\n", '[[signature]]\nmeaning = "Stopped"\nroles = ["medical-director"]\n[lifecycle]\n', 1).replace(
+        'initial = "open"\n', 'initial = "open"\n[[lifecycle.transition]]\nfrom = ["open"]\nto = "stopped"\n'
+        'label = "Stop the job"\nsign = "Stopped"\n', 1)
+    flow = JOB_FLOW.replace('moves = ["doing"]\n', 'moves = ["doing", "stopped"]\n', 1)
+    assert job != JOB and flow != JOB_FLOW
+    p = hub.propose("type", rana, job.format(top=""), "jobs")
+    hub.approve(amara, "type", "Job", p["version"])
+    w = hub.propose_workflow(rana, flow, "jobs")
+    hub.approve_workflow(amara, "job-flow", w["version"])
+    p = hub.propose("type", rana, job.format(top='workflow = { id = "job-flow", when = "record.status == \'open\'" }'),
+                    "walked")
+    hub.approve(amara, "type", "Job", p["version"])
+    ref, run = _job(hub)
+    item = item_for(hub, run, "work")
+    hub.engine.claim(liam, item)
+    why = {m["to"]: m["why"] for m in hub.transition_screen(amara, ref)["may_not"]}
+    assert "holds 'Do the work'" in why["doing"] and "stopped" not in why  # unsigned: still the holder's
+    assert "stopped" in [m["to"] for m in hub.transition_screen(amara, ref)["may"]]
+    with pytest.raises(Denied, match="needs the medical-director role"):
+        hub.move_record(liam, ref, "stopped", signature="Stopped")  # holding the step is not signing it
+    with pytest.raises(Denied, match="needs the medical-director role"):
+        hub.move_record(noor, ref, "stopped", signature="Stopped")
+    hub.move_record(amara, ref, "stopped", signature="Stopped")
+    assert hub.records.read(*ref.split("/"))["status"] == "stopped"
+    assert hub.signatures(amara, ref)[0]["meaning"] == "Stopped"
+    assert hub.db.items.get(item)["status"] == "cancelled" and hub.engine.run(run["id"])["status"] == "cancelled"
+
+
 def test_a_move_that_does_a_step_is_judged_on_the_record_it_found_not_on_what_its_own_write_fills(hub):
     """Rule: a step that is not for the record's editors (``not_by = ["record.editors"]``), done by a move, is refused
     to whoever wrote or changed the record before that move. The fields the move itself writes (what it asks for,

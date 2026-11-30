@@ -488,6 +488,9 @@ make that move now:
 - the signature is a person's, by a role the signature allows;
 - they hold the role of the open work of the record's own workflow;
 - nobody else holds that work. If someone has claimed it or it is assigned to them, the refusal names that person.
+  A move the work lets through (`moves`, below) that is signed, with a signature naming the roles that sign it, is
+  those roles' whoever holds the work (quality rejecting a lot its builder is still completing); the signature's own
+  rules (its roles, its `not_by`) keep everyone else off, and a move to a state no transition leaves ends the work.
 
 A correction open from every state (`from = ["*"]`) stays anyone's who may write the record. A person's work, or a
 wait, may list `moves = ["<state>", ...]`: the states a person may move the record to by hand while it is open

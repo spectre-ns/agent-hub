@@ -2,7 +2,8 @@
 # keeps it; before the QMSR it was the device history record, hence its id and key): what was built, when and how
 # many, which build made it (its genealogy is the build's: inventory), the master record's documents as they stood,
 # every acceptance test and its result, the label and UDI, and any deviation. Production completes it; quality, who
-# did not build it, releases the lot or rejects it. A lot is released only when every acceptance test passed.
+# did not build it, releases the lot or rejects it. A lot is released only when every acceptance test passed; one
+# that failed a test and cannot be reworked, quality rejects while it is still in production.
 id = "DeviceHistoryRecord"
 key = "DHR"
 label = "Production record"
@@ -118,7 +119,7 @@ type = "date"
 name = "rejected_because"
 label = "Why it was rejected"
 type = "text"
-by = "workflow"
+by = "move"
 show = true
 
 [[field]]
@@ -145,10 +146,20 @@ must = "count(record.acceptance.*) > 0"
 message = "it records no acceptance tests"
 [[lifecycle.transition.check]]
 must = "count(record.acceptance.*, not it.passed) == 0"
-message = "a lot with a failed acceptance test is not submitted for release: record the nonconformance and rework or reject it"
+message = "a lot with a failed acceptance test is not submitted for release: record the nonconformance, then rework and retest it, or have quality reject it"
 [[lifecycle.transition.check]]
 must = "count(record.documents.*) > 0"
 message = "name the master record documents it was built to"
+
+# a lot that cannot be reworked is rejected by quality while it is still in production (md-dhr's complete lets it
+# through), signed as a rejection at release review is; its builder's work ends with it
+[[lifecycle.transition]]
+from = ["in-production"]
+to = "rejected"
+label = "Reject the lot"
+sign = "I reviewed this lot's production record: the lot is rejected"
+asks = ["rejected_because"]
+requires = ["rejected_because"]
 
 # released by quality's signed decision (md-dhr): whoever signed it is stamped as its releaser
 [[lifecycle.transition]]
@@ -157,3 +168,10 @@ to = "released"
 by = "workflow"
 label = "Release"
 stamp = ["released_by", "released_on"]
+
+# quality, who did not build it or write its record, rejects a lot in production (release review's own decision is
+# md-dhr's signed gate, whose rejection means the same)
+[[signature]]
+meaning = "I reviewed this lot's production record: the lot is rejected"
+roles = ["quality-manager"]
+not_by = ["record.builder", "record.editors"]
