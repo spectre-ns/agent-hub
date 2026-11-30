@@ -217,9 +217,14 @@ def test_a_physician_edits_and_signs_with_forms(hub, server):
     edit = item_for(hub, run, "edit")
     code, html = page("GET", f"/items/{edit}")
     assert code == 200 and "Viral pharyngitis" in html  # the draft, prefilled
-    code, _ = page("POST", f"/items/{edit}/complete", {"subjective": "Sore throat 4 days", "objective": "",
-                                                       "assessment": "Viral pharyngitis", "plan": "Fluids, rest",
-                                                       "diagnosis_codes": "462"})
+    # its one way on sets the signing going: the dialog says so and asks which physician signs
+    code, html = page("GET", f"/items/{edit}/answer")
+    assert "What follows" in html and "Who does “Sign the note”" in html
+    note = {"subjective": "Sore throat 4 days", "objective": "", "assessment": "Viral pharyngitis",
+            "plan": "Fluids, rest", "diagnosis_codes": "462"}
+    code, html = page("POST", f"/items/{edit}/complete", note)
+    assert code == 422 and "choose who does “Sign the note”" in html
+    code, _ = page("POST", f"/items/{edit}/complete", {**note, "assign:appointment-request/sign": "dr-amara"})
     assert code == 303
     sign = item_for(hub, run, "sign")
     code, html = page("GET", f"/items/{sign}")

@@ -456,6 +456,12 @@ and neither is the work waiting where it would send the record. An automation th
 worked (`when = "hold.ok"`) is listed. A `when` that reads the record or earlier work is read as it is now, so one
 already false is not listed.
 
+A task with one way on (its state has one edge out, so it has no outcomes) is read the same way. Its "Done…" dialog
+lists what that edge carries, the move and the work where it lands, and asks who does that work. That holds once the
+task is the last of its state's work to finish; before then, finishing it sets nothing going, and the dialog lists
+nothing and asks no one. Its answer is not typed yet, so a `when` that reads it (`when = "qualify.value != null"`)
+is read as an automation's output is: taken as given, unless that would divert the record.
+
 The page refuses the transition until each piece of work has a person. The person is kept on the run until that work
 starts, even if an agent's step or a wait comes first, and is used once. A later pass asks again.
 

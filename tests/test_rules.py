@@ -9313,6 +9313,120 @@ def test_what_a_decision_says_follows_it_is_read_as_if_its_move_goes_through(hub
     assert hub.engine.item(item_for(hub, run, "follow-up"))["assignee"] == "noor"
 
 
+ONE_WAY = '''id = "one-way"
+title = "One way"
+record = "Patient"
+[trigger]
+starters = ["front-desk"]
+[start]
+to = "intake"
+[[state]]
+id = "intake"
+[[state.work]]
+id = "gather"
+kind = "task"
+title = "Gather it"
+role = "nurse"
+[[state.work.fields]]
+name = "value"
+type = "string"
+[[state.work.fields]]
+name = "urgent"
+type = "boolean"
+[[state.work]]
+id = "sign"
+kind = "task"
+title = "Sign it in"
+role = "front-desk"
+[[state.work.fields]]
+name = "done"
+type = "boolean"
+[[edge]]
+id = "gathered"
+from = "intake"
+to = "review"
+[[edge.do]]
+id = "valued"
+title = "Note its value"
+action = "context.set"
+when = "gather.value != null"
+params = { noted = true }
+[[edge.do]]
+id = "rush"
+title = "Rush it to the practice manager"
+action = "context.set"
+when = "gather.urgent == true"
+to = "urgent"
+[[state]]
+id = "review"
+label = "Review"
+[[state.work]]
+id = "check"
+kind = "task"
+title = "Check it"
+role = "physician"
+[[state.work.fields]]
+name = "done"
+type = "boolean"
+[[state]]
+id = "urgent"
+label = "Urgent"
+[[state.work]]
+id = "see"
+kind = "task"
+title = "See it at once"
+role = "practice-manager"
+[[state.work.fields]]
+name = "done"
+type = "boolean"
+[[edge]]
+id = "checked"
+from = "review"
+to = "closed"
+[[edge]]
+id = "seen"
+from = "urgent"
+to = "closed"
+[[state]]
+id = "closed"
+'''
+
+
+def test_a_task_with_one_way_on_says_what_follows_it_and_asks_who_does_that(hub):
+    """Rule: a task with no outcomes (one way on) says in its "Done" dialog what finishing it sets going, and asks
+    who does the people's work in that (``assignments_needed``, refused without them), as a decision's does: what
+    its state's one edge carries once it is the last of that state's work to finish, read as if the move goes
+    through (``Engine.outcome_follows``, ``Engine._as_made``). Its answer is not typed yet, so what a condition
+    reads of it is taken as given unless that would divert the record (``gather.urgent``); the work where the edge
+    lands follows. The run then does what the dialog said, and the work goes to the person chosen."""
+    from practicehub.web.server import App
+    jo, rana, noor = M(hub, "jo"), M(hub, "rana"), M(hub, "noor")
+    p = hub.propose_workflow(jo, ONE_WAY, "one-way")
+    hub.approve_workflow(rana, "one-way", p["version"])
+    pat = "Patient/" + hub.records.search("Patient", limit=1)[0]["id"]
+    run = hub.engine.run(hub.engine.start(jo, "one-way", record=pat)["id"])
+    step = hub.workflow("one-way")[0].step("gather")
+    titles = lambda: [s.title for s in hub.engine.outcome_follows(hub.engine.run(run["id"]), step, "")]  # noqa: E731
+    assert titles() == []  # signing it in is still to be done: finishing this sets nothing going yet
+    hub.engine.complete(jo, item_for(hub, run, "sign"), {})
+    assert titles() == ["Note its value", "Move to Review", "Check it"]
+    needs = hub.engine.assignments_needed(hub.engine.run(run["id"]), step, "", noor)
+    assert [n["key"] for n in needs] == ["one-way/check"]
+    assert {m["id"] for m in needs[0]["people"]} == {"dr-amara", "dr-liam"}
+    iid = item_for(hub, run, "gather")
+    tok = hub.issue_token(noor, "noor", "test")
+    code, _, page = App(hub, dev=False).handle("GET", f"/items/{iid}/answer", {"authorization": f"Bearer {tok}"}, b"")
+    page = page.decode()
+    assert code == 200 and "What follows" in page and "<li>Note its value</li>" in page and "Rush it" not in page
+    assert "Who does “Check it”" in page and 'name="assign:one-way/check"' in page and "See it at once" not in page
+    with pytest.raises(Invalid, match="choose who does “Check it”"):
+        hub.engine.complete(noor, iid, {"value": "1200"}, assign={}, assign_required=True)
+    hub.engine.complete(noor, iid, {"value": "1200"}, assign={"one-way/check": "dr-liam"}, assign_required=True)
+    run = hub.engine.run(run["id"])
+    assert run["at"] == "review" and run["ctx"]["valued"] == {"noted": True} and run["steps"]["rush"]["state"] == "skipped"
+    assert hub.engine.item(item_for(hub, run, "check"))["assignee"] == "dr-liam"
+
+
 # ------------------------------------------------------------------ what an agent's model thought
 class _Thinker:
     """Stands for Ollama: thinks out loud, then gives the next of its answers."""
