@@ -1,12 +1,14 @@
-"""The quality module's internal audits and management reviews (qms 6): each walked by its own workflow and signed by
+"""The quality module's internal audits and management reviews (qms 7): each walked by its own workflow and signed by
 a person; an audit's nonconformities open CAPAs that say where they came from; a review counts the quality records
 for its period, whichever of them the practice has."""
 
+import re
 from datetime import date, timedelta
 
 import pytest
 
 from conftest import M, item_for, snapshot_onto
+from test_web import call, server, token  # noqa: F401 - server is a fixture
 from practicehub import catalog, schema
 from practicehub.hub import Denied, Invalid, member_ref
 
@@ -88,10 +90,10 @@ def _report(hub, ref, who="dr-liam", findings=FINDINGS):
 
 
 # ------------------------------------------------------------------------------------------------ the module
-def test_the_module_is_version_6_and_its_types_fit_their_workflows(quality):
+def test_the_module_is_version_7_and_its_types_fit_their_workflows(quality):
     hub = quality
     mod = next(m for m in hub.pack.modules if m.id == "qms")
-    assert mod.version == "6" and not hub.module_problems
+    assert mod.version == "7" and not hub.module_problems
     for tid, wid, key in (("CAPA", "qms-capa", "CAPA"), ("Audit", "qms-audit", "AUD"),
                           ("ManagementReview", "qms-management-review", "MR")):
         rt = hub.record_type(tid)
@@ -316,6 +318,40 @@ def test_a_management_review_counts_its_period_is_held_and_approved_by_top_manag
     rec = hub.records.read(*ref.split("/"))
     assert rec["status"] == "approved" and hub.engine.run(run["id"])["status"] == "completed"
     assert any(s["meaning"] == APPROVE and s["by"] == "noor" for s in hub.signatures(rana, ref))
+
+
+def test_a_review_s_attendees_are_each_ticked_and_saving_keeps_every_one(quality, server):
+    """A list of members (list = true) is a choice of several: the form ticks every one it holds, and saving keeps
+    every one sent, on the edit form and on a move's screen alike (it once kept the last one)."""
+    hub = quality
+    rana = M(hub, "rana")
+    today = date.today().isoformat()
+    r = hub.create_record(rana, "ManagementReview", {
+        "title": "Review", "period_from": "2026-01-01", "period_through": "2026-06-30",
+        "inputs": [{"topic": "audits", "summary": "One audit."}],
+        "outputs": [{"decision": "Retrain", "kind": "improvement", "owner": "rana", "due": "2027-01-01"}]})
+    url = f"/records/ManagementReview/{r['id']}"
+    tok = token(hub, "rana")
+
+    def picked(page):  # who the attendees control holds: ticked chips, or picked in a list to pick several in
+        ctl = page.split('name="attendees"', 1)[1].split("</fieldset>", 1)[0].split("</select>", 1)[0]
+        assert "multiple" in ctl or 'type="checkbox"' in ctl, ctl[:300]
+        return re.findall(r'value="([\w-]+)" (?:checked|selected)', ctl)
+    assert picked(call(server, "GET", f"{url}?edit=1", tok)[1]) == []
+    code, _ = call(server, "POST", f"{url}/edit", tok,
+                   form=[("attendees", ""), ("attendees", "rana"), ("attendees", "noor"), ("attendees", "dr-liam")])
+    assert code == 303 and hub.records.read("ManagementReview", r["id"])["attendees"] == ["rana", "noor", "dr-liam"]
+    assert sorted(picked(call(server, "GET", f"{url}?edit=1", tok)[1])) == ["dr-liam", "noor", "rana"]
+    code, _ = call(server, "POST", f"{url}/edit", tok, form=[("attendees", ""), ("attendees", "noor")])
+    assert code == 303 and hub.records.read("ManagementReview", r["id"])["attendees"] == ["noor"]  # unticked: gone
+    screen = call(server, "GET", f"{url}/move?to=held", tok)[1]
+    assert picked(screen) == ["noor"]
+    who = re.findall(r'name="(assign:[^"]+)"', screen)  # the approval goes to a person, chosen here
+    code, _ = call(server, "POST", f"{url}/move", tok, form=[
+        ("to", "held"), ("_screen", "1"), ("held_on", today), ("attendees", ""), ("attendees", "rana"),
+        ("attendees", "noor"), *[(n, "noor") for n in who]])
+    rec = hub.records.read("ManagementReview", r["id"])
+    assert code == 303 and rec["status"] == "held" and rec["attendees"] == ["rana", "noor"]
 
 
 def test_a_management_review_sent_back_is_prepared_again(quality):

@@ -2290,6 +2290,8 @@ def words(v) -> str:
         return "yes" if v else "no"
     if isinstance(v, (str, int, float)):
         return str(v)
+    if isinstance(v, decimals.Decimal):  # as a person writes it: 200, not 200.000 (an amount keeps its cents)
+        return decimals.words(v)
     if isinstance(v, list):
         return " ".join(w for w in (words(x) for x in v) if w)
     if isinstance(v, dict):
@@ -2803,7 +2805,7 @@ def row_words(rt: RecordType, cell: dict, holder: dict, target: str) -> list[str
         return []
     def word(v) -> str:
         if isinstance(v, decimals.Decimal):
-            return decimals.text(v)
+            return decimals.words(v)
         if isinstance(v, float) and v.is_integer():
             return str(int(v))
         return ref_of(v) or str(v)

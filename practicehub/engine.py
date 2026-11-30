@@ -505,6 +505,11 @@ def _refs_in(value, out: set) -> set:
     return out
 
 
+def refs_in(value) -> set[str]:
+    """Every record reference in a value (a run's input, say), as ``Type/id``."""
+    return _refs_in(value, set())
+
+
 def run_refs(run: dict) -> list[str]:
     """The records a run is about: its own, and every one its input and steps carry (the visit a note documents,
     the result a review is of). A run shows on each of their pages."""

@@ -16,7 +16,7 @@ from .. import pack as packmod
 from .. import export as exportmod
 from .. import schema, visibility
 from ..hub import Conflict, HubError, Denied, Invalid, NotFound
-from .. import decimals
+from .. import clock, decimals
 
 e = html.escape
 SIMPLE, NESTED, SCALAR = schema.FORM_SIMPLE, schema.FORM_NESTED, schema.SCALAR  # what a form can edit
@@ -505,6 +505,12 @@ class RecordPages:
     CARDS = 5   # a single choice of this many or fewer is a row of option cards, not a drop-down
     CHIPS = 12  # a choice of several, of this many or fewer, is a row of chips to tick
 
+    @staticmethod
+    def _sent(name: str) -> str:
+        """An empty value sent with a choice of several, so a form that showed it says so even with none ticked
+        (unticking every one clears the list; a form that did not show it leaves it as it is)."""
+        return f'<input type="hidden" name="{e(name)}" value="">'
+
     def _option_cards(self, f, options: list[tuple[str, str]], chosen: list[str], *, multi: bool = False) -> str:
         """A short choice as option cards (one of them) or chips (several): the native radio or checkbox is kept,
         hidden, for the keyboard, screen readers, ``required`` and posting; the card around it is what shows."""
@@ -514,9 +520,10 @@ class RecordPages:
         if not multi and not f.get("required"):  # an optional choice can be left unset, as the empty option was
             options = [("", "None")] + list(options)
             chosen = chosen or [""]
-        cards = "".join(f'<label class="radio{" multi" if multi else ""}"><input type="{kind}" class="opt-input" '
-                        f'name="{e(name)}" value="{e(v)}"{req}{" checked" if v in chosen else ""}> <span>{e(lbl)}</span></label>'
-                        for v, lbl in options)
+        cards = (self._sent(name) if multi else "") + "".join(
+            f'<label class="radio{" multi" if multi else ""}"><input type="{kind}" class="opt-input" '
+            f'name="{e(name)}" value="{e(v)}"{req}{" checked" if v in chosen else ""}> <span>{e(lbl)}</span></label>'
+            for v, lbl in options)
         group = (f'<fieldset class="choices options"{ids}><legend>{self._label_words(f)}</legend>{cards}</fieldset>')
         if not f.get("help"):
             return group
@@ -540,8 +547,10 @@ class RecordPages:
         for v in vals:
             for item in (v if isinstance(v, list) else [v]):
                 if f["type"] in ("decimal", "number") and decimals.number(item) is not None:
-                    shown = decimals.text(item) if isinstance(item, decimals.Decimal) else str(item)
+                    shown = decimals.words(item) if isinstance(item, decimals.Decimal) else str(item)
                     out.append(e(shown) + (f' <span class="unit">{e(f["unit"])}</span>' if f.get("unit") else ""))
+                elif isinstance(item, bool):  # a yes or no, in words
+                    out.append("Yes" if item else "No")
                 elif f["type"] == "attachment" and isinstance(item, dict):
                     out.append(self._attachment_html(rec, item))
                 elif f["type"] == "markdown" and isinstance(item, str):
@@ -686,16 +695,14 @@ class RecordPages:
                     f'<button class="btn subtle">Use version {e(str(now))}</button></form>')
         return out
 
-    @staticmethod
-    def _datetime_words(v: str) -> str:
-        """A stored date and time in words: Sun 22 Nov 2026, 09:44 (as kept; one with a zone in local time)."""
+    def _datetime_words(self, v: str) -> str:
+        """A stored date and time in words: Sun 22 Nov 2026, 09:44 (as kept; one with a zone in the practice's)."""
         from datetime import datetime
         try:
             d = datetime.fromisoformat(v.replace("Z", "+00:00"))
         except ValueError:
             return ""
-        if d.tzinfo is not None:
-            d = d.astimezone()
+        d = clock.local(d, self.hub.engine.zone())
         return f"{d:%a} {d.day} {d:%b %Y}, {d:%H:%M}"
 
     @staticmethod
@@ -814,6 +821,28 @@ class RecordPages:
                        for k, v in shown.items())
         return f"<div class='kv'>{rows}</div>"
 
+    def record_words_html(self, rec) -> str:
+        """A whole record in words, as its Details tab says it (a peek at it, what a step reads): its state, and each
+        field that holds something by its label, a reference by its title, a member by name, a choice in words. A
+        field of a class the reader may not read is not there; a value of no known type is said as ``_plain_html``."""
+        rt = self.hub.record_type_for_reading(rec.get("resourceType") or "") if isinstance(rec, dict) else None
+        if rt is None:
+            return self._plain_html(rec)
+        unseen = visibility.hidden_fields(self.hub, self.reader(), rt)
+        lc = rt.lifecycle
+        st = schema.first(rec, lc["path"]) if lc else None
+        lf = rt.field(lc["path"]) if lc else None  # its state, by its field's own name (a lab result's Review)
+        rows = [((lf or {}).get("label") or "Status", e(rt.state_label(st)))] if st else []
+        for f in rt.fields:
+            if (f.get("show", True) is False or f.get("advanced") or f in unseen or (lc and f["path"] == lc["path"])
+                    or (f["type"] == "list" and any(g["path"] == f["path"] + ".*" for g in rt.fields))
+                    or not self._has_value(f, rec)):
+                continue
+            rows.append((f["label"], self._value_html(f, rec)))
+        if not rows:
+            return "<p class='muted'>Nothing filled in.</p>"
+        return "<div class='kv'>" + "".join(f"<div><span class='muted'>{e(lbl)}:</span> {v}</div>" for lbl, v in rows) + "</div>"
+
     def _flat(self, v) -> str:
         if isinstance(v, dict):
             if schema.ref_of(v):
@@ -896,8 +925,9 @@ class RecordPages:
         if f["type"] == "table":
             return self._table_grid(f, vals[0] if vals else [], me)
         if f["type"] == "reference":
-            refs = [schema.ref_of(v) for v in vals if schema.ref_of(v)]
-            multi = f["path"].endswith(".*")
+            # a list field (list = true) holds its references as one list; a path through a list (x.*) one each
+            refs = [schema.ref_of(x) for v in vals for x in (v if isinstance(v, list) else [v]) if schema.ref_of(x)]
+            multi = f["path"].endswith(".*") or bool(f.get("list"))
             if all(t == "*" for t in f["target"]):  # any record: nothing to list, so its address is typed
                 req = " required" if f.get("required") else ""
                 cid, ids = self._control_id(name, True)
@@ -930,8 +960,9 @@ class RecordPages:
                            for v, lbl in options)
             req = " required" if f.get("required") else ""
             cid, ids = self._control_id(name, bool(f.get("help")))
-            ctl = (f'<select name="{e(name)}"{ids}{" multiple size=4" if multi else ""}{req}>'
-                   f'{"" if multi else "<option value=></option>"}{opts}</select>')
+            ctl = (self._sent(name) if multi else "") + (
+                f'<select name="{e(name)}"{ids}{" multiple size=4" if multi else ""}{req}>'
+                f'{"" if multi else "<option value=></option>"}{opts}</select>')
             return self._labelled(f, ctl, cid, [f["help"]] if f.get("help") else [])
         val = vals[0] if vals else None
         if self._as_json(f, val):  # structured values are edited as JSON, never as Python's repr
@@ -1088,10 +1119,16 @@ class RecordPages:
             vals = raw if isinstance(raw, list) else [raw]
             if all(t == "*" for t in f["target"]):  # addresses typed into one box, several to it
                 vals = [x for v in vals if v for x in re.split(r"[,\s]+", str(v)) if x]
-            vals = [self._resolve_ref(f, v) for v in vals if v]
-            if f["path"].endswith(".*"):
+            vals = list(dict.fromkeys(self._resolve_ref(f, v) for v in vals if v))
+            if f["path"].endswith(".*") or f.get("list"):
                 return vals
             return vals[-1] if vals else None
+        if f.get("list") and f["type"] not in ("list", "table", "object", "json"):
+            # a list of members, choices or values: every one sent (ticked, picked, or a line each), not the last
+            sent = [x.strip() for v in (raw if isinstance(raw, list) else [raw]) if v not in (None, "")
+                    for x in str(v).splitlines() if x.strip()]
+            one = {**f, "list": False}
+            return list(dict.fromkeys(v for v in (self._coerce(one, x) for x in sent) if v not in (None, "")))
         raw = raw[-1] if isinstance(raw, list) else raw  # a checked box sends "false" then "true"
         if raw in (None, ""):
             return None
@@ -1651,10 +1688,11 @@ class RecordPages:
                 "normal" if s in ("normal", "low", "n", "routine") else "abnormal")
         return f'<span class="flag flag-{tone}">{e(str(v))}</span>'
 
-    @staticmethod
-    def _day(v) -> str:
+    def _day(self, v) -> str:
+        """A record's date in a row: a day as it is; a time as the practice reads it (one the hub kept as an
+        instant, in its zone)."""
         v = str(v or "")
-        return v[:16].replace("T", " ") if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d.*", v) else v[:10]
+        return clock.shown(v, self.hub.engine.zone()) if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d.*", v) else v[:10]
 
     def _owner_field(self, rt) -> dict | None:
         return rt.field(rt.part_of["field"]) if rt.part_of else None
@@ -1677,9 +1715,9 @@ class RecordPages:
                         f'</a></td><td class="muted nowrap"></td><td colspan=2><span class="loz moved">Withheld'
                         f'</span></td></tr>')
             look = (f'<details class="peek"><summary><span class="visually-hidden">Read this {e(lower)} here'
-                    f'</span></summary>{self._plain_html(r)}</details>' if peek else "")
+                    f'</span></summary>{self.record_words_html(r)}</details>' if peek else "")
             return (f'<tr><td class="t"><a href="{e(self.record_href(ref))}">{e(self.hub.title(r, seen=True))}</a>{look}</td>'
-                    f'<td class="muted nowrap">{e(self._day(schema.record_date(rt, r)))}</td>'
+                    f'<td class="muted nowrap">{e(self._day(schema.record_date(rt, r)) if rt.date else "")}</td>'
                     f'<td>{self._status_of(rt, r)}</td><td>{self._flag_of(rt, r)}</td></tr>')
         return ('<div class="tablewrap"><table class="parts"><tr><th>' + e(rt.label) + '</th><th>Date</th>'
                 '<th>Status</th><th><span class="visually-hidden">Flag</span></th></tr>'
@@ -1920,7 +1958,6 @@ class RecordPages:
         word = self.subj["label"].lower() if self.is_subject_type(subject.split("/")[0]) else "subject"
         over = info.get("override")
         if over:
-            from .. import clock
             until = clock.shown(over["until"], self.hub.engine.zone())[11:16]  # practice time, as the hub shows times
             return (f'<div class="flash warning restriction" role="status" id="override-banner">'
                     f'<h2>Emergency access: you are seeing information this {e(word)} asked to have withheld</h2>'
@@ -2368,13 +2405,24 @@ class RecordPages:
         other = self.hub.record_type(t)
         return f' <span class="kind-badge">{e(other.label if other else t)}</span>' if other else ""
 
+    def _signed_outcome(self, s: dict) -> str:
+        """The way a signed decision went, in words: on a workflow written as states and edges, its edge's label
+        ("Report and close"), never its id; else the outcome made readable."""
+        run = self.hub.db.runs.get(s.get("run")) if s.get("run") else None
+        try:
+            wf = self.hub.workflow(run["workflow_id"], run["version"])[0] if run else None
+        except Exception:  # noqa: BLE001 - a workflow since removed: the outcome as it was recorded
+            wf = None
+        step = next((x for x in (wf.steps if wf else []) if x.id == s.get("step")), None)
+        return self.outcome_word(step, s["outcome"]) if step else self.human(s["outcome"])
+
     def _signatures_panel(self, me, rt, rec, ref, st, kept: dict | None = None, error: Exception | None = None) -> str:
         kept = kept or {}
         hub = self.hub
         sigs = hub.signatures(me, ref)
         def row(s):
-            decided = (f' <span class="loz">{e(s["outcome"])}</span> <a href="{e(self.run_href(s["run"]))}">in the work</a>'
-                       if s.get("outcome") else "")
+            decided = (f' <span class="loz">{e(self._signed_outcome(s))}</span> '
+                       f'<a href="{e(self.run_href(s["run"]))}">in the work</a>' if s.get("outcome") else "")
             covers = ('<span class="loz success">current</span>' if s["current"]
                       else '<span class="loz moved">earlier version</span>')
             if not s["valid"]:
@@ -2390,7 +2438,7 @@ class RecordPages:
         if me["kind"] != "person":
             out.append("<p class='muted'>Only people sign records.</p>")
             return "".join(out)
-        open_work = [r for r in hub.engine.runs(mentions=ref, status="running") if not r.get("resting")]
+        open_work = [r for r, _ in self.open_runs(me, ref) if not r.get("resting")]  # its own, not what read it
         if open_work:
             out.append('<div class="flash warning"><p><b>There is open work on this record.</b> A review, decision or '
                        'approval is made in that work, not by signing here: a signature on the record does not '
@@ -2858,7 +2906,7 @@ class RecordPages:
         if w["kind"] == "tree":
             items = "".join(
                 f'<li style="--depth:{d}"><a href="{e(self._view_href(w, r))}">{e(hub.title(r))}</a>'
-                + "".join(f' <span class="muted">{e(str(x))}</span>' for x in
+                + "".join(f' <span class="muted">{e(self._cell_words(x))}</span>' for x in
                           (w["value"](r, c["path"]) for c in w["columns"]) if x not in (None, ""))
                 + "</li>" for d, r in w["tree"])
             return f"<div class='section'>{head}" + (f"<ul class='tree'>{items}</ul>" if items else
@@ -2902,7 +2950,7 @@ class RecordPages:
         if w["kind"] == "list":
             items = "".join(
                 f'<li>{self._view_cell(w, r, cols[0], True)}'
-                + "".join(f' <span class="muted">{e(str(x))}</span>' for x in
+                + "".join(f' <span class="muted">{e(self._cell_words(x))}</span>' for x in
                           (w["value"](r, c["path"]) for c in cols[1:]) if x not in (None, ""))
                 + "</li>" for r in w["rows"])
             return f"<div class='section'>{head}" + (f"<ul class='dash-list'>{items}</ul>" if items else
@@ -2922,9 +2970,22 @@ class RecordPages:
             return self.record_href(r["record"])
         return f"/items/{r['id']}" if w["source"] == "items" else self.run_href(r)
 
+    def _cell_words(self, v) -> str:
+        """A view's value as a person reads it: Yes or No, a number as written (200, 12.30), a time the hub kept in
+        the practice's zone (the track keeps instants in UTC)."""
+        if v is None:
+            return ""
+        if isinstance(v, bool):
+            return "Yes" if v else "No"
+        if isinstance(v, decimals.Decimal):
+            return decimals.words(v)
+        if isinstance(v, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d.*", v):
+            return clock.shown(v, self.hub.engine.zone())
+        return str(v)
+
     def _view_cell(self, w, r, c, first) -> str:
         val = w["value"](r, c["path"])
-        text = e("" if val is None else str(val))
+        text = e(self._cell_words(val))
         return f'<a href="{e(self._view_href(w, r))}">{text or e(r.get("id", ""))}</a>' if first else text
 
     def _board_moves(self, me, w):
@@ -2959,8 +3020,8 @@ class RecordPages:
     def _view_tile(self, w, r, moving=None, back: str = "", me=None) -> str:
         cols = w["columns"] or [{"label": "Title", "path": "title"}]
         first = w["value"](r, cols[0]["path"])
-        rest = " · ".join(str(x) for x in (w["value"](r, c["path"]) for c in cols[1:]) if x not in (None, ""))
-        inner = (f'<div class="t">{e(str(first or r.get("id", "")))}</div>'
+        rest = " · ".join(self._cell_words(x) for x in (w["value"](r, c["path"]) for c in cols[1:]) if x not in (None, ""))
+        inner = (f'<div class="t">{e(self._cell_words(first) or r.get("id", ""))}</div>'
                  + (f'<div class="about">{e(rest)}</div>' if rest else ""))
         if not moving:
             return self.board_card(inner, self._view_href(w, r), "", "", "", {}, "", {})

@@ -3174,7 +3174,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                         facts = f"<table class='kv'>{rows}</table>"
                     lines.append(f'<li>{facts and "<b>" + head + "</b>" + facts}'
                                  f'<details><summary>{e(self._type_label(r.get("resourceType", "")))}'
-                                 f'{"" if facts else ": " + head}</summary>{self._plain_html(r)}</details></li>')
+                                 f'{"" if facts else ": " + head}</summary>{self.record_words_html(r)}</details></li>')
                 out.append(f"<h3>{e(label)}</h3><ul class='plain'>{''.join(lines) or chr(10)}</ul>"
                            if lines else f"<h3>{e(label)}</h3><ul class='plain'><li class='muted'>none</li></ul>")
             elif key.startswith("provider:") and isinstance(val, list):
@@ -3285,6 +3285,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         cid, ids = self._control_id(name, bool(helps) or slots)
         if slots:
             return self._slot_picker(f, choices, val, cid, ids, req, helps)
+        if f.get("list") and typ not in ("list", "table", "object", "json"):  # several values, held as one list
+            return self._several(f, choices, val, cid, ids, req, helps)
         if choices is not None and typ != "member" and len(choices) <= self.CARDS:
             return self._option_cards(f, [(str(c["value"]), self.human(c["label"]) if str(c["label"]) == str(c["value"])
                                            else str(c["label"])) for c in choices],
@@ -3335,6 +3337,31 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             unit = f'<span class="unit">{e(f["unit"])}</span>' if typ == "number" and f.get("unit") else ""
             ctl = (f'<input type="{kind}" name="{e(name)}"{ids} value="{e(str(val if val is not None else ""))}"'
                    f'{req}{step}>{unit}')
+        return self._labelled(f, ctl, cid, helps)
+
+    def _several(self, f, choices, val, cid, ids, req, helps) -> str:
+        """A list field (``list = true``) of members or choices: every one it holds ticked (chips, for a few) or
+        picked (a list to pick several in); of other values, a line each. The form sends them all."""
+        name, typ = f["name"], f["type"]
+        held = [str(x).removeprefix("member:") for x in (val if isinstance(val, list) else [val])
+                if x not in (None, "")]
+        if typ == "member":
+            choices = [{"value": m["id"], "label": m["name"]} for m in self.hub.members() if m["status"] == "active"]
+        if choices is None:
+            shown = "\n".join(decimals.text(x) if isinstance(x, decimals.Decimal) else str(x)
+                              for x in (val if isinstance(val, list) else [val]) if x not in (None, ""))
+            ctl = (f'<textarea name="{e(name)}"{ids} rows="3" placeholder="one per line"{req}>{e(shown)}</textarea>')
+            return self._labelled(f, ctl, cid, helps + ["One per line."])
+        options = [(str(c["value"]), self.human(c["label"]) if str(c["label"]) == str(c["value"]) else str(c["label"]))
+                   for c in choices]
+        have = {v for v, _ in options}
+        options = [(v, self.member_name(v) if typ == "member" else self._choice_label(f, v))
+                   for v in held if v not in have] + options  # what it holds now is never dropped by saving
+        if len(options) <= self.CHIPS:
+            return self._option_cards(f, options, held, multi=True)
+        opts = "".join(f'<option value="{e(v)}"{" selected" if v in held else ""}>{e(lbl)}</option>'
+                       for v, lbl in options)
+        ctl = f'{self._sent(name)}<select name="{e(name)}"{ids} multiple size="6"{req}>{opts}</select>'
         return self._labelled(f, ctl, cid, helps)
 
     def _slot_picker(self, f, choices, val, cid, ids, req, helps) -> str:

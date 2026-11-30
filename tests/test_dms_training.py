@@ -199,6 +199,16 @@ def test_a_new_revision_withdraws_what_was_not_read_and_asks_everyone_to_read_it
     # asked again (the morning's sweep), nobody is asked twice
     hub.engine.tick(_morning(hub, 1))
     assert {w: len(rows) for w, rows in _trainings(hub, ref, revision=1).items()} == {"sam": 1, "noor": 1}
+    # the Training view says what the withdrawn one came to, and shows no due date for it as if it were still owed
+    from practicehub import views as viewmod
+    w = {x["title"]: x for x in viewmod.compute(hub, rana, hub.view("dms-training"))}
+    table = w["Training records, by document"]
+    assert "due_on" not in [c["path"] for c in table["columns"]]
+    gone = next(r for r in table["rows"] if f"TrainingRecord/{r['id']}" == first["sam"]["ref"])
+    assert gone["status"] == "withdrawn" and "revision 1" in gone["withdrawn_because"]
+    assert all(r["status"] in ("assigned", "overdue")   # when one is due is said only where it is still owed
+               for b in ("Still to read, by person", "Still to read, by document")
+               for g in w[b]["groups"].values() for r in g)
 
 
 def test_making_a_document_obsolete_withdraws_the_training_still_waiting_and_keeps_what_was_read(dms):

@@ -199,7 +199,9 @@ def test_the_signer_reads_the_record_and_what_changed_and_each_pass_says_how_the
     sign = page.split('id="work"')[1]
     assert "What changed since the version in use" in sign and "Use a bin." in sign  # against the approved one
     run_page = page  # the run's page is the record's
-    assert "pass 3" in run_page.split('class="rec-status"', 1)[1].split("</div>", 1)[0]
+    status = run_page.split('class="rec-status"', 1)[1].split("</div>", 1)[0]  # under its status, in words
+    assert "Control a document, 3rd time" in status and "the time before ended at" in status
+    assert "pass 3" not in status
     hist = call(server, "GET", f"/records/{ref}?tab=history", token(hub, "rana"))[1]
     assert "Body: Use the yellow bin. → <b>Use the yellow bin by the sink.</b>" in hist
     assert "Say where the bins are" in hist and "Control a document, pass 2" in hist  # decisions, by pass

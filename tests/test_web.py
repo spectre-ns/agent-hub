@@ -850,7 +850,8 @@ def test_past_a_list_size_people_are_found_by_typing(hub):
 
 
 def test_a_chart_reads_in_words_not_json(hub):
-    """A clinician reads a result as '5.2 mmol/L', a code as its name, a time as a time, and opens the record."""
+    """A clinician reads a result as '5.2 mmol/L', a code as its name, a time as a time in the practice's zone (the
+    lab sends an instant in UTC), and opens the record."""
     app = App(hub, dev=False)
     pat = hub.records.search("Patient")[0]
     hub.create_record({"id": "lab-feed", "kind": "automation"}, "Observation", {   # a final result comes from the lab
@@ -861,9 +862,12 @@ def test_a_chart_reads_in_words_not_json(hub):
         "meta": {"lastUpdated": "2026-11-20T08:31:00Z"}})
     page = html.unescape(app.page_subject({"me": M(hub, "dr-liam"), "query": {}, "path": f"/patients/{pat['id']}"},
                                           pat["id"]))
-    assert "5.2 mmol/L" in page and "Glucose" in page and "2026-11-20 08:30" in page
+    assert "5.2 mmol/L" in page and "Glucose" in page and "2026-11-20 04:30" in page  # 08:30 UTC, in Halifax
+    assert "2026-11-20 08:30" not in page
     assert '"resourceType"' not in page and "<pre>{" not in page and "valueQuantity" not in page
-    assert "Value:" in page and "When:" in page and 'href="/records/Observation/' in page
+    assert "Value:" in page and "Taken:" in page and 'href="/records/Observation/' in page  # by its fields' names
+    assert "Review:</span> Checking" in page and "Status:</span> Final" in page  # its review's state; the lab's status
+    assert "Status:</span> Checking" not in page
     deep = app._plain_html({"a": {"b": {"c": {"d": {"e": {"f": 1, "code": {"text": "Deep"}}}}}}})
     assert "{" not in deep and "Deep" in deep
 

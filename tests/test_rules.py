@@ -7442,6 +7442,27 @@ def test_the_signed_meaning_is_the_one_for_whoever_did_the_step(hub, writer, sig
     assert signed[0]["data"]["signed"]["meaning"] == meaning and hub.track.verify_signature(signed[0])
 
 
+def test_a_signed_decision_on_a_record_says_the_way_it_went_by_its_edge_s_label(hub):
+    """Rule: a record's signatures (``Hub.signatures``) carry the step each decision was signed at; its Signatures
+    tab (``App._signed_outcome``) says the way it went by the label of its edge ("Sign and close"), never the edge's
+    id; an edge with no label by its id made readable."""
+    from practicehub.web.server import App
+    wid = "note-close"
+    src = SIGNED.format(wid=wid, extra="").replace('[[edge]]\nid = "sign"\nfrom = "signing"\nto = "done"\n',
+                                                   '[[edge]]\nid = "sign"\nlabel = "Sign and close"\n'
+                                                   'from = "signing"\nto = "done"\n')
+    hub.approve_workflow(M(hub, "rana"), wid, hub.propose_workflow(M(hub, "jo"), src, "close")["version"])
+    app = App(hub, dev=False)
+    for way, said in (("sign", "Sign and close"), ("return", "Return")):
+        patient = _patient(hub)
+        run = hub.engine.start(M(hub, "jo"), wid, record=patient)
+        hub.engine.complete(M(hub, "dr-amara"), item_for(hub, run, "write"), {"done": True})
+        me, sign = M(hub, "dr-liam"), item_for(hub, run, "sign")
+        hub.engine.decide(me, sign, way, "", seen=hub.engine.shown_digest(me, sign))
+        s = next(x for x in hub.signatures(me, patient) if x["run"] == run["id"])
+        assert (s["step"], s["outcome"], app._signed_outcome(s)) == ("sign", way, said)
+
+
 def test_an_outcome_with_its_own_meaning_says_it_even_for_the_author(hub):
     """The author who returns (or discards) the note does not sign "I wrote this note and it is accurate"."""
     wid = "note-return"
@@ -8409,6 +8430,168 @@ def test_a_record_s_history_tells_its_edits_moves_and_steps_in_words_folding_wha
     folds = [e for e in tl if e.get("hidden")]
     assert folds and all(re.fullmatch(r"\d+ clinical steps?", e["text"]) for e in folds)
     assert sum(e["hidden"] for e in folds) >= 4 and len(folds) < sum(e["hidden"] for e in folds)
+
+
+def test_nothing_written_over_nothing_is_no_change_and_the_history_tells_none(hub):
+    """Rule: the history (``_record_changes``) tells nothing written for nothing (none, "", [] or {} for another of
+    them) as no change: no "Changed Outcome" for a box saved empty that was empty. A workflow's write that changes
+    nothing at all writes nothing (``Hub.update_record``: no version, no event), and one that wrote only nothing for
+    nothing is not told. What is written is kept as written: a module that writes "" reads "" back."""
+    _jobs(hub)
+    amara = M(hub, "dr-amara")
+    ref, run = _job(hub)
+    auto = hub.engine.automation_actor(hub.engine.run(run["id"]))
+    versions = lambda: hub.db.record_versions.count({"type": "Job", "id": ref.split("/")[1]})  # noqa: E731
+    rec, n = hub.records.read(*ref.split("/")), versions()
+    hub.update_record(auto, ref, dict(rec), run_id=run["id"])
+    assert versions() == n  # the same record again: nothing written
+    hub.update_record(auto, ref, {**rec, "outcome": ""}, run_id=run["id"])
+    assert hub.records.read(*ref.split("/"))["outcome"] == ""  # kept as written
+    hub.update_record(amara, ref, {"outcome": "", "title": "Fix the big autoclave"})
+    text = [x["text"] for x in hub.record_timeline(amara, ref)]
+    assert "Changed Title" in text and not any("Outcome" in t for t in text), text
+    rid = ref.split("/")[1]  # a version from before, holding [] for none: still told as no change
+    last = hub.db.record_versions.find_one({"type": "Job", "id": rid}, sort=[("version", -1)])
+    hub.db.record_versions.update({"_id": last["_id"]}, {"$set": {"data.outcome": []}})
+    text = [x["text"] for x in hub.record_timeline(amara, ref)]
+    assert "Changed Title" in text and not any("Outcome" in t for t in text), text
+
+
+def test_a_value_reads_as_a_person_writes_it_while_what_leaves_the_hub_stays_exact(hub):
+    """Rule: a page says a value as a person writes it; what leaves the hub keeps it exact. ``decimals.words`` keeps
+    the two places of an amount (12.30) and drops the zeros that only pad any other (200.000 is 200, 2.500 is 2.5),
+    where ``decimals.text`` keeps every place; ``schema.words`` says a number so. A view's cell says a reference by
+    its record's key and title (``views.ref_words``) to
+    a reader who may read it, a member by name, true and false as Yes and No
+    (``App._cell_words``), and a time the hub kept as an instant in the practice's zone; a row of linked records
+    gives a date only for a type that has one of its own, never the time it was last written."""
+    from decimal import Decimal
+    from practicehub import clock, decimals, schema
+    from practicehub import views as viewmod
+    from practicehub.web.server import App
+    from test_view_numbers import _sale, _show, _types
+    assert [decimals.words(Decimal(x)) for x in ("12.30", "200.000", "2.500", "0.005", "100", "-1.50")] == \
+        ["12.30", "200", "2.5", "0.005", "100", "-1.50"]
+    assert decimals.text(Decimal("200.000")) == "200.000" and schema.words(Decimal("200.000")) == "200"
+    _types(hub)
+    acc = hub.create_record(M(hub, "sam"), "Account", {"name": "Front till"})  # billing writes accounts
+    sale = _sale(hub, memo="Masks", account=f"Account/{acc['id']}", flag=True, amount="200.00")
+    w = _show(hub, "dr-amara", kind="table", columns=["memo", "account", "flag", "amount"])
+    row = next(r for r in w["rows"] if f"Sale/{r['id']}" == sale)
+    key = hub.key_of(f"Account/{acc['id']}")
+    said = f"{key} {hub.short_title(hub.records.read('Account', acc['id']))}"  # its key and its title
+    assert key and w["value"](row, "account") == said
+    assert viewmod.ref_words(hub, M(hub, "noor"), f"Account/{acc['id']}") == f"Account/{acc['id']}"  # not hers
+    assert viewmod.ref_words(hub, M(hub, "noor"), {"reference": "Practitioner/dr-amara"}) == \
+        hub.member("dr-amara")["name"]
+    app = App(hub, dev=False)
+    cells = [app._view_cell(w, row, c, False) for c in w["columns"]]
+    assert cells[1:] == [said, "Yes", "200.00"], cells
+    assert [app._cell_words(v) for v in (False, Decimal("3.000"), None)] == ["No", "3", ""]
+    at = "2026-11-30T02:00:29Z"
+    assert app._cell_words(at) == clock.shown(at, hub.engine.zone()) == "2026-11-29 22:00"  # Halifax, in November
+    assert app._day(at) == "2026-11-29 22:00" and app._day("2026-11-29") == "2026-11-29"
+    rows = app._part_rows(hub.record_type("Account"), [hub.records.read("Account", acc["id"])])
+    assert acc["meta"]["lastUpdated"][:10] not in rows  # an account has no date of its own: none is shown
+    app._local.me = M(hub, "dr-amara")  # who reads, as the server sets it per request
+    peek = app.record_words_html(hub.records.read("Sale", sale.split("/")[1]))
+    named = hub.short_title(hub.records.read("Account", acc["id"]))
+    assert f">{named}</a>" in peek and "Flag:</span> Yes" in peek and "200.00" in peek, peek  # a peek says it in words
+
+
+LISTED = '''id = "Listed"
+key = "LSX"
+data_class = "clinical"
+[[field]]
+name = "title"
+[[field]]
+name = "satisfied_by"
+label = "Satisfied by"
+type = "list"
+[[field]]
+name = "satisfier"
+label = "Satisfies it"
+path = "satisfied_by.*"
+type = "reference"
+target = ["Account", "Sale"]
+[[field]]
+name = "checked_against"
+label = "Checked against"
+type = "reference"
+target = ["Sale"]
+list = true
+[[field]]
+name = "attendees"
+label = "Attendees"
+type = "member"
+list = true
+'''
+
+
+def test_a_list_field_is_edited_whole_and_each_of_its_references_reads_as_its_record(hub):
+    """Rule: a field that holds several values (``list = true``, or a list whose ``x.*`` field is a reference) is
+    edited whole: its control picks several (chips to tick, or a list to pick several in), each it holds picked, and
+    saving keeps every value sent, each once, in the order sent; sent empty with none picked, it is cleared, as
+    unticking every one does. A field of one value keeps the last one sent. Each reference of such a list reads as its
+    record: in a view's column by its key and title, on the record's page as a link by its title; never as Type/id."""
+    from practicehub.web.server import App
+    from test_view_numbers import _sale, _show, _type, _types
+    _types(hub)
+    _type(hub, LISTED, "Listed")
+    amara = M(hub, "dr-amara")
+    acc = hub.create_record(M(hub, "sam"), "Account", {"name": "Front till"})
+    a, s = f"Account/{acc['id']}", _sale(hub, memo="Masks")
+    words = {r: f"{hub.key_of(r)} {hub.short_title(hub.records.read(*r.split('/')))}" for r in (a, s)}
+    rec = hub.create_record(amara, "Listed", {"title": "Traced", "satisfied_by": [a, s], "checked_against": [s],
+                                             "attendees": ["dr-amara", "jo"]})
+    rt, app = hub.record_type("Listed"), App(hub, dev=False)
+    who, one = rt.field("attendees"), {**rt.field("attendees"), "list": False}
+    assert app._coerce(who, ["", "jo", "dr-amara", "jo"]) == ["jo", "dr-amara"]  # every one, once, as sent
+    assert app._coerce(who, [""]) == []  # none ticked: cleared
+    assert app._coerce(one, ["dr-amara", "jo"]) == "jo"  # one value: the last sent
+    assert app._coerce(rt.field("checked_against"), ["", s, s]) == [s]
+    for f in (who, rt.field("checked_against")):
+        ctl = app._input(f, rec, amara)
+        assert ("multiple" in ctl or 'type="checkbox"' in ctl) and ctl.count(" checked") + ctl.count(" selected") \
+            == len(rec[f["path"]]), ctl
+    w = _show(hub, "dr-amara", kind="table", type="Listed", columns=["title", "satisfied_by", "checked_against",
+                                                                     "attendees"])
+    row = next(r for r in w["rows"] if r["id"] == rec["id"])
+    cells = [app._view_cell(w, row, c, False) for c in w["columns"]]
+    assert cells[1:] == [f"{words[a]}, {words[s]}", words[s],
+                         f"{hub.member('dr-amara')['name']}, {hub.member('jo')['name']}"], cells
+    app._local.me = amara  # the request's reader, as the server sets it
+    page = app.page_record({"me": amara, "query": {}, "path": f"/records/Listed/{rec['id']}"}, "Listed", rec["id"])
+    shown = re.sub(r"<[^>]+>", " ", page.split("<table class='kv'>", 1)[1].split("</table>", 1)[0])
+    titles = [hub.short_title(hub.records.read(*r.split("/"))) for r in (a, s)]  # each a link, by its title
+    assert all(x in shown for x in (*titles, hub.member("jo")["name"])) and a not in shown and s not in shown, shown
+    assert f'href="/records/Account/{acc["id"]}"' in page
+
+
+def test_a_record_s_open_work_is_its_own_and_a_card_of_states_and_edges_says_the_ways_on(hub):
+    """Rule: a record's open work (``App.open_runs``, its Open work cards and its Signatures tab's word on work under
+    way) is the work walking it, about it as its subject, or started with it; not work that only read it along the
+    way (a run's ``refs`` carry every record it read), which is the other record's work, on that record's page. The
+    card of a workflow written as states and edges says the ways on from where the record is, each edge by its label
+    and the state it leads to, and never a step the workflow makes for itself to move the record
+    (``states.made_by_workflow``: ``<edge>--to``, ``<state>--route``, ``<step>--failed``)."""
+    from practicehub import states
+    from practicehub.web.server import App
+    assert states.made_by_workflow("finished--to") and states.made_by_workflow("open--route")
+    assert not states.made_by_workflow("work") and not states.made_by_workflow(None)
+    _jobs(hub)
+    amara = M(hub, "dr-amara")
+    a, run_a = _job(hub, "Fix the autoclave")
+    b, run_b = _job(hub, "Fix the fridge")
+    hub.engine.complete(amara, item_for(hub, run_b, "work"), {"outcome": a, "hours": 1})  # it read the other job
+    assert a in hub.engine.run(run_b["id"])["refs"]
+    app = App(hub, dev=False)
+    assert [r["id"] for r, _ in app.open_runs(amara, a)] == [run_a["id"]]
+    assert [r["id"] for r, _ in app.open_runs(amara, b)] == [run_b["id"]]
+    card = app.work_panel(amara, a)
+    assert "Do the work" in card and "Finished, to Done" in card, card
+    assert "Move to" not in card and not any(s.id in card for s in hub.workflow("job-flow")[0].steps
+                                             if states.made_by_workflow(s.id)), card
 
 
 def test_a_journey_folds_what_the_viewer_may_not_read_and_never_names_the_edge_a_hidden_step_chose(hub):
