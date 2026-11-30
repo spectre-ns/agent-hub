@@ -7191,6 +7191,78 @@ def test_a_persons_move_out_of_an_automated_state_heads_what_it_set_going(qualit
     assert hub.db.events.find_one({"seq": revised["seq"]})["action"] == "record.transitioned"
 
 
+def test_a_move_the_hub_makes_when_a_wait_ends_later_heads_its_own_block(quality):
+    """Rule: where a record leaves a state its workflow waits in because something outside its run ended the wait
+    later (another record moved, or time came), that move is the hub's own (``ActivityMixin._set_off``): it heads
+    its block, credited to the automation, with what set it off (the wait, the record that moved and where to). It is
+    never folded into the person's move before it, whose block had nothing to say of it ("After “Plan agreed”"
+    while the CAPA was already in Verification), and its block is shown though the move ran nothing."""
+    import html
+    from test_module_workflows import open_run
+    from practicehub.web.server import App
+    hub = quality
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    dref = _doc(hub)
+    capa = hub.create_record(rana, "CAPA", {"title": "Missed callback", "kind": "corrective",
+                                            "problem": "A critical result was not called", "documents": [dref]})
+    ref = f"CAPA/{capa['id']}"
+    i = item_for(hub, open_run(hub, "qms-capa", ref), "investigate")
+    hub.engine.claim(rana, i)
+    hub.engine.complete(rana, i, {"root_cause": "No cover named", "plan": "Name cover in the SOP"})
+    app = App(hub, dev=False)
+    assert "After “Plan agreed”" in html.unescape(app._activity_html(rana, ref, "/x"))  # it waits: her move's
+    hub.update_record(rana, dref, {"body": "Name the cover clinician in the SOP"})
+    hub.update_record(rana, dref, {"status": "in-review"})
+    i = item_for(hub, open_run(hub, "dms-review", dref), "approve")
+    hub.engine.claim(amara, i)
+    hub.engine.decide(amara, i, "approve")
+    assert hub.records.read("CAPA", capa["id"])["status"] == "verification"
+    moves = hub.record_activity(rana, ref)
+    ready = moves[-1]
+    assert ready["edge"] == "ready" and ready["ran"] == [] and ready["after_person"] is True, ready
+    assert ready["who"].startswith("workflow:qms-capa@") and ready["at"]
+    assert ready["set_off"] == {"wait": "Wait until every affected document is approved", "timed_out": False,
+                                "time": False, "ref": dref, "readable": True, "change": "transitioned",
+                                "to": "approved", "by": None, "via": None}  # the document's own workflow moved it
+    went = hub.db.events.find_one({"seq": hub.db.events.find_one({"seq": ready["seq"]})["cause"]})
+    assert (went["action"], went["subject"], went["data"]["to"]) == ("record.transitioned", dref, "approved")
+    (plan,) = [m for m in moves if m["edge"] == "plan-agreed"]
+    assert plan["set_off"] is None and plan["who"] == "rana" and plan["ran"]  # her move keeps its own block
+    block = html.unescape(app._activity_html(rana, ref, "/x"))
+    assert "After “Ready for verification”" in block and "Plan agreed" not in block
+    assert '<span class="badge automation">automation</span>' in block and "Moved on by itself" in block
+    assert "“Wait until every affected document is approved” was over when " in block
+    assert f'<a href="{app.record_href(dref)}">' in block and "</a> moved to Approved.</p>" in block
+
+
+def test_a_wait_another_records_work_ends_names_that_work(stock, monkeypatch):
+    """Rule: a wait ended by a change to its own record that another record's work made (an order whose last line a
+    goods receipt brought in) is the hub's own move too, headed by the wait and that work's record
+    (``ActivityMixin._set_off``, ``via``), never the order's earlier "After “Placed”"; one who may not read that
+    record is not told it."""
+    import html
+    from test_inventory_levels import _order, _place as _place_order, _receipt
+    from practicehub.web.server import App
+    hub, rana = stock, M(stock, "rana")
+    sup = next(f"Supplier/{s['id']}" for s in hub.records.search("Supplier", limit=None))
+    po = _order(hub, rana, sup, lines=(("GZ-10", 5, "1.25"),))
+    _place_order(hub, rana, po)
+    gr = _receipt(hub, rana, 5, order=po)
+    assert hub.records.read(*po.split("/", 1))["status"] == "complete"
+    done = hub.record_activity(rana, po)[-1]
+    assert (done["edge"], done["ran"], done["after_person"]) == ("complete", [], True), done
+    assert done["who"].startswith("workflow:inventory-purchase@")
+    assert done["set_off"] == {"wait": "Receive what was ordered", "timed_out": False, "time": False, "ref": po,
+                               "readable": True, "change": "updated", "to": None, "by": None, "via": gr}
+    app = App(hub, dev=False)
+    block = html.unescape(app._activity_html(rana, po, "/x"))
+    assert "After “Everything came in”" in block and "After “Placed”" not in block and "Moved on by itself" in block
+    assert (f"“Receive what was ordered” was over when it was changed by the work on "
+            f'<a href="{app.record_href(gr)}">') in block
+    monkeypatch.setattr(hub, "may_read", lambda viewer, rtype: rtype != "GoodsReceipt")  # one kept from receipts
+    assert hub.record_activity(rana, po)[-1]["set_off"]["via"] is None
+
+
 READING = '''id = "Reading"
 key = "RDX"
 data_class = "clinical"

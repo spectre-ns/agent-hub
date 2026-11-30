@@ -23,7 +23,7 @@ class ActivityMixin:
     def record_activity(self, viewer: dict, ref: str) -> list[dict]:
         """Every move of ``ref`` (over runs about it, of any status), oldest first, each with what it ran::
 
-            {"run", "edge", "label", "to", "seq", "at", "who", "after_person",
+            {"run", "edge", "label", "to", "seq", "at", "who", "after_person", "set_off",
              "ran": [{"step", "title", "state", "at", "error", "said", "hidden", "started", "message", "message_id",
                       "message_why"}],
              "settled"}
@@ -37,8 +37,11 @@ class ActivityMixin:
         actor id of the event that set the move going (a decision, a completion, ``run.started`` for the start edge,
         an automation's for an automated state, unless a person's own move of the record chose it: theirs).
         ``after_person`` False: the move followed on from the one before (an automated state's edge, unless a
-        person's move of the record chose it, or the start edge of a run walking a record's next pass, which follows
-        on from the pass before); a cascade is a move with it True and the moves after it with it False. ``message`` is the
+        person's move of the record chose it or a wait there ended later, or the start edge of a run walking a
+        record's next pass, which follows on from the pass before); a cascade is a move with it True and the moves
+        after it with it False. ``set_off``: for an automated state's edge taken when a wait there ended later (a
+        record changed, its time came), what ended it (``_set_off``); the move is then the hub's own (``who`` the
+        automation), heading its cascade; else None. ``message`` is the
         status of what the automation queued (the worst, if several): queued, sending, sent, delivered, failed or
         refused; ``message_id`` that message's outbox number, and ``message_why`` why it failed or was refused, for a
         viewer who may read the message. A run whose workflow version cannot be read gives no moves."""
@@ -84,9 +87,12 @@ class ActivityMixin:
                         key=lambda e: e["seq"], default=None)
             start = self._set_going(run, first)
             by_hand = None  # an automated state's way out that a person's own move of the record chose
+            set_off = None  # one that something outside the run set going (a wait there that ended later)
             if edge.get("from") and automated.get(edge["from"], False):
                 by_hand = self._moved_by_hand(run, start)
                 start = by_hand or start
+                if not by_hand:
+                    set_off = self._set_off(viewer, view, wf, run, edge["from"], first, withheld)
             ran, settled = [], True
             for sid in every:
                 st = (steps.get(sid) or {}).get("state")
@@ -136,8 +142,52 @@ class ActivityMixin:
                         "who": start["actor"] if start else None,
                         "after_person": (not (run.get("ctx") or {}).get("run", {}).get("previous")
                                          if not edge.get("from")
-                                         else bool(by_hand) or not automated.get(edge["from"], False)),
-                        "ran": ran, "settled": settled})
+                                         else bool(by_hand or set_off) or not automated.get(edge["from"], False)),
+                        "set_off": set_off, "ran": ran, "settled": settled})
+        return out
+
+    def _set_off(self, viewer, view, wf, run: dict, state: str, first: dict | None, withheld: bool) -> dict | None:
+        """For the way out of an automated state that no person's move chose: what set it going from outside the
+        run, when a wait there ended later (on a record's change, or on the clock), else None and the move followed
+        on from the one before, in the same go (a wait over as it began)::
+
+            {"wait", "timed_out", "time", "ref", "readable", "change", "to", "by", "via"}
+
+        ``wait`` is the title of the wait that ended ("" for a viewer who may not see it, who is then told nothing
+        of what ended it); ``timed_out`` it ran out of time; ``time`` it was a wait on time, whose time came.
+        ``ref`` is the record whose change ended it (None for the clock, and for a run withheld from the viewer),
+        named only to a viewer who may read its type (``readable``); ``change`` what happened to it (transitioned,
+        updated, created, signed), ``to`` the state it moved to; ``by`` the member who changed it, or ``via`` the
+        record whose work did (an automation of another record's run), for a viewer who may read both."""
+        works = next((s.get("work") or [] for s in wf.shape.get("states") or [] if s["id"] == state), [])
+        waits = [w for w in works if _has(wf, w) and wf.step(w).kind == "wait"]
+        if first is None or not waits:
+            return None
+        over = max((ev for ev in self.db.events.find({"run_id": run["id"], "data.step": {"$in": waits},
+                                                      "action": {"$in": ["step.done", "step.timed_out"]}})
+                    if ev["seq"] < first["seq"]), key=lambda ev: ev["seq"], default=None)
+        cause = self.db.events.find_one({"seq": over["cause"]}) if over and over.get("cause") is not None else None
+        if cause is None or cause.get("run_id") == run["id"]:
+            return None  # over as it began: by what came before it in the run
+        sid = over["data"]["step"]
+        seen = view.step_visible(wf, sid)[0]
+        out = {"wait": (wf.step(sid).title or sid) if seen else "", "timed_out": over["action"] == "step.timed_out",
+               "time": bool(over["data"].get("woke_at")), "ref": None, "readable": False, "change": None,
+               "to": None, "by": None, "via": None}
+        act, subject = str(cause.get("action") or ""), str(cause.get("subject") or "")
+        if seen and not withheld and act.startswith("record.") and "/" in subject:
+            out["ref"], out["change"] = subject, act.split(".", 1)[1].split(":", 1)[0]
+            out["readable"] = self._readable_type(viewer, subject.split("/", 1)[0])
+            if out["change"] == "transitioned":
+                out["to"] = (cause.get("data") or {}).get("to")
+            m = self.db.members.get(str(cause.get("actor") or "")) if out["readable"] else None
+            other = (self.db.runs.get(cause["run_id"]) or {}) if out["readable"] and cause.get("run_id") else {}
+            rec = str(other.get("record") or "")
+            if m and m.get("kind") in ("person", "agent", "service"):
+                out["by"] = cause["actor"]
+            elif "/" in rec and rec != subject and not view.run_withheld(other) \
+                    and self._readable_type(viewer, rec.split("/", 1)[0]):
+                out["via"] = rec  # changed by an automation of the work on another record
         return out
 
     def _set_going(self, run: dict, first: dict | None) -> dict | None:
