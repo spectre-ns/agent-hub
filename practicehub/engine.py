@@ -1221,8 +1221,9 @@ class Engine:
     def _refused_move(self, run: dict, step, values: dict, member: dict | None = None) -> str | None:
         """Why the move a step with ``state`` makes as it is done would be refused, for the record as it would be
         with what the answer gives the fields the move asks for: a value those fields' rules refuse (a bound, a
-        choice: an agent's skill may not state the record's), or the move's checks (``[[lifecycle.transition.check]]``);
-        None when it would not. The step is then not finished: the move would fail after it."""
+        choice: an agent's skill may not state the record's), a field the move requires left empty (``requires``),
+        or the move's checks (``[[lifecycle.transition.check]]``); None when it would not. The step is then not
+        finished: the move would fail after it."""
         ref = run.get("record") or ""
         if not step.state or "/" not in ref:
             return None
@@ -1244,8 +1245,9 @@ class Engine:
                                     is_a=self.hub.is_a)
         if bad:
             return "; ".join(bad)
-        if not t.get("check"):
-            return None
+        empty = self.hub.move_requires_refusal(rt, t, moved)
+        if empty or not t.get("check"):
+            return empty
         moved = self.hub.stamped(rt, t, moved, member or {})  # as the move would stamp it, made by whoever does it
         return self.hub.move_check_refusal(rt, ref, t, schema.exact(rt, moved))
 

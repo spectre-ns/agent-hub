@@ -4997,12 +4997,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     if early:
                         raise Invalid(early)
                     # the move's own rule (a transition's requires), whoever makes it: a person, a workflow, a signature
-                    blank = lambda v: (v.strip() if isinstance(v, str) else v) in (None, "", [], {})  # spaces say nothing
-                    empty = [rt.field(n)["label"] for n in t.get("requires", [])
-                             if blank(schema.first(after, rt.field(n)["path"]))]
-                    if empty:
-                        raise Invalid(f"to move {schema.with_article(rt.label.lower())} to "
-                                      f"{rt.state_label(new).lower()}, fill in {', '.join(empty)}")
+                    why = self.move_requires_refusal(rt, t, after)
+                    if why:
+                        raise Invalid(why)
                     after = self.stamped(rt, t, after, _mover or member, _stamp_at)  # before its checks read them
                     why = self.move_check_refusal(rt, ref, t, after)  # the move's own checks, whoever makes it
                     if why:
@@ -5095,6 +5092,17 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 moves = [t["label"] for t in rt.lifecycle["transition"] if n in t.get("stamp", [])]
                 raise Invalid(f"{f['label']} is set by the move that stamps it ({' or '.join(moves)}), "
                               f"not written by hand")
+
+    @staticmethod
+    def move_requires_refusal(rt, t: dict, rec: dict) -> str | None:
+        """Why a move's ``requires`` refuse it for the record as it would be once moved: the fields it requires that
+        are empty there (spaces say nothing), named in words; None when each holds something."""
+        blank = lambda v: (v.strip() if isinstance(v, str) else v) in (None, "", [], {})  # noqa: E731
+        empty = [rt.field(n)["label"] for n in t.get("requires", []) if blank(schema.first(rec, rt.field(n)["path"]))]
+        if not empty:
+            return None
+        return (f"to move {schema.with_article(rt.label.lower())} to {rt.state_label(t['to']).lower()}, "
+                f"fill in {', '.join(empty)}")
 
     def move_check_refusal(self, rt, ref: str, t: dict, rec: dict) -> str | None:
         """Why a move's checks (``[[lifecycle.transition.check]]``) refuse it for the record as it would be once
