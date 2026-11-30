@@ -142,6 +142,7 @@ title = "Hold the lot"
 action = "inventory.reject-receipt"
 [edge.do.params]
 reason = "{{release.comment}}{{release-own.comment}}"
+reported_by = "{{release.by}}{{release-own.by}}"   # the nonconformance it opens (nc_required) was found by them
 
 [[state]]
 id = "released"

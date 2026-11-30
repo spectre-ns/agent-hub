@@ -1,0 +1,252 @@
+# A nonconformance (ISO 13485 8.3, 21 CFR 820 via the QMSR): stock found not to conform, wherever it was found (at
+# receiving, in production, from a complaint), held until its fate is decided and signed. It names the
+# inventory-nonconformance workflow: starting it holds every lot it names at once (containment needs no signature),
+# then whoever investigates proposes a disposition (use as is, under a written concession; rework; return to the
+# supplier, under its return authorisation; scrap; or not nonconforming after all), quality signs it (never whoever
+# reported it, when the policy asks for a second person), and the held stock is released, returned or written off by
+# posted moves that name it as their authority. Reworked stock stays held until the rework is verified. It is closed
+# once verified, with a corrective action linked when one was opened. Under a policy that asks for one
+# (nc_required: regulated), held stock leaves quarantine only by its nonconformance's disposition.
+id = "Nonconformance"
+key = "NC"
+label = "Nonconformance"
+plural = "Nonconformances"
+data_class = "inventory"
+title = "Nonconformance[ of {part_code}][, found in {found_in}]"
+date = "found_on"
+flag = "status"
+order = 53
+workflow = { id = "inventory-nonconformance", when = "record.status in ['open', 'disposition', 'rework', 'verification']" }
+summary = "Stock that does not conform: what was found, the lots held, the disposition quality signed and how it was closed."
+
+[[field]]
+name = "part"
+type = "reference"
+target = ["Part"]
+rel = "nc-of"
+required = true
+
+[[field]]
+name = "lots"
+label = "Lots affected"
+type = "list"
+help = "the lots or serials of the part that do not conform (StockItem/id): each still in stock is held at once"
+
+[[field]]
+name = "nc_lot"
+label = "Lot affected"
+path = "lots.*"
+type = "reference"
+target = ["StockItem"]
+rel = "nc-lot"
+
+[[field]]
+name = "found_in"
+label = "Found in"
+type = "choice"
+choices = ["receiving", "production", "complaint", "other"]
+required = true
+
+[[field]]
+name = "found_on"
+label = "Found on"
+type = "date"
+help = "the day it was found (the day it was opened, when not given)"
+
+[[field]]
+name = "description"
+label = "What does not conform"
+type = "text"
+required = true
+help = "what was found, against which requirement, and how much of it"
+
+[[field]]
+name = "receipt"
+label = "Goods receipt"
+type = "reference"
+target = ["GoodsReceipt"]
+rel = "nc-receipt"
+help = "the receipt it was found on, when it was found at receiving"
+
+[[field]]
+name = "investigation"
+type = "text"
+help = "what was looked into, the cause found, and whether other lots are affected"
+
+[[field]]
+name = "disposition"
+type = "choice"
+choices = ["use-as-is", "rework", "return", "scrap", "not-nonconforming"]
+help = "use-as-is: used as it is, under a written concession; rework: reworked and verified again before it is used; return: sent back to the supplier, under its return authorisation; scrap: written off; not-nonconforming: it conforms after all"
+
+[[field]]
+name = "concession"
+type = "text"
+help = "for use as is: who accepts it, why it is still fit for use, and any limit on its use"
+
+[[field]]
+name = "rma"
+label = "Return authorisation (RMA)"
+max_length = 120
+help = "for a return: the supplier's return authorisation number"
+
+[[field]]
+name = "release_to"
+label = "Release into"
+type = "reference"
+target = ["Location"]
+rel = "nc-release-to"
+help = "where stock released for use goes, when it is held in a quarantine location"
+
+[[field]]
+name = "reported_by"
+label = "Reported by"
+type = "member"
+by = "workflow"
+help = "whoever found it: they do not also sign its disposition, when the policy asks for a second person"
+
+[[field]]
+name = "part_code"
+label = "Part code"
+max_length = 60
+by = "workflow"
+
+[[field]]
+name = "held"
+label = "Stock held"
+type = "list"
+by = "workflow"
+
+[[field]]
+name = "held_lot"
+label = "Lot held"
+path = "held.*"
+type = "reference"
+target = ["StockItem"]
+rel = "nc-held"
+by = "workflow"
+
+[[field]]
+name = "containment"
+type = "text"
+by = "workflow"
+help = "what was held for it at once, and anything it names that could not be held (used up, or of another part)"
+
+[[field]]
+name = "holds_stock"
+label = "Holds stock"
+type = "boolean"
+by = "workflow"
+help = "whether stock is still held for it: it is not voided or cancelled until that stock is disposed of"
+
+[[field]]
+name = "disposed"
+label = "Disposition signed"
+type = "choice"
+choices = ["use-as-is", "rework", "return", "scrap", "not-nonconforming"]
+by = "workflow"
+
+[[field]]
+name = "disposed_on"
+label = "Disposed of on"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "moves"
+label = "Stock moves"
+type = "list"
+by = "workflow"
+
+[[field]]
+name = "nc_move"
+label = "Stock move"
+path = "moves.*"
+type = "reference"
+target = ["StockMove"]
+rel = "nc-move"
+by = "workflow"
+
+[[field]]
+name = "rework_note"
+label = "What was reworked"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "closed_on"
+label = "Closed on"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "return_reason"
+label = "Why it was sent back"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "void_reason"
+label = "Why it was voided"
+type = "text"
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["open", "disposition", "rework", "verification", "closed", "void"]
+
+# The corrective action opened for it (a CAPA, or whatever record a practice keeps one in): linked before it is closed
+# with a corrective action.
+[[link]]
+rel = "corrective-action"
+label = "Corrective action"
+to = ["*"]
+help = "the corrective action opened for it"
+back = "Nonconformance it corrects"
+
+# Once its disposition is signed, it is what was signed: verification is open only so its corrective action can be
+# linked and its verification written.
+[[check]]
+when = "record.status in ['rework', 'verification', 'closed']"
+must = "record.disposition == record.disposed"
+message = "the disposition is the one that was signed: send it back to change it"
+
+[lifecycle]
+field = "status"
+initial = "open"
+locked = ["disposition", "rework"]
+final = ["closed", "void"]
+# its work cancelled (only once it holds no stock): proposed again from open; reworked or in verification, it stays
+# there and is walked again from there
+abandoned = { disposition = "open", rework = "rework", verification = "verification" }
+
+[[lifecycle.transition]]
+from = ["open"]
+to = "disposition"
+label = "Propose the disposition"
+asks = ["investigation", "disposition", "concession", "rma", "release_to"]
+requires = ["investigation", "disposition"]
+
+[[lifecycle.transition.check]]
+when = "record.disposition == 'use-as-is'"
+must = "record.concession != null and record.concession != ''"
+message = "use as is needs a written concession: who accepts it and why it is still fit for use"
+
+[[lifecycle.transition.check]]
+when = "record.disposition == 'return'"
+must = "record.rma != null and record.rma != ''"
+message = "a return needs the supplier's return authorisation (RMA)"
+
+# The moves its workflow makes (to rework, to verification, closed, sent back) are the inventory-nonconformance
+# workflow's edges; only the moves people make by hand are listed here.
+
+[[lifecycle.transition]]
+from = ["open"]
+to = "void"
+label = "Void it"
+asks = ["void_reason"]
+requires = ["void_reason"]
+
+[[lifecycle.transition.check]]
+must = "not record.holds_stock"
+message = "it still holds stock: propose its disposition, so the stock is released, returned or written off"

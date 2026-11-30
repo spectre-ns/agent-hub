@@ -1,6 +1,6 @@
 id = "inventory-quality"
 title = "Stock quality"
-summary = "What waits in inspection, the tests recorded on it, the suppliers due for review, and the quality work waiting on someone."
+summary = "What waits in inspection, the tests recorded on it, nonconforming stock, the suppliers due for review, and the quality work waiting on someone."
 
 [[widget]]
 kind = "table"
@@ -43,3 +43,17 @@ title = "Receipts rejected"
 type = "GoodsReceipt"
 where = "record.status == 'rejected'"
 columns = ["part", "lot_number", "quantity", "supplier", "order", "received", "reject_reason"]
+
+[[widget]]
+kind = "table"
+title = "Open nonconformances"
+type = "Nonconformance"
+where = "record.status in ['open', 'disposition', 'rework', 'verification']"
+columns = ["part", "found_in", "description", "disposition", "held", "status", "return_reason"]
+
+[[widget]]
+kind = "table"
+source = "items"
+title = "Nonconformances waiting on someone"
+workflow = "inventory-nonconformance"
+status = ["open", "claimed"]

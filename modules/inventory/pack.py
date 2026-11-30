@@ -323,6 +323,10 @@ def plan(hub, move: dict, pol: dict, today: str) -> dict:
         if whole:
             entry["location_after"] = to_ref
         else:
+            holders = _holding_ncs(hub, ref) if st == "quarantined" else []
+            if holders:
+                raise Refused(f"{name} is held by {_key(holders[0])}: it moves whole until that nonconformance "
+                              "disposes of it")
             split(st, to_ref)
     elif kind in ("count", "adjust"):
         if not some or _qty(q) < 0:
@@ -360,8 +364,9 @@ def plan(hub, move: dict, pol: dict, today: str) -> dict:
         else:
             split("quarantined", where)
     elif kind == "release":
-        receipt = _ref_text(lot.get("receipt"))
-        by_receipt = bool(receipt) and _ref_text(move.get("authority")) == receipt
+        receipt, authority = _ref_text(lot.get("receipt")), _ref_text(move.get("authority"))
+        by_receipt = bool(receipt) and authority == receipt
+        by_nc = _is_nc(hub, authority)
         if st == "inspection" and not by_receipt:
             raise Refused(f"{name} is in inspection: it is released by its goods receipt, once every required test "
                           "has passed")
@@ -372,9 +377,10 @@ def plan(hub, move: dict, pol: dict, today: str) -> dict:
         if not whole:
             raise Refused(f"{name} is released whole; hold the rest apart first")
         if receipt and not by_receipt:
-            why = _receipt_holds(hub, receipt, name)
+            why = _receipt_holds(hub, receipt, name, by_nc)
             if why:
                 raise Refused(why)
+        _nc_guard(hub, ref, name, authority, pol, st)
         where = here
         if move.get("location"):
             to = _place(hub, move.get("location"))
@@ -384,15 +390,19 @@ def plan(hub, move: dict, pol: dict, today: str) -> dict:
         elif _purpose(_location(hub, here)) in HOLDING:
             raise Refused(f"{name} is in a quarantine location: say where it goes once released")
         entry["status_after"], entry["location_after"] = "available", where
-        signoff = "" if by_receipt else "a release puts held stock back into use"   # its receipt's release is signed
+        signoff = "" if by_receipt or by_nc else "a release puts held stock back into use"   # signed on its record
     elif kind in ("scrap", "return"):
+        authority = _ref_text(move.get("authority"))
+        by_nc = _is_nc(hub, authority)
+        if st == "quarantined" or by_nc:
+            _nc_guard(hub, ref, name, authority, pol, st)
         gone = "scrapped" if kind == "scrap" else "returned"
         entry["quantity_after"] = _qty(have - take)
         entry["baseline_after"] = max(base - take, ZERO)
         if have - take <= 0:
             entry["status_after"] = gone
-        signoff = "a write-off takes stock away without an issue" if kind == "scrap" else \
-            "a return sends stock back to its supplier"
+        signoff = "" if by_nc else "a write-off takes stock away without an issue" if kind == "scrap" else \
+            "a return sends stock back to its supplier"   # a nonconformance's disposition is signed on it
     if pol["signoff"] == "none":
         signoff = ""
     return {"kind": kind, "entries": entries, "signoff": signoff, "note": note}
@@ -889,7 +899,9 @@ def act_policy_in_force(engine, run, step, params, actor):
 def act_expire(engine, run, step, params, actor):
     """inventory.expire: hold a lot that is past its expiry, where it stands, by a posted hold move (a hold is free
     and immediate at every level). Nothing when it is no longer available or not expired (held or issued since the
-    clock chose it). ``move``: the hold it posted, or ""."""
+    clock chose it). Under a policy that asks for one (``nc_required``), a nonconformance is opened for it, whose
+    disposition decides it (returned or written off). ``move``: the hold it posted, or ""; ``nc``: the
+    nonconformance, or ""."""
     hub = engine.hub
     ref = str(params.get("lot") or run["record"])
     lot, today = _read(hub, ref, "StockItem", "stock (the lot or serial)"), _today(hub)
@@ -903,7 +915,10 @@ def act_expire(engine, run, step, params, actor):
                              start_workflow=False)
     mref = f"StockMove/{made['id']}"
     post(hub, actor, run["id"], mref, move, p, pol)
-    return {"move": mref}
+    nc = open_nc(hub, actor, run["id"], _ref_text(lot.get("part")), [ref], "other",
+                 f"{_stock_name(lot)} expired on {lot['expiry']}: held by the daily expiry check") if pol["nc_required"] \
+        else ""
+    return {"move": mref, "nc": nc}
 
 
 # ------------------------------------------------------------------ purchasing
@@ -1129,14 +1144,17 @@ def receipt_check(hub, gr: dict, part: dict, pol: dict, today: str) -> int | Non
     return n
 
 
-def _receipt_holds(hub, receipt: str, name: str) -> str | None:
+def _receipt_holds(hub, receipt: str, name: str, by_nc: bool = False) -> str | None:
     """Why stock that came in on ``receipt`` is not released by a plain release move, or None: until its receipt is
     released, only that receipt releases it (a part of it held during inspection stays held), and stock its receipt
-    rejected is not put into use by a release."""
+    rejected is not put into use by a release, only by a nonconformance's disposition (``by_nc``)."""
     gr = _location(hub, receipt) or {}
+    if gr.get("status") in ("draft", "inspection") and by_nc:
+        return (f"{name} came in on {_key(gr)}, still in inspection: reject that receipt first (its stock is held for "
+                "this nonconformance, which decides it)")
     if gr.get("status") in ("draft", "inspection"):
         return f"{name} came in on {_key(gr)}, still in inspection: it is used only once that receipt releases it"
-    if gr.get("status") == "rejected":
+    if gr.get("status") == "rejected" and not by_nc:
         return f"{name} was rejected when it was received ({_key(gr)}): it is not put into use by a release"
     return None
 
@@ -1289,21 +1307,27 @@ def act_release_receipt(engine, run, step, params, actor):
 
 def act_reject_receipt(engine, run, step, params, actor):
     """inventory.reject-receipt: a goods receipt rejected at inspection: its stock still in inspection held where it
-    stands, by hold moves with the receipt as their authority, and why written on it. ``moves``: the holds."""
+    stands, by hold moves with the receipt as their authority, and why written on it. Under a policy that asks for
+    one (``nc_required``), a nonconformance is opened for what it held (found at receiving, reported by whoever
+    rejected it), and its disposition decides that stock. ``moves``: the holds; ``nc``: the nonconformance, or ""."""
     hub = engine.hub
     ref = str(params.get("receipt") or run["record"])
     gr, pol, today = _read(hub, ref, "GoodsReceipt", "goods receipt"), policy_in_force(hub), _today(hub)
     why = str(params.get("reason") or "").strip() or "rejected at inspection"
-    moves = []
+    moves, held = [], []
     for lot in (x for x in (_location(hub, _ref_text(r)) for r in gr.get("lots") or []) if x):
         if lot.get("status") != "inspection":
             continue
         move = {"kind": "hold", "lot": f"StockItem/{lot['id']}", "part": lot.get("part"), "moved": today,
                 "reason": f"rejected on {_key(gr)}: {why}"}
         moves.append(_posted(hub, actor, run["id"], move, plan(hub, move, pol, today), pol, ref))
+        held.append(move["lot"])
     hub.update_record(actor, ref, {"reject_reason": why}, run_id=run["id"])
     refresh_order(hub, actor, run["id"], _ref_text(gr.get("order")))   # rejected stock is still to come
-    return {"moves": moves}
+    nc = open_nc(hub, actor, run["id"], _ref_text(gr.get("part")), held, "receiving",
+                 f"Rejected at receiving inspection on {_key(gr)}: {why}", receipt=ref,
+                 reported_by=str(params.get("reported_by") or "")) if held and pol["nc_required"] else ""
+    return {"moves": moves, "nc": nc}
 
 
 def act_judge(engine, run, step, params, actor):
@@ -1374,13 +1398,230 @@ def _recount(hub, actor: dict, run_id: str, lot: dict, counting: str = "") -> No
         hub.update_record(actor, f"StockItem/{lot['id']}", {"tests_passed": ok}, run_id=run_id)
 
 
+# ------------------------------------------------------------------ nonconformance
+NC_OPEN = ("open", "disposition", "rework", "verification")   # a nonconformance whose stock is not yet disposed of
+RELEASES = ("use-as-is", "not-nonconforming")                 # dispositions that put its stock back into use
+
+
+def _rec_ref(rec: dict) -> str:
+    return f"{rec.get('resourceType')}/{rec.get('id')}"
+
+
+def _is_nc(hub, ref: str) -> bool:
+    """Whether ``ref`` names a nonconformance (of the module's type, or one a pack derives from it)."""
+    rt = hub.record_type(ref.split("/", 1)[0]) if "/" in (ref or "") else None
+    return bool(rt and rt.is_a("Nonconformance"))
+
+
+def _holding_ncs(hub, lot_ref: str) -> list[dict]:
+    """The nonconformances that hold a lot: open, still holding stock, with the lot in the stock they hold."""
+    out = []
+    for x in hub.db.links.find({"to_ref": lot_ref, "rel": "nc-held"}):
+        nc = _location(hub, x["from_ref"]) if _is_nc(hub, x["from_ref"]) else None
+        if nc and nc.get("status") in NC_OPEN and nc.get("holds_stock") and \
+                lot_ref in [_ref_text(r) for r in nc.get("held") or []]:
+            out.append(nc)
+    return out
+
+
+def _nc_guard(hub, lot_ref: str, name: str, authority: str, pol: dict, st: str) -> None:
+    """Refused when held stock would leave quarantine other than by its nonconformance's disposition: a lot a
+    nonconformance holds is released, returned or written off only by that one's moves, a nonconformance disposes only
+    of the stock it holds, and under a policy that asks for one (``nc_required``) held stock leaves quarantine only by
+    a nonconformance's disposition."""
+    holders = [nc for nc in _holding_ncs(hub, lot_ref) if _rec_ref(nc) != authority]
+    if holders:
+        raise Refused(f"{name} is held by {_key(holders[0])}: it leaves quarantine only by that nonconformance's "
+                      "disposition")
+    if _is_nc(hub, authority):
+        nc = _location(hub, authority) or {}
+        if lot_ref not in [_ref_text(r) for r in nc.get("held") or []]:
+            raise Refused(f"{name} is not held by {_key(nc)}: a nonconformance disposes only of the stock it holds")
+    elif pol["nc_required"] and st == "quarantined":
+        raise Refused(f"{name} is held: under the policy in force held stock leaves quarantine only by a "
+                      "nonconformance's disposition (open one naming it)")
+
+
+def _nc_contain(hub, actor: dict, run: dict, ref: str) -> dict:
+    """Containment: every lot a nonconformance names that is still in stock held for it at once, by posted hold
+    moves that name it as their authority (a hold needs no signature at any level); reopened, what it put back into
+    use is held again. A lot already held is held for it as it stands; one used up, of another part, or held by
+    another open nonconformance (whose disposition decides it) is noted, not held. Writes what it holds, whether it still holds stock, the moves, and what containment found; the
+    run's starter is whoever reported it, when a person started it and nobody is named yet. Returns it written."""
+    nc, pol, today = _read(hub, ref, "Nonconformance", "nonconformance"), policy_in_force(hub), _today(hub)
+    part, key = _ref_text(nc.get("part")), _key(nc)
+    held = [_ref_text(r) for r in nc.get("held") or [] if _ref_text(r)]
+    moves = [_ref_text(r) for r in nc.get("moves") or [] if _ref_text(r)]
+    named = [_ref_text(r) for r in nc.get("lots") or [] if _ref_text(r)]
+    why = " ".join(str(nc.get("description") or "").split())
+    why = why if len(why) <= 80 else why[:77].rstrip() + "..."
+    notes = []
+    for r in dict.fromkeys(named + held):
+        lot = _location(hub, r) if r.startswith("StockItem/") else None
+        if not lot:
+            notes.append(f"{r}: not stock (a lot or serial) on record")
+            continue
+        name, st, mine = _stock_name(lot), lot.get("status"), r in held
+        if not mine and _ref_text(lot.get("part")) != part:
+            notes.append(f"{name} is of another part: not held for it")
+            continue
+        if st in GONE:
+            notes.append(f"{name} is {st}: nothing of it is left to hold")
+            continue
+        others = [x for x in _holding_ncs(hub, r) if _rec_ref(x) != ref]
+        if others:
+            notes.append(f"{name} is held by {_key(others[0])}: its disposition decides it")
+            continue
+        if st in ("available", "inspection"):   # named, or put back into use and investigated again (reopened)
+            move = {"kind": "hold", "lot": r, "part": lot.get("part"), "moved": today,
+                    "reason": f"held on {key}" + (f": {why}" if why else "")}
+            moves.append(_posted(hub, actor, run["id"], move, plan(hub, {**move, "authority": ref}, pol, today), pol,
+                                 ref))
+            notes.append(f"{name}: held at once")
+        else:
+            notes.append(f"{name}: held for it" if mine else f"{name}: already held, now held for it")
+        if not mine:
+            held.append(r)
+    values = {"held": held, "moves": moves, "part_code": (_location(hub, part) or {}).get("code") or "",
+              "holds_stock": any((_location(hub, r) or {}).get("status") == "quarantined" for r in held),
+              "containment": "; ".join(notes) if notes else "it names no stock: nothing was held"}
+    who = str(run.get("started_by") or "")
+    m = hub.db.members.get(who) if who and not nc.get("reported_by") else None
+    if m and m.get("kind") == "person":
+        values["reported_by"] = who
+    if not nc.get("found_on"):
+        values["found_on"] = today
+    hub.update_record(actor, ref, values, run_id=run["id"])
+    return _read(hub, ref, "Nonconformance", "nonconformance")
+
+
+def _nc_plans(hub, nc: dict, pol: dict, today: str, closing: bool = False) -> list[tuple[dict, dict]]:
+    """The moves a nonconformance's disposition makes, each planned with it as their authority (Refused when one
+    cannot be carried out): its held stock released for use (used as is, not nonconforming), returned to its supplier
+    or written off whole; reworked stock nothing until it is verified (``closing``: then released). A release names
+    where it goes (``release_to``) when the stock sits in a quarantine location."""
+    ref, key, d = _rec_ref(nc), _key(nc), nc.get("disposition")
+    if d not in ("use-as-is", "rework", "return", "scrap", "not-nonconforming"):
+        raise Refused("propose its disposition: use as is, rework, return, scrap or not nonconforming")
+    if d == "use-as-is" and not str(nc.get("concession") or "").strip():
+        raise Refused("use as is needs a written concession: who accepts it and why it is still fit for use")
+    if d == "return" and not str(nc.get("rma") or "").strip():
+        raise Refused("a return needs the supplier's return authorisation (RMA)")
+    out = []
+    for r in [_ref_text(x) for x in nc.get("held") or []]:
+        lot = _location(hub, r) if r else None
+        if not lot or lot.get("status") != "quarantined":
+            continue
+        move = {"lot": r, "part": lot.get("part"), "moved": today}
+        if d in RELEASES or d == "rework":
+            to = _ref_text(nc.get("release_to"))
+            if not to and _purpose(_location(hub, lot.get("location"))) in HOLDING:
+                raise Refused(f"{_name(lot)} is in {(_location(hub, lot.get('location')) or {}).get('name')}, a "
+                              "quarantine location: say where it is released into")
+            if d == "rework" and not closing:
+                continue   # held until the rework is verified
+            move.update({"kind": "release", **({"location": to} if to else {}),
+                         "reason": f"{'reworked and verified' if d == 'rework' else 'released'} on {key}"})
+        elif d == "return":
+            move.update({"kind": "return", "reason": f"returned to its supplier on {key} (RMA {nc['rma']})"})
+        else:
+            move.update({"kind": "scrap", "reason": f"scrapped on {key}"})
+        out.append((move, plan(hub, {**move, "authority": ref}, pol, today)))
+    return out
+
+
+def _nc_held(hub, nc: dict) -> bool:
+    return any((_location(hub, _ref_text(r)) or {}).get("status") == "quarantined" for r in nc.get("held") or [])
+
+
+def act_nc_contain(engine, run, step, params, actor):
+    """inventory.nc-contain: the stock a nonconformance names held for it at once (``_nc_contain``). ``held``: the
+    stock it holds; ``holds_stock``."""
+    nc = _nc_contain(engine.hub, actor, run, str(params.get("nc") or run["record"]))
+    return {"held": nc.get("held") or [], "holds_stock": bool(nc.get("holds_stock"))}
+
+
+def act_nc_check(engine, run, step, params, actor):
+    """inventory.nc-check: a disposition proposed checked before anyone signs it: what it names held since
+    (containment again), then its moves planned. ``ok``; ``problem`` (also written on it as why it was sent back: the
+    concession or the return authorisation missing, a lot expired, no place to release it into)."""
+    hub = engine.hub
+    ref = str(params.get("nc") or run["record"])
+    nc = _nc_contain(hub, actor, run, ref)
+    try:
+        _nc_plans(hub, nc, policy_in_force(hub), _today(hub))
+    except Refused as r:
+        hub.update_record(actor, ref, {"return_reason": str(r)}, run_id=run["id"])
+        return {"ok": False, "problem": str(r)}
+    hub.update_record(actor, ref, {"return_reason": ""}, run_id=run["id"])
+    return {"ok": True, "problem": ""}
+
+
+def act_nc_dispose(engine, run, step, params, actor):
+    """inventory.nc-dispose: the disposition signed, carried out: its held stock released, returned or written off by
+    posted moves that name it as their authority, planned again first (none is posted unless all can be); reworked
+    stock stays held. ``ok``, ``problem`` (also written on it: it is investigated again), ``rework``."""
+    hub = engine.hub
+    ref = str(params.get("nc") or run["record"])
+    nc, pol, today = _read(hub, ref, "Nonconformance", "nonconformance"), policy_in_force(hub), _today(hub)
+    try:
+        plans = _nc_plans(hub, nc, pol, today)
+    except Refused as r:
+        hub.update_record(actor, ref, {"return_reason": str(r)}, run_id=run["id"])
+        return {"ok": False, "problem": str(r), "rework": False}
+    moves = [_ref_text(r) for r in nc.get("moves") or []]
+    moves += [_posted(hub, actor, run["id"], move, p, pol, ref) for move, p in plans]
+    rework = nc.get("disposition") == "rework"
+    hub.update_record(actor, ref, {"disposed": nc.get("disposition"), "disposed_on": today, "moves": moves,
+                                   "return_reason": "", "holds_stock": rework and _nc_held(hub, nc)},
+                      run_id=run["id"])
+    return {"ok": True, "problem": "", "rework": rework}
+
+
+def act_nc_close(engine, run, step, params, actor):
+    """inventory.nc-close: a nonconformance verified and closed: stock reworked under it released for use (its
+    verification was the inspection again), by posted moves that name it. ``ok``, ``problem`` (also written on it: it
+    stays in verification)."""
+    hub = engine.hub
+    ref = str(params.get("nc") or run["record"])
+    nc, pol, today = _read(hub, ref, "Nonconformance", "nonconformance"), policy_in_force(hub), _today(hub)
+    try:
+        plans = _nc_plans(hub, nc, pol, today, closing=True) if nc.get("disposed") == "rework" else []
+    except Refused as r:
+        hub.update_record(actor, ref, {"return_reason": str(r)}, run_id=run["id"])
+        return {"ok": False, "problem": str(r)}
+    moves = [_ref_text(r) for r in nc.get("moves") or []]
+    moves += [_posted(hub, actor, run["id"], move, p, pol, ref) for move, p in plans]
+    hub.update_record(actor, ref, {"moves": moves, "holds_stock": False, "closed_on": today, "return_reason": ""},
+                      run_id=run["id"])
+    return {"ok": True, "problem": ""}
+
+
+def act_nc_refuse_cancel(engine, run, step, params, actor):
+    """inventory.nc-refuse-cancel: a nonconformance that holds stock is not cancelled (the stock would stay held with
+    nothing to dispose of it)."""
+    raise Refused("it still holds stock: propose its disposition, so the stock is released, returned or written off")
+
+
+def open_nc(hub, actor: dict, run_id: str, part: str, lots: list[str], found_in: str, description: str,
+            **more) -> str:
+    """A nonconformance opened by a workflow (a receipt rejected, stock expired), under a policy that asks for one:
+    its own workflow holds what it names. Returns its reference."""
+    made = hub.create_record(actor, "Nonconformance", {
+        "part": part, "lots": lots, "found_in": found_in, "description": description, "found_on": _today(hub),
+        "status": "open", **{k: v for k, v in more.items() if v not in (None, "")}}, run_id=run_id)
+    return f"Nonconformance/{made['id']}"
+
+
 ACTIONS = {"inventory.policy": act_policy, "inventory.check": act_check, "inventory.post": act_post,
            "inventory.policy-check": act_policy_check, "inventory.policy-in-force": act_policy_in_force,
            "inventory.expire": act_expire, "inventory.supplier-check": act_supplier_check,
            "inventory.order-check": act_order_check, "inventory.order-place": act_order_place,
            "inventory.receive": act_receive, "inventory.release-receipt": act_release_receipt,
            "inventory.reject-receipt": act_reject_receipt,
-           "inventory.judge": act_judge}
+           "inventory.judge": act_judge, "inventory.nc-contain": act_nc_contain, "inventory.nc-check": act_nc_check,
+           "inventory.nc-dispose": act_nc_dispose, "inventory.nc-close": act_nc_close,
+           "inventory.nc-refuse-cancel": act_nc_refuse_cancel}
 
 
 def summarize(rec: dict) -> str:
@@ -1419,6 +1660,9 @@ def summarize(rec: dict) -> str:
     if t == "TestResult":
         return (f"Test result: {rec.get('test_name') or ''}{': ' + rec['result'] if rec.get('result') else ''} "
                 f"({rec.get('status', '')})")
+    if t == "Nonconformance":
+        return (f"Nonconformance{' of ' + rec['part_code'] if rec.get('part_code') else ''}: "
+                f"{rec.get('disposition') or 'no disposition yet'} ({rec.get('status', '')})")
     return ""
 
 

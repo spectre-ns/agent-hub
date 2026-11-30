@@ -20,19 +20,26 @@ name = "Inventory"
 #  the order placed, the supplier approved in date for the part, nothing over what the line ordered across all its
 #  receipts); under a policy that inspects what comes in the lot waits in inspection, its tests (the part's) recorded
 #  on it, until quality releases it or rejects it.
-version = "9"
-changes = """Receiving and inspection: goods receipts (one lot each, against an order line: the part, how many, its
-lot and the supplier's lot, its expiry, the packing slip and the certificate), the tests a part's received stock is
-put through (with their limits) and the results recorded on each lot (judged against those limits, never edited:
-voided and recorded again). Under a policy that orders through placed orders, buys from approved suppliers only or
-inspects what comes in (regulated), stock comes in only on a goods receipt, checked as the policy asks: against a
-placed order line, from a supplier approved in date for the part, and nothing over what the line ordered (every
-receipt on the line summed, within the policy's tolerance). Under a policy that inspects, the lot waits in inspection
-and quality releases it (someone other than whoever received it, when the policy asks for a second person) once every
-required test has passed, or rejects it and it is held. An order's lines count what was received and what was
-accepted; a lot rejected is still to come. At the basic and tracked levels none of this is asked: a receipt brings
-its lot straight into use, and a move can still receive stock as before. Nothing is removed: version 8's records
-carry over."""
+# 10: nonconformance. Stock found not to conform (at receiving, in production, from a complaint) is held at once for a
+#  nonconformance, whose disposition quality signs (never whoever reported it, when the policy asks for a second
+#  person): used as is under a written concession, reworked and verified, returned under the supplier's return
+#  authorisation, scrapped, or found to conform. Under a policy that asks for one, held stock leaves quarantine only by
+#  that disposition, and a rejected receipt or expired stock opens one.
+version = "10"
+changes = """Nonconformance (NC): stock that does not conform, wherever it was found (receiving, production, a
+complaint), with the lots affected, what was found, the investigation and its disposition. Opening one holds every
+lot it names that is still in stock at once, by posted hold moves that name it (containment needs no signature).
+Whoever investigates proposes the disposition: use as is (only with a written concession), rework (the stock stays
+held until the rework is verified, then released), return to the supplier (only with its return authorisation),
+scrap, or not nonconforming after all. Quality signs it (someone other than whoever reported it, when the policy asks
+for a second person) and the held stock is released, returned or written off by posted moves that name it as their
+authority. Quality verifies it was carried out and closes it, with its corrective action linked when one was opened
+(any record a practice keeps one in). It is not voided or cancelled while it holds stock. Stock a nonconformance
+holds is never released, returned or written off by a plain move, nor split. Under a policy that asks for a
+nonconformance for held stock (regulated), held stock leaves quarantine only by a nonconformance's disposition, and a
+receipt rejected at inspection, or stock the daily check finds expired, opens one. The stock quality view lists the
+open ones and the work waiting on them. At the basic and tracked levels nothing opens one, and held stock is
+released as before. Nothing is removed: version 9's records carry over."""
 summary = "Parts and what they are made of, the lots that hold them, where they are kept, and the moves and builds that change them."
 requires = []
 shortcuts = ["Part", "StockMove", "Build", "PurchaseOrder", "GoodsReceipt"]
@@ -40,7 +47,7 @@ shortcuts = ["Part", "StockMove", "Build", "PurchaseOrder", "GoodsReceipt"]
 [[roles]]
 id = "stock-keeper"
 name = "Stock keeper"
-description = "Receives deliveries (on a goods receipt), issues stock, moves and counts it, builds assemblies, and holds what should not be used."
+description = "Receives deliveries (on a goods receipt), issues stock, moves and counts it, builds assemblies, holds what should not be used, reports stock that does not conform (a nonconformance) and reworks it."
 
 [[roles]]
 id = "purchaser"
@@ -55,12 +62,12 @@ description = "Signs adjustments, write-offs, returns, releases, counts beyond t
 [[roles]]
 id = "stock-quality"
 name = "Stock quality"
-description = "Approves parts and suppliers for use, renews or suspends a supplier at its review, and releases or rejects what comes in after its inspection (when the policy asks for it). A practice with a quality manager gives them this role."
+description = "Approves parts and suppliers for use, renews or suspends a supplier at its review, releases or rejects what comes in after its inspection (when the policy asks for it), and signs the disposition of nonconforming stock and verifies it was carried out (never whoever reported it, when the policy asks for a second person). A practice with a quality manager gives them this role."
 
 [[data_classes]]
 id = "inventory"
 name = "Inventory"
-description = "Parts and their tests, storage locations, suppliers, purchase orders, goods receipts, test results, stock moves, builds and the inventory policy. No patient information."
+description = "Parts and their tests, storage locations, suppliers, purchase orders, goods receipts, test results, nonconformances, stock moves, builds and the inventory policy. No patient information."
 
 [[data_classes]]
 id = "stock-ledger"

@@ -600,3 +600,272 @@ def test_the_quality_view_shows_what_waits_in_inspection_and_the_suppliers_due_f
     assert len(rows["Results not yet recorded"]) == 1 and len(rows["Failed results"]) == 1
     assert [r["name"] for r in rows["Suppliers due for review"]] == ["Harbour Surgical"]
     assert rows["Receipts rejected"] == []
+
+
+# ------------------------------------------------------------------------------------------- nonconformance
+NCW = "inventory-nonconformance"
+
+
+def _lot_of(hub, code="GZ-10", status="available"):
+    return next(x for x in _inv(hub).lots_of(hub, _pref(hub, code), live=True) if x["status"] == status)
+
+
+def _lref(lot):
+    return f"StockItem/{lot['id']}"
+
+
+def _nc(hub, who, lots, code="GZ-10", found_in="production", description="Pouch seals open on the shelf.", **more):
+    """A nonconformance reported by ``who`` about ``lots`` (StockItem records) of the part ``code``."""
+    rec = hub.create_record(who, "Nonconformance", {"part": _pref(hub, code), "lots": [_lref(x) for x in lots],
+                                                    "found_in": found_in, "description": description, **more})
+    return f"Nonconformance/{rec['id']}"
+
+
+def _propose(hub, who, ref, disposition, investigation="The sealer ran cold on one shift.", **more):
+    """Its disposition proposed by ``who`` (the hand move from open)."""
+    hub.update_record(who, ref, {"status": "disposition", "investigation": investigation,
+                                 "disposition": disposition, **more})
+    return _read(hub, ref)
+
+
+def _ncs(hub, **where):
+    return [x for x in hub.records.search("Nonconformance", limit=None) if all(x.get(k) == v for k, v in where.items())]
+
+
+def test_at_regulated_a_nonconformance_holds_its_stock_at_once_and_quality_signs_its_disposition_never_its_reporter(
+        shop):
+    from test_rules import _move
+    hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
+    _policy(hub, rana, "regulated")
+    lot = _lot_of(hub)
+    ref = _nc(hub, rana, [lot])
+    nc = _read(hub, ref)
+    key = nc["meta"]["key"]
+    assert key.startswith("NC-") and hub.title(nc) == "Nonconformance of GZ-10, found in production"
+    assert (nc["status"], nc["reported_by"], nc["held"], nc["holds_stock"], nc["found_on"]) == \
+        ("open", "rana", [_lref(lot)], True, _today(hub))
+    held = _read(hub, _lref(lot))
+    assert (held["status"], held["location"]) == ("quarantined", lot["location"])   # held where it stands, at once
+    hold = _read(hub, nc["moves"][0])
+    assert (hold["kind"], hold["status"], hold["authority"], hold["needs_signoff"]) == ("hold", "posted", ref, "")
+    assert "GZ2291: held at once" in nc["containment"]
+    # nothing but its disposition moves it out of quarantine: not a release, a write-off or a return, nor a split
+    for kind in ("release", "scrap", "return"):
+        got = _move(hub, rana, kind, lot=_read(hub, _lref(lot)))
+        assert got["status"] == "rejected" and f"is held by {key}" in got["reject_reason"], (kind, got)
+    split = _move(hub, rana, "transfer", 5, lot=_read(hub, _lref(lot)), location=_loc(hub, "Quarantine shelf"))
+    assert split["status"] == "rejected" and "moves whole" in split["reject_reason"]
+    with pytest.raises(Invalid):   # holding stock: never voided
+        hub.update_record(rana, ref, {"status": "void", "void_reason": "Opened in error."})
+    with pytest.raises(Invalid, match="still holds stock"):   # nor its work cancelled
+        hub.engine.cancel(amara, _run(hub, ref, NCW)["id"], "not needed")
+    with pytest.raises(Invalid, match="written concession"):   # used as is only under a written concession
+        _propose(hub, rana, ref, "use-as-is")
+    nc = _propose(hub, rana, ref, "use-as-is",
+                  concession="Every pouch resealed by hand and checked; accepted for non-sterile dressing changes.")
+    assert (nc["status"], nc["return_reason"]) == ("disposition", "")
+    run = _run(hub, ref, NCW)
+    assert _step(hub, run, "dispose-own") == "skipped"
+    with pytest.raises(Denied):   # whoever reported it never signs its disposition
+        _sign(hub, rana, ref, NCW, "dispose", "dispose")
+    nc = _sign(hub, amara, ref, NCW, "dispose", "dispose")
+    assert (nc["status"], nc["disposed"], nc["disposed_on"], nc["holds_stock"]) == \
+        ("verification", "use-as-is", _today(hub), False)
+    assert _read(hub, _lref(lot))["status"] == "available"
+    release = _read(hub, nc["moves"][-1])
+    assert (release["kind"], release["status"], release["authority"], release["needs_signoff"]) == \
+        ("release", "posted", ref, "")
+    assert [s["meaning"] for s in hub.signatures(amara, ref)] == [
+        "I approve this disposition of the nonconforming stock"]
+    with pytest.raises((Invalid, Denied)):   # what was signed stays what was signed
+        hub.update_record(rana, ref, {"disposition": "scrap"})
+    # closed with its corrective action only once one is linked (any record a practice keeps one in)
+    i = item_for(hub, _run(hub, ref, NCW), "verify")
+    hub.engine.claim(amara, i)
+    with pytest.raises(Invalid):
+        hub.engine.decide(amara, i, "close-with-ca")
+    sup = next(f"Supplier/{s['id']}" for s in hub.records.search("Supplier", limit=None))
+    hub.link(rana, ref, "corrective-action", sup)
+    hub.engine.decide(amara, i, "close-with-ca")
+    nc = _read(hub, ref)
+    assert (nc["status"], nc["closed_on"], nc["holds_stock"]) == ("closed", _today(hub), False)
+    assert hub.signatures(amara, ref)[0]["meaning"] == \
+        "I verified this nonconformance and its corrective action is opened"
+    assert _inv(hub).ledger_problems(hub, _lref(lot)) == []
+    assert not _runs(hub, NCW, ref, "running")
+    # a nonconformance disposes only of the stock it holds
+    inv, flu = _inv(hub), _lot_of(hub, "VX-FLU")
+    assert _move(hub, rana, "hold", lot=flu)["status"] == "posted"
+    for kind in ("release", "scrap"):
+        with pytest.raises(inv.Refused, match=f"is not held by {key}"):
+            inv.plan(hub, {"kind": kind, "lot": _lref(flu), "part": flu["part"], "moved": _today(hub),
+                           "authority": ref}, inv.policy_in_force(hub), _today(hub))
+
+
+def test_reworked_stock_stays_held_until_someone_other_than_its_reworker_verifies_it(shop):
+    from test_rules import _move
+    hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
+    _policy(hub, rana, "regulated")
+    lot = _lot_of(hub)
+    shelf = _loc(hub, "Quarantine shelf")
+    assert _move(hub, rana, "hold", lot=lot, location=shelf)["status"] == "posted"
+    ref = _nc(hub, amara, [_read(hub, _lref(lot))])
+    nc = _read(hub, ref)
+    assert "already held, now held for it" in nc["containment"] and len(nc["moves"]) == 0
+    # released stock goes somewhere: it sits on the quarantine shelf, so the disposition is sent back to say where
+    nc = _propose(hub, amara, ref, "rework")
+    assert nc["status"] == "open" and "say where it is released into" in nc["return_reason"]
+    nc = _propose(hub, amara, ref, "rework", release_to=_loc(hub))
+    assert (nc["status"], nc["return_reason"]) == ("disposition", "")
+    nc = _sign(hub, rana, ref, NCW, "dispose", "dispose")
+    assert (nc["status"], nc["disposed"], nc["holds_stock"]) == ("rework", "rework", True)
+    assert _read(hub, _lref(lot))["status"] == "quarantined"   # held until the rework is verified
+    i = item_for(hub, _run(hub, ref, NCW), "rework-stock")
+    hub.engine.claim(rana, i)
+    hub.engine.complete(rana, i, {"note": "Every pouch resealed at the right temperature."})
+    nc = _read(hub, ref)
+    assert (nc["status"], nc["rework_note"]) == ("verification", "Every pouch resealed at the right temperature.")
+    with pytest.raises(Denied):   # whoever reworked it does not verify it
+        _sign(hub, rana, ref, NCW, "verify", "close")
+    nc = _sign(hub, amara, ref, NCW, "verify", "reopen", "Two pouches still open.")
+    assert (nc["status"], nc["return_reason"], nc["holds_stock"]) == ("open", "Two pouches still open.", True)
+    assert _read(hub, _lref(lot))["status"] == "quarantined"
+    _propose(hub, amara, ref, "rework", release_to=_loc(hub))
+    _sign(hub, rana, ref, NCW, "dispose", "dispose")
+    i = item_for(hub, _run(hub, ref, NCW), "rework-stock")
+    hub.engine.claim(rana, i)
+    hub.engine.complete(rana, i, {"note": "The two resealed."})
+    nc = _sign(hub, amara, ref, NCW, "verify", "close")
+    assert (nc["status"], nc["holds_stock"]) == ("closed", False)
+    back = _read(hub, _lref(lot))
+    assert (back["status"], back["location"]) == ("available", _loc(hub))
+    release = _read(hub, nc["moves"][-1])
+    assert (release["kind"], release["authority"], release["reason"]) == \
+        ("release", ref, f"reworked and verified on {nc['meta']['key']}")
+
+
+def test_a_return_needs_its_rma_a_scrap_writes_stock_off_and_one_holding_nothing_is_voided(shop):
+    hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
+    _policy(hub, rana, "regulated")
+    lot = _lot_of(hub)
+    ref = _nc(hub, rana, [lot], found_in="receiving", description="Wrong size delivered.")
+    with pytest.raises(Invalid, match="RMA"):
+        _propose(hub, rana, ref, "return")
+    _propose(hub, rana, ref, "return", rma="RMA-77120")
+    nc = _sign(hub, amara, ref, NCW, "dispose", "dispose")
+    gone = _read(hub, _lref(lot))
+    assert (gone["status"], gone["quantity"], nc["status"]) == ("returned", 0, "verification")
+    move = _read(hub, nc["moves"][-1])
+    assert (move["kind"], move["status"], move["needs_signoff"]) == ("return", "posted", "")
+    assert "RMA RMA-77120" in move["reason"]
+    assert _sign(hub, amara, ref, NCW, "verify", "close")["status"] == "closed"
+    # scrapped: written off whole
+    flu = _lot_of(hub, "VX-FLU")
+    ref = _nc(hub, rana, [flu], code="VX-FLU", description="Fridge alarm overnight: 11 C for 3 hours.")
+    _propose(hub, rana, ref, "scrap")
+    nc = _sign(hub, amara, ref, NCW, "dispose", "dispose")
+    assert _read(hub, _lref(flu))["status"] == "scrapped" and _read(hub, nc["moves"][-1])["kind"] == "scrap"
+    # one another module opens in open from a complaint, about stock used up: it holds nothing, and may be voided
+    used = _read(hub, _lref(lot))
+    ref = _nc(hub, rana, [used, _lot_of(hub, "VX-FLU")], found_in="complaint", description="Patient reported a tear.",
+              status="open")
+    nc = _read(hub, ref)
+    assert (nc["holds_stock"], nc["held"]) == (False, [])
+    assert "is returned: nothing of it is left to hold" in nc["containment"]
+    assert "is of another part: not held for it" in nc["containment"]
+    hub.update_record(rana, ref, {"status": "void", "void_reason": "Duplicate of an earlier report."})
+    assert _read(hub, ref)["status"] == "void" and not _runs(hub, NCW, ref, "running")
+
+
+def test_at_regulated_held_stock_leaves_quarantine_only_by_a_nonconformance_and_a_rejected_receipt_opens_one(shop):
+    from test_rules import _move
+    hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
+    _policy(hub, rana, "regulated")
+    gloves = _lot_of(hub, "GL-M")
+    assert _move(hub, rana, "hold", lot=gloves)["status"] == "posted"   # a hold is free and immediate
+    for kind in ("release", "scrap"):
+        got = _move(hub, rana, kind, lot=_read(hub, _lref(gloves)))
+        assert got["status"] == "rejected" and "only by a nonconformance's disposition" in got["reject_reason"]
+    sup, po = _placed(hub, rana, amara)
+    gr = _receipt(hub, rana, 20, order=po)
+    got = _sign(hub, amara, gr, "inventory-receive", "release", "reject", "Pouches crushed in transit.")
+    [nc] = _ncs(hub, receipt=gr)
+    ref = f"Nonconformance/{nc['id']}"
+    assert (nc["found_in"], nc["status"], nc["reported_by"], nc["held"], nc["holds_stock"], nc["part_code"]) == \
+        ("receiving", "open", "dr-amara", [got["lot"]], True, "GZ-10")
+    assert nc["description"] == f"Rejected at receiving inspection on {got['meta']['key']}: Pouches crushed in transit."
+    _propose(hub, rana, ref, "use-as-is", concession="Inner pouches intact; accepted for non-sterile use only.")
+    with pytest.raises(Denied):   # whoever rejected it reported it
+        _sign(hub, amara, ref, NCW, "dispose", "dispose")
+    nc = _sign(hub, rana, ref, NCW, "dispose", "dispose")
+    assert nc["status"] == "verification" and _read(hub, got["lot"])["status"] == "available"
+    assert _read(hub, gr)["status"] == "rejected"   # the receipt stays rejected: its line is still to come
+    # the views list what is open
+    from practicehub import views
+    other = _nc(hub, rana, [_lot_of(hub, "VX-FLU")], code="VX-FLU", description="Label smudged.")
+    rows = {w["title"]: views.rows_for(hub, amara, w)[0] for w in hub.view("inventory-quality").widgets}
+    assert {r["id"] for r in rows["Open nonconformances"]} == {nc["id"], other.split("/")[1]}
+    assert [r["step_id"] for r in rows["Nonconformances waiting on someone"]] == ["verify"]   # a wait is no one's
+
+
+def test_at_regulated_the_morning_check_opens_a_nonconformance_for_stock_it_holds_as_expired(shop):
+    hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
+    _policy(hub, rana, "regulated")
+    early = min((x for x in _inv(hub).lots_of(hub, _pref(hub, "VX-FLU"), live=True)), key=lambda x: x["expiry"])
+    year = int(early["expiry"][:4])
+    hub.engine._now = datetime(year + 1, 1, 5, 7, 0)
+    try:
+        hub.engine.tick(hub.engine._now)
+        [nc] = _ncs(hub, lots=[_lref(early)])
+        ref = f"Nonconformance/{nc['id']}"
+        assert (nc["found_in"], nc["status"], nc.get("reported_by"), nc["held"], nc["holds_stock"]) == \
+            ("other", "open", None, [_lref(early)], True)
+        assert nc["description"] == f"VX-FLU lot FL4410 expired on {early['expiry']}: held by the daily expiry check"
+        # opened by the clock: nobody reported it, so any quality person signs it; expired stock is never used as is
+        nc = _propose(hub, rana, ref, "use-as-is", concession="Still potent.")
+        assert nc["status"] == "open" and "expired" in nc["return_reason"]
+        _propose(hub, rana, ref, "scrap")
+        nc = _sign(hub, rana, ref, NCW, "dispose", "dispose")
+        assert nc["status"] == "verification" and _read(hub, _lref(early))["status"] == "scrapped"
+    finally:
+        hub.engine._now = None
+
+
+def test_at_basic_nothing_opens_a_nonconformance_and_held_stock_is_released_as_before(shop):
+    from test_rules import _move
+    hub, rana = shop, M(shop, "rana")
+    early = min((x for x in _inv(hub).lots_of(hub, _pref(hub, "VX-FLU"), live=True)), key=lambda x: x["expiry"])
+    year = int(early["expiry"][:4])
+    hub.engine._now = datetime(year + 1, 1, 5, 7, 0)
+    try:
+        hub.engine.tick(hub.engine._now)
+        assert _read(hub, _lref(early))["status"] == "quarantined"
+    finally:
+        hub.engine._now = None
+    gloves = _lot_of(hub, "GL-M")
+    assert _move(hub, rana, "hold", lot=gloves)["status"] == "posted"
+    assert _move(hub, rana, "release", lot=_read(hub, _lref(gloves)))["status"] == "posted"
+    assert _move(hub, rana, "scrap", 1, lot=_read(hub, _lref(gloves)))["status"] == "posted"
+    assert _ncs(hub) == []
+    # one opened by hand still works at basic: its own reporter signs (no second person asked for)
+    ref = _nc(hub, rana, [_lot_of(hub)])
+    _propose(hub, rana, ref, "not-nonconforming", investigation="The seal was intact: a crease, not a tear.")
+    nc = _sign(hub, rana, ref, NCW, "dispose-own", "dispose")
+    assert nc["status"] == "verification" and _read(hub, nc["held"][0])["status"] == "available"
+    assert _sign(hub, rana, ref, NCW, "verify-own", "close")["status"] == "closed"
+
+
+def test_a_one_person_shop_rejects_a_receipt_and_disposes_of_it_alone(shop):
+    hub, rana = shop, M(shop, "rana")
+    _policy(hub, rana, "tracked", signoff="self", inspection=True, nc_required=True)
+    ref = _receipt(hub, rana, 10)
+    got = _sign(hub, rana, ref, "inventory-receive", "release-own", "reject", "Box wet.")
+    [nc] = _ncs(hub, receipt=ref)
+    nref = f"Nonconformance/{nc['id']}"
+    assert (nc["reported_by"], nc["holds_stock"]) == ("rana", True)
+    _propose(hub, rana, nref, "scrap")
+    run = _run(hub, nref, NCW)
+    assert _step(hub, run, "dispose") == "skipped"
+    nc = _sign(hub, rana, nref, NCW, "dispose-own", "dispose")
+    assert nc["status"] == "verification" and _read(hub, got["lot"])["status"] == "scrapped"
+    assert _sign(hub, rana, nref, NCW, "verify-own", "close")["status"] == "closed"
