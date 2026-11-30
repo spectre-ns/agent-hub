@@ -276,7 +276,10 @@ begun offers first the records whose key, number or identifier starts with it (S
 people name a record by (a document's number, SOP-014) can say `identifier = true`: `[[SOP-014]]` then links that
 record, and the search box opens it. It need not be unique: of several, the one changed last that the reader may
 find. A `member` field names a person: its picker offers only active people, and a write that puts an agent or a
-service there is refused. Add `agents = true` to a field an agent may be chosen for too (a drafter, say). A type can
+service there is refused. Add `agents = true` to a field an agent may be chosen for too (a drafter, say). A list of
+roles and people by id (who must read a document) says `people = true`: each reads as the role's or the person's
+name. `show = false` keeps a field off the record's page; `show = "record.status != 'withdrawn'"` keeps it off only
+where the condition does not hold (a due date nobody owes once the work is withdrawn): its value is kept. A type can
 extend one of the core's base types
 (`extends = "Subject"` for whoever the practice serves, `extends = "Booking"` for something on the calendar), so the
 core's pages and every module work with it.

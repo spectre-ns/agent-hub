@@ -103,6 +103,10 @@ answer that becomes a record, an engine calling the API.
     # data_class = "clinical"     # a field of its own data class: only who may read that class sees it (on every
                                   #   page, list, export and history), only who may write it sets it. The type's class
                                   #   still says who sees the record exists, lists it and creates it.
+    # people = true               # a list (or a string) whose values name roles or members by id (who is to sign
+                                  #   it off): each is shown by its name, a role's as the role's, never its id
+    # show = "record.x != 'y'"    # shown on a record only while the condition holds of it (show = false: never);
+                                  #   the value is kept
     # by = "move"                 # who writes it: anyone (the default); "workflow", only a workflow step (stock on
                                   #   hand; a field inside one is the workflow's too), off every form; "move", only a
                                   #   lifecycle move that asks for it (and a workflow): a later step's decision, so not
@@ -510,7 +514,7 @@ KEYS = {
     "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "labels", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
               "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph",
-              "identifier", "agents"},
+              "identifier", "agents", "people"},
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
@@ -528,7 +532,8 @@ KEYS = {
     "booking": {"marked", "overbook", "overbook_label", "overbook_reason", "overbook_priority", "request",
                 "request_inputs"},
 }
-FIELD_BOOLS = ("required", "list", "show", "advanced", "fact", "match", "live", "pin", "identifier", "agents")
+FIELD_BOOLS = ("required", "list", "show", "advanced", "fact", "match", "live", "pin", "identifier", "agents",
+               "people")
 # A key that is another table's word for what this one calls something else, and is nowhere near it in spelling: a
 # screen lists its ``fields``; a move ``asks`` for them.
 OTHER_WORD = {"transition": {"fields": "asks"}}
@@ -634,8 +639,20 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     else:
         problems += [f"{where}: {k} is for a table field" for k in ("column", "min_rows", "max_rows") if k in raw]
     for k in FIELD_BOOLS:
+        if k == "show" and isinstance(raw.get(k), str):  # shown on a record only while a condition holds of it
+            try:
+                read = expr.paths(raw[k])
+                why = "" if read and all(p == "record" or p.startswith("record.") for p in read) \
+                    else "it reads nothing of the record"
+            except expr.ExprError as exc:
+                why = str(exc)
+            if why:
+                problems.append(f"{where}: show is true or false, or a condition over record "
+                                f"(e.g. \"record.status != 'withdrawn'\"), not {raw[k]!r}: {why}")
+            continue
         if k in raw and not isinstance(raw[k], bool):
-            problems.append(f"{where}: {k} is true or false, not {raw[k]!r}")
+            problems.append(f"{where}: {k} is true or false, not {raw[k]!r}"
+                            + (" (or a condition over record)" if k == "show" else ""))
     for k in ("label", "help", "rel", "data_class"):
         if k in raw and not isinstance(raw[k], str):
             problems.append(f"{where}: {k} is text, not {raw[k]!r}")
@@ -697,6 +714,9 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
         problems.append(f"{where}: pin is for a reference field (it keeps the version of the record it points at)")
     elif raw.get("pin") is True and "*" in str(raw.get("path") or ""):
         problems.append(f"{where}: a pinned reference is one field (list = true for several), not a path through a list")
+    if raw.get("people") is True and typ not in ("list", "string"):
+        problems.append(f"{where}: people is for a list (or a string) whose values name roles or members by id, "
+                        f"each shown by its name (this one is {typ})")
     if raw.get("agents") is True and typ != "member":
         problems.append(f"{where}: agents is for a member field (an agent may be chosen for it, not only a person)")
     if "roles" in raw and not (_strings(raw["roles"]) and raw["roles"]):
@@ -748,7 +768,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
          "roles": list(raw.get("roles") or []), "required_unless": unless or None, "pin": raw.get("pin") is True,
          "scale": scale if typ == "decimal" else None, "unit": unit or None, "from_file": raw.get("from_file") or None,
          "graph": dict(graph) if graph else None, "identifier": raw.get("identifier") is True,
-         "agents": raw.get("agents") is True}
+         "agents": raw.get("agents") is True, "people": raw.get("people") is True}
     if typ == "decimal":  # its bounds, exactly
         f["min"], f["max"], f["above"] = (None if v is None else decimals.to_decimal(v)
                                           for v in (f["min"], f["max"], f["above"]))
@@ -2121,7 +2141,7 @@ NEVER_INHERITED = ("id", "label", "plural", "slug", "abstract")
 ADDED_KEYS = ("field", "check", "signature", "link", "unique", "screen")  # the parent's, then its own
 # A field it narrows keeps these as its parent's field has them.
 FIELD_STAYS = ("type", "path", "list", "data_class", "by", "pin", "rel", "with", "live", "scale", "unit",
-               "required_unless", "columns", "from_file", "graph", "identifier")
+               "required_unless", "columns", "from_file", "graph", "identifier", "people")
 
 
 def parse_all(sources: dict[str, str]) -> dict[str, RecordType]:
@@ -2863,8 +2883,26 @@ def list_columns(rt: RecordType) -> list[dict]:
     return heads
 
 
+def shows(rt: RecordType | None, f: dict, rec: dict) -> bool:
+    """Whether a record shows the field: ``show = false`` never; a condition over the record (``show =
+    "record.status != 'withdrawn'"``: a due date nobody owes once the work is withdrawn) while it holds; else always.
+    The condition reads the record as stored and by its type's field names. Only how it reads: the value is kept."""
+    s = f.get("show", True)
+    if isinstance(s, str):
+        try:
+            return expr.holds(s, {"record": {**(_named_values(rt, rec) if rt else {}), **rec}})
+        except expr.ExprError:
+            return True
+    return s is not False
+
+
 def record_date(rt: RecordType | None, rec: dict) -> str:
+    """The record's date (its type's ``date``), or when it last changed where it has none, or its date field is not
+    shown on it (``shows``)."""
     v = first(rec, rt.date) if rt else None
+    df = next((f for f in rt.fields if f["path"] == rt.date), None) if rt and rt.date and v is not None else None
+    if df is not None and not shows(rt, df, rec):
+        v = None
     if isinstance(v, dict):  # a period
         v = v.get("start") or v.get("end")
     return str(v or (rec.get("meta") or {}).get("lastUpdated", ""))

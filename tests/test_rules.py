@@ -7030,6 +7030,150 @@ def test_today_is_the_practices_date_not_the_servers(hub, monkeypatch):
         time.tzset()
 
 
+def test_run_today_is_the_day_a_step_or_edge_is_done_not_the_day_its_run_began(quality):
+    """Rule: ``{{run.today}}`` in a step's or an edge's params, and in its conditions, is the practice's date when
+    that step or edge is done (``Engine._live_ctx``), not the day its run began, which the run keeps
+    (``ctx.run.today``). A document put up for review on 2 November and approved on 11 November is in force from
+    the 11th, and due for review a year after that, not after the day its review began."""
+    from test_module_workflows import open_run
+    hub = quality
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    hub.engine._now = _utc(2026, 11, 2, 15, 0)  # 11:00 in Halifax
+    d = hub.create_record(rana, "Document", {"title": "Sterile field", "body": "Keep it sterile.", "owner": "rana"})
+    ref = f"Document/{d['id']}"
+    run = open_run(hub, "dms-review", ref)
+    assert hub.engine.run(run["id"])["ctx"]["run"]["today"] == "2026-11-02"
+    hub.update_record(rana, ref, {"status": "in-review"})
+    hub.engine._now = _utc(2026, 11, 12, 2, 0)  # 22:00 on the 11th in Halifax: the practice's date, not UTC's
+    assert hub.engine._live_ctx(hub.engine.run(run["id"]))["run"]["today"] == "2026-11-11"
+    i = item_for(hub, run, "approve")
+    hub.engine.claim(amara, i)
+    hub.engine.decide(amara, i, "approve")
+    doc = hub.records.read(*ref.split("/", 1))
+    assert doc["status"] == "approved"
+    assert (doc["effective"], doc["review_by"]) == ("2026-11-11", "2027-11-11")
+    assert hub.engine.run(run["id"])["ctx"]["run"]["today"] == "2026-11-02"  # the day it began, as it was
+
+
+def test_a_persons_move_out_of_an_automated_state_heads_what_it_set_going(quality):
+    """Rule: where a person moves a record out of a state its workflow only routes from (approved, Revise), the edge
+    the route then takes is that person's move (``ActivityMixin._moved_by_hand``): its banner is headed by it, with
+    who and when, never as following on from whatever moved the record before ("After “Signed as read”")."""
+    from test_module_workflows import open_run
+    hub = quality
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    d = hub.create_record(rana, "Document", {"title": "Sterile field", "body": "Keep it sterile.", "owner": "rana"})
+    ref = f"Document/{d['id']}"
+    run = open_run(hub, "dms-review", ref)
+    hub.update_record(rana, ref, {"status": "in-review"})
+    i = item_for(hub, run, "approve")
+    hub.engine.claim(amara, i)
+    hub.engine.decide(amara, i, "approve")
+    hub.update_record(rana, ref, {"status": "draft"})  # Revise, by hand
+    moves = hub.record_activity(rana, ref)
+    revised = [m for m in moves if m["edge"] == "revised"][-1]
+    assert revised["after_person"] is True and revised["who"] == "rana" and revised["at"], revised
+    assert hub.db.events.find_one({"seq": revised["seq"]})["action"] == "record.transitioned"
+
+
+READING = '''id = "Reading"
+key = "RDX"
+data_class = "clinical"
+date = "due_on"
+[[field]]
+name = "title"
+[[field]]
+name = "revision"
+type = "number"
+[[field]]
+name = "status"
+type = "choice"
+choices = ["open", "read", "withdrawn"]
+[[field]]
+name = "due_on"
+label = "Due"
+type = "date"
+show = "record.status != 'withdrawn'"
+[[field]]
+name = "readers"
+label = "Who must read it"
+type = "list"
+people = true
+[[field]]
+name = "why_withdrawn"
+label = "Why withdraw it"
+type = "text"
+by = "move"
+[[field]]
+name = "kept_by"
+label = "Kept by"
+by = "workflow"
+[lifecycle]
+field = "status"
+initial = "open"
+[[lifecycle.transition]]
+from = ["open"]
+to = "read"
+label = "Read"
+[[lifecycle.transition]]
+from = ["open"]
+to = "withdrawn"
+label = "Withdraw"
+asks = ["why_withdrawn"]
+'''
+
+
+def test_a_record_shows_each_field_as_its_type_says_of_it(hub):
+    """Rule: a field's ``show`` may be a condition over the record (``schema.shows``): where it does not hold, the
+    record's page, its peek and a list leave the field out, and its date (the type's ``date``) is not the record's date
+    then (``schema.record_date``: when it last changed); the value is kept. A field of role and member ids (``people =
+    true``) reads as the roles' and the people's names. A field only a move or a workflow writes (``by``) is never
+    named under "Not filled in", nor on the edit form. A board grouped by anything but a lifecycle keeps a written
+    value as it is (SOP-110 is not "SOP 110") and says a code in words, and a number on a card says its column."""
+    from practicehub import schema
+    from practicehub.web.server import App
+    from test_view_numbers import _show, _type
+    _type(hub, READING, "Reading")
+    rana = M(hub, "dr-amara")  # a physician: writes and reads clinical records
+    rt, app = hub.record_type("Reading"), App(hub, dev=False)
+    app._local.me = rana
+    kept = hub.create_record(rana, "Reading", {"title": "SOP-110 Complaint handling", "revision": 5, "status": "open",
+                                               "due_on": "2026-12-30", "readers": ["physician", "jo"]})
+    gone = hub.create_record(rana, "Reading", {"title": "SOP-111 Recalls", "due_on": "2026-12-29"})
+    hub.update_record(rana, f"Reading/{gone['id']}", {"status": "withdrawn", "why_withdrawn": "SOP-112 replaced it"})
+
+    def details(rec, **q):
+        page = app.page_record({"me": rana, "query": q, "path": f"/records/Reading/{rec['id']}"}, "Reading", rec["id"])
+        return page, re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", page.split("<table class='kv'>", 1)[1]
+                                                   .split("</table>", 1)[0]))
+    page, shown = details(kept)
+    assert "Due 2026-12-30" in shown and "Physician" in shown and hub.member("jo")["name"] in shown, shown
+    assert "physician" not in shown and " jo " not in f" {shown} "
+    assert "Why withdraw it" not in shown and "Kept by" not in shown  # nobody's to fill in
+    page, shown = details(gone)
+    assert "Due" not in shown and "2026-12-29" not in shown, shown  # withdrawn: why, not by when
+    assert "Why withdraw it SOP-112 replaced it" in shown and "Kept by" not in shown
+    assert "Not filled in Revision, Who must read it" in shown  # anyone may fill those in
+    assert "2026-12-29" not in app.record_words_html(hub.records.read("Reading", gone["id"]))
+    stored = hub.records.read("Reading", gone["id"])
+    assert stored["due_on"] == "2026-12-29"  # kept: only not shown
+    assert schema.record_date(rt, stored) == stored["meta"]["lastUpdated"]
+    assert schema.record_date(rt, hub.records.read("Reading", kept["id"])) == "2026-12-30"
+    listed = app.page_records({"me": rana, "query": {}, "path": "/records/Reading"}, "Reading")
+    assert "2026-12-29" not in listed
+    edit = app.page_record({"me": rana, "query": {"edit": "1"}, "path": f"/records/Reading/{kept['id']}"}, "Reading",
+                           kept["id"])
+    assert 'name="title"' in edit and 'name="why_withdrawn"' not in edit and 'name="kept_by"' not in edit
+    from practicehub.workflows import DefinitionError
+    for cond in ("record.status ==", "no"):  # broken, or reads nothing of the record
+        with pytest.raises(DefinitionError, match="show is true or false, or a condition over record"):
+            schema.parse(READING.replace("show = \"record.status != 'withdrawn'\"", f'show = "{cond}"'))
+    w = _show(hub, "dr-amara", kind="board", type="Reading", group_by="title", columns=["title", "revision", "due_on"])
+    board = re.sub(r"<[^>]+>", " ", app.view_widget({"me": rana, "query": {}, "path": "/"}, rana, w, live=False))
+    assert "SOP-110 Complaint handling" in board and "SOP 110" not in board, board
+    assert "Revision 5" in board and "2026-12-30" in board
+
+
 def test_a_due_time_is_the_right_instant(hub):
     """A step due in 4 hours, started at 20:30 in Halifax, is due at 04:30 UTC the next day, and is overdue by
     the practice's clock exactly then (not four hours early or late)."""

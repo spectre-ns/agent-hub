@@ -120,7 +120,8 @@ class RecordWork:
                               f'<span class="rs-item">{self.holder_html(item)}{self._urgency(item)}</span>')
                 stuck.append(self._blocked_html(item))
                 if visible:
-                    stuck.append(self._pass_strip(me, run))  # which pass this is, and how the one before ended
+                    # how the time before ended (which time it is, the status above says)
+                    stuck.append(self._pass_strip(me, run, lead=False))
                 if visible and item["kind"] in ("task", "gate"):
                     done_by_move = step.state and step.state in by_move
                     mine = again if again.get("iid") == item["id"] else {}

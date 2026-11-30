@@ -2019,11 +2019,14 @@ class Engine:
 
     def _live_ctx(self, run) -> dict:
         """The run's context plus ``record``: its record as it is now. Read fresh each time and never stored, so a
-        step sees what earlier steps (and people) wrote."""
+        step sees what earlier steps (and people) wrote. ``run.today`` is the practice's date as the step or edge is
+        done, not the day the run began: a review approved a week after it started is in force from the approval."""
         rec = None
         if run.get("record") and "/" in str(run["record"]):
             rec = self.hub.records.read(*str(run["record"]).split("/", 1))
-        return {**run["ctx"], "record": rec or {}}
+        ctx = run.get("ctx") or {}
+        now = {**(ctx.get("run") or {}), "today": clock.local(self.instant(), self.zone()).date().isoformat()}
+        return {**ctx, "run": now, "record": rec or {}}
 
     @staticmethod
     def _ref_of(item):
