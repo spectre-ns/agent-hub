@@ -17,7 +17,8 @@ label = "Preparing"
 [[start.do]]
 id = "count"
 title = "Count the quality records for the period"
-action = "qms.review-figures"   # CAPAs and internal audits, whichever this practice has
+# CAPAs and internal audits, whichever this practice has, and the records its [[practice.qms.review_figures]] name
+action = "qms.review-figures"
 when = "record.status == 'preparing'"
 
 # a pass handed on part way is walked from where the review is

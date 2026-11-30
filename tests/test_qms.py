@@ -1,6 +1,6 @@
-"""The quality module's internal audits and management reviews (qms 7): each walked by its own workflow and signed by
-a person; an audit's nonconformities open CAPAs that say where they came from; a review counts the quality records
-for its period, whichever of them the practice has."""
+"""The quality module's internal audits and management reviews (qms 6 to 8): each walked by its own workflow and signed
+by a person; an audit's nonconformities open CAPAs that say where they came from; a review counts the quality records
+for its period, whichever of them the practice has, and the other records the practice names."""
 
 import re
 from datetime import date, timedelta
@@ -90,10 +90,10 @@ def _report(hub, ref, who="dr-liam", findings=FINDINGS):
 
 
 # ------------------------------------------------------------------------------------------------ the module
-def test_the_module_is_version_7_and_its_types_fit_their_workflows(quality):
+def test_the_module_is_version_8_and_its_types_fit_their_workflows(quality):
     hub = quality
     mod = next(m for m in hub.pack.modules if m.id == "qms")
-    assert mod.version == "7" and not hub.module_problems
+    assert mod.version == "8" and not hub.module_problems
     for tid, wid, key in (("CAPA", "qms-capa", "CAPA"), ("Audit", "qms-audit", "AUD"),
                           ("ManagementReview", "qms-management-review", "MR")):
         rt = hub.record_type(tid)
@@ -413,6 +413,69 @@ def test_review_figures_count_only_the_types_the_practice_has(quality, monkeypat
     monkeypatch.setattr(hub, "record_type", lambda t: None if t in ("CAPA", "Audit") else real(t))
     act(hub.engine, run, None, {}, me)
     assert hub.records.read(*ref.split("/")).get("figures") == []
+
+
+QMS_FIGURES = [f"{kind} actions {what}" for kind in ("corrective", "preventive") for what in (
+    "opened in the period", "opened in the period from an internal audit", "closed in the period",
+    "open at the end of the period")] + [
+    "internal audits planned in the period", "internal audits closed in the period",
+    *(f"{words} by the audits closed in the period" for words in (
+        "major nonconformities found", "minor nonconformities found", "observations made",
+        "opportunities for improvement found"))]
+
+
+def test_a_practice_names_more_records_its_reviews_count_and_one_that_names_none_gets_the_same_figures(quality):
+    """``[[practice.qms.review_figures]]`` in a practice's pack (qms 8): each more type its reviews count, under a topic
+    of the figures, in its own words, by the date field it names (a record without that date is not counted), and by
+    the choice fields it names (by default, the state each is in now). A type the practice lacks is passed over, and a
+    setting that cannot be counted says why. A practice that names none gets qms's own figures, as before."""
+    hub = quality
+    rana = M(hub, "rana")
+    today = date.today()
+    r = hub.create_record(rana, "ManagementReview", {
+        "title": "Review", "period_from": (today - timedelta(days=7)).isoformat(), "period_through": today.isoformat()})
+    ref = f"ManagementReview/{r['id']}"
+    run = open_run(hub, "qms-management-review", ref)
+    act, me = hub.pack.actions["qms.review-figures"], hub.engine.automation_actor(run)
+    dated = hub.create_record(rana, "CAPA", {"title": "A", "kind": "corrective", "problem": "P",
+                                             "opened": today.isoformat()})
+    hub.create_record(rana, "CAPA", {"title": "B", "kind": "preventive", "problem": "P"})  # undated: made today
+    hub.create_record(rana, "CAPA", {"title": "C", "kind": "preventive", "problem": "P", "opened": "2020-01-01"})
+
+    def counted(setting=None):
+        practice = {k: v for k, v in hub.db.get_setting("practice").items() if k != "qms"}
+        hub.db.set_setting("practice", {**practice, **({"qms": setting} if setting is not None else {})})
+        out = act(hub.engine, run, None, {}, me)
+        rows = hub.records.read(*ref.split("/"))["figures"]
+        assert out == {"figures": len(rows)}
+        return rows
+
+    assert "qms" not in hub.practice  # the clinic's pack names none: qms's own figures, and only those
+    plain = counted()
+    assert [x["measure"] for x in plain] == QMS_FIGURES and counted({}) == plain == counted({"review_figures": []})
+    state = hub.records.read("CAPA", dated["id"])["status"]
+    rows = counted({"review_figures": [
+        {"type": "CAPA", "topic": "corrective-action", "measure": "actions dated", "date": "opened",
+         "by": ["kind", "status"]},
+        {"type": "CAPA", "topic": "other", "measure": "corrective and preventive actions"},
+        {"type": "Complaint", "topic": "complaints"}]})  # not a type of this practice's: passed over
+    assert rows[:len(plain)] == plain  # qms's own first, unchanged
+    assert rows[len(plain):] == [
+        {"topic": "corrective-action", "measure": "actions dated in the period", "count": 1},  # A: B has no date
+        {"topic": "corrective-action", "measure": "actions dated in the period, kind: corrective", "count": 1},
+        {"topic": "corrective-action", "measure": f"actions dated in the period, now {state}", "count": 1},
+        # its own date (opened), else the day it was made: A and B, not C (opened in 2020); by its state
+        {"topic": "other", "measure": "corrective and preventive actions in the period", "count": 2},
+        {"topic": "other", "measure": f"corrective and preventive actions in the period, now {state}", "count": 2}]
+    for bad, said in (({"type": "CAPA", "topic": "paperwork"}, "'paperwork' is not a topic"),
+                      ({"type": "CAPA", "topic": "other", "date": "title"}, "CAPA has no date field 'title'"),
+                      ({"type": "CAPA", "topic": "other", "by": ["title"]}, "CAPA has no choice field 'title'"),
+                      ({"type": "CAPA", "topic": "other", "by": "kind"}, "by is a list of the choice fields"),
+                      ({"type": "CAPA", "topic": "other", "where": "x"}, "where is not one of type, topic"),
+                      ({"topic": "other"}, "each one names a type")):
+        with pytest.raises(ValueError, match=r"\[\[practice\.qms\.review_figures\]\]") as exc:
+            counted({"review_figures": [bad]})
+        assert said in str(exc.value), str(exc.value)
 
 
 # ------------------------------------------------------------------------------------------------ views
