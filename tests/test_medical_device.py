@@ -459,14 +459,17 @@ def test_triage_reads_harm_as_the_complaint_tells_it_and_decides_nothing(company
     assert guard({"injury": "none", "may_be_reportable": False}, cut) == [
         "the complaint says someone was hurt: harm is not none"]
     assert guard({"injury": "serious", "may_be_reportable": False}, cut) == [
-        "a serious injury or a death may be reportable: say so, and a person decides"]
+        "a serious injury or a death may be reportable: set may_be_reportable to true, and a person decides whether "
+        "it is"]
     assert guard({"injury": "serious", "may_be_reportable": True, "reason": "This is reportable."}, cut) == [
-        "say only whether it may be reportable, not \"is reportable\": whether it is, is a person's decision"]
+        "write \"may be reportable\" or \"may not be reportable\", not \"This is reportable\": whether it is "
+        "reportable is a person's decision, made after this step"]
     assert guard({"injury": "minor", "may_be_reportable": True, "reason": "No report is needed."}, cut)
     assert guard({"injury": "serious", "may_be_reportable": True}, cut) == []
     # a malfunction that hurt someone, even a little, could hurt someone worse if it happened again
     assert guard({"injury": "minor", "malfunction": True, "may_be_reportable": False}, cut) == [
-        "a malfunction that hurt someone may be reportable: say so, and a person decides"]
+        "a malfunction that hurt someone, even slightly, may be reportable: set may_be_reportable to true, and a "
+        "person decides whether it is"]
     assert guard({"injury": "minor", "malfunction": True, "may_be_reportable": True}, cut) == []
     # a device that came to pieces malfunctioned, unless the complaint says it did not
     split = _ctx(summary="Mouthpiece split", description="The mouthpiece split in two during the test. No one was hurt.")
@@ -486,6 +489,48 @@ def test_triage_reads_harm_as_the_complaint_tells_it_and_decides_nothing(company
     assert (answer["injury"], answer["malfunction"], answer["category"]) == ("none", True, "malfunction")
     answer = standin(cut)["answer"]
     assert (answer["injury"], answer["malfunction"], answer["may_be_reportable"]) == ("serious", True, True)
+
+
+def test_triage_says_only_whether_it_may_be_reportable_in_any_words(company):
+    """The decision is a person's, either way and in whatever words: an agent's triage that says the complaint is
+    reportable, is not, must or need not be reported, or that something makes it reportable, is refused with the
+    words it used, so its second answer knows what to change. Saying it may (or may not) be reportable, that a person
+    decides whether it is, and plain description of who reported what, pass."""
+    guard = company.pack.module.GUARDS["complaint-triage"]
+    burn = _ctx(summary="SpiroLite handle overheated on its charger; therapist's fingers burned",
+                description="Left on its charger overnight. The therapist's fingers blistered; first aid.")
+    fine = {"category": "malfunction", "injury": "minor", "malfunction": True, "may_be_reportable": True}
+    decided = {
+        "This is reportable.": "This is reportable",
+        "The overheating caused a minor burn, which makes it reportable.": "makes it reportable",
+        "Any harm makes the event reportable.": "Any harm makes the event reportable",
+        "It must be reported to the FDA.": "It must be reported",
+        "It is not reportable.": "It is not reportable",
+        "It does not need reporting.": "It does not need reporting",
+        "It doesn't need to be reported.": "It doesn't need to be reported",
+        "We should report it.": "We should report",
+        "No report is needed.": "No report is needed",
+        "This requires reporting.": "This requires reporting",
+        "It is a reportable event.": "It is a reportable",
+        "The burn does not meet the criteria for reportability.":
+            "The burn does not meet the criteria for reportability",
+        "It may be minor, but it is reportable.": "it is reportable",
+        # a rule said as if it were the decision is quoted with its clause, so a second answer can find it
+        "It may be reportable: it overheated and burned her, so a malfunction that hurt anyone is reportable.":
+            "a malfunction that hurt anyone is reportable",
+    }
+    for reason, words in decided.items():
+        assert guard({**fine, "reason": reason}, burn) == [
+            f"write \"may be reportable\" or \"may not be reportable\", not \"{words}\": whether it is reportable is "
+            f"a person's decision, made after this step"], reason
+    assert guard({**fine, "summary": "The handle overheated; this must be reported.", "reason": "It may be."}, burn)
+    for reason in ("It may be reportable: the handle overheated and blistered the therapist's fingers. A person in "
+                   "regulatory affairs decides.",
+                   "It may not be reportable: no one was hurt. A person in regulatory affairs decides.",
+                   "It may have to be reported to a regulator; a person decides whether it is reportable.",
+                   "It could be reportable if it happened again.",
+                   "The therapist reported the burn to the clinic, where she had first aid."):
+        assert guard({**fine, "reason": reason}, burn) == [], reason
 
 
 def test_a_draft_report_never_says_it_was_filed(company):

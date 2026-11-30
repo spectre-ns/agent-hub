@@ -44,10 +44,50 @@ def said(rx, text: str) -> bool:
     return first_said(rx, text) is not None
 
 
-# what an agent never says: that a decision was made, or that a report went anywhere
-DECIDED = re.compile(r"\b(is|are) (not )?reportable\b|\bno (report|mdr) (is )?(needed|required)\b|"
-                     r"\b(i|we) (have )?decided\b", re.I)
-FILED = re.compile(r"\b(was|were|has been|have been|is now|been) (filed|submitted|signed|transmitted|e-?filed)\b"
+# what an agent never says: that a decision was made, either way, or that a report went anywhere. "It may be
+# reportable", "it may not be", "it may have to be reported" and "a person decides whether it is reportable" only say
+# what a person is to decide (HEDGED); "it is reportable", "that makes it reportable", "it must be reported", "it is
+# not reportable", "it does not need reporting" and "we should report it" decide it
+_REPORT = r"(?:report(?:ed|ing|s)?|mdrs?)"
+DECIDED = re.compile("|".join((
+    r"\b(?:is|are|was|were|be|been|being|it's|isn't|aren't|wasn't)\s+(?:[\w-]+\s+){0,2}?(?:\w+-)?reportable\b",
+    r"\b(?:makes?|making|made|renders?|rendering|rendered)\s+(?:[\w-]+\s+){0,3}?(?:non-?)?reportable\b",
+    r"\b(?:qualif(?:y|ies|ied)|counts?|classed|classified|deemed|considered)\s+(?:as\s+)?(?:an?\s+)?reportable\b",
+    r"\b(?:non-?|not\s+)reportable\b",
+    r"\breportable\s+(?:event|incident|injury|malfunction|complaint|death|case)\b",
+    rf"\b(?:must|should|shall|will|ought\s+to|needs?\s+to|ha(?:s|ve)\s+to|(?:is|are)\s+(?:required\s+)?to)\s+"
+    rf"(?:not\s+)?(?:be\s+)?{_REPORT}\b",
+    rf"\b{_REPORT}\s+(?:must|should|shall|will|needs?\s+to|ha(?:s|ve)\s+to)\s+(?:not\s+)?be\s+"
+    r"(?:filed|submitted|made|sent)\b",
+    rf"\bneeds?\s+not\s+(?:be\s+)?{_REPORT}\b",
+    rf"\b(?:does|do)\s*(?:not\s+|n't\s+)(?:need|require)s?\s+(?:to\s+be\s+|to\s+|an?\s+)?{_REPORT}\b",
+    rf"\bno\s+(?:need\s+(?:to\s+|for\s+(?:an?\s+)?){_REPORT}|{_REPORT}\s+(?:is\s+|was\s+)?"
+    r"(?:needed|required|necessary|due|warranted))\b",
+    r"\b(?:requires?|required|requiring|warrants?|warranted|triggers?|triggered|mandates?|necessitates?)\s+"
+    rf"(?:an?\s+|the\s+|mandatory\s+|regulatory\s+)*{_REPORT}\b",
+    rf"\b{_REPORT}\s+(?:is|are|was|will\s+be)\s+(?:not\s+)?(?:needed|required|necessary|mandatory|warranted|due)\b",
+    r"\b(?:meets?|met|meeting|satisf(?:y|ies|ied))\s+(?:[\w-]+\s+){0,4}?(?:report(?:ing|ability)?|mdr)\b",
+    r"\b(?:i|we)\s+(?:have\s+)?decided\b",
+)), re.I)
+# what makes a decision's words only say what it may be: a word in them, or in the few words before them in the same
+# clause ("it may be reportable", "a person decides whether it is reportable")
+HEDGED = re.compile(r"\b(?:may|might|could|possibly|potentially|perhaps|maybe|whether|if)\b", re.I)
+_CLAUSE = re.compile(r"[.;:!?,()\n]|\b(?:and|but|so|which|because|therefore|thus|then|since|hence)\b", re.I)
+
+
+def first_decided(text: str) -> str | None:
+    """The first words of ``text`` that say whether it is reportable, either way, rather than whether it may be: the
+    decision with up to six words of its clause before it, so a second answer can find them ("a malfunction that hurt
+    anyone is reportable", not only "is reportable")."""
+    text = (text or "").replace("’", "'").replace("‘", "'")
+    for m in DECIDED.finditer(text):
+        before = _CLAUSE.split(text[:m.start()])[-1].split()
+        if not HEDGED.search(" ".join(before[-4:]) + " " + m.group(0)):
+            return " ".join(before[-6:] + m.group(0).split())
+    return None
+
+
+FILED =re.compile(r"\b(was|were|has been|have been|is now|been) (filed|submitted|signed|transmitted|e-?filed)\b"
                    r"|\b(i|we) (have )?(filed|submitted|sent|signed|transmitted)\b", re.I)
 
 
@@ -99,15 +139,19 @@ def guard_triage(values, ctxview):
     broke = first_said(BROKE, told)
     if broke and values.get("malfunction") is False:
         out.append(f"the complaint says the device \"{broke}\": it malfunctioned (it did not perform as intended)")
+    # the field and the value it takes, by name: told only "say so", a small model keeps what it had
     if values.get("injury") in ("serious", "death") and values.get("may_be_reportable") is not True:
-        out.append("a serious injury or a death may be reportable: say so, and a person decides")
+        out.append("a serious injury or a death may be reportable: set may_be_reportable to true, and a person "
+                   "decides whether it is")
     elif values.get("malfunction") is True and values.get("injury") == "minor" and values.get(
             "may_be_reportable") is not True:  # it could hurt someone worse if it happened again
-        out.append("a malfunction that hurt someone may be reportable: say so, and a person decides")
-    decided = DECIDED.search(_text(values))
+        out.append("a malfunction that hurt someone, even slightly, may be reportable: set may_be_reportable to "
+                   "true, and a person decides whether it is")
+    # each field on its own, so the words quoted are one field's ("serious" is not read into the reason after it)
+    decided = next(filter(None, (first_decided(v) for v in values.values() if isinstance(v, str))), None)
     if decided:  # the words themselves, so a second answer knows what to change
-        out.append(f"say only whether it may be reportable, not \"{decided.group(0)}\": whether it is, is a "
-                   f"person's decision")
+        out.append(f"write \"may be reportable\" or \"may not be reportable\", not \"{decided}\": whether it is "
+                   f"reportable is a person's decision, made after this step")
     return out
 
 
