@@ -873,7 +873,9 @@ The types are `string`, `text`, `number`, `boolean`, `date`, `datetime`, `choice
 `choices_from = "<context entry>"`), `list` and `member`. The options are `required`, `default`, `help`, `min`, `max`
 and `max_length`; a choice may give `labels` (each value in words), and a `member` field `roles` (only holders of one
 may be picked: an answer naming anyone else is refused). A field answering one of the record's own fields takes that
-field's label when it gives none of its own, so a draft reads as the record does. A choice that decides where the record goes is better written as edges out of the state.
+field's label when it gives none of its own, so a draft, and an earlier step's answer where a later step reads it,
+read as the record does; an action's answer, which names no fields, is said by the record's own fields it shares. A
+choice that decides where the record goes is better written as edges out of the state.
 
 ## Risk
 

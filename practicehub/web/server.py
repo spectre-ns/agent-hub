@@ -2136,9 +2136,11 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if ctx.get("skill") and not on_record:
             parts.append(f'<details class="card"><summary>How an agent is told to do this ({e(ctx["skill"]["title"])})'
                          f'</summary><pre class="wrap">{e(ctx["skill"]["instructions"])}</pre></details>')
-        if rest:
+        if rest:  # an earlier step's answer, said in words as its draft would be
+            said = {k: eng.said_fields(run, wf, k) for k, v in rest.items() if isinstance(v, dict)
+                    and k in {s.id for s in wf.steps}}
             parts.append(f'<details class="section"{"" if on_record else " open"}><summary><b>What this step reads'
-                         f'</b></summary><div class="card">{self._context(rest, wf, me)}</div></details>')
+                         f'</b></summary><div class="card">{self._context(rest, wf, me, said)}</div></details>')
         if ctx.get("draft"):
             by = ctx["draft"].get("by")
             parts.append(f'<div class="section"><h2>Draft by {self.who(by)}</h2><div class="card">'
@@ -3228,7 +3230,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             return titles[head] + (f": {rest.replace('_', ' ')}" if rest else "")
         return key
 
-    def _context(self, data: dict, wf=None, me: dict | None = None) -> str:
+    def _context(self, data: dict, wf=None, me: dict | None = None, said: dict | None = None) -> str:
+        """What a step reads. ``said``: an earlier step's answer fields by its id, so its answer reads in words."""
         out = []
         for key, val in data.items():
             label = self._context_label(key, wf)
@@ -3261,7 +3264,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                            f"{e(val.get('name') or 'the file')}</a> <span class='muted'>{e(val.get('contentType') or '')}"
                            f"</span></p>{words}")
             else:
-                out.append(f"<h3>{e(label)}</h3>" + self._values(val, me))
+                out.append(f"<h3>{e(label)}</h3>" + self._values(val, me, (said or {}).get(key)))
         return "".join(out) or "<p class='muted'>Nothing.</p>"
 
     def _fact_html(self, v) -> str:

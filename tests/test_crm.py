@@ -233,6 +233,14 @@ def test_what_an_enquiry_is_about_is_said_in_words_wherever_it_shows(office):
                  "<th>Urgency</th><td>This week</td>"):
         assert said in draft, draft
     assert "new-work" not in draft and ">bookkeeping<" not in draft and ">soon<" not in draft
+    # and the agent's answer, where the reply step reads it, in the same words
+    iid = item_for(office, enquiry_run(office, cafe), "reply")
+    item = office.engine.item(iid)
+    form = app._work_form(anne, item, iid, office.engine.step_of(item)[2])
+    reads = form[form.index("What this step reads"):form.index("Draft by")]
+    assert "<th>Kind of enquiry</th><td>New work</td>" in reads and "<th>Service</th><td>Monthly bookkeeping</td>" \
+        in reads, reads
+    assert "<td>new-work</td>" not in reads and "<td>bookkeeping</td>" not in reads
     board = next(w for w in viewmod.compute(office, anne, office.view("crm-pipeline")) if w["kind"] == "board")
     (card,) = [r for rows in board["groups"].values() for r in rows if r["id"] == cafe.split("/")[1]]
     assert "service" in [c["path"] for c in board["columns"]]
@@ -843,6 +851,12 @@ def test_the_demo_s_refused_follow_up_is_to_someone_with_no_consent_anywhere(off
     run = next(r for r in office.engine.runs() if r["workflow_id"] == "crm-follow-up"
                and r["record"] == f"Interaction/{call['id']}" and r["status"] == "running")
     send = item_for(office, run, "send")
+    # what the owner reads: the action's answer (who to write to) by the interaction's own fields, in words
+    from practicehub.web.server import App
+    item = office.engine.item(send)
+    form = App(office, dev=False)._work_form(office.member(item["assignee"]), item, send,
+                                             office.engine.step_of(item)[2])
+    assert "<th>Kind</th><td>Call</td>" in form and "<td>call</td>" not in form, form
     office.engine.complete(office.member(office.engine.item(send)["assignee"]), send,
                            {"outcome": "emailed", "subject": "A referral card", "body": "Hello Dana"})
     run = office.engine.run(run["id"])

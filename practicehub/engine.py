@@ -3329,15 +3329,22 @@ class Engine:
         return skill.output if skill else []
 
     def _draft_fields(self, run: dict, wf, step) -> list[dict]:
-        """The fields of the answer a step reviews (its ``review_of``), so the draft is said in words: each field's
-        own label and its choices' words, else those of the run's record's field of the same name (a draft's
-        ``kind = "deep-clean"`` reads as the record's Kind of job: Deep clean). A provided choice (``choices_from``)
-        reads in the words the record's field has for it."""
+        """The fields of the answer a step reviews (its ``review_of``), so the draft is said in words."""
+        return self.said_fields(run, wf, step.review_of)
+
+    def said_fields(self, run: dict, wf, step_id) -> list[dict]:
+        """The fields of a step's answer, so it is said in words wherever it shows (a draft, what a later step
+        reads): each field's own label and its choices' words, else those of the run's record's field of the same
+        name (an answer's ``kind = "deep-clean"`` reads as the record's Kind of job: Deep clean). A provided choice
+        (``choices_from``) reads in the words the record's field has for it. An answer that names no fields (an
+        action's) is said by the record's own fields, for the keys it shares with them."""
         try:
-            fields = self._answer_fields(wf.step(step.review_of), run)
+            fields = self._answer_fields(wf.step(step_id), run)
         except KeyError:
             return []
         rt = self.hub.record_type(run["record"].split("/", 1)[0]) if run.get("record") else None
+        if not fields:
+            return list(rt.fields) if rt else []
         out = []
         for f in fields:
             own = (rt.field(f["name"]) if rt else None) or {}
