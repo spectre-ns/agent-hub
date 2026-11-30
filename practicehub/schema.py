@@ -125,7 +125,8 @@ answer that becomes a record, an engine calling the API.
     # note = true                 # with by = "workflow": the workflow's note on the record, not what the record says
                                   #   (the record whose work traces itself on it, how that ended, a running total). A
                                   #   signature does not cover it: writing it leaves the signature on this version.
-                                  #   One field, not a pin, a stamp or a path through a list
+                                  #   One field, not a pin, a stamp or a path through a list; a table's column only a
+                                  #   workflow writes (its by or its table's) may be one too, left out of each row
     # empty = "As its level sets" # what leaving it empty means, where that is not "nothing": a form's empty choice
                                   #   says it (an optional choice's blank card, a yes or no left unset, a number's
                                   #   placeholder). A value something else fills in later says so here
@@ -157,7 +158,10 @@ answer that becomes a record, an engine calling the API.
     type = "reference"            #   reference column links as a reference field does); a table's ``by``, data class
     target = ["Part"]             #   and path are said of the table. A column may say by = "workflow": only a
                                   #   workflow writes it (what came in against an order's line), off every form and
-                                  #   tool; by hand each row's values stay as they were, but for a row taken out
+                                  #   tool; by hand each row's values stay as they were, but for a row taken out.
+                                  #   Such a column (or one of a table only a workflow writes) may be a note (note =
+                                  #   true): a signature covers each row without it, so what a workflow counts on an
+                                  #   approved record's rows leaves its approval on this version
     [[field.column]]
     name = "amount"
     type = "decimal"
@@ -623,6 +627,12 @@ def _member_said(f: dict, who: str) -> str:
     return f"{who} {'are' if who == 'you' else 'is'} {'one of its' if f.get('list') else 'its'} {label}"
 
 
+def _not_a_note(where: str) -> str:
+    return (f"{where}: note is for a field only a workflow writes (by = \"workflow\"; a column's own or its "
+            f"table's), one field and not a pin: the workflow's note on the record (what another record's work traces "
+            f"on it), which a signature does not cover")
+
+
 def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]]:
     """One ``[[field]]``; ``table``: one column of that table field (``[[field.column]]``)."""
     if not isinstance(raw, dict):
@@ -640,7 +650,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     if table is not None:
         problems += [f"{where}: {k} is said of the table, not of a column" for k in
                      ("path", "list", "data_class", "pin", "column", "min_rows", "max_rows", "live", "fact",
-                      "match", "advanced", "required_unless", "with", "from_file", "identifier", "note")
+                      "match", "advanced", "required_unless", "with", "from_file", "identifier")
                      if k in raw]
     scale = raw.get("scale")
     if typ == "decimal":
@@ -665,6 +675,8 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
                 problems += ps
                 if c:
                     columns.append(c)
+                if c and c["note"] and "workflow" not in (c["by"], raw.get("by")):  # its own by, or its table's
+                    problems.append(_not_a_note(f"{where}, column {c['name']}"))
             names = [c["name"] for c in columns]
             problems += [f"{where}: two columns are called {n}" for n in sorted({n for n in names if names.count(n) > 1})]
         for k in ("min_rows", "max_rows"):
@@ -798,10 +810,9 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     elif by in ("workflow", "move") and raw.get("required") is True:
         problems.append(f"{where}: a field only a {by} sets cannot be required: a person creating the record "
                         f"could never give it, so every new record would fail")
-    if raw.get("note") is True and (by != "workflow" or raw.get("pin") is True or "*" in str(raw.get("path") or "")):
-        problems.append(f"{where}: note is for a field only a workflow writes (by = \"workflow\"), one field and not a "
-                        f"pin: the workflow's note on the record (what another record's work traces on it), which a "
-                        f"signature does not cover")
+    if raw.get("note") is True and table is None and (by != "workflow" or raw.get("pin") is True
+                                                      or "*" in str(raw.get("path") or "")):
+        problems.append(_not_a_note(where))
     unless = raw.get("required_unless")
     if unless is not None:
         if raw.get("required") is not True:
@@ -1832,9 +1843,17 @@ def pins(rt: RecordType) -> list[dict]:
 
 
 def notes(rt: RecordType) -> list[dict]:
-    """Its fields that are a workflow's note on the record (``note = true``), not what the record says: a signature
-    does not cover them."""
-    return [f for f in rt.fields if f.get("note")]
+    """Its fields that are a workflow's note on the record (``note = true``), not what the record says, and its
+    tables' columns that are (each at its path in the record, ``lines.*.received``): a signature does not cover
+    them."""
+    return [f for f in rt.fields if f.get("note")] + [c for c in rt.cells() if c.get("note")]
+
+
+def unnoted(rt: RecordType, rec: dict) -> dict:
+    """A copy of ``rec`` with nothing at its notes (``notes``), a column's in each row: what a signature covers."""
+    for f in notes(rt):
+        rec = put(rec, f["path"], None)
+    return rec
 
 
 def starts_workflow(rt: RecordType, rec: dict) -> str | None:
@@ -2688,7 +2707,14 @@ def locate(rec, path: str, siblings: dict | None = None) -> str:
 
 
 def put(rec: dict, path: str, value) -> dict:
-    """A copy of ``rec`` with ``value`` at a dotted path of plain keys (for a lifecycle's initial state)."""
+    """A copy of ``rec`` with ``value`` at a dotted path of plain keys (for a lifecycle's initial state). Through a
+    ``*`` (a table's column, ``lines.*.received``) it is put in each row there is: none is made."""
+    head, star, rest = path.partition(".*.")
+    if star:
+        rows = first(rec, head)
+        if not isinstance(rows, list):
+            return dict(rec)
+        return put(rec, head, [put(r, rest, value) if isinstance(r, dict) else r for r in rows])
     out = dict(rec)
     cur = out
     parts = path.split(".")

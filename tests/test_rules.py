@@ -4731,8 +4731,9 @@ def test_a_decision_noted_on_since_covers_its_pins_and_parts_only_as_they_were_s
 
 
 def test_a_note_is_a_workflow_s_field_of_its_own_and_a_type_under_it_keeps_it():
-    """``note = true`` is said of a field only a workflow writes, one field: not a pin, a stamp, a column or a path
-    through a list; a type under another keeps its parent's notes as they are."""
+    """``note = true`` is said of a field only a workflow writes, one field: not a pin, a stamp or a path through a
+    list; or of a table's column only a workflow writes (its own by or its table's), left out of each row; a type
+    under another keeps its parent's notes as they are."""
     from practicehub import schema
     from practicehub.workflows import DefinitionError
     head = 'id = "X"\ndata_class = "x"\n[[field]]\nname = "n"\ntype = "reference"\ntarget = ["X"]\n'
@@ -4743,10 +4744,20 @@ def test_a_note_is_a_workflow_s_field_of_its_own_and_a_type_under_it_keeps_it():
                 'by = "workflow"\npath = "n.*"\nnote = true\n'):
         with pytest.raises(DefinitionError, match="note is for a field only a workflow writes"):
             schema.parse(head + bad)
+    # a table's column only a workflow writes may be one, said on the column: it is left out of each row
     column = ('id = "X"\ndata_class = "x"\n[[field]]\nname = "t"\ntype = "table"\n'
-              '[[field.column]]\nname = "c"\nnote = true\n')
-    with pytest.raises(DefinitionError, match="note is said of the table"):
-        schema.parse(column)
+              '[[field.column]]\nname = "a"\n[[field.column]]\nname = "c"\nnote = true\n')
+    for bad in (column, column + 'by = "anyone"\n'):
+        with pytest.raises(DefinitionError, match="note is for a field only a workflow writes"):
+            schema.parse(bad)
+    whole = schema.parse(column.replace('type = "table"\n', 'type = "table"\nby = "workflow"\n'))
+    rt = schema.parse(column + 'by = "workflow"\n')
+    assert [f["path"] for f in schema.notes(rt)] == [f["path"] for f in schema.notes(whole)] == ["t.*.c"]
+    rec = {"t": [{"a": "x", "c": "1"}, {"a": "y"}, "odd"], "other": 1}
+    assert schema.unnoted(rt, rec) == {"t": [{"a": "x", "c": None}, {"a": "y", "c": None}, "odd"], "other": 1}
+    assert rec["t"][0]["c"] == "1" and schema.unnoted(rt, {"other": 1}) == {"other": 1}   # a copy; no rows made
+    with pytest.raises(DefinitionError, match="pin is said of the table"):
+        schema.parse(column + 'by = "workflow"\npin = true\n')
     stamp = ('id = "X"\ndata_class = "x"\n[[field]]\nname = "by_whom"\ntype = "member"\nby = "workflow"\n'
              'note = true\n[[field]]\nname = "status"\ntype = "choice"\nchoices = ["a", "b"]\n'
              '[lifecycle]\nfield = "status"\ninitial = "a"\n[[lifecycle.transition]]\nfrom = ["a"]\nto = "b"\n'

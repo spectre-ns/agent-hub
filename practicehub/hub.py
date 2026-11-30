@@ -5214,9 +5214,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def _own_digest(self, rec: dict, *, state: bool = False, notes: bool = False) -> str:
         """The record's own contents, without its housekeeping (meta) or, unless ``state``, where it is in its
         lifecycle, so the move a signature makes (approved, closed) does not leave it covering nothing; nor, unless
-        ``state`` or ``notes``, a workflow's notes on it (``note = true``: what another record's work traces on it),
-        which are not what it says. A record another one pins is hashed whole (``state``): its moves and notes are
-        changes the pinning record's signature did not see."""
+        ``state`` or ``notes``, a workflow's notes on it (``note = true``: what another record's work traces on it, a
+        note column left out of each row), which are not what it says. A record another one pins is hashed whole
+        (``state``): its moves and notes are changes the pinning record's signature did not see."""
         from .track import canonical
         rt = self.record_type_for_reading(rec.get("resourceType", "")) if rec.get("resourceType") else None
         if rt:
@@ -5224,8 +5224,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if rt and rt.lifecycle and not state:
             rec = schema.put(rec, rt.lifecycle["path"], None)
         if rt and not (state or notes):
-            for f in schema.notes(rt):
-                rec = schema.put(rec, f["path"], None)
+            rec = schema.unnoted(rt, rec)
         return hashlib.sha256(canonical({k: v for k, v in rec.items() if k != "meta"}).encode()).hexdigest()
 
     def _record_digest(self, rec: dict, *, notes: bool = False) -> str:
@@ -5680,11 +5679,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if not sig.get("run") or r.get("run_id") != sig["run"]:
                 break
             base = r
-        old, new = self.redact(member, base["data"]) or {}, self.redact(member, rows[-1]["data"]) or {}
+        # a workflow's notes on it (a note column in each row too) are not what was signed
+        old, new = (schema.unnoted(rt, self.redact(member, r["data"]) or {}) for r in (base, rows[-1]))
         linked, changed, moved = [], [], []
         state = (rt.lifecycle or {}).get("path")
         for f in rt.fields:
-            if "*" in f["path"] or f.get("note"):  # a workflow's note on it is not what was signed
+            if "*" in f["path"] or f.get("note"):
                 continue
             if f["path"] == state:  # its state, by the lifecycle's word for it
                 to = schema.first(new, state)
