@@ -5,7 +5,8 @@
 # are made up, and nothing here is regulatory advice. docs/medical-device.md maps each clause to what does it.
 #
 # It is written on modules, installed with it ([practice] requires): dms (controlled documents and training), qms
-# (CAPA), inventory (parts, lots and serials, builds and their genealogy) and plm (change orders and requirements).
+# (CAPA, internal audits and management reviews), inventory (parts, lots and serials, builds and their genealogy)
+# and plm (change orders and requirements).
 # Its own types are the device's:
 #   - the device itself, the practice's subject: its classes, its intended use and its master record's documents;
 #   - its design project (the design history file), each phase reviewed by someone not responsible for it;
@@ -31,7 +32,7 @@ data_residency = "Canada"
 timezone = "America/Halifax"
 escalation_role = "regulatory-affairs"
 # the modules its own types and workflows are written on: installed with it, first, and not removed while it runs
-requires = ["dms", "qms", "inventory>=7", "plm"]
+requires = ["dms", "qms>=6", "inventory>=7", "plm"]
 
 [subject]
 type = "Device"
@@ -122,14 +123,14 @@ read = ["devices", "complaints"]
 id = "ruth"
 name = "Ruth Comeau"
 title = "President"
-roles = ["management", "change-board"]
+roles = ["management", "top-management", "change-board"]
 owner = true
 
 [[members]]
 id = "omar"
 name = "Omar Haddad"
 title = "Regulatory and quality manager"
-roles = ["regulatory-affairs", "quality-manager", "document-controller", "change-board"]
+roles = ["regulatory-affairs", "quality-manager", "document-controller", "change-board", "internal-auditor"]
 
 [[members]]
 id = "june"
@@ -141,7 +142,7 @@ roles = ["design-engineer", "product-owner", "document-author"]
 id = "paul"
 name = "Paul LeBlanc"
 title = "Design engineer"
-roles = ["design-engineer", "document-author"]
+roles = ["design-engineer", "document-author", "internal-auditor"]
 
 [[members]]
 id = "ken"

@@ -240,6 +240,9 @@ def demo(hub):
              "Each unit: volume accuracy at 1, 3 and 7 L on the flow calibrator; display check; battery check."),
             ("label", "SpiroLite SL-100: label and instructions for use", "LBL-230", 5,
              "Single patient use mouthpiece; inspect before each use; do not use a cracked mouthpiece."),
+            ("complaints", "Complaint handling", "SOP-110", 3,
+             "Every complaint is entered the day it is received, read, decided for reporting by regulatory affairs, "
+             "investigated, and closed by quality. The record says what the complainant was told."),
             ("inputs-mini", "SpiroLite Mini SL-200: design inputs", "DI-301", 1,
              "## User needs\n\nA spirometer small enough for a home visit bag.\n\n## Requirements\n\n"
              "- Volume accuracy as SL-100.\n- Weight under 120 g.\n- Bluetooth link to the clinic's tablet."),
@@ -358,7 +361,36 @@ def demo(hub):
                                 "deterioration in health under the MDR, s. 59."}, signature="Reportability decided",
                    assign={"md-complaint/investigate": "ines"})
     _agents_work(hub)  # the agent drafts both reports
+    _audit_and_review(hub, docs)
     _wiki(hub)
+
+
+def _audit_and_review(hub, docs):
+    """Last quarter's internal audit of complaint handling (ISO 13485 8.2.4): led by Paul, who handles no complaints,
+    in Ines's area, its report signed by him; its minor nonconformity opened a CAPA, and next year's audit of it is
+    planned. And this half-year's management review (5.6), its figures counted, being prepared."""
+    paul = hub.member("paul")
+    audit = _ref("Audit", hub.create_record(paul, "Audit", {
+        "title": "Complaint handling", "scope": "Complaint intake, reportability decisions, investigation and close",
+        "criteria": [docs["complaints"]], "planned": _days(hub, -60), "lead_auditor": "paul", "auditee": "ines",
+        "next_audit": _days(hub, 300)}))
+    hub.update_record(paul, audit, {"status": "in-progress"})
+    hub.update_record(paul, audit, {
+        "findings": [
+            {"number": 1, "clause": "8.2.2", "grade": "minor",
+             "finding": "Two of the twelve complaints sampled do not say what the complainant was told "
+                        "(SOP-110; 21 CFR 820.35(a))."},
+            {"number": 2, "clause": "8.2.2", "grade": "observation",
+             "finding": "Lot numbers are written in two formats across the complaints sampled."}],
+        "summary": "Twelve complaints sampled: each decided for reporting, with its reasons and signature; the "
+                   "reports were filed in time. One minor nonconformity."})
+    hub.update_record(paul, audit, {"status": "reporting"})
+    _decide(hub, "paul", audit, "report", "close", "Reported to Ines and Omar.")
+    today = _today(hub)
+    half = "second" if today[5:7] >= "07" else "first"
+    hub.create_record(hub.member("omar"), "ManagementReview", {
+        "title": f"Management review, {today[:4]} {half} half", "period_through": today,
+        "period_from": f"{today[:4]}-{'07' if half == 'second' else '01'}-01", "attendees": ["ruth", "omar", "ines"]})
 
 
 def _wiki(hub):

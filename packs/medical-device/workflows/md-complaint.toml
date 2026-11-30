@@ -337,6 +337,7 @@ type = "CAPA"
 title = "From complaint: {{record.summary}}"
 kind = "corrective"
 opened = "{{run.today}}"
+source = "{{run.record}}"       # raised from this complaint: its page lists the CAPA
 problem = "{{record.description}} Investigation: {{record.investigation}} Root cause: {{record.root_cause}}"
 [[edge.do]]
 id = "link-capa"

@@ -188,6 +188,49 @@ def test_a_report_kept_to_its_regulators_deadline(company):
                           {**base, "regulator": "health-canada", "kind": "fda-30", "due": c["received"]})
 
 
+def test_a_complaint_closed_with_a_corrective_action_opens_one_raised_from_it(company):
+    hub = company
+    omar, ines = hub.member("omar"), hub.member("ines")
+    ref = _complaint(hub, _today(hub) - timedelta(days=2), summary="Mouthpiece cracked; no one hurt",
+                     patient_involved=False, description="The mouthpiece cracked on unpacking. No one was hurt.")
+    _agents(hub)
+    hub.move_record(omar, ref, "investigation", {
+        "us_report": "none", "ca_report": "none",
+        "reportability_reason": "Cracked before use, on unpacking: it could not have contributed to an injury, and "
+                                "the label's inspection before use would find it again."},
+        signature=DECIDED, assign={"md-complaint/investigate": "ines"})
+    hub.engine.complete(ines, _item(hub, ref, "investigate")["id"], {
+        "investigation": "Wall 0.9 mm at the crack.", "root_cause": "Mould wear on cavity 3.", "capa_needed": True,
+        "reply": "Told the clinic and sent a replacement."})
+    close = _item(hub, ref, "close-review")
+    assert not hub.engine.eligibility(ines, close)[0]  # its investigator does not close it
+    hub.engine.decide(omar, close["id"], "close-with-capa", "Cavity 3 is not yet being corrected.")
+    c = hub.read_record(omar, ref)
+    capa = hub.read_record(omar, c["capa"])
+    assert c["status"] == "closed" and capa["source"] == ref and capa["kind"] == "corrective"
+    assert capa["title"] == "From complaint: Mouthpiece cracked; no one hurt" and "cavity 3" in capa["problem"]
+
+
+# --------------------------------------------------------------------------------------------- the quality system
+def test_an_internal_audit_is_reported_by_its_lead_and_its_nonconformity_opens_a_capa_raised_from_it(company):
+    """The demo's audit of complaint handling: led by Paul, in Ines's area; its minor nonconformity opened a CAPA, its
+    observation none, and next year's audit is planned. The management review being prepared counts it."""
+    hub = company
+    audit = _one(hub, "Audit", title="Complaint handling", status="closed")
+    rec = hub.read_record(hub.member("omar"), audit)
+    assert (rec["lead_auditor"], rec["auditee"]) == ("paul", "ines")
+    (capa,) = [c for c in hub.records.search("CAPA", limit=None) if c.get("source") == audit]
+    assert capa["kind"] == "corrective" and capa["status"] == "open"
+    (nxt,) = [a for a in hub.records.search("Audit", limit=None) if a.get("previous") == audit]
+    assert nxt["status"] == "planned" and nxt["scope"] == rec["scope"]
+    review = _one(hub, "ManagementReview", status="preparing")
+    figures = {f["measure"]: f["count"] for f in hub.read_record(hub.member("ruth"), review)["figures"]}
+    assert figures["internal audits closed in the period"] == 1
+    assert figures["minor nonconformities found by the audits closed in the period"] == 1
+    assert figures["corrective actions opened in the period from an internal audit"] == 1
+    assert {"internal-auditor"} <= set(hub.member("paul")["roles"]) and "top-management" in hub.member("ruth")["roles"]
+
+
 # ----------------------------------------------------------------------------------------------- the agent's rules
 def _ctx(**complaint):
     return {"run": {"record": "Complaint/c1"},
