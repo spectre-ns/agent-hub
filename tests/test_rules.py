@@ -10892,6 +10892,63 @@ def test_a_moves_check_reads_only_records_whose_reference_field_points_at_it(hub
     assert hub.propose("type", rana, DOSSIER + DOSSIER_LINKED)
 
 
+DOSSIER_CODE = '''[[lifecycle.transition.check]]
+code = "practice.titled"
+when = "record.title != 'exempt'"
+'''
+
+
+def test_a_move_s_check_may_be_code_that_reads_the_practice_and_one_not_loaded_refuses_the_move(hub, monkeypatch):
+    """A move's check may name code (``code``: ``CHECKS`` in a pack's or module's pack.py) for a rule a condition
+    cannot say, such as one the practice sets: it is given the record as it would be once moved (by its fields'
+    names), the hub to read the practice's settings, and the record's type, and says what does not hold in its own
+    words. ``when`` limits it. A check that is not loaded refuses the move rather than let it through unchecked. Only
+    a move's check names code, and one that does has no must or message of its own."""
+    rana, jo = M(hub, "rana"), M(hub, "jo")
+    _type(hub, DOSSIER + DOSSIER_CODE, "Dossier")
+    d = f"Dossier/{hub.create_record(jo, 'Dossier', {'title': 'Year end'})['id']}"
+    with pytest.raises(Denied, match=re.escape("to move a dossier to done: it cannot be checked now "
+                                               "(practice.titled): the code that checks it is not running")):
+        hub.move_record(jo, d, "done")
+    seen = []
+
+    def titled(record, hub, record_type):  # a pack's code: reads, never writes
+        seen.append((record["title"], record["status"], record_type.id))
+        want = hub.practice.get("titles") or []
+        return [f"its title is one of {' or '.join(want)}"] if want and record["title"] not in want else []
+
+    monkeypatch.setitem(hub.pack.checks, "practice.titled", titled)
+    assert hub.move_record(jo, d, "done")["status"] == "done"  # the practice names no titles
+    assert seen == [("Year end", "done", "Dossier")] * len(seen) and seen
+    hub.db.set_setting("practice", {**hub.db.get_setting("practice"), "titles": ["Half year", "Quarter"]})
+    d = f"Dossier/{hub.create_record(jo, 'Dossier', {'title': 'Year end'})['id']}"
+    refused = "to move a dossier to done: its title is one of Half year or Quarter"
+    with pytest.raises(Denied, match=re.escape(refused)):
+        hub.move_record(jo, d, "done")
+    with pytest.raises(Invalid, match=re.escape(refused)):
+        hub.update_record(HUB_ITSELF, d, {"status": "done"})
+    assert [(m["to"], m["why"]) for m in hub.transition_screen(jo, d)["may_not"]] == [("done", refused)]
+    hub.update_record(jo, d, {"title": "Quarter"})
+    assert hub.move_record(jo, d, "done")["status"] == "done"
+    exempt = f"Dossier/{hub.create_record(jo, 'Dossier', {'title': 'exempt'})['id']}"
+    assert hub.move_record(jo, exempt, "done")["status"] == "done"  # its when does not hold
+
+    def problems(body, *, move=True):
+        with pytest.raises(Invalid) as e:
+            hub.propose("type", rana, DOSSIER + body if move else DOSSIER.replace("[lifecycle]", body + "[lifecycle]"))
+        return e.value.problems
+
+    at = "lifecycle.transition to 'done': check 1: "
+    assert any("code is named only by a move's check" in p
+               for p in problems('[[check]]\ncode = "practice.titled"\n', move=False))
+    assert any(at + "a check that names code says itself what does not hold" in p
+               for p in problems('[[lifecycle.transition.check]]\ncode = "practice.titled"\nmessage = "m"\n'))
+    assert any(at + "code names a check in a pack's or module's pack.py (CHECKS)" in p
+               for p in problems('[[lifecycle.transition.check]]\ncode = ""\n'))
+    assert any(at + "when: record.nope: there is no field 'nope'" in p
+               for p in problems('[[lifecycle.transition.check]]\ncode = "practice.titled"\nwhen = "record.nope == 1"\n'))
+
+
 JOB_CHECKED =JOB.replace('requires = ["outcome"]\n', 'requires = ["outcome"]\n[[lifecycle.transition.check]]\n'
                           'must = "record.hours == null or record.hours <= 8"\nmessage = "a job takes at most 8 hours"\n')
 

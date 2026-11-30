@@ -1,6 +1,7 @@
-"""The quality module's internal audits and management reviews (qms 6 to 8): each walked by its own workflow and signed
+"""The quality module's internal audits and management reviews (qms 6 to 9): each walked by its own workflow and signed
 by a person; an audit's nonconformities open CAPAs that say where they came from; a review counts the quality records
-for its period, whichever of them the practice has, and the other records the practice names."""
+for its period, whichever of them the practice has, and the other records the practice names, and is held only once it
+covers each input the practice names."""
 
 import re
 from datetime import date, timedelta
@@ -90,10 +91,10 @@ def _report(hub, ref, who="dr-liam", findings=FINDINGS):
 
 
 # ------------------------------------------------------------------------------------------------ the module
-def test_the_module_is_version_8_and_its_types_fit_their_workflows(quality):
+def test_the_module_is_version_9_and_its_types_fit_their_workflows(quality):
     hub = quality
     mod = next(m for m in hub.pack.modules if m.id == "qms")
-    assert mod.version == "8" and not hub.module_problems
+    assert mod.version == "9" and not hub.module_problems
     for tid, wid, key in (("CAPA", "qms-capa", "CAPA"), ("Audit", "qms-audit", "AUD"),
                           ("ManagementReview", "qms-management-review", "MR")):
         rt = hub.record_type(tid)
@@ -404,8 +405,8 @@ def test_review_figures_count_only_the_types_the_practice_has(quality, monkeypat
     hub.create_record(rana, "Document", {"title": "Complaint handling"})  # not yet in force: dated the day it was made
     now = documents()
     assert now["controlled documents in the period"] == was["controlled documents in the period"] + 1
-    assert now["controlled documents in the period, now draft"] == \
-        was.get("controlled documents in the period, now draft", 0) + 1
+    assert now["controlled documents in the period, now: Draft"] == \
+        was.get("controlled documents in the period, now: Draft", 0) + 1
     with pytest.raises(ValueError, match="not a topic"):
         act(hub.engine, run, None, {"count": [{"type": "Document", "topic": "paperwork"}]}, me)
     # a practice whose packs have neither CAPAs nor audits: nothing of them is counted, and nothing fails
@@ -424,7 +425,8 @@ QMS_FIGURES = [f"{kind} actions {what}" for kind in ("corrective", "preventive")
         "opportunities for improvement found"))]
 
 
-def test_a_practice_names_more_records_its_reviews_count_and_one_that_names_none_gets_the_same_figures(quality):
+def test_a_practice_names_more_records_its_reviews_count_and_one_that_names_none_gets_the_same_figures(quality,
+                                                                                                    monkeypatch):
     """``[[practice.qms.review_figures]]`` in a practice's pack (qms 8): each more type its reviews count, under a topic
     of the figures, in its own words, by the date field it names (a record without that date is not counted), and by
     the choice fields it names (by default, the state each is in now). A type the practice lacks is passed over, and a
@@ -454,6 +456,8 @@ def test_a_practice_names_more_records_its_reviews_count_and_one_that_names_none
     plain = counted()
     assert [x["measure"] for x in plain] == QMS_FIGURES and counted({}) == plain == counted({"review_figures": []})
     state = hub.records.read("CAPA", dated["id"])["status"]
+    said = hub.record_type("CAPA").state_label(state)  # its state in its words, as its page shows it: "Open"
+    assert said != state
     rows = counted({"review_figures": [
         {"type": "CAPA", "topic": "corrective-action", "measure": "actions dated", "date": "opened",
          "by": ["kind", "status"]},
@@ -463,10 +467,18 @@ def test_a_practice_names_more_records_its_reviews_count_and_one_that_names_none
     assert rows[len(plain):] == [
         {"topic": "corrective-action", "measure": "actions dated in the period", "count": 1},  # A: B has no date
         {"topic": "corrective-action", "measure": "actions dated in the period, kind: corrective", "count": 1},
-        {"topic": "corrective-action", "measure": f"actions dated in the period, now {state}", "count": 1},
+        {"topic": "corrective-action", "measure": f"actions dated in the period, now: {said}", "count": 1},
         # its own date (opened), else the day it was made: A and B, not C (opened in 2020); by its state
         {"topic": "other", "measure": "corrective and preventive actions in the period", "count": 2},
-        {"topic": "other", "measure": f"corrective and preventive actions in the period, now {state}", "count": 2}]
+        {"topic": "other", "measure": f"corrective and preventive actions in the period, now: {said}", "count": 2}]
+    # a state the type gives its own words is counted in them, never by its code
+    words = schema.RecordType.state_label
+    monkeypatch.setattr(schema.RecordType, "state_label",
+                        lambda self, st: "Raised, not yet looked into" if st == state else words(self, st))
+    assert counted({"review_figures": [{"type": "CAPA", "topic": "other", "measure": "actions"}]})[len(plain):] == [
+        {"topic": "other", "measure": "actions in the period", "count": 2},
+        {"topic": "other", "measure": "actions in the period, now: Raised, not yet looked into", "count": 2}]
+    monkeypatch.undo()
     for bad, said in (({"type": "CAPA", "topic": "paperwork"}, "'paperwork' is not a topic"),
                       ({"type": "CAPA", "topic": "other", "date": "title"}, "CAPA has no date field 'title'"),
                       ({"type": "CAPA", "topic": "other", "by": ["title"]}, "CAPA has no choice field 'title'"),
@@ -476,6 +488,107 @@ def test_a_practice_names_more_records_its_reviews_count_and_one_that_names_none
         with pytest.raises(ValueError, match=r"\[\[practice\.qms\.review_figures\]\]") as exc:
             counted({"review_figures": [bad]})
         assert said in str(exc.value), str(exc.value)
+
+
+# ------------------------------------------------------------------------------------- the inputs every review covers
+def _names_inputs(hub, named):
+    """The practice names the inputs every management review covers ([practice.qms] review_inputs_required), or, for
+    None, names none."""
+    practice = {k: v for k, v in hub.db.get_setting("practice").items() if k != "qms"}
+    hub.db.set_setting("practice", {**practice, **({"qms": {"review_inputs_required": named}} if named else {})})
+
+
+def _review(hub, **more):
+    r = hub.create_record(M(hub, "rana"), "ManagementReview", {
+        "title": "Review", "period_from": "2026-01-01", "period_through": date.today().isoformat(),
+        "outputs": [{"decision": "Retrain", "kind": "improvement", "owner": "rana", "due": "2027-01-01"}], **more})
+    return f"ManagementReview/{r['id']}"
+
+
+def _hold(hub, ref):
+    return hub.update_record(M(hub, "rana"), ref, {"status": "held", "held_on": date.today().isoformat(),
+                                                   "attendees": ["rana", "noor"]})
+
+
+def _inputs(hub, ref):
+    return [(x["topic"], x.get("summary")) for x in hub.records.read(*ref.split("/")).get("inputs") or []]
+
+
+def test_a_review_starts_with_the_inputs_the_practice_names_and_is_not_held_until_each_says_what_it_showed(
+        quality, server):
+    """``review_inputs_required`` in ``[practice.qms]`` (qms 9) names the inputs every management review covers, as
+    ISO 13485 5.6.2 lists them. A review being prepared starts with a row for each, what it showed left to write; it
+    is not recorded as held while one has no row, or says nothing, and the refusal names each, in words, on the
+    move's screen too. Each written, it is held."""
+    hub = quality
+    rana = M(hub, "rana")
+    _names_inputs(hub, ["feedback", "complaints", "audits"])
+    ref = _review(hub)
+    run = open_run(hub, "qms-management-review", ref)
+    assert _inputs(hub, ref) == [("feedback", None), ("complaints", None), ("audits", None)]
+    said = ("to move a management review to approval: each input the review covers says what it showed (not yet: "
+            "Feedback, Complaint handling, Audits)")
+    with refused(said):
+        _hold(hub, ref)
+    tok, url = token(hub, "rana"), f"/records/{ref}"
+    who = re.findall(r'name="(assign:[^"]+)"', call(server, "GET", f"{url}/move?to=held", tok)[1])
+    code, page = call(server, "POST", f"{url}/move", tok, form=[
+        ("to", "held"), ("_screen", "1"), ("held_on", date.today().isoformat()), ("attendees", "rana"),
+        ("attendees", "noor"), *[(n, "noor") for n in who]])
+    assert code != 303 and "not yet: Feedback, Complaint handling, Audits" in page, code
+    audits = {"topic": "audits", "summary": "One audit closed; a major and a minor nonconformity, each a CAPA."}
+    hub.update_record(rana, ref, {"inputs": [audits]})  # the others taken out: no row is no better
+    with refused("each input the review covers says what it showed (not yet: Feedback, Complaint handling)"):
+        _hold(hub, ref)
+    feedback = {"topic": "feedback", "summary": "Twelve customer surveys returned; all satisfied or better."}
+    hub.update_record(rana, ref, {"inputs": [audits, feedback, {"topic": "complaints", "summary": "  "},
+                                             {"topic": "other", "summary": "A second supplier for housings."}]})
+    with refused("(not yet: Complaint handling)"):  # spaces say nothing
+        _hold(hub, ref)
+    hub.update_record(rana, ref, {"inputs": [audits, feedback, {"topic": "complaints", "summary": "None received."}]})
+    assert _hold(hub, ref)["status"] == "held" and step_state(hub, run, "prepare") == "done"
+
+
+def test_a_review_is_laid_out_only_with_the_inputs_it_has_no_row_for(quality):
+    """A review made with some inputs written keeps them, and gets a row only for each named input it has none for."""
+    hub = quality
+    _names_inputs(hub, ["feedback", "complaints", "audits"])
+    ref = _review(hub, inputs=[{"topic": "complaints", "summary": "Two received, both closed."}])
+    assert _inputs(hub, ref) == [("complaints", "Two received, both closed."), ("feedback", None), ("audits", None)]
+    run = open_run(hub, "qms-management-review", ref)
+    act = hub.pack.actions["qms.review-inputs"]
+    assert act(hub.engine, run, None, {}, hub.engine.automation_actor(run)) == {"inputs": 0}  # nothing more to lay out
+    assert len(_inputs(hub, ref)) == 3
+
+
+def test_a_practice_that_names_no_inputs_gets_none_laid_out_and_holds_a_review_to_the_rows_it_wrote(quality):
+    """A practice that names none (the clinic's pack) gets no rows laid out, and its review is held as before: once it
+    has inputs, each saying what it showed. What a row showed may wait while the review is prepared."""
+    hub = quality
+    rana = M(hub, "rana")
+    assert "qms" not in hub.practice
+    ref = _review(hub)
+    assert _inputs(hub, ref) == []
+    with refused("to move a management review to approval, fill in Inputs reviewed"):
+        _hold(hub, ref)
+    hub.update_record(rana, ref, {"inputs": [{"topic": "audits"}]})
+    with refused("each input the review covers says what it showed (not yet: Audits)"):
+        _hold(hub, ref)
+    hub.update_record(rana, ref, {"inputs": [{"topic": "audits", "summary": "One audit."}]})
+    assert _hold(hub, ref)["status"] == "held"
+
+
+def test_inputs_named_that_are_not_a_review_s_topics_say_so_and_the_review_is_not_held(quality):
+    """A setting that names what is not a topic of a review's inputs says so where it is read: the review is not held
+    unchecked."""
+    hub = quality
+    ref = _review(hub, inputs=[{"topic": "feedback", "summary": "Good."}])
+    _names_inputs(hub, ["feedback", "complaint-handling"])
+    with refused("[practice.qms] review_inputs_required: 'complaint-handling' is not a topic of a review's inputs"):
+        _hold(hub, ref)
+    _names_inputs(hub, "feedback")
+    with refused("[practice.qms] review_inputs_required is a list of the topics every review covers"):
+        _hold(hub, ref)
 
 
 # ------------------------------------------------------------------------------------------------ views

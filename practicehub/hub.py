@@ -38,6 +38,7 @@ from .models import default_model
 from .records import LocalRecordStore, RecordStore
 from .track import Track, hub_secret
 from . import decimals
+from . import expr
 
 RISK_ORDER = {"low": 0, "medium": 1, "high": 2}
 APPROVAL_WORKFLOW = "approval-notice"  # the home of a notice that a change waits for a policy owner's approval
@@ -5016,7 +5017,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def move_check_refusal(self, rt, ref: str, t: dict, rec: dict) -> str | None:
         """Why a move's checks (``[[lifecycle.transition.check]]``) refuse it for the record as it would be once
         moved, in the pack's words; None when they hold. The parts and the records pointing at it that a check reads
-        are read for the hub, whatever the mover may see: the refusal says only the check's message."""
+        are read for the hub, whatever the mover may see: the refusal says only the check's message. A check that
+        names code (``code``) is run as :meth:`code_check_problems` runs it, and says its own problems."""
         checks = t.get("check") or []
         if not checks:
             return None
@@ -5026,12 +5028,35 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         for key in sorted({k for c in checks for k in c.get("linked") or []}):
             tid, fname = key.split(".", 1)
             linked.setdefault(tid, {})[fname] = self._linked_for_check(ref, tid, fname)
-        ctx = schema.check_context(rt, rec, self.engine.now().date().isoformat(), parts, linked)
-        failed = [c["message"] for c in checks if not schema.check_holds(c, ctx)]
+        today = self.engine.now().date().isoformat()
+        ctx = schema.check_context(rt, rec, today, parts, linked)
+        failed = []
+        for c in checks:
+            if not c.get("code"):
+                if not schema.check_holds(c, ctx):
+                    failed.append(c["message"])
+            elif expr.holds(c.get("when"), ctx):  # while its when holds (none: always)
+                failed += self.code_check_problems(rt, c["code"], ctx["record"], today)
         if not failed:
             return None
         return (f"to move {schema.with_article(rt.label.lower())} to {rt.state_label(t['to']).lower()}: "
                 f"{'; '.join(failed)}")
+
+    def code_check_problems(self, rt, code: str, record: dict, today: str) -> list[str]:
+        """What a move's check that names code (``code = "<id>"``: ``CHECKS`` in a pack's or module's pack.py) says
+        does not hold of ``record`` (the record as it would be once moved, by its field names and as stored), in
+        words; [] when it holds. It is given ``hub`` (to read what the practice has on file: its settings, other
+        records), ``today`` and ``record_type`` (its type) when it takes them; it reads, never writes. It fails
+        closed: a check that is not loaded (its code waits for review, or nothing brings it) refuses the move."""
+        fn = (self.pack.checks if self.pack else {}).get(code)
+        if fn is None:
+            why = self.code_not_running("type", rt.id) if self.pack else None
+            return [f"it cannot be checked now ({code}): the code that checks it is not running"
+                    + (f" ({why})" if why else "")]
+        problems = fn(record, **packmod.taken(fn, hub=self, today=today, record_type=rt)) or []
+        if isinstance(problems, str):
+            problems = [problems]
+        return [str(p) for p in problems if p]
 
     def _parts_for_check(self, ref: str, pid: str) -> list[dict]:
         """A record's parts of type ``pid`` as a move's check reads them: each ``{record, signed}``, ``signed``

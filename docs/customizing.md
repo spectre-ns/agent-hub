@@ -122,7 +122,7 @@ type = "Complaint"
 topic = "complaints"                  # a topic of a review's figures: complaints, regulatory-reporting, product...
 measure = "complaints received"       # its words (else the type's plural): "complaints received in the period"
 # date: the date field that puts a record in the period (else the type's own date, or the day it was made)
-# by: the choice fields to count them by too (else the state each is in now)
+# by: the choice fields to count them by too (else the state each is in now, in its words: "..., now: Investigation")
 
 [[practice.qms.review_figures]]
 type = "AdverseEventReport"
@@ -133,6 +133,18 @@ by = ["regulator"]                    # "..., regulator: FDA", by the field's wo
 ```
 
 A type the practice does not have is passed over. A practice that names none gets the CAPA and audit figures alone.
+
+`review_inputs_required` names the inputs every management review covers, by the topics of a review's inputs. A review
+being prepared starts with a row for each, what it showed left to write, and it is not recorded as held until each
+says what it showed; the refusal names those that do not, in words. A practice that names none gets no rows laid out,
+and its reviews are held to the rows they have. The medical-device pack names the twelve inputs ISO 13485 5.6.2 asks for:
+
+```toml
+[practice.qms]
+review_inputs_required = ["feedback", "complaints", "regulatory-reporting", "audits", "processes", "product",
+                          "corrective-action", "preventive-action", "previous-reviews", "changes", "recommendations",
+                          "regulatory-requirements"]
+```
 
 ## 3. Agents: who they are and what they may do
 
@@ -489,6 +501,7 @@ Python lives:
 | `ACTIONS` | deterministic automations a workflow calls by name |
 | `PROVIDERS` | computed context for a piece of work |
 | `GUARDS` | hard rules on an answer, from a person or an agent |
+| `CHECKS` | hard rules on a move a condition cannot say, such as one that reads the practice's settings |
 | `STANDINS` | fixed answers, so demos and tests need no model |
 | `summarize`, `facts`, `register`, `demo` | labels, headline facts, registration and demo records |
 
