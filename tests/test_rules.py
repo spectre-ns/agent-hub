@@ -8678,8 +8678,9 @@ def _first(hub, rtype, **match) -> str:
 
 def test_what_a_member_may_not_do_is_each_move_once_with_the_reason_that_keeps_them_from_it(company):
     """Rule: the moves out of where a record is that a member may not make are each listed once (a move its workflow
-    makes along one edge, to one of several states, is one action; so are the type's own move only its workflow makes
-    and its workflow's edge to the same state, refused for the same reason), each with the reason that applies to
+    makes along one edge, to one of several states, is one action; so are the type's own move only its workflow makes,
+    in words no edge has, and its workflow's edge to the same state, refused for the same reason; two edges are two
+    actions, each in its own words, though they lead to the same state), each with the reason that applies to
     them, said to them: the ``not_by`` that keeps them off the step that makes it ("you reported it"), the role it
     needs, someone else holding it, or a check of the move that refuses it as the record is. "Only its workflow
     moves it" is said only where no step of its workflow is open there, or of where ``abandoned`` sends it if its
@@ -8737,6 +8738,13 @@ def test_what_a_member_may_not_do_is_each_move_once_with_the_reason_that_keeps_t
         assert free == [m["to"] for m in hub.transition_screen(me, doc)["may"]], who
         assert {o["t"]["label"]: o["why"] for o in options}["Send back for review"] == \
             "only its workflow moves it to in review"
+    # a complaint at its close, seen by whoever investigated it: a close and a close with a corrective action both
+    # lead to Closed, and are two actions, each said in its own words
+    from test_medical_device import _at_closing
+    complaint = _at_closing(hub)
+    assert may_not("ines", complaint) == [
+        (label, "you did 'Investigate the complaint': whoever did it does not also do this")
+        for label in ("Close", "Close, with a corrective action", "Decide reportability again")]
 
 
 def test_work_set_going_is_offered_only_to_people_it_would_let_take_it_and_a_barred_pick_is_refused(company):

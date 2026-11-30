@@ -217,8 +217,8 @@ def test_a_report_kept_to_its_regulators_deadline(company):
                           {**base, "regulator": "health-canada", "kind": "fda-30", "due": c["received"]})
 
 
-def test_a_complaint_closed_with_a_corrective_action_opens_one_raised_from_it(company):
-    hub = company
+def _at_closing(hub) -> str:
+    """A complaint decided not reportable and investigated by Ines (a corrective action is needed): at Closing."""
     omar, ines = hub.member("omar"), hub.member("ines")
     ref = _complaint(hub, _today(hub) - timedelta(days=2), summary="Mouthpiece cracked; no one hurt",
                      patient_involved=False, description="The mouthpiece cracked on unpacking. No one was hurt.")
@@ -231,6 +231,15 @@ def test_a_complaint_closed_with_a_corrective_action_opens_one_raised_from_it(co
     hub.engine.complete(ines, _item(hub, ref, "investigate")["id"], {
         "investigation": "Wall 0.9 mm at the crack.", "root_cause": "Mould wear on cavity 3.", "capa_needed": True,
         "reply": "Told the clinic and sent a replacement."})
+    return ref
+
+
+def test_a_complaint_closed_with_a_corrective_action_opens_one_raised_from_it(company):
+    import html
+    import re
+    hub = company
+    omar, ines = hub.member("omar"), hub.member("ines")
+    ref = _at_closing(hub)
     close = _item(hub, ref, "close-review")
     assert not hub.engine.eligibility(ines, close)[0]  # its investigator does not close it
     hub.engine.decide(omar, close["id"], "close-with-capa", "Cavity 3 is not yet being corrected.")
@@ -238,6 +247,12 @@ def test_a_complaint_closed_with_a_corrective_action_opens_one_raised_from_it(co
     capa = hub.read_record(omar, c["capa"])
     assert c["status"] == "closed" and capa["source"] == ref and capa["kind"] == "corrective"
     assert capa["title"] == "From complaint: Mouthpiece cracked; no one hurt" and "cavity 3" in capa["problem"]
+    # its map names the move it made, as History does: not "Close", the first of the two moves into Closed
+    page = _page(hub, "omar", f"/records/{ref}/workflow")
+    tags = [html.unescape(t) for t in re.findall(r'<g class="lc-tag route">.*?<text class="lc-name"[^>]*>([^<]+)<',
+                                                 page)]
+    assert tags[-1] == "Close, with a correctiv… ⚙2", tags
+    assert tags[-2] == "Investigated ⚙2"  # the type's own move in its edge's words runs that edge's automations
 
 
 def _page(hub, who, path):

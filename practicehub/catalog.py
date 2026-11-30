@@ -260,7 +260,8 @@ class CatalogMixin:
         """A type whose workflow is written as states and edges (``practicehub/states.py``) moves as that workflow
         says: its active version's edges are the type's moves by the workflow (each from the state it leaves to
         every state it can land in, each in its own words, so two edges between the same states are two moves; the
-        entry from any state), and its states' labels and tones are the type's.
+        entry from any state; the type's own move in an edge's words is that edge's, and says so: ``edge``), and its
+        states' labels and tones are the type's.
         The type says which values its state field takes, the moves people make by hand and where a record goes
         when its work is cancelled (``abandoned``); the workflow, the rest."""
         wf = self._own_workflow(rt)
@@ -303,6 +304,11 @@ class CatalogMixin:
                     continue
                 frm = (uncovered([e["from"]], to, e["label"]) if e["from"]
                        else uncovered([s for s in states if s != to], to))
+                if e["from"] and not frm:  # the type's own move in the edge's words is that edge's move
+                    said = next((t for t in moves if t["to"] == to and e["from"] in t["from"]
+                                 and t["by"] == "workflow" and t["label"] == e["label"]), None)
+                    if said is not None:
+                        said.setdefault("edge", e["id"])
                 if not frm:
                     continue
                 # the move the workflow makes between them is the first (``rt.transition``): this edge's says so too
