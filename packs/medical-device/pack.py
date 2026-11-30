@@ -120,6 +120,29 @@ def guard_draft(values, ctxview):
 GUARDS = {"complaint-triage": guard_triage, "mdr-draft": guard_draft}
 
 
+# ---- checks: what a move needs of records other than the one moved
+def check_risk_file_approved(record: dict, hub) -> list[str]:
+    """md.risk-file-approved, a check on a design project's transfer submitted for review: the risk management file
+    it names is approved, management having accepted its residual risk (ISO 14971 clause 9, before release), so no
+    design goes to production on a draft risk analysis (21 CFR 820.30(g)). The file is read for the hub: the refusal
+    says only its key and its state."""
+    raw = record.get("risk_file")
+    ref = raw.get("reference") if isinstance(raw, dict) else raw
+    rtype, _, rid = ref.partition("/") if isinstance(ref, str) else ("", "", "")
+    rf = hub.records.read(rtype, rid) if rid else None
+    if rf is None:
+        return ["name its risk management file, approved, before the transfer is reviewed"]
+    if rf.get("status") == "approved":
+        return []
+    rt = hub.record_type(rtype)
+    state = rt.state_label(rf.get("status")) if rt else rf.get("status")
+    return [f"its risk management file {hub.key_of(ref) or rf.get('title') or ref} is approved, its residual risk "
+            f"accepted by management, before the transfer is reviewed (now: {state})"]
+
+
+CHECKS = {"md.risk-file-approved": check_risk_file_approved}
+
+
 # ---- stand-ins: the answers the skills give without a model (the demo, the tests)
 def standin_triage(ctx):
     c = _run_record(ctx, "complaints", "Complaint")
