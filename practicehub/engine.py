@@ -1895,23 +1895,35 @@ class Engine:
         """What deciding ``step`` with ``outcome`` sets going: the steps whose condition reads a decision and would
         hold were it made, read as its move goes through (``_as_made``; each step that copies the decision,
         ``{{<step>.outcome}}``, given it too), less an update that would change nothing (``_changes_nothing``), which
-        the record's page does not tell once it runs either. What a decision dialog says follows it; the run itself is
-        not touched."""
+        the record's page does not tell once it runs either. A task with no outcomes (one way on) sets going what its
+        state's one edge carries, once it is the last of that state's work to finish; its answer, not typed yet, is
+        read as ``_as_made`` reads the outputs it makes. What a decision's or a task's dialog says follows it; the run
+        itself is not touched."""
         wf = self.hub.workflow(run["workflow_id"], run["version"])[0]
-        tag = "{{" + step.id + ".outcome"
-        given = {step.id: {"outcome": outcome}}
-        for s in wf.steps:  # a step that gathers decisions ("reviewed": {{review.outcome}}{{review-flagged.outcome}})
-            if s.kind == "automation" and tag in json.dumps(s.params, default=str):
-                given[s.id] = {"outcome": outcome}
-        cands = [s for s in wf.steps if s.id not in given and s.when and ".outcome" in s.when
-                 and any(g in s.when for g in given)]
-        live = self._as_made(cands, {**self._live_ctx(run), **given})
+        done = []
+        if not step.outcomes:
+            st = run["steps"].get(step.id) or {}
+            if step.for_each and st.get("each") and self.hub.db.items.count(
+                    {"_id": {"$in": st["each"]}, "status": {"$ne": "done"}}) > 1:
+                return []  # done once per person: the others' answers are still to come
+            given, done = {}, [step.id]
+            cands = [s for s in wf.steps if s.on_edge and step.id in (s.needs or [])
+                     and all(_finished(run["steps"].get(n) or {"state": ""}) for n in s.needs if n != step.id)]
+        else:
+            tag = "{{" + step.id + ".outcome"
+            given = {step.id: {"outcome": outcome}}
+            for s in wf.steps:  # a step that gathers decisions ("reviewed": {{review.outcome}}{{review-flagged.outcome}})
+                if s.kind == "automation" and tag in json.dumps(s.params, default=str):
+                    given[s.id] = {"outcome": outcome}
+            cands = [s for s in wf.steps if s.id not in given and s.when and ".outcome" in s.when
+                     and any(g in s.when for g in given)]
+        live = self._as_made(cands, {**self._live_ctx(run), **given}, done)
         out = []
         for s in cands:
             try:
-                if expr.holds(s.when, live) and not self._changes_nothing(run, s, live):
+                if self._holds_quietly(s.when, live) and not self._changes_nothing(run, s, live):
                     out.append(s)
-            except Exception:  # noqa: BLE001 - a condition over what is not there yet: it does not follow (yet)
+            except Exception:  # noqa: BLE001 - over what is not there yet: it does not follow (yet)
                 continue
         # written as states and edges: where the record lands, then the work waiting for it there
         for s in [s for s in out if s.on_edge and s.state]:
@@ -1934,15 +1946,16 @@ class Engine:
         rec = self.hub.records.read(*ref.split("/", 1)) if "/" in ref else None
         return bool(rec) and all(_blank(expr.lookup(rec, k)) for k in sets)
 
-    def _as_made(self, steps: list, ctx: dict) -> dict:
+    def _as_made(self, steps: list, ctx: dict, done=()) -> dict:
         """``ctx`` as the decision's move goes through, for ``outcome_follows``. Of ``steps`` (what it sets going, in
         order), each whose condition holds runs and makes its output, and the others make nothing; what is in an
         output is not known yet, so each part of one that a condition reads (``x.ok``) is taken as there (true) or
         not, whichever way the fewest steps divert the record from where its edge goes (a step with its own ``to``),
         trying first the ways with the most there. A step that runs only when an earlier one failed (``not x.ok``)
-        is then not said to follow, and one that runs only when it did is. What else they read (the record, the
-        run's earlier work) is read as it is."""
-        ids = {s.id for s in steps}
+        is then not said to follow, and one that runs only when it did is. ``done``: steps whose answer is being
+        given (a task with one way on), read the same way. What else they read (the record, the run's earlier work)
+        is read as it is."""
+        ids = {s.id for s in steps} | set(done)
         parts = []
         for s in steps:
             try:
@@ -1956,13 +1969,14 @@ class Engine:
 
         def made(absent) -> dict:
             out = {k: v for k, v in ctx.items() if k not in ids}
-            for s in steps:
-                if not self._holds_quietly(s.when, out):
+            for s in [*done, *steps]:
+                sid = s if isinstance(s, str) else s.id
+                if sid not in done and not self._holds_quietly(s.when, out):
                     continue
                 output = {}
                 for p in parts:
-                    sid, *path = p.split(".")
-                    if sid != s.id or any(".".join([sid, *path[:i]]) in absent for i in range(1, len(path) + 1)):
+                    pid, *path = p.split(".")
+                    if pid != sid or any(".".join([pid, *path[:i]]) in absent for i in range(1, len(path) + 1)):
                         continue
                     at = output
                     for k in path[:-1]:
@@ -1971,7 +1985,7 @@ class Engine:
                         at = at[k]
                     if not isinstance(at.get(path[-1]), dict):
                         at[path[-1]] = True
-                out[s.id] = output
+                out[sid] = output
             return out
 
         best, fewest = None, None

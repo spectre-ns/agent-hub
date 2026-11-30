@@ -463,6 +463,12 @@ same title and role in the same state. The person chosen gets whichever of the t
 people both ways allow are offered, and the others are listed with why: whoever wrote the record is not offered the
 approval by a second person, even when the move starts the run. Over the API, either work's key may carry the pick.
 
+A task with one way on (its state has one edge out, so it has no outcomes) is read the same way. Its "Done…" dialog
+lists what that edge carries, the move and the work where it lands, and asks who does that work. That holds once the
+task is the last of its state's work to finish; before then, finishing it sets nothing going, and the dialog lists
+nothing and asks no one. Its answer is not typed yet, so a `when` that reads it (`when = "qualify.value != null"`)
+is read as an automation's output is: taken as given, unless that would divert the record.
+
 The page refuses the transition until each piece of work has a person. The person is kept on the run until that work
 starts, even if an agent's step or a wait comes first, and is used once. A later pass asks again.
 

@@ -2258,9 +2258,10 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return self.layout(req, label, body, crumbs=crumbs)
 
     def page_answer(self, req, iid, *, kept: dict | None = None, error=None):
-        """A task's answer, as its own dialog: for one of its outcomes (``?outcome=``), what that sets going; the
-        step's fields, with a draft or what was typed before filled in; Done. Sent from the step's buttons
-        (``data-modal``) on the record's page or the step's own; posts to the item's complete."""
+        """A task's answer, as its own dialog: what it sets going (ended with one of its outcomes, ``?outcome=``, or
+        along its one way on) and who does that; the step's fields, with a draft or what was typed before filled in;
+        Done. Sent from the step's buttons (``data-modal``) on the record's page or the step's own; posts to the
+        item's complete."""
         me, eng = req["me"], self.hub.engine
         item = eng.item(iid)
         kept = kept or {}
@@ -2286,7 +2287,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                          and fieldmod.asked(f, outcome))  # only what this way of ending it asks
         label = self.outcome_word(step, outcome) if outcome else "Done"
         about = self.hub.run_title(me, run)
-        follows = eng.outcome_follows(run, step, outcome) if outcome else []
+        follows = eng.outcome_follows(run, step, outcome)  # one of its outcomes, or its one way on
         then = (f'<div class="card"><p class="muted">What follows</p><ul class="plain then">'
                 + "".join(f"<li>{e(s.title)}</li>" for s in follows) + "</ul></div>" if follows else "")
         hidden = (f'<input type="hidden" name="_back" value="{e(back)}">' if back else "") + \
