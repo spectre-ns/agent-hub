@@ -1044,6 +1044,40 @@ def test_modules_meet_at_the_record_a_capa_sends_its_documents_for_review(qualit
     assert hub.records.read("CAPA", capa["id"])["status"] == "closed"
 
 
+def test_a_task_field_s_default_is_read_from_the_run_as_it_is_now(quality):
+    """``default = "{{record.documents}}"`` on a task's field: what the record holds when the work is opened starts
+    the answer, and is the answer where none is given for it (an agent's that leaves it out); one given is the answer.
+    The CAPA's investigation names the documents it affects so, starting from those the CAPA names."""
+    hub = quality
+    rana = M(hub, "rana")
+    dref, draft = _doc(hub), f"Document/{hub.create_record(rana, 'Document', {'title': 'Cover rota'})['id']}"
+
+    def investigate(named):
+        capa = hub.create_record(rana, "CAPA", {"title": "Missed callback", "kind": "corrective", "problem": "P",
+                                                "documents": named})
+        ref = f"CAPA/{capa['id']}"
+        return ref, item_for(hub, [r for r in hub.engine.runs(record=ref) if r["workflow_id"] == "qms-capa"][0],
+                             "investigate")
+
+    ref, i = investigate([draft])
+    (f,) = [f for f in hub.engine.context(rana, i)["fields"] if f["name"] == "documents"]
+    assert f["default"] == [draft]                     # read, not the placeholder
+    hub.update_record(rana, ref, {"documents": [draft, dref]})
+    (f,) = [f for f in hub.engine.context(rana, i)["fields"] if f["name"] == "documents"]
+    assert f["default"] == [draft, dref]               # as the record is now, not as it was when the work began
+    hub.engine.claim(rana, i)
+    hub.engine.complete(rana, i, {"root_cause": "R", "plan": "P"})   # none given: what the CAPA names
+    assert hub.records.read(*ref.split("/"))["documents"] == [draft, dref]
+    assert hub.records.read(*dref.split("/"))["status"] == "draft"  # opened for revision as the plan is agreed
+
+    ref, i = investigate([])
+    hub.engine.claim(rana, i)
+    with pytest.raises(Invalid):                       # only a document is one to name
+        hub.engine.complete(rana, i, {"root_cause": "R", "plan": "P", "documents": [ref]})
+    hub.engine.complete(rana, i, {"root_cause": "R", "plan": "P", "documents": [draft]})  # given: the answer
+    assert hub.records.read(*ref.split("/"))["documents"] == [draft]
+
+
 def test_a_module_needs_the_modules_it_builds_on(hub):
     with pytest.raises(Invalid):
         install(hub, "qms")

@@ -1,6 +1,7 @@
 """Quality. Its workflows link a CAPA to document control, and an audit's findings to the CAPAs they open, by
 themselves (``for_each``); the actions here count the quality records a management review covers and lay out the
-inputs the practice has every review cover, and its one check holds a review to those inputs as it is held."""
+inputs the practice has every review cover, and its one check holds a review to those inputs as it is held. Its
+provider offers a CAPA's investigation the controlled documents to name as affected."""
 
 from datetime import date, datetime
 
@@ -291,6 +292,26 @@ def act_review_inputs(engine, run, step, params, actor):
 
 ACTIONS = {"qms.review-figures": act_review_figures, "qms.review-inputs": act_review_inputs}
 CHECKS = {"qms.review-inputs": check_review_inputs}
+
+
+# ------------------------------------------------------------------------------------------- a CAPA's documents
+def provide_documents(engine, run, step, member):
+    """The controlled documents a CAPA's investigation may name as affected: each one the member reads, by its title,
+    but one taken out of use (obsolete). Those the CAPA names already are always offered, so none is dropped."""
+    hub = engine.hub
+    rtype, _, rid = str(run.get("record") or "").partition("/")
+    named = [_ref(v) for v in ((hub.records.read(rtype, rid) if rid else None) or {}).get("documents") or []]
+    out = []
+    for t in hub.concrete(["Document"]):
+        if hub.may_read(member, t):
+            out += [{"value": f"{t}/{d['id']}", "label": hub.title(d)}
+                    for d in sorted(hub.records.search(t, limit=None), key=hub.title)
+                    if d.get("status") != "obsolete" or f"{t}/{d['id']}" in named]
+    have = {c["value"] for c in out}
+    return out + [{"value": r, "label": r} for r in named if r and r not in have]
+
+
+PROVIDERS = {"controlled-documents": provide_documents}
 
 
 # ------------------------------------------------------------------------------------------------------------ demo

@@ -432,6 +432,38 @@ def test_a_review_s_attendees_are_each_ticked_and_saving_keeps_every_one(quality
     assert 'value="2026-06-30"' in re.search(r'<input type="date" name="held_on"[^>]*>', screen).group(0)  # its own
 
 
+def test_a_capa_s_investigation_names_the_documents_it_affects_in_its_own_dialog(quality, server):
+    """The investigation's dialog asks which controlled documents the action changes, offering each one in use and
+    ticking those the CAPA names already: every one ticked is named on the CAPA, and each in force is opened for
+    revision as the plan is agreed (it once asked for the root cause and the plan only, so a document had to be named
+    by editing the CAPA first)."""
+    hub = quality
+    rana = M(hub, "rana")
+    sop = hub.records.search("Document", limit=None)[0]
+    dref = f"Document/{sop['id']}"
+    draft = f"Document/{hub.create_record(rana, 'Document', {'title': 'Cover rota'})['id']}"
+    assert sop["status"] == "approved"
+    capa = hub.create_record(rana, "CAPA", {"title": "Missed callback", "kind": "corrective", "problem": "P",
+                                            "documents": [draft]})
+    ref = f"CAPA/{capa['id']}"
+    iid = item_for(hub, open_run(hub, "qms-capa", ref), "investigate")
+    tok = token(hub, "rana")
+    code, page = call(server, "GET", f"/items/{iid}/answer", tok)
+    assert code == 200 and "Documents affected" in page
+    ctl = page.split('name="documents"', 1)[1].split("</fieldset>", 1)[0].split("</select>", 1)[0]
+    assert 'type="checkbox"' in ctl or "multiple" in ctl, ctl[:300]
+    assert re.findall(r'value="(Document/[\w-]+)" (?:checked|selected)', ctl) == [draft]  # the CAPA's, ticked
+    assert f'value="{dref}"' in ctl and sop["title"] in ctl  # each one in use offered, by its title
+    hub.engine.claim(rana, iid)
+    code, _ = call(server, "POST", f"/items/{iid}/complete", tok, form=[
+        ("_dialog", "1"), ("root_cause", "No cover named"), ("plan", "Name cover in the SOP"),
+        ("documents", ""), ("documents", draft), ("documents", dref)])
+    assert code == 303
+    rec = hub.records.read("CAPA", capa["id"])
+    assert rec["status"] == "actions" and rec["documents"] == [draft, dref]  # every one ticked, not the last
+    assert hub.records.read("Document", sop["id"])["status"] == "draft"  # in force: opened for revision
+
+
 def test_a_management_review_sent_back_is_prepared_again(quality):
     hub = quality
     rana, noor = M(hub, "rana"), M(hub, "noor")

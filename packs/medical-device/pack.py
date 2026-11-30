@@ -676,12 +676,12 @@ def _audit_and_review(hub, docs):
     # them to read it (Omar has, Ines has not yet). The CAPA waits for its verification: did the action work?
     ines, sop = hub.member("ines"), docs["complaints"]
     (capa,) = [_ref("CAPA", c) for c in hub.records.search("CAPA", limit=None) if c.get("source") == audit]
-    hub.update_record(ines, capa, {"owner": "ines", "documents": [sop]})
+    hub.update_record(ines, capa, {"owner": "ines"})
     _complete(hub, "ines", capa, "investigate", {
         "root_cause": "SOP-110 says the record tells what the complainant was told, but not when that is written or "
                       "who checks it: two complaints went to investigation without it.",
         "plan": "Revise SOP-110: the reply is written on the complaint before it is investigated, and one with no "
-                "reply yet says so."})
+                "reply yet says so.", "documents": [sop]})
     hub.update_record(ines, sop, {
         "body": "Every complaint is entered the day it is received, read, decided for reporting by regulatory affairs, "
                 "investigated, and closed by quality. What the complainant was told, and when, is written on the "
