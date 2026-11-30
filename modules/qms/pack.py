@@ -13,7 +13,9 @@ def summarize(rec: dict) -> str:
     if kind == "CAPA":
         return f"{rec.get('kind', '').capitalize()} action: {rec.get('title', '')}"
     if kind in SUMMARIES:
-        return f"{SUMMARIES[kind]}: {rec.get('title', '')}"
+        title = str(rec.get("title") or "")
+        # a title that already says what it is ("Management review, 2026 second half") does not say it twice
+        return title if title.lower().startswith(SUMMARIES[kind].lower()) else f"{SUMMARIES[kind]}: {title}"
     return ""
 
 

@@ -321,8 +321,10 @@ class MovesMixin:
                 continue
             data = v["data"]
             mv = moves.get(e["seq"])
+            # nothing for nothing (none, "", [] or {} for another of them) is no change
+            same = lambda a, b: a == b or (a in (None, "", [], {}) and b in (None, "", [], {}))  # noqa: E731
             changed = [f for f in fields if prev is not None
-                       and schema.first(data, f["path"]) != schema.first(prev, f["path"])]
+                       and not same(schema.first(data, f["path"]), schema.first(prev, f["path"]))]
             seen_ = [f for f in changed if top(f) not in gone]
             row = {"seq": e["seq"], "at": v["at"], "actor": v["actor"], "cause": e.get("cause"),
                    "unread": len(seen_) < len(changed), "hide": None, "comment": v.get("comment") or None}
@@ -340,6 +342,9 @@ class MovesMixin:
                 row.update(kind="edit", changed=[], hide=self._classes_of(rt, changed), comment=None)
             elif changed:
                 row.update(kind="edit", changed=[f["label"] for f in seen_])
+            elif e.get("run_id") and not row["comment"]:  # a workflow's write of nothing new says nothing
+                prev = data
+                continue
             else:
                 row.update(kind="same")
             out.append(row)

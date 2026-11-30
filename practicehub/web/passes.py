@@ -18,7 +18,7 @@ from __future__ import annotations
 import difflib
 import html
 
-from .. import schema
+from .. import decimals, schema
 from ..visibility import Viewer
 
 e = html.escape
@@ -78,6 +78,11 @@ class PassPages:
         when = f" on {self._at(ended['at'])}" if ended.get("at") else ""
         return (f" · ended at {e(ended['title'])}: <b>{e(self.human(ended['outcome']))}</b> by "
                 f"{e(self.member_name(ended['by']) or 'the workflow')}{when}")
+
+    @staticmethod
+    def _ordinal(n: int) -> str:
+        """2nd, 3rd, 11th, 21st."""
+        return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
     def _pass_number(self, run: dict) -> int:
         return len(self._pass_runs(run)) if run.get("record") else 1
@@ -169,8 +174,8 @@ class PassPages:
         for f in rt.fields:
             if f["name"] == lc.get("field") or "*" in f["path"]:
                 continue
-            old = self._field_text(base["data"], f)
-            new = self._field_text(rec, f)
+            old = self._field_text(base["data"], f, rt)
+            new = self._field_text(rec, f, rt)
             if old == new:
                 continue
             lines = list(difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=1))[2:]
@@ -184,13 +189,42 @@ class PassPages:
         return (f'<details class="card" open><summary><b>What changed since {e(label)}</b></summary>'
                 f'<dl>{"".join(changes)}</dl></details>')
 
-    @staticmethod
-    def _field_text(rec: dict, f) -> str:
+    def _field_text(self, rec: dict | None, f, rt=None) -> str:
+        """A field's value as lines of words, for its history and what changed in it: each value (each row of a table)
+        on a line; a reference by its key and title, a member by name, a choice in words, a number as written, yes or
+        no. The lifecycle's own field stays its code (the caller says it in the lifecycle's words)."""
+        from ..views import ref_words
+        if rec is None:
+            return ""
+        me = self.reader() if hasattr(self, "reader") else None
+        state = (rt.lifecycle or {}).get("field") if rt is not None else None
+
+        def word(g, x) -> str:
+            if isinstance(x, bool):
+                return "Yes" if x else "No"
+            if isinstance(x, decimals.Decimal):
+                return decimals.words(x)
+            if g.get("type") == "member" and isinstance(x, str):
+                return self.member_name(x.removeprefix("member:")) or x
+            if g.get("type") == "choice" and g.get("name") != state and isinstance(x, (str, int)):
+                return self._choice_label(g, x)
+            ref = schema.ref_of(x)
+            if ref and (isinstance(x, dict) or schema.REF_TEXT.fullmatch(x)):
+                return str(ref_words(self.hub, me, ref)) if me else ref
+            if isinstance(x, dict):
+                return schema.words(x)
+            return x if isinstance(x, str) else str(x)
+
         vals = [v for v in schema.get(rec, f["path"]) if v not in (None, "", [], {})]
         out = []
         for v in vals:
+            if f.get("type") == "table" and isinstance(v, list):  # a row a line: "No. 1 · Clause 7.4 · Grade Minor"
+                out += [" · ".join(f"{c['label']} {word(c, x)}" for c in f.get("columns") or []
+                                   for x in [schema.first(row, c["path"])] if x not in (None, "", [], {}))
+                        for row in v if isinstance(row, dict)]
+                continue
             for x in (v if isinstance(v, list) else [v]):
-                out.append(x if isinstance(x, str) else str(schema.ref_of(x) or x))
+                out.append(word(f, x))
         return "\n".join(out)
 
     # ------------------------------------------------------------------------------------------ waits and blocks
@@ -301,7 +335,10 @@ class PassPages:
             return e(m["name"]) if m else "the hub"
 
         def short(t):
-            return t if len(t) <= 160 else t[:157] + "…"
+            """Its words, each line cut at 160 characters, a dozen lines at most (a table's rows, a list's values)."""
+            lines = t.split("\n")
+            cut = [x if len(x) <= 160 else x[:157] + "…" for x in lines[:12]] + (["…"] if len(lines) > 12 else [])
+            return "<br>".join(e(x) for x in cut)
 
         lc = rt.lifecycle or {}
         rows = []  # (at, html)
@@ -312,20 +349,20 @@ class PassPages:
             for f in rt.fields:
                 if "*" in f["path"]:
                     continue
-                new = self._field_text(v["data"], f)
-                old = self._field_text(prev, f) if prev is not None else ""
+                new = self._field_text(v["data"], f, rt)
+                old = self._field_text(prev, f, rt) if prev is not None else ""
                 if new == old:
                     continue
                 if f["name"] == lc.get("field"):
                     old, new = (rt.state_label(old) if old else ""), (rt.state_label(new) if new else "")
                 if prev is None:
-                    said.append(f"<li>{e(f['label'])}: <b>{e(short(new))}</b></li>")
+                    said.append(f"<li>{e(f['label'])}: <b>{short(new)}</b></li>")
                 elif not new:
-                    said.append(f"<li>{e(f['label'])} cleared (was {e(short(old))})</li>")
+                    said.append(f"<li>{e(f['label'])} cleared (was {short(old)})</li>")
                 elif not old:
-                    said.append(f"<li>{e(f['label'])} set to <b>{e(short(new))}</b></li>")
+                    said.append(f"<li>{e(f['label'])} set to <b>{short(new)}</b></li>")
                 else:
-                    said.append(f"<li>{e(f['label'])}: {e(short(old))} → <b>{e(short(new))}</b></li>")
+                    said.append(f"<li>{e(f['label'])}: {short(old)} → <b>{short(new)}</b></li>")
             what = "Made" if prev is None else "Changed"
             note = f'<p class="muted">“{e(v["comment"])}”</p>' if v.get("comment") else ""
             body = (f'<ul class="plain">{"".join(said)}</ul>' if said

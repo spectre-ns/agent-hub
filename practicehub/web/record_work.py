@@ -65,8 +65,12 @@ class RecordWork:
                 tone = self.TONE_CLASS.get(here.get("tone") or "", "default")
                 status[0] = f'<span class="loz {tone}">{e(here.get("label") or run["at"])}</span>'
             n = self._pass_number(run)
-            if n > 1:
-                status.append(f'<span class="rs-item">pass {n}</span>')
+            if n > 1:  # walked again: in words, and how the time before ended
+                ended = self._pass_ending(me, self._pass_runs(run)[-2])
+                how = (f"; the time before ended at {ended['title']}: {self.human(ended['outcome']).lower()}"
+                       if ended else "")
+                status.append(f'<span class="rs-item" title="{e(f"{wf.title}, walked {n} times on this record{how}")}">'
+                              f'{e(wf.title)}, {e(self._ordinal(n))} time</span>')
             for sid, sst in (run.get("steps") or {}).items():
                 if (sst or {}).get("state") != "failed":
                     continue

@@ -20,7 +20,9 @@ name = "Quality"
 #  it opens a CAPA for each major or minor nonconformity, linked back to it; top management approves a review's
 #  outputs. A CAPA says where it was raised from (source, optional). Roles internal-auditor and top-management. Their
 #  findings, inputs and outputs are tables, so the module needs core 1.1.
-version = "6"
+# 7: an audit or a review whose title already says what it is ("Management review, 2026 second half") is named by
+#  its title alone, not "Management review: Management review, ...".
+version = "7"
 changes = """Internal audits and management reviews. An internal audit (AUD) has its scope, the controlled documents it
 audits against, its lead auditor and auditee (never the same person) and its findings, one row each, graded major,
 minor, observation or opportunity; the lead auditor signs its report, and closing it opens a CAPA for each major or
@@ -28,7 +30,8 @@ minor nonconformity, linked back to the audit, and plans the next audit of its s
 management review (MR) covers a period: its inputs, the CAPA and audit figures counted for that period, and its outputs
 (each decision with its owner and due date), approved and signed by top management. A CAPA gains an optional Raised
 from, naming the record it came from. New roles: internal auditor and top management; a new view, Audits and reviews.
-Nothing is removed: version 5's records carry over."""
+Nothing is removed: version 5's records carry over. One whose title already says what it is is named by that title,
+not by its kind twice."""
 summary = "Corrective and preventive actions linked to the controlled documents they change, internal audits and management reviews."
 shortcuts = ["CAPA", "Audit", "ManagementReview"]
 requires = ["dms"]

@@ -1864,7 +1864,11 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             rec = self.records.read(rtype, rid)
         except Exception:  # noqa: BLE001
             rec = None
-        return f"{base}: {self.short_title(rec)}" if rec else base
+        if not rec:
+            return base
+        short = self.short_title(rec)
+        # a title that already starts with what the work is ("Internal audit: purchasing") does not say it twice
+        return short if base and short.lower().startswith(base.lower()) else f"{base}: {short}"
 
     def _own_record_name(self, member: dict, ref: str) -> str:
         """What a run walking ``ref`` is called: its type's label and the record's short title ("Lab result HbA1c
@@ -4780,6 +4784,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 for a in authors:
                     if a != member.get("id") and not self.may_write(self.member(a), rtype):
                         raise Denied(f"{a} may not write {rtype} records")
+            if ((run_id is not None or member.get("kind") == "automation") and not moved and _signature is None
+                    and not (comment and comment.strip()) and not named and not clashes
+                    and {k: v for k, v in after.items() if k != "meta"} == {k: v for k, v in before.items() if k != "meta"}):
+                return self.redact(member, before)  # a workflow's write that changes nothing writes nothing
             rec = self.records.update(rtype, rid, after)  # a store replaces the record: store what was validated
             for blob in named:
                 self.db.note_file(blob, records=ref)
@@ -5260,7 +5268,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             out.append({"seq": e["seq"], "at": e["at"], "by": e["actor"], "name": who["name"] if who else e["actor"],
                         "meaning": sg.get("meaning"), "version": sg.get("version"), "comment": d.get("comment", ""),
                         "outcome": (sg.get("decision") or sg.get("outcome")) if gate else None,
-                        "run": sg.get("run") if gate else None,
+                        "run": sg.get("run") if gate else None, "step": d.get("step") if gate else None,
                         "current": current,
                         "valid": self.track.verify_signature({**e, "data": d})})
         for a in self.db.events.find({"action": "record.attested", "subject": ref}, sort=[("seq", DESC)]):
@@ -5278,7 +5286,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 current = bool(later) and all(v["run_id"] == a["run_id"] for v in later)
             out.append({"seq": g["seq"], "at": g["at"], "by": g["actor"], "name": who["name"] if who else g["actor"],
                         "meaning": sg.get("meaning"), "version": d.get("version"), "comment": gd.get("comment", ""),
-                        "outcome": sg.get("outcome"), "run": a["run_id"], "current": current,
+                        "outcome": sg.get("outcome"), "run": a["run_id"], "step": gd.get("step"), "current": current,
                         "attested": a["seq"], "valid": self.track.verify_signature({**g, "data": gd})})
         out.sort(key=lambda x: x["seq"], reverse=True)
         return out

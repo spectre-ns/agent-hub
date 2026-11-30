@@ -84,6 +84,16 @@ def text(d: Decimal) -> str:
     return format(d, "f")
 
 
+def words(d: Decimal) -> str:
+    """As a person writes it, for reading on a page or in a title: a value kept to two places (an amount of money)
+    keeps both, 12.30; any other drops the zeros that only pad its places, 200 (kept as 200.000), 2.5, 0.005. What
+    travels out of the hub (``text``) is still exact."""
+    if not isinstance(d, Decimal) or not d.is_finite() or d.as_tuple().exponent == -2:
+        return text(d) if isinstance(d, Decimal) else str(d)
+    s = text(d)
+    return s.rstrip("0").rstrip(".") if "." in s else s
+
+
 def example(scale: int) -> str:
     """How a value of a field with ``scale`` places is written: 1234.50."""
     return "1234" + ("." + "5" + "0" * (scale - 1) if scale else "")

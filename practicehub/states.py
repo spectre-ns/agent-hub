@@ -238,6 +238,12 @@ def _automations(table: dict, where: str, problems: list[str]) -> list:
     return list(do)
 
 
+def made_by_workflow(sid) -> bool:
+    """Whether a step is one the workflow makes for itself (``<edge>--to``, ``<state>--route``, ``<step>--failed``):
+    how the engine moves the record along an edge, not work anyone reads as a step of its own."""
+    return "--" in str(sid or "")
+
+
 def _plain_id(what: str, sid, problems: list[str]) -> None:
     """Ids with a double dash are the ones the workflow makes for its own steps (``<edge>--to``): none is written."""
     if "--" in str(sid or ""):

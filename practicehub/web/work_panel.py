@@ -15,7 +15,8 @@ from __future__ import annotations
 import html
 import re
 
-from .. import schema
+from .. import clock, schema
+from ..states import made_by_workflow
 from ..visibility import Viewer
 
 e = html.escape
@@ -31,10 +32,19 @@ class WorkPanel:
 
     # ------------------------------------------------------------------------------------------ the panel
     def open_runs(self, me, ref: str) -> list[tuple[dict, object]]:
-        """The running work about this record that has a workflow (a mention or an unhandled event has none)."""
+        """The running work about this record that has a workflow (a mention or an unhandled event has none): the
+        work walking it, or about it, as its subject (a visit's work on the patient's chart) or as what it was
+        started with (a review of a lab result). Not work that only read it along the way (a policy in force that
+        another record's step looked up): that is the other record's work, on that record's page."""
+        from ..engine import refs_in
         viewer = Viewer(self.hub, me)
         out = []
-        for run in self.hub.engine.runs(mentions=ref, status="running", limit=50):
+        for run in self.hub.engine.runs(mentions=ref, status="running", limit=200):
+            if ref not in (run.get("record"), run.get("subject")) \
+                    and ref not in refs_in((run.get("ctx") or {}).get("input")):
+                continue
+            if len(out) >= 50:
+                break
             wf = viewer.workflow_of_run(run["id"])
             if wf is not None:
                 out.append((run, wf))
@@ -252,9 +262,10 @@ class WorkPanel:
         except Exception:  # noqa: BLE001 - a role since removed
             return role
 
-    def _step_facts(self, run: dict, s, item: dict | None, rt) -> list[str]:
+    def _step_facts(self, run: dict, s, item: dict | None, rt, *, shaped: bool = False) -> list[str]:
         """Who holds a step now, when it is due and who is told when it is late, whatever its state: a stopped step
-        keeps its role, its due time and its escalation, and says who is fixing it."""
+        keeps its role, its due time and its escalation, and says who is fixing it. ``shaped``: of a workflow of
+        states and edges, where the state it puts the record in is said with the ways on, not here."""
         from .server import duration_text
         sst = run["steps"].get(s.id) or {}
         out = []
@@ -276,11 +287,12 @@ class WorkPanel:
             out.append(f'<span class="muted">for</span> {e(self._role_name(s.role))}')
         if not live and s.due:
             due = (item or {}).get("due_at") if item and item.get("step_id") == s.id else None
-            out.append(f'<span class="badge due" title="due {e(due)}">Due {e(due[:16].replace("T", " "))}</span>'
+            when = clock.shown(due, self.hub.engine.zone()) if due else ""  # the track's UTC, in the practice's zone
+            out.append(f'<span class="badge due" title="due {e(due)}">Due {e(when)}</span>'
                        if due else f'<span class="muted">due within {e(duration_text(s.due))}</span>')
         if s.escalate_to:
             out.append(f'<span class="muted">late: {e(self._role_name(s.escalate_to))} is told</span>')
-        if s.state and rt is not None and rt.lifecycle:
+        if s.state and rt is not None and rt.lifecycle and not shaped:
             out.append(f'<span class="muted">puts it in</span> {e(rt.state_label(s.state))}')
         return out
 
@@ -295,6 +307,28 @@ class WorkPanel:
             who = f" · {self._role_name(s.role)}" if s.role else ""
             out.append(f"{s.title}{who}{label}")
         return out
+
+    def _ways_on(self, wf, run: dict, rt, viewer: Viewer) -> list[str]:
+        """Where a record walked by a workflow of states and edges can go from where it is now: each edge out, by
+        its label and the state it leads to ("Disposition proposed, to Disposition"). None to a member who may not
+        read what the workflow reads (which way it may go would say something of it)."""
+        if not viewer.full(wf):
+            return []
+        at = run.get("at")
+        ref = str(run.get("record") or "")
+        if not at and rt is not None and rt.lifecycle and "/" in ref:
+            rec = self.hub.records.read(*ref.split("/", 1))
+            at = schema.first(rec, rt.lifecycle["path"]) if rec else None
+        words = {x["id"]: x.get("label") or x["id"] for x in wf.shape.get("states") or []}
+        out = []
+        for x in wf.shape.get("edges") or []:
+            if not at or x.get("from") != at:
+                continue
+            to = (rt.state_label(x["to"]) if rt is not None and rt.lifecycle and x["to"] in rt.states()
+                  else words.get(x["to"], self.human(x["to"])))
+            label = x.get("label") or to
+            out.append(label if label.lower() == to.lower() else f"{label}, to {to}")
+        return list(dict.fromkeys(out))
 
     def _record_state(self, me, run: dict, rt, ref: str) -> str:
         """The state of the record a run walks, in words, when the card is not on that record's own page (a visit's
@@ -334,9 +368,13 @@ class WorkPanel:
             rt = self.hub.record_type(str(run.get("record") or "").split("/", 1)[0]) if run.get("record") else None
         except Exception:  # noqa: BLE001 - a type since removed
             rt = None
+        # written as states and edges: the steps the workflow makes for itself (moving the record along an edge,
+        # choosing a way out) are how the engine works, not work to list; where it can go next is its edges
+        shaped = bool((getattr(wf, "shape", None) or {}).get("states"))
         cond = viewer.conditional(wf)  # a step under a condition that has not run: if needed, not surely to come
         states = [(s, "if-needed" if x == "pending" and s.id in cond else x)
-                  for s in wf.steps for x in [viewer.step_state(wf, run, s.id)]]
+                  for s in wf.steps if not (shaped and made_by_workflow(s.id))
+                  for x in [viewer.step_state(wf, run, s.id)]]
         seen = [(s, x) for s, x in states if x is not None]
         hidden = [s for s, x in states if x is None]
         now_steps = [s for s, x in seen if x in ("active", "waiting", "failed", "queued", "running")]
@@ -360,7 +398,7 @@ class WorkPanel:
                 bits.append('<span class="muted">waiting</span>')
             elif sst.get("state") in ("queued", "running"):
                 bits.append(f'<span class="loz inprogress">{e(STEP_WORDS[sst["state"]])}</span>')
-            bits += self._step_facts(run, s, item, rt)
+            bits += self._step_facts(run, s, item, rt, shaped=shaped)
             if sst.get("state") == "waiting":  # a wait over several records: each, where it is, who has it
                 bits.append(self._wait_records_html(me, run, s))
             elif item and item.get("step_id") == s.id:  # nobody may take it: who is kept out, and why
@@ -374,8 +412,9 @@ class WorkPanel:
             now_html += self._hidden_now(run, hidden)
         if not now_html:
             now_html.append('<li class="muted">Between steps</li>')
-        ahead = self._next_steps(wf, run, {s.id for s in now_steps}, rt, {s.id for s, _ in seen}) \
-            if not hidden_now else []
+        ahead = ([] if hidden_now else
+                 self._ways_on(wf, run, rt, viewer) if shaped else
+                 self._next_steps(wf, run, {s.id for s in now_steps}, rt, {s.id for s, _ in seen}))
         next_html = (f'<div class="wnow"><span class="k">Next</span><ul class="plain">'
                      + "".join(f"<li>{e(t)}</li>" for t in ahead) + "</ul></div>") if ahead else ""
         # the strip: each step it shows, in the workflow's order; the ones the member may not see as one
@@ -400,6 +439,12 @@ class WorkPanel:
         summary = " · ".join(p for p in [f"{n['done']} done" if n["done"] else "",
                                          f"{n['todo']} still to come" if n["todo"] else "",
                                          f"{n['maybe']} if needed" if n["maybe"] else ""] if p)
+        # a workflow of states and edges is read by where the record is and where it can go (above); its steps,
+        # each automation and branch of every edge, are on the record's own page
+        strip = "" if shaped else (
+            f'<ol class="wstrip" aria-hidden="true">{"".join(segs)}</ol>'
+            f'<details class="wsteps"><summary>{e(summary or "Steps")}</summary><ol class="plain">{"".join(rows)}'
+            f'</ol></details>')
         # the run's one item: its key, and how many of its parts (child items) are still open
         key = ""
         if run.get("item"):
@@ -414,10 +459,7 @@ class WorkPanel:
         return (f'<article class="wcard">'
                 f'<div class="wcard-head"><a href="{e(self.run_href(run))}">{e(title)}</a>{key}{state}</div>'
                 f'<div class="wnow"><span class="k">Now</span><ul class="plain">{"".join(now_html)}</ul></div>'
-                f'{next_html}'
-                f'<ol class="wstrip" aria-hidden="true">{"".join(segs)}</ol>'
-                f'<details class="wsteps"><summary>{e(summary or "Steps")}</summary><ol class="plain">{"".join(rows)}'
-                f'</ol></details>{act}</article>')
+                f'{next_html}{strip}{act}</article>')
 
     # ------------------------------------------------------------------------------------------ the lifecycle
     def page_record_workflow(self, req, rtype, rid):

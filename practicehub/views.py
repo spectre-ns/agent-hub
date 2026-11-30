@@ -650,45 +650,64 @@ def _value(row: dict, path: str):
     return v
 
 
+def ref_words(hub, member: dict, raw):
+    """A reference in a cell: a member by name; a record by its key and title (REQ-3 Weighs under 120 g) when the
+    member may read its type, else as it is."""
+    ref = schema.ref_of(raw)
+    if not ref or "/" not in ref:
+        return raw
+    t, _, rid = ref.partition("/")
+    if t in hub.member_types():
+        try:
+            return hub.member(rid)["name"]
+        except Exception:  # noqa: BLE001 - gone: its reference
+            return ref
+    rec = hub.records.read(t, rid) if hub.record_type(t) and hub.may_read(member, t) else None
+    if not rec:
+        return ref
+    key = hub.key_of(ref)
+    return f"{key} {hub.short_title(rec)}" if key else hub.short_title(rec)
+
+
 def _words_value(hub, member: dict, rtype: str | None):
-    """A records widget's cell: a reference by its record's title (when the member may read it), a member by name;
-    any other value as ``_value`` gives it."""
+    """A records widget's cell: a reference by its record's key and title (when the member may read it), a member by
+    name, a choice or state in words, each of a list so; any other value as ``_value`` gives it."""
     rt = hub.record_type(rtype) if rtype else None
+
+    def one(f: dict, v):
+        """One value of ``f`` in words."""
+        if v in (None, ""):
+            return v
+        if f["type"] == "choice":  # a code in words (AMB: "In clinic")
+            if rt.lifecycle and f["path"] == rt.lifecycle["path"] and hasattr(rt, "state_label"):
+                return rt.state_label(v)  # a state in the lifecycle's words
+            words = schema.choice_words(f, v)  # a code without a label as words: new-concern -> New concern
+            return schema.state_words(words) if words == str(v) and re.fullmatch(r"[a-z][a-z0-9_-]*", words) else words
+        if f["type"] == "member":
+            mid = str(v).removeprefix("member:")
+            try:
+                return hub.member(mid)["name"]
+            except Exception:  # noqa: BLE001 - gone: its id
+                return mid
+        if f["type"] == "reference":
+            return ref_words(hub, member, v)
+        return v
 
     def value(row: dict, path: str):
         f = rt.field(path) if rt else None
         if f is None and rt:
             f = next((g for g in rt.fields if g["path"] == path), None)
-        if f is not None and f["type"] == "choice":  # a code in words (AMB: "In clinic")
-            v = _value(row, f["path"])
-            if v in (None, ""):
-                return v
-            if rt.lifecycle and f["path"] == rt.lifecycle["path"] and hasattr(rt, "state_label"):
-                return rt.state_label(v)  # a state in the lifecycle's words
-            words = schema.choice_words(f, v)  # a code without a label as words: new-concern -> New concern
-            return schema.state_words(words) if words == str(v) and re.fullmatch(r"[a-z][a-z0-9_-]*", words) else words
-        if f is None or f["type"] not in ("reference", "member"):
-            return _value(row, f["path"] if f else path)
+        if f is None:
+            return _value(row, path)
+        # a list: each of its values as its item's field says (``requirements`` of ``requirements.*``, or a list field)
+        item = f if f.get("list") else next((g for g in rt.fields if g["path"] == f["path"] + ".*"), None)
         raw = schema.first(row, f["path"])
-        if raw in (None, ""):
-            return None
-        if f["type"] == "member":
-            mid = str(raw).removeprefix("member:")
-            try:
-                return hub.member(mid)["name"]
-            except Exception:  # noqa: BLE001 - gone: its id
-                return mid
-        ref = schema.ref_of(raw)
-        if not ref or "/" not in ref:
+        if item is not None and isinstance(raw, list):
+            said = [one(item, x) for x in raw]
+            return ", ".join(str(x) for x in said if x not in (None, "")) or None
+        if f["type"] not in ("reference", "member", "choice"):
             return _value(row, f["path"])
-        t, _, rid = ref.partition("/")
-        if t in hub.member_types():
-            try:
-                return hub.member(rid)["name"]
-            except Exception:  # noqa: BLE001
-                return ref
-        rec = hub.records.read(t, rid) if hub.record_type(t) and hub.may_read(member, t) else None
-        return hub.short_title(rec) if rec else ref
+        return one(f, _value(row, f["path"]) if f["type"] == "choice" else raw)
     return value
 
 
