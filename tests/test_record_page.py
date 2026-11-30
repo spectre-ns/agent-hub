@@ -721,8 +721,8 @@ def _options(page: str, name: str) -> list[str]:
 def test_a_refused_move_says_each_of_its_reasons_not_only_that_the_record_has_problems(company_web):
     hub, web = company_web
     ref = _first(hub, "Audit", status="planned")
-    omar = token(hub, "omar")
-    code, page = call(web, "POST", f"/records/{ref}/move", omar,
+    paul = token(hub, "paul")  # its lead auditor, who holds its preparation
+    code, page = call(web, "POST", f"/records/{ref}/move", paul,
                       form={"to": "in-progress", "lead_auditor": "ines", "auditee": "ines", "_screen": "1"})
     alert = html.unescape(page.split('role="alert"', 1)[1].split("</div>", 1)[0])
     assert code == 422 and "the lead auditor is not the auditee: auditors do not audit their own work" in alert
@@ -733,7 +733,7 @@ def test_a_member_picker_offers_people_and_a_field_that_allows_agents_offers_the
     hub, web = company_web
     people = {m["id"] for m in hub.members("person")}
     ref = _first(hub, "Audit", status="planned")
-    screen = call(web, "GET", f"/records/{ref}/move?to=in-progress", token(hub, "omar"))[1]
+    screen = call(web, "GET", f"/records/{ref}/move?to=in-progress", token(hub, "paul"))[1]  # its lead auditor
     offered = _options(screen, "lead_auditor")
     assert "omar" in offered and set(offered) <= people and "complaint-agent" not in offered
     # a list of members (a management review's attendees, as chips or a list to pick several in): people too
@@ -950,10 +950,10 @@ def test_the_track_says_an_event_in_words_its_states_its_fields_and_the_step_it_
     fields changed by their labels, the step an event is on by its title (once, not again among its words) and an
     automation by its step, not its action's id."""
     hub, web = company_web
-    omar = hub.member("omar")
     audit = _first(hub, "Audit", status="planned")
     rt = hub.record_type("Audit")
-    hub.move_record(omar, audit, "in-progress", {"lead_auditor": "paul", "auditee": "ines"})
+    # started by its lead auditor, who holds its preparation, handing the lead on
+    hub.move_record(hub.member("paul"), audit, "in-progress", {"lead_auditor": "omar", "auditee": "ines"})
     track = call(web, "GET", "/track", token(hub, "omar"))[1]
 
     def row(action, **match):

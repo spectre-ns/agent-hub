@@ -613,7 +613,9 @@ name, as a reader knows them; where it is the whole value, sits only beside othe
 reference (`Practitioner/{{sign.by}}`), it is the member's id, as a member field or a reference needs.
 
 A `record.update` whose `set` only clears values the record does not hold (a reason it was sent back, on a record
-never sent back) changes nothing: it makes no new version, and the move that ran it does not list it.
+never sent back) changes nothing: it makes no new version, the move that ran it does not list it, and the decision's
+dialog does not list it under "What follows". One whose value is a placeholder (`"{{approve.comment}}"`) is listed:
+it may fill.
 
 An automation with `for_each = "{{record.documents}}"` runs its action once per item of the list, in order, all or
 nothing; `{{each}}` is the item and `each_record` the record it points at. `where = "each_record.status ==

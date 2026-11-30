@@ -483,6 +483,18 @@ or a tool (only an import that brings a record in as it was), so it always names
 form, it is not asked for, and it is one value (not a list, not the state). The move's checks read the record as
 stamped, so a check can keep two moves apart, as above.
 
+A date the mover gives, but that is most often today, starts there on the move's screen (`today`): each is a date the
+move asks for, and it starts at the practice's today while the record holds none. The mover may change it; nothing is
+written until the move is made. qms records a management review as held this way:
+
+```toml
+[[lifecycle.transition]]
+from = ["preparing"]
+to = "held"
+asks = ["held_on", "attendees"]
+today = ["held_on"]               # "Held on" starts at today; a review held last week says so
+```
+
 A field a later step decides is given by the move that asks for it, never at create or in a plain edit (`by =
 "move"`):
 

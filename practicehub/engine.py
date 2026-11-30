@@ -1892,8 +1892,9 @@ class Engine:
 
     def outcome_follows(self, run: dict, step, outcome: str) -> list:
         """What deciding ``step`` with ``outcome`` sets going: the steps whose condition reads a decision and would
-        hold were it made (each step that copies the decision, ``{{<step>.outcome}}``, given it too). What a decision
-        dialog says follows it; the run itself is not touched."""
+        hold were it made (each step that copies the decision, ``{{<step>.outcome}}``, given it too), less an update
+        that would change nothing (``_changes_nothing``), which the record's page does not tell once it runs either.
+        What a decision dialog says follows it; the run itself is not touched."""
         wf = self.hub.workflow(run["workflow_id"], run["version"])[0]
         tag = "{{" + step.id + ".outcome"
         given = {step.id: {"outcome": outcome}}
@@ -1908,7 +1909,7 @@ class Engine:
             if not any(g in s.when for g in given):
                 continue
             try:
-                if expr.holds(s.when, live):
+                if expr.holds(s.when, live) and not self._changes_nothing(run, s, live):
                     out.append(s)
             except Exception:  # noqa: BLE001 - a condition over what is not there yet: it does not follow (yet)
                 continue
@@ -1917,6 +1918,21 @@ class Engine:
             out += [w for w in wf.steps if w.at_state == s.state and w.kind != "automation" and w not in out
                     and (not w.when or self._holds_quietly(w.when, live))]
         return out
+
+    def _changes_nothing(self, run: dict, s, live: dict) -> bool:
+        """``s`` is a ``record.update`` that only clears what its record, as it is now, does not hold (a review never
+        sent back, approved: why it was sent back is cleared): every value it sets is written empty in the workflow
+        (not a placeholder, which may fill), it adds, counts and signs nothing, and moves the record nowhere. Run, it
+        changes nothing (``act_record_update``), so a decision dialog does not say it follows."""
+        p = s.params or {}
+        sets = p.get("set") or {}
+        if s.kind != "automation" or s.action != "record.update" or s.for_each or s.state or not sets \
+                or any(p.get(k) for k in ("increment", "decrement", "append", "by_signature")) \
+                or not all(_blank(v) for v in sets.values()):
+            return False
+        ref = str(self._render(p["ref"], live) or "") if "ref" in p else str(run.get("record") or "")
+        rec = self.hub.records.read(*ref.split("/", 1)) if "/" in ref else None
+        return bool(rec) and all(_blank(expr.lookup(rec, k)) for k in sets)
 
     def assignments_needed(self, run: dict, step, outcome: str, actor: dict | None = None) -> list[dict]:
         """The people's work that ``step`` ended with ``outcome`` sets going, each to be given to one person by whoever

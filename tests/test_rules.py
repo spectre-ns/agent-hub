@@ -8186,8 +8186,9 @@ def test_record_update_appends_one_entry_per_pass_and_never_an_empty_one():
 def test_an_update_that_only_clears_what_the_record_never_had_changes_nothing_and_is_not_told(quality):
     """Rule: a workflow's record.update that would only clear values the record does not hold (a review approved
     that was never sent back clears why it was sent back) changes nothing: no new version, and neither the move that
-    ran it on the record's page nor its history tells it. Clearing a value the record holds is a change, made and
-    told."""
+    ran it on the record's page nor its history tells it, nor does the decision's dialog say it follows. Clearing a
+    value the record holds is a change, promised, made and told; so is one whose value is a placeholder (a reason
+    sent back, from the comment not yet typed)."""
     from test_qms import open_run
     hub = quality
     hub.authz.write([("role:top-management", "assignee", member_ref("noor"))])
@@ -8217,8 +8218,15 @@ def test_an_update_that_only_clears_what_the_record_never_had_changes_nothing_an
                    for s in m["steps"]]
         return page, history
 
+    def follows(ref, outcome):  # what the decision's dialog says follows it
+        run = open_run(hub, "qms-management-review", ref)
+        step = hub.workflow(run["workflow_id"], run["version"])[0].step("approve")
+        return [s.title for s in hub.engine.outcome_follows(run, step, outcome)]
+
     clear = "No longer returned"
     ref = held("Never sent back")
+    assert follows(ref, "approve") == ["Move to Approved"]
+    assert follows(ref, "return")[0] == "Back to preparing, saying why"  # its value is the comment: it is promised
     before = version(ref)
     decide(ref, "approve")
     rec = hub.records.read(*ref.split("/"))
@@ -8231,6 +8239,7 @@ def test_an_update_that_only_clears_what_the_record_never_had_changes_nothing_an
     decide(ref, "return", "Say who the auditor reports to")
     assert hub.records.read(*ref.split("/"))["returned_because"] == "Say who the auditor reports to"
     hub.update_record(rana, ref, {"status": "held"})
+    assert follows(ref, "approve") == [clear, "Move to Approved"]
     before = version(ref)
     decide(ref, "approve")
     rec = hub.records.read(*ref.split("/"))

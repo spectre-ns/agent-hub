@@ -211,6 +211,72 @@ def test_a_report_sent_back_goes_to_fieldwork_and_the_next_pass_is_reported_agai
     assert not [c for c in hub.records.search("CAPA", limit=None) if c.get("source") == ref]  # no nonconformity
 
 
+def test_what_follows_a_report_or_an_approval_says_no_longer_returned_only_once_it_was_sent_back(quality, server):
+    """Closing an audit, or approving a review, clears why it was sent back: its decision dialog's "What follows"
+    says so, and the move does it, only on one that was sent back. One never sent back is promised nothing about
+    a return."""
+    hub = quality
+    liam, noor, rana = M(hub, "dr-liam"), M(hub, "noor"), M(hub, "rana")
+    clear = "No longer returned"
+
+    def follows(iid, outcome, who):  # the lines under "What follows" in the decision's own dialog
+        page = call(server, "GET", f"/items/{iid}/decide?outcome={outcome}", token(hub, who))[1]
+        if 'class="plain then">' not in page:
+            return []
+        return re.findall(r"<li>([^<]*)</li>", page.split('class="plain then">', 1)[1].split("</ul>", 1)[0])
+
+    def ask(wid, ref, sid):
+        return item_for(hub, open_run(hub, wid, ref), sid)
+
+    # an audit: reported, sent back for more fieldwork, reported again
+    ref = _audit(hub)
+    _report(hub, ref, findings=FINDINGS[2:])
+    g = ask("qms-audit", ref, "report")
+    said = follows(g, "close", "dr-liam")
+    assert clear not in said and "Open a CAPA for each nonconformity found" in said and "Move to Closed" in said
+    hub.engine.claim(liam, g)
+    hub.engine.decide(liam, g, "return", "Sample the training records too")
+    _report(hub, ref, findings=FINDINGS[2:])
+    g = ask("qms-audit", ref, "report")
+    assert follows(g, "close", "dr-liam")[0] == clear
+    hub.engine.claim(liam, g)
+    hub.engine.decide(liam, g, "close")
+    assert hub.records.read(*ref.split("/"))["returned_because"] == ""  # and it is cleared
+    # an audit closed at its first report: nothing about a return is promised, and nothing is written
+    ref = _audit(hub)
+    _report(hub, ref, findings=FINDINGS[2:])
+    g = ask("qms-audit", ref, "report")
+    hub.engine.claim(liam, g)
+    hub.engine.decide(liam, g, "close")
+    rec = hub.records.read(*ref.split("/"))
+    assert rec["status"] == "closed" and not rec.get("returned_because")
+
+    # a management review: its approval promises nothing about a return until it was sent back, prepared and held
+    # again (approved at once, it is not written: tests/test_rules.py, an update that only clears changes nothing)
+    def held(title):
+        r = hub.create_record(rana, "ManagementReview", {
+            "title": title, "period_from": "2026-01-01", "period_through": "2026-06-30",
+            "inputs": [{"topic": "feedback", "summary": "Good."}],
+            "outputs": [{"decision": "Hire a second auditor", "kind": "resources"}]})
+        out = f"ManagementReview/{r['id']}"
+        hub.update_record(rana, out, {"status": "held", "held_on": date.today().isoformat(),
+                                      "attendees": ["rana", "noor"]})
+        return out
+
+    ref = held("Sent back once")
+    g = ask("qms-management-review", ref, "approve")
+    assert follows(g, "approve", "noor") == ["Move to Approved"]
+    hub.engine.claim(noor, g)
+    hub.engine.decide(noor, g, "return", "Say who the auditor reports to")
+    hub.update_record(rana, ref, {"status": "held"})
+    g = ask("qms-management-review", ref, "approve")
+    assert follows(g, "approve", "noor") == [clear, "Move to Approved"]
+    hub.engine.claim(noor, g)
+    hub.engine.decide(noor, g, "approve")
+    rec = hub.records.read(*ref.split("/"))
+    assert rec["status"] == "approved" and rec["returned_because"] == ""
+
+
 def test_cancelling_an_audit_on_its_page_stops_its_work(quality):
     hub = quality
     rana = M(hub, "rana")
@@ -240,7 +306,10 @@ def test_closing_an_audit_plans_the_next_one_of_its_scope(quality):
     was = hub.records.read(*ref.split("/"))
     assert n["status"] == "planned" and n["planned"] == nxt and n["scope"] == was["scope"]
     assert n["criteria"] == was["criteria"] and n["auditee"] == "rana" and not n.get("findings")
-    assert open_run(hub, "qms-audit", f"Audit/{n['id']}")["ctx"]["run"]["parent"] == run["id"]
+    assert n["lead_auditor"] == "dr-liam"  # it keeps its lead, so preparing it goes to them by name
+    nrun = open_run(hub, "qms-audit", f"Audit/{n['id']}")
+    assert nrun["ctx"]["run"]["parent"] == run["id"]
+    assert hub.engine.item(item_for(hub, nrun, "prepare"))["assignee"] == "dr-liam"
     # one audited against nothing named plans the next the same way
     a = hub.create_record(M(hub, "rana"), "Audit", {"title": "Purchasing", "scope": "Purchasing", "next_audit": nxt,
                                                     "lead_auditor": "dr-liam", "auditee": "rana"})
@@ -323,10 +392,10 @@ def test_a_management_review_counts_its_period_is_held_and_approved_by_top_manag
 
 def test_a_review_s_attendees_are_each_ticked_and_saving_keeps_every_one(quality, server):
     """A list of members (list = true) is a choice of several: the form ticks every one it holds, and saving keeps
-    every one sent, on the edit form and on a move's screen alike (it once kept the last one)."""
+    every one sent, on the edit form and on a move's screen alike (it once kept the last one). Recording it as held,
+    "Held on" starts at the practice's today while the review holds none (it once started empty)."""
     hub = quality
     rana = M(hub, "rana")
-    today = date.today().isoformat()
     r = hub.create_record(rana, "ManagementReview", {
         "title": "Review", "period_from": "2026-01-01", "period_through": "2026-06-30",
         "inputs": [{"topic": "audits", "summary": "One audit."}],
@@ -347,12 +416,20 @@ def test_a_review_s_attendees_are_each_ticked_and_saving_keeps_every_one(quality
     assert code == 303 and hub.records.read("ManagementReview", r["id"])["attendees"] == ["noor"]  # unticked: gone
     screen = call(server, "GET", f"{url}/move?to=held", tok)[1]
     assert picked(screen) == ["noor"]
+    held_on = re.search(r'<input type="date" name="held_on"[^>]*>', screen).group(0)
+    assert f'value="{hub.engine.now().date().isoformat()}"' in held_on, held_on  # starts at the practice's today
+    assert not hub.records.read("ManagementReview", r["id"]).get("held_on")      # which the screen alone shows
     who = re.findall(r'name="(assign:[^"]+)"', screen)  # the approval goes to a person, chosen here
     code, _ = call(server, "POST", f"{url}/move", tok, form=[
-        ("to", "held"), ("_screen", "1"), ("held_on", today), ("attendees", ""), ("attendees", "rana"),
+        ("to", "held"), ("_screen", "1"), ("held_on", "2026-07-02"), ("attendees", ""), ("attendees", "rana"),
         ("attendees", "noor"), *[(n, "noor") for n in who]])
     rec = hub.records.read("ManagementReview", r["id"])
     assert code == 303 and rec["status"] == "held" and rec["attendees"] == ["rana", "noor"]
+    assert rec["held_on"] == "2026-07-02"  # the mover's to change: held another day, it says so
+    r = hub.create_record(rana, "ManagementReview", {"title": "Held", "period_from": "2026-01-01",
+                                                     "period_through": "2026-06-30", "held_on": "2026-06-30"})
+    screen = call(server, "GET", f"/records/ManagementReview/{r['id']}/move?to=held", tok)[1]
+    assert 'value="2026-06-30"' in re.search(r'<input type="date" name="held_on"[^>]*>', screen).group(0)  # its own
 
 
 def test_a_management_review_sent_back_is_prepared_again(quality):

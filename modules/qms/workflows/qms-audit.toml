@@ -150,6 +150,7 @@ title = "{{record.title}}"
 scope = "{{record.scope}}"
 criteria = "{{record.criteria}}"
 planned = "{{record.next_audit}}"
+lead_auditor = "{{record.lead_auditor}}"   # its preparation goes to them by name; starting it may name another
 auditee = "{{record.auditee}}"
 previous = "{{run.record}}"
 

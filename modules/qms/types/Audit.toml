@@ -97,7 +97,7 @@ help = "what was audited, how, and what the audit concluded"
 name = "next_audit"
 label = "Next audit of this scope"
 type = "date"
-help = "when this scope is audited again: closing the audit plans that one (same scope, criteria and auditee)"
+help = "when this scope is audited again: closing the audit plans that one (same scope, criteria, lead auditor and auditee)"
 
 [[field]]
 name = "previous"
