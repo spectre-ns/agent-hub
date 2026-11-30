@@ -519,6 +519,20 @@ def test_the_demo_has_every_t1_state_and_work_in_each_person_s_inbox(monkeypatch
     # a return the demo shows as filed carries a confirmation marked as demo data: the hub made none of its own
     filed = [r for r in hub.records.search("T1Return", limit=None) if r.get("efile_confirmation")]
     assert filed and all(r["efile_confirmation"].startswith("DEMO-") and r.get("filed_on") for r in filed)
+    # Harbourview Bakery's books, kept here: each month of last year reconciled to nothing and closed, signed by Rob;
+    # December is in review, for Rob to close
+    bakery = next(f"Business/{b['id']}" for b in hub.records.search("Business", limit=None)
+                  if b["name"] == "Harbourview Bakery Ltd.")
+    closes = sorted(hub.records.search("PeriodClose", subject=bakery, limit=None), key=lambda c: c["through"])
+    assert [c["status"] for c in closes] == ["closed"] * 11 + ["review"]
+    assert closes[0]["through"] == f"{hub.engine.now().year - 1}-01-31"
+    recs = hub.records.search("BankReconciliation", subject=bakery, limit=None)
+    assert len(recs) == 12 and {(r["status"], str(r["difference"])) for r in recs} == {("reconciled", "0.00")}
+    entries = hub.records.search("JournalEntry", subject=bakery, limit=None)
+    assert len(entries) == 13 and {e["status"] for e in entries} == {"posted"}
+    december = {r["id"] for r in hub.db.runs.find({"record": f"PeriodClose/{closes[-1]['id']}"})}
+    assert any(i["run_id"] in december and i["step_id"] == "review" and i.get("role") == "manager"
+               for i in open_items)
 
 
 def test_a_return_is_keyed_once_and_all_its_work_and_a_reopen_show_that_key(firm):

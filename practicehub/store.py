@@ -20,10 +20,16 @@ that catches it cannot go on writing into a transaction that is gone. ``atomic(f
 transaction and runs it again, a few times with a growing pause, when it was ``Transient``; it is for units of work
 that only write to the database (a block that also sends a message or writes a file must not run twice). A commit
 whose result is unknown is committed again, which MongoDB makes safe.
+
+A collection named in ``store.memoized`` (read on every write, written rarely: the hub's definitions) is read once
+in a transaction: a transaction reads one snapshot, so the same read gives the same rows until the transaction
+writes to that collection, which forgets what was read of it (as does an inner block undone). Outside a
+transaction every read goes to the database, where another process may have changed it.
 """
 
 from __future__ import annotations
 
+import copy
 import os
 import random
 import re
@@ -113,8 +119,12 @@ class Collection:
              fields: list[str] | None = None) -> list[dict]:
         if limit == 0:
             return []
-        sort = _sort(sort)
+        key = ("find", repr(flt), repr(sort), limit, skip, tuple(fields) if fields else None)
         with self.store.lock:
+            memo = self.store._memo_of(self.name)
+            if memo is not None and key in memo:
+                return copy.deepcopy(memo[key])
+            sort = _sort(sort)
             cur = self.c.find(flt or {}, {f: 1 for f in fields} if fields else None, session=self.store.session())
             # always a full order: the insertion order (_id for counters) breaks ties, so a page is the same each time
             cur = cur.sort(sort + ([("_id", ASC)] if all(f != "_id" for f, _ in sort) else []))
@@ -122,7 +132,10 @@ class Collection:
                 cur = cur.skip(skip)
             if limit is not None:
                 cur = cur.limit(limit)
-            return list(cur)
+            rows = list(cur)
+            if memo is not None:
+                memo[key] = copy.deepcopy(rows)
+            return rows
 
     def find_one(self, flt: dict | None = None, *, sort=None, fields: list[str] | None = None) -> dict | None:
         rows = self.find(flt, sort=sort, limit=1, fields=fields)
@@ -143,8 +156,16 @@ class Collection:
 
     @_guarded
     def distinct(self, field: str, flt: dict | None = None) -> list:
+        key = ("distinct", field, repr(flt))
         with self.store.lock:
-            return sorted(self.c.distinct(field, flt or {}, session=self.store.session()), key=lambda v: (str(type(v)), v))
+            memo = self.store._memo_of(self.name)
+            if memo is not None and key in memo:
+                return list(memo[key])
+            got = sorted(self.c.distinct(field, flt or {}, session=self.store.session()),
+                         key=lambda v: (str(type(v)), v))
+            if memo is not None:
+                memo[key] = list(got)
+            return got
 
     def max(self, field: str, flt: dict | None = None, default=None):
         row = self.find_one({**(flt or {}), field: {"$ne": None}} if field not in (flt or {}) else flt,
@@ -162,6 +183,7 @@ class Collection:
         if "_id" not in doc:
             raise ValueError(f"a document for {self.name} needs an _id")
         with self.store.lock:
+            self.store._wrote(self.name)
             self.store._dup(lambda: self.c.insert_one(doc, session=self.store.session()))
             self.store._log(self.name, [(doc["_id"], None)])
         return doc
@@ -170,6 +192,7 @@ class Collection:
     def update(self, flt: dict, ops: dict, *, many: bool = False, upsert: bool = False) -> int:
         """How many documents matched (an upsert that inserted counts one)."""
         with self.store.lock:
+            self.store._wrote(self.name)
             s = self.store.session()
             if self.store.logging():
                 before = list(self.c.find(flt, session=s, limit=0 if many else 1))
@@ -193,6 +216,7 @@ class Collection:
     @_guarded
     def replace(self, doc: dict, *, upsert: bool = True) -> None:
         with self.store.lock:
+            self.store._wrote(self.name)
             s = self.store.session()
             before = self.c.find_one({"_id": doc["_id"]}, session=s) if self.store.logging() else None
             r = self.store._dup(lambda: self.c.replace_one({"_id": doc["_id"]}, doc, upsert=upsert, session=s))
@@ -202,6 +226,7 @@ class Collection:
     @_guarded
     def delete(self, flt: dict, *, many: bool = True) -> int:
         with self.store.lock:
+            self.store._wrote(self.name)
             s = self.store.session()
             before = list(self.c.find(flt, session=s, limit=0 if many else 1)) if self.store.logging() else []
             r = (self.c.delete_many if many else self.c.delete_one)(flt, session=s)
@@ -212,6 +237,7 @@ class Collection:
     def find_one_and_update(self, flt: dict, ops: dict, *, sort=None, upsert: bool = False) -> dict | None:
         """Change the first match and return it as it is after the change: compare-and-set, claims, counters."""
         with self.store.lock:
+            self.store._wrote(self.name)
             s = self.store.session()
             sort = _sort(sort) or None
             before = self.c.find_one(flt, sort=sort, session=s) if self.store.logging() else None
@@ -281,6 +307,8 @@ class Store:
         self._doomed = False  # the open transaction was lost (Transient): nothing more is written into it
         self._token = f"{_HOST}:{os.getpid()}:{secrets.token_hex(6)}"
         self._lease_ms = None
+        self.memoized: set[str] = set()  # collections read once in a transaction (see the module's notes)
+        self._memo: dict[str, dict] | None = None  # the open transaction's reads of them: {collection: {read: rows}}
 
     def __getitem__(self, name: str) -> Collection:
         c = self._colls.get(name)
@@ -343,6 +371,18 @@ class Store:
 
     def logging(self) -> bool:
         return bool(self._undo) and self._owner == threading.get_ident()
+
+    def _memo_of(self, coll: str) -> dict | None:
+        """What the open transaction has read of ``coll``, when it is memoized and this thread's transaction is open:
+        the reads to give again. None: read the database."""
+        if self._memo is None or coll not in self.memoized or self._owner != threading.get_ident():
+            return None
+        return self._memo.setdefault(coll, {})
+
+    def _wrote(self, coll: str) -> None:
+        """``coll`` is written: what the transaction read of it may no longer be so."""
+        if self._memo is not None:
+            self._memo.pop(coll, None)
 
     def _log(self, coll: str, before: list[tuple]) -> None:
         if self.logging():
@@ -437,6 +477,7 @@ class Store:
                 self._owner = threading.get_ident()
                 self._undo = []
                 self._doomed = False
+                self._memo = {}
             elif self._doomed and self._owner == threading.get_ident():
                 raise Transient("the transaction was lost; the work is run again")
             else:
@@ -487,6 +528,7 @@ class Store:
                     s.end_session()
                     self._owner = None
                     self._undo = []
+                    self._memo = None
                     survivors, self._survivors = self._survivors, []
                     self._give_lease()
                 # a lost transaction is run again by atomic(), which records its refusals afresh
@@ -497,6 +539,7 @@ class Store:
                 if not self._doomed:  # in a lost transaction there is nothing to undo, and nothing can be written
                     s = self._session
                     for coll, _id, before in reversed(log):
+                        self._wrote(coll)
                         if before is None:
                             self.db[coll].delete_one({"_id": _id}, session=s)
                         else:

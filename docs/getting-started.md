@@ -104,6 +104,15 @@ never a figure. A return the calculation does not cover (another province, a pro
 left out and goes to a person. The CSV and PDF on the return are for keying into certified tax software: the hub files
 nothing.
 
+A client the firm keeps books for has them in the hub: a chart of accounts copied from the firm's standard one when
+their bookkeeping engagement is signed, and journal entries in their own series, posted final (a wrong one is
+reversed, never changed). A statement's lines, once placed, are the month's entries. Each month is closed on the first
+of the next: its statements gathered (the client asked on the portal for one still to come), its entries posted, each
+bank account and card reconciled in code and signed by the bookkeeper at a difference of nothing, and the month
+reviewed against the one before and closed, signed, by a manager who did not prepare it. Nothing dated in a closed
+month is written until a signed reopen. In the demo, Harbourview Bakery sent its bank's export each month of last year:
+January to November are closed, and December waits for Rob's review.
+
 Serve one by passing the same two settings to `serve`:
 
 ```sh

@@ -49,6 +49,48 @@ def test_inner_blocks_that_succeed_are_undone_with_the_block_around_them(store):
     assert [d["_id"] for d in store.items.find()] == ["ok"]
 
 
+def test_a_memoized_collection_is_read_once_in_a_transaction_and_again_after_it_is_written(store):
+    """A collection read on every write and written rarely (the hub's definitions) is read once in a transaction: the
+    transaction reads one snapshot, so the same read is the same rows until the transaction writes to that
+    collection (or undoes a block that did). Outside a transaction every read goes to the database, where another
+    process may have changed it; what a read gives cannot change what the next one gives."""
+    from practicehub.store import Store
+    store.memoized.add("defs")
+    store.defs.insert({"_id": "a", "v": 1})
+    other = Store(store.uri, store.name)  # another process
+    sent = []
+    find = type(store.defs.c).find
+
+    def counted(c, *a, **k):
+        sent.append(c.name)
+        return find(c, *a, **k)
+    import unittest.mock
+    with unittest.mock.patch.object(type(store.defs.c), "find", counted):
+        with store:
+            assert [d["v"] for d in store.defs.find()] == [1]
+            rows = store.defs.find()
+            rows[0]["v"] = 99  # the caller's own copy
+            assert store.defs.find_one({"_id": "a"})["v"] == 1 and store.defs.distinct("v") == [1]
+            assert sent.count("defs") == 2  # find() once, find_one() once; then each from the memo
+            store.defs.update({"_id": "a"}, {"$set": {"v": 2}})
+            assert store.defs.find_one({"_id": "a"})["v"] == 2 and store.defs.distinct("v") == [2]
+            with pytest.raises(RuntimeError):
+                with store:
+                    store.defs.insert({"_id": "b", "v": 3})
+                    assert [d["_id"] for d in store.defs.find()] == ["a", "b"]
+                    raise RuntimeError("undone")
+            assert [d["_id"] for d in store.defs.find()] == ["a"]
+            store.items.insert({"_id": "x"})  # another collection: the memo stands
+            n = sent.count("defs")
+            store.defs.find()
+            assert sent.count("defs") == n
+        other.defs.update({"_id": "a"}, {"$set": {"v": 5}})
+        assert store.defs.find_one({"_id": "a"})["v"] == 5  # outside one: the database's, as it is now
+        with store:
+            assert store.defs.find_one({"_id": "a"})["v"] == 5  # a new transaction reads afresh
+    assert store.defs.find_one({"_id": "a"})["v"] == 5
+
+
 def test_queries_sort_page_count_and_compare_and_set(store):
     for i, (t, w) in enumerate([("P", ["helene", "cote"]), ("P", ["ellen"]), ("Q", ["helene"])]):
         store.recs.insert({"_id": f"r{i}", "type": t, "words": w, "v": 1, "at": f"2026-01-0{i + 1}"})
