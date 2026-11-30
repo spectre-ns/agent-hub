@@ -41,6 +41,7 @@ name = "result"
 label = "As found"
 type = "choice"
 choices = ["in-tolerance", "out-of-tolerance"]
+labels = { in-tolerance = "In tolerance", out-of-tolerance = "Out of tolerance" }
 required = true
 
 [[field]]
