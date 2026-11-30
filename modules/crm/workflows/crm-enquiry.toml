@@ -189,6 +189,8 @@ id = "contacted"
 label = "Contacted"
 tone = "active"
 
+# a week to qualify it and a month to win it, so an enquiry that stalls after the first reply is chased: past either,
+# the other relationship managers are told
 [[state.work]]
 id = "qualify"
 title = "Qualify the enquiry"
@@ -196,6 +198,8 @@ kind = "task"
 role = "relationship-manager"
 assign_to = "{{record.owner}}"
 persons_only = true
+due = "7d"
+escalate_to = "relationship-manager"
 moves = ["lost"]
 context = ["record:relationships"]
 instructions = """Talk it through with them. Once it is work the practice can take on, mark it qualified, with its
@@ -236,6 +240,8 @@ kind = "task"
 role = "relationship-manager"
 assign_to = "{{record.owner}}"
 persons_only = true
+due = "30d"
+escalate_to = "relationship-manager"
 moves = ["lost"]
 context = ["record:relationships"]
 instructions = """Once they agree to go ahead, mark it won: what the practice sets up for a won enquiry is opened
