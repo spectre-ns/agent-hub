@@ -46,6 +46,7 @@ whatever the agent read, goes to a person for the reportability decision. A pers
 | A received lot's release, once its required tests pass | stock quality, not its receiver | I release this lot for use: its identity, quantity and condition were checked and every required test passed |
 | A nonconformance's disposition | stock quality, not its reporter | I approve this disposition of the nonconforming stock |
 | A lot's release | quality, not its builder | the release check |
+| A lot's rejection while in production, when it failed an acceptance test and cannot be reworked | quality, not its builder or its record's writers | I reviewed this lot's production record: the lot is rejected |
 | An adverse event report's draft, and its filing | regulatory affairs | Filed with the regulator |
 | A field action, and whether it was effective | management; quality | the gates' outcomes |
 | A complaint's close | quality, not its investigator | the close review |
@@ -110,7 +111,7 @@ by a nonconformance found from that complaint.
 | 8.2.4 | Internal audit | qms internal audit: its scope and the documents it audits against, its findings graded; the lead auditor, never the auditee, signs its report; closing it opens a CAPA for each major or minor nonconformity, raised from the audit, and can plan the next one |
 | 8.3, 8.3.2 | Control of nonconforming product; its disposition | inventory nonconformance: opening one holds its lots at once; the disposition (use as is under a written concession, rework, return under the supplier's RMA, scrap) is signed by stock quality, never its reporter; held stock leaves quarantine only by it. One found from a complaint names it (`source`), so the complaint's Linked tab shows it. A receipt rejected at inspection opens one |
 | 8.3.3 | Nonconforming product found after delivery | Field action |
-| 8.2.6 | Release of product | A lot with a failed acceptance test is not submitted for release; quality releases it, never its builder or an agent; a released record is final |
+| 8.2.6 | Release of product | A lot with a failed acceptance test is not submitted for release: it is reworked and retested, or quality rejects it while it is in production, signed, which ends its builder's work; quality releases it, never its builder or an agent; a released record is final |
 | 8.5.2 | Corrective action | qms CAPA, opened from a complaint's close or an audit's finding, naming the record it was raised from and the documents it affects: its agreed plan opens each for revision, and it is verified once each is approved again |
 
 ## Post-market reporting

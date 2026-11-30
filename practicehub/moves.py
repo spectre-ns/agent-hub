@@ -87,7 +87,10 @@ class MovesMixin:
                 # ``moves`` are a person's by hand (a correction, stepping out): an agent doing the work makes only
                 # the moves of its own edges, by its answer
                 return f"moving it to {where} while '{step.title}' is open is a person's to do, by hand"
-            if to == step.state or to in step.moves:
+            # a move the step lets through that a signature by named roles makes is theirs, whoever holds the step
+            # (a reviewer stopping work another holds); the step's own move stays its holder's
+            signers = bool(t.get("sign") and (rt.signature(t["sign"]) or {}).get("roles"))
+            if to == step.state or (to in step.moves and not signers):
                 holder = self._holder_name(item)
                 held_by = item.get("claimed_by") if item.get("status") == "claimed" else item.get("assignee")
                 if holder and held_by != actor.get("id"):

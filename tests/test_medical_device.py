@@ -494,6 +494,39 @@ def test_a_lot_with_a_failed_acceptance_test_is_not_submitted_and_a_released_lot
         hub.update_record(hub.member("ruth"), good, {"deviations": "Changed after release"})
 
 
+def test_quality_rejects_a_failed_lot_its_builder_is_still_working_on_signed_and_its_work_ends(company):
+    """The failed test's refusal says to rework the lot or have quality reject it: quality can, from In production,
+    with the same signature as a rejection at release review; never its builder, an agent or production."""
+    hub = company
+    ken, ines, paul = hub.member("ken"), hub.member("ines"), hub.member("paul")
+    bad = _lot(hub, "SL-2611-005", passed=False)
+    rejected_as = "I reviewed this lot's production record: the lot is rejected"
+    why = "Two of ten read high; the lot cannot be reworked."
+    work = _item(hub, bad, "complete")
+    with _refused("or have quality reject it"):
+        hub.engine.complete(ken, work["id"], {"summary": "Built; two units read high."})
+    screen = hub.transition_screen(ines, bad)
+    move = next(m for m in screen["may"] if m["to"] == "rejected")
+    assert move["label"] == "Reject the lot" and move["sign"] == rejected_as
+    kept_off = {m["label"]: m["why"] for m in hub.transition_screen(ken, bad)["may_not"]}
+    assert "needs the quality-manager role" in kept_off["Reject the lot"]
+    for who in (ken, paul, hub.member("complaint-agent")):
+        with _refused("", Denied):
+            hub.move_record(who, bad, "rejected", {"rejected_because": why}, rejected_as)
+    with _refused("Why it was rejected"):
+        hub.move_record(ines, bad, "rejected", {}, rejected_as)
+    hub.move_record(ines, bad, "rejected", {"rejected_because": why}, rejected_as)
+    lot = hub.read_record(ken, bad)
+    assert (lot["status"], lot["rejected_because"]) == ("rejected", why)
+    signed = hub.signatures(ines, bad)
+    assert [(s["by"], s["meaning"], s["current"]) for s in signed] == [("ines", rejected_as, True)]
+    assert hub.db.items.get(work["id"])["status"] == "cancelled"  # its builder's work ended with it
+    assert hub.db.runs.get(work["run_id"])["status"] == "cancelled"
+    assert hub.db.events.find_one({"action": "run.stopped", "run_id": work["run_id"]})
+    with pytest.raises(Invalid):
+        hub.update_record(ken, bad, {"deviations": "Changed after it was rejected"})
+
+
 # ----------------------------------------------------------------------------------------- purchasing and stock
 def test_mouthpieces_come_in_only_on_an_inspected_receipt_and_someone_other_than_their_receiver_releases_them(
         company):

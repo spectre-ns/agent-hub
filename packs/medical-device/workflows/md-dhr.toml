@@ -3,9 +3,9 @@ title = "Production record"
 record = "DeviceHistoryRecord"
 summary = """A lot or serial from its build to its release (ISO 13485 7.5.1, 8.2.6; 21 CFR 820 as the QMSR keeps
 it). Whoever built it completes its production record: the acceptance tests and their results, the label's UDI,
-and any deviation from the master record. It goes for release only when every acceptance test passed. Quality, who
-did not build it or write its record, reviews it and releases the lot for distribution, or rejects it, with a
-signature either way."""
+and any deviation from the master record. It goes for release only when every acceptance test passed; quality
+rejects, while it is in production, a lot that failed one and cannot be reworked. Quality, who did not build it or
+write its record, reviews it and releases the lot for distribution, or rejects it, with a signature either way."""
 
 [trigger]
 starters = ["production"]
@@ -33,11 +33,13 @@ role = "production"
 assign_to = "{{record.builder}}"
 persons_only = true
 due = "3d"
+moves = ["rejected"]   # quality may reject the lot here, signed (Reject the lot); that ends the work
 context = ["record:production", "record:devices", "record:documents"]
 instructions = """Complete the lot's record on its page: every acceptance test with its result and the equipment used
 (in calibration), the UDI on its label, and every deviation from the master record with who approved it (none, if
-there were none). A failed test is not passed here: record the nonconformance, and rework or reject the lot. Then
-submit it for release."""
+there were none). A failed test is not passed here: record the nonconformance, then rework the lot and retest it;
+a lot that cannot be reworked, quality rejects on its page (Reject the lot), which ends this work. Then submit it for
+release."""
 [[state.work.fields]]
 name = "summary"
 label = "What was built"
