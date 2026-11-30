@@ -30,6 +30,7 @@ name = "kind"
 label = "Kind"
 type = "choice"
 choices = ["call", "meeting", "email", "letter", "visit"]
+labels = { call = "Call", meeting = "Meeting", email = "Email", letter = "Letter", visit = "Visit" }   # its title says these
 required = true
 
 [[field]]

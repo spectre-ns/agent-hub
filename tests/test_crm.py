@@ -102,6 +102,10 @@ def test_an_interaction_is_part_of_its_contact_or_organisation(firm):
     rec = firm.read_record(lee, it)
     assert rec["logged_by"] == "lee"  # its workflow notes who logged it
     assert firm.owner_of(rec) == org
+    # named by its kind's words, as its Details say it, not the code kept ("call: ...")
+    assert firm.title(rec) == "Call: Delivery dates for next quarter."
+    run = next(r for r in firm.engine.runs() if r["record"] == it)
+    assert firm.run_title(lee, run) == "Follow up an interaction: Call: Delivery dates for next quarter."
     with pytest.raises(Invalid):  # an interaction stays with the one it was with
         firm.update_record(lee, it, {"with": ana})
 
@@ -389,6 +393,13 @@ def test_the_reply_goes_through_the_outbox_only_if_they_may_be_written_to(firm):
     assert firm.read_record(lee, no)["status"] == "not-sent"
     answer = item_for(firm, run, "answer")
     assert firm.engine.item(answer)["assignee"] == "lee"
+    # refused when queued, it has no Outbox row: the step's words send its owner to where the reason is, beside the
+    # automation that did not go through (the block above the step, and the History), never to the Outbox
+    said = " ".join(firm.engine.context(lee, answer)["step"]["instructions"].split())
+    assert "beside “Email the reply” above, and in the History" in said and "outbox says" not in said.lower()
+    from practicehub.web.server import App
+    block = App(firm, dev=False)._activity_html(lee, no, "/x")
+    assert "Email the reply" in block and "did not go through" in block and "does not permit commercial" in block
     firm.engine.complete(lee, answer, {"how": "Called them back."})
     assert firm.read_record(lee, no)["status"] == "contacted"
 
@@ -733,6 +744,11 @@ def test_a_follow_up_to_a_contact_without_consent_is_refused_and_the_person_told
         assert "Not sent" in head and "Stuck" not in body and "Try it again" not in body
     block = app._activity_html(lee, intr, "/x")
     assert "After “Send it by email”" in block and "did not go through" in block and "no consent" in block
+    # the step's words say where that reason is (beside the automation, above and in the History), not the Outbox,
+    # which has no row for a message refused when it was queued
+    said = " ".join(firm.engine.context(lee, answer)["step"]["instructions"].split())
+    assert "beside “Email the contact” above, and in the History" in said and "outbox says" not in said.lower()
+    assert "Email the contact" in block
     firm.engine.complete(lee, answer, {"outcome": "not-needed-instead"})
     run = firm.engine.run(run["id"])
     assert run["status"] == "completed" and firm.read_record(lee, intr)["status"] == "logged"

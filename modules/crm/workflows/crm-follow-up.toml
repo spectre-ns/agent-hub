@@ -170,7 +170,8 @@ ref = "{{run.record}}"
 [edge.do.params.set]
 follow_up_done = "{{record.follow_up}}"
 
-# the email was refused: the outbox row says why, and the owner follows it up another way or says it is not needed
+# the email was refused when it was queued, so the outbox has no row for it: why is beside "Email the contact" (the
+# work's block, and the History), and the owner follows it up another way or says it is not needed
 [[state]]
 id = "not-sent"
 label = "Not sent"
@@ -188,7 +189,8 @@ due = "2d"
 escalate_to = "relationship-manager"
 context = ["record:relationships", "who", "send"]
 instructions = """The hub refused the follow-up email: the contact's consent to commercial messages does not hold, or
-they have no email address (the outbox says which). Follow them up another way (a call, a visit), or say that no
+they have no email address. It was never queued, so the Outbox has no row for it: the reason is beside
+“Email the contact” above, and in the History. Follow them up another way (a call, a visit), or say that no
 follow-up is needed."""
 
 [[edge]]
