@@ -4372,6 +4372,20 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         for f in rt.fields:
             if f.get("by") == "workflow" and schema.get(before, f["path"]) != schema.get(after, f["path"]):
                 raise Denied(f"{f['label']} changes only through a workflow (it is not edited by hand)")
+        # a table's columns only a workflow writes (what came in against an order's line): the rows are a person's to
+        # add and take out, so by hand each row's values in them stay as they were, in their order, but for a row
+        # taken out with them (a row holding none of them may be a new one)
+        for t in rt.fields:
+            hubs = [c for c in t.get("columns") or [] if c.get("by") == "workflow"]
+            if not hubs:
+                continue
+            held = lambda rec: [w for r in schema.get(rec, t["path"] + ".*") if isinstance(r, dict)  # noqa: E731
+                                for w in [tuple(r.get(c["name"]) for c in hubs)] if any(v not in (None, "") for v in w)]
+            was = iter(held(before))
+            if not all(any(w == v for v in was) for w in held(after)):
+                one = len(hubs) == 1
+                raise Denied(f"{t['label']}: {' and '.join(c['label'] for c in hubs)} change{'s' if one else ''} only "
+                             f"through a workflow ({'it is' if one else 'they are'} not edited by hand)")
 
     def _moved_fields(self, rt, member: dict, run_id: str | None, before: dict, after: dict) -> None:
         """A field marked ``by = "move"`` (a decision a later step makes, and signs) is given by the lifecycle move

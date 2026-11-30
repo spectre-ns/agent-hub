@@ -7,6 +7,7 @@ the parts listed and a date; an order is approved by someone other than its auth
 A one-person shop is never stopped by a second-person rule: its policy's sign-off says ``self`` and the same person
 signs."""
 
+import re
 from datetime import datetime, timedelta
 
 import pytest
@@ -128,6 +129,23 @@ def test_at_basic_a_supplier_is_only_listed_and_an_order_is_placed_as_written(sh
     hub.update_record(rana, sref, {"status": "suspended", "suspend_reason": "Shipped the wrong lot twice."})
     refused = _read(hub, _order(hub, rana, sref))
     assert refused["status"] == "draft" and "Northline Medical Supply is suspended" in refused["return_reason"]
+
+
+def test_an_order_s_received_and_accepted_are_counted_by_the_hub_never_typed(shop):
+    """What came in against an order's line (Received) and what of it was released (Accepted) are the goods
+    receipts' count, written by the order's workflow (``by = "workflow"`` on their columns): the order's form has no
+    input for them, and a person's write of them is refused; submitting the order writes them, at nothing."""
+    from practicehub.web.server import App
+    hub, rana = shop, M(shop, "rana")
+    sref = next(f"Supplier/{s['id']}" for s in hub.records.search("Supplier", limit=None)
+                if s["name"] == "Northline Medical Supply")
+    grid = App(hub, dev=False)._table_grid(hub.record_type("PurchaseOrder").field("lines"), [], rana)
+    assert re.findall(r"<th scope='col'>([^<]*)", grid) == ["Part", "Ordered", "Unit price", "Line note"], grid
+    with pytest.raises(Denied, match="Lines: Received and Accepted change only through a workflow"):
+        hub.create_record(rana, "PurchaseOrder", {"supplier": sref, "lines": [
+            {"part": _pref(hub, "GZ-10"), "quantity": 10, "received": 50, "accepted": 50}]})
+    ref = _order(hub, rana, sref)
+    assert [(str(r["received"]), str(r["accepted"])) for r in _read(hub, ref)["lines"]] == [("0.000", "0.000")]
 
 
 def test_at_regulated_quality_approves_a_supplier_for_its_scope_parts_and_date_never_its_writer(shop):
