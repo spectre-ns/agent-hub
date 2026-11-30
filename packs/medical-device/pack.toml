@@ -24,7 +24,16 @@
 # nonconformance's disposition, a built lot's release, a field action. Each is an electronic signature (21 CFR 11) with
 # its meaning, never an agent's. The hub sends nothing to a regulator: a person files the report and records the
 # acknowledgement.
-version = "1"
+# 2: a management review covers the twelve inputs ISO 13485 5.6.2 lists ([practice.qms] review_inputs_required): a
+#  review being prepared starts with a row for each, and is not recorded as held until each is written. Design reviews,
+#  CAPA actions, adverse event reports and field actions name who decided by name, not by member id. The device
+#  history record is the production record, as the QMSR names it; its id and key (DHR) stay. Needs dms 9 (a document is
+#  in force from its approval) and qms 9. An adverse event report's work is due by the report's own due date (its
+#  review two days before), not two days from when it opened. A complaint's triage note says why it may be reportable
+#  (its summary is on it already). The demo's agent reads its complaints with the hub's model, not a stand-in, unless
+#  the hub's default is the stand-in. Needs inventory 12 and plm 9 (a part's or a requirement's reason for being made
+#  obsolete is given in that move).
+version = "2"
 
 [practice]
 requires_core = "1.2"
@@ -38,7 +47,7 @@ escalation_role = "regulatory-affairs"
 # the records worked every day, in the sidebar's Practice section before the modules' (documents, CAPAs, parts...)
 shortcuts = ["Complaint", "DesignProject", "DeviceHistoryRecord", "AdverseEventReport"]
 # the modules its own types and workflows are written on: installed with it, first, and not removed while it runs
-requires = ["dms>=9", "qms>=9", "inventory>=11", "plm>=8"]
+requires = ["dms>=9", "qms>=9", "inventory>=12", "plm>=9"]
 
 # The inputs every management review covers (ISO 13485 5.6.2 a) to l)): a review being prepared starts with a row for
 # each, and it is not recorded as held until each says what it showed.

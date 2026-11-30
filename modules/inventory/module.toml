@@ -28,18 +28,17 @@ name = "Inventory"
 # 11: what is in force, and what was measured with. A policy signed says every control its level turns on; a
 #  nonconformance's containment keeps when and how each lot was held; a test result names the equipment it was
 #  measured with, checked in service and in calibration on the day it was tested.
-version = "11"
-changes = """An inventory policy sent for signing has each switch left empty written with its level's setting, so what
-is signed (and its page) says every control in force, not only the ones its author set; what is in force is unchanged.
-Revised or sent back, the switches its level wrote are emptied again, so a revision takes its new level's settings;
-a switch its author set stays as set. A nonconformance's containment is its record of what was held, when and how:
-each lot held at once says the day and the hold move, and one already held says so; checking its disposition, or
-reopening it, adds to that and never rewrites it. A test result names the equipment it was measured with, as a record
-(wherever the practice keeps its equipment): it is not recorded when that record is not equipment kept with a
-calibration due date, is out of service, or was due for calibration before the day it was tested. Under a policy that inspects deliveries (regulated), a
-measured value names its equipment wherever the practice keeps its equipment as records. The old equipment text stays,
-as the equipment identifier, for a practice that keeps no equipment records. Nothing is removed: version 10's records
-carry over, and a policy already signed is not rewritten."""
+# 12: a receipt says who received it and from whom; a policy's switches left empty say they take its level's; a
+#  reason a move asks for is given in that move, not on the edit form.
+version = "12"
+changes = """A goods receipt names who received it (Received by, set by its Receive move; its stock move is labelled
+Stock move) and, received against an order that names none, its order's supplier as a record, so the receipt and the
+quality view say who supplied it. A switch of an inventory policy left empty says it takes its level's setting ("As its
+level sets") on its form and its page, and each one's help says what each level sets; a tolerance reads 0 %, not
+0.00 %. Why a part was made obsolete, a receipt or order cancelled, an order closed short, a supplier suspended or
+disqualified, or a test result or nonconformance voided is given in that move, no longer offered on the edit form or
+written by hand. What is in force is unchanged. Receipts written before keep their fields: they get these at their next
+receipt."""
 summary = "Parts and what they are made of, the lots that hold them, where they are kept, and the moves and builds that change them."
 requires = []
 shortcuts = ["Part", "StockMove", "Build", "PurchaseOrder", "GoodsReceipt"]

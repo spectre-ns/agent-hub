@@ -238,7 +238,7 @@ def _item_words(hub, member, f, item) -> str:
     if f and f["type"] == "table" and isinstance(item, list):  # a cell holds its count; the record shows the rows
         return f"{len(item)} row" + ("" if len(item) == 1 else "s")
     if isinstance(item, decimals.Decimal):
-        return decimals.words(item) + (f" {f['unit']}" if f and f.get("unit") else "")
+        return decimals.words(item, f and f.get("unit")) + (f" {f['unit']}" if f and f.get("unit") else "")
     if isinstance(item, list):
         return "; ".join(w for w in (_item_words(hub, member, f, x) for x in item) if w)
     if f and f["type"] == "member" and isinstance(item, str):

@@ -1327,6 +1327,33 @@ def test_an_assembly_shows_its_bill_and_where_it_is_used_and_its_changes(hub, se
     assert call(server, "GET", f"/records/Part/{kit['id']}", token(hub, "sam"))[0] == 200
 
 
+def test_a_field_left_empty_on_purpose_says_what_that_means_and_a_lot_shows_its_status(hub, server):
+    """A field's ``empty`` says what leaving it empty means: a policy's switch left empty takes its level's setting,
+    and its form (the empty card of a choice, the unset answer of a yes or no, a number's placeholder) and its page
+    say "As its level sets", never "None" beside a choice that is none, nor "Not recorded", nor a made-up number. A
+    tolerance at two places reads as a measure (0 %, not 0.00 %). A type with a flag and no lifecycle (a stock lot)
+    shows its flag beside its title, as a lozenge, and not again among its fields."""
+    rana, amara = token(hub, "rana"), token(hub, "dr-amara")
+    assert call(server, "POST", "/modules/inventory/review-code", amara)[0] == 303
+    assert call(server, "POST", "/modules", rana, form={"name": "inventory"})[0] == 303
+    for m in hub.pack.modules:   # inventory alone
+        m.module.demo(hub)
+    form = call(server, "GET", "/records/InventoryPolicy/new", rana)[1]
+    assert form.count("As its level sets") >= 11 and "1234.50" not in form and "Not recorded" not in form
+    pol = hub.create_record(M(hub, "rana"), "InventoryPolicy", {"level": "tracked", "count_tolerance_pct": "0",
+                                                               "reason": "A small clinic."})
+    page = call(server, "GET", f"/records/InventoryPolicy/{pol['id']}", rana)[1]
+    assert "<th>First expiry, first out</th><td class='muted'>As its level sets</td>" in page
+    assert "0 <span" in page or ">0 %<" in page, page[page.find("Count tolerance"):][:200]
+    assert "0.00" not in page[page.find("Count tolerance"):][:200]
+    nf = page[page.find("Not filled in"):][:400] if "Not filled in" in page else ""
+    assert "First expiry" not in nf and "Sign-off" not in nf
+    lot = next(x for x in hub.records.search("StockItem", limit=None) if x.get("status") == "available")
+    page = call(server, "GET", f"/records/StockItem/{lot['id']}", rana)[1]
+    assert re.search(r'<span class="loz [a-z]+">Available</span>', page)
+    assert "<tr><th>Status</th><td>" not in page   # not again among its fields
+
+
 def test_a_reference_to_any_record_is_typed_as_its_address(hub, server):
     """A reference field whose target is any record (a part's specifications, which inventory names without
     needing document control) cannot list every record: the form gives a box for addresses (Type/id), several

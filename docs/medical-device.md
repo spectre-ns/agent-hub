@@ -16,6 +16,14 @@ for its own records.
 PRACTICEHUB_DATABASE_NAME=devices practicehub --state state-devices init --pack medical-device --demo
 ```
 
+The demo's agent reads its two complaints and drafts the reports decided on with the hub's own model (the default,
+`PRACTICEHUB_DEFAULT_MODEL` or else `ollama/qwen3.5:4b`), as `practicehub agents run` does: what the demo shows the
+agent wrote is what the model wrote. An answer the guards refuse is asked once more, then left with a person; a model
+that fails or is unsure leaves the work with a person too, and the demo goes on around it (a complaint whose triage is
+left open waits for it before anyone decides its reportability). Only where the default is `standin` (the tests) are
+its answers the pack's stand-ins. On `packs/ironbound`, the wiki's Line clearance page is left unfiled, so a document
+author makes it a controlled document from its page (**Make a controlled document**).
+
 ## How the work is split
 
 An agent reads each complaint as it comes in, and drafts each adverse event report a person decided to make. It says
@@ -112,7 +120,7 @@ by a nonconformance found from that complaint.
 | 21 CFR 803.50: 30-day report (death, serious injury, a malfunction that would be likely to cause one) | Decided on the complaint; due 30 days from the day it was received |
 | 21 CFR 803.53: 5-day report (remedial action to prevent an unreasonable risk; the FDA asked) | Due 5 *calendar* days from receipt: the rule's are work days, so this is never later |
 | Medical Devices Regulations s. 59 to 61: mandatory problem reports, 10 days (death, serious deterioration in health) or 30 days (could cause one if it recurred) | Decided on the complaint; due 10 or 30 days from receipt |
-| A report's deadline | A report filed after its due date says why (`late_because`); a filing date is never in the future |
+| A report's deadline | Its review is due two days before the report's due date and its filing by it, so the work says the date the report does; a report filed after its due date says why (`late_because`); a filing date is never in the future |
 | 21 CFR 806.10: report of a correction or removal, within 10 working days of starting it | Field action: one done to reduce a risk to health is not marked notified (and checked for effectiveness) without the FDA's reference |
 | Medical Devices Regulations s. 63 to 65.1: recalls, reported on or before the day the recall starts | Field action: the same, with Health Canada's reference |
 

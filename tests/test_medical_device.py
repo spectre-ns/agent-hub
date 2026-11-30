@@ -17,7 +17,7 @@ import pytest
 from conftest import quiet, snapshot_hub
 from practicehub.agents.runner import run_all_local
 from practicehub.hub import Denied, Invalid
-from practicehub.models import ModelGateway
+from practicehub.models import ModelError, ModelGateway
 
 PACK = "medical-device"
 DECIDED = "Reportability decided"
@@ -427,6 +427,31 @@ def test_the_agents_triage_is_refused_when_it_reads_harm_away(company):
             "summary": "Mouthpiece broke", "reason": "Nothing to see."})
 
 
+def test_the_demos_agent_answers_with_the_hubs_model_and_one_that_fails_leaves_the_work_with_a_person(
+        company, monkeypatch):
+    """The demo's agent works as `practicehub agents run` does, through the hub's own gateway, unless the hub's default
+    model is the stand-in; a model that fails leaves the triage with a person and the demo goes on."""
+    hub, asked = company, []
+
+    class Failing(ModelGateway):
+        def answer(self, agent, ctx, *args, **kwargs):
+            asked.append(ctx["step"]["id"])
+            raise ModelError("the model is not running")
+
+    monkeypatch.setattr(hub, "models", Failing(hub))
+    work = hub.pack.module._agents_work
+    answered = _complaint(hub, _today(hub))
+    work(hub)  # the default is the stand-in (the tests): the pack's stand-ins answer, not the hub's model
+    assert asked == [] and hub.read_record(hub.member("omar"), answered)["status"] == "reportability"
+    monkeypatch.setenv("PRACTICEHUB_DEFAULT_MODEL", "ollama/qwen3.5:4b")
+    failed = _complaint(hub, _today(hub))
+    work(hub)
+    assert asked == ["read"]
+    read = _item(hub, failed, "read")
+    assert (read["persons_only"], read["note"]) == (1, "model failed: the model is not running")
+    assert hub.read_record(hub.member("omar"), failed)["status"] == "triage"
+
+
 # ------------------------------------------------------------------------------------------------- production
 def _lot(hub, lot, passed=True):
     docs = [_one(hub, "Document", number=n) for n in ("SPEC-201", "WI-210", "TP-220", "LBL-230")]
@@ -689,6 +714,23 @@ def test_the_trace_names_each_input_s_part_what_satisfies_it_and_how_its_verific
     assert trace()[1:] == (weighing, "passed", "verified")
 
 
+def test_why_a_part_or_input_is_made_obsolete_is_given_in_that_move_never_on_the_edit_form(company):
+    """A reason a move asks for (why a part is made obsolete, an order closed short, a project cancelled) is given in
+    that move: neither the edit form nor a plain edit writes it."""
+    from practicehub import schema
+    hub = company
+    asked = {("Part", "obsolete_reason"): "Make obsolete", ("Requirement", "obsolete_reason"): "Make obsolete",
+             ("PurchaseOrder", "close_reason"): "Close short", ("Supplier", "suspend_reason"): "Suspend",
+             ("ChangeOrder", "cancel_reason"): "Cancel", ("DesignProject", "cancel_reason"): "Cancel the project"}
+    for (rtype, name), move in asked.items():
+        rt = hub.record_type(rtype)
+        assert name not in {f["name"] for f in schema.form_fields(rt)}, rtype
+        assert schema.decided_by_move(rt)[name] == [move], rtype
+    part = _ref("Part", hub.records.search("Part", limit=1)[0])
+    with _refused("Why it is obsolete is given by the move that asks for it (Make obsolete), not written by hand"):
+        hub.update_record(hub.member("omar"), part, {"obsolete_reason": "Replaced."})
+
+
 def test_a_change_to_an_approved_input_waits_for_the_change_board_and_approved_holds_it_for_its_next_revision(company):
     """The demo's change in progress (ISO 13485 7.3.9): June raised a change order to tighten the Mini's volume
     accuracy and sent it for review. Until the board approves it the requirement stands as approved, and June, who
@@ -761,15 +803,18 @@ def test_a_company_on_the_pack_that_runs_the_wiki_gets_its_own_pages_not_a_clini
     pages = {p["title"] for p in hub.records.search("WikiPage", limit=None)}
     assert {"Company handbook", "Reporting a complaint", "Line clearance"} <= pages
     assert "Clinic handbook" not in pages and "Hand hygiene" not in pages  # the wiki's own demo is a clinic's
-    sop = _one(hub, "Document", number="SOP-240")
-    doc = hub.read_record(hub.member("june"), sop)
-    assert (doc["status"], doc["owner"]) == ("draft", "june")
     # the line clearance names the procedures at the bench by their numbers: each names the page on its Linked tab
     clearance = next(p for p in hub.records.search("WikiPage", limit=None) if p["title"] == "Line clearance")
-    june = hub.member("june")
+    pref, june = f"WikiPage/{clearance['id']}", hub.member("june")
     for number in ("WI-210", "TP-220"):
-        assert {"rel": "mentions", "ref": f"WikiPage/{clearance['id']}"} in \
-            hub.linked(june, _one(hub, "Document", number=number)), number
+        assert {"rel": "mentions", "ref": pref} in hub.linked(june, _one(hub, "Document", number=number)), number
+    # left unfiled, so its page offers June, a document author, to make it a controlled document
+    assert not [d for d in hub.records.search("Document", limit=None) if d.get("number") == "SOP-240"]
+    filing = hub.workflow("wiki-sop-file")[0]
+    assert hub.can(june, "starter", "workflow:wiki-sop-file") and not hub.engine.start_over_refusal(filing, pref)
+    hub.engine.start(june, "wiki-sop-file", record=pref, inputs={"number": "SOP-240"})
+    doc = hub.read_record(june, _one(hub, "Document", number="SOP-240"))
+    assert (doc["status"], doc["owner"]) == ("draft", "june")
     assert hub.track.verify()["ok"]
 
 

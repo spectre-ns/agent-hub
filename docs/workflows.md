@@ -691,6 +691,11 @@ to = "to-file"
 
 A task or gate may have `due = "2d"` (or `"4h"`, `"30m"`): when it passes, the item is flagged overdue, and with
 `escalate_to = "<role>"` a notice goes to that role. `priority = "urgent"` puts the work at the top of every queue.
+Work that is due by a date the record holds says so, written as a wait's `at` is: `due = "{{record.due}}"` or
+`due = "{{record.due}} - 2d"`. A date is due at the end of that day in the practice's time zone, a time as it is,
+then moved by the duration; it is worked out as the work opens, so the work says the date its record does (a report
+due on the 26th is reviewed by the 24th and filed by the 26th, not "in 2 days"). A record with no date there gives
+the work no due time.
 
 ```toml
 [deadline]

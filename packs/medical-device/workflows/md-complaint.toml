@@ -74,7 +74,7 @@ category = "{{read.category}}"
 injury = "{{read.injury}}"
 malfunction = "{{read.malfunction}}"
 may_be_reportable = "{{read.may_be_reportable}}"
-triage_note = "{{read.summary}}\n\n{{read.reason}}"
+triage_note = "{{read.reason}}"  # why it may be reportable: the complaint's own summary is on it already
 
 # --------------------------------------------------------------------------------------------------- reportability
 [[state]]

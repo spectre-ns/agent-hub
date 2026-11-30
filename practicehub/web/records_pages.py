@@ -534,7 +534,7 @@ class RecordPages:
         cid, ids = self._control_id(name, bool(f.get("help")))
         kind, req = ("checkbox", "") if multi else ("radio", " required" if f.get("required") else "")
         if not multi and not f.get("required"):  # an optional choice can be left unset, as the empty option was
-            options = [("", "None")] + list(options)
+            options = [("", self._unset_words(f, options))] + list(options)
             chosen = chosen or [""]
         cards = (self._sent(name) if multi else "") + "".join(
             f'<label class="radio{" multi" if multi else ""}"><input type="{kind}" class="opt-input" '
@@ -544,6 +544,14 @@ class RecordPages:
         if not f.get("help"):
             return group
         return f'<div class="field">{group}<small id="{cid}-help" class="help">{e(f["help"])}</small></div>'
+
+    @staticmethod
+    def _unset_words(f, options=()) -> str:
+        """What a form's empty choice says: the field's own words for empty (``empty``: "As its level sets"), else
+        None, or Not set where one of its choices is itself None (signed off by none)."""
+        if f.get("empty"):
+            return f["empty"]
+        return "Not set" if any(str(lbl).strip().lower() == "none" for _, lbl in options) else "None"
 
     @staticmethod
     def _req_note(controls: str) -> str:
@@ -563,7 +571,7 @@ class RecordPages:
         for v in vals:
             for item in (v if isinstance(v, list) else [v]):
                 if f["type"] in ("decimal", "number") and decimals.number(item) is not None:
-                    shown = decimals.words(item) if isinstance(item, decimals.Decimal) else str(item)
+                    shown = decimals.words(item, f.get("unit")) if isinstance(item, decimals.Decimal) else str(item)
                     out.append(e(shown) + (f' <span class="unit">{e(f["unit"])}</span>' if f.get("unit") else ""))
                 elif isinstance(item, bool):  # a yes or no, in words
                     out.append("Yes" if item else "No")
@@ -584,6 +592,8 @@ class RecordPages:
                     out.append(e(self._display_of(rec, f, item)))  # a coded value: its display, not its code
                 elif isinstance(item, (dict, list)):
                     out.append(self._plain_html(item))
+                elif isinstance(item, str) and "\n" in item:
+                    out.append(self._paras_html(schema.unlabelled(item, f.get("label"))))
                 elif f["type"] == "choice":
                     out.append(e(self._choice_label(f, item)))
                 elif isinstance(item, str):
@@ -823,6 +833,14 @@ class RecordPages:
             k = re.match(r"[a-z]+(?:Birth)?", k).group(0)  # valueQuantity is the value; effectiveDateTime is when
         return {"effective": "When", "issued": "Reported", "authoredOn": "Written"}.get(k, self.human(k))
 
+    @staticmethod
+    def _paras_html(text: str) -> str:
+        """Words of more than one line, as the person wrote them: a paragraph for each part a blank line ends, a
+        line break for each other new line, in the page's own type (not a box of code)."""
+        parts = [p.strip("\n") for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
+        return '<div class="paras">' + "".join(f"<p>{'<br>'.join(e(x) for x in p.split(chr(10)))}</p>"
+                                               for p in parts) + "</div>"
+
     def _plain_html(self, item, depth: int = 0) -> str:
         """A nested value in words, not JSON: a {title, text} section as a heading and its text, a {text} as its
         text, a reference as a link, a code or amount or name as its words, other objects as labelled lines."""
@@ -832,7 +850,7 @@ class RecordPages:
             if isinstance(item, bool):
                 return "Yes" if item else "No"
             text = "" if item is None else self._when(item) if isinstance(item, str) else str(item)
-            return f"<span class='wrap'>{e(text)}</span>" if "\n" not in text else lines_html(text)
+            return f"<span class='wrap'>{e(text)}</span>" if "\n" not in text else self._paras_html(text)
         if schema.ref_of(item) and set(item) <= {"reference", "display", "type"}:
             return self.record_link(schema.ref_of(item))
         if "text" in item and set(item) <= {"title", "text", "status", "div"}:
@@ -1060,7 +1078,7 @@ class RecordPages:
         if f["type"] == "boolean" and not f.get("required"):  # not ticked is not "no": unknown stays unknown
             cur = "" if val is None else ("true" if val else "false")
             opts = "".join(f'<option value="{v}"{" selected" if v == cur else ""}>{lbl}</option>'
-                           for v, lbl in (("", "Not recorded"), ("true", "Yes"), ("false", "No")))
+                           for v, lbl in (("", e(f.get("empty") or "Not recorded")), ("true", "Yes"), ("false", "No")))
             cid, ids = self._control_id(name, bool(f.get("help")))
             return self._labelled(f, f'<select name="{e(name)}"{ids}>{opts}</select>', cid,
                                   [f["help"]] if f.get("help") else [])
@@ -1708,10 +1726,11 @@ class RecordPages:
     UNDOING = ("cancelled", "obsolete", "discontinued", "entered-in-error", "withdrawn", "revoked", "retired",
                "voided", "stopped")
     SETTLED = ("released", "published", "stocked", "posted", "approved", "active", "final", "completed", "finished",
-               "closed", "done", "effective", "resolved", "signed")
+               "closed", "done", "effective", "resolved", "signed", "available")
     UNDONE = ("obsolete", "cancelled", "rejected", "entered-in-error", "discontinued", "withdrawn", "revoked", "voided",
-              "retired", "stopped", "failed")
-    UNDERWAY = ("in-progress", "investigating", "verification", "reviewing", "pending", "draft-review")
+              "retired", "stopped", "failed", "scrapped")
+    UNDERWAY = ("in-progress", "investigating", "verification", "reviewing", "pending", "draft-review", "inspection")
+    HELD = ("quarantined", "on-hold", "held", "blocked", "suspended", "expired", "overdue")  # wants someone's eye
 
     def _undoing(self, t) -> bool:
         """A move that undoes or ends a record (cancel, make obsolete, discontinue, entered in error)."""
@@ -1732,8 +1751,25 @@ class RecordPages:
         s = str(st).lower()
         return ("success" if s in self.SETTLED else
                 "removed" if s in self.UNDONE else
+                "moved" if s in self.HELD else
                 "inprogress" if "review" in s or s in self.UNDERWAY else
                 "default")
+
+    def _flag_field(self, rt) -> dict | None:
+        """A type with no lifecycle whose ``flag`` is one choice (a lot's status): the field that says its state."""
+        if rt is None or rt.lifecycle or not rt.flag:
+            return None
+        f = next((f for f in rt.fields if f["path"] == rt.flag), None)
+        return f if f and f["type"] == "choice" and not f.get("list") else None
+
+    def _flag_loz(self, rt, rec) -> str:
+        """That choice as a lozenge beside the record's title, as a lifecycle's state is shown: in the choice's words
+        and its word's tone (a held lot reads Quarantined, in the attention tone)."""
+        f = self._flag_field(rt)
+        v = schema.first(rec, f["path"]) if f and rec else None
+        if v in (None, ""):
+            return ""
+        return f'<span class="loz {self._state_tone(v, rt)}">{e(self._choice_label(f, v))}</span>'
 
     def _state_loz(self, st, rt=None) -> str:
         """A status lozenge, in words (the lifecycle's label for it), in its state's tone."""
@@ -2169,7 +2205,9 @@ class RecordPages:
             if f in prose or f in unseen or (not req["query"].get("edit") and not schema.shows(rt, f, rec)):
                 return ""
             if not self._has_value(f, rec) and not req["query"].get("edit"):
-                if schema.written_by(rt, f) == "anyone":  # one only a move or a workflow writes is nobody's to fill in
+                if f.get("empty"):  # left empty on purpose: what that means, as the form said it
+                    return f"<tr><th>{e(f['label'])}</th><td class='muted'>{e(f['empty'])}</td></tr>"
+                if schema.filled_in_by_hand(rt, f):  # a workflow's, a move's: not yet, rather than not filled in
                     empty.append(f["label"])
                 return ""
             return f"<tr><th>{e(f['label'])}</th><td>{self._value_html(f, rec)}</td></tr>"
@@ -2181,6 +2219,7 @@ class RecordPages:
         else:
             fields = "".join(row(f) for f in rt.fields if f.get("show", True) is not False and not f.get("advanced")
                              and not (lc and f["path"] == lc["path"])
+                             and not (f is self._flag_field(rt) and self._has_value(f, rec))  # beside the title
                              and not (f["type"] == "list" and any(g["path"] == f["path"] + ".*" for g in rt.fields)))
         # all values: a raw field another field already shows in words (its parts) is left out, as is an empty one
         # (a list is not covered: a field on its first entry leaves the others unshown)
@@ -2251,12 +2290,10 @@ class RecordPages:
                                                                else "")
                                if rt.is_final(st) else "closing a period: a signed move reopens it.")
                             + f'{reverse}</p></div>')
-            elif locked:
-                by_hand = "; ".join(t["label"] for t in lc["transition"] if st in t["from"] and t["by"] != "workflow")
-                on = any(st in t["from"] and t["by"] == "workflow" and not t.get("entry") for t in lc["transition"])
-                main.append(f'<div class="flash info"><p>{e(a_an(rt.label)[0].upper() + a_an(rt.label)[1:])} that is <b>{e(rt.state_label(st))}</b> is not edited.'
-                            + (" " + e(by_hand or "A workflow moves it on") + " to change it." if by_hand or on
-                               else " It is kept as it is.") + '</p></div>')
+            elif locked:  # what really changes it: a move that reopens it, not one that only moves it on
+                how = schema.reopened_words(rt, st)
+                main.append(f'<div class="flash info"><p>{e(a_an(rt.label)[0].upper() + a_an(rt.label)[1:])} that is '
+                            f'<b>{e(rt.state_label(st))}</b> is not edited. {e(how)}</p></div>')
             elif editing and not is_page:
                 inputs = self._inputs(rt, shown, me, "edit", skip=(rt.part_of["field"],) if rt.part_of else ())
                 main[2] = (f'{refused}<form method="post" action="{url}/edit" class="card stack editing" id="edit">'

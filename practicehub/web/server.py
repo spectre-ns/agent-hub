@@ -2579,7 +2579,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 if st.id in agents:
                     bits.append('<span class="badge agent">an agent may do it</span>')
                 if st.due:
-                    bits.append(f"within {e(duration_text(st.due))}")
+                    rt = self.hub.record_type(wf.record) if wf.record else None
+                    bits.append(e(f"within {duration_text(st.due)}" if wfmod.duration_seconds(st.due) is not None
+                                  else f"due {wfmod.due_words(st.due, rt and {f['name']: f['label'] for f in rt.fields})}"))
                 if getattr(st, "priority", None) == "urgent":
                     bits.append('<span class="badge urgent">urgent</span>')
             when = (f' <span class="muted">only when</span> <code>{e(st.when)}</code>'
@@ -3407,13 +3409,14 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             shown = decimals.text(val) if isinstance(val, decimals.Decimal) else str(val if val is not None else "")
             unit = f'<span class="unit">{e(f["unit"])}</span>' if f.get("unit") else ""
             ctl = (f'<input type="text" inputmode="decimal" name="{e(name)}"{ids} value="{e(shown)}" '
-                   f'placeholder="{e(decimals.example(f.get("scale") or 0))}"{req}>{unit}')
+                   f'placeholder="{e(f.get("empty") or decimals.example(f.get("scale") or 0))}"{req}>{unit}')
         else:
             kind = {"number": "number", "date": "date", "datetime": "datetime-local"}.get(typ, "text")
             step = ' step="any"' if typ == "number" else ""
             unit = f'<span class="unit">{e(f["unit"])}</span>' if typ == "number" and f.get("unit") else ""
+            empty = f' placeholder="{e(f["empty"])}"' if f.get("empty") and kind in ("number", "text") else ""
             ctl = (f'<input type="{kind}" name="{e(name)}"{ids} value="{e(str(val if val is not None else ""))}"'
-                   f'{req}{step}>{unit}')
+                   f'{empty}{req}{step}>{unit}')
         return self._labelled(f, ctl, cid, helps)
 
     def _several(self, f, choices, val, cid, ids, req, helps) -> str:
@@ -5356,5 +5359,5 @@ def step_timing(s) -> str:
     if getattr(s, "timeout", None):
         out.append(f"gives up after {duration_text(s.timeout)}")
     if getattr(s, "due", None):
-        out.append(f"due in {duration_text(s.due)}")
+        out.append(f"due {wfmod.due_words(s.due)}")
     return "; ".join(out)

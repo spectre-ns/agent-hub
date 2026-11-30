@@ -137,12 +137,13 @@ ACTIONS = {"plm.hold": act_hold, "plm.release": act_release, "plm.unhold": act_u
 
 
 def summarize(rec: dict) -> str:
+    """A record of the module's named, where its type's own ``title`` gives nothing: by its kind and title alone. Its
+    state is beside the name on every page, never in it, so the name stays the same as the record moves."""
     kind = {"ChangeOrder": "Change order", "Requirement": "Requirement", "Verification": "Verification"}.get(
         rec.get("resourceType"))
     if kind is None:
         return ""
-    result = f", {rec['result']}" if rec.get("resourceType") == "Verification" and rec.get("result") else ""
-    return f"{kind}: {rec.get('title', '')} ({rec.get('status', '')}{result})"
+    return f"{kind}: {rec['title']}" if rec.get("title") else ""
 
 
 def demo(hub) -> None:

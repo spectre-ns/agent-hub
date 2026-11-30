@@ -147,8 +147,14 @@ by = "workflow"
 help = "the lot it brought in (for serials, the first)"
 
 [[field]]
-name = "move"
+name = "received_by"
 label = "Received by"
+type = "member"
+help = "who received it (its Receive move sets it)"
+
+[[field]]
+name = "move"
+label = "Stock move"
 type = "reference"
 target = ["StockMove"]
 rel = "receipt-move"
@@ -189,6 +195,7 @@ by = "workflow"
 name = "cancel_reason"
 label = "Why it was cancelled"
 type = "text"
+by = "move"   # given only in the move that asks for it: never on the edit form
 
 [[field]]
 name = "status"
@@ -206,6 +213,7 @@ abandoned = { inspection = "inspection" }   # its stock stays in inspection: onl
 from = ["draft"]
 to = "inspection"
 label = "Receive"
+stamp = ["received_by"]
 
 # The moves its workflow makes (released at once, released or rejected at inspection, sent back) are the
 # inventory-receive workflow's edges; only the moves people make by hand are listed here.
