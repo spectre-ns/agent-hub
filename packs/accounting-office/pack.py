@@ -130,17 +130,18 @@ FOUNDATION_SUMMARIES = {"Client": _summary_client, "Engagement": _summary_engage
 
 
 def _communication(engine, run, actor, client_ref, *, channel, subject, body, about=None, direction="out",
-                   drafted_by=None, step=None) -> dict:
+                   drafted_by=None, step=None, files=None) -> dict:
     """A message on the client's file (a Communication) and, for one the firm sends, the outbox message that delivers
-    it: email to the client's address, or the portal (the client's file is the recipient)."""
+    it: email to the client's address, or the portal (the client's file is the recipient). ``files``: attachments
+    the message carries (a statement's PDF)."""
     from practicehub.engine import act_message_send
     hub = engine.hub
     client = _read(hub, client_ref) or {}
     out = {}
     if direction == "out":
         to = client.get("email") if channel == "email" and client.get("email") else client_ref
-        sent = act_message_send(engine, run, step, {"channel": channel, "to": to, "subject": subject, "body": body},
-                                actor)
+        sent = act_message_send(engine, run, step, {"channel": channel, "to": to, "subject": subject, "body": body,
+                                                    **({"files": list(files)} if files else {})}, actor)
         out["message_id"] = sent.get("message_id")
     data = {"client": client_ref, "direction": direction, "channel": channel, "subject": subject[:200] or "(no subject)",
             "body": body, "at": engine.now().replace(microsecond=0).isoformat()}
@@ -187,16 +188,18 @@ def act_client_message(engine, run, step, params, actor):
 CLIENT_SIGNS = {
     "T1Return": (("with-client", "t183-overdue"), "t183_signed_on", "the return and authorised filing (T183)", "return"),
     "Engagement": (("proposed", "overdue"), "client_signed_on", "the engagement letter", "engagement"),
+    "FinancialStatements": (("with-client", "approval-overdue"), "client_signed_on", "the financial statements",
+                            "financial statements"),
 }
 
 
 def act_client_sign(engine, run, step, params, actor):
     """client.sign: the client answered on the portal about one record of theirs, the one they read and chose
-    (``about``): the return waiting for their T183, or the engagement letter waiting for their signature. An approval
-    is recorded on that record alone (its date and how), which its own workflow, waiting for it, then moves on
-    (client-signed, signed): this run never moves another's record. Nothing is written, and the answer is for the
-    office, unless the record is the client's, waits for them now and is not signed yet. ``signed`` says whether it
-    was recorded."""
+    (``about``): the return waiting for their T183, the engagement letter waiting for their signature, or the
+    financial statements waiting for their approval. An approval is recorded on that record alone (its date and how),
+    which its own workflow, waiting for it, then moves on (client-signed, signed): this run never moves another's
+    record. Nothing is written, and the answer is for the office, unless the record is the client's, waits for them now
+    and is not signed yet. ``signed`` says whether it was recorded."""
     hub = engine.hub
     client = _subject_of_run(engine, run)
     ref, answer = _ref(params.get("about")), str(params.get("answer") or "")
@@ -4873,6 +4876,15 @@ ENGAGEMENT_STARTERS["bookkeeping"] = lib.ledger.start_bookkeeping
 
 
 # =====================================================================================================================
+# REPORTS: the year-end trial balance, financial statements, management reports and tax figures (lib/reports.py)
+# =====================================================================================================================
+REPORTS_ACTIONS = dict(lib.reports.ACTIONS)
+REPORTS_GUARDS = dict(lib.reports.GUARDS)
+REPORTS_STANDINS = dict(lib.reports.STANDINS)
+REPORTS_SUMMARIES = dict(lib.reports.SUMMARIES)
+
+
+# =====================================================================================================================
 # T2: corporate year-end (placeholder)
 # =====================================================================================================================
 T2_ACTIONS: dict = {}
@@ -4895,13 +4907,18 @@ GST_PAYROLL_SUMMARIES: dict = {}
 # =====================================================================================================================
 # What the hub reads: every section's registries, merged
 # =====================================================================================================================
-ACTIONS = {**FOUNDATION_ACTIONS, **T1_ACTIONS, **DOC_ACTIONS, **BOOKS_ACTIONS, **T2_ACTIONS, **GST_PAYROLL_ACTIONS}
+ACTIONS = {**FOUNDATION_ACTIONS, **T1_ACTIONS, **DOC_ACTIONS, **BOOKS_ACTIONS, **REPORTS_ACTIONS, **T2_ACTIONS,
+           **GST_PAYROLL_ACTIONS}
 PROVIDERS = {**FOUNDATION_PROVIDERS, **T1_PROVIDERS, **BOOKS_PROVIDERS, **T2_PROVIDERS, **GST_PAYROLL_PROVIDERS}
-GUARDS = {**FOUNDATION_GUARDS, **T1_GUARDS, **DOC_GUARDS, **BOOKS_GUARDS, **T2_GUARDS, **GST_PAYROLL_GUARDS}
-STANDINS = {**FOUNDATION_STANDINS, **T1_STANDINS, **DOC_STANDINS, **BOOKS_STANDINS, **T2_STANDINS,
-            **GST_PAYROLL_STANDINS}
-SUMMARIES = {**FOUNDATION_SUMMARIES, **T1_SUMMARIES, **DOC_SUMMARIES, **BOOKS_SUMMARIES, **T2_SUMMARIES,
-             **GST_PAYROLL_SUMMARIES}
+GUARDS = {**FOUNDATION_GUARDS, **T1_GUARDS, **DOC_GUARDS, **BOOKS_GUARDS, **REPORTS_GUARDS, **T2_GUARDS,
+          **GST_PAYROLL_GUARDS}
+STANDINS = {**FOUNDATION_STANDINS, **T1_STANDINS, **DOC_STANDINS, **BOOKS_STANDINS, **REPORTS_STANDINS,
+            **T2_STANDINS, **GST_PAYROLL_STANDINS}
+SUMMARIES = {**FOUNDATION_SUMMARIES, **T1_SUMMARIES, **DOC_SUMMARIES, **BOOKS_SUMMARIES, **REPORTS_SUMMARIES,
+             **T2_SUMMARIES, **GST_PAYROLL_SUMMARIES}
+
+
+
 def upgrade_rates_are_records(hub, actor):
     """1.7: the rates the pack had in its code (the 2025 brackets, CPP, EI and HST) are TaxRate records, so a hub the
     pack upgrades has the rates its returns and invoices are worked out with. None until the TaxRate type is in
@@ -5153,6 +5170,28 @@ def upgrade_bookkeeping_agent_maps_accounts(hub, actor):
     return {"profiles_proposed": 1}
 
 
+def upgrade_bookkeeping_agent_reports(hub, actor):
+    """1.19: a client's statements and month's reports are worked out in code from their books; the bookkeeping agent
+    drafts the words that go with them, with no figure in them: two notes to the financial statements
+    (``statement-notes``) and the commentary on a month (``management-commentary``). Proposed for a policy owner to
+    approve, beside the skills it has (or a proposal waiting gives it), where the agent is here and lacks them. Until
+    then a manager writes them."""
+    row = hub.db.members.get("bookkeeping-agent")
+    want = [k for k in ("statement-notes", "management-commentary") if hub.pack.skills.get(k) is not None]
+    if row is None or not want:
+        return {"profiles_proposed": 0}
+    waiting = (hub.agent_profile_proposal("bookkeeping-agent") or {}).get("profile") or {}
+    skills = list(waiting.get("skills") or (row.get("profile") or {}).get("skills") or [])
+    missing = [k for k in want if k not in skills]
+    if not missing:
+        return {"profiles_proposed": 0}
+    hub.propose_agent_profile(actor, "bookkeeping-agent", {**waiting, "skills": [*skills, *missing]},
+                              "Accounting office 1.19: the bookkeeping agent drafts the words for two notes to a "
+                              "client's financial statements and the commentary on their month, with no figure in "
+                              "them (code writes every amount)")
+    return {"profiles_proposed": 1}
+
+
 UPGRADES = {"1.7-rates-are-records": upgrade_rates_are_records, "1.8-clients-by-kind": upgrade_clients_by_kind,
             "1.9-documents-agent-sees": upgrade_documents_agent_sees,
             "1.10-documents-agent-reads": upgrade_documents_agent_reads,
@@ -5163,7 +5202,8 @@ UPGRADES = {"1.7-rates-are-records": upgrade_rates_are_records, "1.8-clients-by-
             "1.15-rates-amounts": upgrade_rates_amounts, "1.16-rates-amounts": upgrade_rates_amounts,
             "1.16-agents-read-receipts": upgrade_agents_read_receipts,
             "1.17-books-in-the-hub": upgrade_books_in_the_hub,
-            "1.18-bookkeeping-agent-maps-accounts": upgrade_bookkeeping_agent_maps_accounts}
+            "1.18-bookkeeping-agent-maps-accounts": upgrade_bookkeeping_agent_maps_accounts,
+            "1.19-bookkeeping-agent-reports": upgrade_bookkeeping_agent_reports}
 
 
 def summarize(rec: dict, is_a=None) -> str | None:
@@ -5735,7 +5775,54 @@ def demo_books_import(hub):
     return {"books_import": refs}
 
 
-DEMO_STEPS = [demo_foundation, demo_t1, demo_books, demo_books_import]  # T2 and GST-PAYROLL add theirs after these
+def demo_reports(hub):
+    """Harbourview Bakery's last year, reported on. The quarterly GST/HST returns its first three quarters' closes
+    brought were signed by Rob (manager) and filed by Colleen (bookkeeper) from the firm's tax software (their
+    confirmations demo data). In December the bakery bought a deck oven, paid for by Sarah (owed to her); Colleen
+    put it on the fixed-asset register and opened the year's trial balance: code drafted the oven's amortization, Rob
+    approved it and closed December (bringing the last quarter's return, for him to sign), and made the year final.
+    From it the financial statements (the notes' words the bookkeeping agent's) wait for Anne (partner)
+    to sign, and the T2's figures for Rob to check."""
+    year = hub.engine.now().year - 1
+    cref = DEMO_CLIENTS["Harbourview Bakery Ltd."]
+    rob, colleen = hub.member("rob"), hub.member("colleen")
+    for gst in sorted(_client_records(hub, cref, "SalesTaxReturn"), key=lambda r: str(r.get("through"))):
+        ref, through = f"SalesTaxReturn/{gst['id']}", _as_day(gst.get("through"))
+        hub.move_record(rob, ref, "ready", signature="I reviewed this GST/HST return and it is ready to file")
+        filed = min((through + timedelta(days=32)).replace(day=1) + timedelta(days=20), hub.engine.now().date())
+        hub.move_record(colleen, ref, "filed", {"confirmation": _demo_confirmation(ref, through),
+                                                "filed_on": filed.isoformat()})
+    _agents_work(hub)
+    accounts = {a.get("number"): f"Account/{a['id']}" for a in _client_records(hub, cref, "Account")}
+    hub.create_record(colleen, "JournalEntry", {
+        "client": cref, "date": f"{year}-12-01", "kind": "entry", "source": "hand", "status": "draft",
+        "description": "Deck oven, paid for by Sarah MacNeil",
+        "lines": [{"account": accounts["1740"], "debit": Decimal("18000")},
+                  {"account": accounts["2300"], "credit": Decimal("18000")}]})
+    hub.create_record(colleen, "FixedAsset", {
+        "client": cref, "name": "Deck oven", "asset_account": accounts["1740"], "acquired_on": f"{year}-12-01",
+        "cost": Decimal("18000"), "cca_class": "8", "method": "straight-line", "life_years": Decimal("15")})
+    _agents_work(hub)
+    tb = "TrialBalance/" + hub.create_record(colleen, "TrialBalance", {
+        "client": cref, "as_of": f"{year}-12-31", "year_from": f"{year}-01-01", "status": "adjusting"})["id"]
+    _agents_work(hub)
+    for je in _client_records(hub, cref, "JournalEntry"):
+        if je.get("kind") == "adjusting" and je.get("status") == "approval":
+            hub.move_record(rob, f"JournalEntry/{je['id']}", "posted", signature="I approve this entry")
+    _agents_work(hub)
+    december = next(c for c in _client_records(hub, cref, "PeriodClose")
+                    if str(c.get("through"))[:10] == f"{year}-12-31")
+    hub.move_record(rob, f"PeriodClose/{december['id']}", "closed",
+                    signature="I reviewed this month's books and close them")
+    _agents_work(hub)
+    hub.move_record(colleen, tb, "taking")
+    _agents_work(hub)
+    hub.move_record(rob, tb, "final", signature="I reviewed the year's trial balance and make it final")
+    _agents_work(hub)
+    return {"trial_balance": tb}
+
+
+DEMO_STEPS = [demo_foundation, demo_t1, demo_books, demo_books_import, demo_reports]
 
 
 def demo(hub):
