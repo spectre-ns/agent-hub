@@ -2911,6 +2911,27 @@ def test_one_holder_is_named_the_same_way_everywhere(hub, server):
     assert page.count("Jo Tremblay is working on it") <= 1 and "held by Jo Tremblay" not in page
 
 
+def test_your_work_s_work_column_names_the_step_to_do_not_the_workflow(hub, server):
+    """Your work's Work column says what to do: the step the work is at ("Propose a slot"), as the Urgent band and a
+    view's Work column do, not the workflow's name, which reads the same at every step; the About column still says
+    what the work is about. A notice has no step: its row says the notice."""
+    run = hub.engine.start(hub.member("jo"), "appointment-request", record=_ellen(hub),
+                           inputs={"reason": "a form for my employer", "kind": "forms", "urgency": "routine"})
+    iid = item_for(hub, run, "propose")
+    wf_title = hub.workflow("appointment-request")[0].title
+    page = call(server, "GET", "/", token(hub, "jo"))[1]
+    ready = page.split("<h2>Ready for you", 1)[1].split("<h2>", 1)[0]
+    row = ready.split(f'<a href="/items/{iid}">', 1)[1].split("</tr>", 1)[0]
+    work = row.split("</a>", 1)[0]
+    about = html.unescape(row.split("</td><td>", 1)[1].split("</td>", 1)[0])
+    assert work == "Propose a slot" and wf_title not in work
+    assert "Ellen MacLeod" in about
+    (notice,) = hub.engine.alert(hub.engine.run(run["id"]), None, "Ellen called again about her form", assignee="jo")
+    page = call(server, "GET", "/", token(hub, "jo"))[1]
+    notices = page.split("<h2>Notices", 1)[1].split("<h2>", 1)[0]
+    assert f'<a href="/items/{notice}">Ellen called again about her form</a>' in notices
+
+
 def _critical_call_escalated(hub, times=3):
     """A critical result: the physician asks for a call, the nurse who took it hands it back, and it escalates
     ``times`` times (the physician gets an escalation notice each time)."""
