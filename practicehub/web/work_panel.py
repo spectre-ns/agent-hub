@@ -556,24 +556,31 @@ class WorkPanel:
     def lifecycle_svg(self, rt, st, journey: dict | None = None) -> str:
         """The map: states as boxes in rows from where a record starts down to where it ends (``flowmap.layout``:
         no arrow crosses a box), moves as arrows. Drawn over it, the way this record came (``journey``, from
-        ``Hub.record_journey``): its moves numbered in order and named, the states it has been in solid and the rest
-        faint, where it is now ringed. The moves a person can make from here are in the accent colour and named;
-        moves only its workflow makes are dashed. Every other arrow says what it is when pointed at. A way to an
-        ending (cancelled, entered in error) that many states have is not an arrow from each: the state says it in
-        small words, so the map keeps to the ways a record usually goes."""
+        ``Hub.record_journey``): its moves numbered in order and named as History names them (of two moves between
+        the same states, the one it made), the states it has been in solid and the rest faint, where it is now
+        ringed. The moves a person can make from here are in the accent colour and named; moves only its workflow
+        makes are dashed. Every other arrow says what it is when pointed at. A way to an ending (cancelled, entered
+        in error) that many states have is not an arrow from each: the state says it in small words, so the map
+        keeps to the ways a record usually goes."""
         from . import flowmap
         g = self.lifecycle_graph(rt)
         states, edges, START = g["nodes"], dict(g["edges"]), self.MAP_START
         W, H = self.MAP_W, self.MAP_H
         # the way it came: each change of state in order (a stop only its workflow keeps is no state of the map)
-        walked = [s["state"] for s in (journey or {}).get("stages") or [] if s["kind"] == "lifecycle"
-                  and s["state"] in states]
+        been = [s for s in (journey or {}).get("stages") or [] if s["kind"] == "lifecycle" and s["state"] in states]
+        walked = [s["state"] for s in been]
         if len(walked) > 1 and (walked[0], walked[1]) not in edges and walked[1] in g["start"]:
-            walked = walked[1:]  # made, then put where its workflow starts it: that is where it began
+            walked, been = walked[1:], been[1:]  # made, then put where its workflow starts it: that is where it began
         route: dict = {}
-        for n, (a, b) in enumerate(zip(walked, walked[1:]), 1):
-            if a != b:
-                route.setdefault((a, b), []).append(n)
+        took: dict = {}  # each arrow it came along: the words of the moves it made there, as History has them
+        for n, (a, b) in enumerate(zip(been, been[1:]), 1):
+            if a["state"] != b["state"]:
+                pair = (a["state"], b["state"])
+                route.setdefault(pair, []).append(n)
+                made = next((m["label"] for m in self._moves_of(a) if m.get("to") == b["state"] and m.get("label")),
+                            None)
+                if made and made not in took.setdefault(pair, []):
+                    took[pair].append(made)
         visited = set(walked) or {st}
         entered = walked[0] if walked else None
         # a way to an ending that three or more states have is said on each state, not drawn (unless it was taken)
@@ -627,6 +634,7 @@ class WorkPanel:
             came = route.get((a, b))
             names = list(dict.fromkeys(t["label"] for t in moves if t.get("label"))) or ["Moved"]
             ran = sum(runs_of.get(t.get("edge"), 0) for t in moves)
+            made = took.get((a, b))  # the moves it made here, not the first of the moves between the two
             cls = "lc-edge" + (" auto" if auto else "") + (" here" if mine else "") + (" route" if came else "") \
                 + (" dim" if journey and not came and not mine else "")
             mark = "-route" if came else "-here" if mine else ""
@@ -644,7 +652,9 @@ class WorkPanel:
                     num = (f'<rect class="lc-num" x="{x - wide / 2:.1f}" y="{y - 8:.1f}" width="{wide}" height="16" '
                            f'rx="8"/><text class="lc-num" x="{x:.1f}" y="{y + 3.5:.1f}">{e(nums)}</text>')
                     x += wide / 2 + 4
-                words = short(names[0]) + (f" ⚙{ran}" if ran else "")
+                if made:
+                    ran = sum(runs_of.get(t.get("edge"), 0) for t in moves if t.get("label") in made)
+                words = short("; ".join(made) if made else names[0]) + (f" ⚙{ran}" if ran else "")
                 anchor = "" if came else ' text-anchor="middle"'
                 tags.append((min(came) if came else 10 ** 6,  # read in the order it went, then what is open
                              f'<g class="lc-tag{" route" if came else " here"}">{num}'
