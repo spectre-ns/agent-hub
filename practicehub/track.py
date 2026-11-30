@@ -11,7 +11,8 @@ carries an HMAC over (who, what, meaning, when).
 
 Removing the newest events leaves a shorter chain that still verifies, so the head is also written to an anchor file
 (``PRACTICEHUB_ANCHORS``, else ``<state>/track.anchors``; keep it, or a copy, off the database's volume). ``verify``
-checks that every anchored event is still there, unchanged.
+checks that every anchored event is still there, unchanged. ``init --force`` drops the database on purpose: it sets
+the dropped track's anchors aside (``set_aside``), and the new hub's start afresh.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import hmac
 import json
 import os
 import secrets
+import time
 from pathlib import Path
 
 from .db import Database, utcnow
@@ -296,6 +298,24 @@ class Track:
                 fh.write(canonical(line) + "\n")
         self.anchor()
         return seq
+
+    def set_aside(self) -> Path | None:
+        """Before this database is dropped for a new hub (``init --force``): when the anchors are this track's (an
+        event they name is here, unchanged), move their file aside, kept beside it and never deleted, so the new hub's
+        anchors start afresh. Anchors naming nothing here are another track's (another database's, or one lost or
+        replaced before) and stay in force. Returns where the old anchors are kept, or None."""
+        if not self.anchors or not self.anchors.exists():
+            return None
+        keep, _ = self._anchors_in_force([])
+        if not any((row := self.get(a["seq"])) and row["hash"] == a["hash"] for a in keep):
+            return None
+        stamp, n = time.strftime("%Y%m%d-%H%M%S", time.gmtime()), 0
+        kept = self.anchors.with_name(f"{self.anchors.name}.replaced-{stamp}")
+        while kept.exists():
+            n += 1
+            kept = self.anchors.with_name(f"{self.anchors.name}.replaced-{stamp}-{n}")
+        self.anchors.rename(kept)
+        return kept
 
     def anchored_head(self) -> dict | None:
         """The newest anchor line that verifies (seq, hash), if any."""

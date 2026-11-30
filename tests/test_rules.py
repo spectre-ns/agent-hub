@@ -3256,6 +3256,39 @@ def test_a_backup_restores_and_the_loss_is_recorded_not_hidden(tmp_path, monkeyp
         hub.record_restore(M(hub, "rana"))  # nothing more was lost
 
 
+def test_a_forced_reinstall_sets_the_dropped_tracks_anchors_aside(tmp_path, monkeypatch, capsys):
+    """`init --force` drops the database on purpose: the anchors of the track it drops are set aside, kept beside
+    their file and never deleted, and the new hub's start afresh, so its track verifies. Anchors naming nothing the
+    dropped database holds are another track's (another database's, or one lost before) and stay in force."""
+    from practicehub import cli
+    from practicehub.hub import Hub
+    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    monkeypatch.delenv("PRACTICEHUB_ANCHORS", raising=False)
+    state = tmp_path / "state"
+    anchors = state / "track.anchors"
+    cli.main(["--state", str(state), "init"])
+    Hub(state).track.anchor()  # as serve and verify do
+    old = anchors.read_text()
+    cli.main(["--state", str(state), "init", "--force"])
+    kept = list(state.glob("track.anchors.replaced-*"))
+    assert len(kept) == 1 and kept[0].read_text() == old and not anchors.exists()
+    assert f"kept in {kept[0]}" in capsys.readouterr().out
+    hub = Hub(state)
+    v = hub.verify()
+    assert v["ok"], v["problems"]  # was: "event N was anchored on ... and is missing or changed"
+    hub.track.anchor()
+    assert anchors.read_text() != old and hub.verify()["ok"]
+
+    # the same state folder, another database: these anchors are not its track's, so they stay and still hold
+    mine = anchors.read_text()
+    monkeypatch.setenv("PRACTICEHUB_DATABASE_NAME", "ph_0a1b2c3d4e5f")
+    cli.main(["--state", str(state), "init", "--force"])
+    assert anchors.read_text() == mine and len(list(state.glob("track.anchors.replaced-*"))) == 1
+    assert "will not verify against them" in capsys.readouterr().out
+    v = Hub(state).verify()
+    assert not v["ok"] and any("anchored" in p for p in v["problems"])
+
+
 # ----------------------------------------------------------------------------------- two policy owners
 def test_the_practice_keeps_two_policy_owners(hub):
     rana = M(hub, "rana")

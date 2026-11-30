@@ -105,7 +105,9 @@ def cmd_init(args):
             return
         if _has_hub(store) and not args.force:
             raise SystemExit(f"the database {store.name} already holds a hub; pass --force to replace it")
+        kept = None
         if args.force:
+            kept = _set_aside_anchors(store, sd)  # the dropped track's: the new hub's start afresh
             store.drop_database()
         name = store.name
     hub = build_hub(args, pack=args.pack)
@@ -114,6 +116,13 @@ def cmd_init(args):
     print(f"{p.get('name')} is set up in the database {name} (state in {sd}/) with the {args.pack} pack: "
           f"{len(hub.members())} members, "
           f"{len(hub.workflows())} workflows" + (", demo records and work" if args.demo else "") + ".")
+    anchors = _anchors_path(sd)
+    if kept:
+        print(f"The anchors of the track it replaced are kept in {kept}; this hub's start afresh in {anchors}.")
+    elif anchors.exists():
+        print(f"warning: {anchors} holds the anchors of a track this database does not have (another database's, or "
+              f"one lost or replaced before), so this hub's track will not verify against them. If that track is gone "
+              f"for good, move the file aside.")
     if args.demo:
         print("Next: `practicehub agents run` to let the agents work, then `practicehub serve --dev`.")
 
@@ -464,6 +473,13 @@ def cmd_verify(args):
 
 def _anchors_path(sd: Path) -> Path:
     return Path(os.environ.get("PRACTICEHUB_ANCHORS") or sd / "track.anchors")
+
+
+def _set_aside_anchors(store, sd: Path) -> Path | None:
+    """Before ``init --force`` drops ``store``: the anchors of its track, moved aside (``Track.set_aside``)."""
+    from .track import Track, hub_secret
+    anchors = _anchors_path(sd)
+    return Track(store, hub_secret(sd), anchors).set_aside() if anchors.exists() else None
 
 
 def _local_hub() -> bool:
@@ -936,7 +952,8 @@ def main(argv=None):
     p = sub.add_parser("init", help="set up a practice from a pack")
     p.add_argument("--pack", default="general-practice")
     p.add_argument("--demo", action="store_true", help="add the pack's demo records and start some work")
-    p.add_argument("--force", action="store_true", help="replace an existing hub")
+    p.add_argument("--force", action="store_true",
+                   help="replace an existing hub: drops its database and sets its track's anchors aside")
     p.add_argument("--if-new", action="store_true",
                    help="do nothing if the database already holds a hub (for a container's first start)")
     p.set_defaults(fn=cmd_init)
