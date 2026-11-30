@@ -95,6 +95,11 @@ class Mentions:
         out.sort(key=lambda r: (r["kind"] != "person", not r["may_read"], r["name"].casefold()))
         return out
 
+    def answerers(self, ref: str) -> list[dict]:
+        """The agents that answer a mention on ``ref``: those active that may read it. None: a person mentioning an
+        agent here is refused (:meth:`check`), so a page says only that people are told."""
+        return [m for m in self.hub.members("agent") if m.get("status") == "active" and self.may_see(m, ref)]
+
     def resolve(self, ref: str, text: str, author: dict | None = None) -> tuple[list[dict], list[dict]]:
         """The members a text mentions: (those who may read ``ref``, those who may not). Ids of nobody are words, and
         so is an agent's id in what an agent wrote: only a person brings an agent in."""

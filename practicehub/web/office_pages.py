@@ -213,6 +213,10 @@ class OfficePages:
         url = f"/records/{e(rt.id)}/{e(rec['id'])}"
         may_write = self.hub.may_write(me, rt.id)
         nxt = f'<input type="hidden" name="next" value="{e(back)}">' if back else ""
+        # an agent answers here only where one may read the record (Mentions.answerers): else people alone are offered
+        note = ("Write @ to ask a person or an agent: they are told in their inbox. An agent answers here and may "
+                "suggest a change as words; it never edits, saves, signs or approves the document."
+                if self.mentions.answerers(ref) else "Write @ to ask a person: they are told in their inbox.")
         out = []
         for f, a in docs:
             name = str(a["name"])
@@ -224,9 +228,8 @@ class OfficePages:
             out.append(
                 f'<section class="doc-comments" aria-labelledby="{hid}"><h2 id="{hid}">Comments on {e(name)} '
                 f'<span class="muted">{len(opened)}</span></h2>'
-                f'<p class="muted doc-note">On the document as a whole. Write @ to ask a person or an agent: they are '
-                f'told in their inbox. An agent answers here and may suggest a change as words; it never edits, saves, '
-                f'signs or approves the document. A person makes any change in the document.</p>'
+                f'<p class="muted doc-note">On the document as a whole. {note} A person makes any change in the '
+                f'document.</p>'
                 + (f'<ul class="plain threads">{"".join(th(c) for c in opened)}</ul>' if opened else "")
                 + (f'<details><summary>Resolved ({len(done)})</summary><ul class="plain threads">'
                    f'{"".join(th(c) for c in done)}</ul></details>' if done else "")

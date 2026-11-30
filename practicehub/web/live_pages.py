@@ -270,9 +270,8 @@ class LivePages:
                f'<input type="hidden" name="after" value="">'
                f'<p class="c-on muted" hidden></p>'
                f'<label>Comment on the page<textarea name="body" rows="3" required data-at="{e(ref)}" '
-               f'aria-describedby="c-new-help"></textarea></label><small id="c-new-help">Write @ to mention a '
-               f'person or an agent: they are told in their inbox, and an agent answers here. Anyone who may read '
-               f'this page may comment.</small>'
+               f'aria-describedby="c-new-help"></textarea></label><small id="c-new-help">'
+               f'{e(self.mention_help(ref, "page"))}</small>'
                f'<div class="filters"><button class="primary">Comment</button>'
                f'<button type="button" class="secondary" data-c-cancel hidden>Comment on the whole page instead</button>'
                f'</div></form>')
@@ -308,9 +307,8 @@ class LivePages:
                 + (f'<details><summary>Resolved ({len(done)})</summary>{threads(done)}</details>' if done else "")
                 + f'<form method="post" action="{url}/comments" class="stack c-new">'
                   f'<label>Comment<textarea name="body" rows="3" required data-at="{e(ref)}" '
-                  f'aria-describedby="c-rec-help"></textarea></label><small id="c-rec-help">Write @ to mention a '
-                  f'person or an agent: they are told in their inbox, and an agent answers here. Anyone who may read '
-                  f'this record may comment.</small><div class="filters"><button class="primary">Comment</button>'
+                  f'aria-describedby="c-rec-help"></textarea></label><small id="c-rec-help">'
+                  f'{e(self.mention_help(ref, "record"))}</small><div class="filters"><button class="primary">Comment</button>'
                   f'</div></form></section>')
 
     def _agent_mark(self, x) -> str:
@@ -415,15 +413,28 @@ class LivePages:
             raise Invalid("say which record: ref=Type/id")
         return {"members": self.mentions.candidates(req["me"], ref, str(q.get("q") or ""))[:50]}
 
+    def mention_help(self, ref: str, where: str = "page") -> str:
+        """What ``@`` does in a comment on ``ref``, as its box says: a person is told in their inbox; an agent answers
+        here only where one may read it (``Mentions.answerers``), and those that may are named, so a person knows whom
+        to ask. Where none may, the box offers people alone: an agent mentioned there would be refused."""
+        agents = self.mentions.answerers(ref)
+        if not agents:
+            return f"Write @ to mention a person: they are told in their inbox. Anyone who may read this {where} may comment."
+        names = ", ".join(m["name"] for m in agents[:3]) + (f" and {len(agents) - 3} more" if len(agents) > 3 else "")
+        return (f"Write @ to mention a person or an agent: they are told in their inbox, and an agent answers here "
+                f"({names} may read this {where}). Anyone who may read this {where} may comment.")
+
     LINK_SUGGESTIONS = 10
 
     def api_link_suggest(self, req):
         """``GET /api/links/suggest?type=WikiPage&q=...``: the records a ``[[...]]`` being written in a record of
         ``type`` may link, for the link box, besides its own kind's pages (which the page offers by title): first the
-        record the words name exactly (its key, its own number or its identifier: DOC-7, SOP-014), then the records of
-        other kinds with those words in them. Each is ``{"target", "words", "about"}``: what goes between the brackets
-        (the key, number or identifier typed; else its key), what the link shows (its title), and its kind with its
-        number and key. Only records the member may read, and the list is on the track as any search is."""
+        record the words name exactly (its key, its own number or its identifier: DOC-7, SOP-014), then those whose
+        key, number or identifier starts with them (SOP-11 offers SOP-110, WI-2 offers WI-210: ``Hub.names_starting``),
+        then the records of other kinds with those words in them. Each is ``{"target", "words", "about"}``: what goes
+        between the brackets (the key, number or identifier typed or begun; else its key), what the link shows (its
+        title), and its kind with its number and key. Only records the member may read, and the list is on the track as
+        any search is."""
         me, hub = req["me"], self.hub
         q = " ".join(str(req["query"].get("q") or "").split())[:100]
         rt = hub.record_type(str(req["query"].get("type") or ""))
@@ -451,6 +462,12 @@ class LivePages:
             rec = hub.redact(me, hub.records.read(*found["ref"].split("/", 1)))
             if rec:
                 add(rec, found.get("identifier") or found.get("number") or found["key"])
+        for got in hub.names_starting(me, q, limit=self.LINK_SUGGESTIONS):  # named in part: as it would be named
+            if len(out) >= self.LINK_SUGGESTIONS:
+                break
+            rec = hub.redact(me, hub.records.read(*got["ref"].split("/", 1)))
+            if rec:
+                add(rec, got["name"])
         for rec in hub.search_records(me, None, text=q, limit=4 * self.LINK_SUGGESTIONS):
             if len(out) >= self.LINK_SUGGESTIONS:
                 break

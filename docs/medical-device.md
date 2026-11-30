@@ -5,7 +5,8 @@ the company, its people and its devices are made up). It is written to ISO 13485
 Management System Regulation (QMSR), which takes in ISO 13485 by reference. It also covers the post-market rules the
 company sells under: 21 CFR 803 (medical device reports) and 806 (corrections and removals) in the United States, and
 Canada's Medical Devices Regulations (SOR/98-282). `packs/ironbound` is the same pack for a maker in New Jersey that
-also runs the company wiki.
+also runs the company wiki, with a wiki agent that answers a person who mentions it in a comment on a wiki page (it
+holds Wiki reader alone: it reads no record of the quality system, and never edits, files or signs a page).
 
 This page maps each requirement to what does it in the hub. **It is not regulatory advice.** A company that uses the
 hub for its quality system still validates it for that use (ISO 13485 4.1.6), writes its own procedures, and answers

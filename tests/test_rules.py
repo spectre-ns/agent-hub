@@ -3911,6 +3911,30 @@ def test_a_page_links_a_record_by_its_key_or_the_number_people_call_it_and_only_
             schema.parse('id = "X"\ndata_class = "wiki"\n[[field]]\nname = "n"\n' + bad)
 
 
+def test_a_key_or_number_begun_offers_the_records_whose_names_start_so_shortest_first_and_only_to_their_readers(wiki):
+    """What a key, a number or an identifier being typed starts (SOP-11: SOP-110 and SOP-115; WI-2: WI-21 before WI-210),
+    in any case, the shortest name first, then in their order: each as ``find_key`` names it, so the link box offers
+    the record ``[[name]]`` links. Only to who may be told what it names; words start no name (they are searched)."""
+    hub, amara = wiki, M(wiki, "dr-amara")
+    made = {}
+    for n in ("SOP-240", "SOP-115", "SOP-110", "WI-210", "WI-21"):
+        doc = hub.create_record(HUB_ITSELF, "Document", {"title": n, "number": n, "status": "draft", "owner": "dr-amara"})
+        made[n] = f"Document/{doc['id']}"
+    got = hub.names_starting(amara, " sop-11 ")
+    assert [(g["name"], g["ref"]) for g in got] == [("SOP-110", made["SOP-110"]), ("SOP-115", made["SOP-115"])]
+    assert [g["name"] for g in hub.names_starting(amara, "WI-2")] == ["WI-21", "WI-210"]
+    for g in got + hub.names_starting(amara, "wi-2"):
+        assert hub.find_key(amara, g["name"])["ref"] == g["ref"] and g["key"] == hub.key_of(g["ref"])
+    key = hub.key_of(made["WI-210"])  # a key begun: keys that start so, shortest first
+    begun = [g["name"] for g in hub.names_starting(amara, key[:len(key.split("-")[0]) + 2].lower())]  # DOC-1 of DOC-12
+    assert key in begun and begun == sorted(begun, key=lambda n: (len(n), n)) and len(begun) <= 10
+    assert [g["name"] for g in hub.names_starting(amara, key, limit=1)] == [key]
+    for words in ("sop", "", "SOP 11", "x" * 61 + "-1"):
+        assert hub.names_starting(amara, words) == [], words
+    outsider = M(hub, "scribe-agent")
+    assert not hub.may_read(outsider, "Document") and hub.names_starting(outsider, "SOP-11") == []
+
+
 def test_a_wiki_page_never_sits_under_itself(wiki):
     hub, sam = wiki, M(wiki, "sam")
     home, oncall = _page(hub, "Clinic handbook"), _page(hub, "On-call guide")
@@ -6224,9 +6248,12 @@ def test_an_agent_is_mentioned_only_where_it_may_read_and_never_changes_the_text
     lv = hub._live = Live(hub)
     p = next(r for r in hub.records.search("WikiPage", limit=None) if r["title"] == "Backups")
     ref, jo = f"WikiPage/{p['id']}", M(hub, "jo")
+    from practicehub.mentions import mentions_of
+    assert "scribe-agent" not in [m["id"] for m in mentions_of(hub).answerers(ref)]  # the box offers people alone
     with pytest.raises(Invalid):
         lv.comment(jo, ref, "@scribe-agent please look")
     hub.authz.write([("role:wiki-reader", "assignee", member_ref("scribe-agent"))])
+    assert "scribe-agent" in [m["id"] for m in mentions_of(hub).answerers(ref)]  # an agent that answers: said so
     c = lv.comment(jo, ref, "@scribe-agent please look", quote="IT only")
     s = lv.suggest(M(hub, "scribe-agent"), ref, c["id"], "body", "IT only", "nobody")["replies"][-1]
     assert hub.records.read("WikiPage", p["id"])["body"] == p["body"]

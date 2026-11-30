@@ -1195,6 +1195,9 @@ def test_the_wiki_names_each_check_offers_records_to_link_and_files_a_page_from_
     got = json.loads(call(server, "GET", "/api/links/suggest?type=WikiPage&q=sop-014", sam)[1])["records"]
     assert got[0] == {"target": "SOP-014", "words": hub.short_title(sop),
                       "about": f"Controlled document · SOP-014 · {sop['meta']['key']}"}
+    # a number begun offers what it starts first, as it would be named (SOP-01 for SOP-014), then records by words
+    got = json.loads(call(server, "GET", "/api/links/suggest?type=WikiPage&q=sop-01", sam)[1])["records"]
+    assert got[0]["target"] == "SOP-014" and got[0]["words"] == hub.short_title(sop)
     words = sop["title"].split()[0]
     got = json.loads(call(server, "GET", f"/api/links/suggest?type=WikiPage&q={urllib.parse.quote(words)}", sam)[1])
     assert {"target": sop["meta"]["key"], "words": hub.short_title(sop)} in [
@@ -1289,6 +1292,11 @@ def test_a_wiki_has_a_second_column_of_spaces_and_the_open_spaces_page_tree(hub,
     assert ">Clinic handbook</a>" in nav and ">Meetings</a>" in nav            # every space
     assert f'href="/records/WikiPage/{oncall["id"]}" aria-current="page"' in nav  # this page, in its space's tree
     assert '<ul class="pagetree">' in nav and "Add under Clinic handbook" in nav
+    # a page with pages under it is listed by its title, folded or not: only what is under it folds away
+    how = pages["How we work"]
+    assert (f'<li class="branch"><a class="branch" href="/records/WikiPage/{how["id"]}">How we work</a>'
+            f'<details><summary>') in nav
+    assert ">Hand hygiene</a>" in nav.split(">How we work</a>", 1)[1].split("</details>", 1)[0]
     assert "Old rota" not in nav                                              # archived pages are left out
     archived = call(server, "GET", f"/records/WikiPage/{old['id']}", sam)[1]  # unless it is the one open
     assert 'aria-current="page">Old rota</a>' in re.search(r'<nav class="subnav".*?</nav>', archived, re.S).group(0)

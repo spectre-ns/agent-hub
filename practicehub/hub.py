@@ -1012,6 +1012,46 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     return {"key": row.get("key") or v, "ref": row["_id"], "identifier": v}
         return None
 
+    def names_starting(self, member: dict | None, text: str, limit: int = 10) -> list[dict]:
+        """The records named by a key, an own number or an identifier that starts with ``text`` (SOP-11 for SOP-110,
+        WI-2 for WI-210; in any case), for a member who may be told what each names: ``[{"name", "key", "ref"}]``, the
+        shortest name first, then in their order (WI-21 before WI-210, SOP-110 before SOP-115), at most ``limit``. Each
+        is what :meth:`find_key` makes of that name, so it names the record ``[[name]]`` links, and only what that would
+        tell the member. Words (no digit or hyphen in them, or a space) start no name here: they are searched for."""
+        said = (text or "").strip()
+        if not (0 < len(said) <= 60 and schema.NUMBER_TEXT.fullmatch(said) and re.search(r"[0-9-]", said)):
+            return []
+        start = re.escape(said)
+        types = self.record_types()
+        keyed = sorted(t for t in types if self._may_find(member, t))
+        numbered = sorted(t for t, rt in types.items() if rt.number and not rt.number.get("scope")
+                          and self._may_find(member, t, rt.field(rt.number["field"])))
+        named = [(t, f) for t, rt in types.items() for f in rt.fields
+                 if f.get("identifier") and "*" not in f["path"] and self._may_find(member, t, f)]
+        names: set[str] = set()
+
+        def shortest(flt: dict, field: str) -> None:  # the first ``limit`` by length, then as written
+            n = f"${field}"
+            names.update(r["n"] for r in self.db.records.aggregate([
+                {"$match": flt},
+                {"$project": {"n": n, "len": {"$cond": [{"$eq": [{"$type": n}, "string"]}, {"$strLenCP": n}, 999]}}},
+                {"$sort": {"len": 1, "n": 1}}, {"$limit": limit}]) if isinstance(r.get("n"), str))
+        if keyed:  # a key is written in capitals (T1-12): its index finds those that start so
+            shortest({"key": {"$regex": "^" + re.escape(said.upper())}, "type": {"$in": keyed}}, "key")
+        if numbered:
+            shortest({"number": {"$regex": "^" + start, "$options": "i"}, "type": {"$in": numbered}}, "number")
+        for t, f in named:  # as find_key reads it: the field's first value
+            shortest({"type": t, f"data.{f['path']}": {"$regex": "^" + start, "$options": "i"}}, f"data.{f['path']}")
+        out, refs = [], set()
+        for name in sorted(names, key=lambda n: (len(n), n.upper(), n)):
+            got = self.find_key(member, name)
+            if got and got.get("ref") and got["ref"] not in refs:
+                refs.add(got["ref"])
+                out.append({"name": name, "key": got["key"], "ref": got["ref"]})
+                if len(out) >= limit:
+                    break
+        return out
+
     def names_of(self, rt: schema.RecordType, rec: dict) -> list[str]:
         """What people name a record by, besides its title: its key (T1-12), its own number (``[number]``) and its
         identifier fields' values (a document's number). ``[[...]]`` with any of them links it."""

@@ -2437,8 +2437,10 @@ class RecordPages:
                 if i < len(rows) and rows[i][0] > depth:
                     inner, i = branch(i, depth + 1)
                     opened = " open" if link(r) in nav["open"] else ""
-                    out.append(f'<li><details{opened}><summary><span class="visually-hidden">Show or hide what is under it</span>'
-                               f'</summary>{a(r)}<ul>{inner}</ul></details></li>')
+                    # the page itself is shown folded or not: only what is under it folds away, behind its toggle
+                    out.append(f'<li class="branch">{a(r, "branch")}<details{opened}><summary><span class="visually-hidden">'
+                               f'Show or hide the pages under {e(hub.title(r))}</span></summary><ul>{inner}</ul>'
+                               f'</details></li>')
                 else:
                     out.append(f"<li>{a(r, 'leaf')}</li>")
             return "".join(out), i

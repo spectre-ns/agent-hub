@@ -627,8 +627,10 @@ asked again as that agent: only what its grants let it read), and answers with i
 `POST /api/mentions/<id>/reply {"body"}`, or `POST /api/mentions/<id>/suggest {"field", "find", "text", "body"}` to
 propose a change. Its words show in the thread marked as an agent's; a suggestion changes nothing until a person who
 may change the record accepts it (saved as their change, "Accepted a suggestion from …") or rejects it. An agent that
-may not read the record is not offered in the list as one to pick, and a comment naming it is refused with why. Give an
-agent the wiki's `wiki-reader` role to let it answer there. The track has `mention.created`, `mention.refused`,
+may not read the record is not offered in the list as one to pick, and a comment naming it is refused with why. A
+comment box says an agent answers there only where an active one may read the record, and names them
+(`Mentions.answerers`); elsewhere it offers people alone. Give an agent the wiki's `wiki-reader` role to let it answer
+there (the Ironbound overlay's wiki agent holds it and nothing else). The track has `mention.created`, `mention.refused`,
 `mention.answered` and `suggestion.proposed`/`accepted`/`rejected`. An agent never releases a SOP (the release is a
 person's signature) and never signs.
 
