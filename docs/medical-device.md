@@ -34,6 +34,7 @@ whatever the agent read, goes to a person for the reportability decision. A pers
 | An adverse event report's draft, and its filing | regulatory affairs | Filed with the regulator |
 | A field action, and whether it was effective | management; quality | the gates' outcomes |
 | A complaint's close | quality, not its investigator | the close review |
+| Reading a procedure in force | each reader, for themselves alone | I have read and understood this document |
 | An internal audit's report | its lead auditor, never its auditee | I report the findings of this audit |
 | A management review's outputs | top management | I approve the outputs of this management review |
 
@@ -53,7 +54,7 @@ date and the regulator's reference.
 | Adverse event report | one report to the FDA or Health Canada, due as its rule says | submitted or withdrawn |
 | Field action | a correction or removal (recall) | closed |
 
-The modules it builds on, installed with it (`[practice] requires`): **dms** (controlled documents), **qms** (CAPA,
+The modules it builds on, installed with it (`[practice] requires`): **dms** (controlled documents and training), **qms** (CAPA,
 internal audits and management reviews),
 **inventory** (parts, lots and serials, builds and genealogy) and **plm** (change orders).
 
@@ -66,6 +67,7 @@ internal audits and management reviews),
 | 4.2.4 | Control of documents | dms: review, approval, revisions, periodic review, obsolescence |
 | 4.2.5; 820.35 | Control of records | The track: every write and signature in one hash chain (`practicehub verify`). Records in a final state are never changed; one is corrected by a record that reverses it |
 | 5.6 | Management review | qms management review: the CAPA and audit figures of its period counted for it, its inputs by the topics of 5.6.2, and its outputs (each decision with an owner and a due date), approved and signed by top management |
+| 6.2 | Competence, training, and its records | dms training records: a document names who must read it (roles, or people). Each revision in force asks each of them, one record per person per revision, due in 30 days unless the document says, then overdue and its owner told; done only by the reader's own signature. Someone given the role later is asked the next morning; a revision replaced before it was read withdraws what was waiting. The Training view shows who has still to read what |
 | 6.3, 7.6 | Monitoring and measuring equipment | Equipment and Calibration: equipment due within two weeks goes to production each morning; an out-of-tolerance result sends quality to assess what the equipment accepted since its last calibration |
 | 7.1 | Risk management | Risk file: a hazard scored 10 or more has a control, every control is verified, no residual risk is 10 or more, and management accepts the residual risk |
 | 7.3.2 to 7.3.8 | Design planning, inputs, outputs, review, verification, validation, transfer | Design project: each phase a task and a review, the reviewer kept off by `not_by` (the lead, the project's writers, the phase's author). Its transfer marks the device's design transferred |

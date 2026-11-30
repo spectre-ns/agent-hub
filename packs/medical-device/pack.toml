@@ -32,7 +32,7 @@ data_residency = "Canada"
 timezone = "America/Halifax"
 escalation_role = "regulatory-affairs"
 # the modules its own types and workflows are written on: installed with it, first, and not removed while it runs
-requires = ["dms", "qms>=6", "inventory>=7", "plm"]
+requires = ["dms>=6", "qms>=6", "inventory>=7", "plm"]
 
 [subject]
 type = "Device"
@@ -154,7 +154,7 @@ roles = ["production", "stock-keeper"]
 id = "ines"
 name = "Ines Doucet"
 title = "Quality engineer"
-roles = ["quality-manager", "complaint-handler", "stock-quality", "inventory-manager"]
+roles = ["quality-manager", "complaint-handler", "stock-quality", "inventory-manager", "document-author"]
 
 [[members]]
 id = "complaint-agent"

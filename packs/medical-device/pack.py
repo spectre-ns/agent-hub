@@ -223,6 +223,13 @@ def _days(hub, n: int) -> str:
     return (hub.engine.now().date() + timedelta(days=n)).isoformat()
 
 
+# who must read each of the demo's documents (dms: each revision in force asks them, a training record each), and the
+# documents someone other than document control owns
+READERS = {"assembly": ["production"], "test": ["production"], "complaints": ["complaint-handler", "regulatory-affairs"]}
+OWNERS = {"complaints": "ines"}
+READ = "I have read and understood this document"
+
+
 def demo(hub):
     me = IMPORTER
     year = int(_today(hub)[:4])
@@ -248,9 +255,12 @@ def demo(hub):
              "- Volume accuracy as SL-100.\n- Weight under 120 g.\n- Bluetooth link to the clinic's tablet."),
     ):
         rec = hub.create_record(me, "Document", {"title": title, "number": number, "revision": rev,
-                                                 "status": "approved", "owner": "omar",
-                                                 "effective": f"{year}-01-15", "body": body})
+                                                 "status": "approved", "owner": OWNERS.get(key, "omar"),
+                                                 "effective": f"{year}-01-15", "body": body,
+                                                 **({"trainees": READERS[key]} if key in READERS else {})})
         docs[key] = _ref("Document", rec)
+    for key in ("assembly", "test"):  # production read the procedures it builds and tests by (ISO 13485 6.2)
+        hub.sign_record(hub.member("ken"), docs[key], READ)
 
     # its parts: the finished device, built of a sensor, a board and a mouthpiece
     parts = {}
@@ -386,6 +396,18 @@ def _audit_and_review(hub, docs):
                    "reports were filed in time. One minor nonconformity."})
     hub.update_record(paul, audit, {"status": "reporting"})
     _decide(hub, "paul", audit, "report", "close", "Reported to Ines and Omar.")
+    # the finding's correction: Ines revises the procedure, Omar approves it, and the revision in force asks both of
+    # them to read it; Omar has, Ines has not yet
+    ines, sop = hub.member("ines"), docs["complaints"]
+    hub.update_record(ines, sop, {"status": "draft"})
+    hub.update_record(ines, sop, {
+        "body": "Every complaint is entered the day it is received, read, decided for reporting by regulatory affairs, "
+                "investigated, and closed by quality. What the complainant was told, and when, is written on the "
+                "complaint before it is investigated; one with no reply yet says so.",
+        "change_summary": "The reply to the complainant is recorded on every complaint (internal audit, finding 1)."})
+    hub.update_record(ines, sop, {"status": "in-review"})
+    _decide(hub, "omar", sop, "approve", "approve")
+    hub.sign_record(hub.member("omar"), sop, READ)
     today = _today(hub)
     half = "second" if today[5:7] >= "07" else "first"
     hub.create_record(hub.member("omar"), "ManagementReview", {

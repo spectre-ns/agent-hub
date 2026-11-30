@@ -231,6 +231,26 @@ def test_an_internal_audit_is_reported_by_its_lead_and_its_nonconformity_opens_a
     assert {"internal-auditor"} <= set(hub.member("paul")["roles"]) and "top-management" in hub.member("ruth")["roles"]
 
 
+def test_a_procedure_revised_after_the_audit_is_read_by_whoever_it_names_each_signing_for_themselves(company):
+    """SOP-110's revision 4, written by Ines for the audit's finding and approved by Omar, asked both to read it (ISO
+    13485 6.2): Omar signed it as read, Ines has still to. Production read its procedures when they were imported."""
+    hub = company
+    sop = _one(hub, "Document", number="SOP-110")
+    doc = hub.read_record(hub.member("omar"), sop)
+    assert (doc["status"], doc["revision"], doc["owner"]) == ("approved", 4, "ines")
+    rows = [t for t in hub.records.search("TrainingRecord", limit=None) if t.get("document") == sop]
+    got = {t["trainee"]: t for t in rows}
+    assert sorted(got) == ["ines", "omar"] and {t["revision"] for t in rows} == {4}
+    assert got["omar"]["status"] == "completed" and got["omar"]["completed_by"] == "omar"
+    assert got["ines"]["status"] == "assigned" and got["ines"]["due_on"] == (_today(hub) + timedelta(days=30)).isoformat()
+    trn = _ref("TrainingRecord", got["ines"])
+    with pytest.raises((Denied, Invalid)):  # her reading is her own: nobody signs it for her
+        hub.move_record(hub.member("omar"), trn, "completed", signature="I have read and understood this document")
+    hub.move_record(hub.member("ines"), trn, "completed", signature="I have read and understood this document")
+    assert hub.read_record(hub.member("ines"), trn)["completed_by"] == "ines"
+    assert not [t for t in hub.records.search("TrainingRecord", limit=None) if t["trainee"] == "ken"]  # read already
+
+
 # ----------------------------------------------------------------------------------------------- the agent's rules
 def _ctx(**complaint):
     return {"run": {"record": "Complaint/c1"},
