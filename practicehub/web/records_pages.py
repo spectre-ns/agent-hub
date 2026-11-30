@@ -737,22 +737,28 @@ class RecordPages:
         return flat(new) == flat(old)
 
     def _pin_html(self, f, rec, item) -> str:
-        """A pinned reference's version, and, when its record has changed since, the version now and a button that
-        moves the pin on ("Use version M") for someone who may change the record."""
+        """A pinned reference's version, named as its readers know it ("revision 4" where its type numbers its
+        versions, ``Hub.version_words``; else the hub's "version 1"), and, when its record has changed since, the
+        version now and a button that moves the pin on ("Use revision 5", "Use version 2"; "Use it as it is now"
+        where its number is the same) for someone who may change the record."""
         if not f.get("pin") or not isinstance(item, dict) or "version" not in item:
             return ""
         ref = schema.ref_of(item)
-        now = self.hub.record_version(ref)
-        out = f' <span class="muted">version {e(str(item["version"]))}'
-        if now == item["version"]:
-            return out + "</span>"
-        out += f" (now {e(str(now))})</span>"
         me = self.reader()
+        word, was = self.hub.version_words(me, ref, item["version"])
+        out = f' <span class="muted">{e(word)} {e(was)}'
+        if self.hub.record_version(ref) == item["version"]:
+            return out + "</span>"
+        now = self.hub.version_words(me, ref)
+        same = now == (word, was)
+        out += (" (changed since)" if same else f" (now {e(now[1])})" if now[0] == word
+                else f" (now {e(now[0])} {e(now[1])})") + "</span>"
         if rec.get("id") and rec.get("resourceType") and self.hub.may_write(me, rec["resourceType"]):
             out += (f'<form method="post" action="/records/{e(rec["resourceType"])}/{e(rec["id"])}/repin" class="inline">'
                     f'<input type="hidden" name="field" value="{e(f["name"])}">'
                     f'<input type="hidden" name="target" value="{e(ref)}">'
-                    f'<button class="btn subtle">Use version {e(str(now))}</button></form>')
+                    f'<button class="btn subtle">{"Use it as it is now" if same else f"Use {e(now[0])} {e(now[1])}"}'
+                    f'</button></form>')
         return out
 
     def _datetime_words(self, v: str) -> str:

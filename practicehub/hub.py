@@ -5274,12 +5274,32 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     out.append({"field": f["name"], "reference": ref, "version": x["version"], "now": now})
         return out
 
-    def refuse_pins_behind(self, rt, rec: dict) -> None:
+    def refuse_pins_behind(self, rt, rec: dict, member: dict | None = None) -> None:
         """A signature covers the records a record pins as they are now: while one has changed since it was pinned,
-        nothing is signed (by ``sign_record`` or a signed move) until the pin is moved on."""
+        nothing is signed (by ``sign_record`` or a signed move) until the pin is moved on. Each version is named as
+        ``member`` knows it (``version_words``)."""
         for b in self.pins_behind(rt, rec):
-            raise Invalid(f"{rt.label} pins {self.key_of(b['reference']) or b['reference']} at version {b['version']}; "
-                          f"it is at version {b['now']}: update the pin, then sign")
+            word, was = self.version_words(member, b["reference"], b["version"])
+            now = self.version_words(member, b["reference"])
+            raise Invalid(f"{rt.label} pins {self.key_of(b['reference']) or b['reference']} at {word} {was}; "
+                          + (f"it is at {now[0]} {now[1]}" if now != (word, was) else "it has changed since")
+                          + ": update the pin, then sign")
+
+    def version_words(self, member: dict | None, ref: str, version: int | None = None) -> tuple[str, str]:
+        """How a version of a record (None: the one now) is named to ``member``, as (word, value): by the field its
+        type numbers its versions by (``version``: a document's revision), as that version held it, ("revision",
+        "4"); else, or where they may not read that field, by the hub's own count of the record's writes ("version",
+        "3"), which is what a pin keeps."""
+        n = self.record_version(ref) if version is None else version
+        rtype, rid = ref.split("/", 1)
+        rt = self.record_type_for_reading(rtype)
+        f = next((x for x in rt.fields if x["path"] == rt.version), None) if rt is not None and rt.version else None
+        if f is not None and member is not None and self.may_read(member, rtype) and visibility.may_field(self, member, f):
+            row = self.db.record_versions.find_one({"type": rtype, "id": rid, "version": n})
+            v = schema.first(row["data"], f["path"]) if row else None
+            if v not in (None, "") and not isinstance(v, (bool, dict, list)):
+                return (f["label"] if f["label"][:2].isupper() else f["label"].lower()), str(v)
+        return "version", str(n)
 
     def repin(self, member: dict, ref: str, field: str, target: str | None = None, *, cause: int | None = None,
               run_id: str | None = None) -> dict:
@@ -5468,7 +5488,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if any(s["by"] == member["id"] and s["meaning"] == meaning and s["current"]
                for s in self.signatures(member, ref)):
             raise Invalid(f"you have already signed this version as {meaning!r}")
-        self.refuse_pins_behind(rt, self.records.read(rtype, rid) or {})
+        self.refuse_pins_behind(rt, self.records.read(rtype, rid) or {}, member)
         moves = bool(kind and kind.get("moves_to") and rt.lifecycle)
         with self.db:  # read, check and write as one step, so a change in between cannot slip under the signature
             rec = self.read_record(member, ref, raw=True)

@@ -638,6 +638,19 @@ def test_quality_rejects_a_failed_lot_its_builder_is_still_working_on_signed_and
         hub.update_record(ken, bad, {"deviations": "Changed after it was rejected"})
 
 
+def test_a_lot_names_each_document_it_was_built_to_by_the_revision_it_keeps(company):
+    """A production record pins the master record's documents: each is named by its revision ("revision 4"), as
+    the document numbers it, never by the hub's count of the document's writes."""
+    hub = company
+    ken = hub.member("ken")
+    lot = hub.read_record(ken, _lot(hub, "SL-2611-005"))
+    for pin in lot["documents"]:
+        doc = hub.read_record(ken, pin["reference"])
+        assert hub.version_words(ken, pin["reference"], pin["version"]) == ("revision", str(doc["revision"]))
+    spec = next(p for p in lot["documents"] if hub.read_record(ken, p["reference"])["number"] == "SPEC-201")
+    assert hub.version_words(ken, spec["reference"], spec["version"]) == ("revision", "4")
+
+
 # ----------------------------------------------------------------------------------------- purchasing and stock
 def test_mouthpieces_come_in_only_on_an_inspected_receipt_and_someone_other_than_their_receiver_releases_them(
         company):

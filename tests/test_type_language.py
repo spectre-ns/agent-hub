@@ -89,6 +89,20 @@ def test_title_placeholders_date_and_flag_name_its_fields():
     assert ok(sub).title
 
 
+def test_version_names_a_number_or_text_field_of_one_value():
+    """``version`` names the field its readers number its versions by (a document's revision): a number or text of
+    one value, never a list, a choice or a field it does not have."""
+    base = HEAD + '[[field]]\nname = "rev"\ntype = "number"\n[[field]]\nname = "tags"\ntype = "list"\n'
+    assert ok('version = "rev"\n' + base).version == "rev"
+    assert ok(base).version is None
+    assert any(p.startswith("version: 'revision' is not the path of any of its fields")
+               for p in problems('version = "revision"\n' + base))
+    assert any(p.startswith("version: 'tags' is not a number or text field of one value")
+               for p in problems('version = "tags"\n' + base))
+    assert any(p.startswith("version: 'status' is not a number or text field")
+               for p in problems('version = "status"\n' + HEAD + STATUS))
+
+
 @pytest.mark.parametrize("line, want", [
     ('required = "yes"', "required is true or false"),
     ('advanced = 1', "advanced is true or false"),

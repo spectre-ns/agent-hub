@@ -50,6 +50,9 @@ answer that becomes a record, an engine calling the API.
     strict = true                 # refuse top-level keys no field declares
     date = "effectiveDateTime"    # the path that dates a record (charts and lists sort by it, newest first)
     flag = "interpretation.0.text"  # a path whose value is shown as a flag (abnormal, high, overdue...)
+    version = "revision"          # the field (a number or text of one value) its readers number its versions by: a
+                                  #   record that pins one names the version it keeps by it ("revision 4"), not by the
+                                  #   hub's own count of its writes
     title = "{name}[ (born {birthDate})]"   # how a record is named: field (or base field) values; [...] is optional
     short_title = "{name}"        # how it is named where a name travels on screen (tab title, breadcrumbs, headings,
                                   #   tooltips, notices): leave out an identifier that belongs only on the record itself
@@ -375,6 +378,7 @@ class RecordType:
     strict: bool = True
     date: str | None = None
     flag: str | None = None
+    version: str | None = None  # the path of the field its readers number its versions by (a document's revision)
     alert: bool = False
     active: str | None = None
     order: int = 100
@@ -519,7 +523,8 @@ RESERVED_SEGMENTS = frozenset({"new", "export", "edit", "move", "sign", "attach"
 
 # Every key each table of a record type may hold: anything else is a typo, said so rather than quietly ignored.
 KEYS = {
-    "": {"id", "label", "plural", "data_class", "subject", "strict", "date", "flag", "alert", "active", "order",
+    "": {"id", "label", "plural", "data_class", "subject", "strict", "date", "flag", "version", "alert", "active",
+         "order",
          "field", "lifecycle", "summary", "signature", "abstract", "extends", "base", "title", "short_title", "screen", "parent",
          "part_of", "slug", "link", "key",
          "navigator", "layout", "standard", "consent", "booking", "workflow", "unique", "number", "reverses", "covers",
@@ -942,8 +947,8 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
     for k in ("subject", "strict", "alert", "abstract"):
         if k in doc and not isinstance(doc[k], bool):
             problems.append(f"{k}: true or false, not {doc[k]!r}")
-    for k in ("label", "plural", "summary", "data_class", "title", "short_title", "active", "date", "flag", "parent", "extends",
-              "part_of", "slug"):
+    for k in ("label", "plural", "summary", "data_class", "title", "short_title", "active", "date", "flag", "version",
+              "parent", "extends", "part_of", "slug"):
         if k in doc and not isinstance(doc[k], str):
             problems.append(f"{k}: text, not {doc[k]!r}")
             doc.pop(k)
@@ -1176,12 +1181,17 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
         lc = {"field": lf, "path": (fd or {}).get("path", lf), "states": states, "initial": initial, "tones": tones,
               "starts": list(starts), "transition": trans, "locked": locked, "final": final, "abandoned": abandoned,
               "in_use": in_use, "revising": revising, "labels": labels}
-    for key in ("date", "flag"):
+    for key in ("date", "flag", "version"):
         p = doc.get(key)
         if p and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\.([A-Za-z0-9_]+))*", str(p)):
             problems.append(f"{key}: {p!r} is a dotted path into the record")
         elif p and not _resolves(p, fields):
             problems.append(f"{key}: {p!r} is not the path of any of its fields")
+    vf = next((f for f in fields if f["path"] == doc.get("version")), None) if doc.get("version") else None
+    if doc.get("version") and _resolves(doc["version"], fields) and (
+            vf is None or vf["type"] not in ("number", "decimal", "string") or vf.get("list")):
+        problems.append(f"version: {doc['version']!r} is not a number or text field of one value (what its readers "
+                        f"number its versions by: a document's revision)")
     sigs = []
     for g in _tables(doc, "signature", problems, "signature"):
         meaning = str(g.get("meaning", "")).strip()
@@ -1227,6 +1237,7 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
     rt = RecordType(id=tid, label=label, plural=str(doc.get("plural") or plural_of(label)),
                     data_class=str(doc.get("data_class", "")), fields=fields, subject=doc.get("subject") is True,
                     strict=doc.get("strict", True) is not False, date=doc.get("date"), flag=doc.get("flag"),
+                    version=doc.get("version"),
                     alert=doc.get("alert") is True, active=active, order=order,
                     lifecycle=lc, summary=str(doc.get("summary", "")), source=source, signatures=sigs,
                     abstract=abstract, extends=parent.id if parent else base.id if base else None, base_map=base_map,
@@ -2232,7 +2243,8 @@ def _inherit(base: RecordType, fields: list[dict], spec: dict) -> tuple[list[dic
 MAX_CHAIN = 8  # the most types a chain runs through, the core base at its root aside
 # What a type under another says of its own: each of these is its parent's, and it may not say it otherwise.
 FIXED_KEYS = ("data_class", "base", "lifecycle", "workflow", "number", "reverses", "covers", "period", "closing",
-              "part_of", "parent", "consent", "booking", "standard", "strict", "subject", "active", "date", "flag")
+              "part_of", "parent", "consent", "booking", "standard", "strict", "subject", "active", "date", "flag",
+              "version")
 NEVER_INHERITED = ("id", "label", "plural", "slug", "abstract")
 ADDED_KEYS = ("field", "check", "signature", "link", "unique", "screen")  # the parent's, then its own
 # A field it narrows keeps these as its parent's field has them.

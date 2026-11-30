@@ -11084,6 +11084,35 @@ def test_signing_is_refused_while_a_pin_is_behind(hub):
     assert hub.sign_record(amara, ref, "I reviewed it")["version"]
 
 
+def test_a_pin_names_the_version_it_keeps_as_its_record_s_type_numbers_them(hub):
+    """A type may name the field its readers number its versions by (``version``: a document's revision). A pin to
+    one of its records names the version it keeps by that field, as that version held it ("edition 3"), and so does
+    the refusal to sign while the pin is behind: never by the hub's own count of the record's writes, which is what
+    the pin compares. A change that keeps the number is a change since. Where the reader may not read that field,
+    or the type names none, it is the hub's count."""
+    _type(hub, CHIT.replace('key = "CHT"\n', 'key = "CHT"\nversion = "edition"\n')
+          + '[[field]]\nname = "edition"\ntype = "number"\ndata_class = "billing"\n', "Chit")
+    _type(hub, FILE.replace('covers = ["Entry"]\n', ''), "Packet")
+    amara = M(hub, "dr-amara")  # a physician: writes the chits, reads their billing class
+    chit = f"Chit/{hub.create_record(HUB_ITSELF, 'Chit', {'amount': 10, 'edition': 3})['id']}"
+    hub.update_record(HUB_ITSELF, chit, {"amount": 11})  # the hub's count is 2, its edition still 3
+    ref = f"Packet/{hub.create_record(amara, 'Packet', {'title': '2025', 'counted': [chit]})['id']}"
+    pin = hub.read_record(amara, ref)["counted"][0]
+    assert pin["version"] == 2 and hub.version_words(amara, chit, pin["version"]) == ("edition", "3")
+    assert hub.version_words(M(hub, "noor"), chit, pin["version"]) == ("version", "2")  # a nurse: not billing
+    hub.update_record(HUB_ITSELF, chit, {"amount": 12})
+    with pytest.raises(Invalid, match=r"^Packet pins CHT-1 at edition 3; it has changed since: update the pin, then "
+                                      r"sign$"):
+        hub.sign_record(amara, ref, "I reviewed it")
+    hub.update_record(HUB_ITSELF, chit, {"edition": 4})
+    with pytest.raises(Invalid, match=r"^Packet pins CHT-1 at edition 3; it is at edition 4: update the pin, then "
+                                      r"sign$"):
+        hub.sign_record(amara, ref, "I reviewed it")
+    assert hub.version_words(amara, chit) == ("edition", "4")
+    hub.repin(amara, ref, "counted", chit)
+    assert hub.sign_record(amara, ref, "I reviewed it")["version"]
+
+
 def test_a_signed_move_is_refused_while_a_pin_is_behind(hub):
     """A move signed on the record page signs what the record pins too: while a pinned record has changed since, the
     move is refused, like a signature, until the pin is moved on."""

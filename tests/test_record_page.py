@@ -626,6 +626,29 @@ def test_a_pin_behind_its_record_offers_use_version_m(hub, server):
     assert code == 303 and hub.read_record(amara_m, ref)["counted"][0]["version"] == 2
 
 
+def test_a_pin_names_its_record_s_own_version_number(hub, server):
+    """A pin to a record whose type numbers its versions (``version``: a document's revision) says that number as
+    the pin keeps it, "edition 3", not the hub's count of the record's writes; behind, the number now and "Use
+    edition 4", or, where the number is the same, "(changed since)" and "Use it as it is now"."""
+    from test_rules import CHIT, FILE, _type
+    _type(hub, CHIT.replace('key = "CHT"\n', 'key = "CHT"\nversion = "edition"\n')
+          + '[[field]]\nname = "edition"\ntype = "number"\n', "Chit")
+    _type(hub, FILE.replace('covers = ["Entry"]\n', ''), "Packet")
+    amara_m = M(hub, "dr-amara")
+    chit = f"Chit/{hub.create_record(amara_m, 'Chit', {'amount': 10, 'edition': 3})['id']}"
+    hub.update_record(amara_m, chit, {"amount": 11})  # the hub's count is 2
+    ref = f"Packet/{hub.create_record(amara_m, 'Packet', {'title': '2025', 'counted': [chit]})['id']}"
+    amara = token(hub, "dr-amara")
+    page = call(server, "GET", f"/records/{ref}", amara)[1]
+    assert "edition 3</span>" in page and "version 2" not in page
+    hub.update_record(amara_m, chit, {"amount": 12})
+    page = call(server, "GET", f"/records/{ref}", amara)[1]
+    assert "edition 3 (changed since)</span>" in page and "Use it as it is now</button>" in page
+    hub.update_record(amara_m, chit, {"edition": 4})
+    page = call(server, "GET", f"/records/{ref}", amara)[1]
+    assert "edition 3 (now 4)</span>" in page and "Use edition 4</button>" in page
+
+
 def _posted_to(server, path, tok, form):  # noqa: F811
     """Where a form posted to ``path`` sends the browser back to."""
     import urllib.error
