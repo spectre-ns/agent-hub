@@ -21,6 +21,7 @@ date = "date"
 part_of = "client"
 order = 23
 reverses = "reversal_of"
+unique = [["client", "their_ref"]]
 summary = "An entry in a client's books: its lines, debits equal to credits."
 # a statement's entries are posted with their month; one reversing an entry (made by "Reverse it", a copy of it) is
 # checked and approved here, whatever it was copied from
@@ -92,6 +93,20 @@ label = "From the statement"
 type = "reference"
 target = ["Statement"]
 pin = true
+
+[[field]]
+name = "their_ref"
+label = "Their transaction"
+type = "string"
+max_length = 40
+help = "An imported entry's key for the transaction in the client's own software: the same transaction imported again is skipped"
+
+[[field]]
+name = "books_import"
+label = "Imported with"
+type = "reference"
+target = ["BooksImport"]
+by = "workflow"
 
 [[field]]
 name = "reversal_of"

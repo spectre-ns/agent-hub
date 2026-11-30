@@ -1,0 +1,242 @@
+# A file from the client's own bookkeeping software (QuickBooks Online, Xero or Sage 50), brought into their books
+# here: their chart of accounts, a trial balance as of a day, or their journal (books-import).
+#
+# Code reads the file: which program made it and which report it is, each of their accounts (matched to the client's
+# chart: by a name the hub knows it by, by its number and name, by its name), and the entries it makes. The
+# bookkeeping agent says where each account the chart does not have goes (its group, and a corporation's GIFI code;
+# account-map); a bookkeeper confirms the whole map, signed. Then, in one transaction, the new accounts are made and
+# the entries are imported as that bookkeeper (each entry's checks, the client's closed months and its transaction's
+# key ``their_ref`` hold) and posted: all of it, or none.
+#
+# A journal gives an entry for each of its transactions. A trial balance gives one entry, dated its day: the
+# difference between it and the books (the year's revenue and expenses to that day; the balance of the others).
+# The same file imported again writes nothing new.
+id = "BooksImport"
+key = "BKI"
+label = "Books import"
+plural = "Books imports"
+data_class = "books"
+strict = true
+title = "[{report} · ]{file}"
+part_of = "client"
+order = 26
+summary = "A file from the client's own bookkeeping software, imported into their books."
+workflow = { id = "books-import", when = "record.status == 'received'" }
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "file"
+label = "File"
+type = "attachment"
+required = true
+help = "Their chart of accounts, trial balance or journal, exported as CSV"
+
+[[field]]
+name = "software"
+label = "From"
+type = "choice"
+choices = ["quickbooks-online", "xero", "sage-50", "other"]
+labels = { quickbooks-online = "QuickBooks Online", xero = "Xero", sage-50 = "Sage 50", other = "Other software" }
+help = "Read from the file when not said"
+
+[[field]]
+name = "report"
+label = "Report"
+type = "choice"
+choices = ["chart", "trial-balance", "journal"]
+labels = { chart = "Chart of accounts", trial-balance = "Trial balance", journal = "Journal (general-ledger detail)" }
+help = "Read from the file's columns when not said"
+
+[[field]]
+name = "date_order"
+label = "Its dates"
+type = "choice"
+choices = ["day-first", "month-first"]
+labels = { day-first = "Day first (31/01/2025)", month-first = "Month first (01/31/2025)" }
+help = "Say it when the file's dates read either way"
+
+[[field]]
+name = "as_of"
+label = "As of"
+type = "date"
+help = "The day a trial balance is as of, when the file does not say it"
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["received", "mapping", "confirming", "importing", "imported", "refused", "withdrawn"]
+required = true
+
+[[field]]
+name = "period_from"
+label = "First transaction"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "period_through"
+label = "Last transaction"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "map"
+label = "Their accounts in the client's chart"
+type = "table"
+max_rows = 400
+help = "Each of their accounts: the client's account it is, or a new one (its number, name, group and GIFI code)"
+
+[[field.column]]
+name = "their"
+label = "Their account"
+type = "string"
+
+[[field.column]]
+name = "their_number"
+label = "Their number"
+type = "string"
+
+[[field.column]]
+name = "their_type"
+label = "Their type"
+type = "string"
+
+[[field.column]]
+name = "account"
+label = "The client's account"
+type = "reference"
+target = ["Account"]
+
+[[field.column]]
+name = "number"
+label = "Number here"
+type = "string"
+
+[[field.column]]
+name = "name"
+label = "Name here"
+type = "string"
+
+[[field.column]]
+name = "kind"
+label = "Kind"
+type = "choice"
+choices = ["asset", "liability", "equity", "revenue", "expense"]
+
+[[field.column]]
+name = "group"
+label = "Group"
+type = "choice"
+choices = ["cash", "receivables", "inventory", "prepaid", "capital-assets", "clearing", "other-assets", "credit-cards", "payables", "sales-tax", "shareholder-loan", "loans", "suspense", "other-liabilities", "share-capital", "retained-earnings", "owner-capital", "drawings", "revenue", "other-revenue", "cost-of-sales", "operating", "home-office", "amortization", "income-tax"]
+
+[[field.column]]
+name = "gifi"
+label = "GIFI"
+type = "number"
+
+[[field.column]]
+name = "how"
+label = "Matched"
+type = "choice"
+choices = ["known", "new"]
+labels = { known = "In the chart", new = "New" }
+
+[[field]]
+name = "entries"
+label = "Entries"
+type = "number"
+by = "workflow"
+
+[[field]]
+name = "debits"
+label = "Debits in the file"
+type = "decimal"
+scale = 2
+by = "workflow"
+
+[[field]]
+name = "accounts_made"
+label = "Accounts made"
+type = "number"
+by = "workflow"
+
+[[field]]
+name = "skipped"
+label = "Already in"
+type = "number"
+by = "workflow"
+help = "Transactions imported before, skipped"
+
+[[field]]
+name = "problems"
+label = "Why it was not imported"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "mapped_by"
+label = "Mapped by"
+type = "member"
+by = "workflow"
+
+[[field]]
+name = "confirmed_by"
+label = "Confirmed by"
+type = "member"
+
+[[field]]
+name = "confirmed_on"
+label = "Confirmed on"
+type = "datetime"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[signature]]
+meaning = "I checked where each of their accounts goes, and import this file into the client's books"
+roles = ["bookkeeper", "manager", "partner"]
+states = ["confirming"]
+
+[lifecycle]
+field = "status"
+initial = "received"
+# what is confirmed is what is imported
+locked = ["importing", "imported", "withdrawn"]
+abandoned = { received = "received", mapping = "mapping", importing = "confirming" }
+tones = { withdrawn = "ended" }
+labels = { withdrawn = "Withdrawn" }
+
+[[lifecycle.transition]]
+from = ["confirming"]
+to = "importing"
+label = "Import into the books"
+sign = "I checked where each of their accounts goes, and import this file into the client's books"
+stamp = ["confirmed_by", "confirmed_on"]
+confirm = "Its accounts are made and its entries posted in the client's books. Posted entries are final: a wrong one is reversed."
+[[lifecycle.transition.check]]
+must = "count(record.map.*, it.account == null and it.group == null) == 0"
+message = "each new account has its group first"
+
+[[lifecycle.transition]]
+from = ["confirming", "mapping"]
+to = "withdrawn"
+label = "Withdraw"
+asks = ["note"]
+requires = ["note"]
+
+# Not imported: what the record says of the file is put right (its dates, its day, a closed month reopened), and
+# it is read again
+[[lifecycle.transition]]
+from = ["refused"]
+to = "received"
+label = "Read it again"

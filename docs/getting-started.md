@@ -113,6 +113,17 @@ reviewed against the one before and closed, signed, by a manager who did not pre
 month is written until a signed reopen. In the demo, Harbourview Bakery sent its bank's export each month of last year:
 January to November are closed, and December waits for Rob's review.
 
+A client whose books are kept in their own software (the bookkeeping engagement says QuickBooks Online, Xero or Sage
+50) has no chart copied and no month closed here: their files come in instead, as a books import. Export their chart
+of accounts, a trial balance or the Journal report as CSV and attach it. Code reads which program and report it is,
+matches each of their accounts to the client's chart, and works out the entries: one for each transaction of a
+journal, and for a trial balance one entry, on its day, of the difference between it and the books. The bookkeeping
+agent says where each new account goes (its group, and a corporation's GIFI code, kept in its kind's range); a
+bookkeeper checks the map and signs, and then all of it is written or none of it. The same file again writes nothing
+new. A books export goes the other way: the firm's own entries for a period as a file QuickBooks or Xero imports, by
+their names and numbers for the accounts. In the demo, Chen Design's chart and the trial balances of its last two
+year-ends are in, and July's journal waits for Colleen to confirm.
+
 Serve one by passing the same two settings to `serve`:
 
 ```sh

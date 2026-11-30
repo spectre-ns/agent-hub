@@ -164,9 +164,22 @@ def accounts_of(hub, client_ref) -> list[dict]:
     return pack._client_records(hub, client_ref, "Account")
 
 
-def keeps_books(hub, client_ref) -> bool:
-    """Whether the client's books are kept here: their chart of accounts is."""
-    return bool(client_ref) and bool(accounts_of(hub, client_ref))
+def kept_in(hub, client_ref) -> str:
+    """Where the client's books are kept, as their latest bookkeeping engagement says (``books_kept``): ``here``
+    unless it names the client's own software (their files come in then: BooksImport)."""
+    engs = [e for e in pack._client_records(hub, client_ref, "Engagement")
+            if e.get("service") == "bookkeeping" and e.get("status") not in ("declined", "not-accepted")]
+    engs.sort(key=lambda e: (e.get("year") or 0, str((e.get("meta") or {}).get("lastUpdated") or "")))
+    return (engs[-1].get("books_kept") if engs else None) or "here"
+
+
+def keeps_books(hub, client_ref, accounts=None) -> bool:
+    """Whether the firm keeps the client's books here: their chart of accounts is here, and their bookkeeping
+    engagement does not say the books are kept in their own software (whose files are imported, for reports)."""
+    if not client_ref:
+        return False
+    have = accounts if accounts is not None else accounts_of(hub, client_ref)
+    return bool(have) and kept_in(hub, client_ref) == "here"
 
 
 def forms_of(hub, client_ref, year=None) -> list[str]:
@@ -208,8 +221,10 @@ def copy_chart(hub, actor, client_ref, run, forms=None) -> list[str]:
 
 def start_bookkeeping(engine, run, eng, actor):
     """A signed bookkeeping engagement copies the client's chart of accounts (their months are then closed one by
-    one: month-open). It opens no one piece of work."""
-    copy_chart(engine.hub, actor, pack._ref(eng.get("client")), run)
+    one: month-open), unless the books are kept in the client's own software: their chart comes in from it then
+    (BooksImport). It opens no one piece of work."""
+    if (eng.get("books_kept") or "here") == "here":
+        copy_chart(engine.hub, actor, pack._ref(eng.get("client")), run)
     return None
 
 
@@ -392,7 +407,7 @@ def draft_from_statement(hub, actor, run, st_ref, drafted_by=None) -> dict | Non
     st = pack._read(hub, st_ref)
     client = pack._ref((st or {}).get("client"))
     accounts = accounts_of(hub, client) if client else []
-    if not st or not accounts:
+    if not st or not keeps_books(hub, client, accounts):
         return None
     bank = ensure_bank_account(hub, actor, run, client, st, accounts)
     cats = by_category(accounts)
@@ -475,7 +490,8 @@ def draft_from_receipt(hub, actor, run, rc_ref, drafted_by=None) -> str | None:
     accounts = accounts_of(hub, client) if client else []
     cat, total, day = rc.get("category"), pack._dec(rc.get("total")), str(rc.get("date") or "")[:10]
     acct, personal = by_category(accounts).get(cat), _paid_personally(accounts)
-    if not accounts or cat in (None, "ask", "personal") or not total or not day or not acct or not personal \
+    if not keeps_books(hub, client, accounts) or cat in (None, "ask", "personal") or not total or not day \
+            or not acct or not personal \
             or rc.get("statement") or _closed(hub, client, day):
         return None
     entries = pack._client_records(hub, client, "JournalEntry")
@@ -851,6 +867,8 @@ def act_month_open(engine, run, step, params, actor):
     first = _today(engine).replace(day=1)
     through = first - timedelta(days=1)
     frm = through.replace(day=1)
+    if kept_in(hub, client) != "here":
+        return {"summary": "The client's books are kept in their own software: no month is closed here."}
     if not accounts_of(hub, client):
         copy_chart(hub, actor, client, run)
     have = next((c for c in pack._client_records(hub, client, "PeriodClose")

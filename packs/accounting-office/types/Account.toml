@@ -8,6 +8,10 @@
 # (StandardChart). A bank account or a credit card is added the first time one of its statements is posted, by its
 # last four digits (never its full number), with its opening balance. An account with entries is closed, never
 # deleted: a closed account takes no new entries.
+#
+# For a client whose books are kept in their own software, an account is also known by that software's name and
+# number for it (``known_as``, ``their_number``): a file imported from it is matched by them, and an entry exported
+# to it is named by them (BooksImport, BooksExport).
 id = "Account"
 key = "ACCT"
 label = "Account"
@@ -100,6 +104,18 @@ type = "choice"
 choices = ["active", "closed"]
 labels = { active = "In use", closed = "Closed" }
 required = true
+
+[[field]]
+name = "known_as"
+label = "Their software's name for it"
+type = "list"
+help = "The names the client's own software (QuickBooks, Xero, Sage) gives this account: a file from it is matched by them"
+
+[[field]]
+name = "their_number"
+label = "Their software's number for it"
+type = "string"
+max_length = 20
 
 [[field]]
 name = "note"
