@@ -145,11 +145,13 @@ def due_from(due) -> re.Match | None:
 
 
 _UNIT_WORDS = {"m": "minute", "h": "hour", "d": "day", "w": "week"}
+_DATE_UNIT_WORDS = {"d": "day", "w": "week", "m": "month", "y": "year"}  # a placeholder's own shift: m is a month
 
 
 def due_words(due, labels: dict | None = None) -> str:
     """A step's ``due`` in the words that follow "due": "in 2 days"; one from a date, "by the date in Due", "2 days
-    before the date in Due". ``labels``: the record type's field labels by name, to name the field as its form does."""
+    before the date in Due", "1 day before the date in Given on plus 2 years". ``labels``: the record type's field
+    labels by name, to name the field as its form does."""
     def span(d):
         n, u = DURATION.fullmatch(d).groups()
         return f"{int(n)} {_UNIT_WORDS[u]}{'' if int(n) == 1 else 's'}"
@@ -159,9 +161,14 @@ def due_words(due, labels: dict | None = None) -> str:
     m = due_from(text)
     if not m:
         return text
-    inner = m.group(1)[2:-2].strip()
+    t = TEMPLATE.fullmatch(m.group(1))
+    inner = t.group(1)
     name = inner[7:] if re.fullmatch(r"record\.[A-Za-z_][A-Za-z0-9_]*", inner) else None
     what = f"the date in {(labels or {}).get(name) or name.replace('_', ' ').capitalize()}" if name else inner
+    if t.group(2):  # {{record.given + 2y}}: the date moved on, as a placeholder may move it
+        n = int(t.group(3))
+        what += (f" {'plus' if t.group(2) == '+' else 'less'} {n} {_DATE_UNIT_WORDS[t.group(4)]}"
+                 f"{'' if n == 1 else 's'}")
     if not m.group(2):
         return f"by {what}"
     return f"{span(m.group(3))} {'before' if m.group(2) == '-' else 'after'} {what}"

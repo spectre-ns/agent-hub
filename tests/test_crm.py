@@ -799,6 +799,19 @@ def test_implied_consent_lapsing_within_30_days_is_flagged_for_its_owner(firm):
     assert "consent_flag" not in firm.read_record(lee, later)
     task = item_for(firm, runs[0], "renew")
     assert firm.engine.item(task)["assignee"] == "lee" and firm.engine.item(task)["persons_only"]
+    # due as it lapses (the end of its last day, as the hub reads it), not 30 days from the sweep
+    from datetime import datetime, timedelta
+    from practicehub import clock
+    from practicehub import workflows as wfmod
+    lapses = shift_date(firm.read_record(lee, soon)["consent_date"], "+", 2, "y")
+    assert firm.consent_problem(soon, "commercial", shift_date(lapses, "-", 1, "d")) is None
+    assert "lapsed on " + lapses in firm.consent_problem(soon, "commercial", lapses)
+    tz = firm.engine.zone()
+    end = clock.utc(datetime.fromisoformat(lapses + "T23:59:00"), tz) - timedelta(days=1)
+    assert firm.engine.item(task)["due_at"] == clock.stamp(end, tz)
+    labels = {f["name"]: f["label"] for f in firm.record_type("Person").fields}
+    assert wfmod.due_words(firm.workflow("crm-consent-expiry")[0].step("renew").due, labels) == \
+        "1 day before the date in Consent given on plus 2 years"
     firm.engine.complete(lee, task, {"outcome": "express", "date": t, "source": "Email reply"})
     rec = firm.read_record(lee, soon)
     assert rec["consent"] == "express" and rec["consent_date"] == t and not rec.get("consent_flag")

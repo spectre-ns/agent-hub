@@ -694,8 +694,9 @@ A task or gate may have `due = "2d"` (or `"4h"`, `"30m"`): when it passes, the i
 Work that is due by a date the record holds says so, written as a wait's `at` is: `due = "{{record.due}}"` or
 `due = "{{record.due}} - 2d"`. A date is due at the end of that day in the practice's time zone, a time as it is,
 then moved by the duration; it is worked out as the work opens, so the work says the date its record does (a report
-due on the 26th is reviewed by the 24th and filed by the 26th, not "in 2 days"). A record with no date there gives
-the work no due time.
+due on the 26th is reviewed by the 24th and filed by the 26th, not "in 2 days"). The placeholder may move the date
+as any may: `due = "{{record.consent_date + 2y}} - 1d"` is due by the end of the last day an implied consent given
+then still holds. A record with no date there gives the work no due time.
 
 ```toml
 [deadline]

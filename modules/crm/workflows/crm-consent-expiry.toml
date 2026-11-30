@@ -42,7 +42,8 @@ kind = "task"
 role = "relationship-manager"
 assign_to = "{{record.account_owner}}"
 persons_only = true
-due = "30d"
+# due as it lapses: by the end of its last day (it lapses on the day two years on, when the hub refuses it)
+due = "{{record.consent_date + 2y}} - 1d"
 escalate_to = "relationship-manager"
 context = ["record:directory"]
 instructions = """This contact's implied consent to commercial messages lapses in under 30 days, two years after it

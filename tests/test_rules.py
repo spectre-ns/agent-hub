@@ -1220,6 +1220,11 @@ def test_work_due_by_a_date_its_record_holds_is_due_when_the_record_says(company
     assert wfmod.due_words("2d") == "in 2 days"
     assert wfmod.due_words("{{record.due}} - 2d", {"due": "Due"}) == "2 days before the date in Due"
     assert wfmod.due_words("{{record.filed_by}}") == "by the date in Filed by"
+    # a date the placeholder moves on itself, as any placeholder may (a consent due as it lapses, two years on)
+    assert work("{{record.given + 2y}} - 1d").due == "{{record.given + 2y}} - 1d"
+    assert wfmod.due_words("{{record.given + 2y}} - 1d", {"given": "Given on"}) == \
+        "1 day before the date in Given on plus 2 years"
+    assert wfmod.due_words("{{record.ends - 1m}}") == "by the date in Ends less 1 month"
     hub = company
     omar = hub.member("omar")
     ref = _complaint(hub, _today(hub) - timedelta(days=3))
