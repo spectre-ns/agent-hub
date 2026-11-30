@@ -1637,8 +1637,11 @@ def _nc_plans(hub, nc: dict, pol: dict, today: str, closing: bool = False) -> li
     return out
 
 
-def _nc_held(hub, nc: dict) -> bool:
-    return any((_location(hub, _ref_text(r)) or {}).get("status") == "quarantined" for r in nc.get("held") or [])
+def _nc_held(hub, nc: dict) -> list[str]:
+    """What a nonconformance still holds: the stock held for it that is still in quarantine. What its disposition
+    released, returned or wrote off is no longer held for it (its containment and its moves say what it held)."""
+    return [r for r in (_ref_text(x) for x in nc.get("held") or []) if (_location(hub, r) or {}).get("status") ==
+            "quarantined"]
 
 
 def act_nc_contain(engine, run, step, params, actor):
@@ -1667,7 +1670,8 @@ def act_nc_check(engine, run, step, params, actor):
 def act_nc_dispose(engine, run, step, params, actor):
     """inventory.nc-dispose: the disposition signed, carried out: its held stock released, returned or written off by
     posted moves that name it as their authority, planned again first (none is posted unless all can be); reworked
-    stock stays held. ``ok``, ``problem`` (also written on it: it is investigated again), ``rework``."""
+    stock stays held, and is then all it holds (``held``). ``ok``, ``problem`` (also written on it: it is investigated
+    again), ``rework``."""
     hub = engine.hub
     ref = str(params.get("nc") or run["record"])
     nc, pol, today = _read(hub, ref, "Nonconformance", "nonconformance"), policy_in_force(hub), _today(hub)
@@ -1679,8 +1683,9 @@ def act_nc_dispose(engine, run, step, params, actor):
     moves = [_ref_text(r) for r in nc.get("moves") or []]
     moves += [_posted(hub, actor, run["id"], move, p, pol, ref) for move, p in plans]
     rework = nc.get("disposition") == "rework"
+    held = _nc_held(hub, nc)   # reworked stock, until the rework is verified; the rest is disposed of
     hub.update_record(actor, ref, {"disposed": nc.get("disposition"), "disposed_on": today, "moves": moves,
-                                   "return_reason": "", "holds_stock": rework and _nc_held(hub, nc)},
+                                   "held": held, "return_reason": "", "holds_stock": bool(held)},
                       run_id=run["id"])
     return {"ok": True, "problem": "", "rework": rework}
 
@@ -1699,8 +1704,8 @@ def act_nc_close(engine, run, step, params, actor):
         return {"ok": False, "problem": str(r)}
     moves = [_ref_text(r) for r in nc.get("moves") or []]
     moves += [_posted(hub, actor, run["id"], move, p, pol, ref) for move, p in plans]
-    hub.update_record(actor, ref, {"moves": moves, "holds_stock": False, "closed_on": today, "return_reason": ""},
-                      run_id=run["id"])
+    hub.update_record(actor, ref, {"moves": moves, "held": _nc_held(hub, nc), "holds_stock": False,
+                                   "closed_on": today, "return_reason": ""}, run_id=run["id"])
     return {"ok": True, "problem": ""}
 
 

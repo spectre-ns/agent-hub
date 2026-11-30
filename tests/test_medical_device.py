@@ -607,7 +607,8 @@ def test_the_cut_lip_complaints_mouthpiece_lot_is_held_and_its_disposition_is_si
     assert {"rel": "found from", "ref": ref} in hub.linked(ines, cut)   # on the complaint's Linked tab
     nc = hub.read_record(ines, ref)
     assert (nc["status"], nc["found_in"], nc["reported_by"], nc["holds_stock"]) == ("open", "complaint", "ines", True)
-    lot = hub.read_record(ines, nc["held"][0])
+    lot_ref = nc["held"][0]
+    lot = hub.read_record(ines, lot_ref)
     assert (lot["lot"], lot["status"], int(lot["quantity"])) == ("BM-2409", "quarantined", 120)
     held = nc["containment"]   # when and how it was held: kept as its disposition is checked (containment again)
     hold = hub.read_record(ines, nc["moves"][0])["meta"]["key"]
@@ -624,8 +625,8 @@ def test_the_cut_lip_complaints_mouthpiece_lot_is_held_and_its_disposition_is_si
     hub.engine.claim(omar, dispose["id"])
     hub.engine.decide(omar, dispose["id"], "dispose", "Returned to Bay Moulding under its RMA.")
     nc = hub.read_record(omar, ref)
-    assert (nc["status"], nc["disposed"], nc["holds_stock"]) == ("verification", "return", False)
-    gone = hub.read_record(omar, nc["held"][0])
+    assert (nc["status"], nc["disposed"], nc["holds_stock"], nc["held"]) == ("verification", "return", False, [])
+    gone = hub.read_record(omar, lot_ref)   # returned: no longer held for it
     assert (gone["status"], int(gone["quantity"])) == ("returned", 0)
     assert [s["meaning"] for s in hub.signatures(omar, ref)] == ["I approve this disposition of the nonconforming stock"]
 
