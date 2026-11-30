@@ -93,6 +93,7 @@ class Pack:
     providers: dict = field(default_factory=dict)
     standins: dict = field(default_factory=dict)
     guards: dict = field(default_factory=dict)
+    checks: dict = field(default_factory=dict)     # id -> fn(record, ...): a move's check that is code (problems)
     upgrades: dict = field(default_factory=dict)   # id -> fn(hub, actor): None until it can run, then what it did
     block_sources: dict = field(default_factory=dict)
     type_sources: dict = field(default_factory=dict)
@@ -618,6 +619,7 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         pack.providers = dict(getattr(mod, "PROVIDERS", {}))
         pack.standins = dict(getattr(mod, "STANDINS", {}))
         pack.guards = dict(getattr(mod, "GUARDS", {}))
+        pack.checks = dict(getattr(mod, "CHECKS", {}))
         pack.upgrades = dict(getattr(mod, "UPGRADES", {}))
     for m in pack.modules:
         add_module(pack, m)
@@ -747,8 +749,12 @@ def too_old(m: Pack, versions: dict) -> list[str]:
             if r in versions and version_key(versions[r]) < version_key(want)]
 
 
+# the code tables a part's pack.py brings (ACTIONS, PROVIDERS, STANDINS, GUARDS, CHECKS), merged into the practice's
+CODE_TABLES = ("actions", "providers", "standins", "guards", "checks")
+
+
 def add_module(pack: Pack, m: Pack) -> None:
-    """Merge an overlay module's code (actions, providers, guards, stand-ins) into the practice. Its definitions stay
+    """Merge an overlay module's code (actions, providers, guards, checks, stand-ins) into the practice. Its definitions stay
     in the module; lookups span every part. A module may not replace what the practice or another module defines."""
     have = {x.id for x in pack.modules if x is not m}
     missing = [r for r in m.requires if r not in have]
@@ -759,7 +765,7 @@ def add_module(pack: Pack, m: Pack) -> None:
     if old:
         raise ValueError(f"module {m.id} builds on {', '.join(old)}: upgrade {'it' if len(old) == 1 else 'them'} first")
     # check everything before changing anything, so a refused module leaves the practice as it was
-    for what in ("actions", "providers", "standins", "guards"):
+    for what in CODE_TABLES:
         mine, theirs = getattr(pack, what), getattr(m, what)
         clash = sorted(k for k in set(mine) & set(theirs) if mine[k] is not theirs[k])
         if clash:
@@ -770,7 +776,7 @@ def add_module(pack: Pack, m: Pack) -> None:
         raise ValueError(f"module {m.id}: roles {', '.join(clash)} already exist in this practice")
     if m not in pack.modules:
         pack.modules.append(m)
-    for what in ("actions", "providers", "standins", "guards"):
+    for what in CODE_TABLES:
         getattr(pack, what).update(getattr(m, what))
 
 
@@ -780,7 +786,7 @@ def forked(pack: Pack) -> Pack:
     import copy
     new = copy.copy(pack)
     new.modules = list(pack.modules)
-    for what in ("actions", "providers", "standins", "guards"):
+    for what in CODE_TABLES:
         setattr(new, what, dict(getattr(pack, what)))
     return new
 
@@ -789,7 +795,7 @@ def remove_module(pack: Pack, m: Pack) -> None:
     """Undo ``add_module`` (an install that failed part way, or a module taken out)."""
     if m in pack.modules:
         pack.modules.remove(m)
-    for what in ("actions", "providers", "standins", "guards"):
+    for what in CODE_TABLES:
         mine = getattr(pack, what)
         for k, v in getattr(m, what).items():
             if mine.get(k) is v:

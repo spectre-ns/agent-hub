@@ -183,6 +183,9 @@ answer that becomes a record, an engine calling the API.
                                   #   {record, signed} too (``count(linked.Task.project.*, it.record.status != 'done')``).
                                   #   Both are read for the hub, whatever the mover may see; the refusal says only the
                                   #   message. A task whose move it refuses is not done
+    # [[lifecycle.transition.check]]   # or code, for a rule a condition cannot say (one that reads the practice's
+    # code = "<module>.<check>"   #   settings): CHECKS in a pack's or module's pack.py, which says what does not
+                                  #   hold itself (no must or message; when still limits it). Not loaded, it refuses
     # [lifecycle.labels]          # a state's words, where its code is not words: onleave = "On leave"
 
 A type that names its own workflow (``workflow``) lists the values its state field takes and the moves people make
@@ -519,7 +522,7 @@ KEYS = {
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
                    "check", "stamp"},
-    "check": {"when", "must", "message"},
+    "check": {"when", "must", "message", "code"},
     "signature": {"meaning", "roles", "states", "moves_to", "readers", "not_by"},
     "link": {"rel", "label", "to", "many", "help", "back"},
     "screen": {"id", "on", "tab", "fields", "label"},
@@ -1601,14 +1604,42 @@ def _check_checks(rt: RecordType, raw, where: str, *, parts: bool = False) -> tu
         must = "record.total == record.amount + sum(record.lines.*.amount)"
         message = "the total is the amount and its lines"
 
+    A move's check may instead name code (``code = "<id>"``): a check in the pack.py of a pack or module
+    (``CHECKS``), for a rule a condition cannot say, such as one that reads the practice's settings. It says what
+    does not hold itself, so it has no ``must`` or ``message``; ``when`` still limits it.
+
     Returns the checks (``{when, must, message, parts}``: the part types it reads; a move's also ``linked``, the
-    ``<type>.<field>`` pairs it reads) and the problems."""
+    ``<type>.<field>`` pairs it reads; one that names code ``{when, code, message, parts, linked}``) and the
+    problems."""
     problems: list[str] = []
     out = []
     for i, c in enumerate(_tables({"check": raw}, "check", problems, where)):
         at = f"{where} {i + 1}"
         problems += _unknown(at, c, "check")
         must, when, msg = c.get("must"), c.get("when"), c.get("message")
+        if c.get("code") is not None:
+            code = c["code"]
+            if not parts:
+                problems.append(f"{at}: code is named only by a move's check ([[lifecycle.transition.check]])")
+            elif not isinstance(code, str) or not code.strip():
+                problems.append(f"{at}: code names a check in a pack's or module's pack.py (CHECKS), e.g. "
+                                f"code = \"<module>.<check>\"")
+            elif must is not None or msg is not None:
+                problems.append(f"{at}: a check that names code says itself what does not hold: give it code (and "
+                                f"when, if wanted), not must or message")
+            elif when is not None and not (isinstance(when, str) and when.strip()):
+                problems.append(f"{at}: when is a condition, e.g. when = \"record.status != 'draft'\"")
+            else:
+                read: set[str] = set()
+                linked: set[str] = set()
+                try:
+                    bad = _check_rule_paths(rt, expr.paths(when), parts, read, linked) if when else []
+                except expr.ExprError as exc:
+                    bad = [str(exc)]
+                problems += [f"{at}: when: {p}" for p in bad]
+                out.append({"when": when, "code": code.strip(), "message": "", "parts": sorted(read),
+                            "linked": sorted(linked)})
+            continue
         if not isinstance(msg, str) or not msg.strip():
             problems.append(f"{at}: message says, in words, what does not hold (\"the total is the amount plus "
                             f"its lines\")")
@@ -1688,7 +1719,8 @@ def _check_rule_paths(rt: RecordType, paths: list[str], parts: bool, read: set,
 
 
 def check_holds(c: dict, ctx: dict) -> bool:
-    """Whether a check holds of its context: its ``when`` does not, or its ``must`` does."""
+    """Whether a check holds of its context: its ``when`` does not, or its ``must`` does. (One that names code is
+    run by the hub: ``Hub.move_check_refusal``.)"""
     return not expr.holds(c.get("when"), ctx) or expr.holds(c["must"], ctx)
 
 

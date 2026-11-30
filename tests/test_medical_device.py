@@ -323,8 +323,11 @@ def test_the_management_review_counts_the_complaints_received_and_the_reports_fi
     # began in the four days since the cut lip was received)
     assert states == {"investigation": 1, "reportability": 1} or (
         _today(hub) - date.fromisoformat(period[0])).days < 4
-    for st, n in states.items():
-        assert figures[f"complaints received in the period, now {st}"] == n
+    complaint = hub.record_type("Complaint")
+    for st, n in states.items():  # each state in its words, as the complaint's page shows it ("Investigation")
+        assert figures[f"complaints received in the period, now: {complaint.state_label(st)}"] == n
+    assert figures.get("complaints received in the period, now: Investigation") == states.get("investigation")
+    assert not [m for m in figures if m.startswith("complaints received in the period, now ")]  # never its code
     assert figures["adverse event reports filed in the period"] == 0
     assert {f["topic"] for f in rows if f["measure"].startswith("complaints")} == {"complaints"}
     assert {f["topic"] for f in rows if f["measure"].startswith("adverse")} == {"regulatory-reporting"}

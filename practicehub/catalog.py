@@ -698,7 +698,7 @@ class CatalogMixin:
                                                                       for x in prt.part_of["target"])):
                         out.append(f"{where}: a {prt.label.lower()} is not part of a {rt.label.lower()}")
                     elif prt is not None:
-                        for src in (c["must"], c.get("when")):
+                        for src in (c.get("must"), c.get("when")):
                             for path in expr.paths(src) if src else []:
                                 bits = path.split(".")
                                 if bits[:2] == ["parts", pid] and len(bits) > 4 and prt.field(bits[4]) is None:
@@ -718,7 +718,7 @@ class CatalogMixin:
                         out.append(f"{where}: a {lrt.label.lower()}'s {f['label'].lower()} does not point at a "
                                    f"{rt.label.lower()}")
                     else:
-                        for src in (c["must"], c.get("when")):
+                        for src in (c.get("must"), c.get("when")):
                             for path in expr.paths(src) if src else []:
                                 bits = path.split(".")
                                 if bits[:3] == ["linked", tid, fname] and len(bits) > 5 and lrt.field(bits[5]) is None:

@@ -81,14 +81,14 @@ by a nonconformance found from that complaint.
 | 4.2.3 | Medical device file | Device: its classes, intended use, and its master record's documents (`dmr`) |
 | 4.2.4 | Control of documents | dms: review, approval, revisions, periodic review, obsolescence |
 | 4.2.5; 820.35 | Control of records | The track: every write and signature in one hash chain (`practicehub verify`). Records in a final state are never changed; one is corrected by a record that reverses it |
-| 5.6 | Management review | qms management review: the figures of its period counted for it (CAPAs and audits; the complaints received, by state, and the adverse event reports filed, by regulator, as the pack names them in `[[practice.qms.review_figures]]`), its inputs by the topics of 5.6.2, and its outputs (each decision with an owner and a due date), approved and signed by top management |
+| 5.6 | Management review | qms management review: the figures of its period counted for it (CAPAs and audits; the complaints received, by state, and the adverse event reports filed, by regulator, as the pack names them in `[[practice.qms.review_figures]]`), its inputs by the topics of 5.6.2 (a row laid out for each of the twelve as it is prepared, and not recorded as held until each says what it showed: `[practice.qms] review_inputs_required`), and its outputs (each decision with an owner and a due date), approved and signed by top management |
 | 6.2 | Competence, training, and its records | dms training records: a document names who must read it (roles, or people). Each revision in force asks each of them, one record per person per revision, due in 30 days unless the document says, then overdue and its owner told; done only by the reader's own signature. Someone given the role later is asked the next morning; a revision replaced before it was read withdraws what was waiting. The Training view shows who has still to read what |
 | 6.3, 7.6 | Monitoring and measuring equipment | Equipment and Calibration: equipment due within two weeks goes to production each morning; an out-of-tolerance result sends quality to assess what the equipment accepted since its last calibration; a received lot's test result names the equipment it was measured with, and is not recorded when that equipment is out of service or was due for calibration before the day it was tested |
 | 7.1 | Risk management | Risk file: a hazard scored 10 or more has a control, every control is verified, no residual risk is 10 or more, and management accepts the residual risk |
 | 7.3.2 to 7.3.8 | Design planning, inputs, outputs, review, verification, validation, transfer | Design project: each phase a task and a review, the reviewer kept off by `not_by` (the lead, the project's writers, the phase's author). Its transfer marks the device's design transferred |
+| 7.3.2 e) (traceability) | Inputs traced to their need, their outputs and their verification | A requirement names its parent, its part, what satisfies it (parts, documents), and its latest verification and how that ended (planned, run, passed or failed); the plm Requirements view's Trace shows each |
 | 7.3.3 | Design inputs | plm requirements of the project, each derived from a user need, saying how it is verified, and approved by the change board, never by its author. The inputs are not submitted for review while one is a draft or in review |
 | 7.3.6 | Design verification | plm verifications: each run by the person it is planned for and reviewed by a verification engineer who did not run it; passed, the requirements it covers are verified. The project's verification is not submitted until every requirement is verified or obsolete |
-| 7.3.10 (traceability) | Inputs traced to their need, their outputs and their verification | A requirement names its parent, its part, what satisfies it (parts, documents), and its latest verification and how that ended (planned, run, passed or failed); the plm Requirements view's Trace shows each |
 | 7.3.9 | Design changes | plm change orders |
 | 7.3.10 | Design and development files | The design project, its reviews and its documents |
 | 7.4.1 | Purchasing process: suppliers evaluated and approved | inventory suppliers: approved by stock quality (never the supplier's writer) for a scope and until a date, reviewed before it lapses; at the regulated level a part is bought only from a supplier approved for it |
@@ -129,8 +129,6 @@ What the pack does not do yet:
   mouthpiece lot is told in the nonconformance's words, not linked.
 - **Process validation** (ISO 13485 7.5.6) and **servicing** (7.5.4): no records of their own.
 - **Retention periods** (4.2.5): the hub keeps everything; it does not yet say how long a record must be kept.
-- **A management review's inputs** (5.6.2) are listed by topic, but nothing yet refuses a review held without one of
-  them.
 - **A management review's complaint figures** count the complaints received in its period, by the state each is in
   now, and the adverse event reports filed in it, by regulator (`[[practice.qms.review_figures]]` in the pack). A
   report still open at the period's end, or one filed late, is not yet counted apart.

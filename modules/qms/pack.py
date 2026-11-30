@@ -1,5 +1,6 @@
 """Quality. Its workflows link a CAPA to document control, and an audit's findings to the CAPAs they open, by
-themselves (``for_each``); the one action here counts the quality records a management review covers."""
+themselves (``for_each``); the actions here count the quality records a management review covers and lay out the
+inputs the practice has every review cover, and its one check holds a review to those inputs as it is held."""
 
 from datetime import date, datetime
 
@@ -118,12 +119,17 @@ def _previous_rows(hub, rec: dict) -> list[dict]:
 COUNT_KEYS = ("type", "topic", "measure", "date", "by")
 
 
-def _practice_counts(hub) -> list:
-    """What this practice has its reviews count besides: ``[[practice.qms.review_figures]]`` in its pack."""
+def _settings(hub) -> dict:
+    """This practice's settings for the quality module: ``[practice.qms]`` in its pack."""
     mine = (hub.practice or {}).get("qms") or {}
     if not isinstance(mine, dict):
         raise ValueError("[practice.qms] is a table of the quality module's settings, such as review_figures")
-    return mine.get("review_figures") or []
+    return mine
+
+
+def _practice_counts(hub) -> list:
+    """What this practice has its reviews count besides: ``[[practice.qms.review_figures]]`` in its pack."""
+    return _settings(hub).get("review_figures") or []
 
 
 def _other_rows(hub, tz, start: str, end: str, asked, topics: list[str],
@@ -132,7 +138,7 @@ def _other_rows(hub, tz, start: str, end: str, asked, topics: list[str],
     those of the period, and of them how many there are of each value of the fields it is counted by. Each one names
     its ``type`` and ``topic``; ``measure``, what is counted (else the type's plural); ``date``, the date field that
     puts a record in the period (else the type's own date, or the day it was made: a record without the date named is
-    not counted); ``by``, the choice fields to count them by (else its state, as "now <state>")."""
+    not counted); ``by``, the choice fields to count them by (else its state, in its words: "now: Investigation")."""
     if not isinstance(asked, list):
         raise ValueError(f"{where} is a list of {{type, topic}}")
     rows = []
@@ -176,9 +182,10 @@ def _other_rows(hub, tz, start: str, end: str, asked, topics: list[str],
                 v = expr.lookup(r, f["path"])
                 if isinstance(v, str) and v:
                     seen[v] = seen.get(v, 0) + 1
-            if f["path"] == state:  # its state now, as it always was
-                rows += [{"topic": topic, "measure": f"{noun} in the period, now {st}", "count": n}
-                         for st, n in sorted(seen.items())]
+            if f["path"] == state:  # its state now, as it always was: in the type's words for it, in its order
+                rows += [{"topic": topic, "measure": f"{noun} in the period, now: {rt.state_label(st)}",
+                          "count": seen[st]} for st in [*rt.states(), *sorted(set(seen) - set(rt.states()))]
+                         if st in seen]
             else:  # by the field's words for each value, in its order
                 words = f["label"][:1].lower() + f["label"][1:]
                 rows += [{"topic": topic, "measure": f"{noun} in the period, {words}: "
@@ -219,7 +226,71 @@ def act_review_figures(engine, run, step, params, actor):
     return {"figures": len(rows)}
 
 
-ACTIONS = {"qms.review-figures": act_review_figures}
+# ------------------------------------------------------------------------------- a management review's inputs
+def _topics(rt) -> tuple[list[str], dict]:
+    """The topics a review's inputs may be about (the inputs table's topic choices), and their words."""
+    col = next((c for c in (rt.field("inputs") or {}).get("columns") or [] if c["name"] == "topic"), {})
+    return list(col.get("choices") or []), dict(col.get("labels") or {})
+
+
+def _required_inputs(hub, rt) -> list[str]:
+    """The inputs this practice has every management review cover (``review_inputs_required`` in ``[practice.qms]``:
+    topics of the review's inputs, such as "complaints"), in its order; [] when it names none."""
+    named = _settings(hub).get("review_inputs_required") or []
+    where = "[practice.qms] review_inputs_required"
+    if not isinstance(named, list) or not all(isinstance(t, str) for t in named):
+        raise ValueError(f"{where} is a list of the topics every review covers, such as [\"complaints\", \"audits\"]")
+    topics, _ = _topics(rt)
+    bad = [t for t in named if t not in topics]
+    if bad:
+        raise ValueError(f"{where}: {bad[0]!r} is not a topic of a review's inputs (one of {', '.join(topics)})")
+    return list(dict.fromkeys(named))
+
+
+def _said(row) -> bool:
+    return isinstance(row, dict) and bool(str(row.get("summary") or "").strip())
+
+
+def check_review_inputs(record: dict, hub, record_type) -> list[str]:
+    """qms.review-inputs, a check on the move that records a management review as held: each input it reviewed says
+    what it showed, and each input the practice has every review cover (``review_inputs_required`` in
+    ``[practice.qms]``) is one of them. The refusal names, in words, each one not yet written. A practice that names
+    none is held to its rows alone."""
+    try:
+        named = _required_inputs(hub, record_type)
+    except ValueError as exc:  # a setting it cannot read: the move is not made unchecked
+        return [str(exc)]
+    rows = [r for r in record.get("inputs") or [] if isinstance(r, dict)]
+    done = {r.get("topic") for r in rows if _said(r)}
+    missing = [t for t in named if t not in done] + [r.get("topic") or "other" for r in rows if not _said(r)]
+    if not missing:
+        return []
+    _, words = _topics(record_type)
+    return [f"each input the review covers says what it showed (not yet: "
+            f"{', '.join(words.get(t) or t for t in dict.fromkeys(missing))})"]
+
+
+def act_review_inputs(engine, run, step, params, actor):
+    """qms.review-inputs: lay out a management review's inputs as it is prepared, one row for each input the practice
+    has every review cover (``review_inputs_required`` in ``[practice.qms]``) that it has no row for yet, its topic
+    set and what it showed left to write. A practice that names none gets none. Output: ``inputs``, how many rows were
+    added."""
+    hub = engine.hub
+    ref = str(params.get("review") or run["record"] or "")
+    rec = hub.records.read(*ref.split("/", 1)) if "/" in ref else None
+    rt = hub.record_type(ref.split("/", 1)[0]) if rec else None
+    if rec is None or rt is None or not rt.is_a("ManagementReview"):
+        raise ValueError(f"there is no management review {ref or '(none named)'} to lay out the inputs of")
+    rows = list(rec.get("inputs") or [])
+    have = {r.get("topic") for r in rows if isinstance(r, dict)}
+    more = [{"topic": t} for t in _required_inputs(hub, rt) if t not in have]
+    if more:
+        hub.update_record(actor, ref, {"inputs": rows + more}, run_id=run["id"])
+    return {"inputs": len(more)}
+
+
+ACTIONS = {"qms.review-figures": act_review_figures, "qms.review-inputs": act_review_inputs}
+CHECKS = {"qms.review-inputs": check_review_inputs}
 
 
 # ------------------------------------------------------------------------------------------------------------ demo
