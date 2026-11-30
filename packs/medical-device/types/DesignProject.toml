@@ -144,6 +144,13 @@ label = "Submit the inputs for review"
 [[lifecycle.transition.check]]
 must = "count(record.inputs.*) > 0"
 message = "name the controlled documents that hold the design inputs"
+# each input is a requirement of the project (plm), reviewed and approved on its own before the inputs are (7.3.3)
+[[lifecycle.transition.check]]
+must = "count(linked.Requirement.of.*) > 0"
+message = "write the design inputs as requirements of this project"
+[[lifecycle.transition.check]]
+must = "count(linked.Requirement.of.*, it.record.status == 'draft' or it.record.status == 'in-review') == 0"
+message = "every requirement of this project is approved before its inputs are reviewed"
 
 [[lifecycle.transition]]
 from = ["outputs"]
@@ -160,6 +167,10 @@ to = "verification-review"
 by = "workflow"
 requires = ["verification"]
 label = "Submit the verification for review"
+# every requirement verified: a verification of it passed, reviewed by someone who did not run it (7.3.6)
+[[lifecycle.transition.check]]
+must = "count(linked.Requirement.of.*, it.record.status != 'verified' and it.record.status != 'obsolete') == 0"
+message = "every requirement of this project is verified before its verification is reviewed"
 
 [[lifecycle.transition]]
 from = ["validation"]

@@ -324,6 +324,7 @@ def demo(hub):
     _complete(hub, "june", project, "write-plan", {"summary": "Plan written; risk file opened."})
     _decide(hub, "paul", project, "review-plan", "approve-planning", "The plan covers each phase and its review.")
     hub.update_record(hub.member("june"), project, {"inputs": [docs["inputs-mini"]]})
+    _requirements(hub, project)
 
     # equipment: the flow calibrator falls due in ten days (its calibration is asked for), the torque driver later
     hub.create_record(me, "Equipment", {
@@ -373,6 +374,37 @@ def demo(hub):
     _agents_work(hub)  # the agent drafts both reports
     _audit_and_review(hub, docs)
     _wiki(hub)
+
+
+def _requirements(hub, project: str):
+    """The Mini's design inputs as requirements (plm), each derived from the user need: June wrote them, Omar (on the
+    change board, and no author of them) approved three; the Bluetooth link is still a draft, so the inputs are not
+    yet reviewed. The weighing that will verify the weight is planned."""
+    june = hub.member("june")
+    common = {"of": project, "owner": "june"}
+
+    def req(data: dict) -> str:
+        return _ref("Requirement", hub.create_record(june, "Requirement", {**common, **data}))
+
+    need = req({"title": "Carried on a home visit", "kind": "need", "method": "demonstration",
+                "statement": "The clinician carries it all day in a home visit bag, with the rest of their kit.",
+                "acceptance": "Five clinicians carry it on a day of visits and say it fits."})
+    weight = req({"title": "Weighs under 120 g", "kind": "product", "parent": need, "method": "inspection",
+                  "statement": "The device, with its battery and a mouthpiece fitted, weighs less than 120 g.",
+                  "acceptance": "Five prototype units each weigh under 120 g on a calibrated balance."})
+    accuracy = req({"title": "Volume accuracy", "kind": "standard", "parent": need, "method": "test",
+                    "statement": "Volume within 3 % or 50 mL, whichever is greater, from 0.5 to 8 L (ISO 26782).",
+                    "acceptance": "Each prototype within limits at 1, 3 and 7 L on the flow calibrator (TP-220)."})
+    req({"title": "Sends each test to the clinic's tablet", "kind": "interface", "parent": need,
+         "method": "demonstration", "statement": "Each completed test reaches the clinic's tablet over Bluetooth Low "
+                                                  "Energy within 10 s, with the patient's chart number."})
+    for ref in (need, weight, accuracy):
+        hub.update_record(june, ref, {"status": "in-review"})
+        _decide(hub, "omar", ref, "approve", "approve", "Clear, verifiable, and traced to the need.")
+    hub.create_record(june, "Verification", {
+        "title": "Weigh five SL-200 prototypes", "requirements": [weight], "method": "inspection", "executor": "june",
+        "acceptance": "Each of the five weighs under 120 g, battery and mouthpiece fitted.",
+        "steps": "1. Fit a battery and a mouthpiece.\n2. Weigh each unit on the balance.\n3. Record each weight."})
 
 
 def _audit_and_review(hub, docs):

@@ -5,8 +5,9 @@ What the company relies on is stated here. A complaint is read by an agent, but 
 decision, signed; each report decided on is opened with its regulator's deadline counted from the day the complaint
 was received, drafted by the agent, reviewed and filed by people, and one filed late says why. A lot is released by
 quality, never by an agent, and only with every acceptance test passed; a released lot's record is final. A design
-phase is reviewed by someone not directly responsible for it, and a risk file's residual risk is accepted by
-management, not by whoever wrote it."""
+phase is reviewed by someone not directly responsible for it; its inputs are requirements, each approved by someone
+other than its author, and its verification waits for each to be verified by someone other than who ran it. A risk
+file's residual risk is accepted by management, not by whoever wrote it."""
 
 from contextlib import contextmanager
 from datetime import date, timedelta
@@ -341,14 +342,74 @@ def test_a_lot_with_a_failed_acceptance_test_is_not_submitted_and_a_released_lot
 
 
 # ----------------------------------------------------------------------------------------------- design and risk
+def _approve_the_last_input(hub):
+    """The demo leaves one of the Mini's requirements a draft: June sends it for review and Omar approves it."""
+    link = _one(hub, "Requirement", title="Sends each test to the clinic's tablet")
+    hub.update_record(hub.member("june"), link, {"status": "in-review"})
+    gate = _item(hub, link, "approve")
+    assert not hub.engine.eligibility(hub.member("june"), gate)[0]   # whoever wrote it does not approve it
+    hub.engine.decide(hub.member("omar"), gate["id"], "approve", "Verifiable as written.")
+
+
+def _gate(hub, who, ref, step, outcome, comment=""):
+    item = _item(hub, ref, step)
+    hub.engine.claim(hub.member(who), item["id"])
+    hub.engine.decide(hub.member(who), item["id"], outcome, comment)
+
+
 def test_a_design_phase_is_reviewed_by_someone_not_directly_responsible_for_it(company):
     hub = company
     june, paul = hub.member("june"), hub.member("paul")
     project = _one(hub, "DesignProject", title="SpiroLite Mini")
+    _approve_the_last_input(hub)
     hub.engine.complete(june, _item(hub, project, "define-inputs")["id"], {"summary": "DI-301: needs and requirements."})
     review = _item(hub, project, "review-inputs")
     assert not hub.engine.eligibility(june, review)[0]  # its lead, who wrote the inputs
     assert hub.engine.eligibility(paul, review) == (True, "")
+
+
+def test_the_design_inputs_are_requirements_each_approved_and_the_verification_waits_for_each_to_be_verified(
+        company):
+    """The Mini's inputs are requirements of the project (plm), traced from the user need. They are not reviewed while
+    one is a draft, and the design's verification is not submitted until each is verified: by a verification that
+    passed, run by one person and reviewed by another (ISO 13485 7.3.3, 7.3.6)."""
+    hub = company
+    june, ines = hub.member("june"), hub.member("ines")
+    project = _one(hub, "DesignProject", title="SpiroLite Mini")
+    reqs = [_ref("Requirement", r) for r in hub.records.search("Requirement") if r.get("of") == project]
+    need = _one(hub, "Requirement", title="Carried on a home visit")
+    assert len(reqs) == 4
+    assert all(hub.records.read(*r.split("/"))["parent"] == need for r in reqs if r != need)
+    weighing = _one(hub, "Verification", title="Weigh five SL-200 prototypes")
+    assert _item(hub, weighing, "execute")["assignee"] == "june"   # planned for the design lead to run
+
+    with _refused("every requirement of this project is approved before its inputs are reviewed"):
+        hub.engine.complete(june, _item(hub, project, "define-inputs")["id"], {"summary": "DI-301."})
+    _approve_the_last_input(hub)
+    hub.engine.complete(june, _item(hub, project, "define-inputs")["id"], {"summary": "DI-301 and its requirements."})
+    _gate(hub, "paul", project, "review-inputs", "approve-inputs", "Complete and verifiable.")
+    spec = _one(hub, "Document", title="SpiroLite SL-100: device specification")   # the SL-200 builds on it
+    hub.update_record(june, project, {"outputs": [spec]})
+    hub.engine.complete(june, _item(hub, project, "make-outputs")["id"], {"summary": "The SL-200 specification."})
+    _gate(hub, "paul", project, "review-outputs", "approve-outputs", "Meets the inputs.")
+
+    with _refused("every requirement of this project is verified before its verification is reviewed"):
+        hub.engine.complete(june, _item(hub, project, "verify")["id"], {"summary": "Weighed and calibrated."})
+    hub.update_record(june, project, {"verification": "VER records under each requirement."})
+    bench = _ref("Verification", hub.create_record(june, "Verification", {
+        "title": "Bench verification of the SL-200", "requirements": [r for r in reqs], "method": "test",
+        "executor": "june", "acceptance": "Each requirement's own acceptance criteria."}))
+    run = _item(hub, bench, "execute")
+    hub.engine.claim(june, run["id"])
+    hub.engine.complete(june, run["id"], {"result": "pass", "findings": "Each within its limits; see the sheet."})
+    review = _item(hub, bench, "review")
+    assert not hub.engine.eligibility(june, review)[0]   # whoever ran it does not review it
+    _gate(hub, "paul", bench, "review", "pass", "The readings match the sheet.")
+    assert {hub.records.read(*r.split("/"))["status"] for r in reqs} == {"verified"}
+
+    hub.engine.complete(june, _item(hub, project, "verify")["id"], {"summary": "Every requirement verified."})
+    gate = _item(hub, project, "review-verification")
+    assert not hub.engine.eligibility(june, gate)[0] and hub.engine.eligibility(ines, gate) == (True, "")
 
 
 def test_a_risk_file_is_reviewed_only_with_its_hazards_controlled_and_its_residual_risk_accepted_by_management(

@@ -179,10 +179,12 @@ assign_to = "{{record.lead}}"
 persons_only = true
 moves = ["cancelled"]   # its lead may cancel the project here (saying why); that ends the work
 context = ["record:devices", "record:documents"]
-instructions = """Write the design inputs as controlled documents and name them on the project (Design inputs): the functional,
-performance, usability and safety requirements from the intended use, the standards and regulations it meets, and the
-risk controls from the risk management file. Each requirement is complete, unambiguous, verifiable and does not
-conflict with another. Then submit them for review."""
+instructions = """Write the design inputs as requirements of this project (Requirements, with the project as what each is
+of): the user needs from the intended use, and under them the functional, performance, usability and safety
+requirements, the standards and regulations it meets, and the risk controls from the risk management file. Each is
+complete, unambiguous, verifiable, does not conflict with another, and says how it will be verified. Each is approved
+by the change board on its own; the inputs are not submitted while one is a draft or in review. Name the controlled
+documents that hold them on the project (Design inputs), then submit them for review."""
 [[state.work.fields]]
 name = "summary"
 label = "What the reviewer should look at"
@@ -342,8 +344,9 @@ persons_only = true
 moves = ["cancelled"]   # its lead may cancel the project here (saying why); that ends the work
 context = ["record:devices", "record:documents"]
 instructions = """Verify that the outputs meet the inputs: by test, inspection or analysis, to the plan, with the methods and
-acceptance criteria written down. Say on the project (Verification) how each requirement was verified and where its
-results are. Then submit it for review."""
+acceptance criteria written down. Each requirement of the project is verified by a verification (plm) that passed: run
+by one person and reviewed by another. It is not submitted until every requirement is verified (or made obsolete). Say
+on the project (Verification) how they were verified and where the results are. Then submit it for review."""
 [[state.work.fields]]
 name = "summary"
 label = "What the reviewer should look at"

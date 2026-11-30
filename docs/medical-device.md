@@ -28,6 +28,8 @@ whatever the agent read, goes to a person for the reportability decision. A pers
 |---|---|---|
 | Whether a complaint is reportable, to each regulator | regulatory affairs | Reportability decided |
 | A design phase's review | an engineer not on the project; quality from verification on | the review's outcome |
+| A design input (a requirement) | the change board, never its author | I approve this requirement |
+| A verification's result | a verification engineer who did not run it | I confirm this verification passed |
 | The acceptance of a device's residual risk | management, not the risk file's owner or its writers | Residual risk accepted |
 | A device released for sale | regulatory affairs | Released for sale |
 | A lot's release | quality, not its builder | the release check |
@@ -56,7 +58,8 @@ date and the regulator's reference.
 
 The modules it builds on, installed with it (`[practice] requires`): **dms** (controlled documents and training), **qms** (CAPA,
 internal audits and management reviews),
-**inventory** (parts, lots and serials, builds and genealogy) and **plm** (change orders).
+**inventory** (parts, lots and serials, builds and genealogy) and **plm** (change orders, requirements and
+verifications).
 
 ## ISO 13485:2016 and 21 CFR 820
 
@@ -71,6 +74,9 @@ internal audits and management reviews),
 | 6.3, 7.6 | Monitoring and measuring equipment | Equipment and Calibration: equipment due within two weeks goes to production each morning; an out-of-tolerance result sends quality to assess what the equipment accepted since its last calibration |
 | 7.1 | Risk management | Risk file: a hazard scored 10 or more has a control, every control is verified, no residual risk is 10 or more, and management accepts the residual risk |
 | 7.3.2 to 7.3.8 | Design planning, inputs, outputs, review, verification, validation, transfer | Design project: each phase a task and a review, the reviewer kept off by `not_by` (the lead, the project's writers, the phase's author). Its transfer marks the device's design transferred |
+| 7.3.3 | Design inputs | plm requirements of the project, each derived from a user need, saying how it is verified, and approved by the change board, never by its author. The inputs are not submitted for review while one is a draft or in review |
+| 7.3.6 | Design verification | plm verifications: each run by the person it is planned for and reviewed by a verification engineer who did not run it; passed, the requirements it covers are verified. The project's verification is not submitted until every requirement is verified or obsolete |
+| 7.3.10 (traceability) | Inputs traced to their need, their outputs and their verification | A requirement names its parent, what satisfies it (parts, documents) and the verifications of it; the plm Requirements view shows the trace |
 | 7.3.9 | Design changes | plm change orders |
 | 7.3.10 | Design and development files | The design project, its reviews and its documents |
 | 7.5.1 | Production control | Device history record, completed by its builder |
