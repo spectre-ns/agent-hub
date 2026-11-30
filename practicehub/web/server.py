@@ -3240,15 +3240,16 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             # text box without the script. The start is the server's own safe rendering, never the browser's.
             hid = "md-" + re.sub(r"[^A-Za-z0-9_-]", "-", name)
             titles = "".join(f'<option value="{e(t)}">' for t in f.get("_titles", []))
+            kind = f' data-type="{e(f["_type"])}"' if f.get("_type") else ""  # what its link box suggests among
             ctl = (f'<textarea name="{e(name)}" id="{hid}" class="markdown" rows="16" '
-                   f'aria-describedby="{hid}-help"{req}>{e(str(val or ""))}</textarea>'
+                   f'aria-describedby="{hid}-help"{kind}{req}>{e(str(val or ""))}</textarea>'
                    f'<template class="md-start" data-for="{hid}">{f.get("_start", "")}</template>'
                    + (f'<datalist id="{hid}-titles">{titles}</datalist>' if titles else ""))
             words = "".join(f"{e(h)} " for h in helps)
             return (f'<div class="field"><label>{self._label_words(f)}{ctl}</label>'
                     f'<small id="{hid}-help" class="help md-help">{words}Formatting: # heading, **bold**, *italic*, '
-                    f'- list, | table |, [words](https://…). Link a page with [[Its title]], any record with '
-                    f'[[Type/id]], a piece of work with [[work:id]].</small></div>')
+                    f'- list, | table |, [words](https://…). Link a page with [[Its title]], any record with its key '
+                    f'or number ([[DOC-7]]) or [[Type/id]], a piece of work with [[work:id]].</small></div>')
         elif typ == "list":
             txt = "\n".join(map(str, val)) if isinstance(val, list) else str(val or "")
             ctl = f'<textarea name="{e(name)}"{ids} rows="3" placeholder="one per line"{req}>{e(txt)}</textarea>'

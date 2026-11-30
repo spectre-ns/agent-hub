@@ -419,15 +419,27 @@ class RecordPages:
         local = getattr(self, "_local", None)
         return getattr(local, "me", None) if local is not None else None
 
-    def start_buttons(self, me, rtype: str, ref: str) -> str:
+    def start_buttons(self, me, rtype: str, ref: str, *, walks: bool | None = None, kind: str = "") -> str:
         """The workflows this member may start about a record of this type: one button each, opening its start
         form in the dialog with the record already chosen. Every page that offers work about a record uses these.
-        A locked record's own workflow is not offered: it is not started again (``Engine.start_over_refusal``)."""
+        A locked record's own workflow is not offered: it is not started again (``Engine.start_over_refusal``).
+
+        ``walks``: True, only the work that walks this record itself and is not its type's own workflow (that one is
+        its moves): offered beside its moves, on the record (making a wiki page a controlled document); False, only
+        the rest (the Work tab's, so the record's page offers each once). ``kind``: the buttons' look (``secondary``)."""
         hub = self.hub
+        rt = hub.record_type(rtype)
+        own = (rt.workflow or {}).get("id") if rt else None
+
+        def walking(wf) -> bool:
+            return bool(wf.record) and not wf.new_record and wf.id != own
+
         return "".join(
-            f'<a class="btn" href="/start/{e(wf.id)}?record={e(urllib.parse.quote(ref, safe=""))}" data-modal>{e(wf.title)}</a>'
+            f'<a class="btn{" " + e(kind) if kind else ""}" href="/start/{e(wf.id)}?record='
+            f'{e(urllib.parse.quote(ref, safe=""))}" data-modal>{e(wf.title)}</a>'
             for wf in (w["workflow"] for w in hub.workflows())
-            if rtype in hub.engine.start_on(wf) and hub.can(me, "starter", f"workflow:{wf.id}")
+            if (walks is None or walking(wf) == walks)
+            and rtype in hub.engine.start_on(wf) and hub.can(me, "starter", f"workflow:{wf.id}")
             and not hub.engine.start_over_refusal(wf, ref))
 
     def record_link(self, ref: str) -> str:
@@ -923,6 +935,8 @@ class RecordPages:
         if f["type"] == "markdown":  # the editor starts from the text as its reader sees it, and offers the titles
             rt = self.hub.record_type((rec or {}).get("resourceType", "")) if rec else None
             spec["_start"] = self.markdown_html(str(val or ""), rec if rt else None, me)
+            if rt:
+                spec["_type"] = rt.id
             if rt and self._may_read(me, rt.id):
                 spec["_titles"] = sorted({self.hub.title(r) for r in self.hub.records.search(rt.id, limit=300)})
         return self._field(spec, choices, val)
@@ -2141,7 +2155,7 @@ class RecordPages:
                 f'<tr><td>{work_name(r)}</td><td>{self._loz(self.RUN_STATUS, r["status"])}</td>'
                 f'<td class="muted">{self._at(r["created_at"])}</td></tr>' for r in runs)
                 + "</table></div>") if runs else "<p class='muted'>No work about this record.</p>")
-            starts = self.start_buttons(me, rtype, ref)
+            starts = self.start_buttons(me, rtype, ref, walks=False)  # the work walking it is beside its moves
             if starts:
                 main.append(f"<div class='starts' role='group' aria-label='Start work'>{starts}</div>")
 

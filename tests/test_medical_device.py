@@ -536,4 +536,10 @@ def test_a_company_on_the_pack_that_runs_the_wiki_gets_its_own_pages_not_a_clini
     sop = _one(hub, "Document", number="SOP-240")
     doc = hub.read_record(hub.member("june"), sop)
     assert (doc["status"], doc["owner"]) == ("draft", "june")
+    # the line clearance names the procedures at the bench by their numbers: each names the page on its Linked tab
+    clearance = next(p for p in hub.records.search("WikiPage", limit=None) if p["title"] == "Line clearance")
+    june = hub.member("june")
+    for number in ("WI-210", "TP-220"):
+        assert {"rel": "mentions", "ref": f"WikiPage/{clearance['id']}"} in \
+            hub.linked(june, _one(hub, "Document", number=number)), number
     assert hub.track.verify()["ok"]

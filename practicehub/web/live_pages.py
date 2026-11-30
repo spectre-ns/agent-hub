@@ -44,6 +44,7 @@ class LivePages:
         R("POST", rf"/records/{T}/{I}/comments/(?P<cid>c-[0-9a-f]+)/suggestions/(?P<sid>r-[0-9a-f]+)/"
                   r"(?P<verb>accept|reject)", self.post_suggestion)
         R("GET", r"/api/mentions/candidates", self.api_mention_candidates)
+        R("GET", r"/api/links/suggest", self.api_link_suggest)
         R("GET", r"/api/mentions/(?P<mid>mn-[0-9a-f]+)", self.api_mention)
         R("POST", r"/api/mentions/(?P<mid>mn-[0-9a-f]+)/(?P<verb>reply|suggest)", self.api_mention_verb)
         R("GET", rf"/records/{T}/{I}/compare", self.page_compare)
@@ -412,6 +413,49 @@ class LivePages:
         if "/" not in ref:
             raise Invalid("say which record: ref=Type/id")
         return {"members": self.mentions.candidates(req["me"], ref, str(q.get("q") or ""))[:50]}
+
+    LINK_SUGGESTIONS = 10
+
+    def api_link_suggest(self, req):
+        """``GET /api/links/suggest?type=WikiPage&q=...``: the records a ``[[...]]`` being written in a record of
+        ``type`` may link, for the link box, besides its own kind's pages (which the page offers by title): first the
+        record the words name exactly (its key, its own number or its identifier: DOC-7, SOP-014), then the records of
+        other kinds with those words in them. Each is ``{"target", "words", "about"}``: what goes between the brackets
+        (the key, number or identifier typed; else its key), what the link shows (its title), and its kind with its
+        number and key. Only records the member may read, and the list is on the track as any search is."""
+        me, hub = req["me"], self.hub
+        q = " ".join(str(req["query"].get("q") or "").split())[:100]
+        rt = hub.record_type(str(req["query"].get("type") or ""))
+        kin = set(hub.family(hub.root_of(rt))) if rt else set()
+        if len(q) < 2:
+            return {"records": []}
+        out, seen, shown = [], set(), []
+
+        def add(rec, target=None):
+            t = rec.get("resourceType") or ""
+            ref = f"{t}/{rec.get('id')}"
+            rrt = hub.record_type(t)
+            if ref in seen or rrt is None or (t in kin and not target) or not hub.may_read(me, t):
+                return
+            seen.add(ref)
+            shown.append(rec)
+            key = (rec.get("meta") or {}).get("key") or ""
+            names = [n for n in hub.names_of(rrt, rec) if n != key]
+            out.append({"target": target or key or (names[0] if names else ref),
+                        "words": hub.short_title(rec, seen=True),
+                        "about": " · ".join([rrt.label, *names[:1], *([key] if key else [])])})
+
+        found = hub.find_key(me, q)
+        if found and found.get("ref"):  # named exactly: offered whatever kind it is, as it was named
+            rec = hub.redact(me, hub.records.read(*found["ref"].split("/", 1)))
+            if rec:
+                add(rec, found.get("identifier") or found.get("number") or found["key"])
+        for rec in hub.search_records(me, None, text=q, limit=4 * self.LINK_SUGGESTIONS):
+            if len(out) >= self.LINK_SUGGESTIONS:
+                break
+            add(rec)
+        hub.note_list(me, shown, how="search", what="links", text=q)
+        return {"records": out}
 
     def api_mention(self, req, mid):
         """What a mentioned member is given: the record, the passage, and the thread (only what they may read)."""

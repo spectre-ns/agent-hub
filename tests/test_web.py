@@ -1159,6 +1159,58 @@ def test_a_wiki_page_reads_as_a_page_with_its_place_in_the_tree_and_its_links(hu
     assert f"/records/WikiPage/{new['id']}" in links and "mentions" in links
 
 
+def test_the_wiki_names_each_check_offers_records_to_link_and_files_a_page_from_the_page_itself(hub, server):
+    """The Wiki view's checks name the page, who holds each and when it is due; the link box offers records of any
+    kind the member may read, by their number or words; and the work that walks a page (Make a controlled document)
+    is on the page beside its own moves, not only on its Work tab."""
+    from practicehub import clock
+    from practicehub.web.holder import holder
+    rana, amara = token(hub, "rana"), token(hub, "dr-amara")
+    for name in ("dms", "wiki", "wiki-sop"):
+        assert call(server, "POST", f"/modules/{name}/review-code", amara)[0] == 303
+        assert call(server, "POST", "/modules", rana, form={"name": name})[0] == 303
+    for m in hub.pack.modules:
+        m.module.demo(hub)
+    pages = {p["title"]: p for p in hub.records.search("WikiPage", limit=None)}
+    sam = token(hub, "sam")
+
+    booking = pages["Booking rules"]
+    run = next(r for r in hub.engine.runs() if r["workflow_id"] == "wiki-check")
+    it = hub.db.items.get(item_for(hub, run, "check"))
+    view = call(server, "GET", "/views/wiki-home", sam)[1]
+    checks = view[view.index("Pages waiting for a check"):]
+    held = holder(it)["member"]
+    who = hub.member(held)["name"] if held else f"anyone in {hub.role(it['role'])['name']}"
+    assert "Check a wiki page" not in checks[:2000]
+    assert html.escape(booking["title"]) in checks and html.escape(who) in checks
+    assert clock.shown(it["due_at"], hub.engine.zone()) in checks and it["due_at"] not in checks
+
+    # the link box: a controlled document by its number, first, as it was named; records by their words
+    oncall = pages["On-call guide"]
+    sop = next(r for r in hub.records.search("Document") if r.get("number") == "SOP-014")
+    got = json.loads(call(server, "GET", "/api/links/suggest?type=WikiPage&q=sop-014", sam)[1])["records"]
+    assert got[0] == {"target": "SOP-014", "words": hub.short_title(sop),
+                      "about": f"Controlled document · SOP-014 · {sop['meta']['key']}"}
+    words = sop["title"].split()[0]
+    got = json.loads(call(server, "GET", f"/api/links/suggest?type=WikiPage&q={urllib.parse.quote(words)}", sam)[1])
+    assert {"target": sop["meta"]["key"], "words": hub.short_title(sop)} in [
+        {k: r[k] for k in ("target", "words")} for r in got["records"]]
+    assert all(not r["target"].startswith("WIKI") for r in got["records"])  # its own pages: by title, from the page
+    assert json.loads(call(server, "GET", "/api/links/suggest?type=WikiPage&q=sop-014",
+                           token(hub, "scribe-agent"))[1])["records"] == []  # may not read documents
+    editing = call(server, "GET", f"/records/WikiPage/{oncall['id']}?edit=1", sam)[1]
+    assert 'class="markdown" rows="16" aria-describedby="md-body-help" data-type="WikiPage"' in editing
+    assert "any record with its key or number ([[DOC-7]])" in editing
+
+    # a document author files a page from the page: beside its moves, and not again on its Work tab
+    june = next(m for m in hub.members("person") if "document-author" in m["roles"])
+    page = call(server, "GET", f"/records/WikiPage/{oncall['id']}", token(hub, june["id"]))[1]
+    acts = re.search(r'<div class="rw-acts">(.*?)</div></div>', page, re.S)
+    assert acts and 'href="/start/wiki-sop-file?record=' in acts.group(1) and "Make a controlled document" in acts.group(1)
+    work = call(server, "GET", f"/records/WikiPage/{oncall['id']}?tab=work", token(hub, june["id"]))[1]
+    assert work.count('href="/start/wiki-sop-file?record=') == 1
+
+
 def test_formatted_text_starts_its_editor_from_the_servers_own_safe_rendering(hub, server):
     rana, amara = token(hub, "rana"), token(hub, "dr-amara")
     for name in ("dms", "wiki"):

@@ -3817,6 +3817,39 @@ def test_wiki_pages_form_a_tree_and_link_each_other_by_title_even_before_the_pag
         "Booking rules", "How we work", "On-call guide", "Onboarding"]
 
 
+def test_a_page_links_a_record_by_its_key_or_the_number_people_call_it_and_only_its_readers_are_told_which(wiki):
+    """[[DOC-7]] or [[SOP-014]] in a page's text links the record people name so, in any case: its key, or the value of
+    a field marked ``identifier`` (a document's number); the record names the page on its Linked tab. A page naming a
+    number no record has yet links the record given it, and no longer one that gives it up. Which record a number
+    names is told (the search box, the link box) only to who may read its type."""
+    from practicehub.workflows import DefinitionError
+    from practicehub import schema
+    hub, sam, amara = wiki, M(wiki, "sam"), M(wiki, "dr-amara")
+    sop = next(r for r in hub.records.search("Document") if r.get("number") == "SOP-014")
+    sref = f"Document/{sop['id']}"
+    key = hub.key_of(sref)
+    assert hub.find_key(amara, " sop-014 ") == {"key": key, "ref": sref, "identifier": "SOP-014"}
+    outsider = M(hub, "scribe-agent")
+    assert not hub.may_read(outsider, "Document")
+    assert hub.find_key(outsider, "SOP-014") is None
+    page = hub.create_record(sam, "WikiPage", {"title": "Critical results", "body":
+                             f"Follow [[sop-014]] (or [[{key.lower()}|the procedure]]); the form is [[FRM-900]]."})
+    pref = f"WikiPage/{page['id']}"
+    assert hub.mention_links(hub.record_type("WikiPage"), page) == [("mentions", sref)]
+    assert {"rel": "mentions", "ref": pref} in hub.linked(amara, sref)
+    form = hub.create_record(HUB_ITSELF, "Document", {"title": "Critical result form", "number": "FRM-900",
+                                                      "status": "draft", "owner": "dr-amara"})
+    fref = f"Document/{form['id']}"
+    assert {"rel": "mentions", "ref": pref} in hub.linked(amara, fref)  # named before it had the number
+    hub.update_record(HUB_ITSELF, fref, {"number": "FRM-901"})
+    assert {"rel": "mentions", "ref": pref} not in hub.linked(amara, fref)
+    assert hub.mention_links(hub.record_type("WikiPage"), hub.records.read("WikiPage", page["id"])) == \
+        [("mentions", sref)]
+    for bad in ('type = "number"\nidentifier = true\n', 'type = "list"\nidentifier = true\n'):
+        with pytest.raises(DefinitionError, match="identifier is for a string field of one value"):
+            schema.parse('id = "X"\ndata_class = "wiki"\n[[field]]\nname = "n"\n' + bad)
+
+
 def test_a_wiki_page_never_sits_under_itself(wiki):
     hub, sam = wiki, M(wiki, "sam")
     home, oncall = _page(hub, "Clinic handbook"), _page(hub, "On-call guide")

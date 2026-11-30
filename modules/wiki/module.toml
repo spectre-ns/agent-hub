@@ -1,6 +1,7 @@
 # Wiki: pages of formatted text in a tree, for what a practice knows and how it works. A page that sits at the top of
-# the tree is a space's home page. Pages link to each other by title ([[On-call guide]]) and to any record or piece of
-# work ([[Document/<id>]], [[work:<id>]]); the record links back to the page on its Linked tab. Nothing in the wiki is
+# the tree is a space's home page. Pages link to each other by title ([[On-call guide]]) and to any record by its key
+# or number ([[DOC-7]], [[SOP-014]]) or address ([[Document/<id>]]), or a piece of work ([[work:<id>]]); the record links
+# back to the page on its Linked tab, and the link box offers pages and records as their words are typed. Nothing in the wiki is
 # controlled: a procedure that must be approved, released and signed is a controlled document (the dms module).
 # An overlay module: it adds to whatever practice it is installed in, and it knows nothing about any one practice.
 
@@ -14,7 +15,10 @@ id = "wiki"
 name = "Wiki"
 # 5: each record is keyed in its type, as an issue is in its project (WIKI...): WIKI-12 is the 12th, and work on
 #  it shows that key.
-version = "5"
+# 6: the Wiki view's "Pages waiting for a check" names each page, who holds its check (or the role it waits in) and
+#  when it is due. A page links any record by its key or number ([[DOC-7]], [[SOP-014]]), and the link box offers
+#  records as well as pages.
+version = "6"
 changes = """The wiki is for what the practice knows, not what it controls: SOPs (the Procedure type, its release and
 periodic review, and the SOP approver role) leave the wiki. Controlled documents live in document control (the dms
 module); a page becomes one through the wiki-sop module, which files a PDF of it as a new controlled document.

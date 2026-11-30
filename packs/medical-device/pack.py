@@ -588,7 +588,7 @@ Before the first unit of a lot, and between lots:
 
 1. Remove every part, label and record of the last lot from the bench.
 2. Check the flow calibrator's calibration label is in date.
-3. Check the work instruction and test procedure at the bench are the revisions in force.
+3. Check the work instruction ([[WI-210]]) and test procedure ([[TP-220]]) at the bench are the revisions in force.
 4. A second person checks the bench and signs the lot's line clearance.
 """, how, labels=["how-to", "production"])
     if "wiki-sop" in hub.installed_modules():  # June, a document author, makes it a controlled document

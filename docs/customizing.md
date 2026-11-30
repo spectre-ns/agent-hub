@@ -245,7 +245,12 @@ label = "Sign out"
 ```
 
 Field types are `string`, `text`, `markdown`, `number`, `boolean`, `date`, `datetime`, `choice`, `member`,
-`reference`, `attachment`, `list`, `object` and `json`. A type can extend one of the core's base types
+`reference`, `attachment`, `list`, `object` and `json`. A `markdown` field is formatted text: in it, `[[Its title]]`
+links a record of the same kind by its title, `[[VIS-7]]` any record by its key, and `[[Type/id]]` by its address;
+the record names it back on its Linked tab, and the editor's link box offers both as words are typed. A string field
+people name a record by (a document's number, SOP-014) can say `identifier = true`: `[[SOP-014]]` then links that
+record, and the search box opens it. It need not be unique: of several, the one changed last that the reader may
+find. A type can extend one of the core's base types
 (`extends = "Subject"` for whoever the practice serves, `extends = "Booking"` for something on the calendar), so the
 core's pages and every module work with it.
 

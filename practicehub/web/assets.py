@@ -1440,6 +1440,74 @@ const MD = (() => {
   return { toHtml, toMd, esc, blocks, inline };
 })();
 
+// ---- the link box ([[...]]): as words are typed, its own kind's pages by title (the datalist the page gives) and
+// any record the member may read, by its key, number or words (/api/links/suggest). Picking one puts what goes
+// between the brackets in the box, notes the words the link shows (words[target]) and adds it (done).
+let linkN = 0;
+const LINK_ASK = "Page title, or a record's key or number";
+function linkPicker(input, type, listId, words, done) {
+  const id = "link-menu-" + (++linkN);
+  const menu = el("ul", { class: "live-menu at-menu link-menu", role: "listbox", id, "aria-label": "Pages and records", hidden: true });
+  const say = el("p", { class: "visually-hidden", "aria-live": "polite" });
+  input.after(menu, say);
+  if (getComputedStyle(input.parentNode).position === "static") input.parentNode.style.position = "relative";
+  let on = false, idx = -1, rows = [], asked = 0;
+  function close() { menu.hidden = true; idx = -1; rows = []; input.removeAttribute("aria-activedescendant"); input.setAttribute("aria-expanded", "false"); }
+  const pages = (q) => {
+    const list = listId ? document.getElementById(listId) : null, low = q.toLowerCase();
+    return list ? [...list.options].map((o) => o.value).filter((t) => t.toLowerCase().includes(low)).slice(0, 6)
+      .map((t) => ({ target: t, words: t, about: "" })) : [];
+  };
+  async function look() {
+    const q = input.value.trim(), n = ++asked;
+    if (!on || q.length < 2) { close(); return; }
+    let got = { records: [] };
+    try {
+      const r = await fetch("/api/links/suggest?type=" + encodeURIComponent(type || "") + "&q=" + encodeURIComponent(q),
+        { credentials: "same-origin" });
+      if (r.ok) got = await r.json();
+    } catch (_) { /* the pages are still offered */ }
+    if (n !== asked || !on) return;
+    const own = pages(q), seen = new Set(own.map((r) => r.target));
+    rows = own.concat((got.records || []).filter((r) => !seen.has(r.target)));
+    if (!rows.length) { close(); return; }
+    idx = -1; draw();
+  }
+  function draw() {
+    menu.replaceChildren(...rows.map((r, i) => el("li", { role: "option", id: id + "-" + i,
+      "aria-selected": i === idx ? "true" : "false", onmousedown: (ev) => { ev.preventDefault(); idx = i; pick(); } },
+      el("b", {}, r.words), r.about ? el("small", { class: "muted at-why" }, r.about) : "")));
+    menu.hidden = false;
+    menu.style.top = (input.offsetTop + input.offsetHeight + 2) + "px"; menu.style.left = input.offsetLeft + "px";
+    input.setAttribute("aria-expanded", "true");
+    if (idx >= 0) input.setAttribute("aria-activedescendant", id + "-" + idx); else input.removeAttribute("aria-activedescendant");
+    say.textContent = idx >= 0 ? rows[idx].words + (rows[idx].about ? ", " + rows[idx].about : "")
+      : rows.length + (rows.length === 1 ? " page or record" : " pages and records") + ": the arrow keys go through them.";
+  }
+  function pick() {
+    const r = rows[idx];
+    if (!r) return;
+    close();
+    input.value = r.target;
+    words[r.target] = r.words;
+    done();
+  }
+  input.setAttribute("role", "combobox"); input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-controls", id); input.setAttribute("aria-expanded", "false");
+  input.addEventListener("input", () => { clearTimeout(look.t); look.t = setTimeout(look, 150); });
+  input.addEventListener("blur", () => setTimeout(close, 150));
+  input.addEventListener("keydown", (ev) => {
+    if (menu.hidden) return;
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      idx = ev.key === "ArrowDown" ? (idx + 1) % rows.length : (idx <= 0 ? rows.length - 1 : idx - 1); draw();
+    } else if (ev.key === "Enter" && idx >= 0) { pick(); }
+    else if (ev.key === "Escape") { close(); }
+    else return;
+    ev.preventDefault(); ev.stopImmediatePropagation();
+  }, true);
+  return { open(yes) { on = yes; asked++; close(); } };  // the box asks for a page or record only while yes
+}
+
 function mdEditor(area) {
   const label = area.closest("label");
   const start = area.parentElement.querySelector(`template.md-start[data-for="${area.id}"]`);
@@ -1503,9 +1571,9 @@ function mdEditor(area) {
     const sel = getSelection();
     saved = sel.rangeCount && surface.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
     askKind = kind;
-    askLabel.textContent = kind === "link" ? "Link to (https://…, mailto: or a page in this hub)" : "Page title, or Type/id";
+    askLabel.textContent = kind === "link" ? "Link to (https://…, mailto: or a page in this hub)" : LINK_ASK;
     askInput.setAttribute("aria-label", askLabel.textContent);
-    if (kind === "mention" && titlesList) askInput.setAttribute("list", titlesList.id); else askInput.removeAttribute("list");
+    linking.open(kind === "mention");
     askInput.value = kind === "link" ? "https://" : "";
     ask.hidden = false; askInput.focus(); askInput.select();
   };
@@ -1528,6 +1596,7 @@ function mdEditor(area) {
       cmd("insertHTML", `<span class="mention" contenteditable="false" data-mention="${MD.esc(src)}">${MD.esc(titles[src] || src)}</span>&nbsp;`);
     }
   };
+  const linking = linkPicker(askInput, area.dataset.type || "", titlesList ? titlesList.id : "", titles, finishAsk);
   askGo.addEventListener("click", finishAsk);
   askCancel.addEventListener("click", closeAsk);
   askInput.addEventListener("keydown", (ev) => {
@@ -2955,7 +3024,7 @@ function liveSections() {
   });
 }
 
-window.PH = { MD, el };  // for the live editor's script, which follows
+window.PH = { MD, el, linkPicker, LINK_ASK };  // for the live editor's script, which follows
 document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll(".avatar-menu").forEach(avatarMenu);
   const modal = formModal();
@@ -2983,7 +3052,7 @@ document.addEventListener("DOMContentLoaded", () => {
 LIVE_JS = r"""
 (function () {
 "use strict";
-const { MD, el } = window.PH || {};
+const { MD, el, linkPicker, LINK_ASK } = window.PH || {};
 if (!MD) return;
 
 // ---- operations (practicehub/ot.py)
@@ -3155,7 +3224,7 @@ const SLASH = [
   { label: "Warning panel", keys: "panel callout warning caution", md: "> [!warning]\n> ", act: "warning" },
   { label: "Quote", keys: "quote blockquote", md: "> ", act: "quote" },
   { label: "Mention a person or agent", keys: "mention @ person agent", md: "@", act: "at" },
-  { label: "Link to a page", keys: "link page record wiki", md: "[[]]", back: 2, act: "page" },
+  { label: "Link a page or record", keys: "link page record wiki key number", md: "[[]]", back: 2, act: "page" },
   { label: "Link", keys: "link address url web", md: "[words](https://)", back: 1, act: "link" },
   { label: "Divider", keys: "divider rule line", md: "---\n", act: "hr" },
 ];
@@ -3241,7 +3310,7 @@ function liveEditor(article, cfg) {
 
   // the editor, made when Edit is pressed: over the whole window, as the page will read
   let wrap, area, mirror, carets, vcarets, status, faceHost, menu, surface, surfWrap, codeWrap, canvas, sheet;
-  let titleIn = null, styleSel, modeVis, modeCode, ask, askIn, askLabel, askHint;
+  let titleIn = null, styleSel, modeVis, modeCode, ask, askIn, askLabel, askHint, linking = null;
   function setStatus(t, kind) { if (status) { status.textContent = t; status.className = "live-status " + (kind || ""); } }
 
   function build() {
@@ -3269,7 +3338,7 @@ function liveEditor(article, cfg) {
       B("Code", "", icon("code"), () => inlineMark("`")), sep(),
       B("Bulleted list", "", icon("ul"), () => insert("ul")), B("Numbered list", "", icon("ol"), () => insert("ol")),
       B("Checklist", "[] ", icon("task"), () => insert("task")), sep(),
-      B("Link", "Ctrl+K", icon("link"), () => insert("link")), B("Link to a page", "[[", icon("page"), () => insert("page")),
+      B("Link", "Ctrl+K", icon("link"), () => insert("link")), B("Link a page or record", "[[", icon("page"), () => insert("page")),
       B("Mention a person or agent", "@", icon("at"), () => insert("at")), sep(),
       B("Table", "", icon("table"), () => insert("table")), B("Code block", "```", icon("pre"), () => insert("pre")),
       B("Info panel", "", icon("note"), () => insert("note")), B("Divider", "---", icon("hr"), () => insert("hr")),
@@ -3294,6 +3363,7 @@ function liveEditor(article, cfg) {
     ask = el("div", { class: "md-ask live-ask", hidden: true }, askLabel, askIn,
       el("button", { type: "button", class: "btn primary", onclick: () => finishAsk() }, "Add"),
       el("button", { type: "button", class: "btn subtle", onclick: () => closeAsk() }, "Cancel"), askHint);
+    linking = linkPicker(askIn, String(cfg.ref || "").split("/")[0], "live-titles", titles, () => finishAsk());
     askIn.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter") { ev.preventDefault(); finishAsk(); }
       if (ev.key === "Escape") { ev.preventDefault(); closeAsk(); }
@@ -3310,7 +3380,7 @@ function liveEditor(article, cfg) {
     codeWrap = el("div", { class: "live-code" }, area, carets);
     const help = el("p", { id: "live-help", class: "muted live-help" },
       "Saved as you type, for everyone in the page; a version is kept when you press ", cfg.publish ? cfg.publish.label : "Update",
-      " or stop for two minutes. Type / for headings, lists, tables and more, and @ to mention a person or an agent.");
+      " or stop for two minutes. Type / for headings, lists, tables and more, [[ to link a page or any record (by its title, key or number), and @ to mention a person or an agent.");
     sheet = el("div", { class: "live-page" }, titleIn || el("h1", { class: "live-title" }, where ? where.textContent : ""),
       surfWrap, codeWrap, help);
     canvas = el("div", { class: "live-canvas" }, sheet, mirror);
@@ -3863,9 +3933,9 @@ function liveEditor(article, cfg) {
     const s = getSelection();
     saved = s.rangeCount && surface.contains(s.anchorNode) ? s.getRangeAt(0).cloneRange() : null;
     askKind = kind;
-    askLabel.textContent = kind === "link" ? "Link to (https://…, mailto: or a page in this hub)" : "Page title, or Type/id";
+    askLabel.textContent = kind === "link" ? "Link to (https://…, mailto: or a page in this hub)" : LINK_ASK;
     askIn.setAttribute("aria-label", askLabel.textContent);
-    if (kind === "page") askIn.setAttribute("list", "live-titles"); else askIn.removeAttribute("list");
+    if (linking) linking.open(kind === "page");
     askIn.value = kind === "link" ? "https://" : "";
     ask.hidden = false; askIn.focus(); askIn.select();
   }
@@ -5427,6 +5497,7 @@ RECWORK_CSS = r"""
 .rec-work>*+*{margin-top:12px}
 .rw-moves{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .rw-moves form.inline{margin:0}
+.rw-acts,.rw-starts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .rw-step{border-top:1px solid var(--line);padding-top:12px}.rw-step>h3{margin:0 0 8px}
 .rw-verbs{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
 .rw-not>summary,.cancel-work>summary{cursor:pointer;color:var(--subtle);font-size:13px}

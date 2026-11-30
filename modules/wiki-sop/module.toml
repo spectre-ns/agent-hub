@@ -8,6 +8,8 @@
 requires_core = "1.0"
 id = "wiki-sop"
 name = "Wiki to SOP"
-version = "1"
+# 2: "Make a controlled document" is on the page itself, beside its check's moves (Flag as out of date..., Archive),
+#  not only on its Work tab.
+version = "2"
 summary = "Make a wiki page a controlled document: a PDF of the page, filed in document control as a draft for review."
 requires = ["dms", "wiki"]

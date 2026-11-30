@@ -4,7 +4,8 @@ Like an issue in a tracker, the record is the page people work on. Next to its t
 is at, when that is due and, for a record walked more than once, which pass this is. Under the title, its work: a stuck
 step (one that did not go through, nobody may take, or a wait), the moves the member may make now as buttons
 (``Hub.transition_screen``; a move that asks for fields, needs something filled in, or is signed opens its transition
-screen first), the form of the step it is at when that step is not itself one of the moves (a task with its own
+screen first) and, beside them, the other work that walks the record the member may start (``start_buttons``), the
+form of the step it is at when that step is not itself one of the moves (a task with its own
 answer, a decision), the step's claim, give back and take over, and cancelling the work. The moves the member may not
 make, each with why, are in a quiet disclosure. The steps themselves are told in the History tab
 (``Hub.record_timeline``); a run's own page is only for work about no record.
@@ -158,8 +159,14 @@ class RecordWork:
         if rt is not None:  # what the latest move set going, from work of any status (a closed one's open follow-up)
             parts.append(self._activity_html(me, ref, url))
             parts = [p for p in parts if p]
-        if moves:
-            parts.append(f'<div class="rw-moves" role="group" aria-label="Move it on">{moves}</div>')
+        # beside its moves, the work that walks it that the member may start (making a wiki page a controlled
+        # document): what can be done with it now, in one place; the Work tab offers the rest
+        starts = (self.start_buttons(me, ref.partition("/")[0], ref, walks=True, kind="secondary")
+                  if rt is not None and rec is not None and not editing else "")
+        acts = ((f'<div class="rw-moves" role="group" aria-label="Move it on">{moves}</div>' if moves else "")
+                + (f'<div class="rw-starts" role="group" aria-label="Start work on it">{starts}</div>' if starts else ""))
+        if acts:
+            parts.append(f'<div class="rw-acts">{acts}</div>' if starts else acts)
         parts += steps
         if quiet:
             parts.append(f'<details class="rw-not"><summary>What you may not do here, and why</summary>'

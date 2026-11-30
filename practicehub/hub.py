@@ -981,6 +981,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 if rt is not None and rt.number and not rt.number.get("scope") \
                         and self._may_find(member, rtype, rt.field(rt.number["field"])):
                     return {"key": row.get("key") or row["number"], "ref": row["_id"], "number": row["number"]}
+            got = self._find_identifier(member, number)
+            if got:
+                return got
         if not m or m.group(1).upper() != self.practice_code():
             return None
         item = self.db.items.find_one({"n": int(m.group(2))})
@@ -990,6 +993,34 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if member is not None and not visibility.may_see_item(self, member, item, run):
             return None
         return {"key": asked, "item": item["id"]}
+
+    def _find_identifier(self, member: dict | None, text: str) -> dict | None:
+        """``{"key", "ref", "identifier"}`` for the record a field marked ``identifier`` names (a document's number,
+        SOP-014, in any case): of several (a number used again once its document was withdrawn), the one changed last
+        that the member may find. None: no such record they may find."""
+        fields = [(rt.id, f) for rt in self.record_types().values() for f in rt.fields if f.get("identifier")]
+        if not fields:
+            return None
+        said = sorted({text, text.upper()})
+        rows = self.db.records.find({"$or": [{"type": t, f"data.{f['path']}": {"$in": said}} for t, f in fields]},
+                                    sort=[("updated_at", -1)], limit=20,
+                                    fields=["_id", "key", "type", *sorted({f"data.{f['path']}" for _, f in fields})])
+        for row in rows:
+            for t, f in fields:
+                v = schema.first(row.get("data") or {}, f["path"])
+                if t == row.get("type") and v in said and self._may_find(member, t, f):
+                    return {"key": row.get("key") or v, "ref": row["_id"], "identifier": v}
+        return None
+
+    def names_of(self, rt: schema.RecordType, rec: dict) -> list[str]:
+        """What people name a record by, besides its title: its key (T1-12), its own number (``[number]``) and its
+        identifier fields' values (a document's number). ``[[...]]`` with any of them links it."""
+        out = [(rec.get("meta") or {}).get("key")]
+        nf = rt.field(rt.number["field"]) if rt.number else None
+        if nf:
+            out.append(schema.first(rec, nf["path"]))
+        out += [v for f in rt.fields if f.get("identifier") for v in schema.get(rec, f["path"])]
+        return [str(v).strip() for v in out if isinstance(v, str) and v.strip()]
 
     def _may_find(self, member: dict | None, rtype: str, field: dict | None = None) -> bool:
         """Whether a member may be told which record a key or a number names: they read records of its type (and the
@@ -3611,8 +3642,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     # ------------------------------------------------------------------ formatted text and trees of records
     def mention_ref(self, rt: schema.RecordType, target: str) -> str | None:
         """The record a ``[[target]]`` in a record of ``rt`` points at: ``Type/id`` as written (a type above the
-        record's own finds it), or the record of the same family (the types from the top of ``rt``'s chain down)
-        titled ``target`` (case and accents aside). None when there is none: a link not yet made."""
+        record's own finds it), the record of the same family (the types from the top of ``rt``'s chain down)
+        titled ``target`` (case and accents aside), else the record of any type that people name so: its key (DOC-7),
+        its own number or its identifier (SOP-014; :meth:`find_key`). None when there is none: a link not yet made."""
         from .records import fold
         if target.startswith("work:"):
             return None
@@ -3621,7 +3653,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         key = fold(target).strip()
         kin = self._titled_family(rt)
         row = self.db.titles.find_one({"type": {"$in": kin}, "key": key}, sort=[("_id", 1)]) if key else None
-        return row["_id"] if row else None
+        if row:
+            return row["_id"]
+        found = self.find_key(None, target.strip()) if key else None  # linked for everyone; shown to who may read it
+        return (found or {}).get("ref")
 
     def _titled_family(self, rt: schema.RecordType, skip: str | None = None) -> list[str]:
         """The types whose titles a ``[[title]]`` in a record of ``rt`` is looked up among (its family, from the top
@@ -4530,6 +4565,30 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if any(f["type"] == "markdown" for f in rt.fields):
             self._retitle(rt, rec)
         self._relink(rt, rec)
+        self._renamed(rt, rec, version)
+
+    def _renamed(self, rt: schema.RecordType, rec: dict, version: int) -> None:
+        """When a record is made, or what people name it by changes (its own number, given when it reaches a numbering
+        state; its identifier, a document's number), the records whose text names it so ([[DOC-7]], [[SOP-014]]) link
+        afresh: to it, or no longer."""
+        from .records import fold
+        ref = f"{rt.id}/{rec['id']}"
+        names = set(self.names_of(rt, rec))
+        if version > 1:
+            if not rt.number and not any(f.get("identifier") for f in rt.fields):
+                return  # its key stays what it was given
+            prev = self.db.record_versions.get(f"{ref}@{version - 1}")
+            before = set(self.names_of(rt, (prev or {}).get("data") or {}))
+            if before == names:
+                return
+            names |= before
+        keys = sorted({fold(n).strip() for n in names} - {""})
+        sources = {m["from_ref"] for m in self.db.mention_names.find({"key": {"$in": keys}})} - {ref} if keys else set()
+        for src in sorted(sources):
+            ot, oid = src.split("/", 1)
+            ort, other = self.record_type_for_reading(ot), self.records.read(ot, oid)
+            if ort is not None and other:
+                self._relink(ort, other)
 
     def _retitle(self, rt: schema.RecordType, rec: dict) -> None:
         """Keep the title index; when a record gets a new title (or is created), the records that name the old title

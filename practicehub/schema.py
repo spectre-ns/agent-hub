@@ -97,6 +97,9 @@ answer that becomes a record, an engine calling the API.
                                   #   moves one on. One field (``list = true`` for several), not a path through a list
     # fact = true                 # shown among a subject's headline facts
     # match = true                # with the name, how a second registration of the same subject is noticed
+    # identifier = true           # what people name a record by (a string of one value: a document's number,
+                                  #   SOP-014): [[SOP-014]] in a page's text links the record, the search box opens it.
+                                  #   Not unique: of several, the one changed last that the reader may find
     # data_class = "clinical"     # a field of its own data class: only who may read that class sees it (on every
                                   #   page, list, export and history), only who may write it sets it. The type's class
                                   #   still says who sees the record exists, lists it and creates it.
@@ -500,7 +503,8 @@ KEYS = {
          "period", "closing", "check", "contact"},
     "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "labels", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
-              "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph"},
+              "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph",
+              "identifier"},
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
@@ -518,7 +522,7 @@ KEYS = {
     "booking": {"marked", "overbook", "overbook_label", "overbook_reason", "overbook_priority", "request",
                 "request_inputs"},
 }
-FIELD_BOOLS = ("required", "list", "show", "advanced", "fact", "match", "live", "pin")
+FIELD_BOOLS = ("required", "list", "show", "advanced", "fact", "match", "live", "pin", "identifier")
 # A key that is another table's word for what this one calls something else, and is nowhere near it in spelling: a
 # screen lists its ``fields``; a move ``asks`` for them.
 OTHER_WORD = {"transition": {"fields": "asks"}}
@@ -561,7 +565,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     if table is not None:
         problems += [f"{where}: {k} is said of the table, not of a column" for k in
                      ("path", "list", "by", "data_class", "pin", "column", "min_rows", "max_rows", "live", "fact",
-                      "match", "advanced", "required_unless", "with", "from_file")
+                      "match", "advanced", "required_unless", "with", "from_file", "identifier")
                      if k in raw]
     scale = raw.get("scale")
     if typ == "decimal":
@@ -660,6 +664,9 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
         problems.append(f"{where}: from_file names the attachment field whose file's words fill this one")
     elif "from_file" in raw and typ != "text":
         problems.append(f"{where}: from_file is for a text field (it holds the words read from a file)")
+    if raw.get("identifier") is True and (typ != "string" or raw.get("list") or "*" in str(raw.get("path") or "")):
+        problems.append(f"{where}: identifier is for a string field of one value: what people name a record by "
+                        f"(a document's number, SOP-014)")
     if raw.get("pin") is True and typ != "reference":
         problems.append(f"{where}: pin is for a reference field (it keeps the version of the record it points at)")
     elif raw.get("pin") is True and "*" in str(raw.get("path") or ""):
@@ -711,7 +718,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
          "live": raw.get("live", False), "data_class": raw.get("data_class") or None,
          "roles": list(raw.get("roles") or []), "required_unless": unless or None, "pin": raw.get("pin") is True,
          "scale": scale if typ == "decimal" else None, "unit": unit or None, "from_file": raw.get("from_file") or None,
-         "graph": dict(graph) if graph else None}
+         "graph": dict(graph) if graph else None, "identifier": raw.get("identifier") is True}
     if typ == "decimal":  # its bounds, exactly
         f["min"], f["max"], f["above"] = (None if v is None else decimals.to_decimal(v)
                                           for v in (f["min"], f["max"], f["above"]))
@@ -2074,7 +2081,7 @@ NEVER_INHERITED = ("id", "label", "plural", "slug", "abstract")
 ADDED_KEYS = ("field", "check", "signature", "link", "unique", "screen")  # the parent's, then its own
 # A field it narrows keeps these as its parent's field has them.
 FIELD_STAYS = ("type", "path", "list", "data_class", "by", "pin", "rel", "with", "live", "scale", "unit",
-               "required_unless", "columns", "from_file", "graph")
+               "required_unless", "columns", "from_file", "graph", "identifier")
 
 
 def parse_all(sources: dict[str, str]) -> dict[str, RecordType]:
