@@ -72,7 +72,7 @@ ref = "{{run.record}}"
 root_cause = "{{investigate.root_cause}}"
 plan = "{{investigate.plan}}"
 [edge.do.params.append]
-actions = "{{run.today}}, {{investigate.by}}: {{investigate.plan}}"
+actions = "{{run.today}}, {{investigate.by_name}}: {{investigate.plan}}"
 
 [[edge.do]]
 id = "revise-documents"
@@ -127,7 +127,7 @@ ref = "{{run.record}}"
 [edge.do.params.set]
 plan = "{{act.plan}}"
 [edge.do.params.append]
-actions = "{{run.today}}, {{act.by}}: {{act.plan}}"
+actions = "{{run.today}}, {{act.by_name}}: {{act.plan}}"
 
 [[edge.do]]
 id = "revise-named"

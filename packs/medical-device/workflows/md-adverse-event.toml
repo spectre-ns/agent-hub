@@ -91,7 +91,7 @@ id = "note-approved"
 title = "Note the review"
 action = "record.update"
 [edge.do.params]
-append = { reviews = "{{run.today}}, {{check-draft.by}}: ready to file. {{check-draft.comment}}" }
+append = { reviews = "{{run.today}}, {{check-draft.by_name}}: ready to file. {{check-draft.comment}}" }
 
 [[edge]]
 id = "redraft"
@@ -103,7 +103,7 @@ id = "note-redraft"
 title = "Note what to change"
 action = "record.update"
 [edge.do.params]
-append = { reviews = "{{run.today}}, {{check-draft.by}}: sent back. {{check-draft.comment}}" }
+append = { reviews = "{{run.today}}, {{check-draft.by_name}}: sent back. {{check-draft.comment}}" }
 
 [[state]]
 id = "filing"

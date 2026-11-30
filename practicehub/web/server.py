@@ -2663,7 +2663,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             elif st["state"] == "done" and isinstance(out, dict):
                 ok, missing = viewer.step_visible(wf, s.id)
                 if ok:
-                    shown = {k: v for k, v in out.items() if k not in ("by", "by_kind", "event", "signature")}
+                    shown = {k: v for k, v in out.items() if k not in ("by", "by_kind", "by_name", "event", "signature")}
                     if out.get("by_kind") == "agent" and s.kind == "gate":
                         shown = {"decided by": f"{self.member_name(out['by'])} (an agent)", **shown}
                     detail = f"<details><summary class='muted'>result</summary>{self._values(shown)}</details>"
@@ -3298,7 +3298,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             # who did it, or who it is about, named (not their id or their kind); a reference, linked by its title
             rows = "".join(f"<tr><th>{e(self.human(k))}</th><td>"
                            f"{self.who(self._member_of(k, x)) if self._member_of(k, x) else self._values(x, me)}"
-                           f"</td></tr>" for k, x in v.items() if k not in ("event", "by_kind"))
+                           f"</td></tr>" for k, x in v.items() if k not in ("event", "by_kind", "by_name"))
             return f"<table class='kv'>{rows}</table>"
         if isinstance(v, list):
             return ("<ul>" + "".join(f"<li>{self._values(x, me)}</li>" for x in v) + "</ul>"

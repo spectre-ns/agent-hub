@@ -7055,6 +7055,25 @@ def test_run_today_is_the_day_a_step_or_edge_is_done_not_the_day_its_run_began(q
     assert hub.engine.run(run["id"])["ctx"]["run"]["today"] == "2026-11-02"  # the day it began, as it was
 
 
+def test_a_step_done_keeps_its_doers_name_for_the_text_a_later_step_writes(quality):
+    """Rule: a step done keeps who did it as their id (``{{step.by}}``, for a member field) and as their name then
+    (``{{step.by_name}}``, for words a later step writes: "2026-11-30, Amara Okafor: approved"), never only the id."""
+    from test_module_workflows import open_run
+    hub = quality
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    d = hub.create_record(rana, "Document", {"title": "Sterile field", "body": "Keep it sterile.", "owner": "rana"})
+    ref = f"Document/{d['id']}"
+    run = open_run(hub, "dms-review", ref)
+    hub.update_record(rana, ref, {"status": "in-review"})
+    i = item_for(hub, run, "approve")
+    hub.engine.claim(amara, i)
+    hub.engine.decide(amara, i, "approve")
+    done = hub.engine.run(run["id"])["ctx"]["approve"]
+    assert (done["by"], done["by_name"]) == ("dr-amara", amara["name"])
+    assert hub.engine._render("{{approve.by_name}}: approved", hub.engine.run(run["id"])["ctx"]) == \
+        f"{amara['name']}: approved"
+
+
 def test_a_persons_move_out_of_an_automated_state_heads_what_it_set_going(quality):
     """Rule: where a person moves a record out of a state its workflow only routes from (approved, Revise), the edge
     the route then takes is that person's move (``ActivityMixin._moved_by_hand``): its banner is headed by it, with

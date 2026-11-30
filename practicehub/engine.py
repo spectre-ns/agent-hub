@@ -992,7 +992,8 @@ class Engine:
                 continue
             if s.kind == "task" and s.state == new_state and not any(f.get("required") for f in s.fields):
                 how, done = "moved", {"state": "done", "item": st.get("item"), "by": actor["id"], "moved": True}
-                run["ctx"][s.id] = {"by": actor["id"], "by_kind": actor.get("kind"), "moved_to": new_state}
+                run["ctx"][s.id] = {"by": actor["id"], "by_kind": actor.get("kind"), "by_name": actor.get("name") or actor["id"],
+                                    "moved_to": new_state}
             elif s.when and not expr.holds(s.when, live):
                 how, done = "withdrawn", {"state": "skipped", "item": st.get("item"), "withdrawn": True}
                 run["ctx"][s.id] = {"withdrawn": True, "moved_to": new_state, "moved_by": actor["id"]}
@@ -3740,7 +3741,9 @@ class Engine:
         seq = hub.track.append(member, action, f"item:{item['id']}", run_id=run["id"], cause=cause or item["cause"],
                                data=data, signed=signed)
         run = self.run(run["id"])
-        answer = {**values, "by": member["id"], "by_kind": member["kind"], "event": seq,
+        # ``by_name``: who did it as their name then, for text a later step writes ("2026-11-30, Paul Mercer: approved")
+        answer = {**values, "by": member["id"], "by_kind": member["kind"], "by_name": member.get("name") or member["id"],
+                  "event": seq,
                   **({"approved_by": approved_by} if approved_by else {}),
                   # a signature keeps what it meant: a note filed from it names its signer's meaning
                   **({"signature": seq, "meaning": signed.get("meaning") or ""} if signed

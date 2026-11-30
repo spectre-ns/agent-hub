@@ -31,6 +31,7 @@ name = "Quality"
 #  refusal names them (the move's check, code qms.review-inputs). A row's "what it showed" may wait while the review
 #  is prepared; recording it as held still needs each row's written. A practice that names none is held to its rows.
 #  The figures counted by state say each state in the counted type's words ("now: Investigation"), in its order.
+#  A CAPA's actions name who planned and who did them by name ("Ines Doucet"), not their member id.
 version = "9"
 changes = """A practice names the inputs every management review covers (review_inputs_required in its pack's
 [practice.qms] table: topics of a review's inputs, such as complaints, audits and corrective-action). A review being
@@ -41,7 +42,8 @@ gets no rows laid out and is held to the rows it wrote, as before. A review alre
 comes in is not laid out again: recording it as held names what it still needs. The figures a review counts by state
 say each state in the counted type's words, as its page does ("complaints received in the period, now: Investigation",
 not its code), in the type's order; a review's figures already counted keep their words until counted again. Nothing
-is removed: earlier versions' records carry over."""
+is removed: earlier versions' records carry over. A CAPA's actions now name who planned or did each by name, not by
+member id."""
 summary = "Corrective and preventive actions linked to the controlled documents they change, internal audits and management reviews."
 shortcuts = ["CAPA", "Audit", "ManagementReview"]
 requires = ["dms"]
