@@ -3116,8 +3116,8 @@ class RecordPages:
             return f"<div class='section'><h2>{e(w['title'] or fallback)}</h2><ul class='dash-links'>{items}</ul></div>"
         if w["kind"] == "tree":
             items = "".join(
-                f'<li style="--depth:{d}"><a href="{e(self._view_href(w, r))}">{e(hub.title(r))}</a>'
-                + "".join(f' <span class="muted">{e(self._cell_words(x))}</span>' for x in
+                f'<li style="--depth:{d}"><a href="{e(self._view_href(w, r))}">{keep_dates(hub.title(r))}</a>'
+                + "".join(f' <span class="muted">{keep_dates(self._cell_words(x))}</span>' for x in
                           (w["value"](r, c["path"]) for c in w["columns"]) if x not in (None, ""))
                 + "</li>" for d, r in w["tree"])
             return f"<div class='section'>{head}" + (f"<ul class='tree'>{items}</ul>" if items else
@@ -3163,7 +3163,7 @@ class RecordPages:
         if w["kind"] == "list":
             items = "".join(
                 f'<li>{self._view_cell(w, r, cols[0], True)}'
-                + "".join(f' <span class="muted">{e(self._cell_words(x))}</span>' for x in
+                + "".join(f' <span class="muted">{keep_dates(self._cell_words(x))}</span>' for x in
                           (w["value"](r, c["path"]) for c in cols[1:]) if x not in (None, ""))
                 + "</li>" for r in w["rows"])
             return f"<div class='section'>{head}" + (f"<ul class='dash-list'>{items}</ul>" if items else
@@ -3197,8 +3197,9 @@ class RecordPages:
         return str(v)
 
     def _view_cell(self, w, r, c, first) -> str:
+        """A row's value in a view's table or list, as HTML: a date in it is kept whole ("2026-11-" / "30" never)."""
         val = w["value"](r, c["path"])
-        text = e(self._cell_words(val))
+        text = keep_dates(self._cell_words(val))
         return f'<a href="{e(self._view_href(w, r))}">{text or e(r.get("id", ""))}</a>' if first else text
 
     def _board_moves(self, me, w):
@@ -3240,8 +3241,8 @@ class RecordPages:
             number = isinstance(x, (int, float, decimals.Decimal)) and not isinstance(x, bool)
             return f"{c['label']} {words}" if number and c.get("label") else words
         rest = " · ".join(said(c, x) for c, x in ((c, w["value"](r, c["path"])) for c in cols[1:]) if x not in (None, ""))
-        inner = (f'<div class="t">{e(self._cell_words(first) or r.get("id", ""))}</div>'
-                 + (f'<div class="about">{e(rest)}</div>' if rest else ""))
+        inner = (f'<div class="t">{keep_dates(self._cell_words(first) or r.get("id", ""))}</div>'
+                 + (f'<div class="about">{keep_dates(rest)}</div>' if rest else ""))
         if not moving:
             return self.board_card(inner, self._view_href(w, r), "", "", "", {}, "", {})
         ver = str((r.get("meta") or {}).get("versionId", ""))
