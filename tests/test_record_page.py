@@ -1007,3 +1007,23 @@ def test_a_value_naming_a_member_says_their_name_and_text_keeps_its_lines_and_it
     assert schema.unlabelled("Known: the lot.", "Not yet known") == "Known: the lot."
     assert schema.unlabelled("Not yet known", "Not yet known") == "Not yet known"
     assert keep_dates("Report <FDA>, due 2026-12-26") == 'Report &lt;FDA&gt;, due <span class="nobr">2026-12-26</span>'
+
+
+def test_a_date_in_a_view_is_never_broken_across_lines(firm):
+    """A view's dates and times are kept whole, in its tables, lists, trees and cards alike: a narrow first column
+    once broke "Due now"'s follow-up date at its hyphen ("2026-11-" over "30")."""
+    from practicehub import views as viewmod
+    from test_crm import _follow_up, today
+    lee, day = firm.member("lee"), today(firm)
+    _follow_up(firm, {})  # a meeting at 08:00 today, to be followed up today
+    app = App(firm, dev=False)
+    req = {"me": lee, "query": {}, "path": "/views/crm-follow-ups"}
+    page = app.page_view(req, "crm-follow-ups")
+    table = page.split("Due now", 1)[1].split("</table>", 1)[0]
+    assert re.search(rf'<td><a href="[^"]+"><span class="nobr">{day}</span></a></td>', table), table
+    for kind, more in (("table", {}), ("list", {}), ("board", {"group_by": "kind"})):
+        one, wrong = viewmod.widget({"kind": kind, "type": "Interaction", "columns": ["follow_up", "at"], **more}, 0)
+        assert not wrong, wrong
+        shown = app.view_widget(req, lee, viewmod.compute(firm, lee, viewmod.View(id="t", title="T", widgets=[one]))[0],
+                                live=False)
+        assert f'<span class="nobr">{day}</span>' in shown and f'<span class="nobr">{day} 08:00</span>' in shown, shown
