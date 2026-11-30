@@ -1318,6 +1318,51 @@ def test_an_upgrade_adds_what_is_new_and_proposes_what_changed(hub, mods):
     assert hub.workflow("dms-review")[0].title.startswith("Reviewed")
 
 
+def test_an_upgrades_new_types_may_point_at_each_other_as_on_install(hub, mods):
+    """The new types of an upgrade all go in before any is checked: the first may name the second (a reference, or a
+    move's check over the records that point at it), and a problem in one still refuses the upgrade, leaving none."""
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    install(hub, "dms")
+    types = mods / "dms" / "types"
+    (types / "Binder.toml").write_text(
+        'id = "Binder"\ndata_class = "documents"\n'
+        '[[field]]\nname = "title"\ntype = "string"\n'
+        '[[field]]\nname = "front"\ntype = "reference"\ntarget = ["Sheet"]\nrel = "binder-front"\n'
+        '[[field]]\nname = "status"\ntype = "choice"\nchoices = ["open", "closed"]\n'
+        '[lifecycle]\nfield = "status"\ninitial = "open"\n'
+        '[[lifecycle.transition]]\nfrom = ["open"]\nto = "closed"\n'
+        '[[lifecycle.transition.check]]\nmust = "count(linked.Sheet.binder.*) > 0"\nmessage = "it holds a sheet"\n')
+    (types / "Sheet.toml").write_text(
+        'id = "Sheet"\ndata_class = "documents"\n'
+        '[[field]]\nname = "title"\ntype = "string"\n'
+        '[[field]]\nname = "binder"\ntype = "reference"\ntarget = ["Binder"]\nrel = "sheet-in"\n')
+    assert {"type Binder", "type Sheet"} <= set(hub.module_plan("dms")["new"])
+    hub.approve_module_code(amara, "dms")
+    hub.upgrade_module(rana, "dms")
+    b = hub.create_record(HUB_ITSELF, "Binder", {"title": "Plans"})
+    with pytest.raises(Invalid, match="it holds a sheet"):
+        hub.update_record(HUB_ITSELF, f"Binder/{b['id']}", {"status": "closed"})
+    hub.create_record(HUB_ITSELF, "Sheet", {"title": "Floor", "binder": f"Binder/{b['id']}"})
+    assert hub.update_record(HUB_ITSELF, f"Binder/{b['id']}", {"status": "closed"})["status"] == "closed"
+
+
+def test_an_upgrade_whose_new_type_has_problems_puts_in_none_of_them(hub, mods):
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    install(hub, "dms")
+    types = mods / "dms" / "types"
+    (types / "Binder.toml").write_text('id = "Binder"\ndata_class = "documents"\n'
+                                       '[[field]]\nname = "title"\ntype = "string"\n')
+    (types / "Sheet.toml").write_text('id = "Sheet"\ndata_class = "documents"\n'
+                                      '[[field]]\nname = "binder"\ntype = "reference"\ntarget = ["Nope"]\n'
+                                      'rel = "sheet-in"\n')
+    hub.approve_module_code(amara, "dms")
+    with pytest.raises(Invalid) as exc:
+        hub.upgrade_module(rana, "dms")
+    assert "there is no record type 'Nope' to point at" in "\n".join(exc.value.problems)
+    hub._defs_reset()
+    assert hub.record_type("Binder") is None and hub.record_type("Sheet") is None
+
+
 def test_changed_module_code_is_not_run_until_someone_upgrades_to_it(tmp_path, mods, monkeypatch):
     from practicehub.hub import Hub
     monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
@@ -1602,6 +1647,50 @@ def test_staff_keep_the_approved_version_while_a_document_is_revised(quality):
     hub.engine.decide(M(hub, "dr-amara"), g, "obsolete")  # a document controller's signed decision
     assert hub.records.read(*dref.split("/", 1))["status"] == "obsolete"
     assert hub.in_use_version(liam, dref) is None  # a withdrawn document has no version in use
+
+
+LEAFLET = '''id = "Leaflet"
+key = "LFT"
+data_class = "visits"
+[[field]]
+name = "text"
+[[field]]
+name = "status"
+type = "choice"
+choices = ["draft", "approved", "checked"]
+[lifecycle]
+field = "status"
+initial = "draft"
+in_use = "approved"
+[[lifecycle.transition]]
+from = ["draft", "checked"]
+to = "approved"
+[[lifecycle.transition]]
+from = ["approved"]
+to = "checked"
+[[lifecycle.transition]]
+from = ["approved", "checked"]
+to = "draft"
+'''
+
+
+def test_a_record_moved_on_from_its_in_use_state_with_nothing_changed_is_its_own_version_in_use(hub):
+    """A record in a state it is revised through shows the version last in use only while it says something else: a
+    record moved on from in use with nothing changed (an approved requirement verified, a part held for a change
+    not yet edited) is still what was approved, so there is no other version to follow."""
+    _type(hub, LEAFLET, "Leaflet")
+    jo = M(hub, "jo")
+    ref = f"Leaflet/{hub.create_record(jo, 'Leaflet', {'text': 'Wash your hands'})['id']}"
+    assert hub.in_use_version(jo, ref) is None              # never in use
+    hub.update_record(jo, ref, {"status": "approved"})
+    assert hub.in_use_version(jo, ref) is None              # in use now
+    hub.update_record(jo, ref, {"status": "checked"})
+    assert hub.in_use_version(jo, ref) is None              # moved on, saying just what it said
+    hub.update_record(jo, ref, {"status": "draft"})
+    assert hub.in_use_version(jo, ref) is None
+    hub.update_record(jo, ref, {"text": "Wash your hands for twenty seconds"})
+    used = hub.in_use_version(jo, ref)
+    assert (used["data"]["status"], used["data"]["text"]) == ("approved", "Wash your hands")
 
 
 def test_a_wait_step_is_checked(hub):
@@ -3929,6 +4018,147 @@ def test_a_change_lets_go_of_a_part_as_it_was_when_it_no_longer_names_it_or_is_c
     after = _part(hub, "WC-201")
     assert (after["status"], after.get("held_by"), after.get("unit")) == ("active", None, gauze.get("unit"))
     assert not list(hub.db.links.find({"rel": "held-by", "to_ref": cref}))
+
+
+def _req_ref(hub, title):
+    return f"Requirement/{next(r for r in hub.records.search('Requirement', limit=None) if r['title'] == title)['id']}"
+
+
+def _requirement(hub, who):
+    """A requirement of the kit, derived from its need, written by ``who`` and sent for review."""
+    rec = hub.create_record(who, "Requirement", {
+        "title": "Pouch shows it was opened", "kind": "product", "product": _part_ref(hub, "WC-100"),
+        "parent": _req_ref(hub, "Opens with one hand"), "method": "inspection",
+        "statement": "A pouch once opened shall not close again."})
+    ref = f"Requirement/{rec['id']}"
+    hub.update_record(who, ref, {"status": "in-review"})
+    return ref
+
+
+def _no_run(hub, ref, wid):
+    return not [r for r in hub.engine.runs(limit=1000) if r["workflow_id"] == wid and r["record"] == ref
+                and r["status"] == "running"]
+
+
+def test_a_requirement_is_reviewed_and_approved_by_a_change_board_member_and_then_locked(products):
+    """A requirement traces up to the need it derives from and to the product it is of. Sent for review, a change
+    board member signs its approval: it is approved at revision 1 and locked (it changes only under a change order),
+    its own workflow ends, and only a verification that passed and was reviewed makes it verified, not a person."""
+    hub = products
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    ref = _requirement(hub, rana)
+    assert {"rel": "derives-from", "ref": ref} in hub.linked(rana, _req_ref(hub, "Opens with one hand"))
+    assert {"rel": "requirement-of-part", "ref": ref} in hub.linked(rana, _part_ref(hub, "WC-100"))
+    rec = _sign(hub, amara, ref, "plm-requirement", "approve", "approve", "Clear, and it can be checked")
+    assert (rec["status"], rec["revision"], rec.get("returned_because") or "") == ("approved", 1, "")
+    assert [s["meaning"] for s in hub._signatures_of(ref, rec) if s["current"]] == ["I approve this requirement"]
+    assert _no_run(hub, ref, "plm-requirement")
+    with pytest.raises((Denied, Invalid)):                     # approved: locked
+        hub.update_record(rana, ref, {"statement": "A pouch shall show it was opened."})
+    with pytest.raises((Denied, Invalid)):                     # verified only by a verification's review
+        hub.update_record(rana, ref, {"status": "verified"})
+    with pytest.raises(Invalid, match="a verification of it has passed and been reviewed"):
+        hub.update_record(HUB_ITSELF, ref, {"status": "verified"})
+
+
+def test_the_author_of_a_requirement_does_not_approve_it_and_one_returned_says_why(products):
+    """Whoever wrote a requirement does not approve it, change board member or not; nor does anyone else who edited
+    it. A board member returns it with why, which it shows to its author, and approving it clears that."""
+    hub = products
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    ref = _requirement(hub, rana)
+    i = item_for(hub, _run(hub, ref, "plm-requirement"), "approve")
+    with pytest.raises(Denied):                                # rana is on the change board, and wrote it
+        hub.engine.claim(rana, i)
+    rec = _sign(hub, amara, ref, "plm-requirement", "approve", "return", "Say what shows it was opened")
+    assert (rec["status"], rec["returned_because"]) == ("draft", "Say what shows it was opened")
+    hub.update_record(amara, ref, {"statement": "A pouch once opened shall show a torn seal and not close again."})
+    hub.update_record(rana, ref, {"status": "in-review"})
+    i = item_for(hub, _run(hub, ref, "plm-requirement"), "approve")
+    for who in (rana, amara):                                  # each edited it: neither approves it
+        with pytest.raises(Denied):
+            hub.engine.claim(who, i)
+    hub.authz.write([("role:change-board", "assignee", member_ref("noor"))])
+    rec = _sign(hub, M(hub, "noor"), ref, "plm-requirement", "approve", "approve")
+    assert (rec["status"], rec["revision"], rec["returned_because"]) == ("approved", 1, "")
+
+
+def test_a_change_order_takes_an_approved_requirement_to_its_next_revision(products):
+    """Approved, a change order holds each requirement it names in draft, which is then not sent for review on its
+    own; the approved revision stays the one in use while it is edited. Whoever revised it does not release the
+    change, and the release approves it again at its next revision; its own workflow ends with it."""
+    hub = products
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    hub.authz.write([("role:product-owner", "assignee", member_ref("noor"))])
+    tref = _req_ref(hub, "Pouch opens at a tear notch")
+    before = hub.records.read(*tref.split("/"))
+    co = hub.create_record(rana, "ChangeOrder", {"title": "An easier pouch", "requirements": [tref],
+                                                 "reason": "People in thick gloves could not open it."})
+    cref = f"ChangeOrder/{co['id']}"
+    assert {"rel": "revises", "ref": cref} in hub.linked(rana, tref)
+    hub.update_record(rana, cref, {"status": "review"})
+    _sign(hub, amara, cref, "plm-change", "review", "approve", "Agreed")
+    held = hub.records.read(*tref.split("/"))
+    assert (held["status"], held["held_by"], held["revision"]) == ("draft", cref, 1)
+    with pytest.raises((Denied, Invalid), match="a change order holds it"):
+        hub.update_record(rana, tref, {"status": "in-review"})
+    hub.update_record(rana, tref, {"statement": "The pouch shall open at its tear notch with a pull of no more "
+                                                "than **8 N**.", "acceptance": "Ten pouches each open at 8 N or less."})
+    assert hub.in_use_version(rana, tref)["data"]["statement"] == before["statement"]   # still the one in use
+
+    r = item_for(hub, _run(hub, cref, "plm-change"), "release")
+    with pytest.raises(Denied) as e:                           # rana revised a requirement it names
+        hub.engine.claim(rana, r)
+    assert "requirements" in str(e.value)
+    with pytest.raises(Denied):                                # amara approved the change
+        hub.engine.claim(amara, r)
+    _sign(hub, M(hub, "noor"), cref, "plm-change", "release", "release")
+    after = hub.records.read(*tref.split("/"))
+    assert (after["status"], after["revision"], after.get("held_by") or "") == ("approved", 2, "")
+    assert "8 N" in after["statement"]
+    assert hub.records.read("ChangeOrder", co["id"])["status"] == "implemented"
+    assert not list(hub.db.links.find({"from_ref": tref, "rel": "held-by"}))
+    assert _no_run(hub, tref, "plm-requirement")
+
+
+def test_a_verification_is_run_by_one_person_and_reviewed_by_another_which_verifies_its_requirement(products):
+    """The person a verification is planned for runs it and records the result (its run is stamped with them); whoever
+    ran it does not review it. Reviewed and passed, its approved requirement is verified (the move's check reads
+    the verification's current signature); a later one that fails leaves it approved, not verified."""
+    hub = products
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    tref = _req_ref(hub, "Pouch opens at a tear notch")
+    v = hub.create_record(amara, "Verification", {
+        "title": "Pouch opening force, second lot", "requirements": [tref], "method": "test", "executor": "rana",
+        "acceptance": "Ten pouches each open at 10 N or less."})
+    vref = f"Verification/{v['id']}"
+    assert {"rel": "verifies", "ref": vref} in hub.linked(rana, tref)
+    run = _run(hub, vref, "plm-verification")
+    i = item_for(hub, run, "execute")
+    assert hub.db.items.find_one({"id": i})["assignee"] == "rana"   # the person it is planned for
+    hub.engine.claim(rana, i)
+    hub.engine.complete(rana, i, {"result": "pass", "findings": "Peak forces 6.1 to 7.4 N."})
+    done = hub.records.read("Verification", v["id"])
+    assert (done["status"], done["result"], done["executed_by"]) == ("executed", "pass", "rana")
+    assert done["executed_on"]
+
+    r = item_for(hub, run, "review")
+    with pytest.raises(Denied):                                # whoever ran it does not review it
+        hub.engine.claim(rana, r)
+    passed = _sign(hub, amara, vref, "plm-verification", "review", "pass", "The readings match the sheet")
+    assert (passed["status"], passed["review_note"]) == ("passed", "Passed: The readings match the sheet")
+    req = hub.records.read(*tref.split("/"))
+    assert (req["status"], req["revision"]) == ("verified", 1)
+    assert hub.in_use_version(rana, tref) is None              # verified: still the approved revision
+
+    again = hub.create_record(rana, "Verification", {
+        "title": "Pouch opening force, after the supplier change", "requirements": [tref], "executor": "dr-amara",
+        "acceptance": "Ten pouches each open at 10 N or less."})
+    aref = f"Verification/{again['id']}"
+    hub.update_record(amara, aref, {"status": "executed", "result": "fail", "findings": "Three needed 12 N."})
+    failed = _sign(hub, rana, aref, "plm-verification", "review", "fail", "Raise a change to the pouch")
+    assert (failed["status"], failed["review_note"]) == ("failed", "Failed: Raise a change to the pouch")
+    assert hub.records.read(*tref.split("/"))["status"] == "approved"
 
 
 def test_a_navigator_is_only_for_a_tree_and_hides_only_its_own_states(hub):
@@ -10065,7 +10295,99 @@ def test_a_moves_check_reads_only_parts_of_its_own_record(hub):
                for x in e.value.problems), e.value.problems
 
 
-JOB_CHECKED = JOB.replace('requires = ["outcome"]\n', 'requires = ["outcome"]\n[[lifecycle.transition.check]]\n'
+NOTE = '''id = "Note"
+key = "NTE"
+data_class = "clinical"
+[[field]]
+name = "about"
+type = "reference"
+target = ["Dossier"]
+rel = "note-on"
+[[field]]
+name = "also"
+type = "list"
+[[field]]
+name = "also_one"
+label = "Also about"
+path = "also.*"
+type = "reference"
+target = ["Dossier"]
+rel = "note-also-on"
+[[field]]
+name = "elsewhere"
+type = "reference"
+target = ["Note"]
+rel = "note-near"
+[[field]]
+name = "text"
+'''
+DOSSIER_LINKED = '''[[lifecycle.transition.check]]
+must = "count(linked.Note.about.*, 'I checked it' in it.signed and it.record.text != '') + count(linked.Note.also_one.*) > 0"
+message = "a note on it is checked"
+'''
+
+
+def test_a_move_checks_the_records_that_point_at_it_with_their_signatures(hub):
+    """A move's check reads the records whose reference field (one, or a list's item) names this record:
+    ``linked.<type>.<field>``, each {record, signed} as a part is, read for the hub whatever the mover may see. A note
+    on another dossier does not count, and a signed note changed since does not either."""
+    _type(hub, DOSSIER, "Dossier")
+    _type(hub, NOTE, "Note")
+    _type(hub, DOSSIER + DOSSIER_LINKED, "Dossier")
+    amara, jo = M(hub, "dr-amara"), M(hub, "jo")
+    d = f"Dossier/{hub.create_record(jo, 'Dossier', {'title': 'Year end'})['id']}"
+    other = f"Dossier/{hub.create_record(jo, 'Dossier', {'title': 'Half year'})['id']}"
+    refused = "to move a dossier to done: a note on it is checked"
+    with pytest.raises(Denied, match=re.escape(refused)):
+        hub.move_record(jo, d, "done")
+    n = f"Note/{hub.create_record(amara, 'Note', {'about': d, 'text': 'totals agree'})['id']}"
+    on_other = f"Note/{hub.create_record(amara, 'Note', {'about': other, 'text': 'fine'})['id']}"
+    hub.sign_record(amara, on_other, "I checked it")
+    with pytest.raises(Denied, match=re.escape(refused)):   # not signed; the signed one is on another dossier
+        hub.move_record(jo, d, "done")
+    hub.sign_record(amara, n, "I checked it")
+    hub.update_record(amara, n, {"text": "totals agree, bar one"})   # its signature no longer covers it
+    with pytest.raises(Denied, match=re.escape(refused)):
+        hub.move_record(jo, d, "done")
+    with pytest.raises(Denied):
+        hub.read_record(jo, n)    # jo may not read notes: the check reads them for the hub
+    hub.sign_record(amara, n, "I checked it")
+    assert hub.move_record(jo, d, "done")["status"] == "done"
+    hub.create_record(amara, "Note", {"also": [other], "text": ""})   # a list's item points at it as well
+    assert hub.move_record(jo, other, "done")["status"] == "done"
+
+
+def test_a_moves_check_reads_only_records_whose_reference_field_points_at_it(hub):
+    """``linked.<type>.<field>`` names a type there is, a reference field of it, one that can point at this type; the
+    fields it reads of them are theirs; and only a move's check reads them (a record's own check is kept on every
+    write of it, and they are written apart from it)."""
+    _type(hub, DOSSIER, "Dossier")
+    _type(hub, NOTE, "Note")
+    rana = M(hub, "rana")
+
+    def problems(check, *, move=True):
+        body = f'[[lifecycle.transition.check]]\nmust = "{check}"\nmessage = "m"\n' if move else \
+            f'[[check]]\nmust = "{check}"\nmessage = "m"\n'
+        with pytest.raises(Invalid) as e:
+            hub.propose("type", rana, DOSSIER.replace("[lifecycle]", body + "[lifecycle]") if not move else
+                        DOSSIER + body)
+        return e.value.problems
+
+    at = "lifecycle.transition to 'done': check: "
+    assert any(at + "linked.Nope.about: there is no record type 'Nope'" in p
+               for p in problems("count(linked.Nope.about.*) > 0"))
+    assert any(at + "linked.Note.text: a note has no reference field 'text'" in p
+               for p in problems("count(linked.Note.text.*) > 0"))
+    assert any(at + "linked.Note.elsewhere: a note's elsewhere does not point at a dossier" in p
+               for p in problems("count(linked.Note.elsewhere.*) > 0"))
+    assert any(at + "linked.Note.about: a note has no field 'nope'" in p
+               for p in problems("count(linked.Note.about.*, it.record.nope == 1) > 0"))
+    assert any("read as linked.<type>.<its reference field>.*" in p for p in problems("count(linked.Note) > 0"))
+    assert any("read only by a move's check" in p for p in problems("count(linked.Note.about.*) > 0", move=False))
+    assert hub.propose("type", rana, DOSSIER + DOSSIER_LINKED)
+
+
+JOB_CHECKED =JOB.replace('requires = ["outcome"]\n', 'requires = ["outcome"]\n[[lifecycle.transition.check]]\n'
                           'must = "record.hours == null or record.hours <= 8"\nmessage = "a job takes at most 8 hours"\n')
 
 

@@ -1,0 +1,142 @@
+# A verification: one run of a test, inspection, analysis or demonstration that shows whether requirements are met.
+# It names the requirements it verifies, the protocol it follows (a controlled document, or its own steps) and what
+# this run must show. It names the plm-verification workflow: the person it is planned for runs it and records the
+# result and evidence; a second person, never whoever ran it, reviews it and signs it passed (its approved
+# requirements become verified), failed (its verified requirements are approved, unverified, again), or to be run
+# again. A failed verification starts nothing: what to do about it (a change order, a CAPA) is a person's call.
+id = "Verification"
+key = "VER"
+label = "Verification"
+plural = "Verifications"
+data_class = "verification"
+title = "{title}"
+date = "executed_on"
+flag = "status"
+order = 33
+workflow = { id = "plm-verification", when = "record.status in ['planned', 'executed']" }
+summary = "One run that shows whether requirements are met: its protocol, result and evidence, reviewed by a second person."
+
+[[field]]
+name = "title"
+required = true
+max_length = 200
+
+[[field]]
+name = "requirements"
+label = "Requirements verified"
+type = "list"
+required = true
+
+[[field]]
+name = "requirement"
+label = "Requirement verified"
+path = "requirements.*"
+type = "reference"
+target = ["Requirement"]
+rel = "verifies"
+
+[[field]]
+name = "method"
+type = "choice"
+choices = ["test", "inspection", "analysis", "demonstration"]
+
+[[field]]
+name = "protocol"
+type = "reference"
+target = ["Document"]
+rel = "follows"
+help = "the controlled document it is run to; or write its steps below"
+
+[[field]]
+name = "steps"
+type = "markdown"
+help = "how it is run, when no protocol is named (or what this run does beyond it)"
+
+[[field]]
+name = "acceptance"
+label = "Acceptance criteria"
+type = "markdown"
+required = true
+help = "what this run must show for it to pass"
+
+[[field]]
+name = "executor"
+label = "To be run by"
+type = "member"
+required = true
+help = "who runs it and records the result: someone else reviews it"
+
+[[field]]
+name = "result"
+type = "choice"
+choices = ["pass", "fail", "deviation"]
+labels = { pass = "Pass", fail = "Fail", deviation = "Pass with a deviation" }
+
+[[field]]
+name = "findings"
+label = "What was found"
+type = "markdown"
+
+[[field]]
+name = "deviation"
+label = "Deviation"
+type = "markdown"
+help = "where the run departed from its protocol, and why the result still stands"
+
+[[field]]
+name = "evidence"
+type = "attachment"
+help = "the record of the run: data, photos, a signed sheet"
+
+[[field]]
+name = "executed_by"
+label = "Run by"
+type = "member"
+
+[[field]]
+name = "executed_on"
+label = "Run on"
+type = "date"
+
+[[field]]
+name = "review_note"
+label = "Reviewer's note"
+type = "text"
+by = "workflow"
+show = true
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["planned", "executed", "passed", "failed"]
+
+[[check]]
+when = "record.result == 'deviation'"
+must = "record.deviation != null and record.deviation != ''"
+message = "a result with a deviation says what the deviation was"
+
+[lifecycle]
+field = "status"
+initial = "planned"
+abandoned = { "executed" = "planned" }   # a review cancelled part way: it is run again
+locked = ["executed", "passed", "failed"]   # what was reviewed is what was run
+
+[[lifecycle.transition]]
+from = ["planned"]
+to = "executed"
+label = "Record the result"
+asks = ["result", "findings", "deviation"]
+requires = ["result", "findings"]
+stamp = ["executed_by", "executed_on"]
+
+# Passing, failing and running it again are the plm-verification workflow's edges; only the move people make by hand
+# is listed here, and what passing it needs.
+
+[[lifecycle.transition]]
+from = ["executed"]
+to = "passed"
+label = "Passed"
+by = "workflow"
+[[lifecycle.transition.check]]
+must = "record.result == 'pass' or record.result == 'deviation'"
+message = "its result is a pass"

@@ -1,10 +1,11 @@
 id = "plm-change"
 title = "Change parts"
 summary = """A change order from draft to released: its author writes it and sends it for review; the change board
-reviews and signs it. An approved change holds each part it names in draft (stock and builds keep using the revision
-last released) and opens each document it names for revision; the documents go through document control again; once
-every one is approved, a product owner signs the release and the parts go back in use at their next revision. Rejected
-or returned, it goes back to its author and the next pass walks it again."""
+reviews and signs it. An approved change holds each part and requirement it names in draft (stock and builds keep
+using the revision last released) and opens each document it names for revision; the documents go through document
+control again; once every one is approved, a product owner signs the release and the parts go back in use, and the
+requirements back to approved, at their next revision. Rejected or returned, it goes back to its author and the next
+pass walks it again."""
 record = "ChangeOrder"
 
 # The ChangeOrder type names this workflow: making a change order starts it, and its status is this work's position.
@@ -70,7 +71,7 @@ when = "record.status == 'cancelled'"
 
 [[edge.do]]
 id = "let-go-rejected"
-title = "Let go of the parts it holds, as they were"
+title = "Let go of the parts and requirements it holds, as they were"
 action = "plm.unhold"
 
 [[state]]
@@ -83,8 +84,8 @@ id = "submit"
 title = "Write the change and send it for review"
 kind = "wait"
 until = "record.status != 'draft'"   # sent for review (or cancelled)
-instructions = """Say why it changes, which parts and documents it changes and what else it touches, then send it
-for review on its page. Rejected, the board's note says what is missing: revise it and send it again, or cancel it.
+instructions = """Say why it changes, which parts, requirements and documents it changes and what else it touches,
+then send it for review on its page. Rejected, the board's note says what is missing: revise it and send it again, or cancel it.
 Whoever writes it does not review it."""
 
 [[edge]]
@@ -103,7 +104,7 @@ when = "record.status == 'cancelled'"
 
 [[edge.do]]
 id = "let-go"
-title = "Let go of the parts it holds, as they were"   # returned at release, it still holds them
+title = "Let go of the parts and requirements it holds, as they were"   # returned at release, it still holds them
 action = "plm.unhold"
 
 [[state]]
@@ -123,8 +124,8 @@ meanings = { reject = "I reject this change order and return it to its author" }
 context = ["record:products", "record:inventory", "record:documents", "record:quality"]
 due = "5d"
 escalate_to = "change-board"
-instructions = """Read why it changes and what else it touches. Approve it, and its parts are held in draft for their
-next revision and its documents open for revision; or reject it with what is missing, and it goes back to its author. Your comment is written on the
+instructions = """Read why it changes and what else it touches. Approve it, and its parts and requirements are held in
+draft for their next revision and its documents open for revision; or reject it with what is missing, and it goes back to its author. Your comment is written on the
 change order as the board's note."""
 
 [[edge]]
@@ -133,12 +134,13 @@ label = "Approve"
 from = "review"
 to = "approved"
 
-# The parts are held first: a part another change holds (or one in its own review) refuses the approval, holding
-# nothing, and the change goes back to its author with why. Held, a part waits in draft for this change alone.
+# The parts and requirements are held first: one another change holds (or one in its own review) refuses the
+# approval, holding nothing, and the change goes back to its author with why. Held, each waits in draft for this
+# change alone.
 [[edge.do]]
 id = "hold"
-title = "Hold each part for its next revision"
-action = "plm.hold"   # holds each part it names; lets go, as they were, of any it held and no longer names
+title = "Hold each part and requirement for its next revision"
+action = "plm.hold"   # holds each part and requirement it names; lets go, as they were, of any it held and no longer names
 
 [[edge.do]]
 id = "approve"
@@ -152,7 +154,7 @@ decision = "Approved: {{review.comment}}"
 
 [[edge.do]]
 id = "not-free"
-title = "Write why on the change: a part it names is not free to change"
+title = "Write why on the change: a part or requirement it names is not free to change"
 when = "not hold.ok"
 action = "record.update"
 [edge.do.params]
@@ -236,17 +238,18 @@ title = "Release the new revisions"
 kind = "gate"
 role = "product-owner"
 signer = "person"
-# the board member who approved it (in this pass or one before) does not release it, nor whoever revised a part it
-# names since that part was last in use: the release is a second person's check of the new revision
-not_by = ["review", "record.parts.editors"]
+# the board member who approved it (in this pass or one before) does not release it, nor whoever revised a part or
+# requirement it names since it was last in use: the release is a second person's check of the new revision
+not_by = ["review", "record.parts.editors", "record.requirements.editors"]
 meaning = "I release these parts at their new revision"
 meanings = { return = "I return this change order without releasing it" }
 context = ["record:products", "record:inventory", "record:documents"]
 due = "7d"
 escalate_to = "product-owner"
-instructions = """Check each part's bill of materials and specifications are right at the new revision: the
-documents are approved again. Releasing puts the new revision in use, for stock and builds. Return it, and the change
-order goes back to its author with the parts still held in draft."""
+instructions = """Check each part's bill of materials and specifications, and each requirement, are right at the new
+revision: the documents are approved again. Releasing puts the new revision in use, for stock and builds, and approves
+each requirement at its new revision (to be verified again). Return it, and the change order goes back to its author
+with the parts and requirements still held in draft."""
 
 [[edge]]
 id = "release"
@@ -256,8 +259,8 @@ to = "implemented"
 
 [[edge.do]]
 id = "release-parts"
-title = "Put the parts back in use at their next revision"
-action = "plm.release"   # the parts this change holds: in use, revision up by one
+title = "Put the parts back in use, and the requirements back to approved, at their next revision"
+action = "plm.release"   # the parts and requirements this change holds: in use (approved), revision up by one
 
 [[edge]]
 id = "return"

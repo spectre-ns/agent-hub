@@ -165,9 +165,12 @@ answer that becomes a record, an engine calling the API.
     # must = "count(parts.Point.*, it.record.status != 'closed') == 0"   # workflow, a signature): a condition over
     # message = "every review point is closed"   # the record as it would be once moved, ``today``, and its parts:
                                   #   ``parts.<part type>`` is a list of {record, signed}, ``signed`` the meanings of
-                                  #   the part's current signatures (``'Reviewed' in it.signed``). Its parts are read for
-                                  #   the hub, whatever the mover may see; the refusal says only the message. A task
-                                  #   whose move it refuses is not done
+                                  #   the part's current signatures (``'Reviewed' in it.signed``); and the records that
+                                  #   point at it: ``linked.<type>.<its reference field>``, the records of that type
+                                  #   whose field (one reference, or a list's ``list.*``) names this one, each
+                                  #   {record, signed} too (``count(linked.Task.project.*, it.record.status != 'done')``).
+                                  #   Both are read for the hub, whatever the mover may see; the refusal says only the
+                                  #   message. A task whose move it refuses is not done
     # [lifecycle.labels]          # a state's words, where its code is not words: onleave = "On leave"
 
 A type that names its own workflow (``workflow``) lists the values its state field takes and the moves people make
@@ -1523,14 +1526,16 @@ def _check_checks(rt: RecordType, raw, where: str, *, parts: bool = False) -> tu
     keeps): what ``must`` hold, a condition over the record (``record.<field>``, by the field's name) and ``today``,
     while ``when`` does (none: always), and the ``message`` that says why not. A move's check may also read its
     record's parts (``parts.<part type>``: a list of ``{record, signed}``, ``signed`` being the meanings of the
-    part's current signatures); a record's check reads only the record, since a part is written apart from it.
+    part's current signatures) and the records that point at it (``linked.<type>.<reference field>``, the same);
+    a record's check reads only the record, since a part or a record pointing at it is written apart from it.
 
         [[check]]
         when = "record.status != 'draft'"
         must = "record.total == record.amount + sum(record.lines.*.amount)"
         message = "the total is the amount and its lines"
 
-    Returns the checks (``{when, must, message, parts}``: the part types it reads) and the problems."""
+    Returns the checks (``{when, must, message, parts}``: the part types it reads; a move's also ``linked``, the
+    ``<type>.<field>`` pairs it reads) and the problems."""
     problems: list[str] = []
     out = []
     for i, c in enumerate(_tables({"check": raw}, "check", problems, where)):
@@ -1547,21 +1552,25 @@ def _check_checks(rt: RecordType, raw, where: str, *, parts: bool = False) -> tu
             problems.append(f"{at}: when is a condition, e.g. when = \"record.status != 'draft'\"")
             continue
         read: set[str] = set()
+        linked: set[str] = set()
         for key, src in (("must", must), ("when", when)):
             if src is None:
                 continue
             try:
-                problems += [f"{at}: {key}: {p}" for p in _check_rule_paths(rt, expr.paths(src), parts, read)]
+                problems += [f"{at}: {key}: {p}" for p in _check_rule_paths(rt, expr.paths(src), parts, read, linked)]
             except expr.ExprError as exc:
                 problems.append(f"{at}: {key}: {exc}")
-        out.append({"when": when, "must": must, "message": str(msg or "").strip(), "parts": sorted(read)})
+        out.append({"when": when, "must": must, "message": str(msg or "").strip(), "parts": sorted(read),
+                    **({"linked": sorted(linked)} if parts else {})})
     return out, problems
 
 
-def _check_rule_paths(rt: RecordType, paths: list[str], parts: bool, read: set) -> list[str]:
+def _check_rule_paths(rt: RecordType, paths: list[str], parts: bool, read: set,
+                      linked: set | None = None) -> list[str]:
     """What is wrong with the paths a check reads: ``record.<field>`` (a table's column after ``*``), ``today``, and
-    for a move's check ``parts.<part type>.*`` with ``record.<field>`` or ``signed`` (the catalog checks the part
-    type and its fields). ``read`` gathers the part types named."""
+    for a move's check ``parts.<part type>.*`` and ``linked.<type>.<reference field>.*``, each with
+    ``record.<field>`` or ``signed`` (the catalog checks the types and their fields). ``read`` gathers the part types
+    named, ``linked`` the ``<type>.<field>`` pairs."""
     out = []
     names = [f["name"] for f in rt.fields]
     for p in paths:
@@ -1594,6 +1603,18 @@ def _check_rule_paths(rt: RecordType, paths: list[str], parts: bool, read: set) 
             else:
                 read.add(bits[1])
             continue
+        if bits[0] == "linked":
+            if not parts:
+                out.append(f"{p}: the records that point at this one are read only by a move's check "
+                           f"([[lifecycle.transition.check]]): each is written apart from this record")
+            elif len(bits) < 4 or bits[3] != "*" or (len(bits) > 4 and bits[4] not in ("record", "signed")) \
+                    or (len(bits) > 4 and bits[4] == "record" and len(bits) < 6):
+                out.append(f"{p}: the records that point at this one are read as linked.<type>.<its reference "
+                           f"field>.*, each with its record.<field> and signed, e.g. "
+                           f"count(linked.Task.project.*, it.record.status != 'done')")
+            elif linked is not None:
+                linked.add(f"{bits[1]}.{bits[2]}")
+            continue
         more = ", and parts.<part type>" if parts else ""
         out.append(f"{p}: a check reads record.<field> and today{more}")
     return out
@@ -1604,9 +1625,12 @@ def check_holds(c: dict, ctx: dict) -> bool:
     return not expr.holds(c.get("when"), ctx) or expr.holds(c["must"], ctx)
 
 
-def check_context(rt: RecordType, rec: dict, today: str, parts: dict | None = None) -> dict:
-    """What a check reads: the record by its field names and as stored, today, and (for a move's) its parts."""
-    return {"record": {**_named_values(rt, rec), **rec}, "today": today, **({"parts": parts} if parts else {})}
+def check_context(rt: RecordType, rec: dict, today: str, parts: dict | None = None,
+                  linked: dict | None = None) -> dict:
+    """What a check reads: the record by its field names and as stored, today, and (for a move's) its parts and
+    the records that point at it (``linked``: ``{type: {field: [...]}}``)."""
+    return {"record": {**_named_values(rt, rec), **rec}, "today": today, **({"parts": parts} if parts else {}),
+            **({"linked": linked} if linked else {})}
 
 
 def sealed(rt: RecordType, st) -> bool:
