@@ -363,10 +363,11 @@ A move is one edge taken in one run (`Hub.record_activity`, `practicehub/activit
 each move ran and started, in the edge's own words, so write automation titles a person can read ("Page the
 physicians", "Ask a nurse to call the patient"):
 
-- **The work section** has a block for the latest move (a person's, with any moves that followed on from it by
-  themselves, each as "Then, “<edge label>”"): every automation on the edge that was taken, with its outcome
-  (what it did in its own words, else done; did not go through; waiting on the one that did not; or a message's
-  status: waiting to be sent, sent, not delivered), and each record it started or made with its state and who holds
+- **The work section** has a block for the latest move (a person's, or one the work on another record set going by
+  moving this one, as a CAPA opening a document for revision, credited to the automation; with any moves that
+  followed on from it by themselves, each as "Then, “<edge label>”"): every automation on the edge that was taken,
+  with its outcome (what it did in its own words, else done; did not go through; waiting on the one that did not;
+  or a message's status: waiting to be sent, sent, not delivered), and each record it started or made with its state and who holds
   its work now. An action's own words are its output's `summary` ("Asked 2 people to read it."), a record named in
   them a link; the records it made are those its output names, under any key (`reference`, or its own, as crm's
   `made`), that its run made while it ran, never one it only names. Automations on edges not

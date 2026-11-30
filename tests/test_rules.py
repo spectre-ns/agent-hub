@@ -7191,6 +7191,38 @@ def test_a_persons_move_out_of_an_automated_state_heads_what_it_set_going(qualit
     assert hub.db.events.find_one({"seq": revised["seq"]})["action"] == "record.transitioned"
 
 
+def test_another_runs_move_out_of_an_automated_state_heads_what_it_set_going(quality):
+    """Rule: where another run's automation moves a record out of a state its workflow only routes from (a CAPA
+    opening an approved document for revision), the edge the route then takes heads what it set going
+    (``ActivityMixin._moved_by_another_run``), credited to the record's own automation: the page reads
+    "After “Revise”", never "After “Signed as read”" (or whatever moved it before) with "Then, “Revise”"."""
+    from test_module_workflows import open_run
+    from practicehub.web.server import App
+    hub = quality
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    d = hub.create_record(rana, "Document", {"title": "Sterile field", "body": "Keep it sterile.", "owner": "rana"})
+    ref = f"Document/{d['id']}"
+    run = open_run(hub, "dms-review", ref)
+    hub.update_record(rana, ref, {"status": "in-review"})
+    i = item_for(hub, run, "approve")
+    hub.engine.claim(amara, i)
+    hub.engine.decide(amara, i, "approve")
+    c = hub.create_record(rana, "CAPA", {"title": "Field breached", "kind": "corrective",
+                                         "problem": "The field was not kept sterile", "documents": [ref]})
+    (capa,) = hub.db.runs.find({"record": f"CAPA/{c['id']}"})
+    i = item_for(hub, capa, "investigate")
+    hub.engine.claim(rana, i)
+    hub.engine.complete(rana, i, {"root_cause": "No checklist", "plan": "Add a checklist"})
+    assert hub.records.read(*ref.split("/", 1))["status"] == "draft"  # the CAPA opened it for revision
+    moves = hub.record_activity(rana, ref)
+    revised = [m for m in moves if m["edge"] == "revised"][-1]
+    assert revised["run"] == run["id"] and revised["ran"], revised
+    assert revised["after_person"] is True and revised["who"].startswith("workflow:") and revised["at"], revised
+    assert all(not m["after_person"] for m in moves if m["seq"] > revised["seq"])  # it leads to the end
+    block = App(hub, dev=False)._activity_html(rana, ref, "/x")
+    assert "After “Revise”" in block and "Then, “Revise”" not in block, block
+
+
 READING = '''id = "Reading"
 key = "RDX"
 data_class = "clinical"
