@@ -4924,7 +4924,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         its file; its event says so.
 
         A record in a final state changes for no one: a write that would change it is refused, one that changes
-        nothing writes nothing (``schema.sealed``)."""
+        nothing writes nothing (``schema.sealed``). A record in a locked state is changed by a person only by a move:
+        an edit is refused, and a write that changes nothing writes nothing, so its signatures still cover it."""
         rtype, rid = ref.split("/", 1)
         rt = self._type(rtype)
         if rt.abstract:  # records from before it was: kept as they are, each moved to a type under it (convert)
@@ -4957,7 +4958,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if rt.part_of and schema.first(before, rt.part_of["path"]) != schema.first(after, rt.part_of["path"]):
                 raise Invalid(f"a {rt.label.lower()} stays part of the record it was made in: "
                               f"make a new one there instead")
-            moved = None
+            moved, locked = None, False
             if rt.lifecycle:
                 old, new = schema.first(before, rt.lifecycle["path"]), schema.first(after, rt.lifecycle["path"])
                 if old is None and rt.lifecycle.get("initial"):
@@ -4968,6 +4969,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 if old in rt.lifecycle.get("locked", []) and not self._by_workflow(member, run_id) and _signature is None:
                     # a locked record is not edited, but a person still moves it on: the move writes what its dialog
                     # asks for (why it is made obsolete, the date the client authorised it) and nothing else
+                    locked = True
                     out = rt.transition(old, new) if old != new else None
                     asked = ([rt.field(n)["path"] for n in out.get("asks", []) if rt.field(n)]
                              if out and out["by"] != "workflow" and not out.get("entry") else [])
@@ -5035,10 +5037,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 for a in authors:
                     if a != member.get("id") and not self.may_write(self.member(a), rtype):
                         raise Denied(f"{a} may not write {rtype} records")
-            if ((run_id is not None or member.get("kind") == "automation") and not moved and _signature is None
-                    and not (comment and comment.strip()) and not named and not clashes
+            if ((locked or self._by_workflow(member, run_id) and not (comment and comment.strip()))
+                    and not moved and _signature is None and not named and not clashes
                     and {k: v for k, v in after.items() if k != "meta"} == {k: v for k, v in before.items() if k != "meta"}):
-                return self.redact(member, before)  # a workflow's write that changes nothing writes nothing
+                # a workflow's write that changes nothing writes nothing; nor does a person's to a locked record (a
+                # new version there would only leave the signatures on it not covering it), a note with it or not
+                return self.redact(member, before)
             rec = self.records.update(rtype, rid, after)  # a store replaces the record: store what was validated
             for blob in named:
                 self.db.note_file(blob, records=ref)

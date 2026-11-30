@@ -4412,6 +4412,30 @@ def test_a_locked_record_says_what_reopens_it_and_never_names_a_move_that_only_m
         "It changes once a workflow reopens it: Reject, or once its work is cancelled (back to Draft).")
 
 
+def test_a_write_that_changes_nothing_on_a_locked_record_writes_nothing_and_its_signatures_still_cover_it(products):
+    """Rule: a person's write to a locked record that changes nothing (the value it holds, sent again over the API)
+    writes nothing, with a note or without: no new version, no event, and the signature its approval made still
+    covers it (a version that is not its run's would leave that signature "before a later change"). A real edit is
+    still refused (``Hub.update_record``)."""
+    hub = products
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    ref = _requirement(hub, rana)
+    _sign(hub, amara, ref, "plm-requirement", "approve", "approve", "Clear, and it can be checked")
+    current = lambda: [s["meaning"] for s in hub._signatures_of(ref, hub.records.read(*ref.split("/")))  # noqa: E731
+                       if s["current"]]
+    assert current() == ["I approve this requirement"]
+    rec = hub.read_record(rana, ref)
+    version, events = hub.record_version(ref), hub.db.events.count({"subject": ref})
+    for data, note in (({"statement": rec["statement"]}, None), ({k: v for k, v in rec.items() if k != "meta"}, None),
+                       ({"statement": rec["statement"]}, "Checked it again")):
+        same = hub.update_record(rana, ref, data, expected_version=rec["meta"]["versionId"], comment=note)
+        assert same["statement"] == rec["statement"]
+        assert (hub.record_version(ref), hub.db.events.count({"subject": ref})) == (version, events)
+    assert current() == ["I approve this requirement"]
+    with pytest.raises(Invalid, match="a requirement that is approved is not edited"):
+        hub.update_record(rana, ref, {"statement": rec["statement"] + " Changed."})
+
+
 def test_not_filled_in_names_only_what_a_person_fills_in_and_a_field_may_say_what_empty_means(products):
     """Rule: a record page's "Not filled in" lists only what a person fills in on its form: not a field a workflow
     or a move writes (a receipt's Received by, which its Receive move stamps), nor one a move asks for (why it was
