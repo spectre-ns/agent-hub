@@ -4019,6 +4019,34 @@ def test_a_page_flagged_out_of_date_is_checked_and_signed_by_a_wiki_owner(wiki):
         hub.update_record(M(hub, "sam"), ref, {"status": "published"})
 
 
+def test_only_a_pages_check_says_when_it_was_last_checked(wiki):
+    """A page's "Last checked" is the date its check's confirm wrote, beside the wiki owner's signature
+    (``by = "workflow"``): no form offers it, and a wiki editor who gives it, editing a page or writing a new one, is
+    refused. So a page never claims a check nobody signed."""
+    from practicehub import schema
+    hub, sam, rana = wiki, M(wiki, "sam"), M(wiki, "rana")
+    rt = hub.record_type("WikiPage")
+    assert "checked" not in [f["name"] for f in schema.form_fields(rt, moves=True)]
+    page = _page(hub, "Onboarding")
+    ref = f"WikiPage/{page['id']}"
+    assert page["status"] == "published" and not page.get("checked")
+    with pytest.raises(Denied, match="Last checked changes only through a workflow"):
+        hub.update_record(sam, ref, {"checked": "2026-01-01"})
+    with pytest.raises(Denied, match="Last checked changes only through a workflow"):
+        hub.create_record(sam, "WikiPage", {"title": "Notes", "checked": "2026-01-01"})
+    assert not hub.records.read("WikiPage", page["id"]).get("checked")
+
+    hub.update_record(sam, ref, {"status": "needs-check"})
+    run = next(r for r in hub.engine.runs() if r["workflow_id"] == "wiki-check" and r["record"] == ref)
+    i = item_for(hub, run, "check")
+    hub.engine.claim(rana, i)
+    hub.engine._now = _utc(2026, 11, 20, 15, 0)
+    hub.engine.decide(rana, i, "confirm")
+    assert hub.records.read("WikiPage", page["id"])["checked"] == "2026-11-20"   # the check's own date
+    with pytest.raises(Denied, match="Last checked changes only through a workflow"):
+        hub.update_record(sam, ref, {"checked": "2026-12-31"})
+
+
 @pytest.fixture
 def products(hub):
     """The demo practice with document control, quality, inventory and product lifecycle, and their demo data."""

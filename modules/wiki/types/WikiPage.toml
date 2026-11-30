@@ -56,6 +56,7 @@ choices = ["draft", "published", "needs-check", "archived"]
 name = "checked"
 label = "Last checked"
 type = "date"
+by = "workflow"         # written by the check's confirm alone, beside the owner's signature: no form offers it
 help = "when a wiki owner last confirmed the page is current"
 
 [lifecycle]
