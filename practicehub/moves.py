@@ -69,7 +69,7 @@ class MovesMixin:
                 return f"moving it to {where} is signed {t['sign']!r}, and only a person signs (an agent never does)"
             kind = rt.signature(t["sign"])
             if kind and kind["roles"] and not set(kind["roles"]) & set(actor.get("roles") or []):
-                return f"signing {t['sign']!r} needs the {' or '.join(kind['roles'])} role"
+                return f"signing {t['sign']!r} needs the {self.role_name(kind['roles'])}"
             why = self.not_by_refusal(kind.get("not_by"), actor, ref, rec) if kind else None
             if why:
                 return f"signing {t['sign']!r}: {why}"
@@ -96,7 +96,7 @@ class MovesMixin:
                 if holder and held_by != actor.get("id"):
                     return f"{holder} holds '{step.title}'"
                 if not held_by and item.get("role") and item["role"] not in (actor.get("roles") or []):
-                    return f"'{step.title}' is for the {item['role']} role"
+                    return f"'{step.title}' is for the {self.role_name(item['role'])}"
                 if self.step_makes_move(step, to):
                     ok, why = self.engine.eligibility(actor, item)
                     if not ok:
@@ -620,11 +620,11 @@ class MovesMixin:
                                                                                 else "")}))
         return out
 
-    def role_name(self, rid: str) -> str:
-        try:
-            return f"{self.role(rid)['name'].lower()} role"
-        except Exception:  # noqa: BLE001
-            return f"{rid} role"
+    def role_name(self, rid) -> str:
+        """A role as a sentence names it, never by its id: "quality manager role"; several (a list), any one of
+        them: "manager (reviewer) or partner (CPA) role". A role since removed is said by its id."""
+        rids = [rid] if isinstance(rid, str) else list(rid)
+        return " or ".join(schema.mid_sentence((self.db.roles.get(r) or {}).get("name") or r) for r in rids) + " role"
 
 
 def _either_way(n: dict, others: list[dict | None]) -> dict | None:

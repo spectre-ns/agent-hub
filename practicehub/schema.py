@@ -586,6 +586,13 @@ def default_label(name: str) -> str:
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z][a-z])", " ", name).replace("_", " ").strip().capitalize()
 
 
+def mid_sentence(label: str) -> str:
+    """A label or name lower-cased for the middle of a sentence, keeping acronyms (CAPA, SOP) as they are:
+    "Quality manager" is "quality manager", "Partner (CPA)" is "partner (CPA)"."""
+    return " ".join(w if w.isupper() and len(w) > 1 or w[:-1].isupper() and len(w) > 2 else w.lower()
+                    for w in str(label).split())
+
+
 def with_article(noun: str) -> str:
     """``noun`` with its article: "a design project", "an internal audit"."""
     return f"{'an' if noun[:1].lower() in 'aeiou' else 'a'} {noun}"

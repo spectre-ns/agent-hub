@@ -1128,7 +1128,7 @@ def test_only_a_partner_accepts_an_engagement_never_a_manager_or_an_agent(firm):
     with pytest.raises(Invalid, match="starts as 'acceptance'"):
         firm.create_record(sophie, "Engagement", {"client": cref, "client_name": "Noah Gallant",
                                                   "service": "bookkeeping", "year": 2025, "status": "proposed"})
-    with pytest.raises(Denied, match="needs the partner role"):
+    with pytest.raises(Denied, match=r"needs the partner \(CPA\) role"):
         firm.move_record(rob, eref, "drafting", {"acceptance_note": "Fine."}, signature=ACCEPT)
     with pytest.raises(Denied, match="only a person signs"):
         firm.move_record(agent, eref, "drafting", {"acceptance_note": "Fine."}, signature=ACCEPT)

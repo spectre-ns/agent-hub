@@ -2228,8 +2228,8 @@ class Engine:
         if taken:
             if set(taken) & set(actor.get("roles") or []):
                 return None
-            names = " or ".join(taken)
-            return f"its work was taken up by the {names} role: only that role or a policy owner may cancel it now"
+            return (f"its work was taken up by the {self.hub.role_name(taken)}: only that role or a policy owner may "
+                    f"cancel it now")
         if run["started_by"] != actor["id"]:
             return "only whoever started it or a policy owner may cancel a run"
         return None
@@ -2922,7 +2922,7 @@ class Engine:
         escalated_to_them = (bool(item.get("escalated")) and not is_agent
                              and getattr(step, "escalate_to", None) in member["roles"])
         if not item["assignee"] and item["role"] not in member["roles"] and not escalated_to_them:
-            yield f"it needs the {item['role']} role"
+            yield f"it needs the {hub.role_name(item['role'])}"
         why = self.not_by_bar(run, step, member, you=you)
         if why:
             yield why

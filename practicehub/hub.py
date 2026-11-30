@@ -5503,7 +5503,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                               + ", ".join(repr(g["meaning"]) for g in rt.signatures))
             if kind["roles"] and not set(kind["roles"]) & set(member["roles"]):
                 self.track.append(member, "access.denied", ref, data={"what": f"sign {meaning}"})
-                raise Denied(f"signing {meaning!r} needs the {' or '.join(kind['roles'])} role")
+                raise Denied(f"signing {meaning!r} needs the {self.role_name(kind['roles'])}")
             if kind["states"] and rt.lifecycle:
                 st = schema.first(rec, rt.lifecycle["path"])
                 if st not in kind["states"]:
