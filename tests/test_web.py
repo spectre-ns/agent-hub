@@ -850,7 +850,8 @@ def test_past_a_list_size_people_are_found_by_typing(hub):
 
 
 def test_a_chart_reads_in_words_not_json(hub):
-    """A clinician reads a result as '5.2 mmol/L', a code as its name, a time as a time, and opens the record."""
+    """A clinician reads a result as '5.2 mmol/L', a code as its name, a time as a time in the practice's zone (the
+    lab sends an instant in UTC), and opens the record."""
     app = App(hub, dev=False)
     pat = hub.records.search("Patient")[0]
     hub.create_record({"id": "lab-feed", "kind": "automation"}, "Observation", {   # a final result comes from the lab
@@ -861,9 +862,12 @@ def test_a_chart_reads_in_words_not_json(hub):
         "meta": {"lastUpdated": "2026-11-20T08:31:00Z"}})
     page = html.unescape(app.page_subject({"me": M(hub, "dr-liam"), "query": {}, "path": f"/patients/{pat['id']}"},
                                           pat["id"]))
-    assert "5.2 mmol/L" in page and "Glucose" in page and "2026-11-20 08:30" in page
+    assert "5.2 mmol/L" in page and "Glucose" in page and "2026-11-20 04:30" in page  # 08:30 UTC, in Halifax
+    assert "2026-11-20 08:30" not in page
     assert '"resourceType"' not in page and "<pre>{" not in page and "valueQuantity" not in page
-    assert "Value:" in page and "When:" in page and 'href="/records/Observation/' in page
+    assert "Value:" in page and "Taken:" in page and 'href="/records/Observation/' in page  # by its fields' names
+    assert "Review:</span> Checking" in page and "Status:</span> Final" in page  # its review's state; the lab's status
+    assert "Status:</span> Checking" not in page
     deep = app._plain_html({"a": {"b": {"c": {"d": {"e": {"f": 1, "code": {"text": "Deep"}}}}}}})
     assert "{" not in deep and "Deep" in deep
 
@@ -1157,6 +1161,58 @@ def test_a_wiki_page_reads_as_a_page_with_its_place_in_the_tree_and_its_links(hu
     assert "Scratch" in under and "Add a wiki page under this one" in under
     links = call(server, "GET", f"/records/WikiPage/{oncall['id']}?tab=links", sam)[1]
     assert f"/records/WikiPage/{new['id']}" in links and "mentions" in links
+
+
+def test_the_wiki_names_each_check_offers_records_to_link_and_files_a_page_from_the_page_itself(hub, server):
+    """The Wiki view's checks name the page, who holds each and when it is due; the link box offers records of any
+    kind the member may read, by their number or words; and the work that walks a page (Make a controlled document)
+    is on the page beside its own moves, not only on its Work tab."""
+    from practicehub import clock
+    from practicehub.web.holder import holder
+    rana, amara = token(hub, "rana"), token(hub, "dr-amara")
+    for name in ("dms", "wiki", "wiki-sop"):
+        assert call(server, "POST", f"/modules/{name}/review-code", amara)[0] == 303
+        assert call(server, "POST", "/modules", rana, form={"name": name})[0] == 303
+    for m in hub.pack.modules:
+        m.module.demo(hub)
+    pages = {p["title"]: p for p in hub.records.search("WikiPage", limit=None)}
+    sam = token(hub, "sam")
+
+    booking = pages["Booking rules"]
+    run = next(r for r in hub.engine.runs() if r["workflow_id"] == "wiki-check")
+    it = hub.db.items.get(item_for(hub, run, "check"))
+    view = call(server, "GET", "/views/wiki-home", sam)[1]
+    checks = view[view.index("Pages waiting for a check"):]
+    held = holder(it)["member"]
+    who = hub.member(held)["name"] if held else f"anyone in {hub.role(it['role'])['name']}"
+    assert "Check a wiki page" not in checks[:2000]
+    assert html.escape(booking["title"]) in checks and html.escape(who) in checks
+    assert clock.shown(it["due_at"], hub.engine.zone()) in checks and it["due_at"] not in checks
+
+    # the link box: a controlled document by its number, first, as it was named; records by their words
+    oncall = pages["On-call guide"]
+    sop = next(r for r in hub.records.search("Document") if r.get("number") == "SOP-014")
+    got = json.loads(call(server, "GET", "/api/links/suggest?type=WikiPage&q=sop-014", sam)[1])["records"]
+    assert got[0] == {"target": "SOP-014", "words": hub.short_title(sop),
+                      "about": f"Controlled document · SOP-014 · {sop['meta']['key']}"}
+    words = sop["title"].split()[0]
+    got = json.loads(call(server, "GET", f"/api/links/suggest?type=WikiPage&q={urllib.parse.quote(words)}", sam)[1])
+    assert {"target": sop["meta"]["key"], "words": hub.short_title(sop)} in [
+        {k: r[k] for k in ("target", "words")} for r in got["records"]]
+    assert all(not r["target"].startswith("WIKI") for r in got["records"])  # its own pages: by title, from the page
+    assert json.loads(call(server, "GET", "/api/links/suggest?type=WikiPage&q=sop-014",
+                           token(hub, "scribe-agent"))[1])["records"] == []  # may not read documents
+    editing = call(server, "GET", f"/records/WikiPage/{oncall['id']}?edit=1", sam)[1]
+    assert 'class="markdown" rows="16" aria-describedby="md-body-help" data-type="WikiPage"' in editing
+    assert "any record with its key or number ([[DOC-7]])" in editing
+
+    # a document author files a page from the page: beside its moves, and not again on its Work tab
+    june = next(m for m in hub.members("person") if "document-author" in m["roles"])
+    page = call(server, "GET", f"/records/WikiPage/{oncall['id']}", token(hub, june["id"]))[1]
+    acts = re.search(r'<div class="rw-acts">(.*?)</div></div>', page, re.S)
+    assert acts and 'href="/start/wiki-sop-file?record=' in acts.group(1) and "Make a controlled document" in acts.group(1)
+    work = call(server, "GET", f"/records/WikiPage/{oncall['id']}?tab=work", token(hub, june["id"]))[1]
+    assert work.count('href="/start/wiki-sop-file?record=') == 1
 
 
 def test_formatted_text_starts_its_editor_from_the_servers_own_safe_rendering(hub, server):
@@ -2269,13 +2325,17 @@ def test_a_type_that_is_not_a_fhir_resource_has_no_fhir_export_on_the_web(server
 
 # ------------------------------------------------------------------------------- words, not codes (names, labels, titles)
 def test_a_mention_in_a_comment_shows_the_member_not_their_id(hub):
-    """An @id in what someone wrote shows that member: avatar, name linking to their page, the agent badge; the text
-    keeps the id. An @ of nobody, or inside an e-mail address, stays as written."""
+    """An @id in what someone wrote shows that member: avatar, name linking to their page, the agent badge (none
+    when the name says it already: "Intake agent" is not read as "Intake agent agent"); the text keeps the id. An @
+    of nobody, or inside an e-mail address, stays as written."""
     app = App(hub, dev=False)
     agent = next(m for m in hub.members("agent"))
     out = app.mention_text(f"Ask @dr-amara, then @{agent['id']}.\nmail jo@dr-amara.example or @nobody <b>")
     assert '<a href="/team/dr-amara">Dr. Amara Okafor</a>' in out and 'data-member="dr-amara"' in out
-    assert f'<a href="/team/{agent["id"]}">{html.escape(agent["name"])}</a> <span class="badge agent">' in out
+    named = f'<a href="/team/{agent["id"]}">{html.escape(agent["name"])}</a>'
+    assert "agent" in agent["name"].lower() and f"{named}</span>" in out and 'class="av agent"' in out
+    assert app._kind_tag({**agent, "name": "Ada"}) == ' <span class="badge agent">agent</span>'
+    assert app._kind_tag({**agent, "name": "Agents of change"}) != ""   # the word itself, not a longer one
     assert 'class="av' in out and "<br>" in out and "jo@dr-amara.example" in out and "@nobody" in out
     assert "<b>" not in out and "&lt;b&gt;" in out
 

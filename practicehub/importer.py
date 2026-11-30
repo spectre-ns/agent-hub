@@ -239,7 +239,7 @@ def template(rt) -> str:
         out.append('# match = "id"  # a column of the records\' ids (an exported list has one) finds each')
     out.append(f'on_match = "{"skip" if keys else "refuse"}"  # skip, update or refuse')
     out.append("[columns]")
-    for f in schema.form_fields(rt):
+    for f in schema.form_fields(rt, moves=True):  # an import brings a record in as it was, decisions and all
         if _unmappable(rt, f) is None:
             out.append(f"{f['name'] if f['path'] == f['name'] else q(f['path'])} = {q(f['label'])}")
     cells = [c for c in rt.cells() if _unmappable(rt, c) is None]

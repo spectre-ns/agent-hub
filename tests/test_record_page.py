@@ -6,11 +6,19 @@ record opens the record."""
 import html
 import json
 import re
+import threading
 import urllib.parse
+from http.server import ThreadingHTTPServer
 
-from conftest import M, follow_up_run, item_for, visit_run
-from test_rules import PAPER, _in_force, _jobs
-from test_web import _ellen, addr, call, follow, passphrase, server, token  # noqa: F401 - server is a fixture
+import pytest
+
+from conftest import M, follow_up_run, item_for, quiet, visit_run
+from practicehub.agents.runner import AgentRunner, HttpClient
+from practicehub.web.server import App, make_handler
+from test_crm import firm  # noqa: F401 - a fixture: an accounting firm with the relationships module
+from test_medical_device import company  # noqa: F401 - a fixture: the device maker's hub
+from test_rules import PAPER, _first, _in_force, _jobs
+from test_web import _ellen, _moves, addr, call, follow, passphrase, server, token  # noqa: F401 - server is a fixture
 
 
 def _job(hub, title="Fix the autoclave"):
@@ -692,3 +700,100 @@ def test_a_view_of_one_patient_is_a_tab_on_their_file_and_its_own_page_asks_whic
     assert code == 200 and f'<option value="{p1}" selected' in page and "10.00" in page
     code, page = call(server, "GET", f"/views/patient-books?of={cash}", amara)
     assert code == 200 and "this view is of one patient, and" in html.unescape(page)
+
+
+# ------------------------------------------------------------------------------------------- refusals and pickers
+@pytest.fixture
+def company_web(company):
+    """The device maker's hub (tests/test_medical_device.py's ``company``), served."""
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(App(company, dev=False)))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield company, f"http://127.0.0.1:{httpd.server_port}"
+    httpd.shutdown()
+
+
+def _options(page: str, name: str) -> list[str]:
+    """The values a select offers (its empty "Choose…" left out)."""
+    select = page.split(f'<select name="{name}"', 1)[1].split("</select>", 1)[0]
+    return [v for v in re.findall(r'<option value="([^"]*)"', select) if v]
+
+
+def test_a_refused_move_says_each_of_its_reasons_not_only_that_the_record_has_problems(company_web):
+    hub, web = company_web
+    ref = _first(hub, "Audit", status="planned")
+    omar = token(hub, "omar")
+    code, page = call(web, "POST", f"/records/{ref}/move", omar,
+                      form={"to": "in-progress", "lead_auditor": "ines", "auditee": "ines", "_screen": "1"})
+    alert = html.unescape(page.split('role="alert"', 1)[1].split("</div>", 1)[0])
+    assert code == 422 and "the lead auditor is not the auditee: auditors do not audit their own work" in alert
+    assert '<ul class="problems">' in alert and hub.records.read(*ref.split("/"))["status"] == "planned"
+
+
+def test_a_member_picker_offers_people_and_a_field_that_allows_agents_offers_them_too(company_web, firm):
+    hub, web = company_web
+    people = {m["id"] for m in hub.members("person")}
+    ref = _first(hub, "Audit", status="planned")
+    screen = call(web, "GET", f"/records/{ref}/move?to=in-progress", token(hub, "omar"))[1]
+    offered = _options(screen, "lead_auditor")
+    assert "omar" in offered and set(offered) <= people and "complaint-agent" not in offered
+    # a module's member field on another practice's hub: the enquiry's owner is a person
+    from test_crm import drafter
+    drafter(firm)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(App(firm, dev=False)))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        page = call(f"http://127.0.0.1:{httpd.server_port}", "GET", "/records/Enquiry/new", token(firm, "lee"))[1]
+    finally:
+        httpd.shutdown()
+    owners = _options(page, "owner")
+    assert "lee" in owners and set(owners) <= {m["id"] for m in firm.members("person")}
+    assert "rel-agent" not in owners
+
+
+def test_the_move_screen_offers_the_work_it_sets_going_only_to_whom_it_would_let_take_it(company_web):
+    hub, web = company_web
+    ref = _first(hub, "Verification", status="planned")
+    june = token(hub, "june")
+    screen = html.unescape(call(web, "GET", f"/records/{ref}/move?to=executed", june)[1])
+    (name,) = [n for n in re.findall(r'<select name="(assign:[^"]+)"', screen)]
+    assert _options(screen, name) == ["paul"]
+    assert "Not June Pyke: whoever did 'Run the verification and record the result' does not also do this" in screen
+    code, page = call(web, "POST", f"/records/{ref}/move", june,
+                      form={"to": "executed", "result": "pass", "findings": "All five within 2 g", name: "june",
+                            "_screen": "1"})
+    assert code == 422 and "may not go to June Pyke" in html.unescape(page)
+    assert hub.records.read(*ref.split("/"))["status"] == "planned"
+
+
+def test_a_board_offers_a_card_only_the_moves_its_record_page_offers_this_member(company_web):
+    hub, web = company_web
+    ref = _first(hub, "Document", status="approved")
+    for who in ("ines", "ken"):
+        tok = token(hub, who)
+        board = _moves(call(web, "GET", "/views/dms-documents", tok)[1], ref)
+        options = hub.move_options(hub.member(who), hub.record_type("Document"), ref, hub.records.read(*ref.split("/")))
+        assert set(board) == {o["t"]["to"] for o in options if not o["why"] and o["t"]["by"] != "workflow"}, who
+        assert "in-review" not in board  # its workflow's: no one's to make from a board
+    assert set(_moves(call(web, "GET", "/views/dms-documents", token(hub, "ines"))[1], ref)) == {"draft", "retiring"}
+    assert _moves(call(web, "GET", "/views/dms-documents", token(hub, "ken"))[1], ref) == {}  # no document role
+    # what it offers is made: ines revises it from the board
+    ver = str(hub.records.read(*ref.split("/"))["meta"]["versionId"])
+    code, _ = call(web, "POST", f"/records/{ref}/move", token(hub, "ines"),
+                   form={"to": "draft", "_version": ver, "_back": "/views/dms-documents", "_ask": "1"})
+    assert code == 303 and hub.records.read(*ref.split("/"))["status"] == "draft"
+
+
+def test_an_agent_s_refused_answer_from_a_remote_runner_is_in_the_record_s_history(company_web):
+    from test_rules import _triage_refused_once
+    hub, web = company_web
+    ref, gw, item = _triage_refused_once(hub)
+    agent = hub.member("complaint-agent")
+    AgentRunner(HttpClient(web, token(hub, "complaint-agent")), gw, quiet).handle(agent, hub.engine.item(item["id"]))
+    assert hub.engine.run(item["run_id"])["steps"]["read"]["state"] == "done"
+    (ev,) = hub.db.events.find({"action": "item.answer_refused", "subject": f"item:{item['id']}"})
+    assert ev["actor"] == "complaint-agent" and ev["data"]["attempt"] == 1
+    page = call(web, "GET", f"/records/{ref}?tab=history", token(hub, "ines"))[1]
+    journey = html.unescape(page.split('<section id="journey"', 1)[1].split("</section>", 1)[0])
+    said = journey.split('class="jr-refused', 1)[1].split("</span>", 1)[0]
+    assert "The hub refused Complaint agent’s first answer" in said
+    assert "the complaint says someone was hurt: harm is not none" in said

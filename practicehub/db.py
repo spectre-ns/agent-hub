@@ -95,7 +95,7 @@ SHAPES = {
     "record_versions": ('"Type/id@version"', "type id version data refs actor run_id at comment authors"),
     "links": ('"from_ref|rel|to_ref"', "from_ref rel to_ref hand"),
     "titles": ('"Type/id"', "type key"),                 # the title folded, for types with formatted text
-    "mention_names": ('"Type/id|key"', "from_ref type key"),   # a title named by [[...]] in that record
+    "mention_names": ('"Type/id|key"', "from_ref type key"),   # a title, key or identifier named by [[...]] in it
     "mentions": ("id", "id ref who member kind by anchor field file quote around at item run answered answered_at"),
     "office_drafts": ("the file's id (signed, opaque)", "ref field origin base working name contentType modified "
                                                         "editors lock joined updated_at"),
@@ -152,7 +152,7 @@ INDEXES = {
     "record_versions": [("type", "id", "version"), "refs"],
     "links": [("to_ref", "rel"), ("from_ref", "rel")],   # what points at a record, and where it points, by rel
     "titles": [("type", "key")],
-    "mention_names": [("type", "key"), "from_ref"],
+    "mention_names": [("type", "key"), "from_ref", "key"],   # key alone: a record's key or identifier, any type
     "mentions": [("ref", "member")],
     "live_sessions": ["ref"],
     "live_ops": [{"fields": ["session", "seq"], "unique": True}, {"fields": ["session", "cid"], "unique": True}],

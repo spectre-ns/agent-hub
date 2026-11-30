@@ -12,6 +12,8 @@ What it knows:
     [words](https://...)   a link: http, https, mailto, or a path in this hub (/records/...)
     [[Type/id]]            a link to a record; [[Type/id|words]] names it
     [[Its title]]          a link to the record of the same type with that title
+    [[DOC-7]]              a link to the record people name so: its key, its own number or an identifier field's
+                           value (``Hub.mention_ref``); [[DOC-7|words]] names it
     [[work:<run id>]]      a link to a piece of work
 
 Raw HTML is never passed through: every character of the text is escaped, and only the tags made here are emitted.

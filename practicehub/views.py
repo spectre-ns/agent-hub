@@ -3,7 +3,8 @@
     id = "results-today"
     title = "Results to review"
     nav = true                     # show it in the sidebar
-    roles = ["physician"]          # who sees it in the sidebar (empty: everyone); records still need read access
+    roles = ["physician"]          # who sees it and may open it (empty: everyone; a policy owner always may);
+                                   #   records still need read access
     summary = "What the lab sent today"
 
     [[widget]]
@@ -13,6 +14,13 @@
     workflow = "lab-result-review" # items and runs: of this workflow
     status = ["open", "claimed"]   # items: open claimed held done; runs: running completed cancelled
     role = "physician"             # items: for this role
+
+    [[widget]]
+    kind = "table"
+    source = "items"
+    workflow = "lab-result-review"
+    columns = ["record", "held_by", "due_at"]  # items: the record the work walks (by its title), who holds it (by
+                                   # name, else "anyone in" its role), when it is due (in the practice's zone)
 
     [[widget]]
     kind = "table"
@@ -138,7 +146,11 @@ ROW_FIELDS = {
                "choices": ["task", "gate", "notice", "hold"]},
               {"name": "priority", "path": "priority", "label": "Priority", "type": "string"},
               {"name": "claimed_by", "path": "claimed_by", "label": "Claimed by", "type": "string"},
+              # who holds it: who took it, else whom it was given to (shown by name; with neither, its role)
+              {"name": "held_by", "path": "held_by", "label": "Held by", "type": "string"},
               {"name": "run_title", "path": "run_title", "label": "About", "type": "string"},
+              # the record the work walks (Type/id; shown by its title)
+              {"name": "record", "path": "record", "label": "Record", "type": "reference"},
               {"name": "created_at", "path": "created_at", "label": "Created", "type": "datetime"},
               {"name": "due_at", "path": "due_at", "label": "Due", "type": "datetime"}],
     "runs": [{"name": "title", "path": "title", "label": "Title", "type": "string"},
@@ -650,45 +662,64 @@ def _value(row: dict, path: str):
     return v
 
 
+def ref_words(hub, member: dict, raw):
+    """A reference in a cell: a member by name; a record by its key and title (REQ-3 Weighs under 120 g) when the
+    member may read its type, else as it is."""
+    ref = schema.ref_of(raw)
+    if not ref or "/" not in ref:
+        return raw
+    t, _, rid = ref.partition("/")
+    if t in hub.member_types():
+        try:
+            return hub.member(rid)["name"]
+        except Exception:  # noqa: BLE001 - gone: its reference
+            return ref
+    rec = hub.records.read(t, rid) if hub.record_type(t) and hub.may_read(member, t) else None
+    if not rec:
+        return ref
+    key = hub.key_of(ref)
+    return f"{key} {hub.short_title(rec)}" if key else hub.short_title(rec)
+
+
 def _words_value(hub, member: dict, rtype: str | None):
-    """A records widget's cell: a reference by its record's title (when the member may read it), a member by name;
-    any other value as ``_value`` gives it."""
+    """A records widget's cell: a reference by its record's key and title (when the member may read it), a member by
+    name, a choice or state in words, each of a list so; any other value as ``_value`` gives it."""
     rt = hub.record_type(rtype) if rtype else None
+
+    def one(f: dict, v):
+        """One value of ``f`` in words."""
+        if v in (None, ""):
+            return v
+        if f["type"] == "choice":  # a code in words (AMB: "In clinic")
+            if rt.lifecycle and f["path"] == rt.lifecycle["path"] and hasattr(rt, "state_label"):
+                return rt.state_label(v)  # a state in the lifecycle's words
+            words = schema.choice_words(f, v)  # a code without a label as words: new-concern -> New concern
+            return schema.state_words(words) if words == str(v) and re.fullmatch(r"[a-z][a-z0-9_-]*", words) else words
+        if f["type"] == "member":
+            mid = str(v).removeprefix("member:")
+            try:
+                return hub.member(mid)["name"]
+            except Exception:  # noqa: BLE001 - gone: its id
+                return mid
+        if f["type"] == "reference":
+            return ref_words(hub, member, v)
+        return v
 
     def value(row: dict, path: str):
         f = rt.field(path) if rt else None
         if f is None and rt:
             f = next((g for g in rt.fields if g["path"] == path), None)
-        if f is not None and f["type"] == "choice":  # a code in words (AMB: "In clinic")
-            v = _value(row, f["path"])
-            if v in (None, ""):
-                return v
-            if rt.lifecycle and f["path"] == rt.lifecycle["path"] and hasattr(rt, "state_label"):
-                return rt.state_label(v)  # a state in the lifecycle's words
-            words = schema.choice_words(f, v)  # a code without a label as words: new-concern -> New concern
-            return schema.state_words(words) if words == str(v) and re.fullmatch(r"[a-z][a-z0-9_-]*", words) else words
-        if f is None or f["type"] not in ("reference", "member"):
-            return _value(row, f["path"] if f else path)
+        if f is None:
+            return _value(row, path)
+        # a list: each of its values as its item's field says (``requirements`` of ``requirements.*``, or a list field)
+        item = f if f.get("list") else next((g for g in rt.fields if g["path"] == f["path"] + ".*"), None)
         raw = schema.first(row, f["path"])
-        if raw in (None, ""):
-            return None
-        if f["type"] == "member":
-            mid = str(raw).removeprefix("member:")
-            try:
-                return hub.member(mid)["name"]
-            except Exception:  # noqa: BLE001 - gone: its id
-                return mid
-        ref = schema.ref_of(raw)
-        if not ref or "/" not in ref:
+        if item is not None and isinstance(raw, list):
+            said = [one(item, x) for x in raw]
+            return ", ".join(str(x) for x in said if x not in (None, "")) or None
+        if f["type"] not in ("reference", "member", "choice"):
             return _value(row, f["path"])
-        t, _, rid = ref.partition("/")
-        if t in hub.member_types():
-            try:
-                return hub.member(rid)["name"]
-            except Exception:  # noqa: BLE001
-                return ref
-        rec = hub.records.read(t, rid) if hub.record_type(t) and hub.may_read(member, t) else None
-        return hub.short_title(rec) if rec else ref
+        return one(f, _value(row, f["path"]) if f["type"] == "choice" else raw)
     return value
 
 
@@ -754,6 +785,62 @@ def signature_rows(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple
     return rows, "; ".join(notes) or None, {k: v for k, v in recs.items() if v}
 
 
+ITEM_MEMBERS = ("held_by", "claimed_by", "assignee", "done_by")   # an item's fields that name a member
+ITEM_TIMES = ("created_at", "due_at", "claimed_at", "done_at")      # and that are instants
+
+
+def _item_value(hub, member: dict):
+    """A work item's cell: who holds it (``held_by``, as every page says it: who took it, else whom it was given to,
+    else "anyone in" its role) and any other member by name, the record it is about (``record``) by its title when
+    the member may read it (else its type's label), a time in the practice's zone; anything else as ``_value``
+    gives it."""
+    from . import clock
+    try:
+        zone = hub.engine.zone()
+    except Exception:  # noqa: BLE001 - a zone this machine cannot read: the time as it is stored
+        zone = None
+    names: dict = {}
+
+    def name(mid: str) -> str:
+        if mid not in names:
+            try:
+                names[mid] = hub.member(mid)["name"]
+            except Exception:  # noqa: BLE001 - gone: its id
+                names[mid] = mid
+        return names[mid]
+
+    def value(row: dict, path: str):
+        if path in ITEM_MEMBERS:
+            if row.get(path):
+                return name(str(row[path]).removeprefix("member:"))
+            if path == "held_by" and row.get("role") and row.get("status") not in ("done", "cancelled"):
+                try:
+                    return f"anyone in {hub.role(row['role']).get('name') or row['role']}"
+                except Exception:  # noqa: BLE001 - a role since removed
+                    return f"anyone in {row['role']}"
+            return None
+        if path == "record":
+            ref = row.get("record") or ""
+            if "/" not in ref:
+                return None
+            t, _, rid = ref.partition("/")
+            rt = hub.record_type(t)
+            if rt is None:
+                return ref
+            if not hub.may_read(member, t):
+                return rt.label
+            try:
+                rec = hub.records.read(t, rid)
+            except Exception:  # noqa: BLE001 - since deleted
+                rec = None
+            return hub.short_title(rec) if rec else rt.label
+        if path in ITEM_TIMES:
+            v = row.get(path)
+            return clock.shown(v, zone) if v and zone else v
+        return _value(row, path)
+    return value
+
+
 def _signature_value(hub):
     """A sign-off's cell: who signed by name, the record by its title, its type in words, current as Yes or No."""
     def value(row: dict, path: str):
@@ -795,8 +882,12 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
         from .visibility import Viewer
         statuses = w["status"] or ["open", "claimed"]
         rows, viewer, hidden = [], Viewer(hub, member), 0
-        for r in hub.db.items.find({"status": {"$in": list(statuses)}}, sort=[("created_at", -1)], limit=1000,
-                                   fields=["id"]):
+        # work, not what someone was told about it (a reassignment, an escalation): a notice is listed only by a
+        # widget that asks for notices by name (its where reads row.kind)
+        kinds = {"kind": {"$ne": "notice"}} if "row.kind" not in (expr.paths(w["where"]) if w["where"] else []) \
+            else {}
+        for r in hub.db.items.find({"status": {"$in": list(statuses)}, **kinds}, sort=[("created_at", -1)],
+                                   limit=1000, fields=["id"]):
             it = hub.engine.item(r["id"])
             run = hub.engine.run(it["run_id"])
             if w["workflow"] and run["workflow_id"] != w["workflow"]:
@@ -818,7 +909,9 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
                 it = {k: v for k, v in it.items() if k not in ("output", "inputs", "note", "context")}
                 if it["kind"] == "notice":
                     it["title"] = "A notice for someone else"
-            row = {**it, "workflow": run["workflow_id"], "run_title": hub.run_title(member, run), "record": run["record"]}
+            from .web.holder import holder  # who holds it, as every page says it
+            row = {**it, "workflow": run["workflow_id"], "run_title": hub.run_title(member, run), "record": run["record"],
+                   "held_by": holder(it)["member"]}
             if w["where"] and not expr.holds(w["where"], {"row": row, "today": hub.engine.now().date().isoformat()}):
                 continue
             rows.append(row)
@@ -930,7 +1023,8 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None) -> list[dict
         if w["source"] != "signatures":
             rows, note = rows_for(hub, member, w, ctx)
         value = (_words_value(hub, member, w["type"]) if w["source"] == "records"
-                 else _signature_value(hub) if w["source"] == "signatures" else _value)
+                 else _signature_value(hub) if w["source"] == "signatures"
+                 else _item_value(hub, member) if w["source"] == "items" else _value)
         if w.get("sort"):
             filled = [r for r in rows if value(r, w["sort"]) not in (None, "")]
             empty = [r for r in rows if value(r, w["sort"]) in (None, "")]

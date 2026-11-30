@@ -727,7 +727,7 @@ class Live:
             raise NotFound(f"{ref} has no version {version}")
         cur = self._record(ref)
         keep = {rt.lifecycle["path"].split(".")[0]} if rt.lifecycle else set()
-        keep |= {f["path"].split(".")[0] for f in rt.fields if f.get("by") == "workflow"}
+        keep |= {f["path"].split(".")[0] for f in rt.fields if f.get("by") in ("workflow", "move")}  # not by hand
         keep |= visibility.hidden_keys(self.hub, member, rtype, write=True)  # a field they may not write stays
         old = row["data"]
         data = {k: v for k, v in old.items() if k not in ("resourceType", "id", "meta") and k not in keep}

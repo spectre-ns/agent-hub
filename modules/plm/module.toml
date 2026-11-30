@@ -25,18 +25,13 @@ name = "Product lifecycle"
 #  materials is the product's structure; approved, it holds them in draft, and its release puts them back in use.
 # 7: requirements (REQ) and verifications (VER), with their workflows, a verification engineer role, a verification
 #  data class and a requirements view; a change order also changes requirements, held and released as its parts are.
-version = "7"
-changes = """Requirements and verifications. A requirement (REQ) says what a product (a part), or any record, must do
-or be: it derives from another, names the parts and documents that satisfy it and how it is verified; a change board
-member who did not write it approves it (signed), or returns it with why, and approved it is locked at its revision.
-It changes only under a change order, which now names requirements as well as parts: approved, the change holds them
-in draft, one change at a time, and its release approves them again at their next revision. A verification (VER) is
-one run of a test, inspection, analysis or demonstration of requirements: the person it is planned for records the
-result (stamped with who ran it and when) and its evidence; a second person, never whoever ran it, signs it passed,
-and its approved requirements become verified, or failed, and those it had verified are approved (unverified) again.
-A move of any type can check the records that point at it (linked.<type>.<field>), so a pack's type can require its
-requirements verified. New: the verification engineer role, the verification data class and the plm-requirements
-view. Version 6 records carry over as they are."""
+# 8: the trace names each requirement's verification and how it ended: a requirement keeps the latest
+#  verification of it and its result (planned, run, passed, failed), written by plm-verification.
+version = "8"
+changes = """The trace names each requirement's verification and its result. A requirement now keeps the latest
+verification of it (Verification) and how far that has got (Verification result: planned, run and waiting for review,
+passed or failed), written by the verification's workflow as it is planned, run and reviewed; the Requirements view's
+trace shows both. Version 7 records carry over as they are: a requirement gets them at its next verification."""
 summary = "Change orders that take parts, their bills of materials and requirements to a new revision, and the verifications that show requirements are met."
 shortcuts = ["ChangeOrder", "Part", "Requirement", "Verification"]
 requires = ["dms", "qms", "inventory>=7"]   # inventory 7 has the bill of materials and the held part

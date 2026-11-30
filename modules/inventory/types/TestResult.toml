@@ -1,6 +1,7 @@
 # One test's result on one lot or serial (InvenTree's stock item test result): the value measured or what was seen,
 # who recorded it and when (its history), the equipment it was measured with and the evidence. It is part of the lot.
-# Its workflow (inventory-result) judges it against its test's limits as it is recorded, and the lot's goods receipt
+# Its workflow (inventory-result) judges it against its test's limits as it is recorded (refusing one measured with
+# equipment out of service or out of calibration on the day tested), and the lot's goods receipt
 # then knows whether every required test has passed. Once recorded it is never edited: a wrong result is voided, with
 # the reason, and a new one recorded.
 id = "TestResult"
@@ -46,11 +47,22 @@ type = "choice"
 choices = ["pass", "fail"]
 help = "for a check with no limits: whether it passed"
 
+# The equipment it was measured with, as a record: inventory keeps no equipment of its own and installs alone, so this
+# names any record (as Part's specs do), and its workflow refuses one that is not equipment kept with a calibration due
+# date, one not in service, or one whose calibration was due before the day it was tested (ISO 13485 7.6).
+[[field]]
+name = "instrument"
+label = "Equipment"
+type = "reference"
+target = ["*"]
+rel = "measured-with"
+help = "the equipment it was measured with (Equipment/id): in service and calibrated through the day it was tested; under a policy that inspects deliveries, a measured value names it wherever the practice keeps its equipment"
+
 [[field]]
 name = "equipment"
-label = "Equipment"
+label = "Equipment identifier"
 max_length = 120
-help = "what it was measured with: the instrument's identifier, so its calibration can be traced"
+help = "where the practice keeps no equipment records: the instrument's identifier, so its calibration can be traced"
 
 [[field]]
 name = "evidence"

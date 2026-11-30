@@ -27,6 +27,13 @@ Each switch can be set on its own, stricter than its level but never looser: `ap
 approval, an inspection or a nonconformance unless its own policy turns one on. A one-person shop sets
 `signoff = "self"` and signs its own work: no second-person rule stops it.
 
+A switch left empty takes its level's setting. As the policy is sent for signing, its workflow
+(`inventory.policy-fill`) writes that setting into each empty switch, so what is signed, and the policy's page, says
+every control in force. What is in force does not change: `effective` reads a switch set to its level's value as it
+reads an empty one. The switches it wrote are kept in `from_level`. Revised or sent back, the policy's next pass
+empties them again (`inventory.policy-unfill`), so a revision given another level takes that level's settings. A
+switch its author set stays as set. Basic has no tolerances, so they stay empty there.
+
 ## Purchasing
 
 - **Supplier** (`SUP`): what it supplies (its scope), the parts it is approved for, and until when. Under
@@ -49,6 +56,12 @@ approval, an inspection or a nonconformance unless its own policy turns one on. 
   (`TestTemplate`). A result (`TestResult`) records the value or what was observed, the equipment, the evidence and
   the date. It is judged against its own test's limits (`inventory.judge`) and is never edited: a wrong one is voided
   and recorded again.
+- **Equipment**: a result names the equipment it was measured with (`instrument`), as a record. Inventory keeps no
+  equipment of its own, so it may name any record. It is recorded only when that record is equipment kept with a
+  calibration due date (a date field `calibration_due`), is in service (in its type's in-use state, else the state it
+  starts in), and its calibration was not due before the day it was tested. Under a policy that inspects deliveries, a
+  measured value (a test with limits) must name its equipment wherever the practice keeps equipment as records. A
+  practice without equipment records writes the instrument's identifier (`equipment`) instead; that cannot be checked.
 - **Release or reject** (`inventory-receive`): under `inspection`, the lot waits in inspection. Quality releases it
   once every required test has passed, and the releaser is someone other than whoever received it (when a second
   person is asked for). Or quality rejects it, and it is held. A rejected lot is still to come on its order line.
@@ -66,7 +79,10 @@ The `inventory-nonconformance` workflow walks it.
 1. **Containment, at once.** Opening one holds every lot it names that is still in stock, by posted hold moves that
    name the nonconformance as their authority. No signature is needed. Stock already held is held for it as it stands.
    Stock used up, of another part, or held by another open nonconformance is noted in `containment`, not held. The
-   person who opened it is `reported_by`.
+   person who opened it is `reported_by`. `containment` is the record of what was held, when and how: "held at once on
+   (the day) by hold move (its key), where it stands in (the location)", or "already held, now held for it". Checking
+   the disposition runs containment again, and so does reopening; each pass adds to `containment` ("held again") and
+   never rewrites it.
 2. **Open: investigate and propose.** Whoever investigates writes the investigation and proposes a disposition on
    the record (the move to `disposition`):
    - **use as is**: only with a written `concession`;
@@ -125,6 +141,7 @@ unless marked; 21 CFR 820 (QMSR) incorporates ISO 13485 by reference.
 | 7.5.8 Identification | Part, lot, serial and status on every lot; status changes only by a posted move | StockItem, `inventory.post` | `test_a_lot_changes_only_when_a_move_posts_and_its_posted_moves_add_up` |
 | 7.5.9 Traceability | Lot to receipt to order line to supplier lot; split parent; builds' genealogy; the ledger | StockItem, StockMove, Build | `test_a_posted_move_s_ledger_lines_link_the_lots_they_changed_and_its_quantities_are_exact`, `test_a_serial_traces_back_to_everything_in_it_and_a_component_lot_forward_to_every_unit` |
 | 7.5.11 Preservation of product | Expired stock held each morning; expired or held stock never issued; first to expire issued first | `inventory-expiry`, `inventory.post` | `test_the_morning_check_holds_expired_stock_once_by_a_posted_move`, `test_expired_stock_is_never_issued_and_the_first_to_expire_goes_first_when_regulated` |
+| 7.6 Control of monitoring and measuring equipment | A result names the equipment it was measured with; refused when it is out of service or was due for calibration before the day tested; under inspection a measured value names it | TestResult (`instrument`), `inventory.judge` | `test_a_measured_value_is_recorded_only_with_equipment_in_service_and_calibrated_through_the_day_it_was_tested` (test_medical_device.py) |
 | 8.2.6 Monitoring and measurement of product | Result with who, when, equipment and evidence, never edited (voided); the releaser named | TestResult, the release gate | `test_a_result_is_judged_against_its_own_part_and_a_voided_one_no_longer_counts` |
 | 8.3.1, 8.3.2 Nonconforming product | Held at once on identification; investigated; disposition signed by quality, never the reporter; held stock moves only by that disposition | `inventory-nonconformance`, `inventory.post` | `test_at_regulated_a_nonconformance_holds_its_stock_at_once_and_quality_signs_its_disposition_never_its_reporter`, `test_at_regulated_held_stock_leaves_quarantine_only_by_a_nonconformance_and_a_rejected_receipt_opens_one` |
 | 8.3.2 Concession | Use as is only with a written concession, signed | `inventory-nonconformance` (transition check, `inventory.nc-check`) | `test_at_regulated_a_nonconformance_holds_its_stock_at_once_and_quality_signs_its_disposition_never_its_reporter` |
@@ -149,8 +166,10 @@ module covers:
   ship. It keeps no distribution records and assigns no UDI, so it cannot find where delivered product went. A
   complaint process can open a nonconformance for stock still on hand. Recall and advisory notices belong to the
   practice's own processes.
-- **Calibration (7.6).** A test result records the equipment's identifier only. Whether that equipment was in
-  calibration is not checked.
+- **Calibration (7.6).** Inventory checks the equipment a result names against its calibration due date and its
+  status. Calibrating it, judging what it measured once it is found out of tolerance, and keeping the equipment
+  records belong to the practice (the medical-device pack keeps `Equipment` and asks for each calibration when it
+  falls due). A result that names only an identifier is not checked.
 - **Retention.** Records are never deleted, but the hub sets no retention period and never disposes of anything when
   one ends. The practice sets its own and keeps the database and its backups for that long.
 - **Builds and inspection.** A build is signed before what it made is used when the policy inspects. It is not routed

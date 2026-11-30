@@ -24,6 +24,7 @@ import tomllib
 from .. import blocks as blockmod
 from .. import expr
 from .. import export as exportmod
+from .. import pack as packmod
 from .. import schema
 from .. import workflows as wfmod
 from ..backends import engines
@@ -811,7 +812,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                             f'<li><a href="{e(h)}"><svg viewBox="0 0 24 24" aria-hidden="true">{ICONS[ic]}</svg>'
                             f'<b>{e(w)}</b><span class="muted">{e(d)}</span></a></li>' for h, w, d, ic in links)
                         + "</ul></section>")
-        facts = [("Name", p.get("name")), ("Kind", (p.get("kind") or "").replace("-", " ")),
+        facts = [("Name", p.get("name")), ("Kind", (p.get("kind") or "").replace("-", " ")), *self._pack_facts(),
                  ("Privacy law", p.get("privacy_law")), *self._residency_facts(p)]
         rows = "".join(f"<tr><th>{e(k)}</th><td>{e(v)}</td></tr>" for k, v in facts if v)
         if rows:
@@ -861,9 +862,13 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                                  f'value="{e(v)}"{" checked" if v in chosen else ""}> <span>{e(words)}</span></label>')
         chips = "".join(chip(t.id, t.plural) for t in types)
         starts = "".join(chip("start:" + w.id, w.title or w.id) for w in (x["workflow"] for x in self.hub.workflows()))
-        fixed = [("Kind", (p.get("kind") or "").replace("-", " ")), ("Jurisdiction", p.get("jurisdiction")),
-                 ("Privacy law", p.get("privacy_law")), *self._residency_facts(p)]
+        fixed = [("Kind", (p.get("kind") or "").replace("-", " ")), *self._pack_facts(),
+                 ("Jurisdiction", p.get("jurisdiction")), ("Privacy law", p.get("privacy_law")),
+                 *self._residency_facts(p)]
         rows = "".join(f"<tr><th>{e(k)}</th><td>{e(v)}</td></tr>" for k, v in fixed if v)
+        reasons = self.module_reasons()
+        mods = "".join(f'<tr><th scope="row">{e(name)} <span class="muted">({e(mid)})</span></th><td>{e(why)}</td></tr>'
+                       for mid, (name, why) in reasons.items())
         body = (f'{ok}{err}<form method="post" action="/settings/practice" class="card settings stack" style="max-width:760px">'
                 f'<h2>The practice</h2>{"".join(inputs)}<datalist id="tz-list">{tzs}</datalist>'
                 f'<h2>When work is stuck</h2><div class="field"><label>Who hears<select name="escalation_role" '
@@ -877,7 +882,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 f'Save the practice\'s settings</button><a class="btn" href="/settings">Cancel</a></div></form>'
                 f'<section class="admin-group"><h2>Who the practice is</h2><p class="muted">From its pack: these change '
                 f'only when a policy owner reviews a pack upgrade and another puts it into force.</p>'
-                f'<table class="kv">{rows}</table></section>')
+                f'<table class="kv">{rows}</table>'
+                + (f'<h3>Its modules, and why each is here</h3><table class="kv" id="practice-modules">{mods}</table>'
+                   if mods else "") + '</section>')
         return self.layout(req, "Practice", body, crumbs=[("/settings", "Settings"), (None, "Practice")])
 
     def post_practice(self, req):
@@ -972,6 +979,30 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         reviewed setting): "Anthropic, outside Canada", once each. A record's values go there, never a file."""
         rows = ((self.hub.pack.models if self.hub.pack else None) or {}).get("hosted") or []
         return list(dict.fromkeys(f"{r['provider']}, {r['region']}" for r in rows if r.get("agents")))
+
+    def _pack_facts(self) -> list[tuple[str, str]]:
+        """The pack the practice runs, and for a custom overlay the pack it is built on (``pack.base``)."""
+        pack = self.hub.pack
+        if pack is None:
+            return []
+        if pack.base:
+            return [("Pack", f"{pack.name}: a custom overlay on the {pack.base} pack, version {pack.version}")]
+        return [("Pack", f"{pack.name}, version {pack.version}")]
+
+    MODULE_REASONS = {"requires": "the {} pack builds on it", "overlay": "the {} overlay adds it",
+                      "pack": "the {} pack names it", "module": "{} builds on it"}
+
+    def module_reasons(self) -> dict[str, tuple[str, str]]:
+        """Each installed module, in install order, and why it is here in words (``pack.module_reasons``): what the
+        pack builds on, what a custom overlay adds, what another module needs; else a policy owner installed it."""
+        pack = self.hub.pack
+        if pack is None:
+            return {}
+        names = {m.id: m.practice.get("name", m.id) for m in pack.modules}
+        return {mid: (names.get(mid, mid),
+                      "; ".join(self.MODULE_REASONS[w].format(names.get(who, who) if w == "module" else who)
+                                for w, who in why) or "a policy owner installed it here")
+                for mid, why in packmod.module_reasons(pack, self.hub.installed_modules()).items()}
 
     def _residency_facts(self, p: dict) -> list[tuple[str, str]]:
         away = self._read_off_premises()
@@ -1096,8 +1127,17 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             m = self.hub.member(mid)
         except NotFound:
             return e(mid)
-        tag = f' <span class="badge {m["kind"]}">{m["kind"]}</span>' if m["kind"] != "person" else ""
-        return f'<span class="who">{self._av(m)}<a href="/team/{e(m["id"])}">{e(m["name"])}</a>{tag}</span>'
+        return f'<span class="who">{self._av(m)}<a href="/team/{e(m["id"])}">{e(m["name"])}</a>{self._kind_tag(m)}</span>'
+
+    @staticmethod
+    def _kind_tag(m: dict) -> str:
+        """The badge after a member's name saying what it is (an agent, a service): none for a person, nor when the
+        name says it already ("Relationship agent", never read as "Relationship agent agent"). The avatar is square
+        for either."""
+        kind = str(m.get("kind") or "")
+        if kind == "person" or re.search(rf"\b{re.escape(kind)}\b", str(m.get("name") or ""), re.IGNORECASE):
+            return ""
+        return f' <span class="badge {e(kind)}">{e(kind)}</span>'
 
     def mention_text(self, text: str) -> str:
         """Text someone wrote (a comment, a reply), escaped, with each ``@id`` of a member shown as that member: avatar,
@@ -1114,9 +1154,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             mem = cache[mid]
             if mem is None:
                 return m.group(0)
-            tag = f' <span class="badge {e(mem["kind"])}">{e(mem["kind"])}</span>' if mem["kind"] != "person" else ""
             return (f'<span class="at who" data-member="{e(mid)}">{self._av(mem)}'
-                    f'<a href="/team/{e(mid)}">{e(mem["name"])}</a>{tag}</span>')
+                    f'<a href="/team/{e(mid)}">{e(mem["name"])}</a>{self._kind_tag(mem)}</span>')
         out = e(text or "").replace("\n", "<br>")
         return re.sub(r"(?<![\w@/&#;])@([a-z0-9][a-z0-9_.-]*[a-z0-9])", one, out)
 
@@ -1602,8 +1641,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
     def refused_move(self, req, what: str, exc: Exception, back: str):
         """A move the server would not make: why, in the dialog over the board (a page without the script)."""
         code = getattr(exc, "status", None) or (403 if isinstance(exc, Denied) else 422)
-        body = (f'<div data-modal-body><div class="flash error" role="alert"><p>{e(what)} was not moved: {e(str(exc))}'
-                f'</p></div><p><a class="btn secondary" href="{e(back)}" data-modal-close>Back to the board</a></p></div>')
+        body = (f'<div data-modal-body><div class="flash error" role="alert">'
+                f'{self.refusal_html(exc, f"{what} was not moved: ")}</div><p><a class="btn secondary" '
+                f'href="{e(back)}" data-modal-close>Back to the board</a></p></div>')
         return Rendered(code, self.layout(req, "Not moved", body))
 
     def post_board_move(self, req):
@@ -1893,7 +1933,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if step and item["kind"] in ("task", "gate"):
             risk = f'<span class="badge risk-{e(step.risk)}">{e(step.risk)}</span>'
             dl += [("Step", e(step.title)), ("Agent risk", risk),
-                   ("Agents", "may do this" if step.agents_may and not item["persons_only"] else "a person must do this")]
+                   ("Agents", "an agent here may do this" if self.hub.engine.agents_could(step)
+                    and not item["persons_only"] else "a person must do this")]
             if step.kind == "gate":
                 dl.append(("Decided by", "a person, who signs" if step.signer == "person" else
                            "a person, who signs; or an agent within criteria, whose decision is its attestation, not a signature"))
@@ -1926,10 +1967,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         actions = ""
         main = [note, self._pass_strip(me, run), self._blocked_html(item)]
         if error is not None:
-            problems = [p for p in (getattr(error, "problems", None) or []) if str(p) != str(error)]
-            main.insert(0, f'<div class="error" role="alert"><p>That did not go through: {e(str(error))}</p>'
-                           + ("<ul>" + "".join(f"<li>{e(str(p))}</li>" for p in problems) + "</ul>" if problems else "")
-                           + "<p>Nothing was saved. What you typed is kept below.</p></div>")
+            main.insert(0, f'<div class="error" role="alert">{self.refusal_html(error, "That did not go through: ")}'
+                           "<p>Nothing was saved. What you typed is kept below.</p></div>")
         # a notice told to this member by name says only what is theirs to know (a review of an emergency access);
         # any other work about a file a directive keeps from them shows the directive's note instead
         withheld = (None if item["kind"] == "notice" and item.get("assignee") == me.get("id")
@@ -2138,14 +2177,16 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         """An outcome that turns the request down, shown as the quiet red button (decline, reject, cancel)."""
         return any(w in outcome for w in ("decline", "reject", "refuse", "cancel", "deny"))
 
-    def _assign_fields(self, run: dict, step, outcome: str, kept: dict) -> str:
+    def _assign_fields(self, run: dict, step, outcome: str, kept: dict, me: dict | None = None) -> str:
         """Who does each piece of people's work this transition sets going (``Engine.assignments_needed``): one person
-        each, chosen here and required. A role's group is who may be chosen, not who it goes to."""
-        return self._assign_selects(self.hub.engine.assignments_needed(run, step, outcome), kept,
+        each, chosen here and required, from those the work would let take it after ``me`` ends ``step``. A role's
+        group is who may be chosen, not who it goes to."""
+        return self._assign_selects(self.hub.engine.assignments_needed(run, step, outcome, me), kept,
                                     here=run["workflow_id"])
 
     def _assign_selects(self, needed: list[dict], kept: dict, *, here: str = "") -> str:
-        """A required choice of one person for each piece of work in ``needed`` (``Engine.assignable``)."""
+        """A required choice of one person for each piece of work in ``needed`` (``Engine.assignable``): only those
+        it would let take it; whoever holds its role and is kept off it is named under the choice, with why."""
         out = []
         for n in needed:
             name = f"assign:{n['key']}"
@@ -2154,9 +2195,12 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                            for m in sorted(n["people"], key=lambda m: m["name"]))
             where = ("" if here and n["key"].startswith(f"{here}/")  # in a record it starts: which
                      else f' <span class="muted">({e(n["workflow"])})</span>')
+            barred = "".join(f'<small class="muted not-offered">Not {e(b["name"])}: {e(b["why"])}.</small>'
+                             for b in n.get("barred") or [])
             out.append(f'<label>Who does “{e(n["title"])}”{where} *<select name="{e(name)}" required>'
                        f'<option value="">Choose a person…</option>{opts}</select>'
-                       f'<small>It goes to this person, not to everyone who holds {e(self.human(n["role"]))}.</small></label>')
+                       f'<small>It goes to this person, not to everyone who holds {e(self.human(n["role"]))}.</small>'
+                       f'{barred}</label>')
         return "".join(out)
 
     def page_decide(self, req, iid, *, kept: dict | None = None, error=None):
@@ -2185,14 +2229,14 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         then = ("".join(f"<li>{e(s.title)}</li>" for s in follows) if follows else "")
         hidden = f'<input type="hidden" name="_back" value="{e(back)}">' if back else ""
         cancel = back or f"/items/{iid}"
-        err = (f'<div class="flash error" role="alert"><p>That did not go through: {e(str(error))}</p>'
+        err = (f'<div class="flash error" role="alert">{self.refusal_html(error, "That did not go through: ")}'
                f'<p>Nothing was decided. What you typed is kept below.</p></div>' if error is not None else "")
         body = (f'<div data-modal-body>{err}<p><b>{e(step.title)}</b> <span class="muted">·</span> {e(about)}</p>'
                 + (f'<div class="card"><p class="muted">What follows</p><ul class="plain then">{then}</ul></div>'
                    if then else '<p class="muted">Nothing else follows from it in this workflow.</p>')
                 + f'<form method="post" action="/items/{e(iid)}/decide" class="card stack">{hidden}'
                 f'<input type="hidden" name="outcome" value="{e(outcome)}"><input type="hidden" name="_dialog" value="1">'
-                f'{self._assign_fields(run, step, outcome, kept)}<label>Comment<textarea name="comment" rows="3">{e(str(kept.get("comment", "")))}</textarea>'
+                f'{self._assign_fields(run, step, outcome, kept, me)}<label>Comment<textarea name="comment" rows="3">{e(str(kept.get("comment", "")))}</textarea>'
                 f'<small>Kept with your decision in the record\'s history.</small></label>'
                 f'<p class="sign">Deciding is your electronic signature: <b>“{e(meaning)}”</b>, over exactly what '
                 f'this step shows you. If it changes before you decide, you are asked to read it again.</p>'
@@ -2238,13 +2282,11 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         cancel = back or f"/items/{iid}"
         err = ""
         if error is not None:
-            problems = [p for p in (getattr(error, "problems", None) or []) if str(p) != str(error)]
-            err = (f'<div class="flash error" role="alert"><p>That did not go through: {e(str(error))}</p>'
-                   + ("<ul>" + "".join(f"<li>{e(str(p))}</li>" for p in problems) + "</ul>" if problems else "")
-                   + '<p>Nothing was saved. What you typed is kept below.</p></div>')
+            err = (f'<div class="flash error" role="alert">{self.refusal_html(error, "That did not go through: ")}'
+                   '<p>Nothing was saved. What you typed is kept below.</p></div>')
         body = (f'<div data-modal-body>{err}<p><b>{e(step.title)}</b> <span class="muted">·</span> {e(about)}</p>'
                 f'{then}<form method="post" action="/items/{e(iid)}/complete" class="card stack">{hidden}'
-                f'<input type="hidden" name="_dialog" value="1">{fields}{self._assign_fields(run, step, outcome, kept)}'
+                f'<input type="hidden" name="_dialog" value="1">{fields}{self._assign_fields(run, step, outcome, kept, me)}'
                 f'<div class="filters"><button class="primary">{e(label)}{": done" if outcome else ""}</button>'
                 f'<a class="btn secondary" href="{e(cancel)}" data-modal-close>Cancel</a></div></form></div>')
         return self.layout(req, label, body, crumbs=[(cancel, about), (None, label)])
@@ -2375,6 +2417,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         "item.claimed": "took the work", "item.released": "gave the work back", "item.escalated": "passed the work up",
         "item.overdue": "noted the work is late", "item.taken_over": "took the work over", "item.held": "held the work "
         "for approval", "item.passed_on": "passed the work on", "item.refused": "refused the work",
+        "item.answer_refused": "gave an answer the hub refused",
         "hold.decided": "decided on the held work", "notice.acknowledged": "read a notice",
         "record.created": "created", "record.updated": "changed", "record.transitioned": "moved on",
         "record.signed": "signed", "record.attested": "attested", "record.viewed": "opened",
@@ -2412,10 +2455,17 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return f'<ul class="activity">{"".join(rows)}</ul>' if rows else '<p class="muted">No activity yet.</p>'
 
     # ------------------------------------------------------------------------------------------ runs
+    def _agent_work(self, wf) -> set[str]:
+        """The steps of a workflow an agent of this hub could take as its members stand now
+        (``Engine.agents_could``): the work its pages mark as an agent's to take."""
+        could = self.hub.engine.agents_could
+        return {s.id for s in wf.steps if could(s)}
+
     @staticmethod
-    def _flow_json(wf, run=None, links=None, viewer=None) -> str:
+    def _flow_json(wf, run=None, links=None, viewer=None, agents=()) -> str:
         """The workflow as the flow diagram draws it. With a run and a ``viewer``: a step the member may not see
-        is drawn as one, without its title, condition or state (which branch ran is what it would tell)."""
+        is drawn as one, without its title, condition or state (which branch ran is what it would tell).
+        ``agents``: the steps an agent of the hub could take (``_agent_work``), marked so."""
         hide = {s.id for s in wf.steps if viewer and run and viewer.step_state(wf, run, s.id) is None}
         alias = {sid: f"hidden-{i + 1}" for i, sid in enumerate(s.id for s in wf.steps if s.id in hide)}
         name = lambda sid: alias.get(sid, sid)
@@ -2425,7 +2475,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                               {"title": s.title, "kind": s.kind, "role": s.role, "action": s.action,
                                "when": None if viewer and run and viewer.step_state(wf, run, s.id) == "if-needed"
                                and not viewer.full(wf) else (cond_words(wf, s.when) or None),
-                               "agents_may": s.agents_may and s.kind != "automation", "timing": step_timing(s)})}
+                               "agents_may": s.id in agents, "timing": step_timing(s)})}
                           for s in wf.steps]}
         if run:
             states = viewer.run_steps(wf, run) if viewer else run["steps"]
@@ -2438,10 +2488,13 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         fid = f"flow-{wf.id}-{run['id'] if run else 'def'}"
         leg = ('<div class="legend"><span><span class="ki task">T</span> something a person does</span><span>'
                '<span class="ki gate">D</span> a decision someone signs</span><span><span class="ki automation">A</span> '
-               'done automatically</span><span><span class="badge agent">AI</span> an assistant may do it</span>'
-               '<span>- - - only when needed</span></div>') if legend else ""
+               f'done automatically</span>{self.AGENT_KEY}<span>- - - only when needed</span></div>') if legend else ""
         return (f'<div class="flowwrap"><svg data-flow="{fid}"></svg></div>{leg}'
-                f'<script type="application/json" id="{fid}">{self._flow_json(wf, run, links, viewer)}</script>')
+                f'<script type="application/json" id="{fid}">'
+                f'{self._flow_json(wf, run, links, viewer, self._agent_work(wf))}</script>')
+
+    # the key to the mark on work an agent of the hub could take (``_agent_work``), in every diagram's legend
+    AGENT_KEY = '<span><span class="badge agent">AI</span> marks work an agent here could do</span>'
 
     def _states_view(self, wf, marks: dict | None = None) -> str:
         """A workflow written as states and edges (practicehub/states.py), as its page shows it: where the record
@@ -2451,6 +2504,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         that record has been in, the one it is in, and the edges it took, each said in a word beside its name."""
         shape = wf.shape
         marks = marks or {}
+        agents = self._agent_work(wf)
         tones = {st["id"]: st.get("tone") for st in shape["states"]}
         names = {st["id"]: st.get("label") or self.human(st["id"]) for st in shape["states"]}
 
@@ -2463,8 +2517,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             if st.kind != "automation":
                 who = self._role_name(st.role) if st.role else ""
                 bits.append(f"by {e(who)}" if who else "")
-                if st.agents_may:
-                    bits.append('<span class="badge agent">AI</span> an assistant may do it')
+                if st.id in agents:
+                    bits.append('<span class="badge agent">an agent may do it</span>')
                 if st.due:
                     bits.append(f"within {e(duration_text(st.due))}")
                 if getattr(st, "priority", None) == "urgent":
@@ -2675,7 +2729,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         rows = []
         for w in self.hub.workflows():
             wf = w["workflow"]
-            agents = sum(1 for s in wf.steps if s.agents_may and s.kind != "automation")
+            agents = len(self._agent_work(wf))
             prop = f' <span class="badge proposed">{w["proposed"]} proposed</span>' if w["proposed"] else ""
             rows.append(f'<tr><td><a href="/workflows/{e(wf.id)}"><b>{e(wf.title)}</b></a>{prop}'
                         f'<div class="muted">{e(wf.summary[:160])}</div></td><td>v{w["row"]["version"]}</td>'
@@ -2750,6 +2804,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         visual = data is not None and not old
         boot = json.dumps({"data": data if visual else None, "catalog": self._catalog(), "problems": problems or [],
                            "words": condition_words(data) if visual else {}, "old": old,
+                           "agent_work": self._draft_agent_work(source) if visual else [],
                            "locked_id": bool(wid)}, default=str).replace("</", "<\\/")
         title = "Create workflow"
         crumbs = [("/workflows", "Workflows")]
@@ -2774,8 +2829,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             '<div class="flowwrap wf-canvas" id="wf-canvas"></div>'
             '<div class="legend"><span><span class="ki task">T</span> task</span><span><span class="ki gate">D</span> '
             'decision (signed)</span><span><span class="ki automation">A</span> automation: a stop of its own on the '
-            'way</span><span><span class="badge agent">AI</span> an agent may do it</span><span>- - - only when its '
-            'condition holds</span></div></div>'
+            f'way</span>{self.AGENT_KEY}<span>- - - only when its condition holds</span></div></div>'
             '<div class="ed-panel" id="wf-panel"></div></div></div>'
             f'<div id="wf-text"{" hidden" if visual else ""}><textarea id="wf-toml" class="code" rows="30" '
             f'spellcheck="false" aria-label="Workflow text">{"" if visual else e(source)}</textarea></div>'
@@ -2822,19 +2876,27 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         except wfmod.DefinitionError as exc:
             problems = exc.problems
         return {"ok": not problems, "problems": problems, "data": data, "source": source,
-                "old": is_old_form(data), "words": condition_words(data)}
+                "old": is_old_form(data), "words": condition_words(data),
+                "agent_work": self._draft_agent_work(source)}
 
-    def _workflow_graph(self, source: str, fallback: str) -> str:
+    def _draft_agent_work(self, source: str) -> list[str]:
+        """``_agent_work`` of a workflow's text as it is edited (none while it cannot be read)."""
+        try:
+            return sorted(self._agent_work(wfmod.parse(source)))
+        except Exception:  # noqa: BLE001 - its problems are said by the check, not here
+            return []
+
+    def _workflow_graph(self, wf, source: str, fallback: str) -> str:
         """The workflow drawn as the editor draws it (states, the automations on the way, the ways out), read only;
         without the script, its states as a list."""
         data = tomllib.loads(source)
         boot = json.dumps({"data": data, "catalog": self._catalog(), "problems": [], "words": condition_words(data),
-                           "old": False, "readonly": True}, default=str).replace("</", "<\\/")
+                           "old": False, "readonly": True, "agent_work": sorted(self._agent_work(wf))},
+                          default=str).replace("</", "<\\/")
         return ('<div id="wf-editor" class="wf-view"><div class="flowwrap wf-canvas" id="wf-canvas"></div>'
                 '<div class="legend"><span><span class="ki task">T</span> task</span><span><span class="ki gate">D</span> '
                 'decision (signed)</span><span><span class="ki automation">A</span> automation: a stop of its own on the '
-                'way</span><span><span class="badge agent">AI</span> an agent may do it</span><span>- - - only when its '
-                'condition holds</span></div></div>'
+                f'way</span>{self.AGENT_KEY}<span>- - - only when its condition holds</span></div></div>'
                 f'<noscript>{fallback}</noscript><script type="application/json" id="wf-boot">{boot}</script>')
 
     def page_workflow(self, req, wid):
@@ -2850,10 +2912,11 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if wf:
             if wf.shape:
                 main.append(f'<p>{e(wf.summary)}</p><div class="section"><h2>Where it stops, and how it moves on</h2>'
-                            f'{self._workflow_graph(active["source"], self._states_view(wf) + self._flow(wf))}</div>')
+                            f'{self._workflow_graph(wf, active["source"], self._states_view(wf) + self._flow(wf))}</div>')
             else:
                 main.append(f'<p>{e(wf.summary)}</p><div class="section"><h2>How it flows</h2>{self._flow(wf)}</div>')
-            agents = [s.title for s in wf.steps if s.agents_may and s.kind != "automation"]
+            could = self._agent_work(wf)
+            agents = [s.title for s in wf.steps if s.id in could]
             dl = [("Active", f"v{active['version']}"), ("About", e(wf.record or "nothing in particular")),
                   ("Started by", e(", ".join(wf.starters) or "—")), ("On event", e(wf.event or "—")),
                   ("Steps", str(len(wf.steps))), ("Agents may do", e(", ".join(agents) or "nothing"))]
@@ -3114,12 +3177,12 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                     facts = ""
                     if pack and self.is_subject_type(r.get("resourceType") or "") and hasattr(pack, "facts"):
                         # who they are and how to reach them (and whom to call), in the open: an urgent task needs it
-                        rows = "".join(f"<tr><th>{e(self.human(k))}</th><td>{self._fact_html(v)}</td></tr>"
+                        rows = "".join(f"<tr><th>{e(self.fact_label(k))}</th><td>{self._fact_html(v)}</td></tr>"
                                        for k, v in self.hub.facts(r).items() if v not in (None, ""))
                         facts = f"<table class='kv'>{rows}</table>"
                     lines.append(f'<li>{facts and "<b>" + head + "</b>" + facts}'
                                  f'<details><summary>{e(self._type_label(r.get("resourceType", "")))}'
-                                 f'{"" if facts else ": " + head}</summary>{self._plain_html(r)}</details></li>')
+                                 f'{"" if facts else ": " + head}</summary>{self.record_words_html(r)}</details></li>')
                 out.append(f"<h3>{e(label)}</h3><ul class='plain'>{''.join(lines) or chr(10)}</ul>"
                            if lines else f"<h3>{e(label)}</h3><ul class='plain'><li class='muted'>none</li></ul>")
             elif key.startswith("provider:") and isinstance(val, list):
@@ -3142,6 +3205,15 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if isinstance(v, str) and v.startswith("member:"):
             return self.who(v.removeprefix("member:"))
         return e(str(v))
+
+    @classmethod
+    def fact_label(cls, key) -> str:
+        """A headline fact's name: as its type's label or its pack writes it, first letter raised (ID card number,
+        Emergency contact); one written as a key (found_in_chart) as words."""
+        text = str(key)
+        if not text or re.search(r"[_-]|[a-z][A-Z]", text):
+            return cls.human(text)
+        return text[:1].upper() + text[1:]
 
     @staticmethod
     def human(key) -> str:
@@ -3221,6 +3293,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         cid, ids = self._control_id(name, bool(helps) or slots)
         if slots:
             return self._slot_picker(f, choices, val, cid, ids, req, helps)
+        if f.get("list") and typ not in ("list", "table", "object", "json"):  # several values, held as one list
+            return self._several(f, choices, val, cid, ids, req, helps)
         if choices is not None and typ != "member" and len(choices) <= self.CARDS:
             return self._option_cards(f, [(str(c["value"]), self.human(c["label"]) if str(c["label"]) == str(c["value"])
                                            else str(c["label"])) for c in choices],
@@ -3228,7 +3302,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                                       else [str(val)], multi=typ == "list")
         if choices is not None or typ == "member":
             if typ == "member":
-                choices = [{"value": m["id"], "label": m["name"]} for m in self.hub.members() if m["status"] == "active"]
+                choices = [{"value": m["id"], "label": m["name"]} for m in self.member_choices(f, val)]
             opts = "".join(f'<option value="{e(str(c["value"]))}"{" selected" if str(c["value"]) == str(val) else ""}>'
                            f'{e(self.human(c["label"]) if str(c["label"]) == str(c["value"]) else str(c["label"]))}'
                            f'</option>' for c in choices)
@@ -3240,15 +3314,16 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             # text box without the script. The start is the server's own safe rendering, never the browser's.
             hid = "md-" + re.sub(r"[^A-Za-z0-9_-]", "-", name)
             titles = "".join(f'<option value="{e(t)}">' for t in f.get("_titles", []))
+            kind = f' data-type="{e(f["_type"])}"' if f.get("_type") else ""  # what its link box suggests among
             ctl = (f'<textarea name="{e(name)}" id="{hid}" class="markdown" rows="16" '
-                   f'aria-describedby="{hid}-help"{req}>{e(str(val or ""))}</textarea>'
+                   f'aria-describedby="{hid}-help"{kind}{req}>{e(str(val or ""))}</textarea>'
                    f'<template class="md-start" data-for="{hid}">{f.get("_start", "")}</template>'
                    + (f'<datalist id="{hid}-titles">{titles}</datalist>' if titles else ""))
             words = "".join(f"{e(h)} " for h in helps)
             return (f'<div class="field"><label>{self._label_words(f)}{ctl}</label>'
                     f'<small id="{hid}-help" class="help md-help">{words}Formatting: # heading, **bold**, *italic*, '
-                    f'- list, | table |, [words](https://…). Link a page with [[Its title]], any record with '
-                    f'[[Type/id]], a piece of work with [[work:id]].</small></div>')
+                    f'- list, | table |, [words](https://…). Link a page with [[Its title]], any record with its key '
+                    f'or number ([[DOC-7]]) or [[Type/id]], a piece of work with [[work:id]].</small></div>')
         elif typ == "list":
             txt = "\n".join(map(str, val)) if isinstance(val, list) else str(val or "")
             ctl = f'<textarea name="{e(name)}"{ids} rows="3" placeholder="one per line"{req}>{e(txt)}</textarea>'
@@ -3270,6 +3345,31 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             unit = f'<span class="unit">{e(f["unit"])}</span>' if typ == "number" and f.get("unit") else ""
             ctl = (f'<input type="{kind}" name="{e(name)}"{ids} value="{e(str(val if val is not None else ""))}"'
                    f'{req}{step}>{unit}')
+        return self._labelled(f, ctl, cid, helps)
+
+    def _several(self, f, choices, val, cid, ids, req, helps) -> str:
+        """A list field (``list = true``) of members or choices: every one it holds ticked (chips, for a few) or
+        picked (a list to pick several in); of other values, a line each. The form sends them all."""
+        name, typ = f["name"], f["type"]
+        held = [str(x).removeprefix("member:") for x in (val if isinstance(val, list) else [val])
+                if x not in (None, "")]
+        if typ == "member":
+            choices = [{"value": m["id"], "label": m["name"]} for m in self.hub.members() if m["status"] == "active"]
+        if choices is None:
+            shown = "\n".join(decimals.text(x) if isinstance(x, decimals.Decimal) else str(x)
+                              for x in (val if isinstance(val, list) else [val]) if x not in (None, ""))
+            ctl = (f'<textarea name="{e(name)}"{ids} rows="3" placeholder="one per line"{req}>{e(shown)}</textarea>')
+            return self._labelled(f, ctl, cid, helps + ["One per line."])
+        options = [(str(c["value"]), self.human(c["label"]) if str(c["label"]) == str(c["value"]) else str(c["label"]))
+                   for c in choices]
+        have = {v for v, _ in options}
+        options = [(v, self.member_name(v) if typ == "member" else self._choice_label(f, v))
+                   for v in held if v not in have] + options  # what it holds now is never dropped by saving
+        if len(options) <= self.CHIPS:
+            return self._option_cards(f, options, held, multi=True)
+        opts = "".join(f'<option value="{e(v)}"{" selected" if v in held else ""}>{e(lbl)}</option>'
+                       for v, lbl in options)
+        ctl = f'{self._sent(name)}<select name="{e(name)}"{ids} multiple size="6"{req}>{opts}</select>'
         return self._labelled(f, ctl, cid, helps)
 
     def _slot_picker(self, f, choices, val, cid, ids, req, helps) -> str:
@@ -3403,7 +3503,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         reg = self._register_form(me, kind=req["query"].get("kind")) if self.hub.may_write(me, st) else ""
         body = (f'<form class="inline"><input name="q" value="{e(q)}" placeholder="search"><button class="secondary">'
                 f'Search</button></form><table><tr><th>{e(self.subj["label"])}</th>' + ("<th>Type</th>" if kinds else "")
-                + "".join(f"<th>{e(h.capitalize())}</th>" for h in heads) + f"</tr>{rows}</table>"
+                + "".join(f"<th>{e(self.fact_label(h))}</th>" for h in heads) + f"</tr>{rows}</table>"
                 + (f"<p class='muted'>The {SHOWN} most recently changed are shown. Search by a name, a key or "
                    f"another detail to find any other.</p>" if more else "")
                 + ("<p class='muted'>No one matches. Check the spelling, or search by another detail.</p>"
@@ -4639,10 +4739,32 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
 
     OUTBOX_STATUS = {"queued": "Waiting for the connector", "sending": "Being sent", "sent": "Sent",
                      "failed": "Failed", "delivered": "Delivered by hand",
+                     "refused": "Refused: no consent",
                      "withdrawn": "Withdrawn (a sign-in code, used or expired)"}
 
+    def _recipient_html(self, me, r) -> str:
+        """Whom a message is to, named: a member, a role, or the record it is sent to by its title (linked for whoever
+        reads its type; a restricted record is named neutrally). The stored recipient when none of these reads."""
+        to = str(r.get("recipient") or "")
+        kind, _, rest = to.partition(":")
+        if kind == "member" and rest:
+            return e(self.member_name(rest))
+        if kind == "role" and rest:
+            try:
+                return "anyone in " + e(self.hub.role(rest).get("name") or rest)
+            except Exception:  # noqa: BLE001 - a role since removed
+                return e(to)
+        if "/" in to and self.hub.record_type(to.split("/", 1)[0]) is not None \
+                and self.hub.may_read(me, to.split("/", 1)[0]):
+            own = self.hub.resolve_ref(to)
+            rec = self.hub.records.read(*own.split("/", 1)) if own else None
+            if rec is not None:
+                return self._family_link(own, rec)
+        return e(to)
+
     def _message_status(self, r) -> str:
-        cls = {"sent": "done", "delivered": "done", "withdrawn": "done", "failed": "overdue"}.get(r["status"], "due")
+        cls = {"sent": "done", "delivered": "done", "withdrawn": "done", "failed": "overdue",
+               "refused": "overdue"}.get(r["status"], "due")
         out = f'<span class="badge {cls}">{e(self.OUTBOX_STATUS.get(r["status"], r["status"]))}</span>'
         if r["status"] in ("queued", "sending") and r.get("escalated"):
             out += ' <span class="badge overdue">Late</span>'
@@ -4687,7 +4809,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                  f'<p>The message is not shown. {kept}</p>' if kept else
                  '<p class="muted">The message is not shown: it holds information you do not read.</p>')
         why = f'<p class="muted">{e(r["note"])}</p>' if r.get("note") and not kept else ""
-        return (f'<div class="card"><p>{e(r["channel"].capitalize())} message #{r["id"]} to {e(r["recipient"])}: '
+        return (f'<div class="card"><p>{e(r["channel"].capitalize())} message #{r["id"]} to {self._recipient_html(me, r)}: '
                 f'{self._message_status(r)}</p>{words}{why}{self._deliver_form(me, r)}'
                 f'<p class="muted"><a href="/outbox#msg-{r["id"]}">In the outbox</a></p></div>')
 
@@ -4697,6 +4819,22 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             raise Denied(f"the outbox holds messages to {self.subj['plural'].lower()}: it is read by members who read "
                          f"correspondence")
         rows = self.hub.db.outbox.find({}, sort=[("id", -1)], limit=200)
+        flash = ""
+        q = req.get("query") or {}
+        try:
+            gone = int(q.get("refused") or 0)
+            asked = int(q.get("msg") or 0)  # a message linked to from its work: shown even if older than the rest
+        except (TypeError, ValueError):
+            gone = asked = 0
+        if asked and not any(r["id"] == asked for r in rows):
+            rows += [r for r in [self.hub.db.outbox.get(asked)] if r is not None]
+        refused = self.hub.db.outbox.get(gone) if gone else None
+        if refused is not None and refused.get("status") == "refused":
+            # the stored refusal, never words from the address: who may read the message reads why it was refused
+            why = (f': {e(refused["note"])}' if refused.get("note") and self.hub.may_read_message(me, refused)
+                   else "")
+            flash = (f'<div class="flash error" role="alert"><p>Message #{refused["id"]} was not delivered: it is '
+                     f'refused{why}.</p></div>')
         body = []
         for r in rows:
             classes = self.hub.message_classes_of(r)
@@ -4711,17 +4849,18 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                      f'<b>{e(r["subject"])}</b><div class="muted">Not shown: it holds '
                      f'{e(", ".join(self._class_name(c) for c in classes if not self.hub.can(me, "reader", f"data_class:{c}")))} '
                      f'information you do not read.</div>')
-            note = (f'<div class="muted">{"Why" if r["status"] == "failed" else "Note"}: {e(r["note"])}</div>'
+            note = (f'<div class="muted">{"Why" if r["status"] in ("failed", "refused") else "Note"}: {e(r["note"])}</div>'
                     if r.get("note") and readable else "")
             body.append(f'<tr id="msg-{r["id"]}"><td class="muted">{self._at(r["at"])}</td>'
-                        f'<td>{e(r["channel"])}</td><td>{e(r["recipient"])}</td><td>{words}</td>'
+                        f'<td>{e(r["channel"])}</td><td>{self._recipient_html(me, r)}</td><td>{words}</td>'
                         f'<td>{"<a href=" + e(self.run_href(r["run_id"])) + ">the work</a>" if r["run_id"] else ""}</td>'
                         f'<td>{self._message_status(r)}{note}{self._deliver_form(me, r)}</td></tr>')
         body = "".join(body)
-        return self.layout(req, "Outbox", "<p class='muted'>Messages the practice has queued to send (portal, fax, "
-                           "pages). A delivery connector sends each one and reports it sent or failed; one still waiting "
-                           "past its channel's deadline is escalated, and a page is given to a person to phone. Whoever "
-                           "reads a message may mark it delivered by hand, saying how.</p>"
+        return self.layout(req, "Outbox", flash + "<p class='muted'>Messages the practice has queued to send (portal, "
+                           "fax, pages). A delivery connector sends each one and reports it sent or failed; one still "
+                           "waiting past its channel's deadline is escalated, and a page is given to a person to phone. "
+                           "Whoever reads a message may mark it delivered by hand, saying how. A commercial message "
+                           "whose consent no longer holds is refused, not delivered.</p>"
                            f"<table><tr><th>When</th><th>Channel</th><th>To</th><th>Message</th><th></th>"
                            f"<th>Status</th></tr>{body}</table>")
 
@@ -4729,7 +4868,14 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         me = req["me"]
         if not self._may_open_outbox(me):
             raise Denied("the outbox is read by members who read correspondence")
-        self.hub.outbox_delivered_by_hand(me, oid, str(self.form(req).get("note", "")))
+        try:
+            self.hub.outbox_delivered_by_hand(me, oid, str(self.form(req).get("note", "")))
+        except Invalid:
+            row = self.hub.db.outbox.get(int(oid))
+            if row is None or row.get("status") != "refused":
+                raise  # not said how, or no longer open: the form's own refusal
+            # refused at delivery (consent no longer holds): the outbox again at that row, saying so
+            raise Redirect(f"/outbox?refused={int(oid)}#msg-{int(oid)}")
         raise Redirect(f"/outbox#msg-{int(oid)}")
 
     # ---- the delivery connector's API

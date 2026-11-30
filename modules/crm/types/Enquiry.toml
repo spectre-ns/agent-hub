@@ -57,7 +57,6 @@ choices = ["new", "contacted", "qualified", "won", "lost"]
 name = "lost_reason"
 label = "Why it was lost"
 type = "text"
-show = true
 
 [[field]]
 name = "became"
@@ -65,8 +64,7 @@ label = "Became"
 type = "reference"
 target = ["*"]
 rel = "became"
-show = true
-help = "the record this enquiry became (a client, an engagement), as Type/id"
+help = "the record this enquiry became (a client, an engagement)"
 
 [lifecycle]
 field = "status"
@@ -95,6 +93,12 @@ to = "lost"
 label = "Lost"
 screen = "lost"
 requires = ["lost_reason"]
+
+# a new enquiry asks only what is known when it comes in: why it was lost and what it became are the Lost and Won
+# screens' (the stage starts at new)
+[[screen]]
+id = "create"
+fields = ["title", "from", "received", "owner", "service", "value"]
 
 [[screen]]
 id = "won"

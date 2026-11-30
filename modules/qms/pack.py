@@ -13,7 +13,9 @@ def summarize(rec: dict) -> str:
     if kind == "CAPA":
         return f"{rec.get('kind', '').capitalize()} action: {rec.get('title', '')}"
     if kind in SUMMARIES:
-        return f"{SUMMARIES[kind]}: {rec.get('title', '')}"
+        title = str(rec.get("title") or "")
+        # a title that already says what it is ("Management review, 2026 second half") does not say it twice
+        return title if title.lower().startswith(SUMMARIES[kind].lower()) else f"{SUMMARIES[kind]}: {title}"
     return ""
 
 
@@ -113,36 +115,75 @@ def _previous_rows(hub, rec: dict) -> list[dict]:
              "count": len(outs)}]
 
 
-def _other_rows(hub, tz, start: str, end: str, asked, topics: list[str]) -> list[dict]:
-    """Records of other types the workflow names (``count = [{type, topic}]``: complaints, nonconforming product),
-    each only when that type is installed: those made in the period, and of them how many are in each state now."""
+COUNT_KEYS = ("type", "topic", "measure", "date", "by")
+
+
+def _practice_counts(hub) -> list:
+    """What this practice has its reviews count besides: ``[[practice.qms.review_figures]]`` in its pack."""
+    mine = (hub.practice or {}).get("qms") or {}
+    if not isinstance(mine, dict):
+        raise ValueError("[practice.qms] is a table of the quality module's settings, such as review_figures")
+    return mine.get("review_figures") or []
+
+
+def _other_rows(hub, tz, start: str, end: str, asked, topics: list[str],
+                where: str = "qms.review-figures: count") -> list[dict]:
+    """Records of other types counted too (complaints, nonconforming product), each only when that type is installed:
+    those of the period, and of them how many there are of each value of the fields it is counted by. Each one names
+    its ``type`` and ``topic``; ``measure``, what is counted (else the type's plural); ``date``, the date field that
+    puts a record in the period (else the type's own date, or the day it was made: a record without the date named is
+    not counted); ``by``, the choice fields to count them by (else its state, as "now <state>")."""
     if not isinstance(asked, list):
-        raise ValueError("qms.review-figures: count is a list of {type, topic}")
+        raise ValueError(f"{where} is a list of {{type, topic}}")
     rows = []
     for one in asked:
         if not isinstance(one, dict) or not one.get("type"):
-            raise ValueError("qms.review-figures: each of count names a type (and a topic)")
+            raise ValueError(f"{where}: each one names a type (and a topic)")
+        extra = sorted(set(one) - set(COUNT_KEYS))
+        if extra:
+            raise ValueError(f"{where}: {', '.join(extra)} is not one of {', '.join(COUNT_KEYS)}")
         rt = hub.record_type(str(one["type"]))
         if rt is None:  # not installed in this practice: nothing to count
             continue
         topic = str(one.get("topic") or "other")
         if topic not in topics:
-            raise ValueError(f"qms.review-figures: {topic!r} is not a topic of a review's figures "
-                             f"(one of {', '.join(topics)})")
-        noun = rt.plural.lower()
-        dated = (rt.field(rt.date) or {}).get("path") if rt.date else None  # its own date, else the day it was made
+            raise ValueError(f"{where}: {topic!r} is not a topic of a review's figures (one of {', '.join(topics)})")
+        noun = str(one.get("measure") or rt.plural.lower())
+        if one.get("date"):  # the date named, and only it
+            f = rt.field(str(one["date"]))
+            if not f or f["type"] not in ("date", "datetime") or f.get("list"):
+                raise ValueError(f"{where}: {rt.id} has no date field {one['date']!r} to count its records by")
+            dated, made_on = f["path"], False
+        else:  # its own date, else the day it was made
+            dated, made_on = (rt.field(rt.date) or {}).get("path") if rt.date else None, True
         made = [r for r, on, _ in _histories(hub, rt.id, tz)
-                if _within((_iso(expr.lookup(r, dated)) if dated else None) or on, start, end)]
+                if _within((_iso(expr.lookup(r, dated)) if dated else None) or (on if made_on else None), start, end)]
         rows.append({"topic": topic, "measure": f"{noun} in the period", "count": len(made)})
-        path = (rt.lifecycle or {}).get("path")
-        if path:
-            states = {}
+        state = (rt.lifecycle or {}).get("path")
+        by = one.get("by")
+        if by is None:
+            fields = [rt.field(rt.lifecycle["field"]) or {"path": state}] if state else []
+        elif isinstance(by, list) and all(isinstance(b, str) for b in by):
+            fields = [rt.field(b) for b in by]
+            bad = [b for b, f in zip(by, fields) if not f or f["type"] != "choice" or f.get("list")]
+            if bad:
+                raise ValueError(f"{where}: {rt.id} has no choice field {bad[0]!r} to count its records by")
+        else:
+            raise ValueError(f"{where}: by is a list of the choice fields to count by, such as [\"status\"]")
+        for f in fields:
+            seen: dict = {}
             for r in made:
-                st = expr.lookup(r, path)
-                if st:
-                    states[st] = states.get(st, 0) + 1
-            rows += [{"topic": topic, "measure": f"{noun} in the period, now {st}", "count": n}
-                     for st, n in sorted(states.items())]
+                v = expr.lookup(r, f["path"])
+                if isinstance(v, str) and v:
+                    seen[v] = seen.get(v, 0) + 1
+            if f["path"] == state:  # its state now, as it always was
+                rows += [{"topic": topic, "measure": f"{noun} in the period, now {st}", "count": n}
+                         for st, n in sorted(seen.items())]
+            else:  # by the field's words for each value, in its order
+                words = f["label"][:1].lower() + f["label"][1:]
+                rows += [{"topic": topic, "measure": f"{noun} in the period, {words}: "
+                          f"{(f.get('labels') or {}).get(v) or v}", "count": seen[v]}
+                         for v in [*f["choices"], *sorted(set(seen) - set(f["choices"]))] if v in seen]
     return rows
 
 
@@ -150,8 +191,10 @@ def act_review_figures(engine, run, step, params, actor):
     """qms.review-figures: count, for the period a management review covers, the quality records this practice has
     (CAPAs opened, closed and open at its end, each kind; internal audits planned and closed, and what those closed
     found, by grade; the actions the previous review decided), and write them on the review as its figures, so its
-    inputs are written from them. A type that is not installed is not counted; ``count = [{type, topic}]`` counts
-    more types the same way when they are (complaints, say). Output: ``figures``, how many rows were written."""
+    inputs are written from them. A type that is not installed is not counted. More types are counted the same way
+    when they are (complaints received, reports filed with a regulator): those the workflow names (``count``), then
+    those the practice names (``[[practice.qms.review_figures]]``), each ``{type, topic}`` and, if wanted,
+    ``measure``, ``date`` and ``by``. Output: ``figures``, how many rows were written."""
     hub = engine.hub
     ref = str(params.get("review") or run["record"] or "")
     rec = hub.records.read(*ref.split("/", 1)) if "/" in ref else None
@@ -171,6 +214,7 @@ def act_review_figures(engine, run, step, params, actor):
     rows += _previous_rows(hub, rec)
     topics = next((c["choices"] for c in (rt.field("figures") or {}).get("columns") or [] if c["name"] == "topic"), [])
     rows += _other_rows(hub, tz, start, end, params.get("count") or [], topics)
+    rows += _other_rows(hub, tz, start, end, _practice_counts(hub), topics, "[[practice.qms.review_figures]]")
     hub.update_record(actor, ref, {"figures": rows}, run_id=run["id"])
     return {"figures": len(rows)}
 

@@ -981,6 +981,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 if rt is not None and rt.number and not rt.number.get("scope") \
                         and self._may_find(member, rtype, rt.field(rt.number["field"])):
                     return {"key": row.get("key") or row["number"], "ref": row["_id"], "number": row["number"]}
+            got = self._find_identifier(member, number)
+            if got:
+                return got
         if not m or m.group(1).upper() != self.practice_code():
             return None
         item = self.db.items.find_one({"n": int(m.group(2))})
@@ -990,6 +993,34 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if member is not None and not visibility.may_see_item(self, member, item, run):
             return None
         return {"key": asked, "item": item["id"]}
+
+    def _find_identifier(self, member: dict | None, text: str) -> dict | None:
+        """``{"key", "ref", "identifier"}`` for the record a field marked ``identifier`` names (a document's number,
+        SOP-014, in any case): of several (a number used again once its document was withdrawn), the one changed last
+        that the member may find. None: no such record they may find."""
+        fields = [(rt.id, f) for rt in self.record_types().values() for f in rt.fields if f.get("identifier")]
+        if not fields:
+            return None
+        said = sorted({text, text.upper()})
+        rows = self.db.records.find({"$or": [{"type": t, f"data.{f['path']}": {"$in": said}} for t, f in fields]},
+                                    sort=[("updated_at", -1)], limit=20,
+                                    fields=["_id", "key", "type", *sorted({f"data.{f['path']}" for _, f in fields})])
+        for row in rows:
+            for t, f in fields:
+                v = schema.first(row.get("data") or {}, f["path"])
+                if t == row.get("type") and v in said and self._may_find(member, t, f):
+                    return {"key": row.get("key") or v, "ref": row["_id"], "identifier": v}
+        return None
+
+    def names_of(self, rt: schema.RecordType, rec: dict) -> list[str]:
+        """What people name a record by, besides its title: its key (T1-12), its own number (``[number]``) and its
+        identifier fields' values (a document's number). ``[[...]]`` with any of them links it."""
+        out = [(rec.get("meta") or {}).get("key")]
+        nf = rt.field(rt.number["field"]) if rt.number else None
+        if nf:
+            out.append(schema.first(rec, nf["path"]))
+        out += [v for f in rt.fields if f.get("identifier") for v in schema.get(rec, f["path"])]
+        return [str(v).strip() for v in out if isinstance(v, str) and v.strip()]
 
     def _may_find(self, member: dict | None, rtype: str, field: dict | None = None) -> bool:
         """Whether a member may be told which record a key or a number names: they read records of its type (and the
@@ -1864,7 +1895,11 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             rec = self.records.read(rtype, rid)
         except Exception:  # noqa: BLE001
             rec = None
-        return f"{base}: {self.short_title(rec)}" if rec else base
+        if not rec:
+            return base
+        short = self.short_title(rec)
+        # a title that already starts with what the work is ("Internal audit: purchasing") does not say it twice
+        return short if base and short.lower().startswith(base.lower()) else f"{base}: {short}"
 
     def _own_record_name(self, member: dict, ref: str) -> str:
         """What a run walking ``ref`` is called: its type's label and the record's short title ("Lab result HbA1c
@@ -3451,25 +3486,29 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         return out
 
     def not_by_refusal(self, names, member: dict, ref: str | None, rec: dict | None = None, *,
-                       before: int | None = None) -> str | None:
+                       before: int | None = None, you: bool = False) -> str | None:
         """Why a ``not_by`` keeps ``member`` off work on the record ``ref`` (a step's on its run's record, or a
         signature's), in words, or None. Names it judges: ``record.editors`` (whoever wrote the record as it stands;
         with ``before``, in the versions before that one), ``record.<field>.editors`` (whoever wrote a record that
         reference field names, as it stands) and ``record.<field>`` (whoever that member field names, one or a list).
         ``rec``: the record as the work finds it (read when not given). Any other name (``run``, a step's) is the
-        engine's. A ``record.<field>`` the type has no member field for keeps everyone off: it fails closed."""
+        engine's. A ``record.<field>`` the type has no member field for keeps everyone off: it fails closed.
+        ``you``: said to the member, what they did first ("you reported it: whoever is on its reported by ...")."""
         if not ref:
             return None
         who = member.get("id")
         for name in names or []:
             if name == "record.editors":
                 if who in self.revision_authors(ref, before=before):
-                    return "whoever wrote or changed this record does not also approve it"
+                    return (("you wrote or changed it: " if you else "")
+                            + "whoever wrote or changed this record does not also approve it")
             elif m := wfmod.NAMED_EDITORS.fullmatch(name):
                 wrote = [r for r in self.named_refs(ref, m.group(1)) if who in self.revision_authors(r)]
                 if wrote:
-                    return (f"whoever wrote or changed {self.title(self.records.read(*wrote[0].split('/', 1)))} (in "
-                            f"its {m.group(1).replace('_', ' ')}) does not also do this")
+                    title = self.title(self.records.read(*wrote[0].split('/', 1)))
+                    return ((f"you wrote or changed {title}: " if you else "")
+                            + f"whoever wrote or changed {title} (in its {m.group(1).replace('_', ' ')}) does not "
+                              f"also do this")
             elif m := wfmod.NAMED_MEMBERS.fullmatch(name):
                 rt = self.record_type(ref.split("/", 1)[0])
                 f = rt.field(m.group(1)) if rt else None
@@ -3479,7 +3518,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 rec = rec if rec is not None else (self.records.read(*ref.split("/", 1)) or {})
                 named = [v for got in schema.get(rec, f["path"]) for v in (got if isinstance(got, list) else [got])]
                 if who in {str(v).removeprefix("member:") for v in named if v}:
-                    return f"whoever is on its {f['label'].lower()} does not also do this"
+                    return ((f"{schema.member_fact(f)}: " if you else "")
+                            + f"whoever is on its {f['label'].lower()} does not also do this")
         return None
 
     def revision_authors(self, ref: str, before: int | None = None) -> set[str]:
@@ -3511,7 +3551,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def in_use_version(self, member: dict, ref: str) -> dict | None:
         """While a record is being revised, the last version of it in its lifecycle's ``in_use`` state (the approved
         document staff keep working from). None when the record is in that state now, or never was, or says just
-        what that version said (moved on from it with nothing changed, as a requirement verified after approval)."""
+        what that version said (moved on from it with nothing changed, as a requirement verified after approval). What
+        only a workflow writes (``by = "workflow"``: the verification a requirement stands by, the change that holds
+        it) is the workflow's note on the record, not what was approved, so it is not compared."""
         rt = self.record_type(ref.split("/", 1)[0])
         lc = rt.lifecycle if rt else None
         if not lc or not lc.get("in_use"):
@@ -3519,9 +3561,15 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         rec = self.read_record(member, ref)
         if schema.first(rec, lc["path"]) not in lc.get("revising", []):
             return None  # in use now, or withdrawn (obsolete): nothing older is to be followed
+        noted = [f["path"] for f in rt.fields if f.get("by") == "workflow" and "*" not in f["path"]]
+
+        def said(d: dict) -> str:
+            for p in noted:
+                d = schema.put(d, p, None)
+            return self._own_digest(d)
         for v in self.record_history(member, ref):
             if schema.first(v["data"], lc["path"]) == lc["in_use"]:
-                return None if self._own_digest(v["data"]) == self._own_digest(rec) else v
+                return None if said(v["data"]) == said(rec) else v
         return None
 
     def hand_links(self, member: dict, ref: str) -> dict[str, list[str]]:
@@ -3611,8 +3659,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     # ------------------------------------------------------------------ formatted text and trees of records
     def mention_ref(self, rt: schema.RecordType, target: str) -> str | None:
         """The record a ``[[target]]`` in a record of ``rt`` points at: ``Type/id`` as written (a type above the
-        record's own finds it), or the record of the same family (the types from the top of ``rt``'s chain down)
-        titled ``target`` (case and accents aside). None when there is none: a link not yet made."""
+        record's own finds it), the record of the same family (the types from the top of ``rt``'s chain down)
+        titled ``target`` (case and accents aside), else the record of any type that people name so: its key (DOC-7),
+        its own number or its identifier (SOP-014; :meth:`find_key`). None when there is none: a link not yet made."""
         from .records import fold
         if target.startswith("work:"):
             return None
@@ -3621,7 +3670,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         key = fold(target).strip()
         kin = self._titled_family(rt)
         row = self.db.titles.find_one({"type": {"$in": kin}, "key": key}, sort=[("_id", 1)]) if key else None
-        return row["_id"] if row else None
+        if row:
+            return row["_id"]
+        found = self.find_key(None, target.strip()) if key else None  # linked for everyone; shown to who may read it
+        return (found or {}).get("ref")
 
     def _titled_family(self, rt: schema.RecordType, skip: str | None = None) -> list[str]:
         """The types whose titles a ``[[title]]`` in a record of ``rt`` is looked up among (its family, from the top
@@ -3879,6 +3931,43 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 ok = not (seen and (visibility.withheld(seen) or {}).get("whole"))
             if not ok:
                 problems.append(f"{rt.label}: {rel} names {to}, which is not a record you may read")
+        if problems:
+            raise Invalid(f"the {rt.label.lower()} has problems", problems)
+
+    def _check_people_named(self, member: dict, rt: schema.RecordType, rec: dict, before: dict | None,
+                            run_id: str | None) -> None:
+        """A member field, or a table's member column, names a person: a write by hand (a form, a tool) that adds an
+        agent, a service or the hub's own automation to one is refused, unless the field says an agent may be
+        chosen for it (``agents = true``). Who a workflow writes (a run's write, a ``by = "workflow"`` field, a
+        move's stamp: whoever made the move), what a service writes (an import run by one) and what the record had
+        before are kept; a pack upgrade brings a record in as it was."""
+        if member.get("kind") in ("automation", "service") or getattr(self, "_upgrading", False) or run_id is not None:
+            return
+
+        def named(r, f, col=None):
+            out = []
+            for v in schema.get(r, f["path"]) if r else []:
+                for x in v if isinstance(v, list) else [v]:
+                    if col is not None:
+                        x = x.get(col["name"]) if isinstance(x, dict) else None
+                    if isinstance(x, str) and x:
+                        out.append(x.removeprefix("member:"))
+            return out
+        problems, kinds = [], {"agent": "an agent", "service": "a service", "automation": "the hub's own automation"}
+        for f in rt.fields:
+            if f.get("by") == "workflow":
+                continue
+            cols = ([(c, c["label"]) for c in f.get("columns") or [] if c["type"] == "member"]
+                    if f["type"] == "table" else [(None, f["label"])] if f["type"] == "member" else [])
+            for col, label in cols:
+                if (col or f).get("agents"):
+                    continue
+                had = set(named(before, f, col))
+                for mid in dict.fromkeys(named(rec, f, col)):
+                    m = self.db.members.get(mid) if mid not in had else None
+                    if m and m.get("kind", "person") != "person":
+                        problems.append(f"{label} is for a person: {m.get('name') or mid} is "
+                                        f"{kinds.get(m['kind'], m['kind'])}")
         if problems:
             raise Invalid(f"the {rt.label.lower()} has problems", problems)
 
@@ -4199,6 +4288,23 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if f.get("by") == "workflow" and schema.get(before, f["path"]) != schema.get(after, f["path"]):
                 raise Denied(f"{f['label']} changes only through a workflow (it is not edited by hand)")
 
+    def _moved_fields(self, rt, member: dict, run_id: str | None, before: dict, after: dict) -> None:
+        """A field marked ``by = "move"`` (a decision a later step makes, and signs) is given by the lifecycle move
+        that asks for it, in that move's own write; a workflow step or an import may write it too. A new record or a
+        plain edit that changes it is refused, so what a signed move decided stays as it was signed."""
+        decided = schema.decided_by_move(rt)
+        if not decided or self._by_workflow(member, run_id) or getattr(self, "_upgrading", False):
+            return
+        old = schema.first(before, rt.lifecycle["path"]) if before else None
+        new = schema.first(after, rt.lifecycle["path"])
+        t = rt.transition(old, new) if before and old != new else None
+        said = lambda rec, path: [v for v in schema.get(rec, path) if v not in (None, "", [], {})]
+        for n, moves in decided.items():
+            f = rt.field(n)
+            if said(before, f["path"]) != said(after, f["path"]) and not (t and n in t["asks"]):
+                raise Invalid(f"{f['label']} is given by the move that asks for it ({' or '.join(moves)}), not "
+                              f"written by hand")
+
     def _check_number_kept(self, rt, before: dict | None, after: dict) -> None:
         """A type's own number (``[number]``) is the hub's to give, once: nobody writes it (no person, workflow or
         import), it never changes once given, and a record numbered by its date keeps that date. So no number is ever
@@ -4279,13 +4385,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             return self._unwalked_move_refusal(rt, ref, after, run) if run else None
         how = self.state_move_waited_on(rt, ref, after, t["to"])
         if how == "step" and run:  # the move a person's step makes is that person's: no other run makes it
-            return f"a {label}'s {rt.lifecycle.get('field')} is moved by its own workflow, not by another"
+            return f"only its own workflow moves the {label}'s {rt.lifecycle.get('field')}, not another workflow"
         if how:
             return None
         if run:
-            return f"a {label}'s {rt.lifecycle.get('field')} is moved by its own workflow, not by another"
-        return (f"a {label} is moved by its workflow; it is not waiting for "
-                f"{rt.state_label(t['to']).lower()} now")
+            return f"only its own workflow moves the {label}'s {rt.lifecycle.get('field')}, not another workflow"
+        return (f"its workflow moves it, and is not waiting for it to be moved to "
+                f"“{rt.state_label(t['to'])}” now")
 
     def move_not_open_yet(self, rt, t: dict, rec: dict, member: dict | None, run_id: str | None) -> str | None:
         """Why a person may not make a move yet, or None: a move with ``opens`` waits for a time the record keeps (a
@@ -4530,6 +4636,30 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if any(f["type"] == "markdown" for f in rt.fields):
             self._retitle(rt, rec)
         self._relink(rt, rec)
+        self._renamed(rt, rec, version)
+
+    def _renamed(self, rt: schema.RecordType, rec: dict, version: int) -> None:
+        """When a record is made, or what people name it by changes (its own number, given when it reaches a numbering
+        state; its identifier, a document's number), the records whose text names it so ([[DOC-7]], [[SOP-014]]) link
+        afresh: to it, or no longer."""
+        from .records import fold
+        ref = f"{rt.id}/{rec['id']}"
+        names = set(self.names_of(rt, rec))
+        if version > 1:
+            if not rt.number and not any(f.get("identifier") for f in rt.fields):
+                return  # its key stays what it was given
+            prev = self.db.record_versions.get(f"{ref}@{version - 1}")
+            before = set(self.names_of(rt, (prev or {}).get("data") or {}))
+            if before == names:
+                return
+            names |= before
+        keys = sorted({fold(n).strip() for n in names} - {""})
+        sources = {m["from_ref"] for m in self.db.mention_names.find({"key": {"$in": keys}})} - {ref} if keys else set()
+        for src in sorted(sources):
+            ot, oid = src.split("/", 1)
+            ort, other = self.record_type_for_reading(ot), self.records.read(ot, oid)
+            if ort is not None and other:
+                self._relink(ort, other)
 
     def _retitle(self, rt: schema.RecordType, rec: dict) -> None:
         """Keep the title index; when a record gets a new title (or is created), the records that name the old title
@@ -4599,11 +4729,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if member.get("kind") != "automation":  # an import brings a record in as it was; nobody else stamps one
             self._check_stamps_kept(rt, {}, data)
         self._workflow_fields(rt, member, run_id, {}, data)
+        self._moved_fields(rt, member, run_id, {}, data)
         data = visibility.guard_write(self, member, rt, None, data)  # a field of a class they may not write
         over = overbook.strip() if overbook and overbook.strip() and rt.is_a("Booking") else None
         if over and self.may_overbook(member, rt):
             data = self._overbooked(rt, data, over)
         self._check_refs_readable(member, rt, {"resourceType": rtype, **data}, None)
+        self._check_people_named(member, rt, data, None, run_id)
         self._check_record(rt, {"resourceType": rtype, **data})
         named = self._check_files_named(member, data, None)
         with self.db:  # the clash check and the write are one step: two people booking one time are never both told yes
@@ -4702,6 +4834,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self._check_number_kept(rt, before, after)
             self._check_stamps_kept(rt, before, after)
             self._workflow_fields(rt, member, run_id, before, after)
+            self._moved_fields(rt, member, run_id, before, after)
             after = visibility.guard_write(self, member, rt, before, after)  # untouched: kept; changed: refused
             if rt.part_of and schema.first(before, rt.part_of["path"]) != schema.first(after, rt.part_of["path"]):
                 raise Invalid(f"a {rt.label.lower()} stays part of the record it was made in: "
@@ -4747,7 +4880,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     empty = [rt.field(n)["label"] for n in t.get("requires", [])
                              if blank(schema.first(after, rt.field(n)["path"]))]
                     if empty:
-                        raise Invalid(f"to move a {rt.label.lower()} to {new!r}, fill in {', '.join(empty)}")
+                        raise Invalid(f"to move {schema.with_article(rt.label.lower())} to "
+                                      f"{rt.state_label(new).lower()}, fill in {', '.join(empty)}")
                     after = self.stamped(rt, t, after, _mover or member, _stamp_at)  # before its checks read them
                     why = self.move_check_refusal(rt, ref, t, after)  # the move's own checks, whoever makes it
                     if why:
@@ -4768,6 +4902,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             after = self._take_number(rt, before, after)
             after = self._pinned(rt, before, after, _repin)
             self._check_refs_readable(member, rt, after, before)
+            self._check_people_named(member, rt, after, before, run_id)
             self._check_record(rt, after, before)
             named = self._check_files_named(member, after, before, _files)
             self._check_reversal(rt, before, after)
@@ -4780,6 +4915,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 for a in authors:
                     if a != member.get("id") and not self.may_write(self.member(a), rtype):
                         raise Denied(f"{a} may not write {rtype} records")
+            if ((run_id is not None or member.get("kind") == "automation") and not moved and _signature is None
+                    and not (comment and comment.strip()) and not named and not clashes
+                    and {k: v for k, v in after.items() if k != "meta"} == {k: v for k, v in before.items() if k != "meta"}):
+                return self.redact(member, before)  # a workflow's write that changes nothing writes nothing
             rec = self.records.update(rtype, rid, after)  # a store replaces the record: store what was validated
             for blob in named:
                 self.db.note_file(blob, records=ref)
@@ -4851,7 +4990,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         failed = [c["message"] for c in checks if not schema.check_holds(c, ctx)]
         if not failed:
             return None
-        return f"to move a {rt.label.lower()} to {rt.state_label(t['to']).lower()}: {'; '.join(failed)}"
+        return (f"to move {schema.with_article(rt.label.lower())} to {rt.state_label(t['to']).lower()}: "
+                f"{'; '.join(failed)}")
 
     def _parts_for_check(self, ref: str, pid: str) -> list[dict]:
         """A record's parts of type ``pid`` as a move's check reads them: each ``{record, signed}``, ``signed``
@@ -5260,7 +5400,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             out.append({"seq": e["seq"], "at": e["at"], "by": e["actor"], "name": who["name"] if who else e["actor"],
                         "meaning": sg.get("meaning"), "version": sg.get("version"), "comment": d.get("comment", ""),
                         "outcome": (sg.get("decision") or sg.get("outcome")) if gate else None,
-                        "run": sg.get("run") if gate else None,
+                        "run": sg.get("run") if gate else None, "step": d.get("step") if gate else None,
                         "current": current,
                         "valid": self.track.verify_signature({**e, "data": d})})
         for a in self.db.events.find({"action": "record.attested", "subject": ref}, sort=[("seq", DESC)]):
@@ -5278,7 +5418,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 current = bool(later) and all(v["run_id"] == a["run_id"] for v in later)
             out.append({"seq": g["seq"], "at": g["at"], "by": g["actor"], "name": who["name"] if who else g["actor"],
                         "meaning": sg.get("meaning"), "version": d.get("version"), "comment": gd.get("comment", ""),
-                        "outcome": sg.get("outcome"), "run": a["run_id"], "current": current,
+                        "outcome": sg.get("outcome"), "run": a["run_id"], "step": gd.get("step"), "current": current,
                         "attested": a["seq"], "valid": self.track.verify_signature({**g, "data": gd})})
         out.sort(key=lambda x: x["seq"], reverse=True)
         return out

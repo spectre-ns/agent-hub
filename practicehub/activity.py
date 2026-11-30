@@ -14,8 +14,8 @@ from . import visibility
 from .states import ARRIVE, FAILED
 from .store import ASC
 
-# the worst of several messages first: one not delivered, then one still waiting, ...
-_MESSAGE_ORDER = {"failed": 0, "queued": 1, "sending": 2, "sent": 3, "delivered": 4}
+# the worst of several messages first: one refused, one not delivered, then one still waiting, ...
+_MESSAGE_ORDER = {"refused": -1, "failed": 0, "queued": 1, "sending": 2, "sent": 3, "delivered": 4}
 _UNSENT = ("failed", "queued", "sending")
 
 
@@ -24,7 +24,8 @@ class ActivityMixin:
         """Every move of ``ref`` (over runs about it, of any status), oldest first, each with what it ran::
 
             {"run", "edge", "label", "to", "seq", "at", "who", "after_person",
-             "ran": [{"step", "title", "state", "at", "error", "hidden", "started", "message"}],
+             "ran": [{"step", "title", "state", "at", "error", "hidden", "started", "message", "message_id",
+                      "message_why"}],
              "settled"}
 
         ``label`` is "" when the viewer may not know which way the record left its state (``Viewer.edge_visible``).
@@ -32,8 +33,11 @@ class ActivityMixin:
         or queued or running (a block a worker runs: ``since`` when it began, ``ms`` how long it took). ``who`` is the
         actor id of the event that set the move going (a decision, a completion, ``run.started`` for the start edge,
         an automation's for an automated state). ``after_person`` False: the move followed on from the one before (an
-        automated state's edge); a cascade is a move with it True and the moves after it with it False. A run whose
-        workflow version cannot be read gives no moves."""
+        automated state's edge, or the start edge of a run walking a record's next pass, which follows on from the
+        pass before); a cascade is a move with it True and the moves after it with it False. ``message`` is the
+        status of what the automation queued (the worst, if several): queued, sending, sent, delivered, failed or
+        refused; ``message_id`` that message's outbox number, and ``message_why`` why it failed or was refused, for a
+        viewer who may read the message. A run whose workflow version cannot be read gives no moves."""
         rtype = ref.split("/", 1)[0]
         self.require(viewer, "reader", f"data_class:{self.class_of(rtype)}", f"read {rtype} records")
         view = visibility.Viewer(self, viewer)
@@ -91,11 +95,12 @@ class ActivityMixin:
                     state = "held"
                 else:
                     continue  # skipped (its own when was false), or never to run (the work was cancelled)
-                if state != "done":
-                    settled = False
+                if state != "done" and not (state == "failed" and (steps.get(sid) or {}).get("failed_over")):
+                    settled = False  # (one the record went on without, on_fail, is never run again: settled)
                 output = (run.get("ctx") or {}).get(sid)
                 started = self._started_by_step(viewer, run, output, _action(wf, sid))
-                message = self._message_status(output)
+                msg = self._message_of(viewer, output) or {}
+                message = msg.get("status")
                 if message in _UNSENT or any(s["status"] == "running" for s in started):
                     settled = False
                 ok = view.step_visible(wf, sid)[0]
@@ -110,14 +115,16 @@ class ActivityMixin:
                             "at": mine[-1]["at"] if mine else None,
                             "error": error if ok and not withheld else None, "hidden": not ok,
                             "started": [{k: s[k] for k in ("ref", "run", "readable")} for s in started] if ok else [],
-                            "message": message if ok else None})
+                            "message": message if ok else None, "message_id": msg.get("id") if ok else None,
+                            "message_why": msg.get("why") if ok and not withheld else None})
             # which way a record went is told only to who may see the work that chose it (``Viewer.edge_visible``)
             out.append({"run": run["id"], "edge": edge["id"],
                         "label": (edge.get("label") or edge["id"]) if view.edge_visible(wf, edge["id"]) else "",
                         "to": self._landed(wf, run, every, evs) or edge.get("to"),
                         "seq": start["seq"] if start else 0, "at": start["at"] if start else None,
                         "who": start["actor"] if start else None,
-                        "after_person": not edge.get("from") or not automated.get(edge["from"], False),
+                        "after_person": (not (run.get("ctx") or {}).get("run", {}).get("previous")
+                                         if not edge.get("from") else not automated.get(edge["from"], False)),
                         "ran": ran, "settled": settled})
         return out
 
@@ -191,6 +198,12 @@ class ActivityMixin:
 
     def _message_status(self, output) -> str | None:
         """The status of the messages an automation queued (``message_id``, ``message_ids``), the worst of them."""
+        return (self._message_of(None, output) or {}).get("status")
+
+    def _message_of(self, viewer, output) -> dict | None:
+        """The worst of the messages an automation queued (``message_id``, ``message_ids``): ``{"status", "id",
+        "why"}``, its outbox status and number, and why it failed or was refused (the outbox's note), only for a
+        ``viewer`` who may read the message. None when it queued none."""
         if not isinstance(output, dict):
             return None
         outs = output.get("each") if isinstance(output.get("each"), list) else [output]
@@ -203,9 +216,14 @@ class ActivityMixin:
             row = self.db.outbox.get(oid)
             if row is None:
                 continue
-            st = "failed" if row.get("status") == "refused" else row.get("status")
-            if st in _MESSAGE_ORDER and (worst is None or _MESSAGE_ORDER[st] < _MESSAGE_ORDER[worst]):
-                worst = st
+            st = row.get("status")
+            if st in _MESSAGE_ORDER and (worst is None or _MESSAGE_ORDER[st] < _MESSAGE_ORDER[worst["status"]]):
+                worst = {"status": st, "id": row.get("id", oid), "row": row}
+        if worst is None:
+            return None
+        row = worst.pop("row")
+        why = row.get("note") if worst["status"] in ("failed", "refused") else None
+        worst["why"] = (str(why) if why and viewer is not None and self.may_read_message(viewer, row) else None)
         return worst
 
 

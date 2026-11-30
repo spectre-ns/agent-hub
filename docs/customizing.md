@@ -32,9 +32,9 @@ Everything a practice manager changes day to day is under **Settings**. Nothing 
 
 | Page | Path | What you change there |
 |---|---|---|
-| Practice | `/settings/practice` | the practice's name, contact details and time zone |
+| Practice | `/settings/practice` | the practice's name, contact details and time zone. It also shows the pack it runs (for a custom overlay, the pack it is built on) and why each module is here: the pack builds on it, the overlay adds it, or another module needs it |
 | Team | `/team` | people, agents and services: their roles, sponsors, and an agent's model, skills and risk limit |
-| Modules | `/modules` | which modules are installed |
+| Modules | `/modules` | which modules are installed, each installed one with why it is here |
 | Workflows | `/workflows` | how work moves: draw it in the diagram editor, or edit its TOML |
 | Record types | `/define/types` | what you keep records of: fields, lifecycle states, signature meanings |
 | Record structure | `/define/structure` | what is part of what, and the links between records |
@@ -110,6 +110,29 @@ Useful `[practice]` settings:
 | `shortcuts` | record types listed first in the sidebar; `"start:<workflow>"` puts a workflow on the top bar |
 | `agent_rules` | sentences said to every agent of the practice in its system prompt, such as "You never give tax advice" |
 | `[practice.outbox.<channel>]` | how long a queued message may wait before someone is asked to deliver it by hand |
+| `[practice.<module>]` | what a module the practice runs does for it; see the module's own settings, such as qms's below |
+
+A module's settings sit under its id, so an overlay inherits them with the rest of `[practice]`, and they change by a
+reviewed pack upgrade. The quality module's management reviews count CAPAs and audits; `[[practice.qms.review_figures]]`
+names more records for them to count:
+
+```toml
+[[practice.qms.review_figures]]
+type = "Complaint"
+topic = "complaints"                  # a topic of a review's figures: complaints, regulatory-reporting, product...
+measure = "complaints received"       # its words (else the type's plural): "complaints received in the period"
+# date: the date field that puts a record in the period (else the type's own date, or the day it was made)
+# by: the choice fields to count them by too (else the state each is in now)
+
+[[practice.qms.review_figures]]
+type = "AdverseEventReport"
+topic = "regulatory-reporting"
+measure = "adverse event reports filed"
+date = "submitted_on"                 # a report not yet filed is not counted
+by = ["regulator"]                    # "..., regulator: FDA", by the field's words for each value
+```
+
+A type the practice does not have is passed over. A practice that names none gets the CAPA and audit figures alone.
 
 ## 3. Agents: who they are and what they may do
 
@@ -245,7 +268,14 @@ label = "Sign out"
 ```
 
 Field types are `string`, `text`, `markdown`, `number`, `boolean`, `date`, `datetime`, `choice`, `member`,
-`reference`, `attachment`, `list`, `object` and `json`. A type can extend one of the core's base types
+`reference`, `attachment`, `list`, `object` and `json`. A `markdown` field is formatted text: in it, `[[Its title]]`
+links a record of the same kind by its title, `[[VIS-7]]` any record by its key, and `[[Type/id]]` by its address;
+the record names it back on its Linked tab, and the editor's link box offers both as words are typed. A string field
+people name a record by (a document's number, SOP-014) can say `identifier = true`: `[[SOP-014]]` then links that
+record, and the search box opens it. It need not be unique: of several, the one changed last that the reader may
+find. A `member` field names a person: its picker offers only active people, and a write that puts an agent or a
+service there is refused. Add `agents = true` to a field an agent may be chosen for too (a drafter, say). A type can
+extend one of the core's base types
 (`extends = "Subject"` for whoever the practice serves, `extends = "Booking"` for something on the calendar), so the
 core's pages and every module work with it.
 
@@ -428,6 +458,10 @@ Modules are looked up in `modules/`, or in the directory `PRACTICEHUB_MODULES` n
 A module can also add to a workflow another module owns, with `extends/workflows/<id>.toml`: new states and edges,
 more work on a state, more automations on an edge. It can never change or remove what is there. See "A module adding
 to another module's workflow" in [Writing workflows](workflows.md).
+
+A module can also read settings a practice gives it, under its own id in the practice's `[practice]` table
+(`[practice.visitors]`), the way qms reads `[[practice.qms.review_figures]]` (section 2). Its code reads them from
+`hub.practice`; a practice that sets none gets what the module does by itself.
 
 ## 6. Another kind of business: a pack
 

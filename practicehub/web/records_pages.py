@@ -16,7 +16,7 @@ from .. import pack as packmod
 from .. import export as exportmod
 from .. import schema, visibility
 from ..hub import Conflict, HubError, Denied, Invalid, NotFound
-from .. import decimals
+from .. import clock, decimals
 
 e = html.escape
 SIMPLE, NESTED, SCALAR = schema.FORM_SIMPLE, schema.FORM_NESTED, schema.SCALAR  # what a form can edit
@@ -32,10 +32,12 @@ def ran_summary(ran: list[dict]) -> str:
     held = sum(1 for a in ran if a.get("state") == "held")
     going = sum(1 for a in ran if a.get("state") in ("queued", "running"))
     started = sum(len(a.get("started") or []) for a in ran if not a.get("hidden"))
+    unsent = sum(1 for a in ran if a.get("message") in ("failed", "refused") and not a.get("hidden"))
     parts = ([n(done, "automation", "automations") + " ran"] if done else []) \
         + ([n(going, "automation", "automations") + " under way"] if going else []) \
         + ([n(failed, "automation", "automations") + " did not go through"] if failed else []) \
         + ([n(held, "automation", "automations") + " waiting"] if held else []) \
+        + ([n(unsent, "message", "messages") + " not delivered"] if unsent else []) \
         + ([n(started, "record", "records") + " started"] if started else [])
     return ", ".join(parts) or "Nothing ran"
 
@@ -109,6 +111,30 @@ class _Without:
 
 
 class RecordPages:
+    @staticmethod
+    def refusal_html(error, lead: str = "") -> str:
+        """A refusal in words, as every page that was refused shows it: its message (after ``lead``), then each of
+        the reasons it carries (``HubError.problems``) that is not the message itself, as a list: what was wrong, not
+        only that something was. ``error``: the refusal, or its words."""
+        msg = str(error)
+        probs = list(dict.fromkeys(str(p) for p in (getattr(error, "problems", None) or []) if str(p) not in ("", msg)))
+        return (f"<p>{e(lead)}{e(msg)}</p>"
+                + (f'<ul class="problems">{"".join(f"<li>{e(p)}</li>" for p in probs)}</ul>' if probs else ""))
+
+    def member_choices(self, f: dict, current=None) -> list[dict]:
+        """Whom a member field, or a table's member column, offers: the active people, and the active agents too
+        when the field says an agent may be chosen (``agents = true``); with whoever it names now kept, so a form
+        saved again keeps them. A save that adds anyone else is refused (``Hub._check_people_named``)."""
+        kinds = ("person", "agent") if f.get("agents") else ("person",)
+        out = [m for k in kinds for m in self.hub.members(k) if m["status"] == "active"]
+        have = {m["id"] for m in out}
+        for v in current if isinstance(current, list) else [current]:
+            mid = v.removeprefix("member:") if isinstance(v, str) and v else None
+            if mid and mid not in have and self.hub.db.members.exists({"_id": mid}):
+                out.append(self.hub.member(mid))
+                have.add(mid)
+        return sorted(out, key=lambda m: m["name"].lower())
+
     def record_routes(self, R):
         R("GET", r"/records", self.page_record_types)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)", self.page_records)
@@ -419,15 +445,27 @@ class RecordPages:
         local = getattr(self, "_local", None)
         return getattr(local, "me", None) if local is not None else None
 
-    def start_buttons(self, me, rtype: str, ref: str) -> str:
+    def start_buttons(self, me, rtype: str, ref: str, *, walks: bool | None = None, kind: str = "") -> str:
         """The workflows this member may start about a record of this type: one button each, opening its start
         form in the dialog with the record already chosen. Every page that offers work about a record uses these.
-        A locked record's own workflow is not offered: it is not started again (``Engine.start_over_refusal``)."""
+        A locked record's own workflow is not offered: it is not started again (``Engine.start_over_refusal``).
+
+        ``walks``: True, only the work that walks this record itself and is not its type's own workflow (that one is
+        its moves): offered beside its moves, on the record (making a wiki page a controlled document); False, only
+        the rest (the Work tab's, so the record's page offers each once). ``kind``: the buttons' look (``secondary``)."""
         hub = self.hub
+        rt = hub.record_type(rtype)
+        own = (rt.workflow or {}).get("id") if rt else None
+
+        def walking(wf) -> bool:
+            return bool(wf.record) and not wf.new_record and wf.id != own
+
         return "".join(
-            f'<a class="btn" href="/start/{e(wf.id)}?record={e(urllib.parse.quote(ref, safe=""))}" data-modal>{e(wf.title)}</a>'
+            f'<a class="btn{" " + e(kind) if kind else ""}" href="/start/{e(wf.id)}?record='
+            f'{e(urllib.parse.quote(ref, safe=""))}" data-modal>{e(wf.title)}</a>'
             for wf in (w["workflow"] for w in hub.workflows())
-            if rtype in hub.engine.start_on(wf) and hub.can(me, "starter", f"workflow:{wf.id}")
+            if (walks is None or walking(wf) == walks)
+            and rtype in hub.engine.start_on(wf) and hub.can(me, "starter", f"workflow:{wf.id}")
             and not hub.engine.start_over_refusal(wf, ref))
 
     def record_link(self, ref: str) -> str:
@@ -469,6 +507,12 @@ class RecordPages:
     CARDS = 5   # a single choice of this many or fewer is a row of option cards, not a drop-down
     CHIPS = 12  # a choice of several, of this many or fewer, is a row of chips to tick
 
+    @staticmethod
+    def _sent(name: str) -> str:
+        """An empty value sent with a choice of several, so a form that showed it says so even with none ticked
+        (unticking every one clears the list; a form that did not show it leaves it as it is)."""
+        return f'<input type="hidden" name="{e(name)}" value="">'
+
     def _option_cards(self, f, options: list[tuple[str, str]], chosen: list[str], *, multi: bool = False) -> str:
         """A short choice as option cards (one of them) or chips (several): the native radio or checkbox is kept,
         hidden, for the keyboard, screen readers, ``required`` and posting; the card around it is what shows."""
@@ -478,9 +522,10 @@ class RecordPages:
         if not multi and not f.get("required"):  # an optional choice can be left unset, as the empty option was
             options = [("", "None")] + list(options)
             chosen = chosen or [""]
-        cards = "".join(f'<label class="radio{" multi" if multi else ""}"><input type="{kind}" class="opt-input" '
-                        f'name="{e(name)}" value="{e(v)}"{req}{" checked" if v in chosen else ""}> <span>{e(lbl)}</span></label>'
-                        for v, lbl in options)
+        cards = (self._sent(name) if multi else "") + "".join(
+            f'<label class="radio{" multi" if multi else ""}"><input type="{kind}" class="opt-input" '
+            f'name="{e(name)}" value="{e(v)}"{req}{" checked" if v in chosen else ""}> <span>{e(lbl)}</span></label>'
+            for v, lbl in options)
         group = (f'<fieldset class="choices options"{ids}><legend>{self._label_words(f)}</legend>{cards}</fieldset>')
         if not f.get("help"):
             return group
@@ -492,8 +537,9 @@ class RecordPages:
         return REQ_NOTE if REQ in controls else ""
 
     @staticmethod
-    def _editable(rt) -> list[dict]:
-        return schema.form_fields(rt)
+    def _editable(rt, moves: bool = False) -> list[dict]:
+        """What a form edits; ``moves``: also what a lifecycle move decides (``by = "move"``), for its own screen."""
+        return schema.form_fields(rt, moves=moves)
 
     def _value_html(self, f, rec) -> str:
         vals = [v for v in schema.get(rec, schema.locate(rec, f["path"], f.get("with"))) if v not in (None, "", [], {})]
@@ -503,8 +549,10 @@ class RecordPages:
         for v in vals:
             for item in (v if isinstance(v, list) else [v]):
                 if f["type"] in ("decimal", "number") and decimals.number(item) is not None:
-                    shown = decimals.text(item) if isinstance(item, decimals.Decimal) else str(item)
+                    shown = decimals.words(item) if isinstance(item, decimals.Decimal) else str(item)
                     out.append(e(shown) + (f' <span class="unit">{e(f["unit"])}</span>' if f.get("unit") else ""))
+                elif isinstance(item, bool):  # a yes or no, in words
+                    out.append("Yes" if item else "No")
                 elif f["type"] == "attachment" and isinstance(item, dict):
                     out.append(self._attachment_html(rec, item))
                 elif f["type"] == "markdown" and isinstance(item, str):
@@ -558,7 +606,7 @@ class RecordPages:
             if c["type"] in ("choice", "boolean", "member"):
                 opts = ([(str(x), self._choice_label(c, x)) for x in c["choices"]] if c["type"] == "choice" else
                         [("true", "Yes"), ("false", "No")] if c["type"] == "boolean" else
-                        [(m["id"], m["name"]) for m in self.hub.members() if m["status"] == "active"])
+                        [(m["id"], m["name"]) for m in self.member_choices(c, v)])
                 cur = "" if v is None else ("true" if v is True else "false" if v is False else
                                             str(v).removeprefix("member:"))
                 return (f'<select name="{e(n)}"{lab}><option value=""></option>' + "".join(
@@ -649,16 +697,14 @@ class RecordPages:
                     f'<button class="btn subtle">Use version {e(str(now))}</button></form>')
         return out
 
-    @staticmethod
-    def _datetime_words(v: str) -> str:
-        """A stored date and time in words: Sun 22 Nov 2026, 09:44 (as kept; one with a zone in local time)."""
+    def _datetime_words(self, v: str) -> str:
+        """A stored date and time in words: Sun 22 Nov 2026, 09:44 (as kept; one with a zone in the practice's)."""
         from datetime import datetime
         try:
             d = datetime.fromisoformat(v.replace("Z", "+00:00"))
         except ValueError:
             return ""
-        if d.tzinfo is not None:
-            d = d.astimezone()
+        d = clock.local(d, self.hub.engine.zone())
         return f"{d:%a} {d.day} {d:%b %Y}, {d:%H:%M}"
 
     @staticmethod
@@ -777,6 +823,28 @@ class RecordPages:
                        for k, v in shown.items())
         return f"<div class='kv'>{rows}</div>"
 
+    def record_words_html(self, rec) -> str:
+        """A whole record in words, as its Details tab says it (a peek at it, what a step reads): its state, and each
+        field that holds something by its label, a reference by its title, a member by name, a choice in words. A
+        field of a class the reader may not read is not there; a value of no known type is said as ``_plain_html``."""
+        rt = self.hub.record_type_for_reading(rec.get("resourceType") or "") if isinstance(rec, dict) else None
+        if rt is None:
+            return self._plain_html(rec)
+        unseen = visibility.hidden_fields(self.hub, self.reader(), rt)
+        lc = rt.lifecycle
+        st = schema.first(rec, lc["path"]) if lc else None
+        lf = rt.field(lc["path"]) if lc else None  # its state, by its field's own name (a lab result's Review)
+        rows = [((lf or {}).get("label") or "Status", e(rt.state_label(st)))] if st else []
+        for f in rt.fields:
+            if (f.get("show", True) is False or f.get("advanced") or f in unseen or (lc and f["path"] == lc["path"])
+                    or (f["type"] == "list" and any(g["path"] == f["path"] + ".*" for g in rt.fields))
+                    or not self._has_value(f, rec)):
+                continue
+            rows.append((f["label"], self._value_html(f, rec)))
+        if not rows:
+            return "<p class='muted'>Nothing filled in.</p>"
+        return "<div class='kv'>" + "".join(f"<div><span class='muted'>{e(lbl)}:</span> {v}</div>" for lbl, v in rows) + "</div>"
+
     def _flat(self, v) -> str:
         if isinstance(v, dict):
             if schema.ref_of(v):
@@ -794,8 +862,30 @@ class RecordPages:
             return typed
         if "*" in targets and "/" in typed and self.hub.record_type(typed.split("/", 1)[0]):
             return typed  # a reference to any record: its address, of a type the hub has
+        if "*" in targets:  # any record: picked from the suggestions ("its title · its key"), or its key typed
+            me = getattr(getattr(self, "_local", None), "me", None)
+            tail = typed.rsplit(" · ", 1)[1].strip() if " · " in typed else typed
+            if "/" in tail and self.hub.record_type(tail.split("/", 1)[0]):
+                return tail
+            hit = self.hub.find_key(me, tail) if me is not None else None  # None would be the hub's unchecked lookup
+            if hit and hit.get("ref"):
+                return hit["ref"]
         if all(t == "*" for t in targets):
-            raise Invalid(f"{f['label']}: {typed!r} is not a record's address (Type/id, as its page's address ends)")
+            if str(f.get("path") or "").endswith(".*") or not typed:
+                raise Invalid(f"{f['label']}: {typed!r} is not a record's address (Type/id, as its page's address "
+                              f"ends) or key")
+            # one record, by its name: found among the records the member reads, of any type
+            words = re.split(r" \(| · ", typed, maxsplit=1)[0].strip()
+            found = self.hub.search_records(getattr(getattr(self, "_local", None), "me", None), None, limit=50,
+                                            text=words)
+            exact = [r for r in found if words.lower() == self.hub.title(r).strip().lower()]
+            hits = list(dict.fromkeys(f"{r['resourceType']}/{r['id']}" for r in (exact or found)))
+            if len(hits) == 1:
+                return hits[0]
+            raise Invalid(f"{f['label']}: " + (f"no record is called {typed!r}: type its name or key, or pick one of "
+                                               f"those suggested" if not hits else
+                                               f"{len(hits)} records are called {typed!r}: type its key, or pick it "
+                                               f"from those suggested"))
         hits = []
         if " · " in typed:  # picked from the suggestions: the id after the dot decides
             rid = typed.rsplit(" · ", 1)[1].strip()
@@ -846,6 +936,32 @@ class RecordPages:
             return (self.hub.title(self.hub.records.read(t, rid) or {}) or r) if self._may_read(me, t) else r
         return [(r, shown(r)) for r in refs if r not in have] + options, many
 
+    def _any_record_input(self, f, name: str, refs: list[str], me) -> str:
+        """A reference to one record of any type (what an enquiry became): a search box suggesting the records the
+        member reads, each as its title, its type and its key (or address). Saving finds the one picked, a key typed
+        (CLI-3), an address (Type/id) or a name that only one record has."""
+        def tag(r: dict) -> str:
+            ref = f"{r['resourceType']}/{r['id']}"
+            rt = self.hub.record_type(r["resourceType"])
+            return (f"{self.hub.title(r) or ref}" + (f" ({rt.label})" if rt else "")
+                    + f" · {self.hub.key_of(ref) or ref}")
+        found = [r for r in self.hub.search_records(me, None, limit=PICK)
+                 if r.get("resourceType") and r.get("id")]
+        cur = ""
+        if refs:
+            t, _, rid = refs[0].partition("/")
+            rec = self.hub.records.read(t, rid) if self.hub.record_type(t) and self._may_read(me, t) else None
+            cur = tag(rec) if rec else refs[0]
+        dl = f"dl-{abs(hash(name)) % 10**8}"
+        req = " required" if f.get("required") else ""
+        cid, ids = self._control_id(name, True)
+        ctl = (f'<input name="{e(name)}"{ids} list="{dl}" value="{e(cur)}" autocomplete="off"{req} '
+               f'placeholder="type a name or key"><datalist id="{dl}">'
+               + "".join(f'<option value="{e(tag(r))}">' for r in found) + '</datalist>')
+        helps = ([f["help"]] if f.get("help") else []) + [
+            "Type a name or key; recent records are suggested, and any record you read can be found."]
+        return self._labelled(f, ctl, cid, helps)
+
     def _input(self, f, rec, me) -> str:
         """A form control for a field, filled from the record (none for a field of a class they may not write)."""
         if not visibility.may_field(self.hub, me, f, write=True):
@@ -859,9 +975,12 @@ class RecordPages:
         if f["type"] == "table":
             return self._table_grid(f, vals[0] if vals else [], me)
         if f["type"] == "reference":
-            refs = [schema.ref_of(v) for v in vals if schema.ref_of(v)]
-            multi = f["path"].endswith(".*")
-            if all(t == "*" for t in f["target"]):  # any record: nothing to list, so its address is typed
+            # a list field (list = true) holds its references as one list; a path through a list (x.*) one each
+            refs = [schema.ref_of(x) for v in vals for x in (v if isinstance(v, list) else [v]) if schema.ref_of(x)]
+            multi = f["path"].endswith(".*") or bool(f.get("list"))
+            if all(t == "*" for t in f["target"]) and not multi:
+                return self._any_record_input(f, name, refs, me)
+            if all(t == "*" for t in f["target"]):  # any records, several: their addresses are typed
                 req = " required" if f.get("required") else ""
                 cid, ids = self._control_id(name, True)
                 ctl = (f'<input name="{e(name)}"{ids} value="{e(", ".join(refs))}" autocomplete="off" '
@@ -893,8 +1012,9 @@ class RecordPages:
                            for v, lbl in options)
             req = " required" if f.get("required") else ""
             cid, ids = self._control_id(name, bool(f.get("help")))
-            ctl = (f'<select name="{e(name)}"{ids}{" multiple size=4" if multi else ""}{req}>'
-                   f'{"" if multi else "<option value=></option>"}{opts}</select>')
+            ctl = (self._sent(name) if multi else "") + (
+                f'<select name="{e(name)}"{ids}{" multiple size=4" if multi else ""}{req}>'
+                f'{"" if multi else "<option value=></option>"}{opts}</select>')
             return self._labelled(f, ctl, cid, [f["help"]] if f.get("help") else [])
         val = vals[0] if vals else None
         if self._as_json(f, val):  # structured values are edited as JSON, never as Python's repr
@@ -923,6 +1043,8 @@ class RecordPages:
         if f["type"] == "markdown":  # the editor starts from the text as its reader sees it, and offers the titles
             rt = self.hub.record_type((rec or {}).get("resourceType", "")) if rec else None
             spec["_start"] = self.markdown_html(str(val or ""), rec if rt else None, me)
+            if rt:
+                spec["_type"] = rt.id
             if rt and self._may_read(me, rt.id):
                 spec["_titles"] = sorted({self.hub.title(r) for r in self.hub.records.search(rt.id, limit=300)})
         return self._field(spec, choices, val)
@@ -934,7 +1056,7 @@ class RecordPages:
         named = {n for t in screen for n in t["fields"]} if screen is not None else None
         hidden = {f["name"] for f in visibility.hidden_fields(self.hub, me, rt, write=True)}
         return [f for f in rt.fields if f["type"] == "attachment" and SIMPLE.fullmatch(f["path"])
-                and f.get("show", True) is not False and f.get("by") != "workflow" and f["name"] not in hidden
+                and f.get("show", True) is not False and schema.written_by(rt, f) == "anyone" and f["name"] not in hidden
                 and (named is None or f["name"] in named)]
 
     def _new_files_html(self, rt, me, kept: dict | None) -> str:
@@ -1047,12 +1169,18 @@ class RecordPages:
         """A form value as the field's type; None clears it."""
         if f["type"] == "reference":
             vals = raw if isinstance(raw, list) else [raw]
-            if all(t == "*" for t in f["target"]):  # addresses typed into one box, several to it
+            if all(t == "*" for t in f["target"]) and (f["path"].endswith(".*") or f.get("list")):  # typed, several
                 vals = [x for v in vals if v for x in re.split(r"[,\s]+", str(v)) if x]
-            vals = [self._resolve_ref(f, v) for v in vals if v]
-            if f["path"].endswith(".*"):
+            vals = list(dict.fromkeys(self._resolve_ref(f, v) for v in vals if v))
+            if f["path"].endswith(".*") or f.get("list"):
                 return vals
             return vals[-1] if vals else None
+        if f.get("list") and f["type"] not in ("list", "table", "object", "json"):
+            # a list of members, choices or values: every one sent (ticked, picked, or a line each), not the last
+            sent = [x.strip() for v in (raw if isinstance(raw, list) else [raw]) if v not in (None, "")
+                    for x in str(v).splitlines() if x.strip()]
+            one = {**f, "list": False}
+            return list(dict.fromkeys(v for v in (self._coerce(one, x) for x in sent) if v not in (None, "")))
         raw = raw[-1] if isinstance(raw, list) else raw  # a checked box sends "false" then "true"
         if raw in (None, ""):
             return None
@@ -1096,7 +1224,7 @@ class RecordPages:
                     raise
                 return False, None
         data = {}
-        fields = self._editable(rt)
+        fields = self._editable(rt, moves=only is not None)  # ``only``: a move's screen, which gives what it decides
         if only is None and op is not None and rt.screen(op) is not None:
             only = [n for t in rt.screen(op) for n in t["fields"]]
             if op == "edit":
@@ -1315,7 +1443,7 @@ class RecordPages:
             if (f["type"] == "reference" and not f["path"].endswith(".*") and isinstance(got, str)
                     and got.split("/", 1)[0] in self.hub.concrete(f["target"]) and not (kept or {}).get(f["path"])):
                 seed = schema.put({"resourceType": rtype, **(seed or {})}, f["path"], {"reference": got})
-        err = f'<div class="flash error" role="alert"><p>{e(str(error))}</p></div>' if error else ""
+        err = f'<div class="flash error" role="alert">{self.refusal_html(error)}</div>' if error else ""
         crumbs = [("/records", "Records"), (f"/records/{rtype}", rt.plural), (None, "Create")]
         skip, own, cancel, back = (), "", f"/records/{e(rtype)}", '<a class="btn subtle back" href="/start" data-modal>← Back</a>'
         if rt.part_of:  # a part is added to its owner: which one, first
@@ -1366,7 +1494,7 @@ class RecordPages:
             return seed
         copy = {k: v for k, v in src.items() if k not in ("id", "meta")}
         for f in rt.fields:
-            if f.get("by") == "workflow" or (rt.lifecycle and f["path"] == rt.lifecycle["path"]) \
+            if schema.written_by(rt, f) != "anyone" or (rt.lifecycle and f["path"] == rt.lifecycle["path"]) \
                     or f["type"] == "attachment":
                 copy = schema.put(copy, f["path"], None)
         for key in rt.unique:
@@ -1619,10 +1747,11 @@ class RecordPages:
                 "normal" if s in ("normal", "low", "n", "routine") else "abnormal")
         return f'<span class="flag flag-{tone}">{e(str(v))}</span>'
 
-    @staticmethod
-    def _day(v) -> str:
+    def _day(self, v) -> str:
+        """A record's date in a row: a day as it is; a time as the practice reads it (one the hub kept as an
+        instant, in its zone)."""
         v = str(v or "")
-        return v[:16].replace("T", " ") if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d.*", v) else v[:10]
+        return clock.shown(v, self.hub.engine.zone()) if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d.*", v) else v[:10]
 
     def _owner_field(self, rt) -> dict | None:
         return rt.field(rt.part_of["field"]) if rt.part_of else None
@@ -1645,9 +1774,9 @@ class RecordPages:
                         f'</a></td><td class="muted nowrap"></td><td colspan=2><span class="loz moved">Withheld'
                         f'</span></td></tr>')
             look = (f'<details class="peek"><summary><span class="visually-hidden">Read this {e(lower)} here'
-                    f'</span></summary>{self._plain_html(r)}</details>' if peek else "")
+                    f'</span></summary>{self.record_words_html(r)}</details>' if peek else "")
             return (f'<tr><td class="t"><a href="{e(self.record_href(ref))}">{e(self.hub.title(r, seen=True))}</a>{look}</td>'
-                    f'<td class="muted nowrap">{e(self._day(schema.record_date(rt, r)))}</td>'
+                    f'<td class="muted nowrap">{e(self._day(schema.record_date(rt, r)) if rt.date else "")}</td>'
                     f'<td>{self._status_of(rt, r)}</td><td>{self._flag_of(rt, r)}</td></tr>')
         return ('<div class="tablewrap"><table class="parts"><tr><th>' + e(rt.label) + '</th><th>Date</th>'
                 '<th>Status</th><th><span class="visually-hidden">Flag</span></th></tr>'
@@ -1819,7 +1948,7 @@ class RecordPages:
         p = hub.redact(me, hub.records.read(*ref.split("/", 1)))
         if not p:
             return ""
-        facts = "".join(f'<div><dt>{e(self.human(k))}</dt><dd>{self._fact_html(v)}</dd></div>'
+        facts = "".join(f'<div><dt>{e(self.fact_label(k))}</dt><dd>{self._fact_html(v)}</dd></div>'
                         for k, v in hub.facts(p).items() if v not in (None, ""))
         name = (f'<h1 class="name">{e(hub.short_title(p))}</h1>' if heading else
                 f'<p class="name"><a href="{e(self.record_href(ref))}">{e(hub.short_title(p))}</a></p>')
@@ -1888,7 +2017,6 @@ class RecordPages:
         word = self.subj["label"].lower() if self.is_subject_type(subject.split("/")[0]) else "subject"
         over = info.get("override")
         if over:
-            from .. import clock
             until = clock.shown(over["until"], self.hub.engine.zone())[11:16]  # practice time, as the hub shows times
             return (f'<div class="flash warning restriction" role="status" id="override-banner">'
                     f'<h2>Emergency access: you are seeing information this {e(word)} asked to have withheld</h2>'
@@ -2048,7 +2176,7 @@ class RecordPages:
         editing = tab == "details" and editable and bool(req["query"].get("edit"))
         typed = (kept or {}).get("_typed") if editing else None  # a refused edit: what was typed, not what is saved
         shown = typed or rec
-        refused = (f'<div class="flash error" role="alert"><p>{e(str(error))}</p></div>'
+        refused = (f'<div class="flash error" role="alert">{self.refusal_html(error)}</div>'
                    if editing and error else "")
         is_page = rt.layout == "page"
         edit_btn = (f'<a class="btn secondary" href="{url}/export" data-modal>Export</a>' if not editing else "") + (
@@ -2148,7 +2276,7 @@ class RecordPages:
                 f'<tr><td>{work_name(r)}</td><td>{self._loz(self.RUN_STATUS, r["status"])}</td>'
                 f'<td class="muted">{self._at(r["created_at"])}</td></tr>' for r in runs)
                 + "</table></div>") if runs else "<p class='muted'>No work about this record.</p>")
-            starts = self.start_buttons(me, rtype, ref)
+            starts = self.start_buttons(me, rtype, ref, walks=False)  # the work walking it is beside its moves
             if starts:
                 main.append(f"<div class='starts' role='group' aria-label='Start work'>{starts}</div>")
 
@@ -2336,13 +2464,24 @@ class RecordPages:
         other = self.hub.record_type(t)
         return f' <span class="kind-badge">{e(other.label if other else t)}</span>' if other else ""
 
+    def _signed_outcome(self, s: dict) -> str:
+        """The way a signed decision went, in words: on a workflow written as states and edges, its edge's label
+        ("Report and close"), never its id; else the outcome made readable."""
+        run = self.hub.db.runs.get(s.get("run")) if s.get("run") else None
+        try:
+            wf = self.hub.workflow(run["workflow_id"], run["version"])[0] if run else None
+        except Exception:  # noqa: BLE001 - a workflow since removed: the outcome as it was recorded
+            wf = None
+        step = next((x for x in (wf.steps if wf else []) if x.id == s.get("step")), None)
+        return self.outcome_word(step, s["outcome"]) if step else self.human(s["outcome"])
+
     def _signatures_panel(self, me, rt, rec, ref, st, kept: dict | None = None, error: Exception | None = None) -> str:
         kept = kept or {}
         hub = self.hub
         sigs = hub.signatures(me, ref)
         def row(s):
-            decided = (f' <span class="loz">{e(s["outcome"])}</span> <a href="{e(self.run_href(s["run"]))}">in the work</a>'
-                       if s.get("outcome") else "")
+            decided = (f' <span class="loz">{e(self._signed_outcome(s))}</span> '
+                       f'<a href="{e(self.run_href(s["run"]))}">in the work</a>' if s.get("outcome") else "")
             covers = ('<span class="loz success">current</span>' if s["current"]
                       else '<span class="loz moved">earlier version</span>')
             if not s["valid"]:
@@ -2358,7 +2497,7 @@ class RecordPages:
         if me["kind"] != "person":
             out.append("<p class='muted'>Only people sign records.</p>")
             return "".join(out)
-        open_work = [r for r in hub.engine.runs(mentions=ref, status="running") if not r.get("resting")]
+        open_work = [r for r, _ in self.open_runs(me, ref) if not r.get("resting")]  # its own, not what read it
         if open_work:
             out.append('<div class="flash warning"><p><b>There is open work on this record.</b> A review, decision or '
                        'approval is made in that work, not by signing here: a signature on the record does not '
@@ -2389,8 +2528,8 @@ class RecordPages:
                        'of your own; it is recorded and bound to this version, and it starts no work.</p>'
                        '<label>What your signature means *<input name="meaning" required value="'
                        + e(str(kept.get("meaning", ""))) + '"></label>')
-        err = (f'<div class="error" role="alert"><p>Not signed: {e(str(error))}</p><p>What you typed is kept below.</p>'
-               f'</div>' if error is not None else "")
+        err = (f'<div class="error" role="alert">{self.refusal_html(error, "Not signed: ")}<p>What you typed is kept '
+               f'below.</p></div>' if error is not None else "")
         out.append(f'<h2>Sign this version</h2>{err}<form method="post" action="/records/{e(rt.id)}/{e(rec["id"])}/sign" '
                    f'class="card stack"><input type="hidden" name="seen" value="{hub._record_digest(rec)}">{meaning}<label>Comment<textarea name="comment" rows="2">{e(str(kept.get("comment", "")))}</textarea></label>'
                    f'<p class="sign">Signing is your electronic signature. It covers this version of the record; if the '
@@ -2467,9 +2606,7 @@ class RecordPages:
         url = e(self.record_href(ref)) if rt.part_of else f"/records/{e(rtype)}/{e(rid)}"
         err = ""
         if error is not None:
-            probs = getattr(error, "problems", None) or []
-            err = (f'<div class="flash error" role="alert"><p>{e(str(error))}</p>'
-                   + (f'<ul>{"".join(f"<li>{e(p)}</li>" for p in probs)}</ul>' if probs else "") + "</div>")
+            err = f'<div class="flash error" role="alert">{self.refusal_html(error)}</div>'
         choices = self._link_choices(me, rt, ref, x)
         cur = str(k.get("to") or "")
         if choices:
@@ -2546,7 +2683,7 @@ class RecordPages:
         return self._move_page(req, rt, rec, req["query"].get("to", ""),
                                back=self.safe_back(req["query"].get("_back")))
 
-    def _move_page(self, req, rt, rec, to: str, *, form: dict | None = None, problem: str = "", back: str = ""):
+    def _move_page(self, req, rt, rec, to: str, *, form: dict | None = None, problem="", back: str = ""):
         """The screen of the move to ``to`` (``Hub.transition_screen``): the fields it asks for with what they hold
         now (what was typed, after a refusal), the required ones marked, a comment, and for a signed move the meaning
         signed with a confirmation. A move the member may not make says why, and has no form."""
@@ -2564,8 +2701,8 @@ class RecordPages:
             if no is None:
                 raise Invalid(f"{a_an(rt.label.lower())} does not move to {rt.state_label(to).lower()} from "
                               f"{rt.state_label(screen['state']).lower()}")
-            body = (f'<div data-modal-body>' + (f'<div class="flash error" role="alert"><p>{e(problem)}</p></div>'
-                                                 if problem else "")
+            body = (f'<div data-modal-body>' + (f'<div class="flash error" role="alert">{self.refusal_html(problem)}'
+                                                 f'</div>' if problem else "")
                     + f'<p>{e(hub.short_title(rec))} is {here}. You may not move it to '
                     f'{self._state_loz(to, rt)}: {e(no["why"])}.</p><div class="filters"><a class="btn secondary" '
                     f'href="{e(back or url)}" data-modal-close>Back</a></div></div>')
@@ -2575,7 +2712,7 @@ class RecordPages:
         shown = rec
         if form is not None:  # after a refusal: what the member typed, not what is saved
             shown = self._typed(rt, form, before=rec, only=names)
-        editable = {f["name"] for f in self._editable(rt)}
+        editable = {f["name"] for f in self._editable(rt, moves=True)}
         inputs = "".join(self._input({**rt.field(a["name"]), "required": a["required"]}, shown, me)
                          for a in m["asks"] if a["name"] in editable)  # in the transition's order
         asked = {a["label"] for a in m["asks"]}
@@ -2597,7 +2734,7 @@ class RecordPages:
                     f'<label class="check"><input type="checkbox" name="_sign_ok" value="1" required{ticked}> '
                     f'I have read it, and I sign it “{e(m["sign"])}”</label>{self._sign_prompt(me)}'
                     f'<input type="hidden" name="_seen" value="{e(hub._record_digest(raw))}"></div>')
-        err = f'<div class="flash error" role="alert"><p>{e(problem)}</p></div>' if problem else ""
+        err = f'<div class="flash error" role="alert">{self.refusal_html(problem)}</div>' if problem else ""
         ver = e(str((rec.get("meta") or {}).get("versionId", "")))
         said = self.move_confirm(rt, t, rec) if t else ""  # what follows the move, as the type says it
         does = (f'<p class="muted">This is the step “{e(m["does"])}”.</p>' if m.get("does") else "")
@@ -2660,7 +2797,7 @@ class RecordPages:
         st, to = schema.first(rec, rt.lifecycle["path"]), f.get("to", "")
         t = rt.transition(st, to)
         asked = t["asks"] if t else []
-        needed = hub.move_assignments(ref, to) if t else []  # who does the work it sets going: chosen on its screen
+        needed = hub.move_assignments(ref, to, me) if t else []  # who does the work it sets going: chosen on its screen
         screened = bool(t and (asked or t["comment"] or t.get("sign") or t["requires"] or needed))
         back = self.safe_back(f.get("_back"))  # from a board: back to it
         if f.get("_ask") and screened and t["by"] != "workflow":
@@ -2691,7 +2828,7 @@ class RecordPages:
         except (Denied, Invalid) as exc:
             code = 409 if isinstance(exc, Conflict) else 403 if isinstance(exc, Denied) else 422
             if f.get("_screen") or screened:  # the move's screen again, saying why, typed kept
-                raise Rendered(code, self._move_page(req, rt, rec, to, form=f, problem=str(exc), back=back)) from None
+                raise Rendered(code, self._move_page(req, rt, rec, to, form=f, problem=exc, back=back)) from None
             if back:  # from a board: why, in the dialog, the card back where it was
                 raise self.refused_move(req, hub.title(rec), exc, back) from None
             page = self.page_record({**req, "query": {}, "_work": {"error": exc}}, rtype, rid)
@@ -2755,6 +2892,9 @@ class RecordPages:
         v = hub.view(vid)
         if v is None:
             raise NotFound(f"there is no view {vid}")
+        why = hub.view_refusal(me, v)  # its roles keep it from others by its address too, not only in the sidebar
+        if why:
+            raise Denied(why)
         out = [f"<p class='muted'>{e(v.summary)}</p>"] if v.summary else []
         if v.of:  # a view of one record: which one, and over what days
             out.append(self.view_of_html(req, me, v, req["query"].get("of") or None))
@@ -2828,7 +2968,7 @@ class RecordPages:
         if w["kind"] == "tree":
             items = "".join(
                 f'<li style="--depth:{d}"><a href="{e(self._view_href(w, r))}">{e(hub.title(r))}</a>'
-                + "".join(f' <span class="muted">{e(str(x))}</span>' for x in
+                + "".join(f' <span class="muted">{e(self._cell_words(x))}</span>' for x in
                           (w["value"](r, c["path"]) for c in w["columns"]) if x not in (None, ""))
                 + "</li>" for d, r in w["tree"])
             return f"<div class='section'>{head}" + (f"<ul class='tree'>{items}</ul>" if items else
@@ -2864,7 +3004,7 @@ class RecordPages:
                 f'<section class="col" data-col="{e(k)}" aria-label="{e(self._state_words(srt, k))}"><header>'
                 f'<span class="col-name">{e(self._state_words(srt, k))}</span>'
                 f'<span class="n">{counts[k]}</span></header>'
-                + "".join(self._view_tile(w, r, moving, back) for r in rows) + "</section>"
+                + "".join(self._view_tile(w, r, moving, back, me) for r in rows) + "</section>"
                 for k, rows in groups.items())
             return (f"<div class='section'>{head}<div class='board'>{cols or '<p class=muted>Nothing yet.</p>'}"
                     f"</div></div>")
@@ -2872,7 +3012,7 @@ class RecordPages:
         if w["kind"] == "list":
             items = "".join(
                 f'<li>{self._view_cell(w, r, cols[0], True)}'
-                + "".join(f' <span class="muted">{e(str(x))}</span>' for x in
+                + "".join(f' <span class="muted">{e(self._cell_words(x))}</span>' for x in
                           (w["value"](r, c["path"]) for c in cols[1:]) if x not in (None, ""))
                 + "</li>" for r in w["rows"])
             return f"<div class='section'>{head}" + (f"<ul class='dash-list'>{items}</ul>" if items else
@@ -2892,9 +3032,22 @@ class RecordPages:
             return self.record_href(r["record"])
         return f"/items/{r['id']}" if w["source"] == "items" else self.run_href(r)
 
+    def _cell_words(self, v) -> str:
+        """A view's value as a person reads it: Yes or No, a number as written (200, 12.30), a time the hub kept in
+        the practice's zone (the track keeps instants in UTC)."""
+        if v is None:
+            return ""
+        if isinstance(v, bool):
+            return "Yes" if v else "No"
+        if isinstance(v, decimals.Decimal):
+            return decimals.words(v)
+        if isinstance(v, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d.*", v):
+            return clock.shown(v, self.hub.engine.zone())
+        return str(v)
+
     def _view_cell(self, w, r, c, first) -> str:
         val = w["value"](r, c["path"])
-        text = e("" if val is None else str(val))
+        text = e(self._cell_words(val))
         return f'<a href="{e(self._view_href(w, r))}">{text or e(r.get("id", ""))}</a>' if first else text
 
     def _board_moves(self, me, w):
@@ -2908,13 +3061,15 @@ class RecordPages:
             return None
         return rt
 
-    def _record_moves(self, rt, rec) -> dict:
-        """Where a record's card may go: the moves its page offers a person (not those only a workflow makes);
-        one that asks for fields or a comment opens its transition screen."""
-        st = schema.first(rec, rt.lifecycle["path"])
+    def _record_moves(self, rt, rec, me) -> dict:
+        """Where a record's card may go: the moves its page offers this member now (``Hub.move_options``: the
+        record page's reasons; not those only a workflow makes, which its step's form makes); one that asks for
+        fields or a comment opens its transition screen."""
+        raw = self.hub.records.read(rt.id, rec["id"]) or rec
         out = {}
-        for t in rt.lifecycle.get("transition", []):
-            if t["by"] == "workflow" or t["to"] == st or not schema.leaves(rt.lifecycle, t, st) or t["to"] in out:
+        for o in self.hub.move_options(me, rt, f"{rt.id}/{rec['id']}", raw):
+            t = o["t"]
+            if o["why"] or t["by"] == "workflow" or t["to"] in out:
                 continue
             asks = bool(t["asks"] or t["comment"])
             out[t["to"]] = {"how": "screen" if asks else "post",
@@ -2924,17 +3079,17 @@ class RecordPages:
                                         + urllib.parse.urlencode({"to": t["to"]})} if asks else {})}
         return out
 
-    def _view_tile(self, w, r, moving=None, back: str = "") -> str:
+    def _view_tile(self, w, r, moving=None, back: str = "", me=None) -> str:
         cols = w["columns"] or [{"label": "Title", "path": "title"}]
         first = w["value"](r, cols[0]["path"])
-        rest = " · ".join(str(x) for x in (w["value"](r, c["path"]) for c in cols[1:]) if x not in (None, ""))
-        inner = (f'<div class="t">{e(str(first or r.get("id", "")))}</div>'
+        rest = " · ".join(self._cell_words(x) for x in (w["value"](r, c["path"]) for c in cols[1:]) if x not in (None, ""))
+        inner = (f'<div class="t">{e(self._cell_words(first) or r.get("id", ""))}</div>'
                  + (f'<div class="about">{e(rest)}</div>' if rest else ""))
         if not moving:
             return self.board_card(inner, self._view_href(w, r), "", "", "", {}, "", {})
         ver = str((r.get("meta") or {}).get("versionId", ""))
         return self.board_card(inner, self._view_href(w, r), "", f"{moving.id}/{r['id']}", str(first or r["id"]),
-                               self._record_moves(moving, r), f"/records/{moving.id}/{r['id']}/move",
+                               self._record_moves(moving, r, me), f"/records/{moving.id}/{r['id']}/move",
                                {"_version": ver, "_back": back, "_ask": "1"})
 
     # ------------------------------------------------------------------------------------------ modules
@@ -2942,6 +3097,7 @@ class RecordPages:
         me, hub = req["me"], self.hub
         installed = hub.installed_modules()
         may = me["kind"] == "person" and hub.is_policy_owner(me)
+        reasons = self.module_reasons()  # why each installed one is here: the pack, its overlay, another module
         rows = []
         for d in sorted(packmod.MODULES_DIR.glob("*/module.toml")):
             try:  # read what it says it is; its code is not run to list it
@@ -2968,6 +3124,8 @@ class RecordPages:
                 act = f'<span class="muted">{e("; ".join(why))}</span>'
             else:
                 act = f'<a class="btn" href="/modules/{e(m.id)}">Review and install</a>'
+            if m.id in reasons:
+                act += f'<br><span class="muted module-why">{e(reasons[m.id][1][0].upper() + reasons[m.id][1][1:])}</span>'
             adds = sorted(m.type_sources) + [f"+ {did}" for (_, did) in m.extensions]
             rows.append(f'<tr><td><b>{e(m.practice.get("name", m.id))}</b><br><span class="muted">{e(m.id)} '
                         f'v{e(str(m.version))}</span></td><td>{e(m.practice.get("summary", ""))}</td>'

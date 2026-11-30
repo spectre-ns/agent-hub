@@ -247,7 +247,8 @@ class CatalogMixin:
     def _with_workflow_moves(self, rt, row: dict):
         """A type whose workflow is written as states and edges (``practicehub/states.py``) moves as that workflow
         says: its active version's edges are the type's moves by the workflow (each from the state it leaves to
-        every state it can land in; the entry from any state), and its states' labels and tones are the type's.
+        every state it can land in, each in its own words, so two edges between the same states are two moves; the
+        entry from any state), and its states' labels and tones are the type's.
         The type says which values its state field takes, the moves people make by hand and where a record goes
         when its work is cancelled (``abandoned``); the workflow, the rest."""
         wf = self._own_workflow(rt)
@@ -267,22 +268,36 @@ class CatalogMixin:
                 labels[st["id"]] = st["label"]
             if st.get("tone"):
                 tones[st["id"]] = st["tone"]
-        # The type's own moves come first, so one it writes stands; then each edge's; then where ``abandoned`` sends
-        # a record whose work is cancelled, for a pair no edge makes (an edge that makes the same move says it in
-        # its own words); then the entry, which covers the rest.
+        # The type's own moves come first, so one it writes stands (the first move between two states is the one
+        # made: its stamps, its signature); then each edge's, unless a move by hand, or the workflow's in the edge's
+        # own words, already makes it: two edges between the same states (a close, a close with a corrective action)
+        # are two moves, each in its words; then where ``abandoned`` sends a record whose work is cancelled, for a
+        # pair no edge makes (an edge that makes the same move says it in its own words); then the entry, which
+        # covers the rest.
         written = list(lc.get("transition") or [])
         moves = [t for t in written if not t.get("abandon")]
 
-        def uncovered(frm, to):  # a final state is left by no move, nor a closing one by a workflow's: not its entry
+        def uncovered(frm, to, label=None):
+            """The states of ``frm`` no move to ``to`` leaves yet (with a ``label``: no move by hand, nor one by the
+            workflow in those words). A final state is left by no move, nor a closing one by a workflow's: not its
+            entry."""
             return [f for f in frm if f in states and f != to and not schema.sealed(rt, f)
-                    and not any(t["to"] == to and f in t["from"] for t in moves)]
+                    and not any(t["to"] == to and f in t["from"] and (label is None or t["by"] != "workflow"
+                                                                     or t["label"] == label) for t in moves)]
 
         def edge_moves(e):
             for to in e.get("lands") or []:
                 if to not in states:  # a stop only the run keeps (the record's field has no value for it)
                     continue
-                frm = uncovered([e["from"]] if e["from"] else [s for s in states if s != to], to)
-                if frm:
+                frm = (uncovered([e["from"]], to, e["label"]) if e["from"]
+                       else uncovered([s for s in states if s != to], to))
+                if not frm:
+                    continue
+                # the move the workflow makes between them is the first (``rt.transition``): this edge's says so too
+                made = next((t for t in moves if t["to"] == to and t["by"] == "workflow" and frm[0] in t["from"]), None)
+                if made and e["from"]:
+                    moves.append({**made, "from": frm, "label": e["label"], "edge": e["id"]})
+                else:
                     moves.append(schema.move_row(frm, to, by="workflow", label=e["label"], edge=e["id"],
                                                  **({"entry": True} if not e["from"] else {})))
         for e in wf.shape["edges"]:
@@ -460,11 +475,11 @@ class CatalogMixin:
         if rt is None:
             return {}
         marked = [f for f in rt.fields if f.get("fact")]
-        if marked:
-            return {f["label"].lower(): schema.words(schema.first(rec, f["path"])) or None for f in marked}
+        if marked:  # named by their labels as the type writes them (ID card number, not Id card number)
+            return {f["label"]: schema.words(schema.first(rec, f["path"])) or None for f in marked}
         base = schema.bases().get(rt.base or "")
         seen = schema.project(rt, rec, self.member_types())
-        return {bf["label"].lower(): seen.get(bf["name"]) for bf in (base.fields if base else [])
+        return {bf["label"]: seen.get(bf["name"]) for bf in (base.fields if base else [])
                 if bf["name"] in ("identifier", "contact")}
 
     def duplicates(self, rtype: str, rec: dict) -> list[dict]:
@@ -799,6 +814,20 @@ class CatalogMixin:
             if v and v.nav and (not v.roles or mine & set(v.roles)):
                 out.append(v)
         return out
+
+    def view_refusal(self, member: dict, v: viewmod.View) -> str | None:
+        """Why a member may not open a view (its address, typed or followed): it names roles and they hold none of
+        them. None when it names none, they hold one, or they are a policy owner (who changes views). What the view
+        shows still needs read access, whoever opens it."""
+        if not v.roles or set(member.get("roles") or []) & set(v.roles) or self.is_policy_owner(member):
+            return None
+        names = []
+        for rid in v.roles:
+            try:
+                names.append(self.role(rid).get("name") or rid)
+            except Exception:  # noqa: BLE001 - a role since removed is named by its id
+                names.append(rid)
+        return f"“{v.title}” is a view for {' or '.join(names)}; you hold none of those roles"
 
     def record_views(self, member: dict, rtype: str) -> list[viewmod.View]:
         """The views of one record (``of``) a member sees as tabs on the page of a record of ``rtype``: those of a type

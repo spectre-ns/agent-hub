@@ -97,9 +97,17 @@ answer that becomes a record, an engine calling the API.
                                   #   moves one on. One field (``list = true`` for several), not a path through a list
     # fact = true                 # shown among a subject's headline facts
     # match = true                # with the name, how a second registration of the same subject is noticed
+    # identifier = true           # what people name a record by (a string of one value: a document's number,
+                                  #   SOP-014): [[SOP-014]] in a page's text links the record, the search box opens it.
+                                  #   Not unique: of several, the one changed last that the reader may find
     # data_class = "clinical"     # a field of its own data class: only who may read that class sees it (on every
                                   #   page, list, export and history), only who may write it sets it. The type's class
                                   #   still says who sees the record exists, lists it and creates it.
+    # by = "move"                 # who writes it: anyone (the default); "workflow", only a workflow step (stock on
+                                  #   hand; a field inside one is the workflow's too), off every form; "move", only a
+                                  #   lifecycle move that asks for it (and a workflow): a later step's decision, so not
+                                  #   on the create or edit form, refused in a plain edit, and what a signed move
+                                  #   decided stays as it was signed. Neither is required
 
     [[field]]
     name = "file"
@@ -325,6 +333,7 @@ COLUMN_TYPES = ("string", "text", "number", "decimal", "boolean", "date", "datet
 MAX_ROWS = 1000
 RESERVED = {"resourceType", "id", "meta"}
 BY = ("anyone", "workflow")
+FIELD_BY = (*BY, "move")  # a field's: also the lifecycle move that asks for it (``by = "move"``)
 OPS = ("create", "edit", "view")   # what a screen is shown for (a transition names its own screen)
 SCREEN_ID = re.compile(r"[a-z][a-z0-9-]*")
 BASE_DIR = Path(__file__).parent / "base"
@@ -500,7 +509,8 @@ KEYS = {
          "period", "closing", "check", "contact"},
     "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "labels", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
-              "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph"},
+              "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph",
+              "identifier", "agents"},
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
@@ -518,7 +528,7 @@ KEYS = {
     "booking": {"marked", "overbook", "overbook_label", "overbook_reason", "overbook_priority", "request",
                 "request_inputs"},
 }
-FIELD_BOOLS = ("required", "list", "show", "advanced", "fact", "match", "live", "pin")
+FIELD_BOOLS = ("required", "list", "show", "advanced", "fact", "match", "live", "pin", "identifier", "agents")
 # A key that is another table's word for what this one calls something else, and is nowhere near it in spelling: a
 # screen lists its ``fields``; a move ``asks`` for them.
 OTHER_WORD = {"transition": {"fields": "asks"}}
@@ -544,6 +554,26 @@ def default_label(name: str) -> str:
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z][a-z])", " ", name).replace("_", " ").strip().capitalize()
 
 
+def with_article(noun: str) -> str:
+    """``noun`` with its article: "a design project", "an internal audit"."""
+    return f"{'an' if noun[:1].lower() in 'aeiou' else 'a'} {noun}"
+
+
+_PAST = {"written": "wrote", "done": "did", "run": "ran", "taken": "took", "given": "gave", "drawn": "drew",
+         "chosen": "chose", "seen": "saw", "shown": "showed", "undertaken": "undertook", "overseen": "oversaw",
+         "driven": "drove", "begun": "began", "spoken": "spoke", "known": "knew", "risen": "rose"}
+
+
+def member_fact(f: dict) -> str:
+    """What a member field naming someone says about them, to them: "Reported by" is "you reported it", "Lead
+    auditor" is "you are its lead auditor", a list ("Attendees") "you are one of its attendees"."""
+    label = str(f.get("label") or default_label(f.get("name") or "")).strip().lower()
+    head, _, by = label.rpartition(" ")
+    if by == "by" and head and " " not in head:
+        return f"you {_PAST.get(head, head)} it"
+    return f"you are {'one of its' if f.get('list') else 'its'} {label}"
+
+
 def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]]:
     """One ``[[field]]``; ``table``: one column of that table field (``[[field.column]]``)."""
     if not isinstance(raw, dict):
@@ -561,7 +591,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     if table is not None:
         problems += [f"{where}: {k} is said of the table, not of a column" for k in
                      ("path", "list", "by", "data_class", "pin", "column", "min_rows", "max_rows", "live", "fact",
-                      "match", "advanced", "required_unless", "with", "from_file")
+                      "match", "advanced", "required_unless", "with", "from_file", "identifier")
                      if k in raw]
     scale = raw.get("scale")
     if typ == "decimal":
@@ -660,19 +690,25 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
         problems.append(f"{where}: from_file names the attachment field whose file's words fill this one")
     elif "from_file" in raw and typ != "text":
         problems.append(f"{where}: from_file is for a text field (it holds the words read from a file)")
+    if raw.get("identifier") is True and (typ != "string" or raw.get("list") or "*" in str(raw.get("path") or "")):
+        problems.append(f"{where}: identifier is for a string field of one value: what people name a record by "
+                        f"(a document's number, SOP-014)")
     if raw.get("pin") is True and typ != "reference":
         problems.append(f"{where}: pin is for a reference field (it keeps the version of the record it points at)")
     elif raw.get("pin") is True and "*" in str(raw.get("path") or ""):
         problems.append(f"{where}: a pinned reference is one field (list = true for several), not a path through a list")
+    if raw.get("agents") is True and typ != "member":
+        problems.append(f"{where}: agents is for a member field (an agent may be chosen for it, not only a person)")
     if "roles" in raw and not (_strings(raw["roles"]) and raw["roles"]):
         problems.append(f"{where}: roles is a list of role ids, e.g. [\"lead\"]: only members holding one of them")
     elif "roles" in raw and typ != "reference":
         problems.append(f"{where}: roles is for a reference field that points at members (this one is {typ})")
     by = raw.get("by", "anyone")
-    if by not in BY:
-        problems.append(f"{where}: by is 'anyone' or 'workflow' (only a workflow step changes it, like stock on hand)")
-    elif by == "workflow" and raw.get("required") is True:
-        problems.append(f"{where}: a field only a workflow sets cannot be required: a person creating the record "
+    if by not in FIELD_BY:
+        problems.append(f"{where}: by is 'anyone', 'workflow' (only a workflow step changes it, like stock on hand) "
+                        f"or 'move' (only the lifecycle move that asks for it)")
+    elif by in ("workflow", "move") and raw.get("required") is True:
+        problems.append(f"{where}: a field only a {by} sets cannot be required: a person creating the record "
                         f"could never give it, so every new record would fail")
     unless = raw.get("required_unless")
     if unless is not None:
@@ -711,7 +747,8 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
          "live": raw.get("live", False), "data_class": raw.get("data_class") or None,
          "roles": list(raw.get("roles") or []), "required_unless": unless or None, "pin": raw.get("pin") is True,
          "scale": scale if typ == "decimal" else None, "unit": unit or None, "from_file": raw.get("from_file") or None,
-         "graph": dict(graph) if graph else None}
+         "graph": dict(graph) if graph else None, "identifier": raw.get("identifier") is True,
+         "agents": raw.get("agents") is True}
     if typ == "decimal":  # its bounds, exactly
         f["min"], f["max"], f["above"] = (None if v is None else decimals.to_decimal(v)
                                           for v in (f["min"], f["max"], f["above"]))
@@ -1110,6 +1147,16 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
             problems.append(f"lifecycle.transition to {t['to']!r}: sign {t['sign']!r} is not one of its signatures' "
                             f"meanings ({', '.join(repr(g['meaning']) for g in sigs)})")
     screens = _screens(doc, fields, base_map, lc, problems)
+    moved = {f["name"] for f in fields if f.get("by") == "move"}  # a later step's: given only by its move
+    asked = {n for t in (lc or {}).get("transition", []) for n in t["asks"]}
+    for n in sorted(moved - asked):
+        problems.append(f"field {n}: by = \"move\" is for a field a lifecycle move asks for (its asks, requires or "
+                        f"screen); no move of the type does")
+    for sc in screens.values():
+        forms = [o for o in sc["on"] if o in ("create", "edit")]
+        for n in [n for tab in sc["tabs"] for n in tab["fields"] if n in moved] if forms else []:
+            problems.append(f"screen {sc['id']}: {n} is by = \"move\", given only by the move that asks for it, "
+                            f"not on the {' or '.join(forms)} form")
     label = str(doc.get("label") or tid)
     rt = RecordType(id=tid, label=label, plural=str(doc.get("plural") or plural_of(label)),
                     data_class=str(doc.get("data_class", "")), fields=fields, subject=doc.get("subject") is True,
@@ -2074,7 +2121,7 @@ NEVER_INHERITED = ("id", "label", "plural", "slug", "abstract")
 ADDED_KEYS = ("field", "check", "signature", "link", "unique", "screen")  # the parent's, then its own
 # A field it narrows keeps these as its parent's field has them.
 FIELD_STAYS = ("type", "path", "list", "data_class", "by", "pin", "rel", "with", "live", "scale", "unit",
-               "required_unless", "columns", "from_file", "graph")
+               "required_unless", "columns", "from_file", "graph", "identifier")
 
 
 def parse_all(sources: dict[str, str]) -> dict[str, RecordType]:
@@ -2243,6 +2290,8 @@ def words(v) -> str:
         return "yes" if v else "no"
     if isinstance(v, (str, int, float)):
         return str(v)
+    if isinstance(v, decimals.Decimal):  # as a person writes it: 200, not 200.000 (an amount keeps its cents)
+        return decimals.words(v)
     if isinstance(v, list):
         return " ".join(w for w in (words(x) for x in v) if w)
     if isinstance(v, dict):
@@ -2756,7 +2805,7 @@ def row_words(rt: RecordType, cell: dict, holder: dict, target: str) -> list[str
         return []
     def word(v) -> str:
         if isinstance(v, decimals.Decimal):
-            return decimals.text(v)
+            return decimals.words(v)
         if isinstance(v, float) and v.is_integer():
             return str(int(v))
         return ref_of(v) or str(v)
@@ -2769,12 +2818,32 @@ def row_words(rt: RecordType, cell: dict, holder: dict, target: str) -> list[str
     return out
 
 
-def form_fields(rt: RecordType) -> list[dict]:
+def written_by(rt: RecordType, f: dict) -> str:
+    """Who writes a field: ``workflow`` (it says so, or it lies inside a field that does, as a list's items do: only a
+    workflow step changes it), ``move`` (``by = "move"``: only a lifecycle move that asks for it, or a workflow) or
+    ``anyone``."""
+    if f.get("by") == "workflow" or any(g.get("by") == "workflow" and f["path"].startswith(g["path"] + ".")
+                                        for g in rt.fields):
+        return "workflow"
+    return f.get("by") or "anyone"
+
+
+def decided_by_move(rt: RecordType) -> dict[str, list[str]]:
+    """The type's ``by = "move"`` fields, each with the labels of the moves that ask for it: they are given in those
+    moves (and by a workflow), never at create or in a plain edit, so what a signed move decided stays as it signed."""
+    moves = (rt.lifecycle or {}).get("transition", [])
+    return {f["name"]: [t["label"] for t in moves if f["name"] in t["asks"]]
+            for f in rt.fields if f.get("by") == "move"}
+
+
+def form_fields(rt: RecordType, moves: bool = False) -> list[dict]:
     """The fields a person edits in a form: plain values at a path a form can write, not the lifecycle's state, not
-    a workflow's, not files, not a list whose items are a field of their own."""
+    a workflow's (``written_by``), not files, not a list whose items are a field of their own. ``moves``: also those a
+    lifecycle move decides (``by = "move"``), for that move's own screen and for reading; the create and edit forms
+    leave them out."""
     return [f for f in rt.fields if (FORM_SIMPLE.fullmatch(f["path"]) or (FORM_NESTED.fullmatch(f["path"])
                                                                          and f["type"] in (*SCALAR, "reference")))
-            and f.get("show", True) is not False and f.get("by") != "workflow"
+            and f.get("show", True) is not False and written_by(rt, f) in (("anyone", "move") if moves else ("anyone",))
             and f["type"] != "attachment" and not (rt.lifecycle and f["path"] == rt.lifecycle["path"])
             and not (f["type"] == "list" and any(g["path"] == f["path"] + ".*" for g in rt.fields))]
 
@@ -2783,7 +2852,8 @@ def list_columns(rt: RecordType) -> list[dict]:
     """The fields a list of a type's records shows beside its title and status: for a part, its owner first; else the
     one subject it is about (a visit's patient: whose it is); then a few short values. A list's export has the same
     columns."""
-    heads = [f for f in form_fields(rt) if f["type"] in ("string", "choice", "date", "member", "number", "decimal")][:3]
+    heads = [f for f in form_fields(rt, moves=True)
+             if f["type"] in ("string", "choice", "date", "member", "number", "decimal")][:3]
     owner = rt.field(rt.part_of["field"]) if rt.part_of else None
     if owner is None:
         owner = next((f for f in rt.fields if f["type"] == "reference" and f.get("rel") == "subject"

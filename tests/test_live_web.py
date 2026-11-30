@@ -136,7 +136,8 @@ def test_an_agent_mentioned_in_a_comment_answers_in_the_thread_over_the_api(wiki
     c = json.loads(out)
     sug = c["replies"][-1]
     page = call(srv, "GET", url, jo)[1]
-    assert 'class=by-agent' in page and "badge agent" in page and f"suggestions/{sug['id']}/accept" in page
+    # marked as an agent's: its square avatar, and its name says agent (so no "agent" badge after "Scribe agent")
+    assert 'class=by-agent' in page and 'class="av agent"' in page and f"suggestions/{sug['id']}/accept" in page
     assert call(srv, "POST", f"{url}/comments/{c['id']}/suggestions/{sug['id']}/accept", at, form={})[0] == 403
     assert hub.records.read("WikiPage", p["id"])["body"] == p["body"]
     assert call(srv, "POST", f"{url}/comments/{c['id']}/suggestions/{sug['id']}/accept", jo, form={})[0] == 303

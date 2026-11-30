@@ -1,6 +1,6 @@
 id = "plm-requirements"
 title = "Requirements"
-summary = "Requirements by where they are, each traced to what it derives from, what satisfies it and whether it is verified, and the verifications open."
+summary = "Requirements by where they are, each traced to what it derives from, what satisfies it, the verification of it and its result, and the verifications open."
 
 [[widget]]
 kind = "board"
@@ -9,8 +9,8 @@ type = "Requirement"
 group_by = "status"
 columns = ["title", "kind", "revision"]
 
-# the trace: each requirement, what it derives from, what satisfies it, how it is verified and where it is (verified:
-# a verification of it passed and was reviewed)
+# the trace: each requirement, what it derives from, what satisfies it, how it is verified, by which verification and
+# how that ended, and where it is (verified: a verification of it passed and was reviewed)
 [[widget]]
 kind = "tree"
 title = "Requirements, each under the one it derives from"
@@ -23,7 +23,8 @@ kind = "table"
 title = "Trace"
 type = "Requirement"
 where = "record.status != 'obsolete'"
-columns = ["title", "parent", "product", "satisfied_by", "method", "status"]
+columns = ["title", "parent", "product", "satisfied_by", "method", "verification",
+           { path = "verification_result", label = "Result" }, "status"]
 
 [[widget]]
 kind = "table"

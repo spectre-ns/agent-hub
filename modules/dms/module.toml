@@ -22,7 +22,12 @@ name = "Document control"
 #  their own signature, on that record or on the document; due in 30 days unless the document says, then overdue and
 #  its owner told. A role given later asks the next morning; a revision replaced or made obsolete before it was read
 #  withdraws what was waiting. A new Training view. Documents that name nobody stay as they were.
-version = "6"
+# 7: a document is named by its number as well as its key: [[SOP-014]] in a wiki page or any formatted text links the
+#  document (shown on its Linked tab), the link box offers it, and the search box opens it.
+# 8: The Training view's list of every record no longer shows a due date for one read or withdrawn, as if it were
+#  still owed: it says when each was read, or why it was withdrawn; when one is due stays on the boards of what is
+#  still to read.
+version = "8"
 changes = """Document control is where every controlled document lives, the SOPs the wiki used to keep included. A document
 in force has a periodic review: a year after it is approved its owner confirms it is still right (signed) or asks
 for a revision (dms-periodic-review). A document's OpenDocument file is edited together in the browser with
@@ -31,7 +36,8 @@ workflows are written as the document's states and the edges between them. A doc
 or people by name): each revision in force asks each of them to read it, a training record of their own done by their
 own signature (on the record, or on the document), due in 30 days unless the document says so, then overdue and its
 owner told. Someone given the role later is asked the next morning; a revision replaced or made obsolete before it
-was read withdraws what was waiting. The Training view shows who still has to read what."""
+was read withdraws what was waiting. The Training view shows who still has to read what, by when, and what each
+record came to: read on a day, or withdrawn and why."""
 summary = "Controlled documents (policies, SOPs, forms) written in OpenDocument, approved, reviewed yearly, read and signed by those who must."
 shortcuts = ["Document"]
 

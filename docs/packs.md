@@ -470,6 +470,30 @@ or a tool (only an import that brings a record in as it was), so it always names
 form, it is not asked for, and it is one value (not a list, not the state). The move's checks read the record as
 stamped, so a check can keep two moves apart, as above.
 
+A field a later step decides is given by the move that asks for it, never at create or in a plain edit (`by =
+"move"`):
+
+```toml
+[[field]]
+name = "us_report"
+label = "Report to the FDA"
+type = "choice"
+choices = ["none", "fda-30", "fda-5"]
+by = "move"                     # asked by "Decide reportability", which is signed
+
+[[lifecycle.transition]]
+from = ["reportability"]
+to = "investigation"
+asks = ["us_report"]
+sign = "Reportability decided"
+```
+
+Such a field is not on the create or the edit form (nor on a create or edit screen), and a new record or a plain edit
+that changes it is refused: only a move that asks for it (its `asks`, `requires` or screen) writes it, in that move's
+own write, so what a signed move decided stays as it was signed. A workflow step and an import may write it too. A
+move must ask for it, and it is not required. A field inside one a workflow writes (`reports.*` of a `by =
+"workflow"` list) is the workflow's: off every form as well.
+
 A signature may say who does not give it (`not_by`), by the record's own people: `record.editors` (whoever wrote the
 record as it stands), `record.<reference field>.editors` (whoever wrote a record it names) and `record.<member
 field>` (whoever that field names, one or a list):
@@ -500,7 +524,7 @@ A view (`views/<id>.toml`) is a page of widgets on a 12-column grid. Whoever ope
 id = "orders"
 title = "Orders"
 nav = true                    # in the sidebar
-roles = ["manager"]           # whose sidebar; none: everyone's
+roles = ["manager"]           # who sees it and may open it, by its address too; none: everyone (a policy owner always)
 
 [[widget]]
 kind = "line"                 # count, table, list, board, chart, line, tree, links
@@ -523,7 +547,7 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 | `measure` | `sum(path)`, `avg(path)`, `min(path)` or `max(path)` (min and max also of a date); on a number, a chart or a line; `sum(a - b)` a net of two |
 | `rows` | a table of the type (`"lines"`): a number, a chart or a line of records counts each of its rows once |
 | `x`, `series` | a line's date and what it draws a line for |
-| `workflow`, `role`, `status` | for work items and runs |
+| `workflow`, `role`, `status` | for work items and runs (work items are work: a notice, such as the one telling someone their work was moved, is listed only when `where` names `row.kind`) |
 | `links` | `[{ label, href }]` for `links` |
 | `grid` | `{ x, y, w, h }`; no two widgets overlap |
 
@@ -675,6 +699,9 @@ run, and a change to any of them is reviewed as a change to pack.py is. A custom
 Guards are where a practice's hard rules live. A guard is code, and a pack's code runs only as reviewed: while a
 changed `pack.py` (or a `lib/` file) waits for its review and upgrade, the hub runs none of it, and every step whose skill or block came
 with that pack or module takes no answer until it does (its guard cannot run, so the answer is not taken unchecked).
+An agent's answer a guard (or the step's fields, or a check) refuses is on the track as `item.answer_refused`, with
+the step, which answer it was and the hub's reasons, never the answer itself; the hub writes it, so an agent on a
+remote runner has it too, and the record's History says "The hub refused … first answer: …" above the answer taken.
 In the general-practice pack:
 
 - a claim's amount must match the fee schedule;

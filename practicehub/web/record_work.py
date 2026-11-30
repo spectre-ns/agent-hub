@@ -4,7 +4,8 @@ Like an issue in a tracker, the record is the page people work on. Next to its t
 is at, when that is due and, for a record walked more than once, which pass this is. Under the title, its work: a stuck
 step (one that did not go through, nobody may take, or a wait), the moves the member may make now as buttons
 (``Hub.transition_screen``; a move that asks for fields, needs something filled in, or is signed opens its transition
-screen first), the form of the step it is at when that step is not itself one of the moves (a task with its own
+screen first) and, beside them, the other work that walks the record the member may start (``start_buttons``), the
+form of the step it is at when that step is not itself one of the moves (a task with its own
 answer, a decision), the step's claim, give back and take over, and cancelling the work. The moves the member may not
 make, each with why, are in a quiet disclosure. The steps themselves are told in the History tab
 (``Hub.record_timeline``); a run's own page is only for work about no record.
@@ -65,11 +66,15 @@ class RecordWork:
                 tone = self.TONE_CLASS.get(here.get("tone") or "", "default")
                 status[0] = f'<span class="loz {tone}">{e(here.get("label") or run["at"])}</span>'
             n = self._pass_number(run)
-            if n > 1:
-                status.append(f'<span class="rs-item">pass {n}</span>')
+            if n > 1:  # walked again: in words, and how the time before ended
+                ended = self._pass_ending(me, self._pass_runs(run)[-2])
+                how = (f"; the time before ended at {ended['title']}: {self.human(ended['outcome']).lower()}"
+                       if ended else "")
+                status.append(f'<span class="rs-item" title="{e(f"{wf.title}, walked {n} times on this record{how}")}">'
+                              f'{e(wf.title)}, {e(self._ordinal(n))} time</span>')
             for sid, sst in (run.get("steps") or {}).items():
-                if (sst or {}).get("state") != "failed":
-                    continue
+                if (sst or {}).get("state") != "failed" or sst.get("failed_over"):
+                    continue  # failed with the record sent on without it (on_fail): not stuck, and not retried
                 shown = viewer.step_state(wf, run, sid) is not None
                 title = wf.step(sid).title if shown else ""
                 said = (viewer.run_withheld(run) or str(sst.get("error") or "")) if shown else ""
@@ -122,8 +127,9 @@ class RecordWork:
                     form = ""
                     if not done_by_move and eng.eligibility(me, item)[0]:
                         err = mine.get("error")
-                        form = ((f'<div class="flash error" role="alert"><p>That did not go through: {e(str(err))}'
-                                 f'</p><p>Nothing was saved. What you typed is kept below.</p></div>' if err else "")
+                        form = ((f'<div class="flash error" role="alert">'
+                                 f'{self.refusal_html(err, "That did not go through: ")}'
+                                 f'<p>Nothing was saved. What you typed is kept below.</p></div>' if err else "")
                                 + self._work_form(me, item, item["id"], step, mine.get("kept"), back=back,
                                                   on_record=True))
                     verbs = self._item_actions(me, item, back=back)
@@ -154,12 +160,18 @@ class RecordWork:
         head = (f'<div class="rec-status" aria-label="Where it is">{"".join(status)}</div>' if status else "")
         parts = [p for p in stuck if p]
         if moved_err is not None:
-            parts.insert(0, f'<div class="flash error" role="alert"><p>{e(str(moved_err))}</p></div>')
+            parts.insert(0, f'<div class="flash error" role="alert">{self.refusal_html(moved_err)}</div>')
         if rt is not None:  # what the latest move set going, from work of any status (a closed one's open follow-up)
             parts.append(self._activity_html(me, ref, url))
             parts = [p for p in parts if p]
-        if moves:
-            parts.append(f'<div class="rw-moves" role="group" aria-label="Move it on">{moves}</div>')
+        # beside its moves, the work that walks it that the member may start (making a wiki page a controlled
+        # document): what can be done with it now, in one place; the Work tab offers the rest
+        starts = (self.start_buttons(me, ref.partition("/")[0], ref, walks=True, kind="secondary")
+                  if rt is not None and rec is not None and not editing else "")
+        acts = ((f'<div class="rw-moves" role="group" aria-label="Move it on">{moves}</div>' if moves else "")
+                + (f'<div class="rw-starts" role="group" aria-label="Start work on it">{starts}</div>' if starts else ""))
+        if acts:
+            parts.append(f'<div class="rw-acts">{acts}</div>' if starts else acts)
         parts += steps
         if quiet:
             parts.append(f'<details class="rw-not"><summary>What you may not do here, and why</summary>'
@@ -171,7 +183,8 @@ class RecordWork:
 
     # ------------------------------------------------------------------------------- what a move set going
     MESSAGE_WORDS = {"queued": "waiting to be sent", "sending": "being sent", "sent": "sent",
-                     "delivered": "delivered", "failed": "not delivered"}
+                     "delivered": "delivered", "failed": "not delivered", "refused": "refused, not delivered"}
+    MESSAGE_BAD = ("failed", "refused")
     RECENT = 600  # seconds: a settled move this recent still shows its list open
 
     def activity_of(self, me, ref: str) -> list[dict]:
@@ -221,6 +234,8 @@ class RecordWork:
                 recent = False
         body = [self._ran_list_html(me, lead.get("ran") or [])]
         for m in cascade[1:]:
+            if not m.get("ran"):
+                continue  # a move that ran nothing (the next pass entering where it began): nothing to say
             body.append(f'<h4 class="ra-then">Then, “{e(m.get("label") or "")}”</h4>'
                         + self._ran_list_html(me, m.get("ran") or []))
         live = ""
@@ -234,7 +249,8 @@ class RecordWork:
         data_live = f' data-live="{e(self.activity_url(ref))}"' if not settled else ""
         if any(r.get("state") in ("queued", "running") for r in ran):
             data_live += " data-busy"  # a job in the queue or under way: the script asks again sooner
-        opened = " open" if not settled or recent else ""
+        # still going, just done, or a message it sent refused or not delivered: open, so the outcome is seen
+        opened = " open" if not settled or recent or any(r.get("message") in self.MESSAGE_BAD for r in ran) else ""
         return (f'<section id="activity" class="rw-activity" aria-labelledby="rw-activity-h" data-at="{e(at_attr)}"'
                 f'{data_live}><details class="ra-fold"{opened}><summary><h3 id="rw-activity-h" class="ra-h">'
                 f'After “{e(lead.get("label") or "")}”</h3>'
@@ -276,10 +292,16 @@ class RecordWork:
                         '<span class="ra-word going">under way</span>'
                         + (f' <span class="muted small">since {self._at(r["since"])}</span>' if r.get("since") else ""))
             elif r.get("message"):
-                word = self.MESSAGE_WORDS.get(r["message"], r["message"])
-                mark = "✕" if r["message"] == "failed" else "✓" if r["message"] in ("sent", "delivered") else "…"
+                word = e(self.MESSAGE_WORDS.get(r["message"], r["message"]))
+                bad = r["message"] in self.MESSAGE_BAD
+                mark = "✕" if bad else "✓" if r["message"] in ("sent", "delivered") else "…"
+                if r.get("message_id") is not None and self._may_open_outbox(me):  # the message itself, in the outbox
+                    oid = e(str(r["message_id"]))
+                    word = f'<a href="/outbox?msg={oid}#msg-{oid}">{word}</a>'
                 said = (f'<span class="ra-mark" aria-hidden="true">{mark}</span> '
-                        f'<span class="ra-word{" bad" if r["message"] == "failed" else ""}">{e(word)}</span>')
+                        f'<span class="ra-word{" bad" if bad else ""}">{word}</span>')
+                if r.get("message_why") and bad:
+                    said += f' <span class="muted small">{e(str(r["message_why"])[:200])}</span>' 
             else:
                 said = '<span class="ra-mark" aria-hidden="true">✓</span> <span class="ra-word">done</span>'
                 if r.get("ms") is not None:  # a job that ran by itself: how long it took

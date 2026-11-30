@@ -1,7 +1,9 @@
 # How much control the practice's stock is under: basic (a corner store: nothing is signed), tracked (a small clinic:
 # adjustments, write-offs and releases are signed) or regulated (ISO 13485 / 21 CFR 820: parts and suppliers are
 # approved, deliveries inspected and released, held stock leaves only by a nonconformance). A switch left empty takes
-# its level's setting; one set may be stricter than the level, never looser. With no policy signed, basic holds.
+# its level's setting; one set may be stricter than the level, never looser. As it is sent for signing, its workflow
+# writes the level's setting into each switch left empty, so the policy signed (and its page) shows every control in
+# force. With no policy signed, basic holds.
 id = "InventoryPolicy"
 key = "IPOL"
 label = "Inventory policy"
@@ -96,6 +98,15 @@ name = "return_reason"
 label = "Why it was sent back"
 type = "text"
 by = "workflow"
+
+# The switches its level filled in as it was sent for signing (inventory.policy-fill): emptied again when it is
+# revised, so a revision takes its level's settings, whichever level it is given then.
+[[field]]
+name = "from_level"
+label = "Set by its level"
+type = "list"
+by = "workflow"
+show = false
 
 [[field]]
 name = "status"

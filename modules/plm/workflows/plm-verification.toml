@@ -14,6 +14,20 @@ record = "Verification"
 to = "planned"
 label = "Planned"
 
+# each requirement it verifies names it on the trace, with how far it has got (Requirement's verification fields)
+[[start.do]]
+id = "trace-planned"
+title = "Name it on each requirement it verifies, as planned"
+action = "record.update"
+when = "record.status == 'planned'"
+for_each = "{{record.requirements}}"
+where = "each_record.status != 'obsolete'"
+[start.do.params]
+ref = "{{each}}"
+[start.do.params.set]
+verification = "{{run.record}}"
+verification_result = "planned"
+
 [[start.do]]
 id = "from-executed"
 title = "Walk it from executed"
@@ -61,6 +75,18 @@ id = "execute"
 label = "Record the result"
 from = "planned"
 to = "executed"
+
+[[edge.do]]
+id = "trace-executed"
+title = "Mark it on each requirement it verifies as run, waiting for review"
+action = "record.update"
+for_each = "{{record.requirements}}"
+where = "each_record.status != 'obsolete'"
+[edge.do.params]
+ref = "{{each}}"
+[edge.do.params.set]
+verification = "{{run.record}}"
+verification_result = "executed"
 
 [[state]]
 id = "executed"
@@ -111,6 +137,18 @@ ref = "{{run.record}}"
 [edge.do.params.set]
 review_note = "Passed: {{review.comment}}"
 
+[[edge.do]]
+id = "trace-passed"
+title = "Mark it on each requirement it verifies as passed"
+action = "record.update"
+for_each = "{{record.requirements}}"
+where = "each_record.status != 'obsolete'"
+[edge.do.params]
+ref = "{{each}}"
+[edge.do.params.set]
+verification = "{{run.record}}"
+verification_result = "passed"
+
 [[edge]]
 id = "fail"
 label = "Failed"
@@ -137,6 +175,18 @@ ref = "{{run.record}}"
 [edge.do.params.set]
 review_note = "Failed: {{review.comment}}"
 
+[[edge.do]]
+id = "trace-failed"
+title = "Mark it on each requirement it verifies as failed"
+action = "record.update"
+for_each = "{{record.requirements}}"
+where = "each_record.status != 'obsolete'"
+[edge.do.params]
+ref = "{{each}}"
+[edge.do.params.set]
+verification = "{{run.record}}"
+verification_result = "failed"
+
 [[edge]]
 id = "repeat"
 label = "Run it again"
@@ -151,6 +201,18 @@ action = "record.update"
 ref = "{{run.record}}"
 [edge.do.params.set]
 review_note = "Run it again: {{review.comment}}"
+
+[[edge.do]]
+id = "trace-again"
+title = "Mark it on each requirement it verifies as planned again"
+action = "record.update"
+for_each = "{{record.requirements}}"
+where = "each_record.status != 'obsolete'"
+[edge.do.params]
+ref = "{{each}}"
+[edge.do.params.set]
+verification = "{{run.record}}"
+verification_result = "planned"
 
 [[state]]
 id = "passed"

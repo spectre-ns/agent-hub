@@ -46,14 +46,16 @@ group_by = "document_title"
 columns = [{ label = "Who", path = "trainee_name" }, { label = "Asked as", path = "asked_as" },
            { label = "Due", path = "due_on" }, { label = "Status", path = "status" }]
 
+# Every record, read or not: what each one came to. When one is due is said where it is still owed (the boards
+# above); a record read or withdrawn owes nothing, so its due date is not shown as if it did.
 [[widget]]
 kind = "table"
 title = "Training records, by document"
 type = "TrainingRecord"
 columns = [{ label = "Document", path = "document_title" }, { label = "Revision", path = "revision" },
            { label = "Asked as", path = "asked_as" }, { label = "Who", path = "trainee_name" },
-           { label = "Status", path = "status" }, { label = "Due", path = "due_on" },
-           { label = "Read on", path = "completed_on" }]
+           { label = "Status", path = "status" }, { label = "Read on", path = "completed_on" },
+           { label = "Withdrawn because", path = "withdrawn_because" }]
 sort = "document_title"
 limit = 200
 

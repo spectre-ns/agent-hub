@@ -113,11 +113,13 @@ show = true
 name = "fda_reference"
 label = "FDA report (806)"
 max_length = 80
+by = "move"
 
 [[field]]
 name = "hc_reference"
 label = "Health Canada recall report"
 max_length = 80
+by = "move"
 
 [[field]]
 name = "effectiveness"

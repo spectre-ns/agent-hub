@@ -26,6 +26,7 @@ required = true
 name = "number"
 label = "Document number"
 help = "e.g. SOP-014"
+identifier = true  # what people call it: [[SOP-014]] in a page links it, and the search box opens it
 
 [[field]]
 name = "revision"
