@@ -72,7 +72,8 @@ PORTAL_CSS = """
 .portal .dob{display:flex;gap:8px}
 .portal .dob>div{flex:1}
 .portal .dob>div.month{flex:2}
-.portal .btn{min-height:44px}
+.portal .btn{min-height:44px;height:auto;padding-top:8px;padding-bottom:8px;white-space:normal;text-align:center;
+  overflow-wrap:anywhere}
 .portal .notice{border:1px solid var(--line,#ccc);border-left:4px solid var(--brand);border-radius:6px;
   padding:12px 14px;margin:16px 0}
 .portal .notice p{margin:0 0 10px}
