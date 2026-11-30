@@ -3686,7 +3686,11 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if chart["hidden"] or hidden:
             parts.append('<p class="muted">Some records are kept from your role and are not shown.</p>')
         word = self.subj["label"].lower()
-        tools = f'<a class="btn secondary" href="/{e(self.subj["path"])}/{e(pid)}/export" data-modal>Export this {e(word)}\'s file</a>'
+        # its own record (every field, its moves, signatures and history): no other page links there, as a subject's
+        # ref opens this page
+        tools = (f'<a class="btn secondary" href="/records/{e(ref)}">Open this {e(word)}\'s '
+                 f'record</a><a class="btn secondary" href="/{e(self.subj["path"])}/{e(pid)}/export" data-modal>'
+                 f'Export this {e(word)}\'s file</a>')
         if self.hub.is_policy_owner(me):
             tools += (f'<a class="btn secondary" href="/access?subject={urllib.parse.quote(ref)}">'
                       f'Who opened or changed this file</a>')

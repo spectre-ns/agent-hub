@@ -829,6 +829,21 @@ def test_a_device_is_released_for_sale_only_once_its_design_is_transferred_and_i
         assert problem in said, said
 
 
+def test_a_device_s_page_opens_its_own_record_where_its_design_transfer_and_its_release_are(company):
+    """/devices/<id> is the device's file (its design projects and risk files); "Design transferred" and "Release for
+    sale" are on the device's own record, which the file links."""
+    import html
+    from practicehub.web.server import App
+    hub = company
+    app, june = App(hub, dev=False), hub.member("june")
+    for model, there in (("SL-100", "Design transferred</th><td>Yes"), ("SL-200", "Release for sale")):
+        ref = _one(hub, "Device", model_number=model)
+        pid = ref.split("/", 1)[1]
+        page = html.unescape(app.page_subject({"me": june, "query": {}, "path": f"/devices/{pid}"}, pid))
+        assert f'href="/records/{ref}">Open this device\'s record</a>' in page
+        assert there in app.page_record({"me": june, "query": {}, "path": f"/records/{ref}"}, "Device", pid)
+
+
 # ----------------------------------------------------------------------------------------------- an overlay on it
 @pytest.fixture
 def ironbound(monkeypatch):
