@@ -240,10 +240,14 @@ def _years_on(day: str, n: int) -> str:
     return shift_date(day, "+" if n >= 0 else "-", abs(n), "y")
 
 
-# who must read each of the demo's documents (dms: each revision in force asks them, a training record each), and the
-# documents someone other than document control owns
+# who must read each of the demo's documents (dms: each revision in force asks them, a training record each), and who
+# owns each: a document author, so its revision and its periodic review go to them by name (dms gives the work of a
+# document whose owner may not write it to every author). June owns the SL-100's design and production documents, as
+# she owns its part and its device record, and the Mini's design inputs; Ines the complaint procedure. Paul, who leads
+# the internal audits, owns none: an auditor does not audit his own work.
 READERS = {"assembly": ["production"], "test": ["production"], "complaints": ["complaint-handler", "regulatory-affairs"]}
-OWNERS = {"complaints": "ines"}
+OWNERS = {"spec": "june", "assembly": "june", "test": "june", "label": "june", "complaints": "ines",
+          "inputs-mini": "june"}
 READ = "I have read and understood this document"
 
 
@@ -273,7 +277,7 @@ def demo(hub):
     ):
         # in force since the day the old system approved it, and due for its periodic review a year after
         rec = hub.create_record(me, "Document", {"title": title, "number": number, "revision": rev,
-                                                 "status": "approved", "owner": OWNERS.get(key, "omar"),
+                                                 "status": "approved", "owner": OWNERS[key],
                                                  "effective": f"{year}-01-15",
                                                  "review_by": _years_on(f"{year}-01-15", 1), "body": body,
                                                  **({"trainees": READERS[key]} if key in READERS else {})})

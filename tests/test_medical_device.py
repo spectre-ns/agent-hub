@@ -381,6 +381,30 @@ def test_a_procedure_revised_after_the_audit_is_read_by_whoever_it_names_each_si
     assert not [t for t in hub.records.search("TrainingRecord", limit=None) if t["document"] in procedures]
 
 
+def test_each_demo_document_is_owned_by_a_document_author_and_its_revision_goes_to_them_by_name(company):
+    """dms gives a document's revision to its owner when they may write it, else to every document author. Each of
+    the demo's documents is owned by a document author, so revising one sends the work to its owner by name, not
+    "Waiting for Document author": June owns the SL-100's design and production documents and the Mini's design
+    inputs, Ines the quality procedures. Paul, who leads the internal audits, owns none, and revises none of them
+    for himself."""
+    from practicehub.web.server import App
+    hub = company
+    docs = {d["number"]: d for d in hub.records.search("Document", limit=None)}
+    assert {n: d["owner"] for n, d in docs.items()} == {
+        "SPEC-201": "june", "WI-210": "june", "TP-220": "june", "LBL-230": "june", "SOP-110": "ines",
+        "DI-301": "june", "SPEC-301": "june", "SOP-120": "ines", "QN-031": "ines"}
+    assert all("document-author" in hub.roles_of(d["owner"]) for d in docs.values())
+    app, paul = App(hub, dev=False), hub.member("paul")
+    for number in ("SPEC-201", "WI-210", "TP-220", "LBL-230", "SOP-110", "DI-301"):
+        ref = _ref("Document", docs[number])
+        hub.move_record(paul, ref, "draft")   # Revise
+        work = _item(hub, ref, "revise")
+        assert (work["assignee"], work.get("claimed_by")) == (docs[number]["owner"], None), number
+        name = hub.member(docs[number]["owner"])["name"]
+        assert app.holder_text(work) == f"{name} (given to them, not yet taken)", number
+        assert not hub.engine.eligibility(paul, work)[0], number
+
+
 def test_the_demo_s_dated_records_bring_document_control_s_morning_work_round(company):
     """What came over from the old system keeps its dates: SOP-120 has been in force a year and a day, its review due
     yesterday; QN-031 came into force 31 days ago for Production to read, and Ken's reading of it was due yesterday.
