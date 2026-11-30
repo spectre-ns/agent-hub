@@ -497,6 +497,10 @@ wait, may list `moves = ["<state>", ...]`: the states a person may move the reco
 (starting the work, stepping out of a visit and back). Only a person makes them: an agent doing the work, or holding
 its role, moves the record only along the work's own edges, by its answer.
 
+Once a record has moved, an open task or decision whose `when` no longer holds of it is withdrawn (`step.withdrawn`,
+"no longer needed" in its History): in its own workflow's run, and in every other run about it, such as a review the
+clock started that never moves it. The run goes on without that work, and ends if nothing else is left.
+
 **A write that is not a move can start the work again.** A record type names its workflow with
 `workflow = { id = "...", when = "...", again = "..." }`. Take a write that does not move the record, such as a lab
 writing `status = "corrected"` on a result already reviewed. If `again` holds after that write and did not hold

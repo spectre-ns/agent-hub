@@ -4600,6 +4600,23 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         self.engine.start(starter, owner, record=ref, cause=cause, via_automation=True, on_create=True,
                           previous=last["id"] if last else None)
 
+    def _others_follow_move(self, rt, ref: str, member: dict, run_id: str | None, to: str, cause: int) -> None:
+        """The record moved: every other run about it (not its own workflow's, not the run that moved it, such as a
+        review the clock started) withdraws its open task or decision whose ``when`` no longer holds of the record
+        as it is now, and goes on without it: a document made obsolete is not reviewed. Each in a savepoint, like a
+        wait woken by the write: a run that cannot go on never fails the move."""
+        owner = (rt.workflow or {}).get("id")
+        for r in self.db.runs.find({"record": ref, "status": "running"}, fields=["id", "workflow_id"]):
+            if r["workflow_id"] == owner or r["id"] == run_id or r["id"] in self.engine._advancing:
+                continue
+            try:
+                with self.db:
+                    if self.engine.follow_let_through(member, r["id"], to, cause, companion=True):
+                        self.engine.advance(r["id"], cause)
+            except Exception as exc:  # noqa: BLE001
+                self.track.append({"id": "engine", "kind": "automation"}, "run.stuck", r["id"], cause=cause,
+                                  data={"error": str(exc)})
+
     @staticmethod
     def _filed_before_lifecycle(rt, after: dict, new):
         """A record filed before its type had a lifecycle has no state: it is in the type's first state, and is
@@ -5028,6 +5045,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 self._owner_follows_move(rt, ref, rec, member, run_id, rt.transition(*moved), ev)
             elif (rt.workflow or {}).get("id"):
                 self._owner_picks_up(rt, ref, rec, member, ev, before=before)
+            if moved:
+                self._others_follow_move(rt, ref, member, run_id, moved[1], ev)
             self.engine.on_record("transitioned" if moved else "updated", rt, rec, before, member, ev)
         if rt.is_a("Restriction"):
             self.restrictions.reset()
