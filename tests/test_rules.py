@@ -4333,6 +4333,54 @@ def test_a_change_order_takes_an_approved_requirement_to_its_next_revision(produ
     assert _no_run(hub, tref, "plm-requirement")
 
 
+def test_a_requirement_released_at_its_next_revision_no_longer_reads_the_verification_that_ended_before(products):
+    """A verification that ended (passed or failed) was of the revision it ran on. While a change holds the
+    requirement it still reads so (it is still that revision, and cancelled the change lets it go verified); the
+    release, at the next revision, clears it, so the trace names no verification until the new revision is verified
+    again. One still under way at the release is kept, and writes how it ends."""
+    hub = products
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    hub.authz.write([("role:product-owner", "assignee", member_ref("noor"))])
+    tref = _req_ref(hub, "Pouch opens at a tear notch")
+
+    def trace():
+        r = hub.records.read(*tref.split("/"))
+        return r["status"], r["revision"], r.get("verification"), r.get("verification_result")
+
+    def planned(title):
+        v = hub.create_record(amara, "Verification", {"title": title, "requirements": [tref], "executor": "rana",
+                                                      "acceptance": "Ten pouches each open at 10 N or less."})
+        return f"Verification/{v['id']}"
+
+    def passed(vref):
+        hub.update_record(rana, vref, {"status": "executed", "result": "pass", "findings": "6.1 to 7.4 N."})
+        _sign(hub, amara, vref, "plm-verification", "review", "pass", "The readings match the sheet")
+
+    def changed(title, n):
+        co = hub.create_record(rana, "ChangeOrder", {"title": title, "requirements": [tref],
+                                                     "reason": "People in thick gloves could not open it."})
+        cref = f"ChangeOrder/{co['id']}"
+        hub.update_record(rana, cref, {"status": "review"})
+        _sign(hub, amara, cref, "plm-change", "review", "approve", "Agreed")
+        held = trace()
+        hub.update_record(rana, tref, {"acceptance": f"Ten pouches each open at {n} N or less."})
+        _sign(hub, M(hub, "noor"), cref, "plm-change", "release", "release")
+        return held
+
+    first = planned("Pouch opening force, second lot")
+    passed(first)
+    assert trace() == ("verified", 1, first, "passed")
+    assert changed("An easier pouch", 8) == ("draft", 1, first, "passed")   # held: still revision 1, as it was
+    assert trace() == ("approved", 2, None, None)                          # released: revision 2 is not verified
+
+    again = planned("Pouch opening force, at revision 2")
+    assert trace() == ("approved", 2, again, "planned")
+    changed("An easier pouch still", 7)
+    assert trace() == ("approved", 3, again, "planned")                    # under way at the release: kept
+    passed(again)
+    assert trace() == ("verified", 3, again, "passed")
+
+
 def test_a_verification_is_run_by_one_person_and_reviewed_by_another_which_verifies_its_requirement(products):
     """The person a verification is planned for runs it and records the result (its run is stamped with them); whoever
     ran it does not review it. Reviewed and passed, its approved requirement is verified (the move's check reads

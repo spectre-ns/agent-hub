@@ -104,9 +104,19 @@ def act_hold(engine, run, step, params, actor):
     return {"ok": True, "problem": "", "held": held}
 
 
+def _ended_before(rec: dict) -> dict:
+    """What a release clears on a requirement besides its hold: a verification of it that ended (passed or failed)
+    was of a revision before the new one, so the trace no longer names it and the new revision is verified again. One
+    still under way (planned, or run and waiting for review) is kept: it writes how it ends."""
+    if rec.get("verification_result") in ("passed", "failed"):
+        return {"verification": None, "verification_result": None}
+    return {}
+
+
 def act_release(engine, run, step, params, actor):
     """plm.release: put each part this change holds back in use, and each requirement it holds back to approved, at
-    its next revision; one it holds but no longer names goes back as it was. ``released``: what was put back."""
+    its next revision, without the verification that ended on an earlier one; one it holds but no longer names goes
+    back as it was. ``released``: what was put back."""
     hub = engine.hub
     cref, change = _change(hub, run, params)
     listed = _listed(hub, change)
@@ -117,7 +127,7 @@ def act_release(engine, run, step, params, actor):
             continue
         p = hub.records.read(*ref.split("/", 1))
         hub.update_record(actor, ref, {"status": listed[ref][3], "revision": int(p.get("revision") or 0) + 1,
-                                       "held_by": None}, run_id=run["id"])
+                                       "held_by": None, **_ended_before(p)}, run_id=run["id"])
         released.append(ref)
     return {"released": released}
 

@@ -3,8 +3,9 @@
 # what satisfies it (parts and controlled documents) and how it is verified. It names the plm-requirement workflow,
 # which walks it from draft through review: a change board member who did not write it approves it, or returns it to
 # its author with why. Approved, it is locked: it changes only under a change order, which holds it in draft for its
-# next revision and approves it again at that revision when the change is released. A verification of it that passes
-# and is reviewed makes it verified; one that fails makes it approved (unverified) again.
+# next revision and approves it again at that revision when the change is released, without the verification that
+# ended on the revision before. A verification of it that passes and is reviewed makes it verified; one that fails
+# makes it approved (unverified) again.
 #
 # Another type finds its requirements by their "Of" field (or "Product", for a part), and a move of it can check them:
 #
@@ -119,14 +120,16 @@ by = "workflow"
 help = "the change order that holds it in draft: it is approved again at its next revision when that change is released, not on its own"
 
 # the trace's verification column: written by plm-verification as each verification of it is planned, run and
-# reviewed, so a requirement says by which verification it stands and how that verification ended
+# reviewed, so a requirement says by which verification it stands and how that verification ended. A change that
+# releases it at its next revision clears a verification that ended (plm.release): that was of the revision before;
+# one still under way is kept and writes how it ends.
 [[field]]
 name = "verification"
 label = "Verification"
 type = "reference"
 target = ["Verification"]
 by = "workflow"
-help = "the latest verification of it: planned, run, then passed or failed when it is reviewed"
+help = "the latest verification of it: planned, run, then passed or failed when it is reviewed; one that ended is cleared when a change releases it at its next revision, which is verified again"
 
 [[field]]
 name = "verification_result"
