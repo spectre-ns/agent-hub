@@ -31,7 +31,8 @@ A workflow starts by hand (``trigger.starters``), on an event (``trigger.event``
 or one from the practice's event catalogue) when ``trigger.when`` holds, or on a schedule (``trigger.schedule``,
 ``"hourly"``, ``"every 15m"`` / ``"every 2h"`` (15 minutes to 24 hours), ``"daily 07:00"``, ``"weekdays 07:00"``,
 ``"weekly mon 08:00"`` / ``"weekly mon,wed,fri 08:00"``, ``"monthly 1 09:00"`` / ``"monthly last 17:00"``; each fires
-once per slot), once per record of ``trigger.for_each`` matching ``trigger.where``.
+once per slot), once per record of ``trigger.for_each`` matching ``trigger.where``. Such a workflow that people may
+also start by hand is offered, and started, only on a record ``trigger.where`` holds for (``Engine.where_refusal``).
 
 A ``[deadline]`` table (``within = "5d"``, ``escalate_to = "<role>"``) gives every run a time to be done by: a run still
 open after it is flagged once (``run.deadline_missed``, a notice to that role) and keeps ``deadline_missed_at``.

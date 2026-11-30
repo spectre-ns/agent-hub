@@ -466,7 +466,8 @@ class RecordPages:
     def start_buttons(self, me, rtype: str, ref: str, *, walks: bool | None = None, kind: str = "") -> str:
         """The workflows this member may start about a record of this type: one button each, opening its start
         form in the dialog with the record already chosen. Every page that offers work about a record uses these.
-        A locked record's own workflow is not offered: it is not started again (``Engine.start_over_refusal``).
+        A locked record's own workflow is not offered: it is not started again (``Engine.start_over_refusal``); nor
+        is a scheduled one on a record its ``trigger.where`` leaves out (``Engine.where_refusal``).
 
         ``walks``: True, only the work that walks this record itself and is not its type's own workflow (that one is
         its moves): offered beside its moves, on the record (making a wiki page a controlled document); False, only
@@ -484,7 +485,7 @@ class RecordPages:
             for wf in (w["workflow"] for w in hub.workflows())
             if (walks is None or walking(wf) == walks)
             and rtype in hub.engine.start_on(wf) and hub.can(me, "starter", f"workflow:{wf.id}")
-            and not hub.engine.start_over_refusal(wf, ref))
+            and not hub.engine.start_over_refusal(wf, ref) and not hub.engine.where_refusal(wf, ref))
 
     def record_link(self, ref: str) -> str:
         t, _, rid = ref.partition("/")

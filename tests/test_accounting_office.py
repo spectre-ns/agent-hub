@@ -1155,6 +1155,34 @@ def test_an_engagement_the_firm_does_not_accept_ends_there(firm):
     assert not [t for t in rt.lifecycle["transition"] if "not-accepted" in t["from"] and not t.get("entry")]
 
 
+def test_last_month_s_close_is_opened_only_on_a_bookkeeping_engagement_under_way(firm):
+    """A month is closed for a client whose books the firm keeps: their bookkeeping engagement accepted, signed and
+    active. One nobody has accepted yet is not offered "Open last month's close", and it is not started on it by
+    hand: no close is made for that client, nor their chart copied. Once it is under way it is offered."""
+    from practicehub.web.server import App
+    anne, sophie = firm.member("anne"), firm.member("sophie")
+    c = firm.create_record(sophie, "Business", {"name": "Driftwood Café", "email": "books@driftwood.example",
+                                                "business_type": "ccpc", "services": ["bookkeeping"],
+                                                "partner_in_charge": "anne"})
+    cref = f"Business/{c['id']}"
+    e = firm.create_record(sophie, "Engagement", {"client": cref, "client_name": "Driftwood Café",
+                                                  "service": "bookkeeping", "year": firm.engine.now().year,
+                                                  "fee": 2400, "status": "acceptance"})
+    eref = f"Engagement/{e['id']}"
+    run_all_local(firm, log=quiet)
+    app = App(firm, dev=False)
+    assert "/start/month-open" not in app.start_buttons(anne, "Engagement", eref)
+    with pytest.raises(Invalid, match="Open last month's close is not for this engagement as it is now"):
+        firm.engine.start(anne, "month-open", record=eref)
+    assert not firm.records.search("PeriodClose", subject=cref, limit=None)
+    assert not firm.records.search("Account", subject=cref, limit=None)
+    _accept(firm, eref)
+    _sign(firm, cref, eref)
+    run_all_local(firm, log=quiet)
+    assert firm.records.read(*eref.split("/"))["status"] == "active"
+    assert "/start/month-open" in app.start_buttons(anne, "Engagement", eref)
+
+
 def test_next_year_s_engagement_is_accepted_again_when_its_season_comes(firm):
     """A planned engagement (next year's, made when this year's closes) waits for its season, then comes back to a
     partner to accept, every year, before its letter goes out."""
