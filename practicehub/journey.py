@@ -85,7 +85,7 @@ class JourneyMixin:
                      "failed" | "fell-back", "at", "by", "values", "unread", "signed", "comment", "steps",
                      "not_needed", "hidden", "not_taken", "then"}
             step  = {"title", "status": "queued" | "running" | "done" | "failed" | "held", "lands", "at", "ms",
-                     "error", "retried", "message", "started"}
+                     "error", "retried", "message", "message_id", "message_why", "started"}
 
         ``by`` is ``{"id", "name", "kind"}`` (a member; ``kind``: person, agent, service or automatic). ``status`` of a piece of
         work: open (no one has it), taken (someone does: an agent's is being worked on now), held (waiting for a
@@ -285,7 +285,8 @@ class _Journey:
                     continue
                 output = (run.get("ctx") or {}).get(sid)
                 started = hub._started_by_step(self.viewer, run, output, _action(wf, sid))
-                message = hub._message_status(output)
+                msg = hub._message_of(self.viewer, output) or {}
+                message = msg.get("status")
                 last = mine[-1] if mine else None
                 if message in ("queued", "sending") and last and (_seconds(last["at"], self.now) or 0) < LIVE_FOR:
                     self.live = True
@@ -299,6 +300,8 @@ class _Journey:
                                  "reason": (e.get("data") or {}).get("reason") or None}
                                 for e in mine if e["action"] == "step.retried"],
                     "message": None if withheld else message,
+                    "message_id": None if withheld else msg.get("id"),
+                    "message_why": None if withheld else msg.get("why"),
                     "started": [] if withheld else [{k: s[k] for k in ("ref", "run", "readable")} for s in started]})
             if busy and running:
                 self.busy = True

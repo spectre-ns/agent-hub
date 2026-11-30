@@ -32,10 +32,12 @@ def ran_summary(ran: list[dict]) -> str:
     held = sum(1 for a in ran if a.get("state") == "held")
     going = sum(1 for a in ran if a.get("state") in ("queued", "running"))
     started = sum(len(a.get("started") or []) for a in ran if not a.get("hidden"))
+    unsent = sum(1 for a in ran if a.get("message") in ("failed", "refused") and not a.get("hidden"))
     parts = ([n(done, "automation", "automations") + " ran"] if done else []) \
         + ([n(going, "automation", "automations") + " under way"] if going else []) \
         + ([n(failed, "automation", "automations") + " did not go through"] if failed else []) \
         + ([n(held, "automation", "automations") + " waiting"] if held else []) \
+        + ([n(unsent, "message", "messages") + " not delivered"] if unsent else []) \
         + ([n(started, "record", "records") + " started"] if started else [])
     return ", ".join(parts) or "Nothing ran"
 
@@ -794,8 +796,30 @@ class RecordPages:
             return typed
         if "*" in targets and "/" in typed and self.hub.record_type(typed.split("/", 1)[0]):
             return typed  # a reference to any record: its address, of a type the hub has
+        if "*" in targets:  # any record: picked from the suggestions ("its title · its key"), or its key typed
+            me = getattr(getattr(self, "_local", None), "me", None)
+            tail = typed.rsplit(" · ", 1)[1].strip() if " · " in typed else typed
+            if "/" in tail and self.hub.record_type(tail.split("/", 1)[0]):
+                return tail
+            hit = self.hub.find_key(me, tail) if me is not None else None  # None would be the hub's unchecked lookup
+            if hit and hit.get("ref"):
+                return hit["ref"]
         if all(t == "*" for t in targets):
-            raise Invalid(f"{f['label']}: {typed!r} is not a record's address (Type/id, as its page's address ends)")
+            if str(f.get("path") or "").endswith(".*") or not typed:
+                raise Invalid(f"{f['label']}: {typed!r} is not a record's address (Type/id, as its page's address "
+                              f"ends) or key")
+            # one record, by its name: found among the records the member reads, of any type
+            words = re.split(r" \(| · ", typed, maxsplit=1)[0].strip()
+            found = self.hub.search_records(getattr(getattr(self, "_local", None), "me", None), None, limit=50,
+                                            text=words)
+            exact = [r for r in found if words.lower() == self.hub.title(r).strip().lower()]
+            hits = list(dict.fromkeys(f"{r['resourceType']}/{r['id']}" for r in (exact or found)))
+            if len(hits) == 1:
+                return hits[0]
+            raise Invalid(f"{f['label']}: " + (f"no record is called {typed!r}: type its name or key, or pick one of "
+                                               f"those suggested" if not hits else
+                                               f"{len(hits)} records are called {typed!r}: type its key, or pick it "
+                                               f"from those suggested"))
         hits = []
         if " · " in typed:  # picked from the suggestions: the id after the dot decides
             rid = typed.rsplit(" · ", 1)[1].strip()
@@ -846,6 +870,32 @@ class RecordPages:
             return (self.hub.title(self.hub.records.read(t, rid) or {}) or r) if self._may_read(me, t) else r
         return [(r, shown(r)) for r in refs if r not in have] + options, many
 
+    def _any_record_input(self, f, name: str, refs: list[str], me) -> str:
+        """A reference to one record of any type (what an enquiry became): a search box suggesting the records the
+        member reads, each as its title, its type and its key (or address). Saving finds the one picked, a key typed
+        (CLI-3), an address (Type/id) or a name that only one record has."""
+        def tag(r: dict) -> str:
+            ref = f"{r['resourceType']}/{r['id']}"
+            rt = self.hub.record_type(r["resourceType"])
+            return (f"{self.hub.title(r) or ref}" + (f" ({rt.label})" if rt else "")
+                    + f" · {self.hub.key_of(ref) or ref}")
+        found = [r for r in self.hub.search_records(me, None, limit=PICK)
+                 if r.get("resourceType") and r.get("id")]
+        cur = ""
+        if refs:
+            t, _, rid = refs[0].partition("/")
+            rec = self.hub.records.read(t, rid) if self.hub.record_type(t) and self._may_read(me, t) else None
+            cur = tag(rec) if rec else refs[0]
+        dl = f"dl-{abs(hash(name)) % 10**8}"
+        req = " required" if f.get("required") else ""
+        cid, ids = self._control_id(name, True)
+        ctl = (f'<input name="{e(name)}"{ids} list="{dl}" value="{e(cur)}" autocomplete="off"{req} '
+               f'placeholder="type a name or key"><datalist id="{dl}">'
+               + "".join(f'<option value="{e(tag(r))}">' for r in found) + '</datalist>')
+        helps = ([f["help"]] if f.get("help") else []) + [
+            "Type a name or key; recent records are suggested, and any record you read can be found."]
+        return self._labelled(f, ctl, cid, helps)
+
     def _input(self, f, rec, me) -> str:
         """A form control for a field, filled from the record (none for a field of a class they may not write)."""
         if not visibility.may_field(self.hub, me, f, write=True):
@@ -861,7 +911,9 @@ class RecordPages:
         if f["type"] == "reference":
             refs = [schema.ref_of(v) for v in vals if schema.ref_of(v)]
             multi = f["path"].endswith(".*")
-            if all(t == "*" for t in f["target"]):  # any record: nothing to list, so its address is typed
+            if all(t == "*" for t in f["target"]) and not multi:
+                return self._any_record_input(f, name, refs, me)
+            if all(t == "*" for t in f["target"]):  # any records, several: their addresses are typed
                 req = " required" if f.get("required") else ""
                 cid, ids = self._control_id(name, True)
                 ctl = (f'<input name="{e(name)}"{ids} value="{e(", ".join(refs))}" autocomplete="off" '
@@ -1047,7 +1099,7 @@ class RecordPages:
         """A form value as the field's type; None clears it."""
         if f["type"] == "reference":
             vals = raw if isinstance(raw, list) else [raw]
-            if all(t == "*" for t in f["target"]):  # addresses typed into one box, several to it
+            if all(t == "*" for t in f["target"]) and f["path"].endswith(".*"):  # addresses typed into one box
                 vals = [x for v in vals if v for x in re.split(r"[,\s]+", str(v)) if x]
             vals = [self._resolve_ref(f, v) for v in vals if v]
             if f["path"].endswith(".*"):
@@ -2748,6 +2800,9 @@ class RecordPages:
         v = hub.view(vid)
         if v is None:
             raise NotFound(f"there is no view {vid}")
+        why = hub.view_refusal(me, v)  # its roles keep it from others by its address too, not only in the sidebar
+        if why:
+            raise Denied(why)
         out = [f"<p class='muted'>{e(v.summary)}</p>"] if v.summary else []
         if v.of:  # a view of one record: which one, and over what days
             out.append(self.view_of_html(req, me, v, req["query"].get("of") or None))

@@ -800,6 +800,20 @@ class CatalogMixin:
                 out.append(v)
         return out
 
+    def view_refusal(self, member: dict, v: viewmod.View) -> str | None:
+        """Why a member may not open a view (its address, typed or followed): it names roles and they hold none of
+        them. None when it names none, they hold one, or they are a policy owner (who changes views). What the view
+        shows still needs read access, whoever opens it."""
+        if not v.roles or set(member.get("roles") or []) & set(v.roles) or self.is_policy_owner(member):
+            return None
+        names = []
+        for rid in v.roles:
+            try:
+                names.append(self.role(rid).get("name") or rid)
+            except Exception:  # noqa: BLE001 - a role since removed is named by its id
+                names.append(rid)
+        return f"“{v.title}” is a view for {' or '.join(names)}; you hold none of those roles"
+
     def record_views(self, member: dict, rtype: str) -> list[viewmod.View]:
         """The views of one record (``of``) a member sees as tabs on the page of a record of ``rtype``: those of a type
         it is, for the member's roles (what they count still needs read access)."""

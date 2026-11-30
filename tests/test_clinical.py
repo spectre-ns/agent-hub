@@ -548,7 +548,9 @@ def test_a_screen_that_fails_still_reaches_a_nurse(hub, monkeypatch):
         assert run["steps"]["screen"]["state"] == "failed"
         nurse = hub.engine.item(item_for(hub, run, "nurse-call"))
         assert nurse["role"] == "nurse" and nurse["priority"] == "urgent"
-        assert run["steps"]["book-chosen"]["state"] == "pending" and not _visits_at(hub, "2027-03-09T11:00")
+        # what waited on the screen along its edge is passed over, not left waiting for ever
+        assert run["steps"]["book-chosen"]["state"] == "skipped" and not _visits_at(hub, "2027-03-09T11:00")
+        assert run["steps"]["screen"].get("failed_over")
     # a screen that runs: no nurse call for plain paperwork
     monkeypatch.setattr(type(hub.engine), "_run_block", real)
     run = hub.engine.run(hub.engine.start(M(hub, "jo"), "appointment-request", record=pats[2],

@@ -321,6 +321,7 @@ class JourneyPages:
             extra.append(e(m["comment"]))
         wrote = f'<p class="jr-wrote muted small">{"; ".join(extra)}</p>' if extra else ""
         ran = [{"state": s["status"], "title": s["title"], "error": s.get("error"), "message": s.get("message"),
+                "message_id": s.get("message_id"), "message_why": s.get("message_why"),
                 "started": s.get("started") or [], "hidden": False, "retried": s.get("retried") or [],
                 "ms": s.get("ms"), "since": s.get("since")} for s in m.get("steps") or []]
         ran += [{"hidden": True}] * int((m.get("hidden") or {}).get("count") or 0)

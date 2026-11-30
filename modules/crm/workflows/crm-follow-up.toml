@@ -2,14 +2,16 @@ id = "crm-follow-up"
 title = "Follow up an interaction"
 summary = """An interaction whose follow-up date has come goes to its owner (the contact's or organisation's, else who
 logged it). An agent may draft the message; a person reads it and sends it, or follows up another way. A commercial
-message goes only to a contact whose consent to it holds (CASL): the hub refuses it otherwise."""
+message goes only to a contact whose consent to it holds (CASL): the hub refuses it otherwise, and the follow-up is
+then Not sent until its owner follows it up another way or says it is not needed."""
 record = "Interaction"
 
 # The Interaction type names this workflow: logging an interaction starts it, and its status is this work's position.
 # Written as the interaction's states and the edges between them (practicehub/states.py). One run is one follow-up:
 # it notes who logged it, waits for its follow-up date (marked by the daily crm-follow-up-due sweep, which never moves
 # the status), and follows it up; followed up, it is back where it began, which ends the run, and the next run waits
-# for the next date. It replaces crm-interaction-logged, which only noted who logged it.
+# for the next date. An email the hub refuses does not end it: the record goes to Not sent (``on_fail``) for its
+# owner to answer. It replaces crm-interaction-logged, which only noted who logged it.
 
 [start]
 to = "logged"
@@ -99,15 +101,8 @@ due = "2d"
 escalate_to = "relationship-manager"
 context = ["record:relationships", "who", "draft"]
 instructions = """Read the draft, change what needs changing, and choose how it went: send it by email (only to a
-contact whose consent to commercial messages holds: the hub checks), or say you followed up another way (a call, a
-visit), or that no follow-up is needed."""
-# how it went is said, not an edge: every answer ends the follow-up the same way, only sending it emails the contact
-[[state.work.fields]]
-name = "how"
-label = "How"
-type = "choice"
-choices = ["send", "another-way", "not-needed"]
-required = true
+contact whose consent to commercial messages holds: the hub checks, and a message it refuses comes back to you as
+Not sent), or say you followed up another way (a call, a visit), or that no follow-up is needed."""
 [[state.work.fields]]
 name = "subject"
 type = "string"
@@ -115,17 +110,19 @@ type = "string"
 name = "body"
 type = "text"
 
+# how it went is the edge chosen: each ends the follow-up, back where it began (the next run waits for its next
+# date), except an email the hub refuses, which leaves it Not sent for its owner to answer
 [[edge]]
-id = "followed-up"
-label = "Followed up"
+id = "emailed"
+label = "Send it by email"
 from = "to-send"
-to = "logged"                 # back where it began: the next run waits for its next date
+to = "logged"
 
 [[edge.do]]
 id = "email"
 title = "Email the contact"
-when = "send.how == 'send'"
 action = "message.send"
+on_fail = "not-sent"          # refused (no consent, no address): not followed up, and its owner says what now
 [edge.do.params]
 channel = "email"
 purpose = "commercial"
@@ -135,6 +132,88 @@ body = "{{send.body}}"
 
 [[edge.do]]
 id = "done"
+title = "Mark it followed up"
+action = "record.update"
+after = ["email"]             # only once the email is queued
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+follow_up_done = "{{record.follow_up}}"
+
+[[edge]]
+id = "another-way"
+label = "Followed up another way"
+from = "to-send"
+to = "logged"
+
+[[edge.do]]
+id = "done-another-way"
+title = "Mark it followed up"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+follow_up_done = "{{record.follow_up}}"
+
+[[edge]]
+id = "not-needed"
+label = "No follow-up needed"
+from = "to-send"
+to = "logged"
+
+[[edge.do]]
+id = "done-not-needed"
+title = "Mark it followed up"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+follow_up_done = "{{record.follow_up}}"
+
+# the email was refused: the outbox row says why, and the owner follows it up another way or says it is not needed
+[[state]]
+id = "not-sent"
+label = "Not sent"
+tone = "attention"
+help = "The follow-up email was refused (the contact's consent to commercial messages does not hold, or no address)."
+
+[[state.work]]
+id = "answer"
+title = "The follow-up email was not sent"
+kind = "task"
+role = "relationship-manager"
+assign_to = "{{who.owner}}"
+persons_only = true
+due = "2d"
+escalate_to = "relationship-manager"
+context = ["record:relationships", "who", "send"]
+instructions = """The hub refused the follow-up email: the contact's consent to commercial messages does not hold, or
+they have no email address (the outbox says which). Follow them up another way (a call, a visit), or say that no
+follow-up is needed."""
+
+[[edge]]
+id = "another-way-instead"
+label = "Followed up another way"
+from = "not-sent"
+to = "logged"
+
+[[edge.do]]
+id = "done-instead"
+title = "Mark it followed up"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+follow_up_done = "{{record.follow_up}}"
+
+[[edge]]
+id = "not-needed-instead"
+label = "No follow-up needed"
+from = "not-sent"
+to = "logged"
+
+[[edge.do]]
+id = "done-not-needed-instead"
 title = "Mark it followed up"
 action = "record.update"
 [edge.do.params]

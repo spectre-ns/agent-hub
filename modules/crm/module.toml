@@ -26,9 +26,13 @@ name = "Relationships"
 #  it shows that key.
 # 6: The demo's relationship agent names no model: it is given the hub's default (a local Ollama model).
 # 7: An enquiry's value is kept exactly, to the cent (a decimal, not a float).
-version = "7"
-changes = """Follow-ups and consent expiry are written as states and edges; a drafted follow-up waits as To send until a
-person sends it. The follow-up-due check is a workflow that only acts."""
+# 8: A contact's email reaches the message (Person names it as its contact). A follow-up is sent by email, followed
+#  up another way, or not needed, as three edges; an email the outbox refuses leaves it Not sent, for its owner to
+#  answer, never followed up. An enquiry has a form to create it, and picks the record it became.
+version = "8"
+changes = """A contact's email reaches the message. A follow-up is sent by email, followed up another way, or not needed;
+an email the outbox refuses leaves it Not sent for its owner to answer, never marked followed up. An enquiry has a
+form to create it, and picks the record it became. Versions approved before keep running as they were."""
 summary = "Organisations, contacts, their interactions and enquiries, with consent to commercial messages (CASL)."
 requires = []
 shortcuts = ["Organization", "Person", "Enquiry"]

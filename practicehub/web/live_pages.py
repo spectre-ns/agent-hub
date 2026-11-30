@@ -313,7 +313,8 @@ class LivePages:
                   f'</div></form></section>')
 
     def _agent_mark(self, x) -> str:
-        # who() marks an agent by name already; an agent's words that its member row no longer says are marked here
+        # who() marks an agent already (its square avatar, and its badge unless its name says agent); an agent's words
+        # that its member row no longer says are marked here
         return "" if not x.get("agent") or self._kind(x["by"]) == "agent" else ' <span class="badge agent">agent</span>'
 
     def _suggestion_html(self, me, c, r, *, url, may_write, back="") -> str:

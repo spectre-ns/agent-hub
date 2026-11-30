@@ -123,6 +123,13 @@ def _reads(step: dict, sid: str) -> bool:
     return re.search(rf"(?<![A-Za-z0-9_\-]){re.escape(sid)}\.", text) is not None
 
 
+def _may_divert(edge: dict) -> bool:
+    """Whether an edge's automations may send the record elsewhere than its ``to``: a diversion (``to``), or one
+    that says where the record goes if it fails (``on_fail``). Such an edge's move waits for them, so a task on its
+    one edge out does not move the record by itself (it would be at the edge's ``to`` before they ran)."""
+    return any(isinstance(a, dict) and (a.get("to") or a.get("on_fail")) for a in edge["do"])
+
+
 def _loops(edges: list[dict], order: list[str]) -> set:
     """The (edge, state) moves that go back round a loop: to a state listed at or before the one the edge leaves,
     from which the record can come back to it. Such a move ends the pass: the record moves, and the run ends there
@@ -356,11 +363,11 @@ def compile_states(doc: dict, problems: list[str]) -> tuple[list[dict], dict]:
                 problems.append(f"{where}: a decision chooses between edges; this state has "
                                 f"{'one' if outs else 'none'}")
             elif outs and w.get("kind", "task") == "task" and outs[0]["to"] in (w.get("moves") or []) \
-                    and not any(isinstance(a, dict) and a.get("to") for a in outs[0]["do"]):
+                    and not _may_divert(outs[0]):
                 w["state"] = outs[0]["to"]  # moving the record along its one edge by hand does the task
             w["at_state"] = sid
             if not automated and len(outs) == 1 and w.get("kind", "task") == "task" and not outs[0]["when"] \
-                    and not any(isinstance(a, dict) and a.get("to") for a in outs[0]["do"]):
+                    and not _may_divert(outs[0]):
                 # one way on: the task is that move, so moving the record along it on its page does the task
                 w["state"], w["on_edge"] = outs[0]["to"], outs[0]["id"]
             compiled.append(w)

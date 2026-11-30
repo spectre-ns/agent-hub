@@ -147,6 +147,13 @@ body = "Your renewal was cancelled: {{cancel.reason}}"
 - **A diversion** is an edge automation with its own `to` and `when`: when it runs, the record lands in that state
   instead of the edge's `to` (where the last diversion that ran sent it). To always send it there, make it the
   edge's own `to`.
+- **A failure that must not move the record on** (an email the outbox refuses, a screen that cannot run): give the
+  automation `on_fail = "<state>"`. If it fails, the record goes to that state instead of along the edge, the
+  edge's other automations that wait on it and its move are passed over, and the run goes on from that state's
+  work (give it an edge out, such as "followed up another way"). Whoever is told hears where the record went; the
+  step is not tried again. Without `on_fail`, a failed automation holds the record where it was until a policy
+  owner retries it. A task whose state has one edge out with an `on_fail` (or a diversion) does not move the record
+  by itself: the move waits for the edge's automations.
 - **A workflow that only acts** (a sweep that must never move its record) has a `[start]` with automations
   (`[[start.do]]`) and no `to`, and no states or edges: the run ends once they are done.
 - **A state with no edge out** is where the record ends. Every state with work needs an edge out, and an edge in.
@@ -407,7 +414,8 @@ instructions = "Check the last visit and the dose."
 ```
 
 An edge automation (`[[edge.do]]`) is always `kind = "automation"` (it may be left out) and takes `action` or
-`block`, `params`, `when`, `for_each`/`where`, and `to` for a diversion. A person's work never goes on an edge.
+`block`, `params`, `when`, `for_each`/`where`, `to` for a diversion, and `on_fail`. A person's work never goes on an
+edge.
 
 ### One item walks the run
 
@@ -620,9 +628,13 @@ files = "{{record.signed_letter}}"   # an attachment field's value: one file or 
 ```
 
 - **The address is copied onto the message when it is queued.** The message keeps where it went even if the record
-  changes later.
+  changes later. The field may be kept in a list (a Person's email at `telecom.1.value`, `with = { system =
+  "email" }`): its address is read as the record page reads it, wherever the entry sits.
 - **A message is refused when the record has no address on that channel.** It is also refused when there is no such
-  record. A channel the type names no field for (the portal) goes to the record as before.
+  record. A channel the type names no field for (the portal) goes to the record as before. A commercial message to
+  someone whose consent does not hold is refused when it is queued and again when it is delivered (by a connector
+  or by hand): the outbox shows it as "Refused: no consent" with the reason, and the work that sent it shows it
+  "refused, not delivered", linked to the outbox row. Give the send `on_fail` so the record does not move on.
 - **Who reads the files:**
   - the connector that claimed the message, while it sends it (`GET /api/outbox/<id>/files/<blob>`);
   - a person who may deliver the message by hand, from the outbox page.

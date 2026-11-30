@@ -13,6 +13,7 @@ flag = "consent_flag"
 order = 20
 title = "{name}[ · {job_title}]"
 summary = "A person outside the practice: their role, how to reach them, and their consent to commercial messages."
+contact = "email"   # a message to a contact goes to their email (copied onto it), so a connector can deliver it
 
 [[field]]
 name = "name"

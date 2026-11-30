@@ -6360,6 +6360,7 @@ def test_a_commercial_message_goes_only_with_consent_that_holds_checked_when_que
         return f"Person/{h.create_record(lee, 'Person', {**rec, **kw})['id']}"
 
     ok = contact(consent="express", consent_date=shift_date(today, "-", 5, "y"), consent_source="Signed form")
+    h.update_record(lee, ok, schema.set_in({}, ["telecom", "1"], {"system": "email", "value": "someone@example.com"}))
     assert h.consent_problem(ok, "commercial") is None                       # express: until withdrawn
     implied = dict(consent="implied", consent_source="Contract")
     assert h.consent_problem(contact(**implied, consent_date=shift_date(today, "-", 23, "m")), "commercial") is None
@@ -12259,3 +12260,171 @@ def test_an_import_with_a_failing_row_writes_nothing(hub, monkeypatch, tmp_path,
         str(stop.value)
     cli.main(["import", "--as", "dr-amara", "--mapping", str(mp), "--file", str(good)])
     assert "1 row of a.csv: 1 created" in capsys.readouterr().out
+
+
+SENT_MEMO = '''id = "Memo"
+data_class = "visits"
+title = "{subject}"
+{top}
+[[field]]
+name = "subject"
+type = "string"
+required = true
+[[field]]
+name = "filed"
+type = "boolean"
+by = "workflow"
+[[field]]
+name = "status"
+type = "choice"
+choices = ["draft", "sent", "unsent"]
+[lifecycle]
+field = "status"
+initial = "draft"
+abandoned = { "draft" = "draft", "unsent" = "draft" }
+'''
+MEMO_SEND = '''id = "memo-send"
+title = "Send a memo"
+record = "Memo"
+
+[start]
+to = "draft"
+
+[[state]]
+id = "draft"
+label = "Draft"
+tone = "active"
+[[state.work]]
+id = "write"
+title = "Write the memo"
+kind = "task"
+role = "physician"
+[[state.work.fields]]
+name = "body"
+type = "text"
+required = true
+
+[[edge]]
+id = "send"
+label = "Send it"
+from = "draft"
+to = "sent"
+[[edge.do]]
+id = "file"
+title = "File it with the practice"
+action = "record.update"
+on_fail = "unsent"
+[edge.do.params]
+ref = "Memo/nowhere"
+[edge.do.params.set]
+filed = true
+[[edge.do]]
+id = "stamp"
+title = "Mark it filed"
+after = ["file"]
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+filed = true
+
+[[state]]
+id = "unsent"
+label = "Not sent"
+tone = "attention"
+[[state.work]]
+id = "answer"
+title = "Say what became of it"
+kind = "task"
+role = "physician"
+[[state.work.fields]]
+name = "how"
+type = "text"
+required = true
+
+[[edge]]
+id = "by-hand"
+label = "Sent by hand"
+from = "unsent"
+to = "sent"
+
+[[state]]
+id = "sent"
+label = "Sent"
+tone = "done"
+'''
+
+
+def test_an_edge_automation_that_fails_lands_the_record_where_on_fail_says_and_the_run_goes_on_from_there(hub):
+    """``on_fail`` on an edge's automation: when it fails the record goes to the state named, not along the edge.
+    What waited on it along that edge (the edge's other automations, its move) is passed over, not left waiting;
+    whoever is told hears where the record went, never that it waits for a retry (a failed-over step is not tried
+    again); the run goes on from that state and completes. A task on that edge's only way on does not move the
+    record itself: the move waits for the automations, which may send it elsewhere."""
+    rana, amara, liam = M(hub, "rana"), M(hub, "dr-amara"), M(hub, "dr-liam")
+    _type(hub, SENT_MEMO.replace("{top}", ""), "Memo")
+    w = hub.propose_workflow(rana, MEMO_SEND, "memo")
+    hub.approve_workflow(amara, "memo-send", w["version"])
+    _type(hub, SENT_MEMO.replace("{top}", 'workflow = { id = "memo-send", when = "record.status in [\'draft\', \'unsent\']" }'),
+          "Memo")
+    wf = hub.workflow("memo-send")[0]
+    assert not wf.step("write").state  # the move waits for the edge's automations, which may fail over
+    memo = hub.create_record(liam, "Memo", {"subject": "Clinic closed on Friday"})
+    ref = f"Memo/{memo['id']}"
+    (run,) = hub.engine.runs(record=ref)
+    hub.engine.complete(liam, item_for(hub, run, "write"), {"body": "We close at noon."})
+    run = hub.engine.run(run["id"])
+    steps = run["steps"]
+    assert steps["file"]["state"] == "failed" and steps["file"].get("failed_over")
+    assert steps["stamp"]["state"] == "skipped" and steps["send--to"]["state"] == "skipped"
+    assert hub.records.read("Memo", memo["id"])["status"] == "unsent" and not hub.records.read("Memo", memo["id"]).get("filed")
+    told = [i["title"] + " " + json.dumps(i.get("output") or {}) for i in hub.db.items.find(
+        {"run_id": run["id"], "kind": "notice"})]
+    assert told and any("goes to “Not sent” instead; the step is not tried again" in t for t in told), told
+    assert not any("retry" in t for t in told)
+    with pytest.raises(Invalid):
+        hub.engine.retry(rana, run["id"], "file", "try again")
+    hub.engine.complete(liam, item_for(hub, run, "answer"), {"how": "Pinned at the desk."})
+    run = hub.engine.run(run["id"])
+    assert run["status"] == "completed" and hub.records.read("Memo", memo["id"])["status"] == "sent"
+
+
+def test_a_view_for_some_roles_refuses_anyone_else_by_its_address_too(hub):
+    """A view that names roles is in the sidebar of those who hold one, and its address refuses anyone else, saying
+    why (``view_refusal``); a policy owner, who changes views, may open it. What it shows still needs read access."""
+    from practicehub import views as viewmod
+    from practicehub.web.server import App
+    from test_view_editor import DOC
+    p = hub.propose("view", M(hub, "rana"), viewmod.to_toml({**DOC, "roles": ["nurse"]}), "for nurses")
+    hub.approve(M(hub, "dr-amara"), "view", "front-desk-day", p["version"])
+    app = App(hub, dev=False)
+    jo, noor, rana = M(hub, "jo"), M(hub, "noor"), M(hub, "rana")
+    v = hub.view("front-desk-day")
+    assert v in hub.views_for(noor) and v not in hub.views_for(jo)
+    assert hub.view_refusal(noor, v) is None and hub.view_refusal(rana, v) is None
+    assert hub.view_refusal(jo, v) == "“Front desk day” is a view for Nurse; you hold none of those roles"
+    with pytest.raises(Denied, match="is a view for Nurse"):
+        app.page_view({"me": jo, "query": {}, "path": "/views/front-desk-day"}, "front-desk-day")
+
+
+def test_a_message_goes_to_the_address_a_field_in_a_list_holds(hub):
+    """A type's ``contact`` may name a field kept in a list (``telecom.1.value``, one entry per system, its ``with``):
+    the message goes to that entry's address, read as the record page reads it: by index, or by its ``with``
+    wherever it sits in the list (an email kept first when there is no phone)."""
+    src = LENDER.replace('contact = { fax = "fax", email = "email" }', 'contact = "email"').replace(
+        '[[field]]\nname = "fax"\ntype = "string"\n[[field]]\nname = "email"\ntype = "string"\n',
+        '[[field]]\nname = "phone"\ntype = "string"\npath = "telecom.0.value"\nwith = { system = "phone" }\n'
+        '[[field]]\nname = "email"\ntype = "string"\npath = "telecom.1.value"\nwith = { system = "email" }\n')
+    assert 'path = "telecom.1.value"' in src
+    _type(hub, src, "Lender")
+    liam = M(hub, "dr-liam")
+    both = hub.create_record(liam, "Lender", {"name": "Harbour Bank", "telecom": [
+        {"system": "phone", "value": "+1 902 555 0100"}, {"system": "email", "value": "loans@example.com"}]})
+    alone = hub.create_record(liam, "Lender", {"name": "Bay Credit", "telecom": [
+        {"system": "email", "value": "credit@example.com"}]})
+    assert hub.message_address(f"Lender/{both['id']}", "email")["address"] == "loans@example.com"
+    assert hub.message_address(f"Lender/{alone['id']}", "fax")["address"] == "credit@example.com"  # one for all
+    none = hub.create_record(liam, "Lender", {"name": "Cove Trust", "telecom": [
+        {"system": "phone", "value": "+1 902 555 0111"}]})
+    with pytest.raises(ValueError, match="Cove Trust has no email address on record"):
+        hub.message_address(f"Lender/{none['id']}", "email")
