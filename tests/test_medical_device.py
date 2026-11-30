@@ -302,6 +302,47 @@ def test_an_internal_audit_is_reported_by_its_lead_and_its_nonconformity_opens_a
     assert {"internal-auditor"} <= set(hub.member("paul")["roles"]) and "top-management" in hub.member("ruth")["roles"]
 
 
+def test_the_management_review_counts_the_complaints_received_and_the_reports_filed_in_its_period(company):
+    """Complaint handling and reporting to the regulators are inputs to a management review (ISO 13485 5.6.2): the
+    pack has qms count them ([[practice.qms.review_figures]]) beside the audits and CAPAs. The complaints received in
+    the period, by the state each is in now; the adverse event reports filed in it, by regulator. The cut lip's two
+    reports are drafted, not filed: none is counted as filed until a person records the filing."""
+    hub = company
+    ruth, omar = hub.member("ruth"), hub.member("omar")
+    review = _one(hub, "ManagementReview", status="preparing")
+    rec = hub.read_record(ruth, review)
+    period = (rec["period_from"], rec["period_through"])
+    received = [c for c in hub.records.search("Complaint", limit=None) if period[0] <= c["received"] <= period[1]]
+    rows = rec["figures"]
+    figures = {f["measure"]: f["count"] for f in rows}
+    assert figures["complaints received in the period"] == len(received)
+    states = {}
+    for c in received:
+        states[c["status"]] = states.get(c["status"], 0) + 1
+    # the cut lip, being investigated, and the high reading, waiting for its decision (both, unless the half-year
+    # began in the four days since the cut lip was received)
+    assert states == {"investigation": 1, "reportability": 1} or (
+        _today(hub) - date.fromisoformat(period[0])).days < 4
+    for st, n in states.items():
+        assert figures[f"complaints received in the period, now {st}"] == n
+    assert figures["adverse event reports filed in the period"] == 0
+    assert {f["topic"] for f in rows if f["measure"].startswith("complaints")} == {"complaints"}
+    assert {f["topic"] for f in rows if f["measure"].startswith("adverse")} == {"regulatory-reporting"}
+    assert figures["internal audits closed in the period"] == 1  # qms's own figures are still counted first
+    # Health Canada's report is approved and filed today: counted again, it is a report filed in the period
+    cut = _one(hub, "Complaint", summary="Mouthpiece cracked during a test; patient's lip cut")
+    hc = hub.read_record(omar, cut)["hc_report"]
+    hub.engine.decide(omar, _item(hub, hc, "check-draft")["id"], "approve", "Accurate as far as is known.")
+    hub.move_record(omar, hc, "submitted", {"submitted_on": _today(hub).isoformat(),
+                                            "regulator_reference": "HC-ACK-0007"}, signature=FILED)
+    (run,) = hub.db.runs.find({"record": review, "status": "running"})
+    hub.pack.actions["qms.review-figures"](hub.engine, run, None, {}, hub.engine.automation_actor(run))
+    figures = {f["measure"]: f["count"] for f in hub.read_record(ruth, review)["figures"]}
+    assert figures["adverse event reports filed in the period"] == 1
+    assert figures["adverse event reports filed in the period, regulator: Health Canada"] == 1
+    assert "adverse event reports filed in the period, regulator: FDA" not in figures  # still being drafted
+
+
 def test_a_procedure_revised_after_the_audit_is_read_by_whoever_it_names_each_signing_for_themselves(company):
     """SOP-110's revision 4, opened by the audit's CAPA, written by Ines and approved by Omar, asked both to read it
     (ISO 13485 6.2): Omar signed it as read, Ines has still to. Production read its procedures when they were
@@ -734,7 +775,9 @@ def test_the_practice_says_it_is_an_overlay_on_its_pack_and_why_each_module_is_h
     from practicehub import pack as packmod
     hub = ironbound
     assert (hub.pack.base, hub.pack.named_modules) == (PACK, {"wiki": "overlay", "wiki-sop": "overlay"})
-    why = packmod.module_reasons(hub.pack, hub.installed_modules())
+    # what its reviews count, as the pack's [practice] says: inherited, as each key the overlay does not set
+    assert [c["type"] for c in hub.practice["qms"]["review_figures"]] == ["Complaint", "AdverseEventReport"]
+    why =packmod.module_reasons(hub.pack, hub.installed_modules())
     assert why["plm"] == [("requires", PACK)] and why["wiki-sop"] == [("overlay", "ironbound")]
     assert ("overlay", "ironbound") in why["wiki"] and ("module", "wiki-sop") in why["wiki"]
     assert ("requires", PACK) in why["dms"] and ("module", "qms") in why["dms"]

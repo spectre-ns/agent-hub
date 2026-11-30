@@ -20,15 +20,16 @@ name = "Quality"
 #  it opens a CAPA for each major or minor nonconformity, linked back to it; top management approves a review's
 #  outputs. A CAPA says where it was raised from (source, optional). Roles internal-auditor and top-management. Their
 #  findings, inputs and outputs are tables, so the module needs core 1.1.
-version = "6"
-changes = """Internal audits and management reviews. An internal audit (AUD) has its scope, the controlled documents it
-audits against, its lead auditor and auditee (never the same person) and its findings, one row each, graded major,
-minor, observation or opportunity; the lead auditor signs its report, and closing it opens a CAPA for each major or
-minor nonconformity, linked back to the audit, and plans the next audit of its scope when one is asked for. A
-management review (MR) covers a period: its inputs, the CAPA and audit figures counted for that period, and its outputs
-(each decision with its owner and due date), approved and signed by top management. A CAPA gains an optional Raised
-from, naming the record it came from. New roles: internal auditor and top management; a new view, Audits and reviews.
-Nothing is removed: version 5's records carry over."""
+# 8: a practice names more records its management reviews count ([[practice.qms.review_figures]] in its pack: a type,
+#  the topic, and if wanted the words, the date field and the choice fields to count by), such as the complaints
+#  received and the reports filed with a regulator; a practice that names none gets the same figures as before.
+version = "8"
+changes = """A management review counts more than CAPAs and audits when the practice asks it to. A practice names, in
+its pack's [practice] table, each more type its reviews count ([[practice.qms.review_figures]]): the type, the topic of
+the figures it goes under (complaints, regulatory-reporting...), and if wanted what is counted (its words), the date
+field that puts a record in the period (complaints by the day received, reports by the day filed) and the choice
+fields to count them by (each state, by default, or the regulator). A type the practice does not have is passed over.
+A practice that names none gets the same figures as before. Nothing is removed: earlier versions' records carry over."""
 summary = "Corrective and preventive actions linked to the controlled documents they change, internal audits and management reviews."
 shortcuts = ["CAPA", "Audit", "ManagementReview"]
 requires = ["dms"]

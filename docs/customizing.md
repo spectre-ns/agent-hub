@@ -110,6 +110,29 @@ Useful `[practice]` settings:
 | `shortcuts` | record types listed first in the sidebar; `"start:<workflow>"` puts a workflow on the top bar |
 | `agent_rules` | sentences said to every agent of the practice in its system prompt, such as "You never give tax advice" |
 | `[practice.outbox.<channel>]` | how long a queued message may wait before someone is asked to deliver it by hand |
+| `[practice.<module>]` | what a module the practice runs does for it; see the module's own settings, such as qms's below |
+
+A module's settings sit under its id, so an overlay inherits them with the rest of `[practice]`, and they change by a
+reviewed pack upgrade. The quality module's management reviews count CAPAs and audits; `[[practice.qms.review_figures]]`
+names more records for them to count:
+
+```toml
+[[practice.qms.review_figures]]
+type = "Complaint"
+topic = "complaints"                  # a topic of a review's figures: complaints, regulatory-reporting, product...
+measure = "complaints received"       # its words (else the type's plural): "complaints received in the period"
+# date: the date field that puts a record in the period (else the type's own date, or the day it was made)
+# by: the choice fields to count them by too (else the state each is in now)
+
+[[practice.qms.review_figures]]
+type = "AdverseEventReport"
+topic = "regulatory-reporting"
+measure = "adverse event reports filed"
+date = "submitted_on"                 # a report not yet filed is not counted
+by = ["regulator"]                    # "..., regulator: FDA", by the field's words for each value
+```
+
+A type the practice does not have is passed over. A practice that names none gets the CAPA and audit figures alone.
 
 ## 3. Agents: who they are and what they may do
 
@@ -433,6 +456,10 @@ Modules are looked up in `modules/`, or in the directory `PRACTICEHUB_MODULES` n
 A module can also add to a workflow another module owns, with `extends/workflows/<id>.toml`: new states and edges,
 more work on a state, more automations on an edge. It can never change or remove what is there. See "A module adding
 to another module's workflow" in [Writing workflows](workflows.md).
+
+A module can also read settings a practice gives it, under its own id in the practice's `[practice]` table
+(`[practice.visitors]`), the way qms reads `[[practice.qms.review_figures]]` (section 2). Its code reads them from
+`hub.practice`; a practice that sets none gets what the module does by itself.
 
 ## 6. Another kind of business: a pack
 
