@@ -511,6 +511,9 @@ fieldset.slot-picker{border:0;margin:12px 0 0;padding:0;min-width:0}
 fieldset.grid{display:block;border:0;margin:12px 0 0;padding:0;min-width:0}
 fieldset.grid>legend{padding:0;margin:0 0 4px;font-size:12px;line-height:16px;font-weight:600;color:var(--subtle)}
 fieldset.grid td{padding:2px 4px}fieldset.grid input,fieldset.grid select{width:100%;min-width:6em;margin:0}
+/* a choice or a date is as wide as what it shows; the room left goes to the cells words are typed in */
+@media (min-width:641px){fieldset.grid td:has(>select,>input[type=date],>input[type=datetime-local]){width:1px}
+fieldset.grid td>:is(select,input[type=date],input[type=datetime-local]){width:auto;min-width:100%}}
 table.rows td.num,table.rows th.num{text-align:right;font-variant-numeric:tabular-nums}
 .unit{color:var(--subtle);margin-left:4px}
 fieldset.slot-picker>legend{padding:0;margin:0 0 4px;font-size:12px;line-height:16px;font-weight:600;color:var(--subtle)}
@@ -2819,7 +2822,7 @@ function formModal() {
     dlg.querySelector("#fm-title").textContent = title;
     const body = dlg.querySelector(".fm-body");
     body.innerHTML = html;
-    dlg.classList.toggle("wide", !!body.querySelector("[data-wide]"));  // a map, not a form: room to read it
+    dlg.classList.toggle("wide", !!body.querySelector("[data-wide]"));  // a broad map or a table's grid: room for it
     const here = body.querySelector(".lc-node.current");  // a long map opens where the record is
     if (here && here.scrollIntoView) here.scrollIntoView({ block: "center" });
     dirty = !!refused && !clean;  // a refused form still holds what was typed
