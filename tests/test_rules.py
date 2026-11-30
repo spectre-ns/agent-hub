@@ -10217,6 +10217,60 @@ def test_a_key_names_one_record_and_only_to_who_may_read_it(hub):
     assert hub.find_key(M(hub, "jo"), f"{code}-999") is None
 
 
+CRATE = '''id = "Crate"
+key = "CRT"
+data_class = "clinical"
+[[field]]
+name = "lines"
+type = "table"
+[[field.column]]
+name = "widget"
+type = "reference"
+target = ["Widget"]
+required = true
+[[field.column]]
+name = "count"
+type = "number"
+'''
+
+
+def test_a_key_typed_in_a_reference_box_names_its_record_not_one_whose_words_hold_it(hub):
+    """A key typed in a form's reference box, a table's cell as much as a field's, names the record that has it, in
+    any case, as ``[[key]]`` does: never another record whose words happen to hold it ("WID-1" is not "Spare for
+    WID-10", as PART-2 was not SL-200). A key of a record the box may not point at (another type's) is searched as
+    words, as any name is, and naming nothing there, the form says so; a name is still found by its words. The cell
+    says it takes a name or a key."""
+    import urllib.parse
+    from practicehub import schema
+    from practicehub.web.server import App
+    amara = M(hub, "dr-amara")
+    _widget(hub, 'key = "WID"\ntitle = "{x}"\n')
+    _type(hub, CRATE, "Crate")
+    one = hub.create_record(amara, "Widget", {"x": "Mouthpiece"})
+    spare = hub.create_record(amara, "Widget", {"x": "Spare for WID-10"})
+    assert hub.key_of(f"Widget/{one['id']}") == "WID-1"
+    app = App(hub, dev=False)
+    head = {"authorization": f"Bearer {hub.issue_token(amara, 'dr-amara', 'test')}",
+            "content-type": "application/x-www-form-urlencoded"}
+    code, _, page = app.handle("GET", "/records/Crate/new", head, b"")
+    assert code == 200 and 'name="lines.0.widget" aria-label="Widget, row 1" value="" placeholder="a name or key"' \
+        in page.decode()
+
+    def crate(cell):  # the create form, its first row's Widget cell as typed: the widget the saved row names
+        body = urllib.parse.urlencode([("lines", "rows"), ("lines.0.widget", cell), ("lines.0.count", "3")])
+        code, h, page = app.handle("POST", "/records/Crate", head, body.encode())
+        if code != 303:
+            return code, page.decode()
+        rec = hub.records.read("Crate", h["Location"].rsplit("/", 1)[1])
+        return code, schema.ref_of(rec["lines"][0]["widget"])
+    for typed in ("WID-1", " wid-1 ", "WID-01"):
+        assert crate(typed) == (303, f"Widget/{one['id']}"), typed
+    assert crate("Spare for") == (303, f"Widget/{spare['id']}")  # a name: by its words
+    assert crate("WID-2") == (303, f"Widget/{spare['id']}")
+    code, page = crate("CRT-1")  # a crate's key, in a box for a widget
+    assert code == 422 and "no record is called" in page and "CRT-1" in page
+
+
 # ------------------------------------------------------------------------------------------- a type's own numbers
 LETTER = '''id = "Letter"
 label = "Letter"

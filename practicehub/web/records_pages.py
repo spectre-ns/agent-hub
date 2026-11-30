@@ -668,7 +668,7 @@ class RecordPages:
                         + "</select>")
             if c["type"] == "reference":
                 shown = schema.ref_of(v) or ""
-                return f'<input name="{e(n)}"{lab} value="{e(shown)}" placeholder="a name or Type/id">'
+                return f'<input name="{e(n)}"{lab} value="{e(shown)}" placeholder="a name or key">'
             if c["type"] == "decimal":
                 shown = decimals.text(v) if isinstance(v, decimals.Decimal) else "" if v is None else str(v)
                 return (f'<input name="{e(n)}"{lab} inputmode="decimal" value="{e(shown)}" '
@@ -917,20 +917,26 @@ class RecordPages:
         return self._when(v) if isinstance(v, str) else str(v)
 
     def _resolve_ref(self, f, typed: str) -> str:
-        """A reference as the form sent it: ``Type/id``, or a name typed into a search box, found in the store."""
+        """A reference as the form sent it: ``Type/id``; a key (REQ-12), an own number or an identifier, which names
+        its record as ``[[...]]`` does, when that record is one the field may point at; or a name typed into a search
+        box, found in the store by its words."""
         typed = str(typed).strip()
         targets = self.hub.concrete(f["target"])  # a base type's target (Subject) takes each type extending it
         if "/" in typed and typed.split("/", 1)[0] in (set(targets) | self.hub.member_types()):
             return typed
         if "*" in targets and "/" in typed and self.hub.record_type(typed.split("/", 1)[0]):
             return typed  # a reference to any record: its address, of a type the hub has
+        me = getattr(getattr(self, "_local", None), "me", None)
         if "*" in targets:  # any record: picked from the suggestions ("its title · its key"), or its key typed
-            me = getattr(getattr(self, "_local", None), "me", None)
             tail = typed.rsplit(" · ", 1)[1].strip() if " · " in typed else typed
             if "/" in tail and self.hub.record_type(tail.split("/", 1)[0]):
                 return tail
             hit = self.hub.find_key(me, tail) if me is not None else None  # None would be the hub's unchecked lookup
             if hit and hit.get("ref"):
+                return hit["ref"]
+        elif me is not None:  # a key names its record, never another whose words merely hold it (REQ-12 in "REQ-120")
+            hit = self.hub.find_key(me, typed)
+            if hit and str(hit.get("ref") or "").split("/", 1)[0] in targets:
                 return hit["ref"]
         if all(t == "*" for t in targets):
             if str(f.get("path") or "").endswith(".*") or not typed:
