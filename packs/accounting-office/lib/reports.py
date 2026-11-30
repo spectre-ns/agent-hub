@@ -370,10 +370,11 @@ def act_year_final(engine, run, step, params, actor):
     client = pack._ref(tb.get("client"))
     made = []
     common = {"client": client, "trial_balance": ref, "year_end": tb.get("as_of"), "year_from": tb.get("year_from")}
+    assured = lib.assurance.file_for(hub, client, tb.get("as_of"), open_only=True)
     if not any(pack._ref(f.get("trial_balance")) == ref for f in pack._client_records(hub, client,
                                                                                          "FinancialStatements")):
         fs = hub.create_record(actor, "FinancialStatements", {
-            **common, "basis": "aspe", "status": "figures",
+            **common, "basis": (assured or {}).get("basis") or "aspe", "status": "figures",
             **({"books_by": tb["prepared_by"]} if tb.get("prepared_by") else {})}, run_id=run["id"])
         made.append(f"FinancialStatements/{fs['id']}")
     if lib.importing.corporation(hub, client) and "t2" in _client_services(hub, client) and not any(
@@ -381,6 +382,8 @@ def act_year_final(engine, run, step, params, actor):
         t2 = hub.create_record(actor, "T2Figures", {**common, "year": pack._as_day(tb.get("as_of")).year,
                                                     "status": "figuring"}, run_id=run["id"])
         made.append(f"T2Figures/{t2['id']}")
+    if assured:  # the year's compilation, review or audit takes it, with the statements made from it
+        made += lib.assurance.take_year(hub, actor, run, f"EngagementFile/{assured['id']}").get("made") or []
     return {"made": made, "summary": "Final: " + (", ".join(hub.key_of(m) or m for m in made) + " started from it."
                                                   if made else "nothing new to start from it.")}
 
@@ -784,8 +787,10 @@ def _fs_pdf(hub, actor, fs, rows, corp, notes) -> dict:
                              prior_shown=any(_prior_value(r) for r in rows)),
             "## Notes to the financial statements", notes]
     stem = f"FS-{str(fs.get('year_end'))[:10]}-{re.sub(r'[^A-Za-z0-9]+', '-', name).strip('-')}"
-    return hub.add_file(actor, "FinancialStatements",
-                        pdf.render(title, "\n\n".join(text), "Prepared by the firm from the client's records"),
+    # statements under a compilation, review or audit say so on every page
+    assured = lib.assurance.file_for(hub, pack._ref(fs.get("client")), fs.get("year_end"))
+    footer = lib.assurance.footer_for((assured or {}).get("kind")) or "Prepared by the firm from the client's records"
+    return hub.add_file(actor, "FinancialStatements", pdf.render(title, "\n\n".join(text), footer),
                         f"{stem}.pdf", "application/pdf")
 
 

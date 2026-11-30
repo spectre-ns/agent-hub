@@ -133,6 +133,11 @@ from = "with-client"
 to = "approved"
 when = "record.client_signed_on != null or record.status == 'approved'"
 
+[[edge.do]]
+id = "acknowledged"
+title = "Management's acknowledgement on the year's engagement file"
+action = "assurance.fs_acknowledged"
+
 [[edge]]
 id = "late"
 label = "Not approved in two weeks"
@@ -167,6 +172,11 @@ id = "approval-recorded"
 label = "Approval recorded"
 from = "approval-overdue"
 to = "approved"
+
+[[edge.do]]
+id = "acknowledged-recorded"
+title = "Management's acknowledgement on the year's engagement file"
+action = "assurance.fs_acknowledged"
 
 [[state]]
 id = "approved"

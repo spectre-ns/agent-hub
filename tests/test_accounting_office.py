@@ -549,6 +549,23 @@ def test_the_demo_has_every_t1_state_and_work_in_each_person_s_inbox(monkeypatch
         runs = {r["id"] for r in hub.db.runs.find({"record": ref})}
         assert any(i["run_id"] in runs and i["step_id"] == "review" and i.get("role") == role
                    for i in open_items), ref
+    # the bakery's year compiled for its bank: the team declared, the letter signed, the memo reviewed; the file took
+    # the final year and its statements, and its lead sheet and checklist wait for Priya
+    (eng,) = [e for e in hub.records.search("Engagement", subject=bakery, limit=None) if e["service"] == "compilation"]
+    assert (eng["status"], eng["year"]) == ("active", year)
+    assert {(d["member"], d["status"]) for d in hub.records.search("Independence", subject=bakery, limit=None)} == {
+        ("anne", "declared"), ("priya", "declared")}
+    (efile,) = hub.records.search("EngagementFile", subject=bakery, limit=None)
+    assert (efile["status"], efile["kind"], efile["year_end"]) == ("fieldwork", "compilation", f"{year}-12-31")
+    assert (hub.pack.module._ref(efile["trial_balance"]), hub.pack.module._ref(efile["statements"])) == (
+        f"TrialBalance/{tb['id']}", f"FinancialStatements/{fs['id']}")
+    papers = sorted(hub.records.search("WorkingPaper", subject=bakery, limit=None), key=lambda w: w["ref"])
+    assert [(w["ref"], w["status"], w["preparer"]) for w in papers] == [
+        ("A-1", "reviewed", "priya"), ("B-1", "preparing", "priya"), ("C-1", "preparing", "priya")]
+    for w in papers[1:]:
+        runs = {r["id"] for r in hub.db.runs.find({"record": f"WorkingPaper/{w['id']}"})}
+        assert any(i["run_id"] in runs and i["step_id"] == "prepare" and i["assignee"] == "priya"
+                   for i in open_items), w["ref"]
     # Chen Design's books, kept in QuickBooks Online: its chart and two year-ends' trial balances imported, signed
     # by Colleen; July's journal mapped, for her to confirm. Nothing of theirs is closed here.
     chen = next(f"Business/{b['id']}" for b in hub.records.search("Business", limit=None)

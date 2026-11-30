@@ -154,7 +154,21 @@
 #  skills are proposed for a policy owner to approve (1.19-bookkeeping-agent-reports). A client's Reports tab shows
 #  them over a period. An entry its own check posts is posted before the months and years are counted again (a month in
 #  review counted it as still waiting, and refused to close).
-version = "1.19"
+# 1.20: assurance engagements: a compilation (CSRS 4200), a review (CSRE 2400) or an audit (CAS) of a client's year.
+#  The engagement names its partner, its team, any quality reviewer from outside the team, the basis of accounting
+#  and what the statements are for; a partner asks the team for their independence (Independence: each declares it,
+#  or says they are not) and accepts it once they have. Signed, it opens its engagement file (EngagementFile,
+#  engagement-file): planning papers (WorkingPaper, working-paper: for a compilation, the understanding memo the new
+#  assurance agent drafts, assurance-memo, with no figure in it); once the year's trial balance is final, the file
+#  takes it and its statements, and code makes the lead sheets (each account this year and last, the change flagged)
+#  and, for a compilation, the checklist for reading the statements. Each paper is reviewed by someone who did not
+#  prepare it; a reviewer's question is a review note (ReviewNote, review-note), answered and cleared. The client's
+#  approval of the statements is management's acknowledgement; code drafts the report from its standard's words (a
+#  compilation's, CSRS 4200), the engagement partner signs it, and it goes to the client with the statements, every
+#  page saying what they are ("Unaudited – see Compilation Engagement Report"). A manager archives the file within
+#  sixty days: it is final, and a paper added after is an addendum. The agent is added and its skill proposed for a
+#  policy owner to approve (1.20-assurance-agent). The demo compiles Harbourview Bakery's 2025 statements.
+version = "1.20"
 
 # The models off the premises the firm has decided its data may be sent to, and the agents that may use them: a
 # profile naming one for any other agent is refused, and nothing is sent unless the hub's server allows it too.
@@ -270,6 +284,11 @@ id = "bookkeeping-assistant"
 name = "Bookkeeping assistant"
 description = "Categorises transactions and proposes reconciliations for a bookkeeper to approve."
 
+[[roles]]
+id = "assurance-assistant"
+name = "Assurance assistant (drafts)"
+description = "Drafts the words of working papers on an engagement file, with no figure in them. Never concludes or signs."
+
 # Services.
 
 [[roles]]
@@ -320,6 +339,11 @@ name = "Engagements and billing"
 record_types = ["Engagement", "Invoice"]
 
 [[data_classes]]
+id = "engagement-file"
+name = "Engagement files: working papers, review notes, independence, the report"
+record_types = ["EngagementFile", "WorkingPaper", "ReviewNote", "Independence"]
+
+[[data_classes]]
 id = "correspondence"
 name = "Messages with clients"
 record_types = ["Communication"]
@@ -334,20 +358,21 @@ record_types = ["TaxRate", "StandardChart"]
 # answers go in through its workflow steps); the portal writes what a client gives and reads nothing it did not.
 
 [grants.partner]
-write = ["profile", "client-documents", "tax", "books", "payroll", "engagement", "correspondence", "rates"]
+write = ["profile", "client-documents", "tax", "books", "payroll", "engagement", "engagement-file", "correspondence",
+         "rates"]
 policy_owner = true
 member_admin = true
 
 [grants.manager]
-write = ["profile", "client-documents", "tax", "books", "engagement", "correspondence", "rates"]
+write = ["profile", "client-documents", "tax", "books", "engagement", "engagement-file", "correspondence", "rates"]
 policy_owner = true              # a second policy owner: approvals never wait on one person
 
 [grants.senior]
-write = ["client-documents", "tax", "correspondence"]
+write = ["client-documents", "tax", "engagement-file", "correspondence"]
 read = ["profile", "books", "engagement", "rates"]
 
 [grants.staff]
-write = ["client-documents", "tax", "correspondence"]
+write = ["client-documents", "tax", "engagement-file", "correspondence"]
 read = ["profile", "engagement", "rates"]
 
 [grants.bookkeeper]
@@ -373,6 +398,9 @@ read = ["profile", "client-documents", "tax", "rates"]
 
 [grants.bookkeeping-assistant]
 read = ["profile", "books"]
+
+[grants.assurance-assistant]
+read = ["profile", "books", "engagement", "engagement-file"]
 
 [grants.client-portal]
 write = ["client-documents", "correspondence"]
@@ -661,6 +689,19 @@ sponsor = "colleen"
 roles = ["bookkeeping-assistant"]
 profile = { max_risk = "medium", skills = ["statement-categorise", "receipt-categorise", "account-map",
                                            "statement-notes", "management-commentary"] }
+
+# ASSURANCE agents
+
+# drafts the memos on an engagement file (its words: code puts every figure there); the senior, who would write a memo
+# by hand and does not review it, answers for it. It runs on the hub's own model, on the premises
+[[members]]
+id = "assurance-agent"
+kind = "agent"
+name = "Assurance agent"
+title = "Drafts the memos on an engagement file"
+sponsor = "priya"
+roles = ["assurance-assistant"]
+profile = { max_risk = "low", skills = ["assurance-memo"] }
 
 # T2 agents: none yet.
 

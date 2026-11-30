@@ -31,7 +31,8 @@ from practicehub.fields import FOR_A_PERSON  # a check's problem that is a perso
 # =====================================================================================================================
 FIRM = "Tidewater CPA"
 PROVINCE = "NS"  # where the firm and its clients are: the province whose HST it charges and whose income tax it works out
-DEFAULT_FEES = {"t1": 350, "bookkeeping": 400, "t2": 2400, "gst-hst": 300, "payroll": 150}
+DEFAULT_FEES = {"t1": 350, "bookkeeping": 400, "t2": 2400, "gst-hst": 300, "payroll": 150, "compilation": 2800,
+                "review": 6500, "audit": 15000}
 CENT = Decimal("0.01")
 SIN = re.compile(r"\b\d{3}[ -]?\d{3}[ -]?\d{3}\b")
 BN = re.compile(r"\b\d{9}\s?[A-Z]{2}\s?\d{4}\b")
@@ -298,6 +299,8 @@ def act_engagement_renew(engine, run, step, params, actor):
         "client": eng["client"], "client_name": eng.get("client_name") or "", "service": eng["service"], "year": year,
         "fee": eng.get("fee", DEFAULT_FEES.get(eng["service"], 0)), "fee_basis": eng.get("fee_basis") or "fixed",
         "scope": eng.get("scope") or "", "previous": ref,
+        **{k: eng[k] for k in ("engagement_partner", "team", "quality_reviewer", "basis", "intended_use")
+           if eng.get(k) is not None},
         "status": "planned" if params.get("status") == "planned" else "acceptance"}, run_id=run["id"])
     return {"engagement": f"Engagement/{new['id']}", "new": True}
 
@@ -380,7 +383,17 @@ def _first_name(client: dict, is_a=None) -> str:
 SERVICE_WORDS = {"t1": "prepare and file your personal income tax return (T1)",
                  "bookkeeping": "keep your books each month", "t2": "prepare and file your corporation's year-end "
                  "financial statements and T2 return", "gst-hst": "prepare and file your GST/HST returns",
-                 "payroll": "run your payroll and file the remittances, T4s and the T4 summary"}
+                 "payroll": "run your payroll and file the remittances, T4s and the T4 summary",
+                 "compilation": "compile your year's financial statements (a compilation engagement, CSRS 4200)",
+                 "review": "review your year's financial statements (a review engagement, CSRE 2400)",
+                 "audit": "audit your year's financial statements (an audit, Canadian Auditing Standards)"}
+# what management is responsible for, and what the firm gives, under each kind of assurance engagement
+ASSURANCE_TERMS = {
+    "compilation": "We compile the statements from the information you give us: we do not audit or review it, and "
+                   "we give no assurance on the statements.",
+    "review": "We review the statements, by inquiry and analysis, for a conclusion of limited assurance: it is not an "
+              "audit.",
+    "audit": "We audit the statements for an opinion of reasonable assurance on whether they are presented fairly."}
 
 
 def standin_engagement_letter(ctx, is_a=None):
@@ -395,6 +408,12 @@ def standin_engagement_letter(ctx, is_a=None):
         f"{FIRM} will {SERVICE_WORDS.get(service, service)} for {year}.",
         "You will give us every slip, receipt and statement we ask for, complete and on time; you are responsible for "
         "the accuracy of what you give us. We file only once you have approved what we prepared.",
+        *([ASSURANCE_TERMS[service], "You are responsible for the financial statements, for the information they "
+           "are prepared from and for the basis of accounting they use: "
+           f"{(eng.get('basis') or 'aspe').replace('aspe', 'ASPE').replace('-', ' ')}."
+           + (f" They are for {eng['intended_use'].strip().rstrip('.')}." if eng.get("intended_use") else ""),
+           "You will acknowledge that responsibility by approving the final statements before our report is "
+           "dated."] if service in ASSURANCE_TERMS else []),
         f"Fee: {_money(fee)} ({eng.get('fee_basis') or 'fixed'}), plus HST.",
         (eng.get("scope") or "").strip()])
     body = (f"Hello {_first_name(client, is_a)},\n\nThis year's engagement letter for {SERVICE_WORDS.get(service, service)} "
@@ -4885,6 +4904,17 @@ REPORTS_SUMMARIES = dict(lib.reports.SUMMARIES)
 
 
 # =====================================================================================================================
+# ASSURANCE: the engagement file of a compilation, a review or an audit (lib/assurance.py)
+# =====================================================================================================================
+ASSURANCE_ACTIONS = dict(lib.assurance.ACTIONS)
+ASSURANCE_GUARDS = dict(lib.assurance.GUARDS)
+ASSURANCE_STANDINS = dict(lib.assurance.STANDINS)
+ASSURANCE_SUMMARIES = dict(lib.assurance.SUMMARIES)
+for _service in lib.assurance.ASSURANCE:
+    ENGAGEMENT_STARTERS[_service] = lib.assurance.start_assurance
+
+
+# =====================================================================================================================
 # T2: corporate year-end (placeholder)
 # =====================================================================================================================
 T2_ACTIONS: dict = {}
@@ -4907,15 +4937,15 @@ GST_PAYROLL_SUMMARIES: dict = {}
 # =====================================================================================================================
 # What the hub reads: every section's registries, merged
 # =====================================================================================================================
-ACTIONS = {**FOUNDATION_ACTIONS, **T1_ACTIONS, **DOC_ACTIONS, **BOOKS_ACTIONS, **REPORTS_ACTIONS, **T2_ACTIONS,
-           **GST_PAYROLL_ACTIONS}
+ACTIONS = {**FOUNDATION_ACTIONS, **T1_ACTIONS, **DOC_ACTIONS, **BOOKS_ACTIONS, **REPORTS_ACTIONS, **ASSURANCE_ACTIONS,
+           **T2_ACTIONS, **GST_PAYROLL_ACTIONS}
 PROVIDERS = {**FOUNDATION_PROVIDERS, **T1_PROVIDERS, **BOOKS_PROVIDERS, **T2_PROVIDERS, **GST_PAYROLL_PROVIDERS}
-GUARDS = {**FOUNDATION_GUARDS, **T1_GUARDS, **DOC_GUARDS, **BOOKS_GUARDS, **REPORTS_GUARDS, **T2_GUARDS,
-          **GST_PAYROLL_GUARDS}
+GUARDS = {**FOUNDATION_GUARDS, **T1_GUARDS, **DOC_GUARDS, **BOOKS_GUARDS, **REPORTS_GUARDS, **ASSURANCE_GUARDS,
+          **T2_GUARDS, **GST_PAYROLL_GUARDS}
 STANDINS = {**FOUNDATION_STANDINS, **T1_STANDINS, **DOC_STANDINS, **BOOKS_STANDINS, **REPORTS_STANDINS,
-            **T2_STANDINS, **GST_PAYROLL_STANDINS}
+            **ASSURANCE_STANDINS, **T2_STANDINS, **GST_PAYROLL_STANDINS}
 SUMMARIES = {**FOUNDATION_SUMMARIES, **T1_SUMMARIES, **DOC_SUMMARIES, **BOOKS_SUMMARIES, **REPORTS_SUMMARIES,
-             **T2_SUMMARIES, **GST_PAYROLL_SUMMARIES}
+             **ASSURANCE_SUMMARIES, **T2_SUMMARIES, **GST_PAYROLL_SUMMARIES}
 
 
 
@@ -5192,6 +5222,30 @@ def upgrade_bookkeeping_agent_reports(hub, actor):
     return {"profiles_proposed": 1}
 
 
+def upgrade_assurance_agent(hub, actor):
+    """1.20: the assurance agent drafts the memos on an engagement file (``assurance-memo``: its words, with no figure
+    in them). Added where it is not here, on the hub's own model, doing nothing yet (sponsored by the senior, who would
+    write a memo by hand, or the manager); its skill is proposed for a policy owner to approve. Until then a person
+    on the team writes the memo."""
+    if hub.db.members.get("assurance-agent") is not None or hub.pack.skills.get("assurance-memo") is None:
+        return {"agents_added": 0}
+    if hub.db.roles.get("assurance-assistant") is None:
+        return None  # the role comes with the reviewed pack: wait for it
+    sponsor = next((m for m in ("priya", "rob", "anne") if (hub.db.members.get(m) or {}).get("status") == "active"),
+                   None)
+    if sponsor is None:
+        return {"agents_added": 0,
+                "agent_kept_out": "no senior, manager or partner here to sponsor the assurance agent"}
+    hub._create_member(actor, {"id": "assurance-agent", "kind": "agent", "name": "Assurance agent",
+                               "title": "Drafts the memos on an engagement file", "sponsor": sponsor,
+                               "roles": ["assurance-assistant"], "profile": {"max_risk": "low", "skills": []}})
+    hub.propose_agent_profile(actor, "assurance-agent", {"max_risk": "low", "skills": ["assurance-memo"]},
+                              "Accounting office 1.20: the assurance agent drafts the memos on an engagement file, "
+                              "with no figure in them (code puts every figure there); a person completes and another "
+                              "reviews each")
+    return {"agents_added": 1, "profiles_proposed": 1}
+
+
 UPGRADES = {"1.7-rates-are-records": upgrade_rates_are_records, "1.8-clients-by-kind": upgrade_clients_by_kind,
             "1.9-documents-agent-sees": upgrade_documents_agent_sees,
             "1.10-documents-agent-reads": upgrade_documents_agent_reads,
@@ -5203,7 +5257,8 @@ UPGRADES = {"1.7-rates-are-records": upgrade_rates_are_records, "1.8-clients-by-
             "1.16-agents-read-receipts": upgrade_agents_read_receipts,
             "1.17-books-in-the-hub": upgrade_books_in_the_hub,
             "1.18-bookkeeping-agent-maps-accounts": upgrade_bookkeeping_agent_maps_accounts,
-            "1.19-bookkeeping-agent-reports": upgrade_bookkeeping_agent_reports}
+            "1.19-bookkeeping-agent-reports": upgrade_bookkeeping_agent_reports,
+            "1.20-assurance-agent": upgrade_assurance_agent}
 
 
 def summarize(rec: dict, is_a=None) -> str | None:
@@ -5261,7 +5316,7 @@ DEMO_PEOPLE = [
 # name, year end, email, services: each a Business
 DEMO_BUSINESSES = [
     ("Harbourview Bakery Ltd.", "12-31", "accounts@harbourviewbakery.example.ca",
-     ["bookkeeping", "t2", "gst-hst", "payroll"]),
+     ["bookkeeping", "t2", "gst-hst", "payroll", "compilation"]),
     ("Chen Design Inc.", "06-30", "studio@chendesign.example.ca", ["bookkeeping", "t2", "gst-hst"]),
 ]
 DEMO_OWNERS = [("Sarah MacNeil", "Harbourview Bakery Ltd.", "owner", 100), ("Mei Chen", "Chen Design Inc.", "owner", 100),
@@ -5775,6 +5830,46 @@ def demo_books_import(hub):
     return {"books_import": refs}
 
 
+def demo_assurance(hub):
+    """Harbourview Bakery's last year, compiled (CSRS 4200) for its bank. Sophie (admin) made the engagement, Anne
+    (partner) its engagement partner, with Priya (senior) on the team; Anne asked the team for their independence,
+    each declared, signed, and Anne accepted it. Sarah signed the letter on the portal, and the file opened: the
+    assurance agent drafted the understanding memo, Priya prepared it and Anne reviewed it, and Rob (manager) moved
+    the file on to the work. Once the year is final, the file takes it (``demo_reports``)."""
+    year = hub.engine.now().year - 1
+    name = "Harbourview Bakery Ltd."
+    cref = DEMO_CLIENTS[name]
+    sophie, anne, priya, rob, portal = (hub.member(m) for m in ("sophie", "anne", "priya", "rob", "client-portal"))
+    eref = "Engagement/" + hub.create_record(sophie, "Engagement", {
+        "client": cref, "client_name": name, "service": "compilation", "year": year, "status": "acceptance",
+        "engagement_partner": "anne", "team": ["anne", "priya"], "basis": "aspe",
+        "intended_use": "The bakery's bank, for its line of credit, and the T2"})["id"]
+    hub.move_record(anne, eref, "independence")
+    _agents_work(hub)
+    for d in _client_records(hub, cref, "Independence"):
+        if _ref(d.get("engagement")) == eref:
+            hub.move_record(hub.member(d["member"]), f"Independence/{d['id']}", "declared",
+                            signature="I declare that I am independent of this client")
+    hub.move_record(anne, eref, "drafting", {"acceptance_note": "A compilation for the bakery's bank; we keep its "
+                                             "books, which the report says. The team declared their independence."},
+                    signature=ACCEPT_MEANING)
+    _agents_work(hub)
+    hub.engine.start(portal, "client-sign", record=cref, inputs={"about": eref, "answer": "approve"})
+    _agents_work(hub)
+    fref = _ref(_read(hub, eref).get("work"))
+    memo = next(w for w in _client_records(hub, cref, "WorkingPaper")
+                if _ref(w.get("file")) == fref and w.get("ref") == "A-1")
+    a1 = f"WorkingPaper/{memo['id']}"
+    hub.move_record(priya, a1, "review", {"conclusion": "Understood: a compilation of the bakery's year, on ASPE, "
+                                                        "for its bank."})
+    _agents_work(hub)
+    hub.move_record(anne, a1, "reviewed", signature="I reviewed this working paper")
+    _agents_work(hub)
+    hub.move_record(rob, fref, "fieldwork")
+    _agents_work(hub)
+    return {"engagement_file": fref}
+
+
 def demo_reports(hub):
     """Harbourview Bakery's last year, reported on. The quarterly GST/HST returns its first three quarters' closes
     brought were signed by Rob (manager) and filed by Colleen (bookkeeper) from the firm's tax software (their
@@ -5782,7 +5877,8 @@ def demo_reports(hub):
     put it on the fixed-asset register and opened the year's trial balance: code drafted the oven's amortization, Rob
     approved it and closed December (bringing the last quarter's return, for him to sign), and made the year final.
     From it the financial statements (the notes' words the bookkeeping agent's) wait for Anne (partner)
-    to sign, and the T2's figures for Rob to check."""
+    to sign, and the T2's figures for Rob to check; the compilation's file took the year, and its lead sheet and
+    checklist wait for Priya to prepare."""
     year = hub.engine.now().year - 1
     cref = DEMO_CLIENTS["Harbourview Bakery Ltd."]
     rob, colleen = hub.member("rob"), hub.member("colleen")
@@ -5822,7 +5918,7 @@ def demo_reports(hub):
     return {"trial_balance": tb}
 
 
-DEMO_STEPS = [demo_foundation, demo_t1, demo_books, demo_books_import, demo_reports]
+DEMO_STEPS = [demo_foundation, demo_t1, demo_books, demo_books_import, demo_assurance, demo_reports]
 
 
 def demo(hub):

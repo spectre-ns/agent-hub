@@ -6,6 +6,12 @@ and year), what the client must provide and by when, the fee (as on the engageme
 responsible for the accuracy of what they give, and that the firm files only once the client authorises it. Keep last
 year's scope unless the engagement says otherwise. Then a short email asking the client to sign it on the portal.
 Never quote a SIN or a business number.
+
+For a compilation, a review or an audit, the letter also says what the engagement gives (a compilation: no assurance;
+a review: limited assurance, by inquiry and analysis; an audit: reasonable assurance), the basis of accounting the
+statements use and what they are for (as on the engagement), that management is responsible for the statements and
+the information they are prepared from, and that management acknowledges that by approving the final statements
+before the report is dated.
 """
 
 [[output]]

@@ -1,0 +1,203 @@
+id = "engagement-file"
+title = "Engagement file"
+record = "EngagementFile"
+summary = """
+One compilation, review or audit, from planning to the archived file. Opened when its engagement is signed; code puts
+the planning papers on it (for a compilation, the understanding memo the assurance agent drafts). Once the year's
+trial balance is final, the file takes it (pinned) and the statements made from it, and code makes the lead sheets
+and the papers the work needs. Each paper is prepared and reviewed on its own page, by someone who did not prepare
+it; a reviewer's question is a review note the preparer answers.
+
+The work done and reviewed, the file is completed: every review note cleared, and management's acknowledgement of
+the statements on file (the client approving them on the portal). Code then drafts the report from its standard's
+wording; the engagement partner signs it, and it goes to the client with the statements. Within 60 days a manager
+assembles and archives the file: it is final, and a paper added after that is a dated addendum.
+"""
+
+[trigger]
+starters = ["partner", "manager"]
+
+[deadline]
+within = "16w"
+escalate_to = "partner"
+
+[start]
+to = "planning"
+label = "Opened"
+
+[[start.do]]
+id = "plan"
+title = "Put the planning papers on the file"
+action = "assurance.plan"
+when = "record.status == 'planning'"
+
+# sent back to the work (from completion, or from its report): the work is done again
+[[start.do]]
+id = "back"
+title = "Back to the work"
+action = "assurance.again"
+when = "record.status == 'fieldwork'"
+to = "fieldwork"
+
+[[state]]
+id = "planning"
+label = "Planning"
+tone = "active"
+
+[[state.work]]
+id = "plan-file"
+title = "Plan the engagement"
+kind = "task"
+role = "manager"
+persons_only = true
+when = "record.status == 'planning'"
+due = "2w"
+escalate_to = "partner"
+context = ["plan"]
+instructions = """The planning papers are on the file's page: each is prepared and reviewed on its own page (the
+assurance agent drafts the understanding memo; someone on the team reviews it). Once each is reviewed, move the file
+on to the work on its page."""
+[[state.work.fields]]
+name = "plan_note"
+label = "What you planned"
+type = "text"
+
+[[edge]]
+id = "planned"
+label = "Planning done"
+from = "planning"
+to = "fieldwork"
+
+[[state]]
+id = "fieldwork"
+label = "The work"
+tone = "active"
+
+[[state.work]]
+id = "work"
+title = "Do the work on the file"
+kind = "task"
+role = "senior"
+persons_only = true
+when = "record.status == 'fieldwork'"
+due = "6w"
+escalate_to = "manager"
+instructions = """Once the year's trial balance is final the file takes it, with the statements made from it, and
+the lead sheets and work papers are put on it. Prepare each paper and have it reviewed on its own page (whoever
+prepared it does not review it); answer each review note. When every paper is reviewed, move the file on to
+completion on its page."""
+[[state.work.fields]]
+name = "work_note"
+label = "What was done"
+type = "text"
+
+[[edge]]
+id = "worked"
+label = "The work is done"
+from = "fieldwork"
+to = "completion"
+
+[[state]]
+id = "completion"
+label = "Completion"
+tone = "attention"
+
+[[state.work]]
+id = "complete"
+title = "Complete the file"
+kind = "task"
+role = "manager"
+persons_only = true
+when = "record.status == 'completion'"
+moves = ["fieldwork"]
+due = "3w"
+escalate_to = "partner"
+instructions = """Clear every review note on the file, and see that management acknowledged the final statements
+(the client approved them on the portal, or their approval on paper is recorded on the statements' page). Then move
+the file on for its report on its page: the report is drafted from its standard's wording. If more work is needed,
+send it back to the work, saying what."""
+[[state.work.fields]]
+name = "complete_note"
+label = "What you completed"
+type = "text"
+
+[[edge]]
+id = "ready"
+label = "Ready for the report"
+from = "completion"
+to = "report"
+
+[[edge.do]]
+id = "draft-report"
+title = "Draft the report from its standard's wording"
+action = "assurance.report_draft"
+
+[[state]]
+id = "report"
+label = "Report"
+tone = "attention"
+
+[[state.work]]
+id = "sign"
+title = "Sign the report and issue it"
+kind = "task"
+assign_to = "{{record.engagement_partner}}"
+persons_only = true
+when = "record.status == 'report'"
+moves = ["fieldwork"]
+due = "1w"
+instructions = """Read the file, the statements and the report drafted from its standard's wording. If you agree,
+sign the report on the file's page: it is dated today and goes to the client with the statements. If not, send the
+file back to the work, saying what."""
+[[state.work.fields]]
+name = "sign_note"
+label = "What you read"
+type = "text"
+
+[[edge]]
+id = "issued"
+label = "Report signed and issued"
+from = "report"
+to = "issued"
+
+[[edge.do]]
+id = "issue"
+title = "Send the report and the statements to the client"
+action = "assurance.issue"
+
+[[state]]
+id = "issued"
+label = "Issued"
+tone = "done"
+
+[[state.work]]
+id = "assemble"
+title = "Assemble the file and archive it"
+kind = "task"
+role = "manager"
+persons_only = true
+when = "record.status == 'issued'"
+due = "60d"
+escalate_to = "partner"
+instructions = """Assemble the file within 60 days of the report's date: every paper reviewed, nothing left that is
+not part of it. Archive it on its page: it is final from then on, and anything added later is a dated addendum."""
+[[state.work.fields]]
+name = "assemble_note"
+label = "What you assembled"
+type = "text"
+
+[[edge]]
+id = "archived"
+label = "Archived"
+from = "issued"
+to = "archived"
+
+[[edge.do]]
+id = "archive"
+title = "Mark the file's papers archived"
+action = "assurance.archive"
+
+[[state]]
+id = "archived"
+label = "Archived"
+tone = "done"
