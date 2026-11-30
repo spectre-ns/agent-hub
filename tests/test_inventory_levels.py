@@ -724,6 +724,33 @@ def test_at_regulated_a_nonconformance_holds_its_stock_at_once_and_quality_signs
                            "authority": ref}, inv.policy_in_force(hub), _today(hub))
 
 
+def test_what_to_link_first_is_said_of_the_decisions_that_need_it_not_of_every_way_out(shop):
+    """A nonconformance in verification needs its corrective action linked only to be closed with one: its page says
+    that of “Close with corrective action” alone, not "before this is done" of the work, which a plain close or a
+    reopen ends without one. Once it is linked, the page asks for nothing."""
+    import html
+    import re
+    from practicehub.web.server import App
+    hub, rana = shop, M(shop, "rana")
+    ref = _nc(hub, rana, [_lot_of(hub)])
+    _propose(hub, rana, ref, "not-nonconforming", investigation="The seal was intact: a crease, not a tear.")
+    assert _sign(hub, rana, ref, NCW, "dispose-own", "dispose")["status"] == "verification"
+    i = item_for(hub, _run(hub, ref, NCW), "verify-own")
+
+    def asked():
+        page = str(App(hub, dev=False).page_record({"me": hub.member("rana"), "query": {}, "path": f"/records/{ref}"},
+                                                   *ref.split("/", 1)))
+        return [html.unescape(re.sub(r"<[^>]+>", "", p)) for p in re.findall(r"<p>(.*?)</p>", page) if "needs:" in p]
+    step = hub.engine.context(rana, i)["step"]
+    assert (step["needs"], step["needs_for"]) == ([], {"close-with-ca": ["corrective action"]})
+    assert asked() == ["Before “Close with corrective action” is decided, the record needs: corrective action. "
+                       "Link it on the record."]
+    sup = next(f"Supplier/{s['id']}" for s in hub.records.search("Supplier", limit=None))
+    hub.link(rana, ref, "corrective-action", sup)   # any record a practice keeps one in
+    step = hub.engine.context(rana, i)["step"]
+    assert (step["needs"], step["needs_for"], asked()) == ([], {}, [])
+
+
 def test_reworked_stock_stays_held_until_someone_other_than_its_reworker_verifies_it(shop):
     from test_rules import _move
     hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")

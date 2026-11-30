@@ -3550,6 +3550,7 @@ class Engine:
             fields = [{"name": "outcome", "label": "Decision", "type": "choice", "required": True,
                        "choices": self.open_outcomes(run, step), "help": "", **self._outcome_words(step)},
                       {"name": "comment", "label": "Comment", "type": "text", "required": False, "help": ""}]
+        needs, needs_for = self.links_needed(run, step)
         return {
             "item": item, "run": {"id": run["id"], "title": self.hub.run_title(member, run), "record": run["record"],
                                   "workflow": wf.id, "version": run["version"],
@@ -3560,9 +3561,9 @@ class Engine:
                      "meaning": self.meaning_for(member, run, step),
                      "meanings": {o: self.meaning_for(member, run, step, o) for o in step.outcomes},
                      "signer": step.signer, "skill": skill.id if skill else step.skill, "block": step.block,
-                     # the links its record must have before it is done (``requires_links``) that it does not yet
-                     "needs": self.hub.missing_links(step, run["record"]) if step.requires_links and run.get("record")
-                     else []},
+                     # the links its record must have before it is done (``requires_links``) that it does not yet:
+                     # however it ends, and those only some of a gate's decisions need, by decision
+                     "needs": needs, "needs_for": needs_for},
             "skill": ({"id": skill.id, "title": skill.title, "instructions": skill.instructions}
                       | ({"reading": skill.reading} if skill.reading else {})) if skill else None,
             "context": data, "draft": draft, "draft_fields": self._draft_fields(run, wf, step) if draft else [],
@@ -3625,6 +3626,18 @@ class Engine:
             return [{"value": c, "label": schema.choice_words(f, c)} for c in f["choices"]]
         src = expr.lookup(self._choice_ctx([f], data, run), f["choices_from"]) or []
         return [c if isinstance(c, dict) else {"value": c, "label": c} for c in src]
+
+    def links_needed(self, run: dict, step) -> tuple[list[str], dict[str, list[str]]]:
+        """What a step's ``requires_links`` still wants of its record, in words: what it needs however it ends, and,
+        on a gate, what only some of its open decisions need (a need whose ``outcomes`` leave others out), by
+        decision."""
+        if not step.requires_links or not run.get("record"):
+            return [], {}
+        if step.kind != "gate":
+            return self.hub.missing_links(step, run["record"]), {}
+        by = {o: self.hub.missing_links(step, run["record"], o) for o in self.open_outcomes(run, step)}
+        always = [x for x in self.hub.missing_links(step, run["record"]) if by and all(x in v for v in by.values())]
+        return always, {o: [x for x in v if x not in always] for o, v in by.items() if set(v) - set(always)}
 
     def _require_links(self, run: dict, step, outcome: str | None = None) -> None:
         """A step's ``requires_links``: the record must have them before the step is done (or, on a gate, before

@@ -577,7 +577,10 @@ with a button per edge (unsigned).
   that they understood it). It goes to them when they are an active person. Nobody else takes it, does it or is
   given it, an agent never does, and it has no `escalate_to` or `people_role`. When there is nobody to do it (the
   member it names is an agent, or is not active), the practice's escalation role is told. A gate always names a role.
-- `requires_links = ["report"]` (tasks and gates): the record must have these links before the work is done.
+- `requires_links = ["report"]` (tasks and gates): the record must have these links before the work is done. On a
+  gate, `{ rel = "report", outcomes = ["send"] }` asks for one only before those decisions. The work's page says what
+  is still to link, and of which decisions when only some need it ("Before “Send” is decided, the record needs:
+  report").
 - `instructions`: shown to whoever does it.
 
 ### gate
