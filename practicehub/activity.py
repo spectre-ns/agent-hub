@@ -37,11 +37,11 @@ class ActivityMixin:
         actor id of the event that set the move going (a decision, a completion, ``run.started`` for the start edge,
         an automation's for an automated state, unless a person's own move of the record chose it: theirs).
         ``after_person`` False: the move followed on from the one before (an automated state's edge, unless a
-        person's move of the record chose it or a wait there ended later, or the start edge of a run walking a
-        record's next pass, which follows on from the pass before); a cascade is a move with it True and the moves
-        after it with it False. ``set_off``: for an automated state's edge taken when a wait there ended later (a
-        record changed, its time came), what ended it (``_set_off``); the move is then the hub's own (``who`` the
-        automation), heading its cascade; else None. ``message`` is the
+        person's move of the record, or another run's, chose it or a wait there ended later, or the start edge of a
+        run walking a record's next pass, which follows on from the pass before); a cascade is a move with it True
+        and the moves after it with it False. ``set_off``: for an automated state's edge taken when a wait there
+        ended later (a record changed, its time came), what ended it (``_set_off``); the move is then the hub's own
+        (``who`` the automation), heading its cascade; else None. ``message`` is the
         status of what the automation queued (the worst, if several): queued, sending, sent, delivered, failed or
         refused; ``message_id`` that message's outbox number, and ``message_why`` why it failed or was refused, for a
         viewer who may read the message. A run whose workflow version cannot be read gives no moves."""
@@ -142,7 +142,8 @@ class ActivityMixin:
                         "who": start["actor"] if start else None,
                         "after_person": (not (run.get("ctx") or {}).get("run", {}).get("previous")
                                          if not edge.get("from")
-                                         else bool(by_hand or set_off) or not automated.get(edge["from"], False)),
+                                         else not automated.get(edge["from"], False) or bool(by_hand or set_off)
+                                         or self._moved_by_another_run(run, start)),
                         "set_off": set_off, "ran": ran, "settled": settled})
         return out
 
@@ -212,6 +213,18 @@ class ActivityMixin:
             return None
         m = self.db.members.get(str(cause.get("actor") or ""))
         return cause if m and m.get("kind") in ("person", "agent") else None
+
+    def _moved_by_another_run(self, run: dict, start: dict | None) -> bool:
+        """For the way out of an automated state: whether another run's automation moved the record (the work on
+        another record sending this one back to work from a state where its workflow only waits), and that is what
+        set this move going. The move then heads what it set going (``who`` this run's automation), never as
+        following on from whatever moved the record before, in this run or another."""
+        if start is None or start.get("cause") is None:
+            return False
+        cause = self.db.events.find_one({"seq": start["cause"]})
+        return bool(cause and cause.get("run_id") and cause["run_id"] != run["id"]
+                    and str(cause.get("action") or "").startswith("record.")
+                    and cause.get("subject") == run.get("record"))
 
     @staticmethod
     def _landed(wf, run: dict, every: list[str], evs: dict) -> str | None:

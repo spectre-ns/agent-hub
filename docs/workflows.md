@@ -363,23 +363,23 @@ A move is one edge taken in one run (`Hub.record_activity`, `practicehub/activit
 each move ran and started, in the edge's own words, so write automation titles a person can read ("Page the
 physicians", "Ask a nurse to call the patient"):
 
-- **The work section** has a block for the latest move (a person's, with any moves that followed on from it by
-  themselves, each as "Then, “<edge label>”"): every automation on the edge that was taken, with its outcome
-  (what it did in its own words, else done; did not go through; waiting on the one that did not; or a message's
-  status: waiting to be sent, sent, not delivered), and each record it started or made with its state and who holds
-  its work now. A move the hub made by itself when a wait ended later (another record moved, the record itself
-  changed, the wait's time came or ran out) heads a block of its own, credited to automation, "Moved on by
+- **The work section** has a block for the latest move (a person's, or one the work on another record set going by
+  moving this one, as a CAPA opening a document for revision, credited to the automation; with any moves that followed
+  on from it by themselves, each as "Then, “<edge label>”"): every automation on the edge that was taken, with its
+  outcome (what it did in its own words, else done; did not go through; waiting on the one that did not; or a
+  message's status: waiting to be sent, sent, not delivered), and each record it started or made with its state and
+  who holds its work now. A move the hub made by itself when a wait ended later (another record moved, the record
+  itself changed, the wait's time came or ran out) heads a block of its own, credited to automation, "Moved on by
   itself", with what set it off in one sentence ("“Wait until every affected document is approved” was over when
-  SOP-110 Complaint handling moved to Approved."; "... when it was changed by the work on <the goods receipt>"),
-  shown though it ran nothing; it is never folded into the person's move before it. The record that ended the wait
-  is named only to one who may read its type; one who may not see the wait reads only "A wait you may not see was
-  over." An action's own
-  words are its output's `summary` ("Asked 2 people to read it."), a record named in
-  them a link; the records it made are those its output names, under any key (`reference`, or its own, as crm's
-  `made`), that its run made while it ran, never one it only names. Automations on edges not
-  taken, and those skipped by their own `when`, are not listed. The block stays on a closed record while what it
-  started is open, refreshes itself while anything is still going on (`GET /records/<Type>/<id>/activity`, with a
-  Refresh link without JavaScript), and folds to one line once settled.
+  SOP-110 Complaint handling moved to Approved."; "... when it was changed by the work on <the goods receipt>"), shown
+  though it ran nothing; it is never folded into the person's move before it. The record that ended the wait is named
+  only to one who may read its type; one who may not see the wait reads only "A wait you may not see was over." An
+  action's own words are its output's `summary` ("Asked 2 people to read it."), a record named in them a link; the
+  records it made are those its output names, under any key (`reference`, or its own, as crm's `made`), that its run
+  made while it ran, never one it only names. Automations on edges not taken, and those skipped by their own `when`,
+  are not listed. The block stays on a closed record while what it started is open, refreshes itself while anything is
+  still going on (`GET /records/<Type>/<id>/activity`, with a Refresh link without JavaScript), and folds to one line
+  once settled.
 - **History** tells the record's whole journey, nested (`Hub.record_journey`, `practicehub/journey.py`). Across
   the top are the stages it has been in, in order. Under that is one block per stage: when it got there and how
   long it stayed; the work done there, each line marked by who did it (a person, an agent, a service, or
