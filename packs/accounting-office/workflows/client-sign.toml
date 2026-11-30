@@ -3,7 +3,8 @@ title = "Client approval on the portal"
 record = "Client"
 summary = """
 A client answers on the portal about one record of theirs, the one they read and chose (`about`): they approve their
-return and authorise filing it (the T183), or sign their engagement letter, or they have a question. An approval is
+return and authorise filing it (the T183), sign their engagement letter, approve their financial statements,
+or they have a question. An approval is
 recorded on that record alone (with two years' returns waiting, signing one marks only that one), which its own
 workflow is waiting for. A question, or an approval of a record that is not the client's, not waiting for them or
 signed already, goes to the office, and nothing is written.
@@ -18,9 +19,9 @@ starters = ["client-portal", "admin", "partner", "manager"]
 name = "about"
 label = "What the client is answering"
 type = "reference"
-target = ["T1Return", "Engagement"]
+target = ["T1Return", "Engagement", "FinancialStatements"]
 required = true
-help = "Their return (authorise filing, T183), or their engagement letter"
+help = "Their return (authorise filing, T183), their engagement letter, or their financial statements"
 
 [[input]]
 name = "answer"

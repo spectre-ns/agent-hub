@@ -119,8 +119,8 @@ reversed, never changed). A statement's lines, once placed, are the month's entr
 of the next: its statements gathered (the client asked on the portal for one still to come), its entries posted, each
 bank account and card reconciled in code and signed by the bookkeeper at a difference of nothing, and the month
 reviewed against the one before and closed, signed, by a manager who did not prepare it. Nothing dated in a closed
-month is written until a signed reopen. In the demo, Harbourview Bakery sent its bank's export each month of last year:
-January to November are closed, and December waits for Rob's review.
+month is written until a signed reopen. In the demo, Harbourview Bakery sent its bank's export each month of last year,
+and every month is closed: December after a deck oven its shareholder paid for was entered by hand.
 
 A client whose books are kept in their own software (the bookkeeping engagement says QuickBooks Online, Xero or Sage
 50) has no chart copied and no month closed here: their files come in instead, as a books import. Export their chart
@@ -132,6 +132,20 @@ bookkeeper checks the map and signs, and then all of it is written or none of it
 new. A books export goes the other way: the firm's own entries for a period as a file QuickBooks or Xero imports, by
 their names and numbers for the accounts. In the demo, Chen Design's chart and the trial balances of its last two
 year-ends are in, and July's journal waits for Colleen to confirm.
+
+From the books, code works out the reports; an agent words what is read beside them, never a figure. A month closed
+starts the client's management report when their bookkeeping engagement says they have one (the month against the
+one before, the year before and the budget, with the agent's commentary on what moved), and, for a client the firm
+does GST/HST for, the return of each filing period it ends: lines 101, 105, 108 and 109 from the entries' sales-tax
+codes, signed ready by a manager and filed in certified software, with the CRA's confirmation number kept. The
+fiscal year's last month opens the year-end: a trial balance with the year before beside it, and each asset in the
+fixed-asset register amortized in an adjusting entry a manager approves (accruals are entered by hand). Made final
+and signed, it gives the financial statements under ASPE, or a special-purpose basis (the balance sheet, income
+statement, retained earnings and cash flows in code, the notes worded by the agent), signed by a partner and approved
+by the client on the portal; and, for a corporation, the T2's figures for keying into certified software: GIFI
+Schedules 100 and 125, Schedule 1 and Schedule 8. In the demo, the bakery's first three GST/HST quarters are filed and
+its year's trial balance is final, the oven's amortization approved; its statements wait for Anne, and its T2
+figures and last quarter's return for Rob.
 
 Serve one by passing the same two settings to `serve`:
 

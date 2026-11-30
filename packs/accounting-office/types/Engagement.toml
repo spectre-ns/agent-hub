@@ -66,6 +66,20 @@ labels = { here = "Here, by the firm", quickbooks-online = "In the client's Quic
 help = "For bookkeeping: kept elsewhere, the client's books come in as files from their software, and months are not closed here"
 
 [[field]]
+name = "management_reports"
+label = "Management report each month"
+type = "boolean"
+help = "For bookkeeping: as each month closes, the client is sent their month's figures with a commentary"
+
+[[field]]
+name = "filing_frequency"
+label = "GST/HST filing frequency"
+type = "choice"
+choices = ["monthly", "quarterly", "annual"]
+help = """For bookkeeping, when the firm does the client's GST/HST: a return is made as its period's last month \
+closes (quarterly when not said)"""
+
+[[field]]
 name = "fee"
 label = "Fee (before HST)"
 type = "decimal"

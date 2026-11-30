@@ -868,17 +868,25 @@ def act_month_open(engine, run, step, params, actor):
     through = first - timedelta(days=1)
     frm = through.replace(day=1)
     if kept_in(hub, client) != "here":
-        return {"summary": "The client's books are kept in their own software: no month is closed here."}
+        year = lib.reports.open_year(hub, actor, run, client, through)
+        return {**({"year": year} if year else {}),
+                "summary": "The client's books are kept in their own software: no month is closed here"
+                           + ("; the year's trial balance is opened from what was imported." if year else ".")}
     if not accounts_of(hub, client):
         copy_chart(hub, actor, client, run)
+    year = lib.reports.open_year(hub, actor, run, client, through)
+    also = {"year": year} if year else {}
+    tail = "; the year's trial balance is opened to be adjusted." if year else "."
     have = next((c for c in pack._client_records(hub, client, "PeriodClose")
                  if str(c.get("through"))[:10] == through.isoformat()), None)
     if have:
-        return {"close": f"PeriodClose/{have['id']}", "summary": f"{_month_words(through)} is open already."}
+        return {"close": f"PeriodClose/{have['id']}", **also,
+                "summary": f"{_month_words(through)} is open already{tail}"}
     made = hub.create_record(actor, "PeriodClose", {"client": client, "period_from": frm.isoformat(),
                                                     "through": through.isoformat(), "status": "gathering"},
                              run_id=run["id"])
-    return {"close": f"PeriodClose/{made['id']}", "summary": f"{_month_words(through)} is opened to be closed."}
+    return {"close": f"PeriodClose/{made['id']}", **also,
+            "summary": f"{_month_words(through)} is opened to be closed{tail}"}
 
 
 # ------------------------------------------------------------------------------------------------- journal entries
@@ -942,12 +950,20 @@ def act_entry_returned(engine, run, step, params, actor):
 
 def act_entry_posted(engine, run, step, params, actor):
     """books.entry_posted: an entry posted, the client's months not closed from its date on see it
-    (:func:`refresh_closes`)."""
-    hub = engine.hub
-    e = pack._read(hub, run["record"]) or {}
-    done = refresh_closes(hub, actor, run, pack._ref(e.get("client")), e.get("date"))
-    return {"months": done, "summary": f"Posted{' as ' + e['number'] if e.get('number') else ''}"
-                                       + (f"; {len(done)} month(s) not closed see it." if done else ".")}
+    (:func:`refresh_closes`), and the years being adjusted (:func:`lib.reports.refresh_years`). An edge's automations
+    run before its move, so one its own check posts is still a draft here: it is posted first (the move then finds it
+    there), or the month would count it as waiting and the year leave it out."""
+    hub, ref = engine.hub, run["record"]
+    e = pack._read(hub, ref) or {}
+    if e.get("status") == "draft":
+        e = pack._set(hub, actor, ref, run, status="posted")
+    client = pack._ref(e.get("client"))
+    done = refresh_closes(hub, actor, run, client, e.get("date"))
+    years = lib.reports.refresh_years(hub, actor, run, client, e.get("date"))
+    return {"months": done, "years": years,
+            "summary": f"Posted{' as ' + e['number'] if e.get('number') else ''}"
+                       + (f"; {len(done)} month(s) not closed see it" if done else "")
+                       + (f"; {len(years)} year(s) being adjusted see it" if years else "") + "."}
 
 
 # ------------------------------------------------------------------------------------------------- the T1

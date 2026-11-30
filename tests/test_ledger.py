@@ -320,6 +320,10 @@ def test_a_month_is_drafted_from_its_statement_posted_reconciled_and_closed_by_a
     firm.move_record(colleen, cl, "review")
     run_all_local(firm, log=quiet)
     assert _read(firm, cl)["prepared_by"] == "colleen"
+    # an entry made by hand while the month is in review is checked and posted, and the month does not wait for it
+    hand = _entry(firm, "colleen", cref, [("1300", "100.00", None), ("5000", None, "100.00")], day=through)
+    run_all_local(firm, log=quiet)
+    assert _read(firm, hand)["status"] == "posted" and _read(firm, cl)["entries_waiting"] == 0
     firm.move_record(rob, cl, "closed", signature=CLOSE)
     run_all_local(firm, log=quiet)
     close = _read(firm, cl)
@@ -360,9 +364,9 @@ def test_a_month_is_drafted_from_its_statement_posted_reconciled_and_closed_by_a
     v = firm.view("client-books")
     ctx = viewmod.context(firm, rob, v, cref, frm.isoformat(), through.isoformat())
     at_end, moved, waiting, *_ = viewmod.compute(firm, rob, v, ctx)
-    assert moved["counts"] == {"1010 TD account ending 0000": D("1832.65"), "1300 Prepaid expenses": D("100.00"),
+    assert moved["counts"] == {"1010 TD account ending 0000": D("1832.65"), "1300 Prepaid expenses": D("200.00"),
                                "3900 Opening balance equity": D("-1200.00"), "4000 Sales": D("-2150.00"),
-                               "5000 Purchases and supplies": D("512.40"), "5150 Bank charges": D("4.95"),
+                               "5000 Purchases and supplies": D("412.40"), "5150 Bank charges": D("4.95"),
                                "5220 Salaries and wages": D("900.00")}
     assert at_end["counts"] == moved["counts"]  # the books began this month
     assert waiting["total"] == 0
