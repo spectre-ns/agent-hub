@@ -394,7 +394,7 @@ consent_source = "They asked through the portal's enquiry form on {{today}}"
 |---|---|
 | `label`, `description` | what the person sees it as (`label` is required) |
 | `type` | the record type each one becomes: not abstract, naming a workflow of the pack (nothing sent lies unread), with a data class the portal member's roles may write |
-| `fields` | the type's fields a person fills in: a name, or `{field, label, help, required, choices}`. Only words (`string`, `text`) or a choice, never a field a workflow or a move writes, nor the type's state. `choices` gives the words for each of the field's choices they may pick, and only those may be picked |
+| `fields` | the type's fields a person fills in: a name, or `{field, label, help, required, choices}`. Help comes only from here (none when the ask gives none): the type's help is written for staff. Only words (`string`, `text`) or a choice, never a field a workflow or a move writes, nor the type's state. `choices` gives the words for each of the field's choices they may pick, and only those may be picked |
 | `values` | the fields each record gets, as they are or with `{{ask.<field>}}` (what they wrote in an asked field) and `{{today}}` |
 | `today` | the type's date fields set to the day it was sent |
 | `done` | what the page says once it is sent (default `wording.asked`) |

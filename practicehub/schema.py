@@ -84,6 +84,9 @@ answer that becomes a record, an engine calling the API.
                                   #   attachment json object list table
     choices = ["preliminary", "final", "amended"]
     # labels = { amended = "Corrected" }   # a choice's words where its code is not words (AMB = "In clinic")
+    # choices_from = "services"   # in place of choices and labels: a provider of the pack's (pack.py PROVIDERS) gives
+                                  #   both ([{value, label}]) as the practice has them now; a form offers them, and
+                                  #   a value it no longer gives is kept (catalog _with_provided_choices)
     required = true
 
     [[field]]
@@ -517,7 +520,8 @@ KEYS = {
          "part_of", "slug", "link", "key",
          "navigator", "layout", "standard", "consent", "booking", "workflow", "unique", "number", "reverses", "covers",
          "period", "closing", "check", "contact"},
-    "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "labels", "max_length", "min",
+    "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "choices_from", "labels",
+              "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
               "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph",
               "identifier", "agents", "people", "empty"},
@@ -690,7 +694,13 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
             problems.append(f"{where}: choices is a list of words, e.g. [\"draft\", \"final\"]")
         elif len(set(choices)) != len(choices):
             problems.append(f"{where}: choices lists {next(c for c in choices if choices.count(c) > 1)!r} twice")
-    if typ == "choice" and not choices:
+    provided = raw.get("choices_from")  # a provider of the pack's (pack.py PROVIDERS): its list, as the practice has it
+    if provided is not None and not (isinstance(provided, str) and re.fullmatch(r"[a-z][a-z0-9_-]*", provided)):
+        problems.append(f"{where}: choices_from names a provider of the pack's (pack.py PROVIDERS), e.g. \"services\"")
+    elif provided is not None and (typ != "choice" or choices is not None or "labels" in raw):
+        problems.append(f"{where}: choices_from is for a choice field, in place of its choices and labels: the "
+                        f"provider gives both")
+    if typ == "choice" and not choices and not provided:
         problems.append(f"{where}: a choice needs choices")
     labels = raw.get("labels")
     if labels is not None:
@@ -730,8 +740,9 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
         problems.append(f"{where}: agents is for a member field (an agent may be chosen for it, not only a person)")
     if "roles" in raw and not (_strings(raw["roles"]) and raw["roles"]):
         problems.append(f"{where}: roles is a list of role ids, e.g. [\"lead\"]: only members holding one of them")
-    elif "roles" in raw and typ != "reference":
-        problems.append(f"{where}: roles is for a reference field that points at members (this one is {typ})")
+    elif "roles" in raw and typ not in ("reference", "member"):
+        problems.append(f"{where}: roles is for a member field, or a reference field that points at members (this one "
+                        f"is {typ})")
     by = raw.get("by", "anyone")
     if by not in FIELD_BY:
         problems.append(f"{where}: by is 'anyone', 'workflow' (only a workflow step changes it, like stock on hand) "
@@ -769,7 +780,8 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     f = {"name": name, "path": path, "type": typ, "label": raw.get("label") or default_label(name),
          "required": raw.get("required", False), "help": raw.get("help", ""),
          "target": [target] if isinstance(target, str) else list(target), "rel": raw.get("rel") or None,
-         "choices": list(choices or []), "labels": dict(labels or {}), "max_length": ml, "min": raw.get("min"), "max": raw.get("max"), "above": raw.get("above"),
+         "choices": list(choices or []), "labels": dict(labels or {}), "choices_from": raw.get("choices_from") or None,
+         "max_length": ml, "min": raw.get("min"), "max": raw.get("max"), "above": raw.get("above"),
          "list": raw.get("list", False), "show": raw.get("show", True),
          "advanced": raw.get("advanced", False), "with": dict(raw.get("with") or {}),
          "fact": raw.get("fact", False), "match": raw.get("match", False), "by": by,
@@ -2328,6 +2340,25 @@ def bases() -> dict[str, RecordType]:
     return _BASES
 
 
+def provided_problems(rt: RecordType, rec: dict, before: dict | None) -> list[str]:
+    """A choice whose list a provider gives (``choices_from``) takes a value from that list when a write gives it one
+    it did not have: a value kept from before (a service the practice has since dropped) still saves. With no list
+    (its provider not there, or failing), it takes what it is given."""
+    out = []
+
+    def values(r):
+        return [str(x) for v in (get(r, f["path"]) if r else []) for x in (v if isinstance(v, list) else [v])
+                if x not in (None, "")]
+    for f in rt.fields:
+        if f["type"] != "choice" or not f.get("choices_from") or not f.get("choices"):
+            continue
+        had, offered = set(values(before)), [str(c) for c in f["choices"]]
+        for x in values(rec):
+            if x not in had and x not in offered:
+                out.append(f"{f['label']}: {x[:30]!r} is not one of {', '.join(offered)}")
+    return out
+
+
 def choice_words(f: dict | None, v) -> str:
     """A field's value in words: a choice's label when the field gives one (AMB: "In clinic"), else the value."""
     if v is None:
@@ -2665,8 +2696,10 @@ def _check_value(f: dict, v, members=None, is_a=None) -> str | None:
             datetime.fromisoformat(v.replace("Z", "+00:00")) if "T" in v else date.fromisoformat(v)
         except ValueError:
             return f"{label}: {str(v)[:30]!r} is not a date and time"
-    elif t == "choice":
-        if str(v) not in [str(c) for c in f["choices"]]:
+    elif t == "choice":  # a provided list (choices_from) changes with the practice's settings: a value it no longer
+        # gives (a kind of job since dropped) is kept, said as it is; a write adding a new one is held to the list
+        # (provided_problems), and a form offers only the list's
+        if not f.get("choices_from") and str(v) not in [str(c) for c in f["choices"]]:
             return f"{label}: {str(v)[:30]!r} is not one of {', '.join(map(str, f['choices']))}"
     elif t == "reference":
         ref = ref_of(v)

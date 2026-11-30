@@ -289,7 +289,13 @@ begun offers first the records whose key, number or identifier starts with it (S
 people name a record by (a document's number, SOP-014) can say `identifier = true`: `[[SOP-014]]` then links that
 record, and the search box opens it. It need not be unique: of several, the one changed last that the reader may
 find. A `member` field names a person: its picker offers only active people, and a write that puts an agent or a
-service there is refused. Add `agents = true` to a field an agent may be chosen for too (a drafter, say). A list of
+service there is refused. Add `agents = true` to a field an agent may be chosen for too (a drafter, say), and
+`roles = ["relationship-manager"]` to one only holders of a role may be named in (an enquiry's owner): its picker
+offers only them, and a create, an edit or a step's answer naming anyone else is refused (someone kept from before,
+who has since left the role, still saves). A `choice` whose list is the practice's own setting takes it from a
+pack's provider (`choices_from = "crm-services"`, a name in a `pack.py`'s `PROVIDERS`, in place of `choices` and
+`labels`): the form offers that list, a new value outside it is refused, every page says a value by the provider's
+label, and a value kept from before (a service since dropped) still saves. A list of
 roles and people by id (who must read a document) says `people = true`: each reads as the role's or the person's
 name. `show = false` keeps a field off the record's page; `show = "record.status != 'withdrawn'"` keeps it off only
 where the condition does not hold (a due date nobody owes once the work is withdrawn): its value is kept. A type can

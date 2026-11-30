@@ -58,20 +58,20 @@ def _new_id(prefix: str) -> str:
 
 # ---------------------------------------------------------------------------------------------- core actions
 def act_message_send(engine, run, step, params, actor):
+    # A message not sent says why in words, as a person reads it where the step's failure is told (a notice, the
+    # record's history): never the action's own name (the track keeps which action it was).
     to = params.get("to") or ""
     if not to:
-        raise ValueError("message.send: no recipient")
+        raise ValueError("there is no one to send it to")
     hub = engine.hub
     purpose = params.get("purpose") or None
     why = hub.consent_problem(str(to), purpose)  # the CASL rule: a commercial message needs consent that holds
     if why:
-        raise ValueError(f"message.send refused: {why}")
+        raise ValueError(why)
     channel = params.get("channel", "message")
-    try:  # an outside party's record: its address, copied onto the message; none there, it is not sent
-        to_address = hub.message_address(str(to), channel)
-        files = hub.message_files(params.get("files"))
-    except ValueError as exc:
-        raise ValueError(f"message.send refused: {exc}") from None
+    # an outside party's record: its address, copied onto the message; none there, it is not sent
+    to_address = hub.message_address(str(to), channel)
+    files = hub.message_files(params.get("files"))
     classes = message_classes(hub, run, step) | {f["data_class"] for f in files if f.get("data_class")}
     if to_address:
         classes.add(to_address["class"])
@@ -3328,6 +3328,24 @@ class Engine:
             self.hub.skill(step.skill) if step.skill else None)
         return skill.output if skill else []
 
+    def _draft_fields(self, run: dict, wf, step) -> list[dict]:
+        """The fields of the answer a step reviews (its ``review_of``), so the draft is said in words: each field's
+        own label and its choices' words, else those of the run's record's field of the same name (a draft's
+        ``kind = "deep-clean"`` reads as the record's Kind of job: Deep clean). A provided choice (``choices_from``)
+        reads in the words the record's field has for it."""
+        try:
+            fields = self._answer_fields(wf.step(step.review_of), run)
+        except KeyError:
+            return []
+        rt = self.hub.record_type(run["record"].split("/", 1)[0]) if run.get("record") else None
+        out = []
+        for f in fields:
+            own = (rt.field(f["name"]) if rt else None) or {}
+            plain = f["name"].replace("_", " ").capitalize()  # the label a field has when it names none
+            out.append({**f, "label": own["label"] if f["label"] == plain and own.get("label") else f["label"],
+                        "labels": {**(own.get("labels") or {}), **(f.get("labels") or {})}})
+        return out
+
     def context(self, member: dict, item_id: str) -> dict:
         """What the member sees to do this item: the step, its instructions, the data it reads (only what the
         member's data classes allow), and the shape of the answer."""
@@ -3419,7 +3437,8 @@ class Engine:
                      else []},
             "skill": ({"id": skill.id, "title": skill.title, "instructions": skill.instructions}
                       | ({"reading": skill.reading} if skill.reading else {})) if skill else None,
-            "context": data, "draft": draft, "fields": fields,
+            "context": data, "draft": draft, "draft_fields": self._draft_fields(run, wf, step) if draft else [],
+            "fields": fields,
             "schema": json_schema(fields, self._choice_ctx(fields, data, run)),
             "choices": {f["name"]: self._choices(f, data, run) for f in fields if f["type"] == "choice" or f.get("choices_from")},
         }
@@ -3475,7 +3494,7 @@ class Engine:
 
     def _choices(self, f, data, run):
         if f.get("choices"):
-            return [{"value": c, "label": c} for c in f["choices"]]
+            return [{"value": c, "label": schema.choice_words(f, c)} for c in f["choices"]]
         src = expr.lookup(self._choice_ctx([f], data, run), f["choices_from"]) or []
         return [c if isinstance(c, dict) else {"value": c, "label": c} for c in src]
 
@@ -3564,6 +3583,9 @@ class Engine:
                 values = coerce(fields, output or {}, self._choice_ctx(fields, ctxview["context"], run))
             except FieldError as exc:
                 raise Invalid("the answer has problems", exc.problems) from None
+            picked = self._pick_problems(fields, values)
+            if picked:
+                raise Invalid("the answer has problems", picked)
             guard = None
             if hub.pack:
                 block = self.block_of(run, step)
@@ -3601,6 +3623,21 @@ class Engine:
             if member["kind"] == "agent" and step.risk == "high":
                 return self._hold(member, item, run, step, values, action="item.completed")
             return self._finish(member, item, run, step, values, action="item.completed")
+
+    def _pick_problems(self, fields: list[dict], values: dict) -> list[str]:
+        """A member field with ``roles`` names only someone switched on who holds one of them (a job's lead, a
+        team lead): what its form offers (``member_choices``), checked here for an answer however it
+        came. The record's own field says the same when the answer is written onto it (``Hub._role_problems``)."""
+        hub, out = self.hub, []
+        for f in fields:
+            picked = values.get(f["name"]) if f["type"] == "member" and f.get("roles") else None
+            if not picked:
+                continue
+            held = {m["id"] for r in f["roles"] for m in hub.active_holders(r)}
+            if str(picked).removeprefix("member:") not in held:
+                names = [hub.role(r)["name"] for r in f["roles"] if hub._role_known(r)] or f["roles"]
+                out.append(f"{f['label']}: only someone who is a {' or '.join(names).lower()} may be chosen")
+        return out
 
     def shown_digest(self, member: dict, item_id: str) -> str:
         """The SHA-256 of exactly what this member is shown to decide an item: the step's words, the data it reads

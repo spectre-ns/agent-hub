@@ -96,6 +96,16 @@ DEFINITIONS = {
 }
 
 
+def said(f: dict, v):
+    """A field's value as a record's title and its headline facts say it: a choice by its words where the field
+    gives them (``labels``, or a provider's), several joined with commas; anything else as it is."""
+    if f["type"] != "choice" or not f.get("labels") or v in (None, ""):
+        return v
+    if isinstance(v, list):
+        return ", ".join(schema.choice_words(f, x) for x in v if x not in (None, ""))
+    return schema.choice_words(f, v)
+
+
 class CatalogMixin:
     """Mixed into Hub. Expects ``self.db``, ``self.pack``, ``self.track`` and the change-control helpers."""
 
@@ -213,6 +223,8 @@ class CatalogMixin:
             return None
         if rt is not None and rt.workflow and rt.lifecycle:
             rt = self._with_workflow_moves(rt, row)
+        if rt is not None and any(f.get("choices_from") for f in rt.fields):
+            rt = self._with_provided_choices(rt)
         if rt is not None or version is not None:
             return rt
         if ever_defined():
@@ -315,6 +327,36 @@ class CatalogMixin:
         self._defs[key] = merged
         return merged
 
+    def _with_provided_choices(self, rt):
+        """A choice field whose choices a provider of the pack's gives (``choices_from``): its choices and their words
+        are the provider's list (``[{value, label}]``) as the practice has it now, asked with no run, step or member.
+        So a form offers them, a new value outside them is refused (``schema.provided_problems``: one kept from before
+        stays), and every page says a value by its words. A provider that is not there (its code not running) or
+        fails gives none: the field then takes what it is given, and the log says why."""
+        import copy
+        got = {}
+        for f in rt.fields:
+            name = f.get("choices_from")
+            if not name:
+                continue
+            fn = (self.pack.providers if self.pack else {}).get(name)
+            engine = getattr(self, "engine", None)  # not yet, while the hub is being made: none for now
+            try:
+                items = list(fn(engine, {}, None, None) or []) if fn and engine is not None else []
+            except Exception as exc:  # noqa: BLE001 - a page never fails on it
+                logging.getLogger(__name__).warning("%s: %s: provider %r failed: %s", rt.id, f["name"], name, exc)
+                items = []
+            got[f["name"]] = tuple((str(c["value"]), str(c.get("label") or c["value"])) if isinstance(c, dict)
+                                   else (str(c), str(c)) for c in items if c not in (None, ""))
+        key = ("type+choices", id(rt), tuple(sorted(got.items())))
+        if key not in self._defs:  # the type it was made from is kept beside it: its id is never another's
+            merged = copy.copy(rt)
+            merged.fields = [{**f, "choices": [v for v, _ in got[f["name"]]],
+                              "labels": {v: w for v, w in got[f["name"]] if w != v}} if f["name"] in got else f
+                             for f in rt.fields]
+            self._defs[key] = (rt, merged)
+        return self._defs[key][1]
+
     def record_type_for_reading(self, tid: str) -> schema.RecordType | None:
         """The type to read a record by: the active one, else the last version before it was retired."""
         rt = self.record_type(tid)
@@ -413,7 +455,7 @@ class CatalogMixin:
             rec = strip(rec, rt.classed_fields)
 
         def vals():
-            out = {f["name"]: schema.first(rec, f["path"]) for f in rt.fields if "*" not in f["path"]}
+            out = {f["name"]: said(f, schema.first(rec, f["path"])) for f in rt.fields if "*" not in f["path"]}
             out.update(schema.project(rt, rec, self.member_types()))
             return out
         if rt is not None and rt.title:
@@ -455,7 +497,7 @@ class CatalogMixin:
             if rt.classed_fields:
                 from .visibility import strip
                 rec = strip(rec, rt.classed_fields)
-            values = {f["name"]: schema.first(rec, f["path"]) for f in rt.fields if "*" not in f["path"]}
+            values = {f["name"]: said(f, schema.first(rec, f["path"])) for f in rt.fields if "*" not in f["path"]}
             values.update(schema.project(rt, rec, self.member_types()))
             text = schema.render_title(rt.short_title, values)
             if text:
@@ -476,7 +518,7 @@ class CatalogMixin:
             return {}
         marked = [f for f in rt.fields if f.get("fact")]
         if marked:  # named by their labels as the type writes them (ID card number, not Id card number)
-            return {f["label"]: schema.words(schema.first(rec, f["path"])) or None for f in marked}
+            return {f["label"]: schema.words(said(f, schema.first(rec, f["path"]))) or None for f in marked}
         base = schema.bases().get(rt.base or "")
         seen = schema.project(rt, rec, self.member_types())
         return {bf["label"]: seen.get(bf["name"]) for bf in (base.fields if base else [])
@@ -593,6 +635,14 @@ class CatalogMixin:
             for r in g["roles"]:
                 if r not in roles:
                     problems.append(f"signature {g['meaning']!r}: there is no role {r!r}")
+        for f in rt.fields:
+            if f["type"] == "member" and [r for r in f.get("roles") or [] if r not in roles]:
+                problems.append(f"field {f['name']}: there is no role "
+                                f"{', '.join(repr(r) for r in f['roles'] if r not in roles)}")
+            name = f.get("choices_from")
+            if name and self.pack and name not in self.pack.providers:
+                problems.append(f"field {f['name']}: choices_from: there is no provider {name!r} (a pack's pack.py "
+                                f"PROVIDERS: {', '.join(sorted(self.pack.providers)) or 'none'})")
         known = self.type_ids() | {rt.id} | self.member_types() | set(schema.bases()) | {schema.ROOT}
         for f in rt.references:
             for t in f["target"]:

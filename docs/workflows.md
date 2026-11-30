@@ -871,7 +871,9 @@ parentheses.
 
 The types are `string`, `text`, `number`, `boolean`, `date`, `datetime`, `choice` (with `choices = [...]` or
 `choices_from = "<context entry>"`), `list` and `member`. The options are `required`, `default`, `help`, `min`, `max`
-and `max_length`. A choice that decides where the record goes is better written as edges out of the state.
+and `max_length`; a choice may give `labels` (each value in words), and a `member` field `roles` (only holders of one
+may be picked: an answer naming anyone else is refused). A field answering one of the record's own fields takes that
+field's label when it gives none of its own, so a draft reads as the record does. A choice that decides where the record goes is better written as edges out of the state.
 
 ## Risk
 

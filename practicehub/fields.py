@@ -30,9 +30,10 @@ def normalize(spec: dict) -> dict:
     f = {"name": spec["name"], "label": spec.get("label") or spec["name"].replace("_", " ").capitalize(),
          "type": spec.get("type", "string"), "required": bool(spec.get("required", False)),
          "help": spec.get("help", "")}
-    # ``hidden``: a workflow input another page fills (not asked on the start form)
-    for k in ("choices", "choices_from", "default", "max_length", "min", "max", "target", "of_record", "active",
-              "hidden", "scale", "unit"):
+    # ``hidden``: a workflow input another page fills (not asked on the start form); ``labels``: a choice's words
+    # (``{ soon = "This week" }``); ``roles``: a member field's who may be picked (only someone holding one of them)
+    for k in ("choices", "choices_from", "labels", "default", "max_length", "min", "max", "target", "of_record",
+              "active", "hidden", "scale", "unit", "roles"):
         if k in spec:
             f[k] = spec[k]
     return f
@@ -46,6 +47,15 @@ def check_spec(spec: dict) -> list[str]:
         problems.append(f"field {spec.get('name')!r}: unknown type {spec.get('type')!r} (one of {', '.join(sorted(TYPES))})")
     if spec.get("type") == "choice" and not (spec.get("choices") or spec.get("choices_from")):
         problems.append(f"field {spec.get('name')!r}: a choice needs choices or choices_from")
+    labels = spec.get("labels")
+    if labels is not None and not (isinstance(labels, dict) and spec.get("type") in ("choice", "list")
+                                   and all(isinstance(v, str) for v in labels.values())):
+        problems.append(f"field {spec.get('name')!r}: labels are a choice's words, e.g. {{ soon = \"This week\" }}")
+    roles = spec.get("roles")
+    if roles is not None and not (isinstance(roles, list) and roles and all(isinstance(r, str) for r in roles)
+                                  and spec.get("type") == "member"):
+        problems.append(f"field {spec.get('name')!r}: roles is for a member field: a list of role ids, e.g. "
+                        f"[\"lead\"] (only someone holding one of them may be picked)")
     scale = spec.get("scale")
     if spec.get("type") == "decimal":
         if isinstance(scale, bool) or not isinstance(scale, int) or not 0 <= scale <= decimals.MAX_SCALE:

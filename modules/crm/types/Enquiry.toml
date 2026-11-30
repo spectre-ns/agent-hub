@@ -72,11 +72,15 @@ type = "date"
 name = "owner"
 label = "Owner"
 type = "member"
+roles = ["relationship-manager"]   # who answers it and sees it through: only a relationship manager may be picked
+help = "the relationship manager who answers it and sees it through"
 
 [[field]]
 name = "service"
 label = "Service"
-help = "the service they asked about: one the practice offers (its [practice.crm] services), else in words"
+type = "choice"
+choices_from = "crm-services"   # the practice's services ([practice.crm] services), each by its words, and Something else
+help = "the service they asked about: one the practice offers, or Something else"
 
 [[field]]
 name = "value"

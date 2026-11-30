@@ -96,8 +96,9 @@ answered another way (a call). If it is spam or not work the practice does, mark
 name = "owner"
 label = "Owner"
 type = "member"
+roles = ["relationship-manager"]   # only a relationship manager is offered, and only one is taken
 required = true
-help = "the person who answers it and sees it through"
+help = "the relationship manager who answers it and sees it through"
 [[state.work.fields]]
 name = "subject"
 type = "string"

@@ -3755,9 +3755,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         """Fill the title index, and the titles each record names, for a type whose records were written before it
         had one (once per type). ``skip``: the record being written now, which its own write indexes."""
         from .records import fold
-        if self.db.get_setting(f"titles.indexed.{rt.id}"):
+        # indexed again once (.2): a choice in a title is said by its words now (Repair 2026, not repair 2026)
+        if self.db.get_setting(f"titles.indexed.2.{rt.id}"):
             return
-        self.db.set_setting(f"titles.indexed.{rt.id}", True)
+        self.db.set_setting(f"titles.indexed.2.{rt.id}", True)
         for r in self.records.search(rt.id, limit=None):
             ref = f"{rt.id}/{r['id']}"
             if ref == skip:
@@ -3958,17 +3959,27 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         return set(self.db.members.distinct("_id"))
 
     def _role_problems(self, rt: schema.RecordType, rec: dict, before: dict | None) -> list[str]:
-        """A field with ``roles`` names only members holding one of them. Checked for the members a write adds: a
-        record kept from before (someone who has since left the role) still saves."""
+        """A field with ``roles`` (a member field, or a reference to members) names only members holding one of them.
+        Checked for the members a write adds: a record kept from before (someone who has since left the role) still
+        saves."""
         out, members = [], self.member_types()
+
+        def named(f, r) -> list[str]:  # the members the field names, by id
+            ids = []
+            for v in schema.get(r, f["path"]) if r else []:
+                for x in v if isinstance(v, list) else [v]:
+                    if f["type"] == "member":
+                        ids += [x.removeprefix("member:")] if isinstance(x, str) and x else []
+                    else:
+                        t, _, mid = (schema.ref_of(x) or "").partition("/")
+                        ids += [mid] if t in members and mid else []
+            return ids
         for f in rt.fields:
-            if f["type"] != "reference" or not f.get("roles"):
+            if f["type"] not in ("reference", "member") or not f.get("roles"):
                 continue
-            had = {schema.ref_of(v) for v in schema.get(before, f["path"])} if before else set()
-            for v in schema.get(rec, f["path"]):
-                ref = schema.ref_of(v)
-                t, _, mid = (ref or "").partition("/")
-                if not ref or ref in had or t not in members:
+            had = set(named(f, before))
+            for mid in named(f, rec):
+                if mid in had:
                     continue
                 if not set(f["roles"]) & set(self.roles_of(mid)):
                     names = [self.role(r)["name"] for r in f["roles"] if self._role_known(r)] or f["roles"]
@@ -4039,7 +4050,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def _check_record(self, rt: schema.RecordType, rec: dict, before: dict | None = None) -> None:
         problems = schema.validate(rt, rec, members=self._member_ids(), is_a=self.is_a)
-        problems += self._role_problems(rt, rec, before) if not problems else []
+        problems += self._role_problems(rt, rec, before) + schema.provided_problems(rt, rec, before) if not problems \
+            else []
         for a in _files_in(rec):  # a file is added first (``add_file``); a record names only one the hub has
             if self.db.file_meta(a["blob"]) is None:
                 problems.append(f"{rt.label}: no file {a['blob'][:12]}… was added to this hub")

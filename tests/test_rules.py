@@ -7599,10 +7599,12 @@ def test_a_message_to_an_outside_party_goes_to_its_address_and_carries_its_files
     def send(**kw):
         return act_message_send(hub.engine, run, step, {"subject": "Please confirm", "body": "What she owes", **kw},
                                 liam)
-    with pytest.raises(ValueError, match="message.send refused: Harbour Bank has no email address on record"):
-        send(to=bank, channel="email")
-    with pytest.raises(ValueError, match="message.send refused: there is no Lender/nobody"):
+    with pytest.raises(ValueError, match="^Harbour Bank has no email address on record"):  # said in words: no
+        send(to=bank, channel="email")                                                   # action name leads it
+    with pytest.raises(ValueError, match="^there is no Lender/nobody"):
         send(to="Lender/nobody", channel="fax")
+    with pytest.raises(ValueError, match="^there is no one to send it to$"):
+        send(to="")
     with pytest.raises(ValueError, match="files: .* is not a file the hub keeps"):
         send(to=bank, channel="fax", files=[{"blob": "0" * 64, "name": "x.pdf"}])
     sent = send(to=bank, channel="fax", files=letter)  # one attachment, as a record's field holds it
@@ -8723,6 +8725,97 @@ def test_a_member_field_names_a_person_unless_it_says_an_agent_may_be_chosen(hub
         hub.update_record(amara, ref, {"lead": "scribe-agent"})
     hub.update_record(amara, ref, {"title": "Fix the big autoclave"})  # the agent it names already is kept
     assert hub.records.read("Job", rec["id"])["drafter"] == "scribe-agent"
+
+
+def test_a_member_field_with_roles_names_only_someone_holding_one(hub):
+    """Rule: a ``member`` field with ``roles`` names only someone switched on who holds one of them (an enquiry's
+    owner, a relationship manager): its picker offers only them, and a create, an edit or a step's answer naming
+    anyone else is refused in words. Whoever it names already (who has since left the role) is kept, so the record
+    still saves. Its roles are the practice's: one it does not have is a problem of the type, and of a step's field."""
+    from practicehub import fields as fieldmod, schema
+    from practicehub.web.server import App
+    from practicehub.workflows import DefinitionError
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    src = JOB.format(top="").replace("[[signature]]", '[[field]]\nname = "lead"\nlabel = "Lead"\ntype = "member"\n'
+                                     'roles = ["physician"]\n[[signature]]', 1)
+    with pytest.raises(Invalid) as exc:
+        hub.propose("type", rana, src.replace('roles = ["physician"]', 'roles = ["astronaut"]'), "jobs")
+    assert "field lead: there is no role 'astronaut'" in exc.value.problems, exc.value.problems
+    with pytest.raises(DefinitionError) as exc:  # only on a member field (or a reference to members)
+        schema.parse(src.replace('label = "Outcome"\ntype = "text"', 'label = "Outcome"\ntype = "text"\nroles = ["x"]'))
+    assert any("roles is for a member field" in p for p in exc.value.problems), exc.value.problems
+    hub.approve(amara, "type", "Job", hub.propose("type", rana, src, "jobs")["version"])
+    f = hub.record_type("Job").field("lead")
+    assert [m["id"] for m in App(hub, dev=False).member_choices(f)] == ["dr-amara", "dr-liam"]
+    with pytest.raises(Invalid) as exc:
+        hub.create_record(amara, "Job", {"title": "Fix the autoclave", "lead": "jo"})
+    assert exc.value.problems == ["Lead: only someone who is a physician may be chosen"]
+    rec = hub.create_record(amara, "Job", {"title": "Fix the autoclave", "lead": "dr-liam"})
+    ref = f"Job/{rec['id']}"
+    with pytest.raises(Invalid) as exc:
+        hub.update_record(amara, ref, {"lead": "noor"})
+    assert exc.value.problems == ["Lead: only someone who is a physician may be chosen"]
+    hub.set_roles(rana, "dr-liam", [])  # no longer a physician: kept where named, offered nowhere new
+    hub.update_record(amara, ref, {"title": "Fix the big autoclave"})
+    assert hub.records.read("Job", rec["id"])["lead"] == "dr-liam"
+    assert [m["id"] for m in App(hub, dev=False).member_choices(f)] == ["dr-amara"]
+    assert [m["id"] for m in App(hub, dev=False).member_choices(f, "dr-liam")] == ["dr-amara", "dr-liam"]
+    # a step's field: checked however the answer came (an agent's, the API's), and its roles must be the practice's
+    step = [fieldmod.normalize({"name": "owner", "label": "Owner", "type": "member", "roles": ["physician"]})]
+    assert hub.engine._pick_problems(step, {"owner": "jo"}) == ["Owner: only someone who is a physician may be chosen"]
+    assert hub.engine._pick_problems(step, {"owner": "dr-amara"}) == []
+    assert fieldmod.check_spec({"name": "owner", "type": "member", "roles": ["physician"]}) == []
+    assert any("roles is for a member field" in p for p in fieldmod.check_spec({"name": "x", "type": "string",
+                                                                                "roles": ["physician"]}))
+    assert any("labels are a choice's words" in p for p in fieldmod.check_spec({"name": "x", "type": "string",
+                                                                                 "labels": {"a": "A"}}))
+
+
+def test_a_choice_given_by_a_provider_offers_its_list_says_its_words_and_keeps_what_it_had(hub, monkeypatch):
+    """Rule: a ``choice`` field may take its list from a provider of the pack's (``choices_from``, pack.py
+    PROVIDERS), in place of ``choices`` and ``labels``: the practice's own setting (the services it offers). Its form
+    offers that list, a new value outside it is refused, the record's title and pages say a value by the provider's
+    label, and a value kept from before (since dropped from the list) still saves. A provider the pack does not have
+    is a problem of the type; ``choices_from`` is for a choice field only."""
+    from practicehub import schema
+    from practicehub.workflows import DefinitionError
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    offered = [{"value": "repair", "label": "Repair a device"}, {"value": "clean", "label": "Deep clean"}]
+    monkeypatch.setitem(hub.pack.providers, "job-kinds", lambda engine, run, step, member: list(offered))
+    src = JOB.format(top='title = "{kind} {title}"').replace(
+        "[[signature]]", '[[field]]\nname = "kind"\nlabel = "Kind"\ntype = "choice"\nchoices_from = "job-kinds"\n'
+                         '[[signature]]', 1)
+    with pytest.raises(DefinitionError) as exc:
+        schema.parse(src.replace('choices_from = "job-kinds"', 'choices_from = "job-kinds"\nchoices = ["a"]'))
+    assert any("choices_from is for a choice field" in p for p in exc.value.problems), exc.value.problems
+    with pytest.raises(Invalid) as exc:
+        hub.propose("type", rana, src.replace('"job-kinds"', '"job-sorts"'), "jobs")
+    assert any("choices_from: there is no provider 'job-sorts'" in p for p in exc.value.problems), exc.value.problems
+    hub.approve(amara, "type", "Job", hub.propose("type", rana, src, "jobs")["version"])
+    f = hub.record_type("Job").field("kind")
+    assert (f["choices"], f["labels"]) == (["repair", "clean"], {"repair": "Repair a device", "clean": "Deep clean"})
+    with pytest.raises(Invalid) as exc:
+        hub.create_record(amara, "Job", {"title": "the autoclave", "kind": "paint"})
+    assert exc.value.problems == ["Kind: 'paint' is not one of repair, clean"]
+    rec = hub.create_record(amara, "Job", {"title": "the autoclave", "kind": "repair"})
+    assert hub.title(rec) == "Repair a device the autoclave" and rec["kind"] == "repair"
+    offered.pop(0)  # the practice stops offering repairs: the job keeps its kind, said as it is
+    rec = hub.update_record(amara, f"Job/{rec['id']}", {"title": "the big autoclave"})
+    assert rec["kind"] == "repair" and hub.title(rec) == "repair the big autoclave"
+    with pytest.raises(Invalid):
+        hub.create_record(amara, "Job", {"title": "the sink", "kind": "repair"})
+
+
+def test_a_portal_ask_says_only_its_own_help_never_the_type_s(hub):
+    """Rule: a field of a portal ask (``[portal.asks.<id>]``) says the help the ask gives it, or none: never its
+    type's help, which is written for the practice's staff (what it holds, how it is coded), not for whoever fills in
+    the form."""
+    from practicehub.portal import Portal
+    rt = hub.record_type("AllergyIntolerance")
+    f = next(f for f in rt.fields if f.get("help"))
+    got = Portal(hub, dev=True).ask_fields({"type": rt.id, "fields": [f["name"], {"field": f["name"],
+                                                                                   "help": "as you would say it"}]})
+    assert [x["help"] for x in got] == ["", "as you would say it"]
 
 
 def _triage_refused_once(hub):

@@ -205,6 +205,106 @@ def test_the_agent_reads_kind_service_urgency_spam_and_a_match_and_drafts_a_repl
     assert "seo" in rec["spam_reason"] and rec["service"] == "other"
 
 
+def test_what_an_enquiry_is_about_is_said_in_words_wherever_it_shows(office):
+    """Its service is one of the practice's services, given by crm's provider ([practice.crm] services, the field's
+    choices_from): kept as its code, said in the practice's words on its card, on its page, in the draft its owner
+    reads (with the kind and urgency, under their fields' labels), and in what a won enquiry opens (the client's
+    services, the engagement's title)."""
+    import json
+    from practicehub.web.server import App
+    anne = office.member("anne")
+    reader(office, "anne")
+    service = office.record_type("Enquiry").field("service")
+    assert service["choices"] == ["t1", "bookkeeping", "t2", "gst-hst", "payroll", "other"]
+    assert (service["labels"]["bookkeeping"], service["labels"]["other"]) == ("Monthly bookkeeping", "Something else")
+    with pytest.raises(Invalid) as exc:
+        enquiry(office, anne, service="tarot")
+    assert any("'tarot' is not one of t1, bookkeeping" in p for p in exc.value.problems), exc.value.problems
+    cafe = enquiry(office, anne, title="Bookkeeping for a new café", name="Marisol Vega",
+                   organisation="Driftwood Café", email="marisol@driftwood.example",
+                   message="We open a café in the spring and need monthly bookkeeping soon. Can we talk?")
+    run_all_local(office, log=quiet)
+    rec = office.read_record(anne, cafe)
+    assert (rec["service"], rec["kind"], rec["urgency"]) == ("bookkeeping", "new-work", "soon")
+    app = App(office, dev=False)
+    ctx = office.engine.context(anne, item_for(office, enquiry_run(office, cafe), "reply"))
+    draft = app._values(ctx["draft"], anne, ctx["draft_fields"])
+    for said in ("<th>Kind of enquiry</th><td>New work</td>", "<th>Service</th><td>Monthly bookkeeping</td>",
+                 "<th>Urgency</th><td>This week</td>"):
+        assert said in draft, draft
+    assert "new-work" not in draft and ">bookkeeping<" not in draft and ">soon<" not in draft
+    board = next(w for w in viewmod.compute(office, anne, office.view("crm-pipeline")) if w["kind"] == "board")
+    (card,) = [r for rows in board["groups"].values() for r in rows if r["id"] == cafe.split("/")[1]]
+    assert "service" in [c["path"] for c in board["columns"]]
+    assert (board["value"](card, "service"), board["value"](card, "urgency")) == ("Monthly bookkeeping", "This week")
+    run = walk_to(office, anne, cafe, "won")
+    client, engagement = run["ctx"]["opened"]["made"]
+    biz = office.read_record(anne, client)
+    assert biz["services"] == ["bookkeeping"] and office.facts(biz)["Services"] == "Monthly bookkeeping"
+    eng = office.read_record(anne, engagement)
+    assert eng["service"] == "bookkeeping"  # kept as its code; its title (made when it is read) says its words
+    assert office.title(eng) == f"Bookkeeping {office.engine.now().year} · Driftwood Café"
+
+
+def test_more_work_from_a_client_names_the_client_or_goes_to_a_person(office):
+    """An agent that reads an enquiry as more work from a client names the client on file it is from (match). With
+    someone on file it may be from, the model is asked again, and refused twice the work goes to a person. With nobody
+    on file, no answer of the model's could name one: a person finds the client (or says what it is) at once."""
+    from practicehub.models import ModelGateway
+    anne = office.member("anne")
+    reader(office, "anne")
+    asked = []
+
+    def answering(*fixes):
+        def standin(ctx):
+            out = crm_code(office).standin_enquiry_read(ctx)
+            asked.append(ctx)
+            out["answer"] = {**out["answer"], "kind": "more-work", **(fixes[len(asked) - 1] if len(asked) <= len(
+                fixes) else {})}
+            out["answer"].pop("match", None)
+            return out
+        return ModelGateway(office, standins={**crm_code(office).STANDINS, "crm-enquiry-read": standin})
+
+    def read_item(ref):
+        return office.db.items.find_one({"run_id": enquiry_run(office, ref)["id"], "step_id": "read"})
+
+    # nobody on file: asked once, then a person's
+    lone = enquiry(office, anne, title="More books", name="Gus Pyke", email="gus@example.org",
+                   message="We are already a client: please add payroll to our work.")
+    run_all_local(office, answering(), log=quiet)
+    assert len(asked) == 1
+    item = read_item(lone)
+    assert item["status"] == "open" and item["persons_only"] and "nobody on file matches" in item["note"]
+    assert office.read_record(anne, lone)["status"] == "new"
+    # on file, named: asked again, told to name whom; the second answer, another kind, is taken
+    asked.clear()
+    make(office, anne, "Person", {"name": "Ada Pyke", "email": "ada@example.org"})
+    ada = enquiry(office, anne, title="More books", name="Ada Pyke", email="ada@example.org",
+                  message="We are already a client: please add payroll to our work.")
+    run_all_local(office, answering({}, {"kind": "new-work"}), log=quiet)
+    assert len(asked) == 2 and "match names nobody" in asked[1]["step"]["instructions"]
+    assert (office.read_record(anne, ada)["status"], office.read_record(anne, ada)["kind"]) == ("to-answer",
+                                                                                              "new-work")
+    # refused twice: a person's
+    asked.clear()
+    again = enquiry(office, anne, title="Payroll too", name="Ada Pyke", email="ada@example.org",
+                    message="We are already a client: please add payroll to our work.")
+    run_all_local(office, answering(), log=quiet)
+    assert len(asked) == 2
+    item = read_item(again)
+    assert item["status"] == "open" and item["persons_only"] and "answer refused twice" in item["note"]
+    # a person may say it (they find the client on its page); the stand-in says it only naming whom on file
+    code = crm_code(office)
+    assert code.guard_enquiry_read({"kind": "more-work"}, {"by": {"kind": "person"}}) == []
+    enq = {"resourceType": "Enquiry", "email": "gus@example.org", "message": "We are already a client: add payroll."}
+    for on_file, kind in (([], "new-work"), ([{"value": "Person/p1", "label": "Gus Pyke <gus@example.org> (Person)"}],
+                                             "more-work")):
+        got = code.standin_enquiry_read({"context": {"record:relationships": [enq], "provider:crm-on-file": on_file,
+                                                     "provider:crm-services": code.services(office)}})
+        assert got["answer"]["kind"] == kind and got["answer"].get("match") == (on_file[0]["value"] if on_file
+                                                                                else None)
+
+
 @pytest.mark.parametrize("body,says", [
     ("Our fee for this is $450 a year.", "price"),
     ("We charge a flat fee for a café.", "price"),
@@ -429,6 +529,10 @@ def test_the_portal_s_enquiry_form_files_an_enquiry_with_their_consent_once_its_
     assert [f["name"] for f in fields] == ["name", "email", "phone", "organisation", "message", "consent"]
     consent = next(f for f in fields if f["name"] == "consent")
     assert consent["type"] == "choice" and [c for c, _ in consent["choices"]] == ["implied", "express"]
+    # each field's help is the ask's own, said to whoever asks (never the type's, written for staff)
+    assert consent["help"] == "we only ever write to you about what you asked, unless you ask for our news as well"
+    assert next(f for f in fields if f["name"] == "name")["help"] == ""  # the ask gives none; the type's is not shown
+    assert "implied:" not in " ".join(f["help"] for f in fields)
     assert next(x for x in p.public()["asks"] if x["id"] == "enquiry")["label"] == "Ask about our services"
     with pytest.raises(Invalid) as exc:
         p.ask("enquiry", {"name": "Owen", "consent": "none"}, client="10.0.2.1")
@@ -601,9 +705,11 @@ def test_a_follow_up_to_a_contact_without_consent_is_refused_and_the_person_told
     firm.engine.complete(lee, item_for(firm, run, "send"), {"outcome": "emailed", "subject": "Hi", "body": "Hello"})
     run = firm.engine.run(run["id"])
     assert run["steps"]["email"]["state"] == "failed" and "no consent" in run["steps"]["email"]["error"]
+    assert run["steps"]["email"]["error"].startswith("Raj Pillai has no consent")  # why, in words: no action's name
     assert firm.db.outbox.find_one({"run_id": run["id"]}) is None
     told = [i["title"] for i in firm.engine.inbox(lee) if i["kind"] == "notice" and "no consent" in i["title"]]
     assert told and all("“Not sent”" in t and "retry" not in t for t in told)  # where it went, not "try again"
+    assert not any("message.send" in t or "refused:" in t for t in told), told
     # not followed up: it is Not sent, the Done mark skipped, and its owner answers again
     intr = run["record"]
     assert firm.read_record(lee, intr)["status"] == "not-sent" and run["status"] == "running"
@@ -714,6 +820,77 @@ def test_it_holds_no_health_information_and_names_no_practice():
     for p in (ROOT / "packs").rglob("pack.toml"):
         doc = tomllib.loads(p.read_text())
         assert doc.get("base") or "crm" not in doc.get("modules", []), p
+
+
+def test_the_demo_s_refused_follow_up_is_to_someone_with_no_consent_anywhere(office):
+    """The demo's call with Dana Comeau is followed up today, and the email is refused: she has no consent on record
+    anywhere (no enquiry of hers gives one). The members' workshop enquiry is Simone Landry's, a colleague of hers."""
+    import json
+    code = crm_code(office)
+    code.demo(office)
+    rt = office.record_type("Person")
+    people = {schema.first(r, rt.field("name")["path"]): r for r in office.records.search("Person", limit=None)}
+    dana, simone = people["Dana Comeau"], people["Simone Landry"]
+    assert all(schema.first(dana, rt.field(k)["path"]) in (None, "") for k in ("consent", "consent_date"))
+    dref, sref = f"Person/{dana['id']}", f"Person/{simone['id']}"
+    enquiries = office.records.search("Enquiry", limit=None)
+    assert not [q for q in enquiries if dref in json.dumps(q, default=str) or "dana@" in json.dumps(q, default=str)]
+    (workshop,) = [q for q in enquiries if q["title"] == "Workshop series for members"]
+    assert workshop["name"] == "Simone Landry" and sref in json.dumps(workshop, default=str)
+    (call,) = [i for i in office.records.search("Interaction", limit=None) if dref in json.dumps(i, default=str)]
+    office.engine.tick(morning(office))
+    run_all_local(office, log=quiet)
+    run = next(r for r in office.engine.runs() if r["workflow_id"] == "crm-follow-up"
+               and r["record"] == f"Interaction/{call['id']}" and r["status"] == "running")
+    send = item_for(office, run, "send")
+    office.engine.complete(office.member(office.engine.item(send)["assignee"]), send,
+                           {"outcome": "emailed", "subject": "A referral card", "body": "Hello Dana"})
+    run = office.engine.run(run["id"])
+    assert run["steps"]["email"]["state"] == "failed"
+    assert run["steps"]["email"]["error"].startswith("Dana Comeau · Branch lead has no consent to commercial"), run[
+        "steps"]["email"]["error"]
+
+
+def test_tidewater_crm_says_what_is_true_of_it_on_its_portal_and_beside_its_hub():
+    """The overlay's own portal says what an enquiry is used for (a reply and, with consent, the firm's news) and that
+    its agents run on the firm's own model in Canada; it names no company it does not use (it sends nothing off the
+    premises: no [[models.hosted]]). [portal] is a whole table, so the overlay copies the base's: it is the base's but
+    for those two lines."""
+    import tomllib
+    from practicehub.pack import load
+    base, mine = load(str(ROOT / "packs" / "accounting-office")), load(str(ROOT / "packs" / "tidewater-crm"))
+    assert mine.version == base.version and (mine.models or {}).get("hosted", []) == []
+    text = (ROOT / "packs" / "tidewater-crm" / "pack.toml").read_text()
+    for name in ("Anthropic", "Claude", "OpenAI", "Google", "Microsoft", "Amazon", "AWS"):
+        assert name not in text, name
+    privacy = mine.portal["privacy"]
+    assert "to reply to it" in privacy and "our news, if you ask for it" in privacy
+    assert "the firm's own model, in Canada" in privacy and "PIPEDA" in privacy
+    assert "the firm's own model, in Canada" in mine.portal["uploads"]["slips"]["notice"]
+    raw = tomllib.loads(text)
+    assert set(raw["portal"]) == set(tomllib.loads((ROOT / "packs" / "accounting-office" / "pack.toml").read_text())[
+        "portal"]), "the overlay's [portal] has every key the base's has"
+
+    def but_its_own(portal):
+        out = {**portal, "privacy": None, "uploads": {**portal["uploads"],
+                                                      "slips": {**portal["uploads"]["slips"], "notice": None}}}
+        return out
+    assert but_its_own(mine.portal) == but_its_own(base.portal), "the rest of [portal] is the base's"
+
+
+def test_tidewater_crm_s_hub_says_its_data_stays_in_canada():
+    """Beside the hub (the sidebar's legal line, from the pack's [[models.hosted]]): with no model off the premises,
+    its data stays in Canada; the base, whose tax agents run on a hosted model, says by whom its values are worked on."""
+    from types import SimpleNamespace
+    from practicehub.pack import load
+    from practicehub.web.server import App
+    for name, says, not_said in (("tidewater-crm", "data stays in Canada", "worked on by"),
+                                 ("accounting-office", "some values are worked on by", "data stays in")):
+        pack = load(str(ROOT / "packs" / name))
+        app = App.__new__(App)  # the line is the pack's: no hub is needed to say it
+        app.hub = SimpleNamespace(pack=pack)
+        line = app._residency_line(pack.practice)
+        assert says in line and not_said not in line, (name, line)
 
 
 def test_a_condition_moves_a_date_by_days_weeks_months_or_years():

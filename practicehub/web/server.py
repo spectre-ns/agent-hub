@@ -2140,7 +2140,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if ctx.get("draft"):
             by = ctx["draft"].get("by")
             parts.append(f'<div class="section"><h2>Draft by {self.who(by)}</h2><div class="card">'
-                         f'{self._values(ctx["draft"], me)}</div></div>')
+                         f'{self._values(ctx["draft"], me, ctx.get("draft_fields"))}</div></div>')
         q = urllib.parse.quote(back, safe="") if back else ""
         tail = f'&amp;_back={e(q)}' if q else ""
         if st["kind"] == "gate":
@@ -3299,12 +3299,24 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         mid = x.removeprefix("member:") if x.startswith("member:") else x if k in self.MEMBER_KEYS else None
         return mid if mid and self.hub.db.members.get(mid) else None
 
-    def _values(self, v, me: dict | None = None) -> str:
+    def _values(self, v, me: dict | None = None, fields: list[dict] | None = None) -> str:
+        """Values as a person reads them. With the ``fields`` they answer (a draft's: ``draft_fields``), each is
+        said under its field's label, and a choice by its words (Kind of job: Deep clean)."""
         if isinstance(v, dict):
+            by_name = {f["name"]: f for f in fields or []}
+
+            def said(k, x):  # a choice's code by its words; one that is a record (a match on file) stays a link
+                f = by_name.get(k)
+                xs = x if isinstance(x, list) else [x]
+                if f is not None and (f["type"] == "choice" or f.get("labels")) and x not in (None, "", []) and all(
+                        isinstance(y, str) and (y in (f.get("labels") or {}) or re.fullmatch(r"[a-z][a-z0-9_-]*", y))
+                        for y in xs):
+                    return e(", ".join(self._choice_label(f, y) for y in xs))
+                return self.who(self._member_of(k, x)) if self._member_of(k, x) else self._values(x, me)
             # who did it, or who it is about, named (not their id or their kind); a reference, linked by its title
-            rows = "".join(f"<tr><th>{e(self.human(k))}</th><td>"
-                           f"{self.who(self._member_of(k, x)) if self._member_of(k, x) else self._values(x, me)}"
-                           f"</td></tr>" for k, x in v.items() if k not in ("event", "by_kind", "by_name"))
+            rows = "".join(f"<tr><th>{e(by_name[k]['label'] if k in by_name else self.human(k))}</th>"
+                           f"<td>{said(k, x)}</td></tr>"
+                           for k, x in v.items() if k not in ("event", "by_kind", "by_name"))
             return f"<table class='kv'>{rows}</table>"
         if isinstance(v, list):
             return ("<ul>" + "".join(f"<li>{self._values(x, me)}</li>" for x in v) + "</ul>"

@@ -34,14 +34,27 @@ name = "Relationships"
 #  consent. An agent reads each one (crm-enquiry-read, guarded): its kind, the service, urgency, spam suggested, a match
 #  on file and a drafted reply; a person owns it, sends the reply through the outbox and marks it won or lost. Won
 #  opens what the practice sets up ([practice.crm] won) and points Became at it; with nothing set up, Became is picked.
-version = "9"
-changes = """Enquiries come in through the portal's enquiry form or the practice's website (the event crm.enquiry), with
-their consent to a reply. An agent reads each one: its kind, the service it is about (from the practice's services),
-how urgent, whether it looks like spam (a suggestion only), whom on file it matches, and a drafted reply, which never
-promises a price, date or outcome. A person owns it, sends the reply through the outbox (refused if they asked not to
-be written to), and marks it won or lost. Won opens what the practice sets up in [practice.crm] won (a client and its
-engagement, say) and links it as Became; a practice that sets nothing picks Became by hand, as before. Versions
-approved before keep running as they were."""
+# 10: An enquiry's Service is a choice of the practice's services (choices_from = "crm-services": [practice.crm]
+#  services, then Something else), said by the practice's words wherever it shows: its card on the pipeline, its page,
+#  the draft its owner reads (kind, service and urgency under their fields' labels), and what a won one opens (the
+#  client's services; the engagement's title, "Bookkeeping 2026 · ..."). Titles are made when they are read, so an
+#  engagement opened before this reads with the words too: nothing stored is rewritten, and the hub indexes titles
+#  again once so a [[link]] finds the new ones. A service an enquiry already has that the list does not (one typed in
+#  words before, or since dropped) is kept and said as it is; a new one must be on the list. Owner offers, and takes,
+#  only a relationship manager (its form, a create or edit, and the Reply step's answer). The portal's consent question
+#  has its own plain help (a portal ask never shows the type's help, written for staff). A follow-up the outbox
+#  refuses says why in words ("Dana Comeau has no consent to commercial messages on record"). An agent that reads an
+#  enquiry as more work from a client names the client on file it is from: asked again when someone on file may be
+#  it, and handed to a person at once when nobody is. The demo's members' workshop enquiry is from Simone Landry, so
+#  Dana Comeau, whose follow-up is refused, has no consent anywhere.
+version = "10"
+changes = """An enquiry's Service is one of the practice's services, said in the practice's words everywhere it shows:
+the pipeline, the enquiry's page, the draft its owner reads (kind, service and urgency by their words), the won
+client's services and the engagement's title (titles are made when read, so engagements opened before read the same;
+nothing stored is rewritten). A service an enquiry already has that is not on the list is kept. Owner offers and takes
+only a relationship manager. The portal's consent question has plain help of its own. A refused follow-up email says
+why in words. An agent reading an enquiry as more work from a client must say which client on file it is from, or a
+person decides. Versions approved before keep running as they were."""
 summary = "Organisations, contacts, their interactions and enquiries, with consent to commercial messages (CASL)."
 requires = []
 shortcuts = ["Organization", "Person", "Enquiry"]
@@ -106,7 +119,7 @@ fields = [
   { field = "phone", label = "Your phone", help = "if you would rather we call" },
   { field = "organisation", label = "Your business or organisation", help = "if you are asking for one" },
   { field = "message", label = "What you would like to ask", required = true, help = "please do not include health information, account numbers or passwords" },
-  { field = "consent", label = "What we may email you", required = true, choices = { implied = "Only a reply to this", express = "A reply, and the practice's news (you can stop it at any time)" } },
+  { field = "consent", label = "What we may email you", required = true, help = "we only ever write to you about what you asked, unless you ask for our news as well", choices = { implied = "Only a reply to this", express = "A reply, and the practice's news (you can stop it at any time)" } },
 ]
 today = ["received", "consent_date"]
 done = "Thank you. We have your message, and someone at the practice will reply. We write to you only about what you asked, unless you asked for our news."

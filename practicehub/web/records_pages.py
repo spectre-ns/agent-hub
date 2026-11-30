@@ -137,10 +137,14 @@ class RecordPages:
 
     def member_choices(self, f: dict, current=None) -> list[dict]:
         """Whom a member field, or a table's member column, offers: the active people, and the active agents too
-        when the field says an agent may be chosen (``agents = true``); with whoever it names now kept, so a form
-        saved again keeps them. A save that adds anyone else is refused (``Hub._check_people_named``)."""
+        when the field says an agent may be chosen (``agents = true``); of those, only who holds one of its ``roles``
+        when it has them; with whoever it names now kept, so a form saved again keeps them. A save that adds anyone
+        else is refused (``Hub._check_people_named``, ``Hub._role_problems``; a step's, ``Engine._pick_problems``)."""
         kinds = ("person", "agent") if f.get("agents") else ("person",)
         out = [m for k in kinds for m in self.hub.members(k) if m["status"] == "active"]
+        if f.get("roles"):
+            held = {m["id"] for r in f["roles"] for m in self.hub.active_holders(r)}
+            out = [m for m in out if m["id"] in held]
         have = {m["id"] for m in out}
         for v in current if isinstance(current, list) else [current]:
             mid = v.removeprefix("member:") if isinstance(v, str) and v else None
@@ -1084,6 +1088,9 @@ class RecordPages:
                                   [f["help"]] if f.get("help") else [])
         choices = ([{"value": c, "label": self._choice_label(f, c)} for c in f["choices"]]
                    if f["type"] == "choice" else None)
+        if choices is not None and f.get("choices_from") and val not in (None, "") and \
+                str(val) not in [str(c["value"]) for c in choices]:  # one the list no longer gives: kept as it is
+            choices.append({"value": val, "label": str(val)})
         if f["type"] == "markdown":  # the editor starts from the text as its reader sees it, and offers the titles
             rt = self.hub.record_type((rec or {}).get("resourceType", "")) if rec else None
             spec["_start"] = self.markdown_html(str(val or ""), rec if rt else None, me)

@@ -746,8 +746,8 @@ def test_a_member_picker_offers_people_and_a_field_that_allows_agents_offers_the
     finally:
         httpd.shutdown()
     owners = _options(page, "owner")
-    assert "lee" in owners and set(owners) <= {m["id"] for m in firm.members("person")}
-    assert "rel-agent" not in owners
+    assert owners == ["lee"], "a person, and only one holding the field's role (a relationship manager)"
+    assert "kim" in {m["id"] for m in firm.members("person")} and "rel-agent" not in owners
 
 
 def test_the_move_screen_offers_the_work_it_sets_going_only_to_whom_it_would_let_take_it(company_web):

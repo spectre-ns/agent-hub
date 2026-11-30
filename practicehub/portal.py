@@ -961,7 +961,9 @@ class Portal:
 
     def ask_fields(self, a: dict) -> list[dict]:
         """What an ask asks, in the portal's words: ``{name, label, help, required, type, choices}``, ``type`` text
-        (several lines), string (one) or choice (``choices``: ``[value, words]``)."""
+        (several lines), string (one) or choice (``choices``: ``[value, words]``). Help is the ask's own or none:
+        the type's help is written for staff (who files it, what the practice does with it), never for whoever
+        fills in the form."""
         rt = self.hub.record_type(a["type"])
         out = []
         for spec in a.get("fields") or []:
@@ -971,7 +973,7 @@ class Portal:
                 continue
             words = spec.get("choices") or {c: (f.get("labels") or {}).get(c, c) for c in f.get("choices") or []}
             out.append({"name": f["name"], "label": spec.get("label") or f.get("label") or f["name"],
-                        "help": spec.get("help") or f.get("help") or "",
+                        "help": spec.get("help") or "",
                         "required": bool(spec.get("required") or f.get("required") is True),
                         "type": "choice" if words else "text" if f["type"] == "text" else "string",
                         "choices": [[str(c), str(w)] for c, w in words.items()]})

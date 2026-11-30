@@ -16,6 +16,7 @@ What a practice sets for it is in its pack or overlay, under ``[practice.crm]`` 
 import re
 
 from practicehub import expr, schema
+from practicehub.fields import FOR_A_PERSON  # a check's problem that is a person's to see to, not the model's
 from practicehub import workflows as wfmod
 
 
@@ -283,8 +284,19 @@ CLOSED = re.compile(r"\b(closed|rejected|deleted|discarded|blocked|archived|dism
 def guard_enquiry_read(values: dict, ctx: dict) -> list[str]:
     """What an enquiry's reading may not say, from an agent or a person doing its work: the draft promises no price,
     date or outcome and never says it was sent; spam is only suggested (with why), never said to be closed. The
-    service and the match are already held to the practice's lists by the step's form."""
+    service and the match are already held to the practice's lists by the step's form.
+
+    An agent that says it is more work from a client names the client on file it is from (match). With someone on
+    file it may be from, it is asked again (twice refused, the work goes to a person); with nobody on file, a model
+    cannot fix it, so the work goes to a person at once (FOR_A_PERSON): they find the client, or say what it is."""
     problems = []
+    if values.get("kind") == "more-work" and not values.get("match") and (ctx.get("by") or {}).get("kind") == "agent":
+        if (ctx.get("context") or {}).get("provider:crm-on-file"):
+            problems.append("Kind is more work from a client, but match names nobody: say whom on file it is from "
+                            "(match), or give another kind")
+        else:
+            problems.append(f"{FOR_A_PERSON}it reads as more work from a client, but nobody on file matches who "
+                            f"sent it: a person finds the client, or says what it is")
     draft = f"{values.get('subject') or ''}\n{values.get('body') or ''}"
     for rx, why in ((PRICE, "it names a price or a fee: a person agrees prices, after talking it through"),
                     (DATE, "it names a date, a day or a time: a person says when, once they know"),
@@ -349,13 +361,15 @@ def standin_enquiry_read(ctx):
         if any(re.search(rf"(?<![a-z0-9]){re.escape(n)}(?![a-z0-9])", words) for n in names if n):
             service = s["value"]
             break
-    kind = "supplier" if spam else next((k for k, ws in KINDS if any(w in words for w in ws)), None) or (
-        "new-work" if service != "other" else "question" if "?" in words else "other")
-    urgency = "today" if any(w in words for w in ("urgent", "asap", "deadline", "notice", "today")) else (
-        "soon" if any(w in words for w in ("soon", "this week", "quickly")) else "routine")
     match = next((m["value"] for m in c.get("provider:crm-on-file") or []
                   if enq.get("email") and str(enq["email"]).lower() in m["label"].lower()), None) or next(
         (m["value"] for m in c.get("provider:crm-on-file") or []), None)
+    # more work from a client only when it names the client on file (the step's guard asks for one)
+    kind = "supplier" if spam else next((k for k, ws in KINDS if any(w in words for w in ws)
+                                         and (k != "more-work" or match)), None) or (
+        "new-work" if service != "other" else "question" if "?" in words else "other")
+    urgency = "today" if any(w in words for w in ("urgent", "asap", "deadline", "notice", "today")) else (
+        "soon" if any(w in words for w in ("soon", "this week", "quickly")) else "routine")
     label = next((s["label"] for s in offered if s["value"] == service and service != "other"), None)
     first = (str(enq.get("name") or "").split() or ["there"])[0]
     answer = {"kind": kind, "service": service, "urgency": urgency, "spam": bool(spam),
@@ -459,7 +473,10 @@ def demo(hub) -> None:
     raj = person("Raj Pillai", league, "Executive director", email="raj@ssbl.example",
                  consent="implied", consent_date=shift_date(ago(2, "y"), "+", 18, "d"),
                  consent_source="Sponsorship agreement")
+    # Dana has no consent on record, anywhere: a follow-up to her is refused (the demo's refused one)
     dana = person("Dana Comeau", harbour, "Branch lead", phone="902-555-0141", email="dana@harbourccu.example")
+    simone = person("Simone Landry", harbour, "Community programs coordinator", email="simone@harbourccu.example",
+                    consent="implied", consent_date=ago(10), consent_source="Asked about member workshops")
     person("Theo Wright", paper, "Account rep", email="theo@bluenose.example", consent="express",
            consent_date=ago(400), consent_source="Email reply", consent_withdrawn=ago(20))
     for with_, kind, when, contact, summary, follow in (
@@ -490,9 +507,9 @@ def demo(hub) -> None:
             ("Year-end for a family farm", "Ines Arsenault", "", "ines@harbourccu.example",
              "My family's farm needs its year-end done this year: is that something you do?", ines, 5200,
              "contacted", {}),
-            ("Workshop series for members", "Dana Comeau", "Harbour Community Credit Union",
-             "dana@harbourccu.example", "Would you run two evening workshops on household budgets for our members?",
-             harbour, 1500, "qualified", {}),
+            ("Workshop series for members", "Simone Landry", "Harbour Community Credit Union",
+             "simone@harbourccu.example", "Would you run two evening workshops on household budgets for our "
+             "members?", simone, 1500, "qualified", {}),
             ("Audit of a charity", "Raj Pillai", "South Shore Business League", "raj@ssbl.example",
              "A charity we support needs an audit of last year's statements.", league, 9000, "lost",
              {"lost_reason": "They need an auditor licensed in NB."})):

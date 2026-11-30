@@ -207,6 +207,11 @@ class Pack:
                     problems.append(f"step {s.id}: there is no role {r!r} (roles: {', '.join(sorted(roles))})")
             if s.skill and s.skill not in skills:
                 problems.append(f"step {s.id}: there is no skill {s.skill!r}")
+            for f in s.fields:
+                for r in f.get("roles") or []:
+                    if r not in roles:
+                        problems.append(f"step {s.id}: field {f['name']}: there is no role {r!r} (roles: "
+                                        f"{', '.join(sorted(roles))})")
             if s.action and s.action not in CORE_ACTIONS and s.action not in self.actions:
                 known = sorted(set(CORE_ACTIONS) | set(self.actions))
                 problems.append(f"step {s.id}: there is no action {s.action!r} (actions: {', '.join(known)})")
