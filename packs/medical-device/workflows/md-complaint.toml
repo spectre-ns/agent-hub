@@ -56,9 +56,11 @@ risk = "medium"
 people_role = "complaint-handler"
 due = "1d"
 context = ["record:complaints", "record:devices"]
-instructions = """Read the complaint as the reporter told it. Say what kind of problem it is, whether anyone was harmed
-and how badly, whether the device failed to work as intended, and whether it may have to be reported to a regulator.
-When in doubt, say it may be reportable: a person decides, and a report missed is worse than one considered."""
+instructions = """Read this complaint, the one whose record this work is on, as the reporter told it. Fill every field:
+the kind of problem, how badly anyone was hurt, whether the device malfunctioned, and whether it may be reportable,
+with the reason in the words the skill gives. Answer rather than hand it over: a person in regulatory affairs decides
+whether it is reportable in the next step, from your answer. When in doubt, say it may be reportable: a report missed
+is worse than one considered."""
 
 [[edge]]
 id = "triaged"

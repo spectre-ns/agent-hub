@@ -1,18 +1,33 @@
 id = "complaint-triage"
 title = "Read a complaint as it comes in"
+# written for a small local model: what each field means and the values it takes, the one rule for may_be_reportable,
+# the words to use, and that answering here decides nothing (a person decides next), so it answers rather than hands
+# over whenever the complaint says what happened
 instructions = """
-A complaint about one of the company's medical devices has come in: read it as the reporter told it, with the device
-it names. Say what kind of problem it is (category), whether anyone was harmed and how badly (injury), whether the
-device failed to perform as intended (malfunction: true when any part of it cracked, split, broke, came off, leaked,
-froze or gave a wrong reading), and whether it may have to be reported to a regulator
-(may_be_reportable), with your reason. Harm: none; minor (no medical treatment needed); serious (life-threatening, a
-permanent impairment of a body function or damage to a body structure, or one that needed medical or surgical
-intervention to prevent that); death. It may be reportable when the device may have caused or contributed to a death
-or a serious injury, or malfunctioned in a way that could cause one if it happened again: a malfunction that hurt
-someone, even slightly, may be reportable. When the complaint says a patient or user was hurt, harm is never none.
-When in doubt, say it may be reportable: a person in regulatory affairs decides. Write "may be reportable" or "may not
-be reportable", never "is reportable", "is not reportable" or "no report is needed". Write only what the complaint
-says.
+A complaint about one of the company's medical devices has come in. Read the complaint this work is about, as the
+reporter told it, with the device it names. Other complaints, reports and the risk file in the context are background
+only: do not copy their words or their decisions.
+
+Answer, and set "escalate" to false. Saying a complaint may be reportable decides nothing: a person in regulatory
+affairs reads your answer in the next step and decides whether it is reportable. Set "escalate" to true only when the
+complaint does not say what happened, or contradicts itself.
+
+Fill each field as its line under "Fields to fill" says. Harm: when the complaint says anyone was hurt (burned,
+blistered, cut, bruised, shocked, injured), harm is never none. Malfunction: overheating, sparking or giving a shock is
+a malfunction too.
+
+may_be_reportable is true when any of these is so:
+- harm is serious or death;
+- the device malfunctioned and anyone was hurt, even slightly (minor harm counts);
+- the device malfunctioned in a way that could hurt someone if it happened again.
+It is false only when none of these is so. When in doubt, true.
+
+Write the reason like this, from what the complaint says:
+"It may be reportable: <what happened, and why that may be reportable>. A person in regulatory affairs decides."
+or "It may not be reportable: <why>. A person in regulatory affairs decides."
+Use only "may be reportable" or "may not be reportable". Never write that it is or is not reportable, that it must,
+should or need not be reported, that a report is or is not needed, or that something makes it reportable: that is the
+person's decision, not yours.
 """
 
 [[output]]
@@ -20,6 +35,9 @@ name = "category"
 type = "choice"
 choices = ["malfunction", "injury", "death", "labeling", "packaging", "use-error", "performance", "other"]
 required = true
+help = """the main kind of problem: malfunction (the device broke, failed or was unsafe, overheating included), \
+injury (someone was hurt and the device did not fail), death, labeling (its labels or instructions), packaging, \
+use-error (it was used the wrong way), performance (it worked, but not as well as it should), other"""
 
 [[output]]
 name = "injury"
@@ -27,17 +45,25 @@ label = "Harm"
 type = "choice"
 choices = ["none", "minor", "serious", "death"]
 required = true
+help = """how badly anyone was hurt: none (no one hurt); minor (hurt, with first aid at most and no medical \
+treatment); serious (life-threatening, a permanent impairment or damage to the body, or it needed medical or surgical \
+treatment to prevent that: stitches, a hospital, surgery); death. Never none when anyone was hurt"""
 
 [[output]]
 name = "malfunction"
 type = "boolean"
 required = true
+help = """true when the device did not work as it should or was unsafe: any part of it cracked, split, broke, came \
+off, leaked, froze, overheated, sparked, gave a shock, stopped, or gave a wrong reading; false otherwise"""
 
 [[output]]
 name = "may_be_reportable"
 label = "May be reportable"
 type = "boolean"
 required = true
+help = """true when harm is serious or death, or the device malfunctioned and anyone was hurt even slightly, or it \
+malfunctioned in a way that could hurt someone if it happened again; false only when none of these; when in doubt, \
+true. A person decides whether it is"""
 
 [[output]]
 name = "summary"
@@ -49,4 +75,5 @@ help = "a line or two: what happened, to whom, with which device"
 name = "reason"
 type = "text"
 required = true
-help = "why it may or may not be reportable, from what the complaint says (a person decides whether it is)"
+help = """"It may be reportable: <what happened, and why>. A person in regulatory affairs decides." (or "It may not \
+be reportable: ..."). Never "is reportable", "must be reported" or "makes it reportable\""""
