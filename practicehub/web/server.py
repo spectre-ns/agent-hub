@@ -2129,10 +2129,16 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         rest = {k: v for k, v in ctx["context"].items() if k not in asked}
         if st.get("instructions"):
             parts.append(f'<div class="section"><h2>Description</h2><div class="card">{e(st["instructions"])}</div></div>')
-        if st.get("needs"):  # requires_links: what to link first, on the record's page
+        if st.get("needs") or st.get("needs_for"):  # requires_links: what to link first, on the record's page
             rec_url = self.record_href(run["record"]) + "#links"
-            parts.append(f'<div class="flash info" role="note"><p>Before this is done, the record needs: '
-                         f'{e("; ".join(st["needs"]))}. <a href="{e(rec_url)}">Link it on the record</a>.</p></div>')
+            said = [f'Before this is done, the record needs: {e("; ".join(st["needs"]))}.'] if st.get("needs") else []
+            only: dict[tuple, list[str]] = {}  # what only some decisions need, said once for the decisions it is for
+            for o, want in (st.get("needs_for") or {}).items():
+                only.setdefault(tuple(want), []).append(o)
+            said += [f'Before {" or ".join(f"“{e(self.outcome_word(step, o))}”" for o in outs)} is decided, the '
+                     f'record needs: {e("; ".join(want))}.' for want, outs in only.items()]
+            parts.append(f'<div class="flash info" role="note"><p>{" ".join(said)} '
+                         f'<a href="{e(rec_url)}">Link it on the record</a>.</p></div>')
         if ctx.get("skill") and not on_record:
             parts.append(f'<details class="card"><summary>How an agent is told to do this ({e(ctx["skill"]["title"])})'
                          f'</summary><pre class="wrap">{e(ctx["skill"]["instructions"])}</pre></details>')
