@@ -101,7 +101,7 @@ def ask(hub, engine, run, actor, doc_ref: str, doc: dict, days: int) -> dict:
     except (TypeError, ValueError):
         allowed = DAYS
     due = (_today(engine) + timedelta(days=max(1, allowed))).isoformat()
-    asked = []
+    asked, people = [], {}
     for mid, why in sorted(_asked(hub, doc).items()):
         if mid in have or _signed(hub, doc_ref, mid, revision):
             continue
@@ -111,7 +111,28 @@ def ask(hub, engine, run, actor, doc_ref: str, doc: dict, days: int) -> dict:
             "status": "assigned", "document_title": title, "trainee_name": who.get("name") or mid},
             run_id=run["id"])
         asked.append(f"TrainingRecord/{made['id']}")
-    return {"asked": asked, "withdrawn": withdrawn}
+        people[mid] = who.get("name") or mid
+    return {"asked": asked, "withdrawn": withdrawn, "people": people}
+
+
+def _asked_words(people: dict[str, str], documents: int, readings: int, withdrawn: int, one: bool) -> str:
+    """What the asking did, as it was: whom it asked (by name when one person) to read what ("it", the document being
+    approved; else how many documents it asked anyone to read, and how many readings when it asked more than one
+    person to read more than one), and how many readings it withdrew. A document that asked nobody is not counted."""
+    who = "nobody" if not people else (next(iter(people.values())) if len(people) == 1 else f"{len(people)} people")
+    if one:
+        what = "it"
+    elif not readings:
+        what = "a document in force"
+    else:
+        what = f"{documents} document{'' if documents == 1 else 's'} in force"
+        if len(people) > 1 and documents > 1:
+            what += f": {readings} readings"
+    words = f"Asked {who} to read {what}"
+    if withdrawn:
+        words += (f"; withdrew {withdrawn} reading{'' if withdrawn == 1 else 's'} whose revision was replaced before "
+                  f"{'it was' if withdrawn == 1 else 'they were'} read")
+    return words + "."
 
 
 def act_ask_trainees(engine, run, step, params, actor):
@@ -119,7 +140,8 @@ def act_ask_trainees(engine, run, step, params, actor):
     record when it is a document, as on dms-review's approve edge, where it is still in review until the edge's move);
     with no document (dms-training-ask, each morning), every document in force that names anyone, so a person given
     a role since is asked too. ``days``: the module's time to read one (30), unless a document says otherwise. The
-    output lists the training records made and says how many were withdrawn (a revision replaced before it was read)."""
+    output lists the training records made and says how many were withdrawn (a revision replaced before it was read);
+    its summary says whom it asked to read what (``_asked_words``), never the documents that asked nobody."""
     hub = engine.hub
     try:
         days = int(params.get("days") or DAYS)
@@ -137,17 +159,15 @@ def act_ask_trainees(engine, run, step, params, actor):
     else:
         docs = [(f"{d['resourceType']}/{d['id']}", d) for d in hub.records.search(hub.family("Document"), limit=None)
                 if d.get("status") == "approved" and d.get("trainees")]
-    asked, withdrawn = [], 0
+    asked, withdrawn, people, read = [], 0, {}, 0
     for ref, doc in docs:
         got = ask(hub, engine, run, actor, ref, doc, days)
         asked += got["asked"]
         withdrawn += got["withdrawn"]
-    words = (f"Asked {len(asked)} {'person' if len(asked) == 1 else 'people'} to read it" if one else
-             f"Asked {len(asked)} {'person' if len(asked) == 1 else 'people'} to read {len(docs)} "
-             f"document{'' if len(docs) == 1 else 's'} in force")
-    if withdrawn:
-        words += f"; withdrew {withdrawn} for a revision replaced before it was read"
-    return {"asked": asked, "withdrawn": withdrawn, "summary": words + "."}
+        people.update(got["people"])
+        read += bool(got["asked"])
+    return {"asked": asked, "withdrawn": withdrawn,
+            "summary": _asked_words(people, read, len(asked), withdrawn, bool(one))}
 
 
 def act_withdraw_training(engine, run, step, params, actor):

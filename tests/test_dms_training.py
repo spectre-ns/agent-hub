@@ -318,6 +318,51 @@ def test_whoever_is_given_a_role_later_is_asked_the_next_morning_unless_they_sig
     assert open_run(hub, "dms-training", jo["ref"])
 
 
+def test_the_asking_says_whom_it_asked_to_read_what_never_counting_a_document_that_asked_nobody(dms):
+    """Its words, on the document and the track, are what it did: whom it asked (by name when it is one person) to
+    read what, the readings when the two counts do not say how many, and the readings it withdrew. The morning's sweep
+    looks at every document in force; one that needed nobody asked is not among those it asked anyone to read (it
+    said "Asked 1 person to read 4 documents in force" when it asked one person to read one)."""
+    hub = dms
+    rana = M(hub, "rana")
+    jo = M(hub, "jo")["name"]
+
+    def approvals(ref):   # what asking said on each approval of the document, the first first
+        return [r["ctx"]["ask-trainees"]["summary"] for r in sorted(runs(hub, "dms-review", ref),
+                                                                   key=lambda r: r["root_event"])
+                if "ask-trainees" in (r.get("ctx") or {})]
+
+    def morning(days):
+        started = hub.engine.tick(_morning(hub, days))["started"]
+        (said,) = [hub.engine.run(r)["ctx"]["ask"]["summary"] for r in started
+                   if hub.engine.run(r)["workflow_id"] == "dms-training-ask"]
+        return said
+
+    autoclave = _in_force(hub, "Autoclave", ["billing", "noor"])
+    hub.sign_record(M(hub, "noor"), autoclave, READ)   # noor read revision 0; sam did not
+    hub.update_record(rana, autoclave, {"status": "draft"})
+    _approve(hub, autoclave)
+    assert approvals(autoclave) == [
+        "Asked 2 people to read it.",
+        "Asked 2 people to read it; withdrew 1 reading whose revision was replaced before it was read."]
+    sharps = _in_force(hub, "Sharps", ["jo"])
+    assert approvals(sharps) == [f"Asked {jo} to read it."]
+    # every document in force has asked its readers: the morning asks nobody, and counts none of them
+    assert morning(1) == "Asked nobody to read a document in force."
+    triage = _in_force(hub, "Triage", ["nurse"])   # noor, asked on its approval
+    hub.set_roles(rana, "jo", [*M(hub, "jo")["roles"], "nurse"])
+    if hub.role_request("jo"):
+        hub.approve_roles(M(hub, "dr-amara"), "jo")
+    assert morning(2) == f"Asked {jo} to read 1 document in force."   # four in force: one asked her
+    assert sorted(_trainings(hub, triage)) == ["jo", "noor"]
+    _in_force(hub, "Masks", ["nurse"])
+    for who in ("sam", "dr-liam"):
+        hub.set_roles(rana, who, [*M(hub, who)["roles"], "nurse"])
+        if hub.role_request(who):
+            hub.approve_roles(M(hub, "dr-amara"), who)
+    assert morning(3) == "Asked 2 people to read 2 documents in force: 4 readings."
+
+
 # ---------------------------------------------------------------------------------------------------- the view
 def test_the_training_view_shows_what_is_still_to_read_by_person_document_and_role(dms):
     hub = dms
