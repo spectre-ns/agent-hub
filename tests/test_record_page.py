@@ -811,8 +811,14 @@ def test_a_record_reads_in_words_who_wrote_each_line_its_text_as_written_and_its
     capa = call(web, "GET", f"/records/{_first(hub, 'CAPA')}", omar)[1]
     assert "Ines Doucet: Revise SOP-110" in html.unescape(capa)
     cut = _first(hub, "Complaint", status="investigation")
+    was = hub.records.read(*cut.split("/"))
+    told = hub.create_record(hub.member("omar"), "Complaint", {
+        **{k: was[k] for k in ("summary", "device", "received", "source") if k in was},
+        "description": "The mouthpiece cracked.\nIt was in its case.\n\nNo other lot."})
+    page = call(web, "GET", f"/records/Complaint/{told['id']}", omar)[1]
+    assert "<pre" not in page  # text of several lines: a paragraph each, its line breaks kept
+    assert '<div class="paras"><p>The mouthpiece cracked.<br>It was in its case.</p><p>No other lot.</p></div>' in page
     page = call(web, "GET", f"/records/{cut}", omar)[1]
-    assert "<pre" not in page and '<div class="lines">' in page  # its triage note, of several lines
     parts = page.split('<table class="parts">', 1)[1].split("</table>", 1)[0]
     for row in parts.split('<tr><td class="t">')[1:]:
         cells = row.split("</details>", 1)[-1]  # (what the row's peek says is the record's own words)
@@ -855,8 +861,12 @@ def test_a_review_approved_tells_its_preparation_done_and_its_signature_with_its
     hub, web = company_web
     omar, ruth = hub.member("omar"), hub.member("ruth")
     mr = _first(hub, "ManagementReview", status="preparing")
+    laid_out = hub.records.read(*mr.split("/")).get("inputs") or []  # a row for each input the practice names
+    inputs = [{**row, "summary": row.get("summary") or f"Reviewed: nothing new on {row['topic']}."} for row in laid_out]
+    inputs = [r for r in inputs if r["topic"] != "complaints"] + [{"topic": "complaints",
+                                                                   "summary": "Two received; one reportable."}]
     hub.update_record(omar, mr, {
-        "inputs": [{"topic": "complaints", "summary": "Two received; one reportable."}],
+        "inputs": inputs,
         "outputs": [{"decision": "Revise SOP-110", "kind": "improvement", "owner": "omar",
                      "due": "2027-01-31"}]})
     hub.move_record(omar, mr, "held", {"held_on": hub.engine.now().date().isoformat()})

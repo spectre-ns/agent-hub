@@ -318,9 +318,7 @@ class OfficePages:
         lc = rt.lifecycle if rt else None
         st = schema.first(rec, lc["path"]) if lc else None
         if lc and st in lc.get("locked", []):
-            moves = [t["label"] for t in lc["transition"] if st in t["from"] and t["by"] != "workflow"]
-            return (f"a {rt.label.lower()} that is {st} is not edited"
-                    + (f"; {' or '.join(moves)} it first" if moves else ""))
+            return f"a {rt.label.lower()} that is {st} is not edited. {schema.reopened_words(rt, st)}"
         return "you may read this record but not change it"
 
     # ------------------------------------------------------------------------------------------ WOPI

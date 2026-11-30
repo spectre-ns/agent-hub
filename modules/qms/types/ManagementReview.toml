@@ -130,6 +130,7 @@ name = "cancel_reason"
 label = "Why it was cancelled"
 type = "text"
 show = true
+by = "move"  # given as the cancel move is made, never in a plain edit
 
 [[field]]
 name = "status"
