@@ -43,7 +43,7 @@ roles = ["design-engineer", "product-owner", "document-author", "verification-en
 id = "paul"
 name = "Paul LeBlanc"
 title = "Design engineer"
-roles = ["design-engineer", "document-author", "internal-auditor", "verification-engineer"]
+roles = ["design-engineer", "product-owner", "document-author", "internal-auditor", "verification-engineer"]
 
 [[members]]
 id = "ken"

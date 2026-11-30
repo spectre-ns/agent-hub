@@ -33,7 +33,10 @@
 #  (its summary is on it already). The demo's agent reads its complaints with the hub's model, not a stand-in, unless
 #  the hub's default is the stand-in. Needs inventory 12 and plm 9 (a part's or a requirement's reason for being made
 #  obsolete is given in that move).
-version = "2"
+# 3: Paul LeBlanc is a product owner too, beside June Pyke. A change order's release is kept from whoever revised a
+#  part or a requirement it names, so with one product owner a change whose requirement she revised could be released
+#  by nobody.
+version = "3"
 
 [practice]
 requires_core = "1.2"
@@ -180,7 +183,7 @@ roles = ["design-engineer", "product-owner", "document-author", "verification-en
 id = "paul"
 name = "Paul LeBlanc"
 title = "Design engineer"
-roles = ["design-engineer", "document-author", "internal-auditor", "verification-engineer"]
+roles = ["design-engineer", "product-owner", "document-author", "internal-auditor", "verification-engineer"]
 
 [[members]]
 id = "ken"

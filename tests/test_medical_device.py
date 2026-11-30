@@ -753,6 +753,35 @@ def test_a_change_to_an_approved_input_waits_for_the_change_board_and_approved_h
     assert hub.read_record(june, _one(hub, "Document", number="DI-301"))["status"] == "draft"
 
 
+def test_a_change_whose_requirement_its_author_revised_is_released_by_the_other_product_owner(company):
+    """The release of a change is a second person's check of the new revision: kept from whoever reviewed the change
+    and from whoever revised a requirement it names. June raises the demo's change and revises its requirement, so
+    she does not release it; Paul, the company's other product owner, does. With one product owner nobody could."""
+    hub = company
+    june, paul, omar, ruth = (hub.member(m) for m in ("june", "paul", "omar", "ruth"))
+    assert [m["id"] for m in hub.active_holders("product-owner", persons_only=True)] == ["june", "paul"]
+    eco = _one(hub, "ChangeOrder", title="Tighten the Mini's volume accuracy to 2.5 %")
+    accuracy, inputs = _one(hub, "Requirement", title="Volume accuracy"), _one(hub, "Document", number="DI-301")
+    _gate(hub, "ruth", eco, "review", "approve", "Agreed: the pilot clinics' standard.")
+    hub.update_record(june, accuracy, {"statement": "Volume within 2.5 % or 50 mL, whichever is greater, from 0.5 to "
+                                                    "8 L (ATS/ERS 2019)."})
+    hub.update_record(june, inputs, {"body": hub.read_record(june, inputs)["body"] + "\n- Volume accuracy 2.5 %.",
+                                     "change_summary": "Volume accuracy tightened to 2.5 %."})
+    hub.update_record(june, inputs, {"status": "in-review"})
+    _gate(hub, "omar", inputs, "approve", "approve", "Matches the change order.")
+    assert hub.read_record(june, eco)["status"] == "releasing"   # by itself, once its document was approved
+    release = _item(hub, eco, "release")
+    allowed, why = hub.engine.eligibility(june, release)
+    assert not allowed and "whoever wrote or changed Volume accuracy" in why
+    assert not hub.engine.eligibility(ruth, release)[0]   # she reviewed it, and is no product owner
+    assert hub.engine.eligibility(paul, release) == (True, "")
+    assert not [n for n in hub.db.items.find({"kind": "notice"}) if "Nobody may take" in str(n.get("title"))]
+    _gate(hub, "paul", eco, "release", "release", "The requirement and DI-301 agree at the new revision.")
+    assert hub.read_record(june, eco)["status"] == "implemented"
+    req = hub.read_record(june, accuracy)
+    assert (req["status"], req["revision"], req.get("held_by") or "") == ("approved", 2, "")
+
+
 def test_a_risk_file_is_reviewed_only_with_its_hazards_controlled_and_its_residual_risk_accepted_by_management(
         company):
     hub = company
