@@ -253,7 +253,8 @@ def test_every_installed_module_has_a_server_with_tools_from_its_definitions(hub
     assert {"search_document", "read_document", "create_document", "update_document", "move_document",
             "view_dms_documents"} <= set(jo)
     create = jo["create_document"]["inputSchema"]
-    assert create["required"] == ["title"] and create["properties"]["revision"]["type"] == "number"
+    assert create["required"] == ["title"] and create["properties"]["training_days"]["type"] == "number"
+    assert "revision" not in create["properties"]  # its workflow numbers each revision: no tool writes it
     assert "status" not in create["properties"]  # the lifecycle moves with move_, not by writing it
     move = jo["move_document"]["inputSchema"]["properties"]["to"]["enum"]
     assert "in-review" in move and "approved" not in move  # only the review workflow approves
