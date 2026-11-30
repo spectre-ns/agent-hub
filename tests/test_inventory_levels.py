@@ -748,6 +748,68 @@ def test_reworked_stock_stays_held_until_someone_other_than_its_reworker_verifie
         ("release", ref, f"reworked and verified on {nc['meta']['key']}")
 
 
+def _after(hub, who, ref, label):
+    """What the record's latest move along ``label`` ran, as the block after it lists it: each automation's title and
+    how it went."""
+    move = [m for m in hub.record_activity(who, ref) if m["label"] == label][-1]
+    return [(r["title"], r["state"]) for r in move["ran"]]
+
+
+def test_closing_a_nonconformance_says_what_closing_did_for_its_disposition(shop):
+    """Closing releases stock only when it was reworked: stock released, returned or written off at its disposition
+    has only the day it closed recorded, and its block and its Close dialog say so, never "Release reworked stock".
+    Reworked stock is released on closing, and one that can no longer be (it expired meanwhile) stays in
+    verification."""
+    hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
+    _policy(hub, rana, "regulated")
+    # written off at its disposition, closed with its corrective action
+    pads = _lot_of(hub, "PAD-5")
+    ref = _nc(hub, rana, [pads], code="PAD-5", description="Pouches torn in the carton.")
+    _propose(hub, rana, ref, "scrap")
+    _sign(hub, amara, ref, NCW, "dispose", "dispose")
+    assert _read(hub, _lref(pads))["status"] == "scrapped"
+    run, i = _run(hub, ref, NCW), item_for(hub, _run(hub, ref, NCW), "verify")
+    verify = hub.workflow(NCW, run["version"])[0].step("verify")
+    for outcome in ("close", "close-with-ca"):
+        assert [s.title for s in hub.engine.outcome_follows(run, verify, outcome)] == \
+            ["Record the day it was closed", "Move to Closed"], outcome
+    sup = next(f"Supplier/{s['id']}" for s in hub.records.search("Supplier", limit=None))
+    hub.link(rana, ref, "corrective-action", sup)
+    hub.engine.claim(amara, i)
+    hub.engine.decide(amara, i, "close-with-ca")
+    assert _read(hub, ref)["status"] == "closed"
+    assert _after(hub, amara, ref, "Close with corrective action") == [("Record the day it was closed", "done")]
+    # reworked: released as it closes
+    gauze = _lot_of(hub)
+    ref = _nc(hub, rana, [gauze])
+    _propose(hub, rana, ref, "rework", release_to=_loc(hub))
+    _sign(hub, amara, ref, NCW, "dispose", "dispose")
+    i = item_for(hub, _run(hub, ref, NCW), "rework-stock")
+    hub.engine.claim(rana, i)
+    hub.engine.complete(rana, i, {"note": "Every pouch resealed."})
+    assert _sign(hub, amara, ref, NCW, "verify", "close")["status"] == "closed"
+    assert _read(hub, _lref(gauze))["status"] == "available"
+    assert _after(hub, amara, ref, "Close") == [("Release reworked stock and close it", "done")]
+    # reworked, but expired before it was verified: not released, so not closed
+    flu = min(_inv(hub).lots_of(hub, _pref(hub, "VX-FLU"), live=True), key=lambda x: x["expiry"])
+    ref = _nc(hub, rana, [flu], code="VX-FLU", description="Labels smudged.")
+    _propose(hub, rana, ref, "rework")
+    _sign(hub, amara, ref, NCW, "dispose", "dispose")
+    i = item_for(hub, _run(hub, ref, NCW), "rework-stock")
+    hub.engine.claim(rana, i)
+    hub.engine.complete(rana, i, {"note": "Relabelled."})
+    hub.engine._now = datetime(int(flu["expiry"][:4]) + 1, 1, 5, 7, 0)
+    try:
+        nc = _sign(hub, amara, ref, NCW, "verify", "close")
+    finally:
+        hub.engine._now = None
+    assert (nc["status"], nc["holds_stock"], _read(hub, _lref(flu))["status"]) == ("verification", True, "quarantined")
+    assert "expired stock is not released" in nc["return_reason"]
+    assert _after(hub, amara, ref, "Close") == [
+        ("Release reworked stock and close it", "done"),
+        ("Keep it in verification: the reworked stock cannot be released", "done")]
+
+
 def test_a_return_needs_its_rma_a_scrap_writes_stock_off_and_one_holding_nothing_is_voided(shop):
     hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
     _policy(hub, rana, "regulated")
