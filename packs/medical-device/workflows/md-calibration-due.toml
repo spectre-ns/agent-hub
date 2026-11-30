@@ -2,9 +2,9 @@ id = "md-calibration-due"
 title = "Calibrate equipment that is due"
 record = "Equipment"
 summary = """Equipment in service whose calibration falls due within two weeks goes to production: calibrate it
-and record what was found. One found out of tolerance goes to quality, who says what that meant for what it accepted
-since its last good calibration (ISO 13485 7.6) before the calibration is recorded. Its states are this run's, not
-the equipment's."""
+by that date and record what was found. One found out of tolerance goes to quality, who says what that meant for
+what it accepted since its last good calibration (ISO 13485 7.6) before the calibration is recorded. Its states are
+this run's, not the equipment's."""
 
 [trigger]
 schedule = "daily 06:30"
@@ -35,7 +35,7 @@ title = "Calibrate it"
 kind = "task"
 role = "production"
 persons_only = true
-due = "14d"
+due = "{{record.calibration_due}}"  # by the equipment's own calibration date, not two weeks from being asked
 escalate_to = "quality-manager"
 context = ["record:production"]
 instructions = """Calibrate the equipment against a standard traceable to a national one (or have the laboratory do

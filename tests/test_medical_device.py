@@ -10,7 +10,7 @@ other than its author, and its verification waits for each to be verified by som
 file's residual risk is accepted by management, not by whoever wrote it."""
 
 from contextlib import contextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -596,6 +596,27 @@ def test_a_measured_value_is_recorded_only_with_equipment_in_service_and_calibra
     not_equipment = measured(instrument=_one(hub, "Supplier", name="Bay Moulding Ltd"))
     assert not_equipment["status"] == "entered" and \
         "is not equipment kept with a calibration due date" in not_equipment["return_reason"]
+
+
+def test_a_calibration_is_due_by_the_equipment_s_own_date_and_one_found_in_tolerance_is_named_in_words(company):
+    """ISO 13485 7.6: equipment whose calibration falls due within two weeks is asked for each morning, and the work
+    is due by the end of the equipment's own calibration date, not two weeks from the morning it was asked for (which
+    would be after it). The calibration recorded is named by what was found, in words: "In tolerance"."""
+    hub = company
+    ken, today = hub.member("ken"), _today(hub)
+    due = today + timedelta(days=9)
+    gauge = _ref("Equipment", hub.create_record(ken, "Equipment", {
+        "name": "Leak tester", "asset_tag": "FMI-EQ-005", "kind": "pressure decay tester", "calibration_due":
+        due.isoformat()}))
+    hub.engine.tick(datetime(today.year, today.month, today.day, 7, 0))   # the morning's sweep, after 06:30
+    work = _item(hub, gauge, "calibrate")
+    assert work["due_at"] == hub.engine.utc(datetime(due.year, due.month, due.day, 23, 59)), work["due_at"]
+    hub.engine.complete(ken, work["id"], {"calibrated_on": today.isoformat(), "result": "in-tolerance",
+                                          "standard": "Reference leak RL-2", "readings": "As found 0.8 sccm.",
+                                          "next_due": (today + timedelta(days=365)).isoformat()})
+    [cal] = [c for c in hub.records.search("Calibration") if c.get("equipment") == gauge]
+    assert hub.title(cal) == f"Calibration of {today.isoformat()}: In tolerance"
+    assert hub.read_record(ken, gauge)["calibration_due"] == (today + timedelta(days=365)).isoformat()
 
 
 def test_the_cut_lip_complaints_mouthpiece_lot_is_held_and_its_disposition_is_signed_by_someone_who_did_not_report_it(
