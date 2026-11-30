@@ -140,6 +140,28 @@ def test_training_records_are_made_only_by_document_control(dms):
         hub.update_record(M(hub, "rana"), rec["ref"], {"status": "withdrawn", "withdrawn_because": "no"})
 
 
+def test_a_first_issue_is_revision_0_on_the_document_as_on_its_training_records(dms):
+    """A document approved with no revision is numbered 0 by that approval, the revision its readers are asked to read:
+    its page says "Revision 0", never that its revision is not filled in, beside training records titled "revision 0".
+    One whose revision was given keeps it."""
+    import re
+    from practicehub.web.server import App
+    hub = dms
+    rana = M(hub, "rana")
+    ref = _in_force(hub, "Eyewash", ["noor"])
+    doc, rec = hub.records.read(*ref.split("/", 1)), _one(hub, ref, "noor")
+    assert doc["revision"] == 0 and rec["revision"] == 0
+    assert hub.short_title(rec) == f"Eyewash, revision 0: {rec['trainee_name']}"
+    page = str(App(hub, dev=False).page_record({"me": rana, "query": {}, "path": "/records/" + ref},
+                                               *ref.split("/", 1)))
+    assert "<tr><th>Revision</th><td>0</td></tr>" in page
+    assert "Revision" not in "".join(re.findall(r"<th>Not filled in</th><td[^>]*>([^<]*)</td>", page))
+    given = _in_force(hub, "Spill kit", ["noor"], revision=3)   # brought under control at its own revision
+    assert hub.records.read(*given.split("/", 1))["revision"] == 3 and _one(hub, given, "noor")["revision"] == 3
+    hub.update_record(rana, ref, {"status": "draft"})   # revised: the next revision is 1
+    assert hub.records.read(*ref.split("/", 1))["revision"] == 1
+
+
 # ----------------------------------------------------------------------------------------- done by their signature
 def test_only_the_trainee_completes_their_training_and_only_by_their_own_signature(dms):
     hub = dms

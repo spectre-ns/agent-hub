@@ -32,7 +32,7 @@ identifier = true  # what people call it: [[SOP-014]] in a page links it, and th
 name = "revision"
 by = "workflow"   # numbered by its own workflow alone (dms-review): never typed, so on no form and refused by hand
 type = "number"
-help = "its workflow adds one when it is revised after approval"
+help = "its first issue is 0, numbered when it is first approved; its workflow adds one when it is revised after approval"
 
 [[field]]
 name = "status"
