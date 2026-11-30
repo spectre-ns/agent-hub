@@ -1102,6 +1102,25 @@ def test_no_engagement_letter_goes_out_before_a_partner_accepts_it_for_the_firm(
     assert ev["actor"] == "anne" and ev["data"]["signed"]["meaning"] == ACCEPT
 
 
+def test_an_engagement_s_work_names_its_client_once(firm):
+    """An engagement's title already names its client ("Personal tax (T1) 2025 · Noah Gallant"), so its work is
+    named for it alone, in the partner's list as everywhere (``Hub.run_title``): not "· Noah Gallant" said again. A
+    title that does not name its client is still followed by their name."""
+    anne = firm.member("anne")
+    cref, eref = _new_engagement(firm)
+    run = _run_on(firm, eref, "engagement")
+    title = firm.run_title(anne, run)
+    assert title == "Engagement Personal tax (T1) 2025 · Noah Gallant", title
+    (row,) = [i for i in firm.engine.inbox(anne) if i["run_id"] == run["id"]]
+    assert row["run_title"] == title and row["run_title"].count("Noah Gallant") == 1
+    # one whose title does not name its client (the client renamed since; no name copied) is followed by it
+    sophie = firm.member("sophie")
+    firm.update_record(sophie, cref, {"name": "Noé Gallant"})
+    assert firm.run_title(anne, run) == "Engagement Personal tax (T1) 2025 · Noah Gallant · Noé Gallant"
+    firm.update_record(sophie, eref, {"client_name": ""})
+    assert firm.run_title(anne, run) == "Engagement Personal tax (T1) 2025 · Noé Gallant"
+
+
 def test_only_a_partner_accepts_an_engagement_never_a_manager_or_an_agent(firm):
     """Accepting is a partner's signature; and nobody skips it by opening an engagement already past it."""
     rob, agent, sophie = firm.member("rob"), firm.member("documents-agent"), firm.member("sophie")
@@ -1134,6 +1153,34 @@ def test_an_engagement_the_firm_does_not_accept_ends_there(firm):
     rt = firm.record_type("Engagement")
     # no move leaves it: only its workflow starting on it again would (the entry every state has)
     assert not [t for t in rt.lifecycle["transition"] if "not-accepted" in t["from"] and not t.get("entry")]
+
+
+def test_last_month_s_close_is_opened_only_on_a_bookkeeping_engagement_under_way(firm):
+    """A month is closed for a client whose books the firm keeps: their bookkeeping engagement accepted, signed and
+    active. One nobody has accepted yet is not offered "Open last month's close", and it is not started on it by
+    hand: no close is made for that client, nor their chart copied. Once it is under way it is offered."""
+    from practicehub.web.server import App
+    anne, sophie = firm.member("anne"), firm.member("sophie")
+    c = firm.create_record(sophie, "Business", {"name": "Driftwood Café", "email": "books@driftwood.example",
+                                                "business_type": "ccpc", "services": ["bookkeeping"],
+                                                "partner_in_charge": "anne"})
+    cref = f"Business/{c['id']}"
+    e = firm.create_record(sophie, "Engagement", {"client": cref, "client_name": "Driftwood Café",
+                                                  "service": "bookkeeping", "year": firm.engine.now().year,
+                                                  "fee": 2400, "status": "acceptance"})
+    eref = f"Engagement/{e['id']}"
+    run_all_local(firm, log=quiet)
+    app = App(firm, dev=False)
+    assert "/start/month-open" not in app.start_buttons(anne, "Engagement", eref)
+    with pytest.raises(Invalid, match="Open last month's close is not for this engagement as it is now"):
+        firm.engine.start(anne, "month-open", record=eref)
+    assert not firm.records.search("PeriodClose", subject=cref, limit=None)
+    assert not firm.records.search("Account", subject=cref, limit=None)
+    _accept(firm, eref)
+    _sign(firm, cref, eref)
+    run_all_local(firm, log=quiet)
+    assert firm.records.read(*eref.split("/"))["status"] == "active"
+    assert "/start/month-open" in app.start_buttons(anne, "Engagement", eref)
 
 
 def test_next_year_s_engagement_is_accepted_again_when_its_season_comes(firm):

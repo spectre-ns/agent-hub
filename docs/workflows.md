@@ -753,6 +753,9 @@ for_each = "Job"                 # one run per record of the workflow's record t
 where = "record.status == 'open'"
 ```
 
+A scheduled workflow that people may also start by hand (`starters`) is for the records its `where` picks: a record's
+page offers it only where the condition holds now, and a start by hand on any other record of that type is refused.
+
 A record's own events start a workflow too: `trigger.event = "record.created:<Type>"`, `record.updated:<Type>`,
 `record.transitioned:<Type>` (moved through its lifecycle), and `record.signed:<Type>` (a person signed it on its
 page, with `event.meaning`, `event.by`, `event.seq` and `event.version` for `trigger.when`). A signed move is heard as

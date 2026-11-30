@@ -1934,15 +1934,17 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
         A run walking a record of its own (a result, an order, a visit) is that record's work, so it is named for the
         record, as an issue is, then for whom it is about: "Lab result HbA1c 6.6 % · Ellen MacLeod". One who may not
-        read the record's class is told only what kind of record it is ("Lab result"). Any other run is named for its
-        workflow and whom it is about: "Privacy request: Ellen MacLeod"."""
+        read the record's class is told only what kind of record it is ("Lab result"). A record whose own title
+        already names whom it is about ("Referral 2026 · Ellen MacLeod") is not followed by their name again. Any
+        other run is named for its workflow and whom it is about: "Privacy request: Ellen MacLeod"."""
         base = str(run.get("title") or "").split(": ", 1)[0]
         own, subj = run.get("record") or "", run.get("subject") or ""
         if member and self.pack and "/" in own and "/" in subj and own != subj:
             name = self._own_record_name(member, own)
             if name:
                 who = self.run_title(member, {"title": "", "subject": subj}).lstrip(": ")
-                return f"{name} · {who}" if who else name
+                said = who and re.search(rf"(?<!\w){re.escape(who)}(?!\w)", name, re.IGNORECASE)
+                return f"{name} · {who}" if who and not said else name
         ref = subj or own
         if not member or not ref or not self.pack or "/" not in ref:
             return base

@@ -238,6 +238,33 @@ def test_bad_workflows_are_refused_with_reasons(hub):
     assert any("astronaut" in p for p in exc.value.problems)
 
 
+def test_a_scheduled_workflow_is_started_by_hand_only_on_a_record_its_where_picks(hub):
+    """A workflow its schedule starts for each record of ``trigger.for_each`` where ``trigger.where`` holds is for
+    those records alone. Those who may also start it by hand are offered it on such a record's page and on no other,
+    and a start by hand on any other is refused; a record that comes to fit the condition is offered it then."""
+    from practicehub.web.server import App
+    jo, rana = M(hub, "jo"), M(hub, "rana")
+    pats = hub.records.search("Patient", limit=None)
+    picked, other = (next(f"Patient/{p['id']}" for p in pats if p.get("gender") == g) for g in ("female", "male"))
+    src = ('id = "recall"\ntitle = "Recall"\nrecord = "Patient"\n[trigger]\nstarters = ["front-desk"]\n'
+           'schedule = "daily 07:00"\nfor_each = "Patient"\nwhere = "record.gender == \'female\'"\n'
+           '[start]\nto = "calling"\n[[state]]\nid = "done"\n[[edge]]\nid = "called"\nfrom = "calling"\nto = "done"\n'
+           '[[state]]\nid = "calling"\n[[state.work]]\nid = "call"\ntitle = "Call"\nkind = "task"\nrole = "front-desk"\n'
+           '[[state.work.fields]]\nname = "reached"\ntype = "boolean"\n')
+    hub.approve_workflow(rana, "recall", hub.propose_workflow(jo, src, "recalls")["version"])
+    app = App(hub, dev=False)
+    assert "/start/recall" in app.start_buttons(jo, "Patient", picked)
+    assert "/start/recall" not in app.start_buttons(jo, "Patient", other)
+    with pytest.raises(Invalid, match="Recall is not for this patient as it is now: it is for the patients its "
+                                      "schedule picks, and this one is not one of them"):
+        hub.engine.start(jo, "recall", record=other)
+    assert not hub.db.runs.find_one({"workflow_id": "recall"})
+    assert hub.engine.start(jo, "recall", record=picked)["record"] == picked
+    hub.update_record(jo, other, {"gender": "female"})
+    assert "/start/recall" in app.start_buttons(jo, "Patient", other)
+    assert hub.engine.start(jo, "recall", record=other)["record"] == other
+
+
 def test_agent_impact_is_shown_to_the_approver(hub):
     src = hub.workflow("prescription-renewal")[1]["source"]
     src = src.replace('signer = "person"', 'signer = "any"\nagent_criteria = "prepare.due_for_visit == false"\n'

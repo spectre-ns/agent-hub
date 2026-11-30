@@ -815,6 +815,8 @@ class Engine:
             self._refuse_second_owner_run(wf, record)
             if not via_automation and make is None:
                 self._refuse_start_over(wf, record)
+                if why := self.where_refusal(wf, record):
+                    raise Invalid(why)
             if make is not None:  # the record is made in the same step: refused, nothing is left behind
                 record = self._make_record(wf, row, run_id, make, subject, ctx, cause)
                 ctx["run"]["record"] = record
@@ -922,6 +924,21 @@ class Engine:
         why = self.start_over_refusal(wf, record)
         if why:
             raise Invalid(why)
+
+    def where_refusal(self, wf, record: str | None) -> str | None:
+        """Why ``wf`` is not started by hand about ``record``, or None. A workflow its schedule starts for each
+        record of ``trigger.for_each`` where ``trigger.where`` holds is for those records alone: started by hand on
+        one of that type, the condition holds for it now (``run.today`` the practice's date), as the schedule would
+        ask, or it is not offered there and not started."""
+        if not (wf.for_each and wf.where and record and "/" in record):
+            return None
+        rtype, rid = record.split("/", 1)
+        rec = self.hub.records.read(rtype, rid) if self.hub.is_a(rtype, wf.for_each) else None
+        if rec is None or expr.holds(wf.where, {"record": rec, "run": {"today": self.now().date().isoformat()}}):
+            return None
+        rt = self.hub.record_type(rtype)
+        return (f"{wf.title} is not for this {rt.label.lower()} as it is now: it is for the {rt.plural.lower()} its "
+                f"schedule picks, and this one is not one of them")
 
     def _re_enter(self, run: dict, cause) -> None:
         """A lifecycle that loops (a document revised after it was approved, a change order sent back, a CAPA found
