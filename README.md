@@ -238,7 +238,8 @@ Everything else is Apache-2.0 or similarly permissive. Windmill and n8n are deli
 
 `deploy/docker-compose.yml` runs the hub with its MongoDB and, by profile, Keycloak, OpenFGA and LiteLLM. Copy `deploy/env.example`
 to `deploy/.env` first. Ports 8080, 9980 and 11434 are never bound. The track's anchors live on their own volume
-(`hub-anchors`), away from the database's, so that replacing the database shows.
+(`hub-anchors`), away from the database's, so that replacing the database shows. Only `init --force` replaces it on
+purpose: it sets the dropped track's anchors aside, kept beside them, and the new hub's start afresh.
 
 The hub's clock is the practice's, not the server's: "now" and "today" (a record's date, a booking's period, the
 calendar's today and free slots, `run.today`, due times) are in the practice's time zone (`[practice] timezone`, changeable on

@@ -169,7 +169,10 @@ PRACTICEHUB_DATABASE_NAME=accounting practicehub --state state-accounting serve 
 ```
 
 `init --force` replaces the hub in the database it is pointed at. It **drops that database**. `--state` does not
-choose the database; `PRACTICEHUB_DATABASE` and `PRACTICEHUB_DATABASE_NAME` do.
+choose the database; `PRACTICEHUB_DATABASE` and `PRACTICEHUB_DATABASE_NAME` do. The anchors of the track it drops are
+set aside in the state folder (`track.anchors.replaced-<time>`, kept, never deleted), and the new hub's start afresh.
+Anchors that name nothing that database held (another database's, or one lost or replaced before) stay in force,
+`init` warns, and the new hub's Track page says the track does not verify until the file is moved aside.
 
 ## 6. Change an agent's model
 
