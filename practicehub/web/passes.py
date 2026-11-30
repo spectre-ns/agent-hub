@@ -313,7 +313,7 @@ class PassPages:
         between them; each row with the pass it belongs to; and who did it by name, or the workflow that did it
         (never the housekeeping actor). The stored versions stay behind a Raw toggle."""
         import json
-        runs, wfs = {}, {}
+        runs, wfs, times = {}, {}, {}
 
         def run_of(rid):
             if rid and rid not in runs:
@@ -333,11 +333,17 @@ class PassPages:
             return wfs[key]
 
         def pass_label(run):
+            """The work a change was made in, and which time the record was walked in it ("Control a document, 2nd
+            time"), as the strip on its page says it; a record walked once, the work alone."""
             if not run:
                 return ""
             wf = wf_of(run)
             name = wf.title if wf else run["workflow_id"]
-            return f"{e(name)}, pass {self._pass_number(run)}"
+            if run["id"] not in times:
+                n = self._pass_number(run)
+                times[run["id"]] = n if n > 1 or self._next_pass(run) else 0
+            n = times[run["id"]]
+            return f"{e(name)}, {e(self._ordinal(n))} time" if n else e(name)
 
         def by_whom(actor, run):
             try:
@@ -419,6 +425,6 @@ class PassPages:
         rows.sort(key=lambda r: r[0], reverse=True)
         raw = "".join(f'<h3>Version {v["version"]}</h3><pre>{e(json.dumps(v["data"], indent=1, default=str))}</pre>'
                       for v in versions)
-        return ("<div class='tablewrap'><table class='history-words'><tr><th>What happened</th><th>Pass</th>"
+        return ("<div class='tablewrap'><table class='history-words'><tr><th>What happened</th><th>In the work</th>"
                 "<th>When</th></tr>" + "".join(r for _, r in rows) + "</table></div>"
                 f"<details class='raw'><summary>Raw</summary>{raw}</details>")

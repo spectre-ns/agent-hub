@@ -2359,8 +2359,13 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                         return e(self.human(v))
                 if v in ("override", "break_glass"):
                     return "emergency access"
-                if k == "when" and wf is not None:
-                    return e(cond_words(wf, v).removeprefix("when "))
+                if k in ("when", "until", "where") and wf is not None:  # a condition, in words: never as written
+                    return e(cond_words(wf, v, self.hub.record_type, step).removeprefix("when "))
+                if k == "for_each" and wf is not None:  # the list it goes over, by its field's label
+                    over = re.fullmatch(r"\{\{\s*record\.([\w.]+)\s*\}\}", v.strip())
+                    f = field_of(over.group(1)) if over and rt is not None else None
+                    if f is not None:
+                        return e(f["label"])
                 if k in ("role", "escalate_to", "to_role") and self.hub._role_known(v):
                     return e(self.hub.role(v)["name"])
                 if k in ("step", "step_id") and wf is not None:
@@ -2516,8 +2521,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         could = self.hub.engine.agents_could
         return {s.id for s in wf.steps if could(s)}
 
-    @staticmethod
-    def _flow_json(wf, run=None, links=None, viewer=None, agents=()) -> str:
+    def _flow_json(self, wf, run=None, links=None, viewer=None, agents=()) -> str:
         """The workflow as the flow diagram draws it. With a run and a ``viewer``: a step the member may not see
         is drawn as one, without its title, condition or state (which branch ran is what it would tell).
         ``agents``: the steps an agent of the hub could take (``_agent_work``), marked so."""
@@ -2529,7 +2533,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                                "when": None, "agents_may": False} if s.id in hide else
                               {"title": s.title, "kind": s.kind, "role": s.role, "action": s.action,
                                "when": None if viewer and run and viewer.step_state(wf, run, s.id) == "if-needed"
-                               and not viewer.full(wf) else (cond_words(wf, s.when) or None),
+                               and not viewer.full(wf) else (cond_words(wf, s.when, self.hub.record_type, s) or None),
                                "agents_may": s.id in agents, "timing": step_timing(s)})}
                           for s in wf.steps]}
         if run:
@@ -2677,7 +2681,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                                f'required><button>Retry this step</button></form>')
             title = (f'<a href="/items/{e(st["item"])}">{e(s.title)}</a>' if st.get("item") else e(s.title))
             key = f'<span class="key">{self._key(st["item"])}</span>' if st.get("item") else ""
-            cond = (f"only {cond_words(wf, s.when)}" if s.when and viewer.full(wf) else "")  # the lozenge says "if needed"
+            cond = (f"only {cond_words(wf, s.when, self.hub.record_type, s)}" if s.when and viewer.full(wf) else "")  # the lozenge says "if needed"
             meta = " · ".join(x for x in [self._role_words(s.role) if s.role else "", cond] if x)
             rows.append(f'<div class="row{" skipped" if st["state"] == "skipped" else ""}">{self._ki(s.kind)}{key}'
                         f'<div class="t">{title} <span class="muted">{e(meta)}</span>{detail}</div>'
@@ -2720,8 +2724,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         member may read who that is, else the work alone; never the record's summary, which the head shows once."""
         about = run.get("subject") or run.get("record")
         title = self.hub.run_title(me, {**run, "record": about}) if about else wf.title
-        n = self._pass_number(run) if run.get("record") else 1  # a record walked more than once: which pass
-        return f"{title}, pass {n}" if n > 1 or (run.get("record") and self._next_pass(run)) else title
+        n = self._pass_number(run) if run.get("record") else 1  # a record walked more than once: which time
+        return f"{title}, {self._ordinal(n)} time" if n > 1 or (run.get("record") and self._next_pass(run)) else title
 
     def _run_head(self, me, run, wf, shown_steps) -> str:
         """The top of a run's page, in words: the record it walks and its state, where the work is now (even at a step
@@ -5273,20 +5277,72 @@ def schedule_text(sch: str) -> str:
     return str(sch)
 
 
-def cond_words(wf, src: str | None) -> str:
-    """A step's condition as people read it ("when urgency is urgent"), never as code: inputs and step fields by
-    their labels."""
+def cond_words(wf, src: str | None, types=None, step=None) -> str:
+    """A step's condition as people read it ("when urgency is urgent"), never as code: inputs, step fields and the
+    record's fields by their labels, the record's state by the record ("the CAPA is not Draft"), a step's outcome as
+    the decision on it, and each value as its field says it (a state's name, a choice's label, an edge's label).
+    ``types(id)``: a record type, for the run's record (``wf.record``) and, when ``step`` goes over a list of the
+    record's references (``for_each = "{{record.documents}}"``), for each one's (``each_record``)."""
     if not src:
         return ""
-    names = {f"input.{i['name']}": i.get("label") for i in wf.inputs}
+
+    def lower(lab):  # mid-sentence: "lead auditor", but "PDF copy" and "Head Office address" as written
+        two = (lab or "").split()
+        return lab if not lab or lab[:2].isupper() or len(two) > 1 and two[1][:1].isupper() else lab[:1].lower() + lab[1:]
+
+    names, said = {}, {}  # path -> its words; path -> (the field whose choices say its values, the record type)
+    for i in wf.inputs:
+        names[f"input.{i['name']}"] = lower(i.get("label"))
+        said[f"input.{i['name']}"] = (i, None)
     for st in wf.steps:
-        names.update({f"{st.id}.{f['name']}": f.get("label") for f in st.fields})
+        for f in st.fields:
+            names[f"{st.id}.{f['name']}"] = lower(f.get("label"))
+            said[f"{st.id}.{f['name']}"] = (f, None)
+        names[f"{st.id}.outcome"] = f"the decision on {st.title}"
+        said[f"{st.id}.outcome"] = ({"labels": getattr(st, "outcome_labels", None) or {}}, None)
+    shape = getattr(wf, "shape", None) or {}  # written as states and edges: the way out an automated state chose
+    edges = {x["id"]: x.get("label") for x in shape.get("edges") or [] if x.get("id")}
+    for x in shape.get("states") or []:
+        names[f"{x['id']}--route.edge"] = f"the way out of {x.get('label') or x['id']}"
+        said[f"{x['id']}--route.edge"] = ({"labels": edges}, None)
 
-    def name(path):
-        lab = names.get(path)
-        return (lab[:1].lower() + lab[1:]) if lab and not lab[:2].isupper() else lab
+    def of_type(rt, prefix, whose):
+        for f in rt.fields:
+            for path in {f["name"], f.get("path") or f["name"]}:
+                if (rt.lifecycle or {}).get("field") == f["name"]:
+                    names[f"{prefix}.{path}"] = f"{whose} {lower(rt.label)}"  # its state: the record itself
+                else:
+                    names[f"{prefix}.{path}"] = (f"{whose} {lower(rt.label)}'s {lower(f['label'])}" if whose == "each"
+                                                 else lower(f.get("label")))
+                said[f"{prefix}.{path}"] = (f, rt)
 
-    return "when " + expr.words(src, name)
+    rt = types(wf.record) if types and wf.record else None
+    if rt is not None:
+        of_type(rt, "record", "the")
+        if rt.lifecycle:  # the state the record was in when the work began
+            names["run.start_state"] = "the state it began in"
+            said["run.start_state"] = (rt.field(rt.lifecycle.get("field")) or {"name": None}, rt)
+        over = re.fullmatch(r"\{\{\s*record\.([\w.]+)\s*\}\}", (getattr(step, "for_each", None) or "").strip())
+        over = over and over.group(1).removesuffix(".*")  # a list of references: its items' field (reports.*)
+        f = next((x for x in rt.fields if over and x.get("target")
+                  and over in (x["name"], x.get("path"), (x.get("path") or "").removesuffix(".*"))), None)
+        each = types(f["target"][0]) if f and len(f["target"]) == 1 else None
+        if each is not None:
+            of_type(each, "each_record", "each")
+
+    def value(path, v):
+        f, of = said.get(path, (None, None))
+        if f is None:
+            return None
+        if of is not None and f["name"] and (of.lifecycle or {}).get("field") == f["name"]:
+            return of.state_label(v)
+        return (f.get("labels") or {}).get(v)
+
+    def given(path):  # a field that holds a value (a reference, a text), not a yes or no
+        f, of = said.get(path, (None, None))
+        return of is not None and f.get("type") not in (None, "boolean")
+
+    return "when " + expr.words(src, lambda p: names.get(p), value, given)
 
 
 def step_timing(s) -> str:

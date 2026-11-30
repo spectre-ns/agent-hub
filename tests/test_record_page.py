@@ -875,6 +875,8 @@ def test_a_review_approved_tells_its_preparation_done_and_its_signature_with_its
     sigs = html.unescape(call(web, "GET", f"/records/{mr}?tab=signatures", token(hub, "ruth"))[1])
     row = sigs.split("I approve the outputs of this management review", 1)[1].split("</tr>", 1)[0]
     assert "This version" in row and "Approved as written; Omar owns the SOP-110 revision." in row
+    word = App(hub, dev=False).outcome_word(hub.workflow("qms-management-review")[0].step("approve"), "approve")
+    assert f"decided <b>{word}</b>" in row and 'class="loz"' not in row  # the decision in its own words, no tag
     # a requirement approved, then verified: its approval says the version it was given on and what changed after
     # it (what its own approval went on to do, numbering and approving it, is what it decided)
     req = _first(hub, "Requirement", title="Weighs under 120 g")
@@ -911,6 +913,23 @@ def test_the_track_says_an_event_in_words_its_states_its_fields_and_the_step_it_
     step = hub.engine.run(ev["run_id"])  # the step the move did, named by its title in the "on" column only
     title = hub.workflow(step["workflow_id"])[0].step(ev["data"]["step"]).title
     assert done.count(title) == 1 and f"step:{ev['data']['step']}" not in done
+    # a condition is said in words, never as written: the record and each record it waits on by their types and
+    # states, a list by its field's label, a decision by the step's title and the edge's own words
+    def said(tr):  # the words a reader reads
+        return " ".join(re.sub(r"<[^>]+>", " ", tr).split())
+
+    ev, waiting = row("step.waiting", **{"data.until": {"$regex": "each_record"}, "data.for_each": "{{record.documents}}"})
+    waiting = said(waiting)
+    doc, over = hub.record_type("Document"), hub.record_type(hub.engine.run(ev["run_id"])["record"].split("/")[0])
+    assert (f"Until: each {doc.label.lower()} is {doc.state_label('approved')} or {doc.state_label('obsolete')}"
+            in waiting and "each_record" not in waiting and "{{" not in waiting)
+    assert f"For each: {over.field('documents')['label']}" in waiting
+    ev, skipped = row("step.skipped", **{"data.when": {"$regex": r"\.outcome == "}})
+    skipped = said(skipped)
+    wf = hub.workflow(hub.engine.run(ev["run_id"])["workflow_id"])[0]
+    decide, outcome = re.fullmatch(r"(\S+)\.outcome == '([^']+)'", ev["data"]["when"]).groups()
+    words = App(hub, dev=False).outcome_word(wf.step(decide), outcome)
+    assert f"When: the decision on {wf.step(decide).title} is {words}" in skipped and ".outcome" not in skipped
 
 
 def test_a_value_naming_a_member_says_their_name_and_text_keeps_its_lines_and_its_dates_whole(company_web):

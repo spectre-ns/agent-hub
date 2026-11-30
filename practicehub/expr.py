@@ -392,16 +392,42 @@ def paths(src: str) -> list[str]:
     return out
 
 
-def words(src: str, name=None) -> str:
+def words(src: str, name=None, value=None, given=None) -> str:
     """A condition as a plain sentence for people reading a page, never the code: ``input.flag == 'critical'`` reads
     "flag is critical". ``name(path)`` says a path in words (a field's label); by default its last part, as words.
-    A condition that cannot be read is "a condition is met"."""
+    ``value(path, v)`` says a value compared with a path as that path's field says it (a state's name, a choice's
+    label), None for the value as written. ``given(path)``: the path holds a value, not a yes or no, so that it alone
+    reads "Main contact is given" and ``not`` it "is empty". ``a == 'x' or a == 'y'`` reads "a is x or y". A condition
+    that cannot be read is "a condition is met"."""
     def say_path(p: str) -> str:
         got = name(p) if name else None
         if got:
             return got
         last = p.split(".")[-1]
         return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", last).replace("_", " ").replace("-", " ").lower()
+
+    def said_as(a, b) -> str:
+        """``b`` compared with ``a``: as the path's field says it, when it does."""
+        if value and a[0] == "path":
+            if b[0] == "lit" and isinstance(b[1], str):
+                got = value(a[1], b[1])
+                if got:
+                    return got
+            if b[0] == "list" and b[1] and all(x[0] == "lit" for x in b[1]):
+                return say(("list", [("said", said_as(a, x)) for x in b[1]]))
+        return say(b)
+
+    def same_path_either(n) -> tuple | None:
+        """``a == x or a == y ...``: (a, [x, y, ...]); else None."""
+        if n[0] == "or":
+            left, right = same_path_either(n[1]), same_path_either(n[2])
+            if left and right and left[0] == right[0]:
+                return left[0], left[1] + right[1]
+            return None
+        if n[0] == "cmp" and n[1] == "==" and n[2][0] == "path" and n[3][0] == "lit" \
+                and not isinstance(n[3][1], bool) and n[3][1] is not None:
+            return n[2], [n[3]]
+        return None
 
     def lit(v) -> str:
         if v is True:
@@ -416,6 +442,8 @@ def words(src: str, name=None) -> str:
         op = n[0]
         if op == "lit":
             return lit(n[1])
+        if op == "said":
+            return n[1]
         if op == "list":
             items = [say(x) for x in n[1]]
             if not items:
@@ -441,16 +469,26 @@ def words(src: str, name=None) -> str:
             return {"sum": f"the total of {what}", "count": f"the number of {what}", "min": f"the least {what}",
                     "max": f"the most {what}"}[name]
         if op == "truthy":
-            return say(n[1])
+            return f"{say(n[1])} is given" if n[1][0] == "path" and given and given(n[1][1]) else say(n[1])
         if op == "not":
             inner = n[1]
+            bare = inner[1] if inner[0] == "truthy" else inner
+            if bare[0] == "path" and given and given(bare[1]):
+                return f"{say(bare)} is empty"
             if inner[0] == "truthy" and inner[1][0] != "path":
                 inner = inner[1]
+            if inner[0] == "not":  # not (not x): x
+                return say(inner[1])
             if inner[0] == "or":
                 return f"neither {say(inner[1])} nor {say(inner[2])}"
-            if inner[0] == "cmp" and inner[1] in ("==", "in"):
-                return say(("cmp", "!=" if inner[1] == "==" else "not in", inner[2], inner[3]))
+            if inner[0] == "cmp":  # not (a > 0): a is at most 0
+                flip = {"==": "!=", "!=": "==", "in": "not in", "not in": "in", "<": ">=", ">=": "<", ">": "<=",
+                        "<=": ">"}
+                return say(("cmp", flip[inner[1]], inner[2], inner[3]))
             return f"not {say(inner)}" if inner[0] in ("truthy", "path") else f"not ({say(inner)})"
+        if op == "or" and same_path_either(n):
+            a, vals = same_path_either(n)
+            return f"{say(a)} is {said_as(a, ('list', vals))}"
         if op in ("and", "or"):
             return f"{say(n[1])} {op} {say(n[2])}"
         if op == "cmp":
@@ -465,7 +503,7 @@ def words(src: str, name=None) -> str:
             if sym in ("in", "not in") and (b[0] != "list" or len(b[1]) == 1):
                 verb = ("is" if sym == "in" else "is not") if b[0] == "list" else (
                     "is in" if sym == "in" else "is not in")
-            return f"{left} {verb} {say(b)}"
+            return f"{left} {verb} {said_as(a, b)}"
         return "a condition is met"
 
     try:
