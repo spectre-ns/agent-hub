@@ -883,6 +883,40 @@ def act_policy_check(engine, run, step, params, actor):
     return {"ok": True, "problem": "", "second": second}
 
 
+def act_policy_fill(engine, run, step, params, actor):
+    """inventory.policy-fill: write the level's own setting into each switch the policy leaves empty, as it is sent
+    for signing, so what is signed (and shown on its page) is every control in force, not only the ones its author
+    set. ``effective`` reads a switch set to its level's own value as it reads one left empty, so this changes
+    nothing in force; ``from_level`` keeps which switches came from the level, so a revision takes its level's
+    settings again (``act_policy_unfill``) rather than keeping the old level's."""
+    hub = engine.hub
+    ref = str(params.get("policy") or run["record"])
+    rec = _read(hub, ref, "InventoryPolicy", "inventory policy")
+    if rec.get("level") not in LEVELS:
+        return {"filled": []}
+    preset = PRESETS[rec["level"]]
+    fill = {k: (str(v) if k in ("count_tolerance_pct", "over_receipt_pct") else v) for k, v in preset.items()
+            if rec.get(k) in (None, "") and v is not None}
+    if fill:
+        hub.update_record(actor, ref, {**fill, "from_level": [*(rec.get("from_level") or []), *fill]},
+                          run_id=run["id"])
+    return {"filled": list(fill)}
+
+
+def act_policy_unfill(engine, run, step, params, actor):
+    """inventory.policy-unfill: a policy back in draft (revised, sent back) empties the switches its level filled in
+    (``act_policy_fill``), so they take its level's settings again, whichever level it is given now; the switches its
+    author set stay as they were set."""
+    hub = engine.hub
+    ref = str(params.get("policy") or run["record"])
+    rec = _read(hub, ref, "InventoryPolicy", "inventory policy")
+    filled = [k for k in (rec.get("from_level") or []) if k in SWITCHES]
+    if rec.get("status") != "draft" or not (filled or rec.get("from_level")):
+        return {"emptied": []}
+    hub.update_record(actor, ref, {**{k: None for k in filled}, "from_level": []}, run_id=run["id"])
+    return {"emptied": filled}
+
+
 def act_policy_in_force(engine, run, step, params, actor):
     """inventory.policy-in-force: the policy just signed is the one in force; any other is retired."""
     hub = engine.hub
@@ -1344,6 +1378,9 @@ def act_judge(engine, run, step, params, actor):
     try:
         t = _read(hub, _ref_text(tr.get("template")), "TestTemplate", "test")
         result, how = judge(t, lot, tr)
+        problem = equipment_problem(hub, tr, t, str(tr.get("tested_on") or _today(hub)), policy_in_force(hub))
+        if problem:
+            raise Refused(problem)
     except Refused as r:
         hub.update_record(actor, ref, {"return_reason": str(r)}, run_id=run["id"])
         return {"ok": False, "problem": str(r), "result": "", "voided": False}
@@ -1383,6 +1420,55 @@ def judge(t: dict, lot: dict, tr: dict) -> tuple[str, str]:
     if seen == "fail":
         return "fail", f"{_say(v)}{unit} is within {limits}{unit}, but it was seen to fail"
     return "pass", f"{_say(v)}{unit}: within {limits}{unit}"
+
+
+def equipment_types(hub) -> list[str]:
+    """The record types the practice keeps its measuring equipment in: those with a calibration due date
+    (``calibration_due``). Inventory has none of its own; a practice that calibrates its equipment brings one."""
+    out = []
+    for tid, rt in hub.record_types().items():
+        f = rt.field("calibration_due")
+        if f and f["type"] == "date" and not rt.abstract:
+            out.append(tid)
+    return out
+
+
+def equipment_problem(hub, tr: dict, t: dict, tested_on: str, pol: dict) -> str | None:
+    """Why a result may not be recorded as measured with the equipment it names (ISO 13485 7.6), or None: the record
+    it names (``instrument``) is equipment kept with a calibration due date, in service (in its type's in-use state,
+    else the state it starts in: not taken out of service or retired), and its calibration was not due before the day
+    it was tested. Under a policy that inspects deliveries, a measured value (a test with limits) names its equipment
+    wherever the practice keeps its equipment as records (``equipment_types``); an identifier alone cannot be checked."""
+    from practicehub import schema
+    ref = _ref_text(tr.get("instrument"))
+    if not ref:
+        measured = t.get("min") not in (None, "") or t.get("max") not in (None, "")
+        if measured and pol.get("inspection") and equipment_types(hub):
+            return (f"say which equipment {t.get('name')} was measured with: under the policy in force a measured "
+                    "value names its equipment, so its calibration is checked")
+        return None
+    rtype, _, rid = ref.partition("/")
+    rt = hub.record_type(rtype)
+    rec = hub.records.read(rtype, rid) if rt is not None and rid else None
+    if rec is None:
+        return f"there is no {ref} it could have been measured with"
+    name = hub.title(rec) or ref
+    due_f = rt.field("calibration_due")
+    if not due_f or due_f["type"] != "date":
+        return f"{name} is not equipment kept with a calibration due date: name the equipment it was measured with"
+    lc = rt.lifecycle
+    if lc:
+        st = schema.first(rec, lc["path"])
+        if st != (lc.get("in_use") or lc.get("initial")):
+            return (f"{name} is {rt.state_label(st).lower() or 'not in service'}: a result is measured only with "
+                    "equipment in service")
+    due = schema.first(rec, due_f["path"])
+    if not due:
+        return f"{name} has no calibration due date: its calibration cannot be traced"
+    if str(due) < tested_on:
+        return (f"{name} was due for calibration on {due}, before it was tested on {tested_on}: what it measured "
+                "cannot be trusted; measure it again with equipment in calibration")
+    return None
 
 
 def _recount(hub, actor: dict, run_id: str, lot: dict, counting: str = "") -> None:
@@ -1446,8 +1532,13 @@ def _nc_contain(hub, actor: dict, run: dict, ref: str) -> dict:
     """Containment: every lot a nonconformance names that is still in stock held for it at once, by posted hold
     moves that name it as their authority (a hold needs no signature at any level); reopened, what it put back into
     use is held again. A lot already held is held for it as it stands; one used up, of another part, or held by
-    another open nonconformance (whose disposition decides it) is noted, not held. Writes what it holds, whether it still holds stock, the moves, and what containment found; the
-    run's starter is whoever reported it, when a person started it and nobody is named yet. Returns it written."""
+    another open nonconformance (whose disposition decides it) is noted, not held. Writes what it holds, whether it
+    still holds stock, the moves, and what containment found; the run's starter is whoever reported it, when a person
+    started it and nobody is named yet. Returns it written.
+
+    ``containment`` is its record of what was held, when and how: each pass adds what it did to what is written
+    (``_contained``), never rewrites it, so a lot held at once on the day it was found still says so after its
+    disposition is proposed, and one held again when it is reopened says that too."""
     nc, pol, today = _read(hub, ref, "Nonconformance", "nonconformance"), policy_in_force(hub), _today(hub)
     part, key = _ref_text(nc.get("part")), _key(nc)
     held = [_ref_text(r) for r in nc.get("held") or [] if _ref_text(r)]
@@ -1455,6 +1546,7 @@ def _nc_contain(hub, actor: dict, run: dict, ref: str) -> dict:
     named = [_ref_text(r) for r in nc.get("lots") or [] if _ref_text(r)]
     why = " ".join(str(nc.get("description") or "").split())
     why = why if len(why) <= 80 else why[:77].rstrip() + "..."
+    lines = _contained(nc)
     notes = []
     for r in dict.fromkeys(named + held):
         lot = _location(hub, r) if r.startswith("StockItem/") else None
@@ -1472,19 +1564,28 @@ def _nc_contain(hub, actor: dict, run: dict, ref: str) -> dict:
         if others:
             notes.append(f"{name} is held by {_key(others[0])}: its disposition decides it")
             continue
+        where = (_location(hub, lot.get("location")) or {}).get("name") or ""
+        where = f", where it stands in {where}" if where else ", where it stands"
         if st in ("available", "inspection"):   # named, or put back into use and investigated again (reopened)
             move = {"kind": "hold", "lot": r, "part": lot.get("part"), "moved": today,
                     "reason": f"held on {key}" + (f": {why}" if why else "")}
-            moves.append(_posted(hub, actor, run["id"], move, plan(hub, {**move, "authority": ref}, pol, today), pol,
-                                 ref))
-            notes.append(f"{name}: held at once")
-        else:
-            notes.append(f"{name}: held for it" if mine else f"{name}: already held, now held for it")
+            mref = _posted(hub, actor, run["id"], move, plan(hub, {**move, "authority": ref}, pol, today), pol, ref)
+            moves.append(mref)
+            by = _key(_location(hub, mref) or {"resourceType": "StockMove", "id": mref.split("/", 1)[1]})
+            again = mine or any(x.startswith(f"{name}:") for x in lines)
+            lines.append(f"{name}: held {'again' if again else 'at once'} on {today} by hold move {by}{where}")
+        elif not mine:
+            lines.append(f"{name}: already held, now held for it on {today}{where}")
+        elif not any(x.startswith(f"{name}:") for x in lines):   # written before containment said when
+            lines.append(f"{name}: held for it")
         if not mine:
             held.append(r)
+    lines += [n for n in dict.fromkeys(notes) if n not in lines]   # what could not be held: said once
+    if not lines:
+        lines = [f"on {today} it named no stock: nothing was held"]
     values = {"held": held, "moves": moves, "part_code": (_location(hub, part) or {}).get("code") or "",
               "holds_stock": any((_location(hub, r) or {}).get("status") == "quarantined" for r in held),
-              "containment": "; ".join(notes) if notes else "it names no stock: nothing was held"}
+              "containment": "; ".join(lines)}
     who = str(run.get("started_by") or "")
     m = hub.db.members.get(who) if who and not nc.get("reported_by") else None
     if m and m.get("kind") == "person":
@@ -1493,6 +1594,11 @@ def _nc_contain(hub, actor: dict, run: dict, ref: str) -> dict:
         values["found_on"] = today
     hub.update_record(actor, ref, values, run_id=run["id"])
     return _read(hub, ref, "Nonconformance", "nonconformance")
+
+
+def _contained(nc: dict) -> list[str]:
+    """What a nonconformance's containment already says, line by line (each pass adds to it, ``_nc_contain``)."""
+    return [x.strip() for x in str(nc.get("containment") or "").split("; ") if x.strip()]
 
 
 def _nc_plans(hub, nc: dict, pol: dict, today: str, closing: bool = False) -> list[tuple[dict, dict]]:
@@ -1615,6 +1721,7 @@ def open_nc(hub, actor: dict, run_id: str, part: str, lots: list[str], found_in:
 
 ACTIONS = {"inventory.policy": act_policy, "inventory.check": act_check, "inventory.post": act_post,
            "inventory.policy-check": act_policy_check, "inventory.policy-in-force": act_policy_in_force,
+           "inventory.policy-fill": act_policy_fill, "inventory.policy-unfill": act_policy_unfill,
            "inventory.expire": act_expire, "inventory.supplier-check": act_supplier_check,
            "inventory.order-check": act_order_check, "inventory.order-place": act_order_place,
            "inventory.receive": act_receive, "inventory.release-receipt": act_release_receipt,

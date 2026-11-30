@@ -14,6 +14,12 @@ record = "InventoryPolicy"
 to = "draft"
 label = "Written"
 
+[[start.do]]
+id = "unfill"
+title = "Empty the switches its level filled in"
+when = "record.status == 'draft'"   # revised or sent back: it takes its level's settings again, whichever level
+action = "inventory.policy-unfill"
+
 [[state]]
 id = "draft"
 label = "Draft"
@@ -25,7 +31,8 @@ title = "Choose the level and submit the policy"
 kind = "wait"
 until = "record.status != 'draft'"
 instructions = """Choose the control level; leave a switch empty to take the level's own setting, or set it stricter.
-Then submit it on its page."""
+Then submit it on its page: each switch left empty is written with its level's setting, so the policy signed shows
+every control in force."""
 
 [[edge]]
 id = "submit"
@@ -48,6 +55,12 @@ action = "record.update"
 ref = "{{run.record}}"
 [edge.do.params.set]
 return_reason = "{{check.problem}}"
+
+[[edge.do]]
+id = "fill"
+title = "Write its level's setting into each switch left empty"
+when = "check.ok"               # what is signed is every control in force, not only the ones its author set
+action = "inventory.policy-fill"
 
 [[state]]
 id = "in-review"

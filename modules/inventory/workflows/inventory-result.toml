@@ -1,15 +1,16 @@
 id = "inventory-result"
 title = "Record a test result"
 summary = """A test result on a lot is judged against its test's limits as it is recorded (a measured value within
-them passes, one outside them fails; a check with no limits passes or fails as seen), and the lot's goods receipt then
-counts its tests again: its release is offered once every required test has a recorded pass. A recorded result is
+them passes, one outside them fails; a check with no limits passes or fails as seen; one measured with equipment out
+of service, or whose calibration was due before the day it was tested, is not recorded), and the lot's goods receipt
+then counts its tests again: its release is offered once every required test has a recorded pass. A recorded result is
 never edited. A wrong one is voided, with the reason, and the receipt counts its tests again without it."""
 record = "TestResult"
 
 # The TestResult type names this workflow: recording a result starts it, and voiding one starts it once more (the lot
 # is counted without it). Written as the result's states and the edges between them (practicehub/states.py). A result
-# that cannot be judged as it is (no value, a test of another part, its evidence missing) waits in entered with the
-# reason; recording it again walks the edge.
+# that cannot be judged as it is (no value, a test of another part, its evidence missing, its equipment out of service
+# or out of calibration) waits in entered with the reason; recording it again walks the edge.
 
 [start]
 to = "recorded"
@@ -43,7 +44,8 @@ title = "Complete the result and record it"
 kind = "wait"
 until = "record.status != 'entered'"
 instructions = """Say what was measured (or, for a check with no limits, whether it passed), the equipment it was
-measured with, and attach the evidence the test asks for; then record it on its page."""
+measured with (in service, and calibrated through the day it was tested), and attach the evidence the test asks for;
+then record it on its page."""
 
 [[edge]]
 id = "record"

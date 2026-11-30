@@ -648,7 +648,9 @@ def test_at_regulated_a_nonconformance_holds_its_stock_at_once_and_quality_signs
     assert (held["status"], held["location"]) == ("quarantined", lot["location"])   # held where it stands, at once
     hold = _read(hub, nc["moves"][0])
     assert (hold["kind"], hold["status"], hold["authority"], hold["needs_signoff"]) == ("hold", "posted", ref, "")
-    assert "GZ2291: held at once" in nc["containment"]
+    contained = nc["containment"]
+    assert contained == f"GZ-10 lot GZ2291: held at once on {_today(hub)} by hold move {hold['meta']['key']}, where " \
+        f"it stands in {_read(hub, lot['location'])['name']}"
     # nothing but its disposition moves it out of quarantine: not a release, a write-off or a return, nor a split
     for kind in ("release", "scrap", "return"):
         got = _move(hub, rana, kind, lot=_read(hub, _lref(lot)))
@@ -663,7 +665,7 @@ def test_at_regulated_a_nonconformance_holds_its_stock_at_once_and_quality_signs
         _propose(hub, rana, ref, "use-as-is")
     nc = _propose(hub, rana, ref, "use-as-is",
                   concession="Every pouch resealed by hand and checked; accepted for non-sterile dressing changes.")
-    assert (nc["status"], nc["return_reason"]) == ("disposition", "")
+    assert (nc["status"], nc["return_reason"], nc["containment"]) == ("disposition", "", contained)  # checked: kept
     run = _run(hub, ref, NCW)
     assert _step(hub, run, "dispose-own") == "skipped"
     with pytest.raises(Denied):   # whoever reported it never signs its disposition
