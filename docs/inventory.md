@@ -128,7 +128,9 @@ Held stock and its nonconformance:
   `part`, `lots`, `found_in` and `description`. Its workflow starts and holds the stock.
 
 The **Stock quality** view (`inventory-quality`) lists the open nonconformances and the nonconformance work waiting on
-someone, next to what is in inspection.
+someone, next to what is in inspection. Under Held, each lists only the stock it still holds (`held`): what its
+disposition released, returned or wrote off leaves it, and reworked stock stays until the rework is verified. Its
+containment and its moves still say what it held.
 
 ## Compliance map
 

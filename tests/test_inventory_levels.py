@@ -781,6 +781,44 @@ def test_a_return_needs_its_rma_a_scrap_writes_stock_off_and_one_holding_nothing
     assert _read(hub, ref)["status"] == "void" and not _runs(hub, NCW, ref, "running")
 
 
+def test_stock_quality_lists_under_held_only_the_stock_a_nonconformance_still_holds(shop):
+    """What a nonconformance holds (``held``) is the stock still held for it: what its disposition wrote off,
+    returned or released leaves it, and reworked stock stays until the rework is verified. So Stock quality's Open
+    nonconformances never lists a scrapped lot under Held; its containment and its moves still say what it held."""
+    from practicehub import views
+    hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
+    _policy(hub, rana, "regulated")
+    w = next(x for x in hub.view("inventory-quality").widgets if x["title"] == "Open nonconformances")
+    value = views._words_value(hub, amara, w["type"])
+
+    def held_cell(ref):   # what its row in Open nonconformances says under Held
+        [row] = [r for r in views.rows_for(hub, amara, w)[0] if r["id"] == ref.split("/")[1]]
+        return value(row, "held")
+
+    flu = _lot_of(hub, "VX-FLU")
+    ref = _nc(hub, rana, [flu], code="VX-FLU", description="Fridge alarm overnight: 11 C for 3 hours.")
+    key = _read(hub, _lref(flu))["meta"]["key"]
+    assert key in held_cell(ref)
+    _propose(hub, rana, ref, "scrap")
+    nc = _sign(hub, amara, ref, NCW, "dispose", "dispose")
+    assert (nc["status"], nc["held"], nc["holds_stock"]) == ("verification", [], False)
+    assert _read(hub, _lref(flu))["status"] == "scrapped" and held_cell(ref) in (None, "")
+    assert "held at once" in nc["containment"] and [_read(hub, m)["kind"] for m in nc["moves"]] == ["hold", "scrap"]
+    # reworked: still held, and listed so, until the rework is verified and it is closed
+    gloves = _lot_of(hub, "GL-M")
+    ref = _nc(hub, rana, [gloves], code="GL-M", description="Box crushed: some gloves torn.")
+    _propose(hub, rana, ref, "rework")
+    nc = _sign(hub, amara, ref, NCW, "dispose", "dispose")
+    assert (nc["status"], nc["held"], nc["holds_stock"]) == ("rework", [_lref(gloves)], True)
+    assert _read(hub, _lref(gloves))["meta"]["key"] in held_cell(ref)
+    i = item_for(hub, _run(hub, ref, NCW), "rework-stock")
+    hub.engine.claim(rana, i)
+    hub.engine.complete(rana, i, {"note": "Torn gloves taken out; the rest inspected."})
+    nc = _sign(hub, amara, ref, NCW, "verify", "close")
+    assert (nc["status"], nc["held"], nc["holds_stock"]) == ("closed", [], False)
+    assert _read(hub, _lref(gloves))["status"] == "available"
+
+
 def test_at_regulated_held_stock_leaves_quarantine_only_by_a_nonconformance_and_a_rejected_receipt_opens_one(shop):
     from test_rules import _move
     hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
@@ -855,7 +893,7 @@ def test_at_basic_nothing_opens_a_nonconformance_and_held_stock_is_released_as_b
     ref = _nc(hub, rana, [_lot_of(hub)])
     _propose(hub, rana, ref, "not-nonconforming", investigation="The seal was intact: a crease, not a tear.")
     nc = _sign(hub, rana, ref, NCW, "dispose-own", "dispose")
-    assert nc["status"] == "verification" and _read(hub, nc["held"][0])["status"] == "available"
+    assert nc["status"] == "verification" and _read(hub, nc["lots"][0])["status"] == "available"
     assert _sign(hub, rana, ref, NCW, "verify-own", "close")["status"] == "closed"
 
 
