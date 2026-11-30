@@ -682,10 +682,13 @@ def test_the_design_inputs_are_requirements_each_approved_and_the_verification_w
     hub.engine.complete(june, _item(hub, project, "make-outputs")["id"], {"summary": "The SL-200 specification."})
     _gate(hub, "paul", project, "review-outputs", "approve-outputs", "Meets the inputs.")
 
-    with _refused("every requirement of this project is verified before its verification is reviewed"):
+    with _refused("Verify the design is not done yet: to move a design project to verification review, fill in "
+                  "Verification"):   # the field the move requires, in the move's words, before it fails
         hub.engine.complete(june, _item(hub, project, "verify")["id"], {"summary": "Weighed and calibrated."})
     hub.update_record(june, project, {"verification": "VER records under each requirement."})
-    bench = _ref("Verification", hub.create_record(june, "Verification", {
+    with _refused("every requirement of this project is verified before its verification is reviewed"):
+        hub.engine.complete(june, _item(hub, project, "verify")["id"], {"summary": "Weighed and calibrated."})
+    bench =_ref("Verification", hub.create_record(june, "Verification", {
         "title": "Bench verification of the SL-200", "requirements": [r for r in reqs], "method": "test",
         "executor": "june", "acceptance": "Each requirement's own acceptance criteria."}))
     run = _item(hub, bench, "execute")

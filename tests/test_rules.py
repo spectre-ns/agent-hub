@@ -11614,6 +11614,35 @@ def test_a_task_that_would_make_a_refused_move_is_not_finished(hub):
     assert hub.records.read(*ref.split("/"))["status"] == "done"
 
 
+def test_a_task_whose_move_requires_a_field_left_empty_is_not_finished(hub):
+    """A person's step that makes a move is not finished while a field the move requires (``requires``) would be
+    empty once it has moved, read on the record as the answer would leave it: Done is refused in the move's own words,
+    the step stays open, the record where it was, and the run is not stopped with a move that failed after it. A
+    required field the record already holds, written on it rather than in the step's form, lets it through."""
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    hub.approve(amara, "type", "Job", hub.propose("type", rana, JOB.format(top=""), "jobs")["version"])
+    loose = JOB_FLOW.replace('name = "outcome"\ntype = "text"\nrequired = true\n', 'name = "outcome"\ntype = "text"\n')
+    assert loose != JOB_FLOW
+    hub.approve_workflow(amara, "job-flow", hub.propose_workflow(rana, loose, "jobs")["version"])
+    walked = JOB.format(top='workflow = { id = "job-flow", when = "record.status == \'open\'" }')
+    hub.approve(amara, "type", "Job", hub.propose("type", rana, walked, "walked")["version"])
+    assert hub.record_type("Job").transition("doing", "done")["requires"] == ["outcome"]
+    ref, run = _job(hub)
+    hub.move_record(amara, ref, "doing")
+    for answer in ({"hours": 3}, {"outcome": "   ", "hours": 3}):  # spaces say nothing
+        with pytest.raises(Invalid, match=re.escape("Do the work is not done yet: to move a job to done, fill in "
+                                                    "Outcome")):
+            hub.engine.complete(amara, run["item"], answer)
+    after = hub.engine.run(run["id"])
+    assert after["status"] == "running" and after["steps"]["work"]["state"] == "active"
+    assert not any(s.get("moved") == "failed" for s in after["steps"].values())
+    assert hub.records.read(*ref.split("/"))["status"] == "doing"
+    hub.update_record(amara, ref, {"outcome": "Fixed on the bench"})  # written on the record, not in the form
+    hub.engine.complete(amara, run["item"], {"hours": 3})
+    rec = hub.records.read(*ref.split("/"))
+    assert rec["status"] == "done" and rec["outcome"] == "Fixed on the bench"
+
+
 def test_a_step_whose_answer_its_record_would_refuse_is_not_finished(hub):
     """A step's form, or an agent's skill, need not state the record's own rules for the fields its move writes (Hours
     worked is at least 0): an answer those rules refuse is refused as it is given, the step stays open and the record

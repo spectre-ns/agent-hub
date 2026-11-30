@@ -485,7 +485,9 @@ requires = ["reason"]              # these must hold something once it has moved
 ```
 
 A move that leaves a `requires` field empty is refused, naming the field ("to move a job to on hold, fill in
-Reason"). This applies to every move: by hand, by a workflow, or by a signature. A move with `sign` is made only by a
+Reason"). This applies to every move: by hand, by a workflow, or by a signature. A person's work that makes the move
+when it is done (its one way on) is not done while the move would be refused so: its Done is refused in those words,
+read on the record as the answer would leave it, and the work stays open. A move with `sign` is made only by a
 person's signature with that meaning. An agent never signs, and neither does a plain edit or a workflow.
 
 `Hub.move_record(actor, ref, to, values, signature)` makes any move. It is refused, in words, unless the actor may
