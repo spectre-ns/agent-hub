@@ -417,9 +417,16 @@ def demo(hub) -> None:
     if portal:  # the portal files enquiries as itself; its sponsor issues its token, so reaches them too
         sponsor = hub.member(portal).get("sponsor")
         roles = {*hub.member(portal)["roles"], "enquiry-intake"}
-        if sponsor != lead and (not sponsor or hub.reach_beyond(hub.member(sponsor), portal, roles)):
-            hub._move_sponsor(me, portal, lead, "the portal files enquiries: a relationship manager sponsors it")
-        hub.authz.write([("role:enquiry-intake", "assignee", member_ref(portal))])
+        if not sponsor or hub.reach_beyond(hub.member(sponsor), portal, roles):
+            # a relationship manager who reaches all the portal does; with none (a clinic's portal reads what no
+            # owner may), the portal files no enquiries and the website form files the demo's
+            fit = next((m["id"] for m in owners if not hub.reach_beyond(m, portal, roles)), None)
+            if fit:
+                hub._move_sponsor(me, portal, fit, "the portal files enquiries: a relationship manager sponsors it")
+            else:
+                portal = None
+        if portal:
+            hub.authz.write([("role:enquiry-intake", "assignee", member_ref(portal))])
     today = hub.engine.now().date().isoformat()
 
     def make(rtype, values, who=me):  # the record, from its fields' names (``phone`` goes to the telecom entry)
