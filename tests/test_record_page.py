@@ -779,6 +779,24 @@ def test_a_member_picker_offers_people_and_a_field_that_allows_agents_offers_the
     assert "kim" in {m["id"] for m in firm.members("person")} and "rel-agent" not in owners
 
 
+def test_a_move_that_asks_for_a_table_opens_a_wide_dialog_and_its_words_get_the_room(company_web):
+    """A table field's grid asks the dialog it opens in for room (``data-wide``, as a broad map does), so a move
+    whose screen holds one (a management review's "Record as held": its inputs and outputs) is not squeezed into the
+    form's 720 pixels; a move that asks no table keeps the narrow dialog. In the grid a choice or a date is as wide as
+    what it shows, and the room left goes to the cells words are typed in."""
+    hub, web = company_web
+    omar = token(hub, "omar")
+    screen = call(web, "GET", f"/records/{_first(hub, 'ManagementReview')}/move?to=held", omar)[1]
+    grids = re.findall(r'<fieldset class="grid"[^>]*>', screen)
+    assert len(grids) == 2 and all(" data-wide" in g for g in grids), grids  # inputs reviewed, outputs and decisions
+    screen = call(web, "GET", f"/records/{_first(hub, 'Audit', status='planned')}/move?to=in-progress", omar)[1]
+    assert "data-wide" not in screen
+    js, css = (call(web, "GET", f"/static/app.{x}", omar)[1] for x in ("js", "css"))
+    assert 'dlg.classList.toggle("wide", !!body.querySelector("[data-wide]"))' in js
+    assert "dialog.form-modal.wide{width:min(1120px," in css
+    assert "fieldset.grid td:has(>select,>input[type=date],>input[type=datetime-local]){width:1px}" in css
+
+
 def test_a_work_list_names_the_work_and_the_record_it_is_on(company_web):
     """A view's table of work that names no columns shows each row's work (the step it is at), the record it is on
     (its key and title) and who holds it: not the workflow's name, which every row of it shares."""

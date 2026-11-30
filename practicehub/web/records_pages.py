@@ -685,7 +685,8 @@ class RecordPages:
         body = "".join("<tr>" + "".join(f"<td>{cell(c, i, row)}</td>" for c in cols) + "</tr>"
                        for i, row in enumerate(rows + [{}] * blank))
         helps = ([f["help"]] if f.get("help") else []) + ["A row left blank is dropped."]
-        return (f'<fieldset class="grid" data-grid="{e(name)}" data-rows="{len(rows) + blank}" '
+        # data-wide: a row of inputs side by side asks the dialog it opens in for room, as a broad map does
+        return (f'<fieldset class="grid" data-grid="{e(name)}" data-wide data-rows="{len(rows) + blank}" '
                 f'data-max="{f.get("max_rows") or schema.MAX_ROWS}"><legend>{self._label_words(f)}</legend>'
                 f'<input type="hidden" name="{e(name)}" value="rows">'
                 f'<div class="tablewrap"><table class="rows"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
