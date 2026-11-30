@@ -6625,10 +6625,12 @@ def test_a_commercial_message_goes_only_with_consent_that_holds_checked_when_que
     from practicehub.engine import act_message_send
     run = {"id": "run-x", "workflow_id": "crm-follow-up", "version": 1}
     step = h.workflow("crm-follow-up", 1)[0].step("email")
-    with pytest.raises(ValueError, match="refused"):
+    # refused with the reason in words, for the person who reads it on the record (not the action's name)
+    with pytest.raises(ValueError, match="^Someone has no consent to commercial messages"):
         act_message_send(h.engine, run, step, {"to": contact(), "purpose": "commercial", "body": "Hi"}, lee)
-    with pytest.raises(ValueError, match="refused"):
+    with pytest.raises(ValueError, match="commercial or transactional") as no_purpose:
         act_message_send(h.engine, run, step, {"to": ok, "body": "Hi"}, lee)  # no purpose said
+    assert "message.send" not in str(no_purpose.value)
     sent = act_message_send(h.engine, run, step, {"to": ok, "purpose": "commercial", "body": "Hi"}, lee)
     # withdrawn before it goes: delivering it, by hand or by a connector, refuses it instead
     h.update_record(lee, ok, {"consent_withdrawn": today})
