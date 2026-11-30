@@ -1921,6 +1921,19 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             return rt.label
         return short if short.lower().startswith(rt.label.lower()) else f"{rt.label} {short}"
 
+    def named_by(self, value) -> tuple[str, str]:
+        """What one value of a ``people = true`` field names, as (kind, words): ``("role", its name)`` for a role's
+        id (everyone who holds it), ``("member", their name)`` for a member's id, else ``("", the value as
+        written)``. A role is looked for first, as such a field's readers do."""
+        v = str(value or "").strip()
+        role = self.db.roles.get(v) if v else None
+        if role is not None:
+            return "role", str(role.get("name") or v)
+        m = self.db.members.get(v) if v else None
+        if m is not None:
+            return "member", str(m.get("name") or v)
+        return "", v
+
     def active_holders(self, rid: str, *, persons_only: bool = False) -> list[dict]:
         """Members who hold this role and are switched on (people only, for work only a person may do)."""
         out = []

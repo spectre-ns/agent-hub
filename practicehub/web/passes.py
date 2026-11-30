@@ -87,26 +87,38 @@ class PassPages:
     def _pass_number(self, run: dict) -> int:
         return len(self._pass_runs(run)) if run.get("record") else 1
 
-    def _pass_strip(self, me, run: dict) -> str:
-        """Which pass this is, how the pass before ended (in words, with the decider's comment), and links to the
-        passes before and after. Nothing for a run walked once."""
+    def _pass_strip(self, me, run: dict, lead: bool = True) -> str:
+        """Which time the record is walked (its 3rd time), how the time before ended (in words, with the decider's
+        comment), and whether it has been walked again since. Nothing for a run walked once. ``lead``: with the
+        workflow's title and which time; the record's page says that under its status already, so there it is left
+        out. A person reads times a record was walked, never "passes"."""
         if not run.get("record"):
             return ""
         chain = self._pass_runs(run)
         nxt = self._next_pass(run)
         if len(chain) == 1 and not nxt:
             return ""
-        bits = [f"<b>Pass {len(chain)}</b>"]
+        bits = []
+        if lead:
+            try:
+                title = self.hub.workflow(run["workflow_id"], run.get("version"))[0].title
+            except Exception:  # noqa: BLE001 - a workflow since removed: its id
+                title = run.get("workflow_id") or "Walked"
+            bits.append(f"<b>{e(title)}, {e(self._ordinal(len(chain)))} time</b>")
         if len(chain) > 1:
             prev = chain[-2]
             ended = self._pass_ending(me, prev)
             if ended:
                 when = f" on {self._at(ended['at'])}" if ended.get("at") else ""
                 said = f": “{e(ended['comment'])}”" if ended["comment"] else ""
-                bits.append(f"the pass before ended at {e(ended['title'])}: <b>{e(self.human(ended['outcome']))}</b> "
+                bits.append(f"{'the' if bits else 'The'} time before ended at {e(ended['title'])}: "
+                            f"<b>{e(self.human(ended['outcome']))}</b> "
                             f"by {e(self.member_name(ended['by']) or 'the workflow')}{when}{said}")
         if nxt:
-            bits.append(f"pass {self._pass_number(nxt)} has begun")
+            bits.append(f"{'it' if bits else 'It'} has been walked a "
+                        f"{e(self._ordinal(self._pass_number(nxt)))} time since")
+        if not bits:
+            return ""
         return f'<div class="card passes"><p>{" · ".join(bits)}</p></div>'
 
     # ------------------------------------------------------------------------------------------ what is signed
@@ -165,7 +177,9 @@ class PassPages:
         base, label = None, ""
         for v in versions[1:]:
             if lc.get("in_use") and schema.first(v["data"], lc["path"]) == lc["in_use"]:
-                base, label = v, f"the version in use (version {v.get('version')})"
+                # named as its readers know it: its fields' changes say what it was (a revision's number among
+                # them), never the store's own version count, which a reader has no use for
+                base, label = v, "the version in use"
                 break
         if base is None:
             return '<p class="muted">Nothing of it was in use before: all of it is new.</p>' if len(versions) > 1 \
@@ -208,6 +222,9 @@ class PassPages:
                 return self.member_name(x.removeprefix("member:")) or x
             if g.get("type") == "choice" and g.get("name") != state and isinstance(x, (str, int)):
                 return self._choice_label(g, x)
+            if g.get("people") and isinstance(x, str):  # a role or a member, by name
+                kind, words = self.hub.named_by(x)
+                return f"{words} (role)" if kind == "role" else words
             ref = schema.ref_of(x)
             if ref and (isinstance(x, dict) or schema.REF_TEXT.fullmatch(x)):
                 return str(ref_words(self.hub, me, ref)) if me else ref

@@ -51,6 +51,9 @@ name = "due_on"
 label = "Due"
 type = "date"
 by = "workflow"
+# withdrawn, nobody owes the reading: its page says why it was withdrawn, not a date it was due by (the date is kept;
+# read, it stays, to show whether it was read in time)
+show = "record.status != 'withdrawn'"
 
 # the document and the person as they were named when it was asked (its title, and the lists of training, say them)
 [[field]]
