@@ -115,6 +115,10 @@ answer that becomes a record, an engine calling the API.
                                   #   lifecycle move that asks for it (and a workflow): a later step's decision, so not
                                   #   on the create or edit form, refused in a plain edit, and what a signed move
                                   #   decided stays as it was signed. Neither is required
+    # note = true                 # with by = "workflow": the workflow's note on the record, not what the record says
+                                  #   (the record whose work traces itself on it, how that ended, a running total). A
+                                  #   signature does not cover it: writing it leaves the signature on this version.
+                                  #   One field, not a pin, a stamp or a path through a list
     # empty = "As its level sets" # what leaving it empty means, where that is not "nothing": a form's empty choice
                                   #   says it (an optional choice's blank card, a yes or no left unset, a number's
                                   #   placeholder). A value something else fills in later says so here
@@ -524,7 +528,7 @@ KEYS = {
               "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
               "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph",
-              "identifier", "agents", "people", "empty"},
+              "identifier", "agents", "people", "empty", "note"},
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
@@ -543,7 +547,7 @@ KEYS = {
                 "request_inputs"},
 }
 FIELD_BOOLS = ("required", "list", "show", "advanced", "fact", "match", "live", "pin", "identifier", "agents",
-               "people")
+               "people", "note")
 # A key that is another table's word for what this one calls something else, and is nowhere near it in spelling: a
 # screen lists its ``fields``; a move ``asks`` for them.
 OTHER_WORD = {"transition": {"fields": "asks"}}
@@ -616,7 +620,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     if table is not None:
         problems += [f"{where}: {k} is said of the table, not of a column" for k in
                      ("path", "list", "by", "data_class", "pin", "column", "min_rows", "max_rows", "live", "fact",
-                      "match", "advanced", "required_unless", "with", "from_file", "identifier")
+                      "match", "advanced", "required_unless", "with", "from_file", "identifier", "note")
                      if k in raw]
     scale = raw.get("scale")
     if typ == "decimal":
@@ -760,6 +764,10 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     elif by in ("workflow", "move") and raw.get("required") is True:
         problems.append(f"{where}: a field only a {by} sets cannot be required: a person creating the record "
                         f"could never give it, so every new record would fail")
+    if raw.get("note") is True and (by != "workflow" or raw.get("pin") is True or "*" in str(raw.get("path") or "")):
+        problems.append(f"{where}: note is for a field only a workflow writes (by = \"workflow\"), one field and not a "
+                        f"pin: the workflow's note on the record (what another record's work traces on it), which a "
+                        f"signature does not cover")
     unless = raw.get("required_unless")
     if unless is not None:
         if raw.get("required") is not True:
@@ -800,7 +808,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
          "scale": scale if typ == "decimal" else None, "unit": unit or None, "from_file": raw.get("from_file") or None,
          "graph": dict(graph) if graph else None, "identifier": raw.get("identifier") is True,
          "agents": raw.get("agents") is True, "people": raw.get("people") is True,
-         "empty": str(raw.get("empty") or "").strip() or None}
+         "empty": str(raw.get("empty") or "").strip() or None, "note": raw.get("note") is True}
     if typ == "decimal":  # its bounds, exactly
         f["min"], f["max"], f["above"] = (None if v is None else decimals.to_decimal(v)
                                           for v in (f["min"], f["max"], f["above"]))
@@ -1772,6 +1780,12 @@ def pins(rt: RecordType) -> list[dict]:
     return [f for f in rt.fields if f["type"] == "reference" and f.get("pin")]
 
 
+def notes(rt: RecordType) -> list[dict]:
+    """Its fields that are a workflow's note on the record (``note = true``), not what the record says: a signature
+    does not cover them."""
+    return [f for f in rt.fields if f.get("note")]
+
+
 def starts_workflow(rt: RecordType, rec: dict) -> str | None:
     """The workflow a new record of ``rt`` starts (its type's ``workflow``, when its ``when`` holds of it). The
     condition reads the record as stored and by its type's field names (``record.category_text`` for a field at
@@ -2070,6 +2084,9 @@ def _stamp_fields(t: dict, names: list[str], byname: dict, problems: list) -> li
                             f"{', '.join(STAMPS[:-1])} or {STAMPS[-1]} field")
         elif n in t["asks"]:
             problems.append(f"{where}: {n} is asked for by the move as well; the move sets it, so it is not asked")
+        elif f.get("note"):
+            problems.append(f"{where}: {n} is a note (note = true), which a signature does not cover; a stamp is "
+                            f"covered by the signature that makes the move")
         else:
             f["by"] = "workflow"
             out.append(n)
@@ -2201,7 +2218,7 @@ FIXED_KEYS = ("data_class", "base", "lifecycle", "workflow", "number", "reverses
 NEVER_INHERITED = ("id", "label", "plural", "slug", "abstract")
 ADDED_KEYS = ("field", "check", "signature", "link", "unique", "screen")  # the parent's, then its own
 # A field it narrows keeps these as its parent's field has them.
-FIELD_STAYS = ("type", "path", "list", "data_class", "by", "pin", "rel", "with", "live", "scale", "unit",
+FIELD_STAYS = ("type", "path", "list", "data_class", "by", "pin", "note", "rel", "with", "live", "scale", "unit",
                "required_unless", "columns", "from_file", "graph", "identifier", "people")
 
 

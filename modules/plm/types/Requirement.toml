@@ -126,6 +126,7 @@ label = "Verification"
 type = "reference"
 target = ["Verification"]
 by = "workflow"
+note = true   # the trace its verification writes, not what was approved: the approval stays on this version
 help = "the latest verification of it: planned, run, then passed or failed when it is reviewed"
 
 [[field]]
@@ -135,6 +136,7 @@ type = "choice"
 choices = ["planned", "executed", "passed", "failed"]
 labels = { planned = "Planned", executed = "Run, waiting for review", passed = "Passed", failed = "Failed" }
 by = "workflow"
+note = true
 
 [[field]]
 name = "returned_because"

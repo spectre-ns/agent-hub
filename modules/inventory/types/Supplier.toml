@@ -99,6 +99,7 @@ name = "review_asked"
 label = "Review asked for"
 type = "date"
 by = "workflow"
+note = true   # its periodic review's notes, not what was approved: the approval stays on this version
 help = "the approval date its last periodic review was asked for (so it is asked once)"
 
 [[field]]
@@ -106,6 +107,7 @@ name = "evaluation"
 label = "Last evaluation"
 type = "text"
 by = "workflow"
+note = true
 help = "what the last periodic review found: deliveries, rejections, its certificate"
 
 [[field]]
