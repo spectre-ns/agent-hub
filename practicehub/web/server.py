@@ -1222,6 +1222,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
 
     # ------------------------------------------------------------------------------------------ your work
     def _item_rows(self, items, show_reason=False):
+        """Rows of work: Work says what to do (``Engine.what``: the step it is at, else its own title, a notice's
+        words), never the workflow's name, which reads the same at every step; About says what the work is about
+        (``Hub.run_title``)."""
         if not items:
             return '<div class="empty-state">Nothing here.</div>'
         rows = []
@@ -1231,7 +1234,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             flag = (' <span class="badge person" title="No agent may take this">a person must do this</span>'
                     if it["persons_only"] and it["kind"] != "notice" else "")
             rows.append(f'<tr><td style="white-space:nowrap">{self._ki(it["kind"])} <span class="key">{self._key(it["id"])}'
-                        f'</span></td><td><a href="/items/{it["id"]}">{e(it["title"])}</a>{self._urgency(it)}{flag}{note}{reason}</td>'
+                        f'</span></td><td><a href="/items/{it["id"]}">{e(self.hub.engine.what(it))}</a>{self._urgency(it)}{flag}{note}{reason}</td>'
                         f'<td><a href="{e(self.run_href(it["run_id"]))}">{e(it.get("run_title", ""))}</a></td>'
                         f'<td>{e(self._role_words(it["role"]))}</td><td>{self.holder_html(it) if it["kind"] != "notice" else ""}</td>'
                         f'<td>{self._item_loz(it)}</td><td class="muted" style="white-space:nowrap">'
