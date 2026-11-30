@@ -166,6 +166,16 @@ def test_conditions_read_as_sentences():
     assert expr.words("review.outcome in ['approve', 'approve-with-changes']") == \
         "outcome is one of approve or approve with changes"
     assert expr.words("((") == "a condition is met"
+    # a value as its field says it, one path's several values at once, a negation turned round, a value given or not
+    said = {"record.status": {"approved": "Approved", "obsolete": "Made obsolete"}}
+    value = lambda path, v: said.get(path, {}).get(v)  # noqa: E731
+    assert expr.words("record.status == 'approved' or record.status == 'obsolete'", value=value) == \
+        "status is Approved or Made obsolete"
+    assert expr.words("record.status in ['approved', 'draft']", value=value) == "status is one of Approved or draft"
+    assert expr.words("not (count(record.reports.*) > 0)") == "the number of reports is at most 0"
+    assert expr.words("not (not hold.ok)") == "ok"
+    given = lambda path: path == "record.fda_report"  # noqa: E731
+    assert expr.words("not record.fda_report and record.urgent", given=given) == "fda report is empty and urgent"
 
 
 def test_run_and_track_pages_speak_plainly(worked, server):  # noqa: F811

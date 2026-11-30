@@ -2528,7 +2528,8 @@ class RecordPages:
         sigs = hub.signatures(me, ref)
 
         def row(s):
-            decided = (f' <span class="loz">{e(self._signed_outcome(s))}</span> '
+            # the decision signed, in its own words as the work says it ("decided <b>Approve</b>"), never a tag
+            decided = (f' · decided <b>{e(self._signed_outcome(s))}</b> '
                        f'<a href="{e(self.run_href(s["run"]))}">in the work</a>' if s.get("outcome") else "")
             # what the signature covers, tied to what was signed: this version, or the one signed and what changed
             # after it ("Signed version 3, before Lines changed")

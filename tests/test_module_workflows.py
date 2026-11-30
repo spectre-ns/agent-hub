@@ -206,7 +206,11 @@ def test_the_signer_reads_the_record_and_what_changed_and_each_pass_says_how_the
     assert "pass 3" not in status
     hist = call(server, "GET", f"/records/{ref}?tab=history", token(hub, "rana"))[1]
     assert "Body: Use the yellow bin. → <b>Use the yellow bin by the sink.</b>" in hist
-    assert "Say where the bins are" in hist and "Control a document, pass 2" in hist  # decisions, by pass
+    assert "Say where the bins are" in hist and "Control a document, 2nd time" in hist  # decisions, by which time
+    assert ", pass " not in hist and "<th>Pass</th>" not in hist
+    from practicehub.web.server import App  # the work's own heading says which time the same way
+    wf = hub.workflow(third["workflow_id"], third["version"])[0]
+    assert App(hub, dev=False)._run_heading(hub.member("rana"), third, wf).endswith(", 3rd time")
     assert "Changed by the Control a document workflow" in hist and ">module:dms<" not in hist
     assert "<summary>Raw</summary>" in hist
 
