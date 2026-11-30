@@ -7679,6 +7679,84 @@ def test_record_update_appends_one_entry_per_pass_and_never_an_empty_one():
     assert any("append is a table" in p for p in exc.value.problems)
 
 
+def test_an_update_that_only_clears_what_the_record_never_had_changes_nothing_and_is_not_told(quality):
+    """Rule: a workflow's record.update that would only clear values the record does not hold (a review approved
+    that was never sent back clears why it was sent back) changes nothing: no new version, and neither the move that
+    ran it on the record's page nor its history tells it. Clearing a value the record holds is a change, made and
+    told."""
+    from test_qms import open_run
+    hub = quality
+    hub.authz.write([("role:top-management", "assignee", member_ref("noor"))])
+    rana, noor = M(hub, "rana"), M(hub, "noor")
+    today = hub.engine.now().date().isoformat()
+
+    def held(title):
+        r = hub.create_record(rana, "ManagementReview", {
+            "title": title, "period_from": "2026-01-01", "period_through": "2026-06-30",
+            "inputs": [{"topic": "feedback", "summary": "Good."}],
+            "outputs": [{"decision": "Hire a second auditor", "kind": "resources"}]})
+        ref = f"ManagementReview/{r['id']}"
+        hub.update_record(rana, ref, {"status": "held", "held_on": today, "attendees": ["rana", "noor"]})
+        return ref
+
+    def decide(ref, outcome, comment=""):
+        g = item_for(hub, open_run(hub, "qms-management-review", ref), "approve")
+        hub.engine.claim(noor, g)
+        hub.engine.decide(noor, g, outcome, comment)
+
+    def version(ref):
+        return int(hub.records.read(*ref.split("/"))["meta"]["versionId"])
+
+    def told(ref):  # what each move ran, on the record's page and in its history
+        page = [s["title"] for m in hub.record_activity(rana, ref) for s in m["ran"]]
+        history = [s["title"] for st in hub.record_journey(rana, ref)["stages"] for m in st["moves"]
+                   for s in m["steps"]]
+        return page, history
+
+    clear = "No longer returned"
+    ref = held("Never sent back")
+    before = version(ref)
+    decide(ref, "approve")
+    rec = hub.records.read(*ref.split("/"))
+    assert rec["status"] == "approved" and not rec.get("returned_because")
+    assert version(ref) == before + 1  # the move, and nothing more
+    page, history = told(ref)
+    assert clear not in page and clear not in history
+    # sent back, prepared and held again, then approved: the reason it was sent back is cleared, and that is told
+    ref = held("Sent back once")
+    decide(ref, "return", "Say who the auditor reports to")
+    assert hub.records.read(*ref.split("/"))["returned_because"] == "Say who the auditor reports to"
+    hub.update_record(rana, ref, {"status": "held"})
+    before = version(ref)
+    decide(ref, "approve")
+    rec = hub.records.read(*ref.split("/"))
+    assert rec["status"] == "approved" and not rec.get("returned_because") and version(ref) == before + 2
+    page, history = told(ref)
+    assert clear in page and clear in history
+
+
+def test_who_did_a_step_is_named_in_a_sentence_and_stays_their_id_where_it_is_the_value(hub):
+    """Rule: ``{{<step>.by}}`` inside a sentence a workflow writes on a record ("{{run.today}}, {{review.by}}: ...",
+    a CAPA's actions, a design review) names that member the way a reader knows them, as the engine renders every
+    step's params. Where it is the value itself, sits only beside other placeholders, or is part of a reference
+    (``Practitioner/{{sign.by}}``), it stays the member's id, as a member field or a reference needs."""
+    from practicehub.workflows import render
+    ctx = {"review": {"by": "ines", "comment": "Fine."}, "sign": {"by": "omar"}, "run": {"today": "2026-11-30"}}
+    names = {"ines": "Ines Doucet", "omar": "Omar Haddad"}.get
+    assert render("{{run.today}}, {{review.by}}: {{review.comment}}", ctx, names) == "2026-11-30, Ines Doucet: Fine."
+    assert render("{{review.by}}", ctx, names) == "ines"
+    assert render("{{review.by}}{{sign.by}}", ctx, names) == "inesomar"
+    assert render("Practitioner/{{sign.by}}", ctx, names) == "Practitioner/omar"
+    assert render({"owner": "{{review.by}}", "notes": ["Checked by {{sign.by}}."]}, ctx, names) == {
+        "owner": "ines", "notes": ["Checked by Omar Haddad."]}
+    assert render("Checked by {{sign.by}}.", ctx) == "Checked by omar."  # given no names: as it was
+    assert render("Due {{run.today + 1d}}, {{review.comment}}", ctx, names) == "Due 2026-12-01, Fine."
+    # the engine renders a step's params so, by the member's name; one it does not know stays as it is
+    said = hub.engine._render({"note": "{{act.by}}: done", "owner": "{{act.by}}"}, {"act": {"by": "rana"}})
+    assert said == {"note": f"{M(hub, 'rana')['name']}: done", "owner": "rana"}
+    assert hub.engine._render("{{act.by}}: done", {"act": {"by": "nobody"}}) == "nobody: done"
+
+
 def test_work_nobody_may_take_is_never_blocked_unseen(hub):
     """An open task or decision whose role is held, but only by people separation of duties keeps out of it, is
     reported with each of them and why (``blocked_holders``); a notice, work with no role, and work someone may take

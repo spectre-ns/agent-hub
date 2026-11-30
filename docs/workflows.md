@@ -600,7 +600,12 @@ move. dms-read-signed is the example: a reader who signs a document completes th
 
 `{{path}}` in params is filled from the run: `run.record`, `run.subject`, `input.<name>`, `<work>.<field>`,
 `<work>.by`, `<work>.outcome` (the edge chosen) and `record` (the record as it is now). Values are substituted as data
-and never evaluated.
+and never evaluated. `{{<work>.by}}` inside a sentence (`"{{run.today}}, {{review.by}}: approved"`) is the member's
+name, as a reader knows them; where it is the whole value, sits only beside other placeholders, or is part of a
+reference (`Practitioner/{{sign.by}}`), it is the member's id, as a member field or a reference needs.
+
+A `record.update` whose `set` only clears values the record does not hold (a reason it was sent back, on a record
+never sent back) changes nothing: it makes no new version, and the move that ran it does not list it.
 
 An automation with `for_each = "{{record.documents}}"` runs its action once per item of the list, in order, all or
 nothing; `{{each}}` is the item and `each_record` the record it points at. `where = "each_record.status ==

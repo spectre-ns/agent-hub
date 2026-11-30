@@ -285,6 +285,8 @@ class _Journey:
                     hidden += 1
                     continue
                 output = (run.get("ctx") or {}).get(sid)
+                if status == "done" and isinstance(output, dict) and output.get("unchanged"):
+                    continue  # it changed nothing (``act_record_update``): nothing to tell, as on the record's page
                 started = hub._started_by_step(self.viewer, run, output, _action(wf, sid))
                 msg = hub._message_of(self.viewer, output) or {}
                 message = msg.get("status")
@@ -539,6 +541,9 @@ class _Journey:
         st = (run.get("steps") or {}).get(sid) or {}
         state = st.get("state")
         running = run.get("status") == "running"
+        # work left undone when its run ended: stopped only when the run was; a run that ran its course (the record
+        # moved on another way) no longer needed it
+        undone = "withdrawn" if run.get("status") == "completed" else "cancelled"
         if state in (None, "pending") or not evs and state == "skipped":
             return
         skipped = next((e for e in evs if e["action"] == "step.skipped"), None)
@@ -589,7 +594,9 @@ class _Journey:
                      "problems": [str(p) for p in (r.get("data") or {}).get("problems") or []]}
                     for n, r in enumerate(e for e in evs if e["action"] == "item.answer_refused")]}
         if step.kind in ("task", "gate"):
-            done = next((e for e in reversed(evs) if e["action"] in ("item.completed", "gate.decided")), None)
+            # a task done by the move it asked for says step.done, its mover the one who did it
+            done = next((e for e in reversed(evs) if e["action"] in ("item.completed", "gate.decided", "step.done")),
+                        None)
             if state == "done" and done is not None:
                 data = done.get("data") or {}
                 outcome = (data.get("output") or {}).get("outcome")
@@ -608,7 +615,7 @@ class _Journey:
             elif withdrawn is not None:
                 line.update(status="withdrawn", done_at=withdrawn["at"])
             elif not running:
-                line.update(status="cancelled")
+                line.update(status=undone)
             else:
                 # where the work is now is the item's to say: handed on, it is no longer for the role the step names
                 mine = item if (item or {}).get("step_id") == sid else {}
@@ -646,7 +653,7 @@ class _Journey:
             elif state == "failed":
                 line.update(status="failed", error=None if withheld else st.get("error"))
             else:
-                line.update(status="waiting" if running else "cancelled")
+                line.update(status="waiting" if running else undone)
         else:  # an automated state's own work
             line["by"] = {"name": "", "kind": "automatic"}
             if state == "done":
@@ -654,7 +661,7 @@ class _Journey:
             elif state == "failed":
                 line.update(status="failed", error=None if withheld else st.get("error"))
             elif state in _GOING:
-                line.update(status=state if running else "cancelled")
+                line.update(status=state if running else undone)
                 self.busy = self.busy or running
             else:
                 return

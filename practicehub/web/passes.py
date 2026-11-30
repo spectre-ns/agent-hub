@@ -363,6 +363,8 @@ class PassPages:
                     said.append(f"<li>{e(f['label'])} set to <b>{short(new)}</b></li>")
                 else:
                     said.append(f"<li>{e(f['label'])}: {short(old)} → <b>{short(new)}</b></li>")
+            if prev is not None and not said and not v.get("comment"):
+                continue  # a version that changed nothing this reader sees (a value cleared that was never set) says nothing
             what = "Made" if prev is None else "Changed"
             note = f'<p class="muted">“{e(v["comment"])}”</p>' if v.get("comment") else ""
             body = (f'<ul class="plain">{"".join(said)}</ul>' if said
