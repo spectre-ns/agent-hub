@@ -122,6 +122,7 @@ label = "Report to the FDA"
 type = "choice"
 choices = ["none", "fda-30", "fda-5"]
 labels = { none = "Not reportable", "fda-30" = "30-day report (803.50)", "fda-5" = "5-day report (803.53)" }
+by = "move"
 
 [[field]]
 name = "ca_report"
@@ -129,12 +130,14 @@ label = "Report to Health Canada"
 type = "choice"
 choices = ["none", "hc-10", "hc-30"]
 labels = { none = "Not reportable", "hc-10" = "10-day report (death or serious deterioration)", "hc-30" = "30-day report (could cause one if it recurred)" }
+by = "move"
 
 [[field]]
 name = "reportability_reason"
 label = "Why"
 type = "text"
 help = "why it is or is not reportable to each: what the device did or may have done, and the harm"
+by = "move"
 
 [[field]]
 name = "reportability_by"

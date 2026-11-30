@@ -707,10 +707,12 @@ color:var(--subtle)}.col>header .col-name{font-size:14px;line-height:20px;color:
 .wf-row.sel .hit{fill:var(--selected-bg);stroke:var(--brand)}.wf-head:focus-visible .hit,.wf-row:focus-visible .hit{stroke:var(--brand);stroke-width:2}
 .wf-node :focus,.wf-node:focus{outline:none}
 .wf-node .ki-box{fill:var(--ki-automation)}.wf-node .ki-box.k-task{fill:var(--ki-task)}.wf-node .ki-box.k-gate{fill:var(--ki-gate)}
-.wf-node text.ki-t{fill:#fff;font-size:10px;font-weight:700}.wf-node text.ai-t2{fill:var(--subtle);font-size:10px;font-weight:700}
+.wf-node text.ki-t{fill:#fff;font-size:10px;font-weight:700}
+.wf-node .ai{fill:var(--discovery-bg)}.wf-node text.ai-t{fill:var(--discovery-fg);font-size:9px;font-weight:800}
 .wf-handle{fill:var(--surface);stroke:var(--brand);stroke-width:1.6;cursor:crosshair}.wf-handle:hover{fill:var(--brand)}
 .wf-elabel{cursor:pointer}.wf-elabel rect{fill:var(--surface);stroke:var(--border-bold)}
 .wf-elabel text{fill:var(--fg);font:600 11px system-ui,sans-serif}.wf-elabel.muted text{fill:var(--subtle);font-weight:500}
+.wf-elabel.alt rect{stroke-dasharray:4 3}.wf-elabel.alt text{font-weight:500}
 .wf-elabel.muted,.wf-elabel.fail{cursor:default}.wf-elabel.fail rect{stroke:var(--danger)}.wf-elabel.fail text{fill:var(--danger)}
 .wf-elabel.sel rect,.wf-elabel:focus-visible rect{stroke:var(--brand);stroke-width:2;fill:var(--selected-bg)}.wf-elabel:focus{outline:none}
 .wf-drag{pointer-events:none}
@@ -980,7 +982,45 @@ function sv(tag, attrs, text) {
   if (text !== undefined) n.textContent = text;
   return n;
 }
-const clip = (t, n) => (t.length > n ? t.slice(0, n - 1) + "…" : t);
+let measureCtx;
+function textWidth(t, font) {  // as the browser draws it (a canvas measures it), else a fair guess
+  if (measureCtx === undefined) { try { measureCtx = document.createElement("canvas").getContext("2d"); } catch (e) { measureCtx = null; } }
+  if (!measureCtx) return String(t).length * 6.6;
+  measureCtx.font = font;
+  return measureCtx.measureText(String(t)).width;
+}
+// a text too long for its place is cut after the last whole word that fits, never in the middle of one (unless a
+// single word is longer than the place); the whole of it is in the box's title
+function fit(t, w, font) {  // the whole words of t that fit in w pixels, with … when some are left out
+  t = String(t == null ? "" : t);
+  if (textWidth(t, font) <= w) return t;
+  const words = t.split(/\s+/);
+  let out = "";
+  for (const word of words) {
+    const next = out ? out + " " + word : word;
+    if (textWidth(next + "…", font) > w) break;
+    out = next;
+  }
+  if (!out) {  // one word longer than the place: only then is a word cut
+    out = words[0];
+    while (out.length > 1 && textWidth(out + "…", font) > w) out = out.slice(0, -1);
+  }
+  return out.replace(/[\s·,;:—–-]+$/, "") + "…";
+}
+function wrapText(t, w, font, max) {  // t in lines of whole words, at most max of them (the last shortened if need be)
+  const words = String(t == null ? "" : t).split(/\s+/).filter(Boolean), lines = [];
+  let cur = "";
+  for (let i = 0; i < words.length; i++) {
+    const next = cur ? cur + " " + words[i] : words[i];
+    if (!cur || textWidth(next, font) <= w) { cur = next; continue; }
+    lines.push(cur);
+    if (lines.length === max - 1) { cur = words.slice(i).join(" "); break; }
+    cur = words[i];
+  }
+  if (cur || !lines.length) lines.push(fit(cur, w, font));
+  return lines;
+}
+const FONT = (size, weight) => `${weight} ${size}px system-ui, sans-serif`;
 
 // ------------------------------------------------------------------ workflow diagram
 function columns(steps) {
@@ -1040,9 +1080,9 @@ function drawFlow(svg, data, opts) {
     g.append(sv("rect", { x, y, width: W, height: H, rx: 7, class: "box" }));
     g.append(sv("rect", { x, y: y + 6, width: 4, height: H - 12, rx: 2, class: "bar" }));
     const kind = (s.kind === "gate" ? "decision" : s.kind).toUpperCase();
-    g.append(sv("text", { x: x + 14, y: y + 18, class: "k" }, clip(kind + " · " + (s.role || s.action || ""), 30)));
-    g.append(sv("text", { x: x + 14, y: y + 36 }, clip(s.title || s.id, 26)));
-    g.append(sv("text", { x: x + 14, y: y + 52, class: "s" }, st ? st : (s.when ? clip(s.when, 28) : s.timing ? clip(s.timing, 28) : s.id)));
+    g.append(sv("text", { x: x + 14, y: y + 18, class: "k" }, fit(kind + " · " + (s.role || s.action || ""), W - 22 - (s.agents_may ? 34 : 0), FONT(10, 700))));
+    g.append(sv("text", { x: x + 14, y: y + 36 }, fit(s.title || s.id, W - 22, FONT(12, 600))));
+    g.append(sv("text", { x: x + 14, y: y + 52, class: "s" }, st ? st : fit(s.when || s.timing || s.id, W - 22, FONT(11, 500))));
     if (s.agents_may) {
       g.append(sv("rect", { x: x + W - 30, y: y + 7, width: 22, height: 14, rx: 3, class: "ai" }));
       g.append(sv("text", { x: x + W - 25, y: y + 18, class: "ai-t" }, "AI"));
@@ -1696,7 +1736,15 @@ function editor(root) {
   const outOf = (sid) => wf.edge.filter((e) => e.from === sid);
   const automated = (s) => s.work.length > 0 && s.work.every((w) => w.kind === "automation" || w.kind === "wait");
   const kindOf = (type, o) => (type === "do" ? "automation" : o.kind || "task");
-  const agentsMay = (o, kind) => (kind === "task" || kind === "gate") && !o.persons_only && !(kind === "gate" && o.signer === "person");
+  // work an agent of this hub could take, as the hub says (Engine.agents_could: an agent holds the role, and may take
+  // on the risk and the skill); before the hub has said, what the work's own words allow
+  let agentWork = Array.isArray(boot.agent_work) ? new Set(boot.agent_work) : null;
+  const agentsMay = (o, kind) => (agentWork ? agentWork.has(o.id) : (kind === "task" || kind === "gate") && !o.persons_only
+    && !(kind === "gate" && o.signer === "person"));
+  // an automation that only sends the record elsewhere when its condition holds (a diversion with no action or
+  // block): no stop of its own. On where the record enters, it is a way in to its state; on an edge, a way the edge
+  // may go instead
+  const routeOnly = (a) => !!a.to && !a.action && !a.block;
   const dur = (d) => { const m = /^(\d+)([mhdw])$/.exec(String(d || "").trim()); if (!m) return String(d || "");
     return `${m[1]} ${{ m: "minute", h: "hour", d: "day", w: "week" }[m[2]]}${m[1] === "1" ? "" : "s"}`; };
   const timingOf = (s) => [s.for ? "waits " + dur(s.for) : "", s.at ? "waits until a set time" : "",
@@ -1706,28 +1754,63 @@ function editor(root) {
   // ---- the states, as the workflow's page shows them, each part a button that selects it
   function choose(type, obj, owner) { sel = obj ? { type, obj, owner } : null; redraw(); renderPanel(); }
   // ---- the workflow as a graph: each state a box with its work, each automation a box of its own on the way (it is
-  // a stop the record passes through), each way out an arrow, named on its first leg. Select anything to change it;
-  // drag from a state's handle onto another state to add a way out between them.
-  const SW = 230, AW = 180, AH = 46, GX = 28, GY = 58, PAD = 20, LINE = 19, LANE = 16;
+  // a stop the record passes through), each way out an arrow, named on its first leg. An automation that only sends
+  // the record elsewhere is no stop: on an edge it is an arrow of its own (named by its title), and where a record
+  // enters by one it is said on the state it enters. Select anything to change it; drag from a state's handle onto
+  // another state to add a way out between them.
+  const SW = 236, AW = 200, AH = 46, GX = 28, GY = 58, PAD = 20, LINE = 19, LINE2 = 32, LANE = 16;
+  const W_FONT = FONT(12, 500), S_FONT = FONT(11, 500), N_FONT = FONT(13, 600), B_FONT = FONT(12, 600), L_FONT = FONT(11, 600);
+  function workLines(w, kind, room) {  // a work's title and who does it: one line when they fit, else two
+    const who = kind === "task" || kind === "gate" ? (w.role ? roleName(w.role) : "") : kind === "wait" ? timingOf(w) || "waits" : "";
+    const one = stepTitle(w) + (who ? " · " + who : "");
+    if (textWidth(one, W_FONT) <= room) return [{ t: one }];
+    if (!who) return wrapText(stepTitle(w), room, W_FONT, 2).map((t) => ({ t }));
+    return [{ t: fit(stepTitle(w), room, W_FONT) }, { t: fit(who, room, S_FONT), s: true }];
+  }
+  const doKind = (a) => a.block ? ((cat.blocks || {})[a.block] || {}).title || "a block" : a.action || "automation";
+  const inWords = (a) => wrapText("↳ enters here when " + said(a.when), SW - 22, S_FONT, 2);
   function nodes() {
     const ns = new Map(), add = (n) => (ns.set(n.id, n), n);
+    const entries = new Map(), diverts = [];
+    for (const a of wf.start.do) if (routeOnly(a) && stateById(a.to)) (entries.get(a.to) || entries.set(a.to, []).get(a.to)).push(a);
     add({ id: "@start", kind: "start", obj: wf.start, w: 96, h: 40 });
-    for (const s of wf.state) add({ id: "s:" + s.id, kind: "state", obj: s, w: SW, h: 52 + LINE * Math.max(1, s.work.length) });
+    for (const s of wf.state) {
+      const ins = entries.get(s.id) || [], inLines = ins.map(inWords);
+      const rows = s.work.map((w) => {
+        const kind = kindOf("work", w), ai = agentsMay(w, kind);
+        const lines = workLines(w, kind, SW - 29 - (ai ? 40 : 10));
+        return { w, kind, ai, lines, h: lines.length > 1 ? LINE2 : LINE };
+      });
+      const h = 38 + inLines.reduce((t, l) => t + LINE + 13 * (l.length - 1), 0)
+        + (rows.length ? rows.reduce((t, r) => t + r.h, 0) : LINE) + 14;
+      add({ id: "s:" + s.id, kind: "state", obj: s, w: SW, h, rows, ins, inLines });
+    }
     const chains = [];
     const chain = (e, type, from) => {
-      const ids = [from];
-      e.do.forEach((a, i) => { add({ id: `a:${type}:${wf.edge.indexOf(e)}:${i}`, kind: "do", obj: a, owner: e, w: AW, h: AH }); ids.push(`a:${type}:${wf.edge.indexOf(e)}:${i}`); });
+      const ids = [from], at = type === "start" ? "start" : wf.edge.indexOf(e);
+      e.do.forEach((a, i) => {
+        if (routeOnly(a)) {  // drawn from the stop before it (where what it reads was done), never a stop itself
+          if (type !== "start" && stateById(a.to)) diverts.push({ a, e, from: ids[ids.length - 1], to: "s:" + a.to });
+          return;
+        }
+        const id = `a:${type}:${at}:${i}`;
+        // its title in whole words on up to three lines, and when it runs (or what does it) on up to two
+        const tl = wrapText(stepTitle(a), AW - 46, B_FONT, 3), sl = wrapText(a.when ? "only when " + said(a.when) : doKind(a), AW - 46, S_FONT, 2);
+        add({ id, kind: "do", obj: a, owner: e, w: AW, h: AH + 15 * (tl.length - 1) + 13 * (sl.length - 1), tl, sl });
+        ids.push(id);
+      });
       if (e.to && stateById(e.to)) ids.push("s:" + e.to);
       chains.push({ e, type, ids });
     };
     chain(wf.start, "start", "@start");
     for (const e of wf.edge) if (stateById(e.from)) chain(e, "edge", "s:" + e.from);
-    return { ns, chains };
+    return { ns, chains, diverts };
   }
-  function layout(ns, chains) {
+  function layout(ns, chains, diverts) {
     const out = new Map([...ns.keys()].map((k) => [k, []]));
     const link = (a, b) => { if (a !== b && out.has(a) && out.has(b)) out.get(a).push(b); };
     for (const c of chains) for (let i = 1; i < c.ids.length; i++) link(c.ids[i - 1], c.ids[i]);
+    for (const d of diverts) link(d.from, d.to);
     for (const n of ns.values()) if (n.kind === "do") { if (n.obj.to && stateById(n.obj.to)) link(n.id, "s:" + n.obj.to); if (n.obj.on_fail && stateById(n.obj.on_fail)) link(n.id, "s:" + n.obj.on_fail); }
     // the ways back (to a state already on the path) are not counted: what is left is drawn left to right
     const back = new Set(), seen = new Set(), stack = new Set(), order = [];
@@ -1762,10 +1845,41 @@ function editor(root) {
   function redraw() {
     canvas.textContent = "";
     if (!wf) return;
-    const { ns, chains } = nodes(), { back, width, height } = layout(ns, chains);
-    let lanes = 0;
-    const backs = chains.reduce((t, c) => t + c.ids.filter((v, i) => i && back.has(c.ids[i - 1] + ">" + v)).length, 0);
-    const Wd = width + backs * LANE + (backs ? 90 : 0), H = height;
+    const { ns, chains, diverts } = nodes(), { back, width, height } = layout(ns, chains, diverts);
+    const lanes = { left: 0, right: 0 };
+    const sends = [...ns.values()].filter((n) => n.kind === "do").flatMap((n) => [n.obj.to, n.obj.on_fail]
+      .filter((t) => t && stateById(t)).map((t) => n.id + ">s:" + t));
+    // a forward arrow drawn straight would run under a box between its ends (a way that skips the automations
+    // another way between the same states goes through): it goes round, in a lane of its own like a way back
+    const bez = (x1, y1, x2, y2, c, t) => { const u = 1 - t;
+      return [u * u * u * x1 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x2,
+        u * u * u * y1 + 3 * u * u * t * (y1 + c) + 3 * u * t * t * (y2 - c) + t * t * t * y2]; };
+    const straight = (A, B) => { const x1 = A.x + A.w / 2, y1 = A.y + A.h, x2 = B.x + B.w / 2, y2 = B.y - 2;
+      return [x1, y1, x2, y2, Math.max(20, (y2 - y1) / 2)]; };
+    const blocked = (a, b) => {
+      const A = ns.get(a), B = ns.get(b), [x1, y1, x2, y2, c] = straight(A, B);
+      if (y2 <= y1) return false;
+      for (let i = 1; i < 24; i++) {
+        const [x, y] = bez(x1, y1, x2, y2, c, i / 24);
+        for (const n of ns.values()) if (n !== A && n !== B && x > n.x - 4 && x < n.x + n.w + 4 && y > n.y - 4 && y < n.y + n.h + 4) return true;
+      }
+      return false;
+    };
+    const legs = [...chains.flatMap((c) => c.ids.slice(1).map((v, i) => [c.ids[i], v])), ...diverts.map((d) => [d.from, d.to]),
+      ...sends.map((k) => k.split(">"))];
+    // a way drawn round goes on the side where its way out and in crosses fewer boxes beside its ends (the right
+    // when it is even)
+    const beside = (n, side) => [...ns.values()].filter((m) => m !== n && m.y < n.y + n.h / 2 + 8 && m.y + m.h > n.y + n.h / 2 - 8
+      && (side === "left" ? m.x < n.x : m.x > n.x)).length;
+    const sideOf = new Map();
+    for (const [a, b] of legs) if (back.has(a + ">" + b) || blocked(a, b)) {
+      const A = ns.get(a), B = ns.get(b);
+      sideOf.set(a + ">" + b, beside(A, "left") + beside(B, "left") < beside(A, "right") + beside(B, "right") ? "left" : "right");
+    }
+    const count = (side) => legs.filter(([a, b]) => sideOf.get(a + ">" + b) === side).length;
+    const nl = count("left"), nr = count("right"), off = nl ? nl * LANE + 60 : 0;
+    if (off) for (const n of ns.values()) n.x += off;  // room on the left for its lanes
+    const Wd = off + width + nr * LANE + (nr ? 90 : 0), H = height;
     const svg = sv("svg", { class: "wf-graph", viewBox: `0 0 ${Wd} ${H}`, width: Wd, height: H,
       role: "group", "aria-label": "The workflow as a graph: its states, the automations on the way, and the ways out" });
     const mid = "wfa" + (++flowSeq), defs = sv("defs");
@@ -1786,17 +1900,21 @@ function editor(root) {
     function arrow(a, b, o) {  // from node a to node b: forward left to right, a way back under everything
       const A = ns.get(a), B = ns.get(b);
       let d, lx, ly;
-      if (o.back) {  // up a lane of its own on the right, into the side of the state it goes back to
-        const x = width + 8 + LANE * lanes++, y1 = A.y + A.h / 2, y2 = B.y + B.h / 2 + 8, x1 = A.x + A.w, x2 = B.x + B.w + 2;
-        d = `M${x1} ${y1}H${x - 8}Q${x} ${y1} ${x} ${y1 - 8}V${y2 + 8}Q${x} ${y2} ${x - 8} ${y2}H${x2}`;
-        lx = x; ly = (y1 + y2) / 2;
+      const side = sideOf.get(a + ">" + b);
+      if (side) {  // a lane of its own at the side: up into the state it goes back to, or down round the boxes between
+        const k = lanes[side]++, L = side === "left", s = L ? -1 : 1;
+        const x = L ? off + PAD - 12 - LANE * k : off + width + 8 + LANE * k;
+        const y1 = A.y + A.h / 2 + (o.back ? 0 : 6), y2 = B.y + B.h / 2 + (o.back ? 8 : -6), v = y2 < y1 ? -8 : 8;
+        const x1 = L ? A.x : A.x + A.w, x2 = L ? B.x - 2 : B.x + B.w + 2;
+        d = `M${x1} ${y1}H${x - 8 * s}Q${x} ${y1} ${x} ${y1 + v}V${y2 - v}Q${x} ${y2} ${x - 8 * s} ${y2}H${x2}`;
+        lx = x;
+        ly = o.back ? (y1 + y2) / 2 : o.atEnd ? y2 - Math.min(36, (y2 - y1) / 2) : y1 + Math.min(36, (y2 - y1) / 2);
       } else {
-        const x1 = A.x + A.w / 2, y1 = A.y + A.h, x2 = B.x + B.w / 2, y2 = B.y - 2, c = Math.max(20, (y2 - y1) / 2);
+        const [x1, y1, x2, y2, c] = straight(A, B);
         d = `M${x1} ${y1}C${x1} ${y1 + c} ${x2} ${y2 - c} ${x2} ${y2}`;
         // its name in the gap under where it leaves (a point on the curve), never over a box further down
-        const near = Math.min(0.5, (GY * 0.8) / Math.max(1, y2 - y1)), t = o.atEnd ? 1 - near : near, u = 1 - t;  // or just above where it arrives
-        lx = u * u * u * x1 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x2;
-        ly = u * u * u * y1 + 3 * u * u * t * (y1 + c) + 3 * u * t * t * (y2 - c) + t * t * t * y2;
+        const near = Math.min(0.5, (GY * 0.8) / Math.max(1, y2 - y1));  // or just above where it arrives
+        [lx, ly] = bez(x1, y1, x2, y2, c, o.atEnd ? 1 - near : near);
       }
       const p = sv("path", { d, class: "fl-edge" + (o.cond ? " cond" : "") + (o.fail ? " fail" : "") + (o.sel ? " sel" : ""),
         "marker-end": `url(#${mid}${o.fail ? "-f" : o.sel ? "-s" : ""})` });
@@ -1807,11 +1925,11 @@ function editor(root) {
     const hits = (x, y, w) => placed.some((r) => Math.abs(r[0] - x) < (r[2] + w) / 2 + 4 && Math.abs(r[1] - y) < 22)
       || [...ns.values()].some((b) => x + w / 2 > b.x - 2 && x - w / 2 < b.x + b.w + 2 && y + 10 > b.y - 2 && y - 10 < b.y + b.h + 2);
     function label(x, y, text, o) {
-      const t = clip(text, 26), w = 16 + t.length * 6.8;
+      const t = fit(text, 210, L_FONT), w = 18 + textWidth(t, L_FONT);
       for (let i = 0; i < 12 && hits(x, y, w); i++) x += (i % 2 ? -1 : 1) * (i + 1) * (w / 2 + 6);  // beside, then the other side, wider
       x = Math.max(w / 2 + 2, Math.min(Wd - w / 2 - 2, x));
       placed.push([x, y, w]);
-      const g = sv("g", { class: "wf-elabel" + (o.sel ? " sel" : "") + (o.fail ? " fail" : "") + (o.muted ? " muted" : "") });
+      const g = sv("g", { class: "wf-elabel" + (o.sel ? " sel" : "") + (o.fail ? " fail" : "") + (o.muted ? " muted" : "") + (o.alt ? " alt" : "") });
       g.append(sv("title", {}, o.title || text));
       g.append(sv("rect", { x: x - w / 2, y: y - 10, width: w, height: 20, rx: 10 }));
       g.append(sv("text", { x, y: y + 4, "text-anchor": "middle" }, t));
@@ -1835,6 +1953,11 @@ function editor(root) {
         if (i === 1 && c.type !== "start") label(lx, ly, name, { sel: on, title: tip, pick: pickE });
       }
     }
+    for (const d of diverts) {  // a way the edge may go instead, when its condition holds
+      const on = isSel(d.a), [lx, ly] = arrow(d.from, d.to, { back: back.has(d.from + ">" + d.to), cond: true, sel: on, atEnd: true });
+      label(lx, ly, stepTitle(d.a), { alt: true, sel: on, pick: () => choose("do", d.a, d.e),
+        title: `${stepTitle(d.a)}: ${edgeName(d.e)} goes to ${stateName(d.a.to)} instead when ${said(d.a.when)}` });
+    }
     for (const n of ns.values()) if (n.kind === "do") {  // an automation that sends the record on, or back when it fails
       for (const [k, fail] of [["to", false], ["on_fail", true]]) {
         if (!n.obj[k] || !stateById(n.obj[k])) continue;
@@ -1849,13 +1972,13 @@ function editor(root) {
         g.append(sv("text", { x: n.w / 2, y: n.h / 2 + 4, "text-anchor": "middle" }, "Enters"));
         act(g, "Where a record enters", () => choose("start", wf.start));
       } else if (n.kind === "do") {
-        const a = n.obj, kind = a.block ? ((cat.blocks || {})[a.block] || {}).title || "a block" : a.action || "automation";
+        const a = n.obj, kind = doKind(a);
         g.append(sv("title", {}, `${stepTitle(a)} — done automatically (${kind})${a.when ? ", only when " + said(a.when) : ""}`));
         g.append(sv("rect", { width: n.w, height: n.h, rx: 8, class: "box" }));
         g.append(sv("rect", { x: 10, y: 13, width: 20, height: 20, rx: 3, class: "ki-box" }));
         g.append(sv("text", { x: 20, y: 27, "text-anchor": "middle", class: "ki-t" }, "A"));
-        g.append(sv("text", { x: 38, y: 20 }, clip(stepTitle(a), 21)));
-        g.append(sv("text", { x: 38, y: 36, class: "s" }, clip(a.when ? "only when " + said(a.when) : kind, 24)));
+        n.tl.forEach((t, i) => g.append(sv("text", { x: 38, y: 20 + 15 * i }, t)));
+        n.sl.forEach((t, i) => g.append(sv("text", { x: 38, y: 36 + 15 * (n.tl.length - 1) + 13 * i, class: "s" }, t)));
         act(g, "Automation: " + stepTitle(a), () => choose("do", a, n.owner));
       } else {
         const s = n.obj, tone = TONES[s.tone] || "default";
@@ -1865,24 +1988,40 @@ function editor(root) {
         g.append(sv("rect", { width: n.w, height: 6, rx: 3, class: "tone t-" + tone }));
         const head = sv("g", { class: "wf-head" });
         head.append(sv("rect", { x: 2, y: 8, width: n.w - 4, height: 26, rx: 3, class: "hit" }));
-        head.append(sv("text", { x: 12, y: 26, class: "name" }, clip(stateName(s.id), 26)));
-        head.append(sv("text", { x: n.w - 10, y: 26, class: "s", "text-anchor": "end" }, automated(s) ? "automated" : outOf(s.id).length ? "" : "ends here"));
+        const note = automated(s) ? "automated" : outOf(s.id).length ? "" : "ends here";
+        head.append(sv("text", { x: 12, y: 26, class: "name" }, fit(stateName(s.id), n.w - 24 - (note ? textWidth(note, S_FONT) + 8 : 0), N_FONT)));
+        head.append(sv("text", { x: n.w - 10, y: 26, class: "s", "text-anchor": "end" }, note));
         act(head, "State: " + stateName(s.id), () => choose("state", s));
         g.append(head);
-        if (!s.work.length) g.append(sv("text", { x: 12, y: 52, class: "s" }, "No work here: it waits"));
-        s.work.forEach((w, i) => {
-          const kind = kindOf("work", w), ki = kind === "gate" ? ["gate", "D"] : kind === "task" ? ["task", "T"] : ["automation", "A"];
-          const row = sv("g", { class: "wf-row" + (isSel(w) ? " sel" : ""), transform: `translate(0 ${38 + LINE * i})` });
-          row.append(sv("title", {}, stepTitle(w) + (timingOf(w) ? " — " + timingOf(w) : "")));
-          row.append(sv("rect", { x: 4, y: 0, width: n.w - 8, height: LINE - 1, rx: 3, class: "hit" }));
+        let y = 38;
+        n.ins.forEach((a, k) => {  // a record already further on enters here, when its condition holds
+          const lines = n.inLines[k], rh = LINE + 13 * (lines.length - 1);
+          const row = sv("g", { class: "wf-row wf-in" + (isSel(a) ? " sel" : ""), transform: `translate(0 ${y})` });
+          row.append(sv("title", {}, `${stepTitle(a)}: a record enters here when ${said(a.when)}`));
+          row.append(sv("rect", { x: 4, y: 0, width: n.w - 8, height: rh - 1, rx: 3, class: "hit" }));
+          lines.forEach((t, i) => row.append(sv("text", { x: i ? 22 : 12, y: 13 + 13 * i, class: "s" }, t)));
+          act(row, "Enters here: " + stepTitle(a), () => choose("do", a, wf.start));
+          g.append(row);
+          y += rh;
+        });
+        if (!s.work.length) g.append(sv("text", { x: 12, y: y + 14, class: "s" }, "No work here: it waits"));
+        for (const r of n.rows) {
+          const { w, kind } = r, ki = kind === "gate" ? ["gate", "D"] : kind === "task" ? ["task", "T"] : ["automation", "A"];
+          const row = sv("g", { class: "wf-row" + (isSel(w) ? " sel" : ""), transform: `translate(0 ${y})` });
+          row.append(sv("title", {}, stepTitle(w) + (w.role ? " · " + roleName(w.role) : "") + (timingOf(w) ? " — " + timingOf(w) : "")
+            + (r.ai ? " — an agent here could do it" : "")));
+          row.append(sv("rect", { x: 4, y: 0, width: n.w - 8, height: r.h - 1, rx: 3, class: "hit" }));
           row.append(sv("rect", { x: 10, y: 3, width: 13, height: 13, rx: 2, class: "ki-box k-" + ki[0] }));
           row.append(sv("text", { x: 16.5, y: 13, "text-anchor": "middle", class: "ki-t" }, ki[1]));
-          const who = kind === "task" || kind === "gate" ? (w.role ? roleName(w.role) : "") : kind === "wait" ? timingOf(w) || "waits" : "";
-          row.append(sv("text", { x: 29, y: 13, class: "w" }, clip(stepTitle(w) + (who ? " · " + who : ""), 30)));
-          if (agentsMay(w, kind)) row.append(sv("text", { x: n.w - 12, y: 13, class: "ai-t2", "text-anchor": "end" }, "AI"));
+          r.lines.forEach((l, i) => row.append(sv("text", { x: 29, y: 13 + 14 * i, class: l.s ? "s" : "w" }, l.t)));
+          if (r.ai) {
+            row.append(sv("rect", { x: n.w - 36, y: 2, width: 24, height: 14, rx: 3, class: "ai" }));
+            row.append(sv("text", { x: n.w - 24, y: 12.5, class: "ai-t", "text-anchor": "middle" }, "AI"));
+          }
           act(row, `${kind === "gate" ? "Decision" : kind === "task" ? "Task" : "Automation"}: ${stepTitle(w)}`, () => choose("work", w, s));
           g.append(row);
-        });
+          y += r.h;
+        }
         if (!ro) {
           const hd = sv("circle", { cx: n.w - 14, cy: n.h, r: 7, class: "wf-handle" });
           hd.append(sv("title", {}, "Drag onto a state to add a way out to it"));
@@ -1936,8 +2075,12 @@ function editor(root) {
       const res = await r.json();
       if (mine !== checking) return res;
       lastRes = res;
-      const fresh = Object.keys(res.words || {}).some((c) => words[c] !== res.words[c]);
+      let fresh = Object.keys(res.words || {}).some((c) => words[c] !== res.words[c]);
       words = Object.assign({}, words, res.words || {});
+      if (Array.isArray(res.agent_work) && (res.ok || res.agent_work.length)) {
+        const now = new Set(res.agent_work);
+        if (!agentWork || now.size !== agentWork.size || [...now].some((x) => !agentWork.has(x))) { agentWork = now; fresh = true; }
+      }
       if (fresh) { redraw(); for (const [n, get] of sayers) n.textContent = get(); }
       showProblems(res.problems || [res.error || "could not check"]);
       return res;

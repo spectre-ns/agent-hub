@@ -212,6 +212,55 @@ def test_a_complaint_closed_with_a_corrective_action_opens_one_raised_from_it(co
     assert capa["title"] == "From complaint: Mouthpiece cracked; no one hurt" and "cavity 3" in capa["problem"]
 
 
+def _page(hub, who, path):
+    """A page of the hub as ``who`` sees it."""
+    from practicehub.web.server import App
+    app, req = App(hub, dev=False), {"me": hub.member(who), "query": {}, "path": path}
+    if path.startswith("/workflows/"):
+        return app.page_workflow(req, path.split("/")[2])
+    if path.endswith("/new"):
+        return app.page_record_new(req, path.split("/")[2])
+    if path.endswith("/workflow"):
+        return app.page_record_workflow(req, *path.split("/")[2:4])
+    return {"/settings/practice": app.page_practice, "/modules": app.page_modules, "/settings": app.page_admin}[path](req)
+
+
+def test_a_complaint_is_made_with_what_was_reported_and_its_reportability_only_by_the_signed_decision(company):
+    hub = company
+    new = _page(hub, "ines", "/records/Complaint/new")
+    assert 'name="summary"' in new and 'name="description"' in new
+    for later in ("us_report", "ca_report", "reportability_reason", "report"):  # decided later, or the workflow's
+        assert f'name="{later}"' not in new, later
+    with _refused("Report to the FDA is given by the move that asks for it (Decide reportability)"):
+        _complaint(hub, _today(hub), us_report="none")
+    cut = _one(hub, "Complaint", summary="Mouthpiece cracked during a test; patient's lip cut")
+    with _refused("Why is given by the move that asks for it (Decide reportability)"):
+        hub.update_record(hub.member("omar"), cut, {"reportability_reason": "Not serious after all."})
+    rt = hub.record_type("Complaint")
+    assert [t["label"] for t in rt.lifecycle["transition"] if t["from"] == ["closing"] and t["to"] == "closed"] \
+        == ["Close", "Close, with a corrective action"]  # each edge its own move, in its own words
+    table = _page(hub, "omar", f"/records/{cut}/workflow")
+    table = table[table.index("Every move, in words"):]
+    assert "<td>Close</td>" in table and "<td>Close, with a corrective action</td>" in table
+
+
+def test_work_is_marked_for_an_agent_only_where_an_agent_here_could_take_it(company):
+    """The intake agent reads a complaint: its workflow marks that work for an agent. A CAPA's investigation lets an
+    agent do it, but no agent here holds its role with the skill, so nothing of it is marked."""
+    import json
+    import re
+    hub = company
+    boot = lambda page: json.loads(re.search(r'<script type="application/json" id="wf-boot">(.*?)</script>', page,
+                                             re.S).group(1))
+    complaint = _page(hub, "omar", "/workflows/md-complaint")
+    assert boot(complaint)["agent_work"] == ["read"]
+    assert "an agent may do it" in complaint and "an assistant may do it" not in complaint
+    capa = _page(hub, "omar", "/workflows/qms-capa")
+    assert boot(capa)["agent_work"] == [] and "an agent may do it" not in capa
+    wf = next(r["workflow"] for r in hub.workflows() if r["workflow"].id == "qms-capa")
+    assert [s.id for s in wf.steps if s.agents_may and s.kind == "task"]  # its steps let one; none here could
+
+
 # --------------------------------------------------------------------------------------------- the quality system
 def test_an_internal_audit_is_reported_by_its_lead_and_its_nonconformity_opens_a_capa_raised_from_it(company):
     """The demo's audit of complaint handling: led by Paul, in Ines's area; its minor nonconformity opened a CAPA, its
@@ -537,3 +586,20 @@ def test_a_company_on_the_pack_that_runs_the_wiki_gets_its_own_pages_not_a_clini
     doc = hub.read_record(hub.member("june"), sop)
     assert (doc["status"], doc["owner"]) == ("draft", "june")
     assert hub.track.verify()["ok"]
+
+
+
+def test_the_practice_says_it_is_an_overlay_on_its_pack_and_why_each_module_is_here(ironbound):
+    from practicehub import pack as packmod
+    hub = ironbound
+    assert (hub.pack.base, hub.pack.named_modules) == (PACK, {"wiki": "overlay", "wiki-sop": "overlay"})
+    why = packmod.module_reasons(hub.pack, hub.installed_modules())
+    assert why["plm"] == [("requires", PACK)] and why["wiki-sop"] == [("overlay", "ironbound")]
+    assert ("overlay", "ironbound") in why["wiki"] and ("module", "wiki-sop") in why["wiki"]
+    assert ("requires", PACK) in why["dms"] and ("module", "qms") in why["dms"]
+    practice = _page(hub, "omar", "/settings/practice")
+    assert "ironbound: a custom overlay on the medical-device pack" in practice
+    modules = practice[practice.index('id="practice-modules"'):]
+    assert "the ironbound overlay adds it" in modules and "the medical-device pack builds on it" in modules
+    assert "The ironbound overlay adds it" in _page(hub, "omar", "/modules")  # by each module it added
+    assert "a custom overlay on the medical-device pack" in _page(hub, "omar", "/settings")

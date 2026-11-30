@@ -2741,6 +2741,35 @@ class Engine:
                 return False, f"{capability} is not one of {member['name']}'s skills"
         return True, ""
 
+    def agents_could(self, step) -> bool:
+        """Whether an agent of this hub, as its members stand now, could take a step's work: the rules of
+        ``eligibility`` that one run does not decide. The step is a task or a decision that is not for people only,
+        not signed by a person, and (a decision) gives agents criteria; and an active agent with an active sponsor
+        holds its role, may take on its risk, has its skill (or its prompt block's capability) and may read the
+        records the work reads. What a run adds (who did the work before, an earlier step's data, a directive of its
+        subject) may still keep an agent from one item of it. What the workflow's pages mark as work an agent may do."""
+        if step.kind not in ("task", "gate") or not step.agents_may or not step.role or step.assign_to:
+            return False  # no role: one person's own work (assign_to), which nobody takes in their place
+        if step.persons_only or (step.kind == "gate" and (step.signer == "person" or not step.agent_criteria)):
+            return False
+        capability = step.skill
+        if step.block:
+            try:
+                capability = self.hub.block(step.block)[0].capability
+            except Exception:  # noqa: BLE001 - a block not approved yet: no agent can be given it
+                return False
+        if not capability:
+            return False
+        for m in self.hub.active_holders(step.role):
+            if m["kind"] != "agent" or RISK_ORDER[step.risk] > RISK_ORDER[m["profile"].get("max_risk", "low")]:
+                continue
+            sponsor = self.hub.db.members.get(m["sponsor"]) if m.get("sponsor") else None
+            if (sponsor and sponsor.get("status") == "active" and capability in m["profile"].get("skills", [])
+                    and all(self.hub.can(m, "reader", f"data_class:{c[7:]}") for c in step.context
+                            if c.startswith("record:"))):  # and it may read the records the work reads
+                return True
+        return False
+
     def _holders(self, role: str) -> list[str]:
         return [s.split(":", 1)[1] for (_, _, s) in self.hub.authz.read(obj=f"role:{role}", relation="assignee")]
 

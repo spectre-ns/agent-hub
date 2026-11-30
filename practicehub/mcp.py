@@ -372,7 +372,7 @@ def editable(rt: schema.RecordType) -> list[dict]:
     """The fields a caller writes: what a form edits (no workflow-only, lifecycle or file fields)."""
     return [f for f in rt.fields
             if (SIMPLE.fullmatch(f["path"]) or (NESTED.fullmatch(f["path"]) and f["type"] in (*SCALAR, "reference")))
-            and f.get("by") != "workflow" and f["type"] != "attachment"
+            and schema.written_by(rt, f) == "anyone" and f["type"] != "attachment"
             and not (rt.lifecycle and f["path"] == rt.lifecycle["path"])
             and not (f["type"] == "list" and any(g["path"] == f["path"] + ".*" for g in rt.fields))]
 

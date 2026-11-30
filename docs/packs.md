@@ -468,6 +468,30 @@ or a tool (only an import that brings a record in as it was), so it always names
 form, it is not asked for, and it is one value (not a list, not the state). The move's checks read the record as
 stamped, so a check can keep two moves apart, as above.
 
+A field a later step decides is given by the move that asks for it, never at create or in a plain edit (`by =
+"move"`):
+
+```toml
+[[field]]
+name = "us_report"
+label = "Report to the FDA"
+type = "choice"
+choices = ["none", "fda-30", "fda-5"]
+by = "move"                     # asked by "Decide reportability", which is signed
+
+[[lifecycle.transition]]
+from = ["reportability"]
+to = "investigation"
+asks = ["us_report"]
+sign = "Reportability decided"
+```
+
+Such a field is not on the create or the edit form (nor on a create or edit screen), and a new record or a plain edit
+that changes it is refused: only a move that asks for it (its `asks`, `requires` or screen) writes it, in that move's
+own write, so what a signed move decided stays as it was signed. A workflow step and an import may write it too. A
+move must ask for it, and it is not required. A field inside one a workflow writes (`reports.*` of a `by =
+"workflow"` list) is the workflow's: off every form as well.
+
 A signature may say who does not give it (`not_by`), by the record's own people: `record.editors` (whoever wrote the
 record as it stands), `record.<reference field>.editors` (whoever wrote a record it names) and `record.<member
 field>` (whoever that field names, one or a list):
