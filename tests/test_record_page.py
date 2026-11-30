@@ -598,6 +598,20 @@ def test_a_final_record_offers_reverse_it_and_the_form_holds_a_copy(hub, server)
     assert 'value="Consulting fees"' in form and 'value="120"' in form and html.escape(ref) in form
 
 
+def test_reverse_it_leaves_out_a_unique_keys_optional_fields(hub, server):
+    """A copy that reverses a record would repeat its unique key, and be refused as it: a key's fields that are not
+    required (a key from elsewhere, say) are left empty in the copy; the rest are copied."""
+    from test_rules import POSTING, _posted, _type
+    src = POSTING.replace('reverses = "reversal_of"\n', 'reverses = "reversal_of"\nunique = [["memo", "theirs"]]\n')
+    src += '[[field]]\nname = "theirs"\ntype = "string"\n'
+    _type(hub, src.replace('name = "memo"\ntype = "string"', 'name = "memo"\ntype = "string"\nrequired = true'),
+          "Posting")
+    ref = _posted(hub, M(hub, "dr-amara"), memo="Consulting fees", theirs="gl-0001")
+    amara = token(hub, "dr-amara")
+    form = call(server, "GET", f'/records/Posting/new?reversal_of={urllib.parse.quote(ref, safe="")}', amara)[1]
+    assert 'value="Consulting fees"' in form and 'value="120"' in form and "gl-0001" not in form
+
+
 def test_a_pin_behind_its_record_offers_use_version_m(hub, server):
     """A pinned reference shows the version it keeps; once its record has changed, the version now and a button that
     moves the pin on."""

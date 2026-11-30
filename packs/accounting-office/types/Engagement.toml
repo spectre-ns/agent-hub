@@ -58,6 +58,14 @@ choices = ["planned", "acceptance", "not-accepted", "drafting", "proposed", "ove
 required = true
 
 [[field]]
+name = "books_kept"
+label = "Where the books are kept"
+type = "choice"
+choices = ["here", "quickbooks-online", "xero", "sage-50", "other"]
+labels = { here = "Here, by the firm", quickbooks-online = "In the client's QuickBooks Online", xero = "In the client's Xero", sage-50 = "In the client's Sage 50", other = "In the client's own software" }
+help = "For bookkeeping: kept elsewhere, the client's books come in as files from their software, and months are not closed here"
+
+[[field]]
 name = "fee"
 label = "Fee (before HST)"
 type = "decimal"

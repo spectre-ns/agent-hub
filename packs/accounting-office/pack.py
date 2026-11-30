@@ -786,9 +786,10 @@ def _receipt_year(rc) -> int | None:
 
 def _placed(books, year):
     """What a T1 counts of a client's books for ``year``: from the entries posted in them, for a client whose books
-    are kept here (:func:`lib.ledger.placed_from_ledger`); otherwise from their statements and receipts
-    (:func:`_placed_books`)."""
-    if any(r.get("resourceType") == "Account" for r in books or ()):
+    are kept here (:func:`lib.ledger.placed_from_ledger`: their accounts stand for lines of the return); otherwise
+    from their statements and receipts (:func:`_placed_books`). Accounts imported from the client's own software
+    stand for no line of the return."""
+    if any(r.get("resourceType") == "Account" and r.get("category") for r in books or ()):
         return lib.ledger.placed_from_ledger(books, year)
     return _placed_books([r for r in books or () if r.get("resourceType") not in ("JournalEntry", "Account")],
                          year)
@@ -4201,7 +4202,7 @@ def _book_categories(hub, client_ref) -> list[str]:
     """For a client whose books are kept here, what a line of theirs may be placed on: each category one of their
     accounts in use stands for, and those not on a return (a transfer, GST/HST, personal, ask). None otherwise."""
     accounts = lib.ledger.accounts_of(hub, client_ref) if client_ref else []
-    if not accounts:
+    if not lib.ledger.keeps_books(hub, client_ref, accounts):
         return []
     have = {a["category"] for a in accounts if a.get("category") and a.get("status") == "active"}
     return [c for c in CATEGORIES if c in have or c in NOT_ON_RETURN]
@@ -4854,15 +4855,20 @@ BOOKS_ACTIONS = {"t1.statement_check": act_t1_statement_check,
                  "books.entry_check": lib.ledger.act_entry_check, "books.entry_returned": lib.ledger.act_entry_returned,
                  "books.entry_posted": lib.ledger.act_entry_posted, "books.month_open": lib.ledger.act_month_open,
                  "books.month_gather": lib.ledger.act_month_gather, "books.month_post": lib.ledger.act_month_post,
-                 "books.month_again": lib.ledger.act_month_again}
+                 "books.month_again": lib.ledger.act_month_again,
+                 "books.import_read": lib.importing.act_import_read,
+                 "books.import_mapped": lib.importing.act_import_mapped,
+                 "books.import_write": lib.importing.act_import_write,
+                 "books.export_make": lib.importing.act_export_make}
 BOOKS_PROVIDERS = {"t1-placed-before": prov_t1_placed_before}
 BOOKS_GUARDS = {"statement-categorise": guard_statement_categorise, "receipt-read": guard_receipt_read,
-                "receipt-categorise": guard_receipt_categorise}
+                "receipt-categorise": guard_receipt_categorise, "account-map": lib.importing.guard_account_map}
 BOOKS_STANDINS = {"statement-categorise": standin_statement_categorise, "receipt-read": standin_receipt_read,
-                  "receipt-categorise": standin_receipt_categorise}
+                  "receipt-categorise": standin_receipt_categorise, "account-map": lib.importing.standin_account_map}
 BOOKS_SUMMARIES = {"Statement": _summary_statement, "Receipt": _summary_receipt,
                    "JournalEntry": lib.ledger.summary_entry, "BankReconciliation": lib.ledger.summary_reconciliation,
-                   "PeriodClose": lib.ledger.summary_close}
+                   "PeriodClose": lib.ledger.summary_close, "BooksImport": lib.importing.summary_import,
+                   "BooksExport": lib.importing.summary_export}
 ENGAGEMENT_STARTERS["bookkeeping"] = lib.ledger.start_bookkeeping
 
 
@@ -5128,6 +5134,25 @@ def upgrade_books_in_the_hub(hub, actor):
     return {"charts_made": lib.ledger.seed_charts(hub, actor)}
 
 
+def upgrade_bookkeeping_agent_maps_accounts(hub, actor):
+    """1.18: a client's books kept in their own software come in from its files (BooksImport). The bookkeeping agent
+    says where each of their accounts the client's chart does not have goes (``account-map``): proposed for a policy
+    owner to approve, beside the skills it has (or a proposal waiting gives it), where the agent is here and has it in
+    neither. Until then a bookkeeper maps them."""
+    row = hub.db.members.get("bookkeeping-agent")
+    if row is None or hub.pack.skills.get("account-map") is None:
+        return {"profiles_proposed": 0}
+    waiting = (hub.agent_profile_proposal("bookkeeping-agent") or {}).get("profile") or {}
+    skills = list(waiting.get("skills") or (row.get("profile") or {}).get("skills") or [])
+    if "account-map" in skills:
+        return {"profiles_proposed": 0}
+    hub.propose_agent_profile(actor, "bookkeeping-agent", {**waiting, "skills": [*skills, "account-map"]},
+                              "Accounting office 1.18: the bookkeeping agent says where each account from a client's "
+                              "own software goes in their chart (its group, and a corporation's GIFI code), checked "
+                              "in code")
+    return {"profiles_proposed": 1}
+
+
 UPGRADES = {"1.7-rates-are-records": upgrade_rates_are_records, "1.8-clients-by-kind": upgrade_clients_by_kind,
             "1.9-documents-agent-sees": upgrade_documents_agent_sees,
             "1.10-documents-agent-reads": upgrade_documents_agent_reads,
@@ -5137,7 +5162,8 @@ UPGRADES = {"1.7-rates-are-records": upgrade_rates_are_records, "1.8-clients-by-
             "1.15-bookkeeping-agent-categorises": upgrade_bookkeeping_agent_categorises,
             "1.15-rates-amounts": upgrade_rates_amounts, "1.16-rates-amounts": upgrade_rates_amounts,
             "1.16-agents-read-receipts": upgrade_agents_read_receipts,
-            "1.17-books-in-the-hub": upgrade_books_in_the_hub}
+            "1.17-books-in-the-hub": upgrade_books_in_the_hub,
+            "1.18-bookkeeping-agent-maps-accounts": upgrade_bookkeeping_agent_maps_accounts}
 
 
 def summarize(rec: dict, is_a=None) -> str | None:
@@ -5331,6 +5357,7 @@ def _prior_year(hub, name, year, slips):
 
 
 ACCEPT_MEANING = "I accept this engagement for the firm"
+BOOKS_IMPORT_MEANING = "I checked where each of their accounts goes, and import this file into the client's books"
 
 
 def _engage(hub, name, year, previous=None, *, sign=True, answer="approve"):
@@ -5597,7 +5624,118 @@ def demo_books(hub):
     return {"books": cref}
 
 
-DEMO_STEPS = [demo_foundation, demo_t1, demo_books]  # T2 and GST-PAYROLL add theirs after these
+# Chen Design's books, kept in QuickBooks Online: their chart, the trial balances of their last two year-ends (June
+# 30) and July's journal, as QuickBooks exports them. Each year's trial balance: (their account, debit or -credit).
+DEMO_CHEN_CHART = """Chen Design Inc.
+Account List
+
+Full name,Type,Detail type,Description,Total balance
+RBC Chequing,Bank,Chequing,,
+Accounts Receivable (A/R),Accounts receivable (A/R),Accounts Receivable (A/R),,
+Computer Equipment,Fixed Assets,Machinery & Equipment,,
+Visa,Credit Card,Credit Card,,
+Accounts Payable (A/P),Accounts payable (A/P),Accounts Payable (A/P),,
+GST/HST Payable,Other Current Liabilities,GST/HST Payable,,
+Due to Shareholder,Other Current Liabilities,Other Current Liabilities,,
+Common Shares,Equity,Share capital,,
+Retained Earnings,Equity,Retained Earnings,,
+Sales,Income,Service/Fee Income,,
+Rent Expense,Expenses,Rent or Lease of Buildings,,
+Office Expenses:Software,Expenses,Office/General Administrative Expenses,,
+Wages,Expenses,Payroll Expenses,,
+Legal & Professional Fees,Expenses,Legal & Professional Fees,,
+Bank Charges,Expenses,Bank Charges,,
+"""
+DEMO_CHEN_TBS = [
+    ((6, 30, 1), [("RBC Chequing", "28400.00"), ("Accounts Receivable (A/R)", "9600.00"),
+                  ("Computer Equipment", "7200.00"), ("Accounts Payable (A/P)", "-1850.00"),
+                  ("GST/HST Payable", "-2310.00"), ("Due to Shareholder", "-5000.00"), ("Common Shares", "-100.00"),
+                  ("Retained Earnings", "-4940.00"), ("Sales", "-128000.00"), ("Rent Expense", "18000.00"),
+                  ("Office Expenses:Software", "5200.00"), ("Wages", "71000.00"),
+                  ("Legal & Professional Fees", "2400.00"), ("Bank Charges", "400.00")]),
+    ((6, 30, 0), [("RBC Chequing", "66020.00"), ("Accounts Receivable (A/R)", "12400.00"),
+                  ("Computer Equipment", "7200.00"), ("Accounts Payable (A/P)", "-2080.00"),
+                  ("GST/HST Payable", "-2620.00"), ("Due to Shareholder", "-3000.00"), ("Common Shares", "-100.00"),
+                  ("Retained Earnings", "-35940.00"), ("Sales", "-141500.00"), ("Rent Expense", "18000.00"),
+                  ("Office Expenses:Software", "5600.00"), ("Wages", "73000.00"),
+                  ("Legal & Professional Fees", "2600.00"), ("Bank Charges", "420.00")])]
+# July's transactions: day, type, number, name, memo, [(account, debit or -credit)]
+DEMO_CHEN_JULY = [
+    (6, "Invoice", "1102", "Maple Leaf Studios", "Brand refresh",
+     [("Accounts Receivable (A/R)", "5650.00"), ("Sales", "-5000.00"), ("GST/HST Payable", "-650.00")]),
+    (15, "Expense", "", "Figma", "Design seats", [("Office Expenses:Software", "75.00"), ("Visa", "-75.00")]),
+    (20, "Payment", "", "Harbour Ferries", "Invoice 1094", [("RBC Chequing", "6200.00"),
+                                                            ("Accounts Receivable (A/R)", "-6200.00")]),
+    (31, "Expense", "", "Spring Garden Properties", "July rent", [("Rent Expense", "1500.00"),
+                                                                  ("RBC Chequing", "-1500.00")]),
+    (31, "Payroll Check", "", "Mei Chen", "July wages", [("Wages", "6100.00"), ("RBC Chequing", "-6100.00")])]
+
+
+def chen_trial_balance(as_of: date, rows) -> bytes:
+    """A trial balance as QuickBooks Online exports it: the company, the report and its day, then each account with
+    its balance on its side, and the total."""
+    cells = ["Chen Design Inc.", "Trial Balance", f"As of {as_of:%B} {as_of.day}, {as_of.year}", "", ",Debit,Credit"]
+    dr = cr = Decimal(0)
+    for name, value in rows:
+        v = Decimal(value)
+        dr, cr = dr + max(v, Decimal(0)), cr + max(-v, Decimal(0))
+        cells.append(f"{name},{v if v > 0 else ''},{-v if v < 0 else ''}")
+    cells.append(f"TOTAL,{dr},{cr}")
+    return ("\n".join(cells) + "\n").encode()
+
+
+def chen_journal(year: int) -> bytes:
+    """July's transactions as QuickBooks Online's Journal report exports them: a transaction's first line carries its
+    day, type, number and name; each of its lines an account and a debit or a credit; a total line closes it."""
+    cells = ["Chen Design Inc.", "Journal", f'"July 1-31, {year}"', "",
+             "Date,Transaction Type,Num,Name,Memo/Description,Account,Debit,Credit"]
+    for day, kind, num, name, memo, lines in DEMO_CHEN_JULY:
+        total = Decimal(0)
+        for i, (account, value) in enumerate(lines):
+            v = Decimal(value)
+            total += max(v, Decimal(0))
+            head = f"07/{day:02d}/{year},{kind},{num},{name}" if i == 0 else ",,,"
+            cells.append(f"{head},{memo},{account},{v if v > 0 else ''},{-v if v < 0 else ''}")
+        cells.append(f",,,,,,{total},{total}")
+    return ("\n".join(cells) + "\n").encode()
+
+
+def demo_books_import(hub):
+    """Chen Design's books, kept in QuickBooks Online: this year's bookkeeping engagement accepted and signed (no chart
+    copied, no month closed here). Colleen (bookkeeper) imported their chart (the bookkeeping agent said where each
+    account goes) and the trial balances of their last two year-ends, each confirmed and signed. July's journal is
+    read and mapped: Colleen is to confirm it."""
+    year = hub.engine.now().year
+    name = "Chen Design Inc."
+    cref = DEMO_CLIENTS[name]
+    sophie, anne, colleen, portal = (hub.member(m) for m in ("sophie", "anne", "colleen", "client-portal"))
+    eng = hub.create_record(sophie, "Engagement", {"client": cref, "client_name": name, "service": "bookkeeping",
+                                                   "year": year, "fee": 1200, "status": "acceptance",
+                                                   "books_kept": "quickbooks-online"})
+    eref = f"Engagement/{eng['id']}"
+    hub.move_record(anne, eref, "drafting", {"acceptance_note": "Year-end and quarterly review of the books Mei keeps"
+                                             " in QuickBooks Online; no conflicts."}, signature=ACCEPT_MEANING)
+    _agents_work(hub)
+    hub.engine.start(portal, "client-sign", record=cref, inputs={"about": eref, "answer": "approve"})
+    _agents_work(hub)
+    files = [("Chen Design Inc_Account List.csv", DEMO_CHEN_CHART.encode())]
+    for (m, d, back), rows in DEMO_CHEN_TBS:
+        day = date(year - back, m, d)
+        files.append((f"Chen Design Inc_Trial Balance_{day:%Y-%m-%d}.csv", chen_trial_balance(day, rows)))
+    files.append((f"Chen Design Inc_Journal_{year}-07.csv", chen_journal(year)))
+    refs = []
+    for fname, data in files:
+        f = hub.add_file(colleen, "BooksImport", data, fname, "text/csv")
+        refs.append("BooksImport/" + hub.create_record(colleen, "BooksImport", {
+            "client": cref, "file": f, "status": "received"})["id"])
+        _agents_work(hub)
+        if fname != files[-1][0]:
+            hub.move_record(colleen, refs[-1], "importing", signature=BOOKS_IMPORT_MEANING)
+            _agents_work(hub)
+    return {"books_import": refs}
+
+
+DEMO_STEPS = [demo_foundation, demo_t1, demo_books, demo_books_import]  # T2 and GST-PAYROLL add theirs after these
 
 
 def demo(hub):

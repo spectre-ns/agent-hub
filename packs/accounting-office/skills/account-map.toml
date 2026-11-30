@@ -1,0 +1,46 @@
+id = "account-map"
+title = "Say where each account from a client's own software goes in their chart"
+instructions = """
+A file from the software a client keeps their own books in was read in code, and each of their accounts matched to
+their chart of accounts here. The accounts their chart does not have are in `read.to_map`, each with its row number
+`n`, their name for it (`their`), their number and their type for it when the file gives them, and what the code
+proposes: a `group` and, for a corporation, a `gifi` code. When `kind` is given, their software says the account is
+of that kind (an asset, a liability, equity, revenue or an expense): keep it of that kind.
+
+Say where each one goes, in `accounts`, one a line: its row number, a colon, the group it is shown under, its GIFI
+code (or `-` for none), then why in at most six words, as `7: operating 8810 (office supplies, by name)`. Map every
+row of `read.to_map` once, in order of its number. Keep what the code proposed unless their name or type says
+otherwise.
+
+Groups, by kind. An asset: cash (a bank account, cash on hand), receivables, inventory, prepaid, capital-assets
+(equipment, vehicles, buildings, and their accumulated amortization), clearing (undeposited funds, transfers),
+other-assets. A liability: credit-cards, payables (accounts payable, accrued liabilities, payroll owed), sales-tax
+(GST/HST, PST), shareholder-loan (due to a shareholder or director), loans (a bank loan, a mortgage, a line of
+credit), suspense, other-liabilities. Equity: share-capital, retained-earnings (and dividends), owner-capital,
+drawings. Revenue: revenue (sales, fees), other-revenue (interest, gains). An expense: cost-of-sales (purchases,
+materials, subcontractors for what is sold), operating, amortization, income-tax.
+
+The GIFI code is the CRA's for the account on a corporation's T2, in its kind's range: an asset from 1000 to 2599
+(1002 bank deposits, 1060 receivables, 1121 inventory, 1484 prepaid, 1740 equipment, 1741 its accumulated
+amortization, 1774 computers), a liability from 2600 to 3499 (2620 payables, 2680 taxes payable, 2707 credit cards,
+2781 due to a shareholder, 2700 short-term debt, 3140 long-term debt), equity from 3500 to 3849 (3500 common shares,
+3600 retained earnings, 3700 dividends declared), revenue from 8000 to 8299 (8000 sales, 8100 interest, 8230 other
+revenue), an expense from 8300 to 9999 (8320 purchases, 8521 advertising, 8523 meals, 8690 insurance, 8710 interest
+and bank charges, 8760 licences and memberships, 8810 office, 8860 professional fees, 8910 rent, 8960 repairs, 9060
+salaries, 9130 supplies, 9150 computer expenses, 9200 travel, 9220 utilities, 9225 telephone, 9270 other, 9281
+vehicle). When `read.corporation` is not true the client is not a corporation: write `-` for every code.
+
+Write no amounts and no account or card numbers.
+"""
+
+[[output]]
+name = "accounts"
+label = "Where each account goes"
+type = "list"
+required = true
+help = "one line each: its row number, its group, its GIFI code or -, and why (7: operating 8810 (office supplies))"
+
+[[output]]
+name = "summary"
+type = "text"
+required = true

@@ -314,7 +314,9 @@ final = ["posted"]
 
 The reversing record reverses one that is final, that no other record reverses, and which one it reverses never
 changes. The record page offers "Reverse it": the new record's form holds a copy of the final one's values. What the
-reversal changes (a sign, say) is the pack's to say, in its form or its workflow; the core copies.
+reversal changes (a sign, say) is the pack's to say, in its form or its workflow; the core copies. The copy leaves
+out a unique key's fields that are not required (a key given by another system, say), since the whole key copied
+would be refused as the record it reverses.
 
 A reference can **pin** what it refers to: it keeps the record's version and hash as they were when it was given.
 

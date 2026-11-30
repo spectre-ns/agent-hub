@@ -128,7 +128,18 @@
 #  a person makes, or an agent proposes, is checked in code (journal-entry). For a client whose books are kept here
 #  the T1's schedules are read from the posted entries. Managers write books (they approve entries and close months).
 #  The demo keeps Harbourview Bakery's books for last year: a month closed each month, December in Rob's review.
-version = "1.17"
+# 1.18: a client's books may be kept in their own software (QuickBooks Online, Xero or Sage 50), as their bookkeeping
+#  engagement says (books_kept): their months are not closed here, and their files come in (BooksImport,
+#  books-import). Code reads a chart of accounts, a trial balance or a journal exported as CSV (the program and the
+#  report from its columns, its dates either way only when said), matches each of their accounts to the client's
+#  chart, and the bookkeeping agent says where each new one goes: its group and, for a corporation, its GIFI code,
+#  checked in code against its kind's range (account-map, proposed for a policy owner to approve:
+#  1.18-bookkeeping-agent-maps-accounts). A bookkeeper confirms the map, signed; then all or nothing the new accounts
+#  are made and the entries imported as that bookkeeper (a journal's transactions each an entry; a trial balance the
+#  one entry that brings the books to it) and posted. The same file again writes nothing new; a closed month is
+#  refused. The firm's own entries go back out as a journal file QuickBooks Online or Xero imports (BooksExport).
+#  "Reverse it" leaves out a unique key's optional fields, so an imported entry can be reversed.
+version = "1.18"
 
 # The models off the premises the firm has decided its data may be sent to, and the agents that may use them: a
 # profile naming one for any other agent is refused, and nothing is sent unless the hub's server allows it too.
@@ -611,7 +622,7 @@ name = "Bookkeeping agent"
 title = "Categorises transactions and proposes reconciliations"
 sponsor = "colleen"
 roles = ["bookkeeping-assistant"]
-profile = { max_risk = "medium", skills = ["statement-categorise", "receipt-categorise"] }
+profile = { max_risk = "medium", skills = ["statement-categorise", "receipt-categorise", "account-map"] }
 
 # T2 agents: none yet.
 
