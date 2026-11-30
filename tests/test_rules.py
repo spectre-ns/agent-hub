@@ -4658,6 +4658,78 @@ def test_an_approval_covers_what_a_requirement_says_not_the_verification_traced_
     assert "it moved to Draft" in words and "Verification" not in words, words
 
 
+def test_a_signed_decision_covers_the_record_as_its_own_run_left_it(products, monkeypatch):
+    """Rule (``Hub._covered_since``): a signed decision covers the record as its own run left it carrying it out.
+    Another run's notes leave it current, however many (and its moves: the verification's, above); another run's
+    change to what it says, or its own run's write once another run has written, leaves it on its version (changed
+    back, it is covered again, as a plain signature is, comparing what the record says). Two versions are read whole
+    at most, however many came after."""
+    hub = products
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+
+    def approved():
+        ref = _requirement(hub, rana)
+        _sign(hub, amara, ref, "plm-requirement", "approve", "approve", "Clear")
+        (sig,) = [s for s in hub.signatures(amara, ref) if s["meaning"] == "I approve this requirement"]
+        return ref, hub.engine.automation_actor(hub.engine.run(sig["run"])), sig["run"]
+
+    def current(ref):
+        rec = hub.records.read(*ref.split("/"))
+        return [s["current"] for s in hub._signatures_of(ref, rec) if s["meaning"] == "I approve this requirement"]
+    ref, own, own_run = approved()
+    v = hub.create_record(amara, "Verification", {
+        "title": "Pouch stays open once opened", "requirements": [ref], "method": "inspection", "executor": "rana",
+        "acceptance": "Ten opened pouches each stay open."})
+    other_run = _run(hub, f"Verification/{v['id']}", "plm-verification")["id"]
+    other = hub.engine.automation_actor(hub.engine.run(other_run))
+    for i in range(30):  # another run's notes, version after version
+        hub.update_record(other, ref, {"verification_result": ("executed", "planned")[i % 2]}, run_id=other_run)
+    store, whole = hub.db.record_versions, []
+    for name in ("find", "find_one", "get"):
+        def counted(*a, _was=getattr(store, name), **k):
+            out = _was(*a, **k)
+            whole.extend(r for r in (out if isinstance(out, list) else [out] if out else []) if "data" in r)
+            return out
+        monkeypatch.setattr(store, name, counted)
+    assert current(ref) == [True] and 1 <= len(whole) <= 2, len(whole)  # counted: the run's last version, read
+    monkeypatch.undo()
+    hub.update_record(own, ref, {"statement": "A pouch once opened shall show it."}, run_id=own_run)
+    assert current(ref) == [False]                                      # its own run, once another has written
+
+    ref, own, own_run = approved()
+    said = hub.records.read(*ref.split("/"))["statement"]
+    hub.update_record(other, ref, {"statement": "A pouch once opened shall show it."}, run_id=other_run)
+    assert current(ref) == [False]                                      # another run's change to what it says
+    hub.update_record(other, ref, {"statement": said}, run_id=other_run)
+    assert current(ref) == [True]                                       # changed back: what it says is as signed
+
+
+def test_a_decision_noted_on_since_covers_its_pins_and_parts_only_as_they_were_signed(hub):
+    """Rule (``Hub._covered_since``): another run's note on a record that pins records and covers parts leaves a
+    decision signed on it covering it only while those pins and parts say what they did when it was signed."""
+    noted = FILE.replace('[[field]]\nname = "status"', '[[field]]\nname = "seen"\nby = "workflow"\nnote = true\n'
+                                                        '[[field]]\nname = "status"')
+    _type(hub, CHIT, "Chit")
+    _type(hub, noted.replace('covers = ["Entry"]\n', ''), "Packet")
+    _type(hub, ENTRY, "Entry")
+    _type(hub, noted, "Packet")
+    amara = M(hub, "dr-amara")
+    chit = f"Chit/{hub.create_record(amara, 'Chit', {'amount': 10})['id']}"
+    ref = f"Packet/{hub.create_record(amara, 'Packet', {'title': '2025', 'counted': [chit]})['id']}"
+    line = f"Entry/{hub.create_record(amara, 'Entry', {'packet': ref, 'amount': 5})['id']}"
+    rec = hub.records.read(*ref.split("/"))
+    version, signed = hub.db.record_versions.max("version", {"type": "Packet", "id": rec["id"]}), hub._record_digest(rec)
+    hub.update_record(amara, ref, {"seen": "by the count"}, run_id="another-run")
+    covered = lambda: hub._covered_since(hub.records.read(*ref.split("/")), version, "its-run", signed)  # noqa: E731
+    assert covered()                        # a note alone
+    hub.update_record(amara, line, {"amount": 6})
+    assert not covered()                    # a part it covers changed
+    hub.update_record(amara, line, {"amount": 5})
+    assert covered()
+    hub.update_record(amara, chit, {"amount": 11})
+    assert not covered()                    # a record it pins changed
+
+
 def test_a_note_is_a_workflow_s_field_of_its_own_and_a_type_under_it_keeps_it():
     """``note = true`` is said of a field only a workflow writes, one field: not a pin, a stamp, a column or a path
     through a list; a type under another keeps its parent's notes as they are."""

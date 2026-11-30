@@ -5593,9 +5593,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             gate = e["action"] in ("gate.decided", "hold.decided")
             current = bool(sg.get("record_sha256")) and sg.get("record_sha256") in (now, was)
             if gate and not current and sg.get("record_sha256") and sg.get("version"):
-                # A decision's own run carries it out (publishes, dates it): it covers the record while every change
-                # since it was made was made by that run, or left what it covers as it was.
-                current = self._covered_since(rtype, rid, sg["version"], sg.get("run"))
+                # A decision's own run carries it out (publishes, dates it): it covers the record as that run left
+                # it, whatever moved it or noted on it since.
+                current = self._covered_since(rec, sg["version"], sg.get("run"), sg["record_sha256"])
             out.append({"seq": e["seq"], "at": e["at"], "by": e["actor"], "name": who["name"] if who else e["actor"],
                         "meaning": sg.get("meaning"), "version": sg.get("version"), "comment": _signed_comment(d),
                         "outcome": (sg.get("decision") or sg.get("outcome")) if gate else None,
@@ -5612,7 +5612,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             who = self.db.members.get(g["actor"])
             current = d.get("record_sha256") in (now, was)
             if not current:  # changed since filing: covered while every change was the signing run's or covered nothing
-                current = self._covered_since(rtype, rid, d.get("version", 1), a["run_id"])
+                current = self._covered_since(rec, d.get("version", 1), a["run_id"], d.get("record_sha256"))
             out.append({"seq": g["seq"], "at": g["at"], "by": g["actor"], "name": who["name"] if who else g["actor"],
                         "meaning": sg.get("meaning"), "version": d.get("version"), "comment": _signed_comment(gd),
                         "outcome": sg.get("outcome"), "run": a["run_id"], "step": gd.get("step"), "current": current,
@@ -5620,29 +5620,39 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         out.sort(key=lambda x: x["seq"], reverse=True)
         return out
 
-    def _covered_since(self, rtype: str, rid: str, version: int, run: str | None) -> bool:
-        """Whether a decision signed on ``version`` in ``run`` still covers the record: each version since was made
-        by that run carrying the decision out, before anything else wrote to the record, or left what a signature
-        covers as it was (``_own_digest``: it moved, or a workflow wrote its note on it, as another record's
-        work traces itself on an approved one)."""
+    def _covered_since(self, rec: dict, version: int, run: str | None, signed: str) -> bool:
+        """Whether a decision signed on ``version`` in ``run`` (hashed ``signed``) still covers the record ``rec``
+        now. Its own run carries it out (numbers, publishes, dates it): the versions that run wrote one after another
+        right after the signature are the decision's. Once anything else wrote, the decision covers the record while
+        what a signature covers (``_own_digest``: not where it is in its lifecycle, not a workflow's notes on it, as
+        another record's work traces itself on an approved one) is as that run left it, and what it pins and the
+        parts it covers are as they were signed. It compares content, as a plain signature does: a change later
+        changed back reads as covered. Two versions are read whole at most (the run's last and, for a type that
+        pins or covers, the signed one), however many came after."""
+        rtype, rid = rec["resourceType"], rec["id"]
         later = self.db.record_versions.find({"type": rtype, "id": rid, "version": {"$gt": version}},
-                                             fields=["run_id"])
+                                             sort=[("version", ASC)], fields=["version", "run_id"])
         if not later or not run:
             return False
-        if all(v["run_id"] == run for v in later):
-            return True
-        rows = self.db.record_versions.find({"type": rtype, "id": rid, "version": {"$gte": version}},
-                                            sort=[("version", ASC)], fields=["version", "run_id", "data"])
-        if not rows or rows[0]["version"] != version:
+        last = version  # the last of the run's own versions right after the signature
+        for v in later:
+            if v["run_id"] != run:
+                break
+            last = v["version"]
+        else:
+            return True  # every change since was its run carrying it out
+
+        def whole(n: int) -> dict | None:
+            row = self.db.record_versions.find_one({"type": rtype, "id": rid, "version": n}, fields=["data"])
+            return row["data"] if row else None
+        carried = whole(last)
+        if not carried or self._own_digest(carried) != self._own_digest(rec):
             return False
-        said, carried = self._own_digest(rows[0]["data"]), True
-        for r in rows[1:]:
-            carried = carried and r["run_id"] == run
-            now = self._own_digest(r["data"])
-            if now != said and not carried:
-                return False
-            said = now
-        return True
+        rt = self.record_type_for_reading(rtype)
+        if not rt or not (schema.pins(rt) or rt.covers):
+            return True
+        at = carried if last == version else whole(version)
+        return bool(at) and signed in (self._record_digest(at), self._record_digest(at, notes=True))
 
     def signed_covers(self, member: dict, ref: str, sig: dict) -> str:
         """What a signature (``signatures``) covers, in words, so it stays tied to what was signed: "This version",
