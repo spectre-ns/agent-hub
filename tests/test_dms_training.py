@@ -177,7 +177,12 @@ def test_a_first_issue_is_revision_0_on_the_document_as_on_its_training_records(
                                                *ref.split("/", 1)))
     assert "<tr><th>Revision</th><td>0</td></tr>" in page
     assert "Revision" not in "".join(re.findall(r"<th>Not filled in</th><td[^>]*>([^<]*)</td>", page))
-    given = _in_force(hub, "Spill kit", ["noor"], revision=3)   # brought under control at its own revision
+    # brought under control at its own revision: only a workflow writes one (no person types it), here an import
+    importer = {"id": "import:dms", "kind": "automation", "name": "Import", "status": "active"}
+    d = hub.create_record(importer, "Document", {"title": "Spill kit", "body": "Read it all.", "owner": "rana",
+                                                 "trainees": ["noor"], "revision": 3})
+    given = f"Document/{d['id']}"
+    _approve(hub, given)
     assert hub.records.read(*given.split("/", 1))["revision"] == 3 and _one(hub, given, "noor")["revision"] == 3
     hub.update_record(rana, ref, {"status": "draft"})   # revised: the next revision is 1
     assert hub.records.read(*ref.split("/", 1))["revision"] == 1
