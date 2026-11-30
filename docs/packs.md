@@ -340,6 +340,23 @@ such a change. The record is not signed while a pin is behind. While the record 
 change the parts it covers (its workflow still does); while it is final no one does. A type with no pins and no
 `covers` is signed exactly as before.
 
+What a workflow writes on a record as its **note** (`note = true`, on a field `by = "workflow"`: the verification
+that traces a requirement and its result, a part's stock on hand, a document's next review date) is not what the
+record says, so a signature does not cover it: the trace written on an approved requirement leaves its approval on
+this version. Neither does where the record is in its lifecycle: a signed decision covers the record while each
+version since was made by its own run carrying it out, or changed nothing it covers (moved, or noted). A real change
+(the requirement revised under a change order) leaves it on an earlier version. A note is one field, not a pin, a
+stamp or a path through a list, and a type under another keeps its parent's.
+
+```toml
+[[field]]
+name = "verification"
+type = "reference"
+target = ["Verification"]
+by = "workflow"
+note = true
+```
+
 A **closed period** keeps everything dated in it as it was. One type says what closes it, another closes it:
 
 ```toml

@@ -4492,6 +4492,77 @@ def test_a_verification_is_run_by_one_person_and_reviewed_by_another_which_verif
     assert hub.records.read(*tref.split("/"))["status"] == "approved"
 
 
+def test_an_approval_covers_what_a_requirement_says_not_the_verification_traced_on_it(products):
+    """What a signature covers leaves out a workflow's notes on the record (``note = true``): the verification
+    another workflow traces on an approved requirement (linked, run, passed) and its move to verified leave the
+    approval on this version. A real change, the requirement revised under a change order, still leaves it on the
+    version it was given on, said with what changed (the trace not among it)."""
+    from practicehub import schema
+    hub = products
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    ref = _requirement(hub, rana)
+    _sign(hub, amara, ref, "plm-requirement", "approve", "approve", "Clear, and it can be checked")
+
+    def approval():
+        rec = hub.records.read(*ref.split("/"))
+        (sig,) = [s for s in hub._signatures_of(ref, rec) if s["meaning"] == "I approve this requirement"]
+        return sig["current"], hub.signed_covers(amara, ref, sig)
+    assert approval() == (True, "This version")
+    v = hub.create_record(amara, "Verification", {
+        "title": "Pouch stays open once opened", "requirements": [ref], "method": "inspection", "executor": "rana",
+        "acceptance": "Ten opened pouches each stay open."})
+    vref = f"Verification/{v['id']}"
+    traced = hub.records.read(*ref.split("/"))
+    assert (schema.ref_of(traced["verification"]), traced["verification_result"]) == (vref, "planned")
+    assert approval() == (True, "This version")                # the trace another run wrote is its note
+    i = item_for(hub, _run(hub, vref, "plm-verification"), "execute")
+    hub.engine.claim(rana, i)
+    hub.engine.complete(rana, i, {"result": "pass", "findings": "All ten stayed open."})
+    _sign(hub, amara, vref, "plm-verification", "review", "pass", "The pouches match the sheet")
+    req = hub.records.read(*ref.split("/"))
+    assert (req["status"], req["verification_result"], req["revision"]) == ("verified", "passed", 1)
+    assert approval() == (True, "This version")                # verified: moved, and noted, nothing it says changed
+
+    hub.authz.write([("role:product-owner", "assignee", member_ref("noor"))])
+    co = hub.create_record(rana, "ChangeOrder", {"title": "A pouch that shows it", "requirements": [ref],
+                                                 "reason": "A reclosed pouch looked unopened."})
+    cref = f"ChangeOrder/{co['id']}"
+    hub.update_record(rana, cref, {"status": "review"})
+    _sign(hub, amara, cref, "plm-change", "review", "approve", "Agreed")
+    hub.update_record(rana, ref, {"statement": "A pouch once opened shall show a torn seal."})
+    current, words = approval()
+    assert not current and words.startswith("Signed version ") and "Requirement changed" in words, words
+    assert "it moved to Draft" in words and "Verification" not in words, words
+
+
+def test_a_note_is_a_workflow_s_field_of_its_own_and_a_type_under_it_keeps_it():
+    """``note = true`` is said of a field only a workflow writes, one field: not a pin, a stamp, a column or a path
+    through a list; a type under another keeps its parent's notes as they are."""
+    from practicehub import schema
+    from practicehub.workflows import DefinitionError
+    head = 'id = "X"\ndata_class = "x"\n[[field]]\nname = "n"\ntype = "reference"\ntarget = ["X"]\n'
+    assert schema.parse(head + 'by = "workflow"\nnote = true\n').field("n")["note"]
+    assert [f["name"] for f in schema.notes(schema.parse(head + 'by = "workflow"\nnote = true\n'))] == ["n"]
+    assert not schema.parse(head + 'by = "workflow"\n').field("n")["note"]
+    for bad in ('note = true\n', 'by = "move"\nnote = true\n', 'by = "workflow"\npin = true\nnote = true\n',
+                'by = "workflow"\npath = "n.*"\nnote = true\n'):
+        with pytest.raises(DefinitionError, match="note is for a field only a workflow writes"):
+            schema.parse(head + bad)
+    column = ('id = "X"\ndata_class = "x"\n[[field]]\nname = "t"\ntype = "table"\n'
+              '[[field.column]]\nname = "c"\nnote = true\n')
+    with pytest.raises(DefinitionError, match="note is said of the table"):
+        schema.parse(column)
+    stamp = ('id = "X"\ndata_class = "x"\n[[field]]\nname = "by_whom"\ntype = "member"\nby = "workflow"\n'
+             'note = true\n[[field]]\nname = "status"\ntype = "choice"\nchoices = ["a", "b"]\n'
+             '[lifecycle]\nfield = "status"\ninitial = "a"\n[[lifecycle.transition]]\nfrom = ["a"]\nto = "b"\n'
+             'stamp = ["by_whom"]\n')
+    with pytest.raises(DefinitionError, match="by_whom is a note"):
+        schema.parse(stamp)
+    parent = schema.parse(head + 'by = "workflow"\n')
+    with pytest.raises(DefinitionError, match="its note is X's"):
+        schema.parse('id = "Y"\nextends = "X"\n[[field]]\nname = "n"\nnote = true\n', parent=parent)
+
+
 def test_a_navigator_is_only_for_a_tree_and_hides_only_its_own_states(hub):
     base = 'id = "Folder"\ndata_class = "clinical"\n[[field]]\nname = "name"\n'
     with pytest.raises(Invalid) as e:

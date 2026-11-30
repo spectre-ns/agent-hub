@@ -957,15 +957,18 @@ def test_a_review_approved_tells_its_preparation_done_and_its_signature_with_its
     assert "This version" in row and "Approved as written; Omar owns the SOP-110 revision." in row
     word = App(hub, dev=False).outcome_word(hub.workflow("qms-management-review")[0].step("approve"), "approve")
     assert f"decided <b>{word}</b>" in row and 'class="loz"' not in row  # the decision in its own words, no tag
-    # a requirement approved, then verified: its approval says the version it was given on and what changed after
-    # it (what its own approval went on to do, numbering and approving it, is what it decided)
+    # a requirement approved, then verified: the verification its workflow traces on it (linked, its result) is the
+    # workflow's note, not what was approved, so the approval is still on this version
     req = _first(hub, "Requirement", title="Weighs under 120 g")
     sigs = html.unescape(call(web, "GET", f"/records/{req}?tab=signatures", token(hub, "omar"))[1])
     from practicehub.schema import ref_of
-    ver = hub.key_of(ref_of(hub.records.read(*req.split("/"))["verification"]))
-    signed = next(s for s in hub.signatures(hub.member("omar"), req) if not s["current"])["version"]
-    assert f"Signed version {signed}, before {ver} was linked and Verification result changed" in sigs
-    assert "Clear, verifiable, and traced to the need." in sigs and "earlier version</span>" not in sigs
+    rec = hub.records.read(*req.split("/"))
+    assert rec["status"] == "approved" and ref_of(rec["verification"]) and rec["verification_result"]
+    assert [s["current"] for s in hub.signatures(hub.member("omar"), req)] == [True]
+    row = sigs.split("I approve this requirement", 1)[1].split("</tr>", 1)[0]
+    assert "This version" in row and "Signed version" not in row and "Verification result" not in row
+    assert "1 on this version</p>" in sigs and "on earlier ones" not in sigs
+    assert "Clear, verifiable, and traced to the need." in row and "earlier version</span>" not in sigs
 
 
 def test_the_track_says_an_event_in_words_its_states_its_fields_and_the_step_it_is_on_named_once(company_web):

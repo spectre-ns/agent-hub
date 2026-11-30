@@ -91,12 +91,14 @@ name = "review_by"
 label = "Review by"
 type = "date"
 by = "workflow"   # a year after it was approved; its periodic review sets the next
+note = true       # its review's notes, not what was approved or read: its signatures stay on this version
 
 [[field]]
 name = "review_asked"
 label = "Review asked for"
 type = "date"
 by = "workflow"
+note = true
 show = false
 
 [[field]]
@@ -104,6 +106,7 @@ name = "revise_asked"
 label = "Revision asked for by its review"
 type = "boolean"
 by = "workflow"
+note = true
 show = false
 
 [[field]]

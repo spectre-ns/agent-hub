@@ -136,6 +136,7 @@ label = "On hand"
 type = "decimal"
 scale = 3
 by = "workflow"
+note = true   # the stock moves' count, not what was approved: the part's approval stays on this version
 help = "every lot with stock in it, held or not: summed when a stock move or a build posts"
 
 [[field]]
@@ -143,6 +144,7 @@ name = "available"
 type = "decimal"
 scale = 3
 by = "workflow"
+note = true
 help = "what may be used: not held, not waiting for inspection, not expired"
 
 [[field]]
@@ -151,6 +153,7 @@ label = "Held"
 type = "decimal"
 scale = 3
 by = "workflow"
+note = true
 
 [[field]]
 name = "revision"
