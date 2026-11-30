@@ -9,6 +9,7 @@ plural = "Controlled documents"
 data_class = "documents"
 date = "effective"
 flag = "status"
+version = "revision"  # a record that pins a document says which revision it keeps ("revision 4")
 order = 10
 # Every revision is worked from draft to in force by one workflow: written by its owner, sent for review, approved
 # (signed) by a controller who did not write it, or returned with the reason; in force until revised or made obsolete.

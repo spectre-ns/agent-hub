@@ -269,7 +269,7 @@ class MovesMixin:
                                   f"with that meaning")
                 if sig.get("seen") is not None and sig["seen"] != self._record_digest(rec):
                     raise Invalid("the record changed since you read it: read it again, then sign what it says now")
-                self.refuse_pins_behind(rt, rec)
+                self.refuse_pins_behind(rt, rec, actor)
                 at = self.engine.instant()  # the stamps the move writes are what the signature covers
                 signed_rec = self.stamped(rt, t, {k: v for k, v in after.items() if v is not None}, actor, at)
                 seq = self.track.append(actor, "record.signed", ref, data={"comment": sig.get("comment") or ""},

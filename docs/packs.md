@@ -253,8 +253,8 @@ required = true
   plural, slug and `abstract` are its own.
 - **It never changes what is its parent's.** Its data class, `[base]`, lifecycle, workflow, `[number]`, `reverses`,
   `covers`, `[period]`, `[closing]`, `part_of`, `parent`, `[consent]`, `[booking]`, `standard`, `strict`, `subject`,
-  `active`, `date` and `flag` are the parent's; saying another is refused. A signature or link meaning what one of the
-  parent's means is refused.
+  `active`, `date`, `flag` and `version` are the parent's; saying another is refused. A signature or link meaning what
+  one of the parent's means is refused.
 - **A field named again is narrowed.** It gives only what it changes: it may make the field required, give fewer
   choices (not of the lifecycle's field), tighten `min`, `max`, `max_length` or a table's rows, let fewer roles be
   picked, point at types under the parent's target, and say its own label, help or default. Its type, path, list-ness,
@@ -329,12 +329,16 @@ list = true
 pin = true                      # one field (list = true for several), not a path through a list
 ```
 
-A later write keeps the pin whatever it says; only "Use version M" on the record page (`Hub.repin`) moves it on. A
-signature on the record covers what it pins, and the parts its type **covers** (`covers = ["Line"]`, part types whose
-`part_of` points here): a change to either leaves the signature not current. A pinned record is covered where it
-was in its lifecycle too, so moving it (a document sent back to be read again) is such a change. The record is not
-signed while a pin is behind. While the record is locked people do not add or change the parts it covers (its
-workflow still does); while it is final no one does. A type with no pins and no `covers` is signed exactly as before.
+The page names the version a pin keeps as its readers know it: where the pinned type names the field it numbers its
+versions by (`version = "revision"`, a document's revision), by that field as the version held it ("revision 4");
+else by the hub's count of the record's writes ("version 1"). A later write keeps the pin whatever it says; only
+"Use revision 5" ("Use version M"; "Use it as it is now" where the number is the same) on the record page
+(`Hub.repin`) moves it on. A signature on the record covers what it pins, and the parts its type **covers**
+(`covers = ["Line"]`, part types whose `part_of` points here): a change to either leaves the signature not current. A
+pinned record is covered where it was in its lifecycle too, so moving it (a document sent back to be read again) is
+such a change. The record is not signed while a pin is behind. While the record is locked people do not add or
+change the parts it covers (its workflow still does); while it is final no one does. A type with no pins and no
+`covers` is signed exactly as before.
 
 A **closed period** keeps everything dated in it as it was. One type says what closes it, another closes it:
 
