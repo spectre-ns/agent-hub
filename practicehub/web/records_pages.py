@@ -2825,6 +2825,10 @@ class RecordPages:
         shown = rec
         if form is not None:  # after a refusal: what the member typed, not what is saved
             shown = self._typed(rt, form, before=rec, only=names)
+        else:  # a date the move starts at today (``today``), while the record holds none: the mover may change it
+            for n in (t or {}).get("today", []):
+                if schema.first(rec, rt.field(n)["path"]) in (None, ""):
+                    shown = schema.place(shown, rt.field(n), hub.engine.now().date().isoformat())
         editable = {f["name"] for f in self._editable(rt, moves=True)}
         inputs = "".join(self._input({**rt.field(a["name"]), "required": a["required"]}, shown, me)
                          for a in m["asks"] if a["name"] in editable)  # in the transition's order

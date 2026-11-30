@@ -306,7 +306,10 @@ def test_closing_an_audit_plans_the_next_one_of_its_scope(quality):
     was = hub.records.read(*ref.split("/"))
     assert n["status"] == "planned" and n["planned"] == nxt and n["scope"] == was["scope"]
     assert n["criteria"] == was["criteria"] and n["auditee"] == "rana" and not n.get("findings")
-    assert open_run(hub, "qms-audit", f"Audit/{n['id']}")["ctx"]["run"]["parent"] == run["id"]
+    assert n["lead_auditor"] == "dr-liam"  # it keeps its lead, so preparing it goes to them by name
+    nrun = open_run(hub, "qms-audit", f"Audit/{n['id']}")
+    assert nrun["ctx"]["run"]["parent"] == run["id"]
+    assert hub.engine.item(item_for(hub, nrun, "prepare"))["assignee"] == "dr-liam"
     # one audited against nothing named plans the next the same way
     a = hub.create_record(M(hub, "rana"), "Audit", {"title": "Purchasing", "scope": "Purchasing", "next_audit": nxt,
                                                     "lead_auditor": "dr-liam", "auditee": "rana"})
@@ -389,10 +392,10 @@ def test_a_management_review_counts_its_period_is_held_and_approved_by_top_manag
 
 def test_a_review_s_attendees_are_each_ticked_and_saving_keeps_every_one(quality, server):
     """A list of members (list = true) is a choice of several: the form ticks every one it holds, and saving keeps
-    every one sent, on the edit form and on a move's screen alike (it once kept the last one)."""
+    every one sent, on the edit form and on a move's screen alike (it once kept the last one). Recording it as held,
+    "Held on" starts at the practice's today while the review holds none (it once started empty)."""
     hub = quality
     rana = M(hub, "rana")
-    today = date.today().isoformat()
     r = hub.create_record(rana, "ManagementReview", {
         "title": "Review", "period_from": "2026-01-01", "period_through": "2026-06-30",
         "inputs": [{"topic": "audits", "summary": "One audit."}],
@@ -413,12 +416,20 @@ def test_a_review_s_attendees_are_each_ticked_and_saving_keeps_every_one(quality
     assert code == 303 and hub.records.read("ManagementReview", r["id"])["attendees"] == ["noor"]  # unticked: gone
     screen = call(server, "GET", f"{url}/move?to=held", tok)[1]
     assert picked(screen) == ["noor"]
+    held_on = re.search(r'<input type="date" name="held_on"[^>]*>', screen).group(0)
+    assert f'value="{hub.engine.now().date().isoformat()}"' in held_on, held_on  # starts at the practice's today
+    assert not hub.records.read("ManagementReview", r["id"]).get("held_on")      # which the screen alone shows
     who = re.findall(r'name="(assign:[^"]+)"', screen)  # the approval goes to a person, chosen here
     code, _ = call(server, "POST", f"{url}/move", tok, form=[
-        ("to", "held"), ("_screen", "1"), ("held_on", today), ("attendees", ""), ("attendees", "rana"),
+        ("to", "held"), ("_screen", "1"), ("held_on", "2026-07-02"), ("attendees", ""), ("attendees", "rana"),
         ("attendees", "noor"), *[(n, "noor") for n in who]])
     rec = hub.records.read("ManagementReview", r["id"])
     assert code == 303 and rec["status"] == "held" and rec["attendees"] == ["rana", "noor"]
+    assert rec["held_on"] == "2026-07-02"  # the mover's to change: held another day, it says so
+    r = hub.create_record(rana, "ManagementReview", {"title": "Held", "period_from": "2026-01-01",
+                                                     "period_through": "2026-06-30", "held_on": "2026-06-30"})
+    screen = call(server, "GET", f"/records/ManagementReview/{r['id']}/move?to=held", tok)[1]
+    assert 'value="2026-06-30"' in re.search(r'<input type="date" name="held_on"[^>]*>', screen).group(0)  # its own
 
 
 def test_a_management_review_sent_back_is_prepared_again(quality):

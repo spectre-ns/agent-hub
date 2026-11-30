@@ -426,6 +426,32 @@ def test_a_moves_stamp_is_one_member_date_or_time_field_the_move_alone_sets():
         assert want in problems(HEAD + flds + STATUS + bad + "\n"), (bad, problems(HEAD + flds + STATUS + bad + "\n"))
 
 
+def test_a_moves_today_starts_dates_it_asks_for_and_leaves_them_the_movers():
+    """``today`` on a move names dates its screen starts at the practice's today while the record holds none: each one
+    date field the move asks for (what it requires, it asks for too). It is the screen's start, nothing more: the
+    field stays the mover's to change (not stamped, not ``by = "workflow"``)."""
+    flds = ('[[field]]\nname = "done_on"\ntype = "date"\n[[field]]\nname = "due"\ntype = "date"\n'
+            '[[field]]\nname = "note"\n[[field]]\nname = "days"\ntype = "date"\nlist = true\n')
+    rt = ok(HEAD + flds + STATUS + 'asks = ["done_on"]\nrequires = ["due"]\ntoday = ["done_on", "due"]\n')
+    assert rt.transition("draft", "final")["today"] == ["done_on", "due"]
+    assert rt.field("done_on")["by"] == "anyone" and schema.stamped(rt) == set()
+    assert ok(HEAD + flds + STATUS + 'asks = ["done_on"]\ntoday = "done_on"\n').transition(
+        "draft", "final")["today"] == ["done_on"]
+    assert "today" not in ok(HEAD + flds + STATUS + 'asks = ["done_on"]\n').transition("draft", "final")
+    where = "lifecycle.transition to 'final': "
+    for bad, want in (('asks = ["note"]\ntoday = ["note"]',
+                       where + "today: note is string; today starts one date field"),
+                      ('asks = ["days"]\ntoday = ["days"]',
+                       where + "today: days is a list; today starts one date field"),
+                      ('today = ["done_on"]', where + "today: done_on is not asked for by the move; today starts a "
+                                                      "date its screen asks for"),
+                      ('asks = ["done_on"]\ntoday = ["nobody"]', where + "there is no field 'nobody'"),
+                      ('asks = ["done_on"]\ntoday = [3]',
+                       where + 'today is a list of the dates it asks for that its screen starts at today, '
+                               'e.g. today = ["amended_on"]')):
+        assert want in problems(HEAD + flds + STATUS + bad + "\n"), (bad, problems(HEAD + flds + STATUS + bad + "\n"))
+
+
 # ------------------------------------------------------------------ inheritance
 
 PARENT = HEAD.replace('"Part"', '"Kit"') + '''abstract = true

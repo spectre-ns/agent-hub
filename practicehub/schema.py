@@ -178,6 +178,8 @@ answer that becomes a record, an engine calling the API.
                                   #   move, whoever did the step), a date to today, a time to now. Nothing else
                                   #   writes them (an import that brings a record in as it was aside); none is
                                   #   asked for, a list or the state field
+    # today = ["amended_on"]      # dates it asks for that its screen starts at the practice's today while the
+                                  #   record holds none: the mover may change them (one a mover may not: stamp)
     # by = "workflow"             # not by hand: see below
     # [[lifecycle.transition.check]]   # the move is made only while this holds, whoever makes it (a person, a
     # must = "count(parts.Point.*, it.record.status != 'closed') == 0"   # workflow, a signature): a condition over
@@ -528,7 +530,7 @@ KEYS = {
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
-                   "check", "stamp"},
+                   "check", "stamp", "today"},
     "check": {"when", "must", "message", "code"},
     "signature": {"meaning", "roles", "states", "moves_to", "readers", "not_by"},
     "link": {"rel", "label", "to", "many", "help", "back"},
@@ -1084,6 +1086,12 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
                 problems.append(f"{where}: stamp is a list of fields the move sets to who made it and when, "
                                 f"e.g. stamp = [\"reviewed_by\", \"reviewed_on\"]")
                 stamp = []
+            today = t.get("today", [])
+            today = [today] if isinstance(today, str) else today
+            if not _strings(today):
+                problems.append(f"{where}: today is a list of the dates it asks for that its screen starts at today, "
+                                f"e.g. today = [\"amended_on\"]")
+                today = []
             trans.append(move_row(frm, to, by=by, label=str(t.get("label") or labels.get(to) or state_words(to)),
                                   asks=asks, requires=requires,
                                   screen=t.get("screen") if isinstance(t.get("screen"), str) else None,
@@ -1091,7 +1099,8 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
                                   **({"opens": opens} if opens else {}),
                                   **({"confirm": t["confirm"]} if isinstance(t.get("confirm"), str) else {}),
                                   **({"check": t["check"]} if t.get("check") is not None else {}),
-                                  **({"stamp": list(stamp)} if stamp else {})))
+                                  **({"stamp": list(stamp)} if stamp else {}),
+                                  **({"today": list(today)} if today else {})))
         # further states a person may make a new record in, besides the initial one (a record of work already done,
         # filed after the fact), each starting whatever the type's workflow starts for it
         starts = lc.get("starts") or []
@@ -2048,6 +2057,8 @@ def _screens(doc: dict, fields: list[dict], base_map: dict, lc: dict | None, pro
         t["comment"] = bool(t["comment"])
         if t.get("stamp"):
             t["stamp"] = _stamp_fields(t, ok(t["stamp"]), byname, problems)
+        if t.get("today"):
+            t["today"] = _today_fields(t, ok(t["today"]), byname, problems)
     return out
 
 
@@ -2072,6 +2083,25 @@ def _stamp_fields(t: dict, names: list[str], byname: dict, problems: list) -> li
             problems.append(f"{where}: {n} is asked for by the move as well; the move sets it, so it is not asked")
         else:
             f["by"] = "workflow"
+            out.append(n)
+    return out
+
+
+def _today_fields(t: dict, names: list[str], byname: dict, problems: list) -> list[str]:
+    """``today``: dates the move asks for that its screen starts at the practice's today while the record holds none
+    (a meeting recorded as held the day it was). Only the screen's start: the mover may change one, and nothing is
+    written unless the move is made. Each is one date field the move asks for."""
+    out = []
+    where = f"lifecycle.transition to {t['to']!r}: today"
+    for n in names:
+        f = byname.get(n)
+        if f is None:
+            continue
+        if f["type"] != "date" or f.get("list") or "*" in f["path"]:
+            problems.append(f"{where}: {n} is {'a list' if f.get('list') else f['type']}; today starts one date field")
+        elif n not in t["asks"]:
+            problems.append(f"{where}: {n} is not asked for by the move; today starts a date its screen asks for")
+        else:
             out.append(n)
     return out
 
