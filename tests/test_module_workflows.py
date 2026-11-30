@@ -749,7 +749,7 @@ def test_a_wiki_page_made_a_controlled_document_is_a_pdf_of_the_page_filed_as_a_
         hub.engine.start(sam, "wiki-sop-file", record=pref, inputs={"number": "SOP-099"})
 
 
-def test_a_controlled_documents_periodic_review_confirms_it_or_asks_for_a_revision_and_never_moves_it(wiki):
+def test_a_controlled_documents_periodic_review_confirms_it_or_asks_for_a_revision_and_never_moves_it(wiki, server):
     from datetime import datetime, timedelta
     hub = wiki
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
@@ -768,6 +768,10 @@ def test_a_controlled_documents_periodic_review_confirms_it_or_asks_for_a_revisi
     hub.engine.tick(due)
     review = open_run(hub, "dms-periodic-review", ref)
     assert hub.records.read("Document", d["id"])["review_asked"] == rec["review_by"]
+    page = call(server, "GET", f"/records/{ref}", token(hub, "rana"))[1]  # its owner reviews it on its page
+    assert 'id="work"' in page and "Still right" in page
+    assert "Review asked for" not in page  # the review's own note is not on the page,
+    assert "What changed since" not in page and "Unchanged since" not in page  # nor a change: it is the one in use
     _board(hub, review, "review", rana, "confirm")
     assert hub.engine.run(review["id"])["status"] == "completed"
     assert hub.records.read("Document", d["id"])["status"] == "approved"

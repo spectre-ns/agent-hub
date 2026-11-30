@@ -142,7 +142,7 @@ class PassPages:
         skip = {lc.get("field")}
         rows = []
         for f in rt.fields:
-            if f["name"] in skip or f.get("advanced") or "*" in f["path"]:
+            if f["name"] in skip or f.get("advanced") or "*" in f["path"] or not schema.shows(rt, f, rec):
                 continue
             vals = [v for v in schema.get(rec, f["path"]) if v not in (None, "", [], {})]
             if not vals:
@@ -168,11 +168,14 @@ class PassPages:
 
     def _since_in_use(self, me, rt, ref: str, rec: dict, *, on_record: bool = False) -> str:
         """What changed, line by line, since the last version in the lifecycle's ``in_use`` state (the revision staff
-        work from). Nothing when its lifecycle has no such state: there is no version to compare with, and the record
-        itself is what is signed. Never in use: that it is new, in the lifecycle's words, except on the record's own
-        page (``on_record``), where the page above is all of it."""
+        work from), in the fields the record's page shows (``schema.shows``): one it leaves out (``show = false``, a
+        workflow's own note on the record; a condition that does not hold of it now) is no change to read. Nothing when
+        its lifecycle has no such state, or the record is in it now (it is the version in use, as a review of it while
+        in use reads it): there is no other version to compare with, and the record itself is what is signed. Never in
+        use: that it is new, in the lifecycle's words, except on the record's own page (``on_record``), where the page
+        above is all of it."""
         lc = rt.lifecycle or {}
-        if not lc.get("in_use"):
+        if not lc.get("in_use") or schema.first(rec, lc["path"]) == lc["in_use"]:
             return ""
         try:
             versions = self.hub.record_history(me, ref)  # newest first
@@ -192,7 +195,7 @@ class PassPages:
             return f'<p class="muted">It has not been {e(state)} before: all of it is new.</p>'
         changes = []
         for f in rt.fields:
-            if f["name"] == lc.get("field") or "*" in f["path"]:
+            if f["name"] == lc.get("field") or "*" in f["path"] or not schema.shows(rt, f, rec):
                 continue
             old = self._field_text(base["data"], f, rt)
             new = self._field_text(rec, f, rt)

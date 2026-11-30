@@ -303,9 +303,10 @@ attention, a word the hub does not know is quiet), so a good value is never draw
 (critical, high; normal, low) keep the flag's alarm and its quiet, and so does free text written in a field that is
 not a choice (why a person must look). A lifecycle field takes its tones from `lifecycle.tones`, not here. A list of
 roles and people by id (who must read a document) says `people = true`: each reads as the role's or the person's
-name. `show = false` keeps a field off the record's page; `show = "record.status != 'withdrawn'"` keeps it off only
-where the condition does not hold (a due date nobody owes once the work is withdrawn): its value is kept. A type can
-extend one of the core's base types
+name. `show = false` keeps a field off the record's page, and off what a signer is shown changed in it since the
+version in use (a workflow's own note, such as when a review was asked for); `show = "record.status != 'withdrawn'"`
+keeps it off only where the condition does not hold (a due date nobody owes once the work is withdrawn): its value
+is kept. A type can extend one of the core's base types
 (`extends = "Subject"` for whoever the practice serves, `extends = "Booking"` for something on the calendar), so the
 core's pages and every module work with it.
 
