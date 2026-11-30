@@ -144,7 +144,9 @@ answer that becomes a record, an engine calling the API.
     [[field.column]]              # a column is a field of one value: string text number decimal boolean date datetime
     name = "item"                 #   choice member reference. It has no path of its own (it is at lines.*.item: a
     type = "reference"            #   reference column links as a reference field does); a table's ``by``, data class
-    target = ["Part"]             #   and path are said of the table
+    target = ["Part"]             #   and path are said of the table. A column may say by = "workflow": only a
+                                  #   workflow writes it (what came in against an order's line), off every form and
+                                  #   tool; by hand each row's values stay as they were, but for a row taken out
     [[field.column]]
     name = "amount"
     type = "decimal"
@@ -459,8 +461,8 @@ class RecordType:
 
     def cells(self) -> list[dict]:
         """Its tables' columns as fields at their paths in the record (``lines.*.amount``), each naming its table."""
-        return [{**c, "path": f"{t['path']}.*.{c['name']}", "table": t["name"], "by": t["by"],
-                 "data_class": t.get("data_class")}
+        return [{**c, "path": f"{t['path']}.*.{c['name']}", "table": t["name"],
+                 "by": "workflow" if c.get("by") == "workflow" else t["by"], "data_class": t.get("data_class")}
                 for t in self.fields if t["type"] == "table" for c in t["columns"]]
 
     @property
@@ -615,7 +617,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
         problems.append(f"{where}: a column is one value in each row ({', '.join(COLUMN_TYPES)}), not {typ}")
     if table is not None:
         problems += [f"{where}: {k} is said of the table, not of a column" for k in
-                     ("path", "list", "by", "data_class", "pin", "column", "min_rows", "max_rows", "live", "fact",
+                     ("path", "list", "data_class", "pin", "column", "min_rows", "max_rows", "live", "fact",
                       "match", "advanced", "required_unless", "with", "from_file", "identifier")
                      if k in raw]
     scale = raw.get("scale")
@@ -754,7 +756,10 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
         problems.append(f"{where}: roles is for a member field, or a reference field that points at members (this one "
                         f"is {typ})")
     by = raw.get("by", "anyone")
-    if by not in FIELD_BY:
+    if table is not None and by not in BY:
+        problems.append(f"{where}: a column's by is 'anyone' or 'workflow' (only a workflow writes it, like what "
+                        f"came in against an order's line); a move asks for a field, not a column")
+    elif by not in FIELD_BY:
         problems.append(f"{where}: by is 'anyone', 'workflow' (only a workflow step changes it, like stock on hand) "
                         f"or 'move' (only the lifecycle move that asks for it)")
     elif by in ("workflow", "move") and raw.get("required") is True:

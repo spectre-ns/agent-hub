@@ -403,6 +403,12 @@ decimal cells are rounded in every row. A column is read at `lines.*.amount`, so
 (by the column's name) as a reference field does. The form shows a grid, a row left blank being dropped; the record
 page shows a table; a list, CSV or spreadsheet shows "2 rows" in its cell.
 
+A column may say `by = "workflow"` (what came in against an order's line): only a workflow writes it. The form's grid
+and the MCP tools' inputs leave it out, the record page shows it, and a person's write that sets or changes it is
+refused ("Lines: Received and Accepted change only through a workflow"). People still add rows and take them out: a
+row taken out takes its values with it, and each row kept keeps its own, in its order (the form keeps them for it; a
+tool's rows, which cannot say them, replace the table's). Otherwise a column takes its table's `by`.
+
 ### Checks
 
 A type's `[[check]]` is a rule every write of its records keeps, whoever writes (a person, the API, MCP, a workflow,

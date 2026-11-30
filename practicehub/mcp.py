@@ -456,8 +456,9 @@ def record_schema(hub, rt: schema.RecordType) -> dict:
 
 def _fields_props(hub, fs: list[dict], *, all_optional: bool = False) -> tuple[dict, list[str]]:
     props, req = {}, []
-    for f in fs:
-        props[f["name"]] = field_schema(hub, f)
+    for f in fs:  # a table's columns but those only a workflow writes
+        props[f["name"]] = field_schema(hub, {**f, "columns": [c for c in f["columns"] if c.get("by") != "workflow"]}
+                                        if f["type"] == "table" else f)
         if f["required"] and not all_optional:
             req.append(f["name"])
     return props, req

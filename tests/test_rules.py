@@ -11536,6 +11536,76 @@ def test_every_row_of_a_table_is_checked_rounded_and_its_reference_column_links(
     assert {"rel": "item", "ref": f"Bill/{rec['id']}"} in hub.linked(amara, chit)
 
 
+COUNTED_TALLY = '''id = "Tally"
+key = "TAL"
+data_class = "clinical"
+[[field]]
+name = "lines"
+type = "table"
+[[field.column]]
+name = "what"
+required = true
+[[field.column]]
+name = "counted"
+type = "decimal"
+scale = 2
+by = "workflow"
+[[field.column]]
+name = "seen"
+type = "number"
+by = "workflow"
+'''
+
+
+def test_a_column_only_a_workflow_writes_is_on_no_form_or_tool_and_no_hand_changes_it(hub):
+    """A table's column with ``by = "workflow"`` (what came in against an order's line) is the hub's to write: the
+    record's grid (``_table_grid``) and its tools' input (``mcp._fields_props``) leave it out, and a person's create or
+    edit that writes or changes it is refused (``Hub._workflow_fields``). A person still adds rows and takes them out:
+    each row's values in those columns stay as they were, in their order, but for a row taken out with them (a row
+    holding none may be a new one), and the form keeps what each row it keeps holds; a workflow writes them. A
+    column's ``by`` is "anyone" or "workflow", never "move" (a move asks for a field)."""
+    from practicehub import mcp, schema
+    from practicehub.web.server import App
+    from practicehub.workflows import DefinitionError
+    with pytest.raises(DefinitionError) as e:
+        schema.parse(COUNTED_TALLY.replace('by = "workflow"', 'by = "move"'))
+    assert any("a column's by is 'anyone' or 'workflow'" in p for p in e.value.problems), e.value.problems
+    _type(hub, COUNTED_TALLY, "Tally")
+    amara, flow = M(hub, "dr-amara"), {"id": "workflow:count", "kind": "automation", "name": "Count"}
+    refused = re.escape("Lines: Counted and Seen change only through a workflow (they are not edited by hand)")
+    with pytest.raises(Denied, match=refused):
+        hub.create_record(amara, "Tally", {"lines": [{"what": "gauze", "counted": 5}]})
+    ref = f"Tally/{hub.create_record(amara, 'Tally', {'lines': [{'what': 'gauze'}, {'what': 'tape'}]})['id']}"
+    rows = lambda: [(r["what"], str(r.get("counted")), r.get("seen"))  # noqa: E731
+                    for r in hub.read_record(amara, ref)["lines"]]
+    gauze, tape, swab = {"what": "gauze", "counted": 5, "seen": 1}, {"what": "tape", "counted": 0, "seen": 1}, \
+        {"what": "swab", "counted": 2}
+    hub.update_record(flow, ref, {"lines": [gauze, tape, swab]})
+    assert rows() == [("gauze", "5.00", 1), ("tape", "0.00", 1), ("swab", "2.00", None)]
+    for lines in ([{**gauze, "counted": 6}, tape, swab],             # a value changed
+                  [gauze, tape, swab, {"what": "lint", "counted": 1}],   # a new row holding one
+                  [swab, gauze],                                      # rows moved round
+                  [{**gauze, "seen": None}, tape, swab]):             # one of a row's values taken off it
+        with pytest.raises(Denied, match=refused):
+            hub.update_record(amara, ref, {"lines": lines})
+    hub.update_record(amara, ref, {"lines": [{**gauze, "what": "gauze pads"}, swab, {"what": "lint"}]})
+    assert rows() == [("gauze pads", "5.00", 1), ("swab", "2.00", None), ("lint", "None", None)]  # tape taken out
+
+    rt, app = hub.record_type("Tally"), App(hub, dev=False)
+    grid = app._table_grid(rt.field("lines"), hub.read_record(amara, ref)["lines"], amara)
+    assert 'name="lines.0.what"' in grid and not re.search("counted|seen", grid, re.I), grid
+    tools = {t["name"]: t for sv in mcp.servers(hub) if not sv.get("unavailable") for t in mcp.tools(hub, sv["id"], amara)}
+    for name in ("create_tally", "update_tally"):
+        assert list(tools[name]["inputSchema"]["properties"]["lines"]["items"]["properties"]) == ["what"]
+    sent = {"lines": ["rows"], "lines.0.what": ["gauze"], "lines.0.counted": ["9"], "lines.1.what": [""],
+            "lines.2.what": ["lint"], "lines.2.counted": ["4"], "lines.3.what": ["tape"]}
+    data = app._from_form(rt, sent, partial=True, before=hub.read_record(amara, ref))
+    assert data == {"lines": [{"what": "gauze", "counted": Decimal("5.00"), "seen": 1}, {"what": "lint"},
+                              {"what": "tape"}]}
+    hub.update_record(amara, ref, data)   # swab taken out: the counts kept are as they were
+    assert rows() == [("gauze", "5.00", 1), ("lint", "None", None), ("tape", "None", None)]
+
+
 # ---------------------------------------------------------------------------------------------- a view's numbers
 def test_a_view_s_numbers_add_up_only_what_its_reader_may_read(hub):
     """A view's numbers are worked out in the database over the records the reader may read (``records_numbers``):

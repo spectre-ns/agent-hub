@@ -54,12 +54,14 @@ help = "in the part's own unit"
 name = "received"
 type = "decimal"
 scale = 3
+by = "workflow"   # counted by the hub, never typed: not on the order's form
 help = "counted by the goods receipts against the line (set to nothing when the order is submitted): what came in and was not rejected"
 
 [[field.column]]
 name = "accepted"
 type = "decimal"
 scale = 3
+by = "workflow"
 help = "what of it was released for use: the line is still to come until this reaches what was ordered"
 
 [[field.column]]

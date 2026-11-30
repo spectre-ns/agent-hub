@@ -647,11 +647,11 @@ class RecordPages:
     def _table_grid(self, f, rows, me) -> str:
         """A table field as a grid of inputs: each row's cells named ``<table>.<row>.<column>``, its rows and a few
         blank ones (left blank, a row is dropped). The "Add a row" button adds more; without the script, saving and
-        editing again does."""
+        editing again does. A column only a workflow writes is not in it (the record's page shows it)."""
         name = f["path"]
         rows = [r for r in (rows or []) if isinstance(r, dict)]
         blank = max(0, min(3, (f.get("max_rows") or schema.MAX_ROWS) - len(rows)))
-        cols = f["columns"]
+        cols = [c for c in f["columns"] if c.get("by") != "workflow"]
 
         def cell(c, i, row):
             n = f"{name}.{i}.{c['name']}"
@@ -694,14 +694,16 @@ class RecordPages:
     def _rows_from_form(self, f, form: dict, before=None) -> list[dict]:
         """A grid's rows as the form sent them, each cell as its column's type; a blank row is dropped. ``before``:
         the rows the record holds, which the grid shows in order: a datetime cell sent back as it was shown (to the
-        minute) keeps its seconds and zone."""
+        minute) keeps its seconds and zone, and a row kept keeps what a column only a workflow writes holds in it
+        (never taken from the form)."""
         name, found = f["path"], {}
         old = before if isinstance(before, list) else []
         for k in form:
             m = re.fullmatch(re.escape(name) + r"\.(\d{1,4})\.([A-Za-z_][A-Za-z0-9_]*)", k)
             if m:
                 found.setdefault(int(m.group(1)), {})[m.group(2)] = form[k]
-        cols = {c["name"]: c for c in f["columns"]}
+        cols = {c["name"]: c for c in f["columns"] if c.get("by") != "workflow"}
+        hubs = [c["name"] for c in f["columns"] if c.get("by") == "workflow"]
         rows = []
         for i in sorted(found):
             row = {}
@@ -720,6 +722,8 @@ class RecordPages:
                     raise Invalid(f"{f['label']}, row {len(rows) + 1}: {exc}") from None
                 if v not in (None, ""):
                     row[col] = v
+            kept = old[i] if row and i < len(old) and isinstance(old[i], dict) else {}
+            row.update({n: kept[n] for n in hubs if kept.get(n) not in (None, "")})
             if row:
                 rows.append(row)
         return rows
