@@ -110,7 +110,7 @@ def test_each_role_reads_only_the_records_it_is_granted(company):
 def test_a_device_s_facts_are_named_as_its_type_writes_them_and_the_sidebar_lists_the_records_worked_each_day(
         company):
     """A device's banner names its facts by their labels (UDI device identifier, FDA class), not as a key raised
-    (Udi device identifier); the sidebar's Practice section lists complaints, design projects, device history records
+    (Udi device identifier); the sidebar's Practice section lists complaints, design projects, production records
     and adverse event reports before the modules' records."""
     from practicehub.web.server import App
     hub = company

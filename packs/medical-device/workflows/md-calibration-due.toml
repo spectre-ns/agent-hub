@@ -117,7 +117,7 @@ due = "7d"
 escalate_to = "management"
 context = ["record:production", "record:devices"]
 instructions = """The equipment was found out of tolerance. Find what it accepted since its last good calibration (the
-device history records that name it) and judge whether those results still hold. Say what you found and what was done:
+production records that name it) and judge whether those results still hold. Say what you found and what was done:
 lots retested, a nonconformance, a field action. Take the equipment out of service on its page if it cannot be
 trusted as left."""
 [[state.work.fields]]

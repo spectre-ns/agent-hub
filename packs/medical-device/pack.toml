@@ -15,7 +15,7 @@
 #   - its risk management file (ISO 14971), approved by management;
 #   - complaints, the adverse event reports and the field actions they lead to;
 #   - the equipment that measures it, calibrated when it falls due;
-#   - the device history record of each lot or serial built, released by quality.
+#   - the production record of each lot or serial built, released by quality.
 #
 # How the work is split: an agent reads each complaint as it comes in (what happened, whether anyone was hurt, whether
 # it may have to be reported) and drafts the adverse event report a person decided to make. People make every decision
@@ -88,7 +88,7 @@ description = "Leads a device's design and development, and reviews the phases o
 [[roles]]
 id = "production"
 name = "Production"
-description = "Builds the devices, completes each lot's device history record, and calibrates the measuring equipment."
+description = "Builds the devices, completes each lot's production record, and calibrates the measuring equipment."
 
 [[roles]]
 id = "complaint-handler"
@@ -115,7 +115,7 @@ record_types = ["Complaint", "AdverseEventReport", "FieldAction"]
 [[data_classes]]
 id = "production"
 name = "Production and equipment records"
-description = "Device history records, the measuring equipment and its calibrations. No patient information."
+description = "Production records, the measuring equipment and its calibrations. No patient information."
 record_types = ["DeviceHistoryRecord", "Equipment", "Calibration"]
 
 [grants.everyone]   # everyone who works here may see what the company makes

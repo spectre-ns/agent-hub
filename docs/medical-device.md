@@ -55,7 +55,7 @@ date and the regulator's reference.
 | Device | the device: its classes (FDA, Health Canada), clearance and licence, intended use, part, and the documents of its master record | released, then discontinued |
 | Design project | the design history file: plan, inputs, outputs, verification, validation, transfer, each phase reviewed | transferred |
 | Risk file | the ISO 14971 file: hazards scored severity times probability, controls, residual risk, benefit-risk | approved |
-| Device history record | one lot or serial built: documents used, acceptance tests, UDI, deviations | released or rejected |
+| Production record | one lot or serial built: documents used, acceptance tests, UDI, deviations | released or rejected |
 | Equipment, calibration | measuring equipment, each calibration, and what an out-of-tolerance one accepted | each calibration |
 | Complaint | from receipt to close: triage, reportability, investigation, reports, close | closed |
 | Adverse event report | one report to the FDA or Health Canada, due as its rule says | submitted or withdrawn |
@@ -94,7 +94,7 @@ by a nonconformance found from that complaint.
 | 7.4.1 | Purchasing process: suppliers evaluated and approved | inventory suppliers: approved by stock quality (never the supplier's writer) for a scope and until a date, reviewed before it lapses; at the regulated level a part is bought only from a supplier approved for it |
 | 7.4.2 | Purchasing information | A purchase order's lines and its requirements (what the supplier must meet and send), approved by the inventory manager, never its writer, before it is placed |
 | 7.4.3, 8.2.6 | Verification of purchased product | A goods receipt against a placed order line, never over it; the lot waits in inspection until the part's required tests are recorded and pass (a measured value against its limits, the equipment it was measured with, the evidence attached), and stock quality, never its receiver, releases or rejects it |
-| 7.5.1 | Production control | Device history record, completed by its builder |
+| 7.5.1 | Production control | Production record (the device history record before the QMSR; type `DeviceHistoryRecord`, key DHR), completed by its builder |
 | 7.5.8; 820.45 | Identification; labeling | The UDI on each lot or serial; the label is one of the lot's documents |
 | 7.5.9 | Traceability | inventory: lots, serials and the genealogy of each build |
 | 8.2.1, 8.2.2; 820.35(a) | Feedback; complaint handling and its records | Complaint: device, date received, lot, serial, UDI, the reporter and their contact, what happened, the investigation (who and when are stamped), the corrective action, the reply to the complainant, and whether it was reportable and why |
@@ -124,7 +124,7 @@ What the pack does not do yet:
   its consignees by hand; nothing yet records which lot went to whom.
 - **Supplemental reports** (21 CFR 803.56). A report once filed is final; new information is a new report, opened
   by hand.
-- **Builds from stock.** A device history record names the documents and tests of a lot, but does not yet consume
+- **Builds from stock.** A production record names the documents and tests of a lot, but does not yet consume
   its components' stock or name the inventory build that made it, so the genealogy from a device lot to its
   mouthpiece lot is told in the nonconformance's words, not linked.
 - **Process validation** (ISO 13485 7.5.6) and **servicing** (7.5.4): no records of their own.

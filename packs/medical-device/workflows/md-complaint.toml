@@ -229,7 +229,7 @@ escalate_to = "regulatory-affairs"
 context = ["record:complaints", "record:devices", "record:production"]
 instructions = """Investigate: whether the device failed to meet its specifications, whether it was being used to treat
 or diagnose a patient, and how it relates to the harm reported (a complaint that is reportable is always
-investigated). Look at the lot's or serial's device history record and at other complaints about the device. Say what
+investigated). Look at the lot's or serial's production record and at other complaints about the device. Say what
 was done and what it found, and its root cause if one was found. A complaint that needs no investigation (the same
 problem investigated already) says why, and whose decision that was. When stock still on hand may be affected (the
 same lot, or a component lot it was built with), open a nonconformance found from this complaint, so that stock is
