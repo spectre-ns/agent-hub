@@ -47,14 +47,19 @@ name = "Relationships"
 #  enquiry as more work from a client names the client on file it is from: asked again when someone on file may be
 #  it, and handed to a person at once when nobody is. The demo's members' workshop enquiry is from Simone Landry, so
 #  Dana Comeau, whose follow-up is refused, has no consent anywhere.
-version = "10"
-changes = """An enquiry's Service is one of the practice's services, said in the practice's words everywhere it shows:
-the pipeline, the enquiry's page, the draft its owner reads (kind, service and urgency by their words), the won
-client's services and the engagement's title (titles are made when read, so engagements opened before read the same;
-nothing stored is rewritten). A service an enquiry already has that is not on the list is kept. Owner offers and takes
-only a relationship manager. The portal's consent question has plain help of its own. A refused follow-up email says
-why in words. An agent reading an enquiry as more work from a client must say which client on file it is from, or a
-person decides. Versions approved before keep running as they were."""
+# 11: Qualify the enquiry is due a week after the reply, and Win the enquiry a month after it is qualified; past
+#  either, the other relationship managers are told. A lapsing consent's work is due by the end of its last day, not
+#  30 days on, and renewing it needs when and how it was given (letting it lapse records nothing). An interaction is
+#  named by its kind's words ("Meeting: ..."). A reply or follow-up left Not sent says where its reason is: beside the
+#  email step and in the History (it was never queued, so the Outbox has no row for it).
+version = "11"
+changes = """Qualify the enquiry is due a week after the reply, and Win the enquiry a month after it is qualified;
+past either, the other relationship managers are told, so an enquiry that stalls after the first reply is chased. The
+work to renew a lapsing implied consent is due by the end of the consent's last day, not 30 days after it was asked
+for, and renewing it needs when and how the consent was given; letting it lapse records nothing. An interaction is
+named by its kind's words ("Meeting: ...", not "meeting: ..."). A reply or a follow-up email the hub refused (Not
+sent) says where its reason is: beside the email step and in the History, as it was never queued and the Outbox has no
+row for it. Versions approved before keep running as they were."""
 summary = "Organisations, contacts, their interactions and enquiries, with consent to commercial messages (CASL)."
 requires = []
 shortcuts = ["Organization", "Person", "Enquiry"]

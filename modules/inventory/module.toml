@@ -30,15 +30,23 @@ name = "Inventory"
 #  measured with, checked in service and in calibration on the day it was tested.
 # 12: a receipt says who received it and from whom; a policy's switches left empty say they take its level's; a
 #  reason a move asks for is given in that move, not on the edit form.
-version = "12"
-changes = """A goods receipt names who received it (Received by, set by its Receive move; its stock move is labelled
-Stock move) and, received against an order that names none, its order's supplier as a record, so the receipt and the
-quality view say who supplied it. A switch of an inventory policy left empty says it takes its level's setting ("As its
-level sets") on its form and its page, and each one's help says what each level sets; a tolerance reads 0 %, not
-0.00 %. Why a part was made obsolete, a receipt or order cancelled, an order closed short, a supplier suspended or
-disqualified, or a test result or nonconformance voided is given in that move, no longer offered on the edit form or
-written by hand. What is in force is unchanged. Receipts written before keep their fields: they get these at their next
-receipt."""
+# 13: a purchase order's Received and Accepted are counted by its goods receipts, never typed on its form. Closing a
+#  nonconformance says what closing did for its disposition, and its Held lists only the stock it still holds. A test
+#  result's pass and fail read in their tones in a list. A part's stock figures, a supplier's review asked and
+#  evaluation, and what a purchase order's receipts count are notes, so writing them leaves its approval on its
+#  version.
+version = "13"
+changes = """A purchase order's Received and Accepted are counted by its goods receipts and are no longer on its form:
+a write by hand, from the form, the API or an MCP tool, that sets or changes either is refused. Closing a
+nonconformance runs one automation for its disposition and says what it did ("Record the day it was closed" for scrap,
+return, use as is and not nonconforming; "Release reworked stock and close it" for rework). A nonconformance's Held
+lists only the stock it still holds: what was released, returned or written off leaves it, and reworked stock stays
+until the rework is verified. A test result's Pass reads green and Fail amber in a list, no longer as an alarm. A
+part's On hand, Available and Quarantined, and a supplier's review asked and evaluation, are notes its workflows keep:
+posting stock or asking for a review no longer takes the part's or the supplier's approval off its version. What a
+purchase order's goods receipts count (each line's Received and Accepted, and its Lines still to come) is a note too:
+a receipt no longer takes the order's approval off its version, while a line's part, quantity or price changed after
+it still does. Versions approved before keep running as they were."""
 summary = "Parts and what they are made of, the lots that hold them, where they are kept, and the moves and builds that change them."
 requires = []
 shortcuts = ["Part", "StockMove", "Build", "PurchaseOrder", "GoodsReceipt"]

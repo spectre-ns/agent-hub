@@ -31,17 +31,23 @@ name = "Document control"
 #  review began. "Who must read it" names the roles and people by name. "Why make it obsolete" is asked only by the
 #  move that proposes it, never on the edit form. A withdrawn training record says why, with no due date. The Training
 #  view keeps a document's number as written (SOP-110) and says a card's revision ("Revision 5").
-version = "9"
-changes = """Document control is where every controlled document lives, the SOPs the wiki used to keep included. A document
-in force has a periodic review: a year after it is approved its owner confirms it is still right (signed) or asks
-for a revision (dms-periodic-review). A document's OpenDocument file is edited together in the browser with
-Collabora Online while it is a draft. A wiki page becomes a controlled document through the wiki-sop module. Its
-workflows are written as the document's states and the edges between them. A document says who must read it (roles,
-or people by name): each revision in force asks each of them to read it, a training record of their own done by their
-own signature (on the record, or on the document), due in 30 days unless the document says so, then overdue and its
-owner told. Someone given the role later is asked the next morning; a revision replaced or made obsolete before it
-was read withdraws what was waiting. The Training view shows who still has to read what, by when, and what each
-record came to: read on a day, or withdrawn and why. A revision is in force from the day it is approved."""
+# 10: a document's Revision and Effective from are written by its workflow alone (on no form; refused if typed), and
+#  a first issue is revision 0. A reading is due by its training record's Due date, and an overdue reading's notices
+#  are done once it is read or withdrawn; the morning's asking names whom it asked to read what. A periodic review
+#  ends when its document is made obsolete. A pin names a document by its revision. The review dates and requests a
+#  workflow keeps on a document are notes, so writing them leaves its approval on its version.
+version = "10"
+changes = """A document's Revision and Effective from are written by its workflow alone: neither is on the edit or
+create form any longer, and either one typed by hand or through the API is refused (an importer that is an automation
+still brings a document in at its revision and date). A document approved for the first time is revision 0, as its
+training records already said, and its next revision is 1. Reading a document is due by its training record's Due
+date, so Your work and the Urgent band say when; an overdue reading's notices, to its reader and to the document's
+owner, are done once it is read or withdrawn. The morning's asking says whom it asked to read what ("Asked Ken
+Boudreau to read 1 document in force"), and an approval says what it withdrew. A periodic review still open when its
+document is made obsolete ends, and leaves its owner's work. A record that pins a document names it by its revision
+("revision 4 (now 5)"), not by the hub's count of its writes. Review by, and the review and the revision a workflow
+asked for, are notes: writing them no longer takes a document's approval off its version. Versions approved before
+keep running as they were."""
 summary = "Controlled documents (policies, SOPs, forms) written in OpenDocument, approved, reviewed yearly, read and signed by those who must."
 shortcuts = ["Document"]
 

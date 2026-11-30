@@ -18,11 +18,11 @@ name = "Wiki"
 # 6: the Wiki view's "Pages waiting for a check" names each page, who holds its check (or the role it waits in) and
 #  when it is due. A page links any record by its key or number ([[DOC-7]], [[SOP-014]]), and the link box offers
 #  records as well as pages.
-version = "6"
-changes = """The wiki is for what the practice knows, not what it controls: SOPs (the Procedure type, its release and
-periodic review, and the SOP approver role) leave the wiki. Controlled documents live in document control (the dms
-module); a page becomes one through the wiki-sop module, which files a PDF of it as a new controlled document.
-Its check is written as the page's states and the edges between them."""
+# 7: a page's Last checked is written by its signed check alone: no form offers it, and one typed is refused.
+version = "7"
+changes = """A page's Last checked is written by its check alone, beside the wiki owner's signature: the new-page and
+edit forms no longer offer it, a date given by hand or through the API is refused, and a page never checked shows
+none."""
 summary = "Pages of formatted text in spaces and trees, linked to records and work, checked for being out of date."
 shortcuts = ["WikiPage"]
 

@@ -33,18 +33,16 @@ name = "Quality"
 #  The figures counted by state say each state in the counted type's words ("now: Investigation"), in its order.
 #  A CAPA's actions name who planned and who did them by name ("Ines Doucet"), not their member id.
 #  Why a CAPA, an audit or a review was cancelled is given as it is cancelled (by = "move"), never in a plain edit.
-version = "9"
-changes = """A practice names the inputs every management review covers (review_inputs_required in its pack's
-[practice.qms] table: topics of a review's inputs, such as complaints, audits and corrective-action). A review being
-prepared starts with a row for each, what it showed left to write, and it is not recorded as held while any is not
-written: the refusal names each one, in words. A row's "what it showed" may now wait while the review is prepared, so a
-row can be laid out first; recording the review as held still needs each row's written. A practice that names none gets
-no rows laid out and is held to the rows it wrote, as before. A review already being prepared when this version comes in
-is not laid out again: recording it as held names what it still needs. The figures a review counts by state say each
-state in the counted type's words, as its page does ("complaints received in the period, now: Investigation", not its
-code), in the type's order; a review's figures already counted keep their words until counted again. Nothing is removed:
-earlier versions' records carry over. A CAPA's actions now name who planned or did each by name, not by member id. Why a
-CAPA, an audit or a review was cancelled is given as it is cancelled, never in a plain edit."""
+# 10: a CAPA's investigation asks for the documents it affects, each one in force opened for revision as the plan is
+#  agreed. A management review's Held on starts at today, for the mover to change. The next audit of a scope keeps
+#  its lead auditor, who prepares it.
+version = "10"
+changes = """A CAPA's investigation asks for the documents it affects beside its root cause and plan ("Documents
+affected": each controlled document in use, those the CAPA names already ticked); each one ticked is written on the
+CAPA as the plan is agreed, and each in force is opened for revision. Recording a management review as held starts
+"Held on" at the practice's today, for the mover to change to the day it was held; a review that holds a date keeps
+it. Closing an audit plans the next audit of its scope with the same lead auditor, and its preparation goes to them by
+name. Versions approved before keep running as they were."""
 summary = "Corrective and preventive actions linked to the controlled documents they change, internal audits and management reviews."
 shortcuts = ["CAPA", "Audit", "ManagementReview"]
 requires = ["dms"]

@@ -29,11 +29,18 @@ name = "Product lifecycle"
 #  verification of it and its result (planned, run, passed, failed), written by plm-verification.
 # 9: a change order, a requirement and a verification are named without their state; it is shown beside them;
 #  why a requirement is made obsolete or a change cancelled is given in that move, not on the edit form.
-version = "9"
-changes = """A change order is named by its title ("Stronger mouthpiece wall"), and a requirement or a verification
-that names none by its kind and title, no longer with its state (or a verification's result) in brackets after it: the
-name stays the same as the record moves, and its state is shown beside it, as every record's is. Why a requirement
-is made obsolete, or a change order cancelled, is given in that move, no longer offered on the edit form."""
+# 10: a change order's release clears a requirement's verification that ended on the revision before, so the new
+#  revision is verified again. A requirement's verification and its result are notes, so tracing them leaves its
+#  approval on its version. The change workflow is "Make a change", and its release signs "I release the new
+#  revisions this change order makes".
+version = "10"
+changes = """A change order's release clears the verification that ended (passed or failed) on each requirement it
+releases: it was of the revision before, and the new revision is verified again. The requirement's History says what
+was cleared, and a verification still under way at the release is kept. A requirement's Verification and Verification
+result are notes its verification workflow keeps: an approved requirement reads "1 on this version", and its approval
+"This version", while its verification is planned, run and passed. The change workflow is "Make a change", whatever it
+changes, and its release signs "I release the new revisions this change order makes". Versions approved before keep
+running as they were."""
 summary = "Change orders that take parts, their bills of materials and requirements to a new revision, and the verifications that show requirements are met."
 shortcuts = ["ChangeOrder", "Part", "Requirement", "Verification"]
 requires = ["dms", "qms", "inventory>=7"]   # inventory 7 has the bill of materials and the held part

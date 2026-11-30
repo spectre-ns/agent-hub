@@ -37,7 +37,15 @@
 #  part or a requirement it names, so with one product owner a change whose requirement she revised could be released
 #  by nobody. The demo's Mini talks to the clinic's tablet over a "wireless link" (DI-301, SPEC-301 and its
 #  requirement), naming no standard by its trademark.
-version = "3"
+# 4: quality rejects, signed, a lot in production that failed an acceptance test and cannot be reworked. A design's
+#  transfer waits for its risk management file to be approved. Calibration work is due by the equipment's own
+#  calibration date, and a calibration's result reads in words and in its tone (In tolerance, Out of tolerance). The
+#  complaint triage tells its model what each field means and to answer rather than hand over; a triage that decides
+#  reportability in any words is refused, quoting them. The demo's documents are owned by their authors (June Pyke
+#  and Ines Doucet, not Omar Haddad), its CAPA names the document it affects as it is investigated, and it has dated
+#  records for document control's morning checks (a review due, a reading overdue). Needs dms 10, qms 10 (a CAPA's
+#  investigation names the documents it affects), inventory 13 and plm 10.
+version = "4"
 
 [practice]
 requires_core = "1.2"
@@ -51,7 +59,7 @@ escalation_role = "regulatory-affairs"
 # the records worked every day, in the sidebar's Practice section before the modules' (documents, CAPAs, parts...)
 shortcuts = ["Complaint", "DesignProject", "DeviceHistoryRecord", "AdverseEventReport"]
 # the modules its own types and workflows are written on: installed with it, first, and not removed while it runs
-requires = ["dms>=9", "qms>=9", "inventory>=12", "plm>=9"]
+requires = ["dms>=10", "qms>=10", "inventory>=13", "plm>=10"]
 
 # The inputs every management review covers (ISO 13485 5.6.2 a) to l)): a review being prepared starts with a row for
 # each, and it is not recorded as held until each says what it showed.

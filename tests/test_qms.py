@@ -1,4 +1,4 @@
-"""The quality module's internal audits and management reviews (qms 6 to 9): each walked by its own workflow and signed
+"""The quality module's internal audits and management reviews (qms 6 to 10): each walked by its own workflow and signed
 by a person; an audit's nonconformities open CAPAs that say where they came from; a review counts the quality records
 for its period, whichever of them the practice has, and the other records the practice names, and is held only once it
 covers each input the practice names."""
@@ -91,10 +91,10 @@ def _report(hub, ref, who="dr-liam", findings=FINDINGS):
 
 
 # ------------------------------------------------------------------------------------------------ the module
-def test_the_module_is_version_9_and_its_types_fit_their_workflows(quality):
+def test_the_module_is_version_10_and_its_types_fit_their_workflows(quality):
     hub = quality
     mod = next(m for m in hub.pack.modules if m.id == "qms")
-    assert mod.version == "9" and not hub.module_problems
+    assert mod.version == "10" and not hub.module_problems
     for tid, wid, key in (("CAPA", "qms-capa", "CAPA"), ("Audit", "qms-audit", "AUD"),
                           ("ManagementReview", "qms-management-review", "MR")):
         rt = hub.record_type(tid)
