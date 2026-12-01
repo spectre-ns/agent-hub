@@ -655,6 +655,8 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
 .col>header{display:flex;align-items:center;gap:8px;padding:4px 4px 12px;font-size:12px;line-height:16px;font-weight:600;
 color:var(--subtle)}.col>header .col-name{font-size:14px;line-height:20px;color:var(--fg)}
 .col>header .n{font-weight:600;min-width:20px;padding:0 6px;border-radius:10px;background:var(--neutral);text-align:center}
+.col.over{background:var(--danger-bg)}.col>header .n.over{background:var(--danger);color:var(--danger-on)}
+.col>header .over-note{font-weight:600;color:var(--danger-fg)}.col>header .over-note[hidden]{display:none}
 .lane{margin:16px 0 8px;font-weight:600;display:flex;align-items:center;gap:8px}
 .tile{display:block;background:var(--raised);border-radius:3px;box-shadow:var(--shadow-raised);padding:12px;margin-bottom:8px;color:var(--fg)}
 .tile:hover{background:var(--raised-hover);color:var(--fg);text-decoration:none}
@@ -2921,11 +2923,14 @@ function boards(modal) {
   let drag = null;  // the card being dragged
   const movesOf = (card) => { try { return JSON.parse(card.dataset.moves || "{}"); } catch (e) { return {}; } };
   const colsOf = (card) => [...card.closest(".board").querySelectorAll(".col[data-col]")];
-  const colOf = (card, to) => colsOf(card).find((c) => c.dataset.col === to);
+  // a column holds one state (data-col) or several (data-states); a card dropped on it goes to the first of them it may
+  const statesOf = (c) => { try { return c.dataset.states ? JSON.parse(c.dataset.states) : [c.dataset.col]; } catch (e) { return [c.dataset.col]; } };
+  const mayGo = (card, c) => statesOf(c).find((s) => Object.prototype.hasOwnProperty.call(movesOf(card), s));
+  const colOf = (card, to) => colsOf(card).find((c) => statesOf(c).includes(to));
   function mark(card, on) {
     const m = movesOf(card);
     colsOf(card).forEach((c) => {
-      const home = c.contains(card), ok = !home && Object.prototype.hasOwnProperty.call(m, c.dataset.col);
+      const home = c.contains(card), ok = !home && mayGo(card, c) !== undefined;
       c.classList.toggle("drop-ok", on && ok);
       c.classList.toggle("drop-no", on && !ok && !home);
       c.classList.remove("drop-over");
@@ -2939,7 +2944,18 @@ function boards(modal) {
     mine.forEach((b, i) => b.replaceWith(document.adoptNode(fresh[i])));
     return true;
   }
-  function count(col, by) { const n = col && col.querySelector("header .n"); if (n) n.textContent = String((parseInt(n.textContent, 10) || 0) + by); }
+  function count(col, by) {  // a column with a limit says "4 of 3" and that it is over, as the server does; a card still goes in
+    const n = col && col.querySelector("header .n");
+    if (!n) return;
+    const k = (parseInt(n.dataset.n || n.textContent, 10) || 0) + by, wip = parseInt(col.dataset.wip, 10) || 0;
+    n.textContent = wip ? k + " of " + wip : String(k);
+    if (wip) {
+      n.dataset.n = String(k);
+      const over = k > wip, note = col.querySelector("header .over-note");
+      col.classList.toggle("over", over); n.classList.toggle("over", over);
+      if (note) note.hidden = !over;
+    }
+  }
   async function move(card, to, viaKeys) {
     const m = movesOf(card)[to], form = card.querySelector("form.move-to");
     if (!m || !form) return;
@@ -3018,7 +3034,7 @@ function boards(modal) {
     ev.preventDefault();
     const card = drag;
     mark(card, false); drag = null;
-    move(card, c.dataset.col, false);
+    move(card, mayGo(card, c), false);
   });
   // ---- touch and pen: press and hold, then drag a copy of the card; lifting over a column it may go to moves it
   let press = null;
@@ -3076,7 +3092,7 @@ function boards(modal) {
       document.addEventListener("click", stop, { capture: true, once: true });
       setTimeout(() => document.removeEventListener("click", stop, { capture: true }), 400);
     }
-    if (c) move(card, c.dataset.col, false);
+    if (c) move(card, mayGo(card, c), false);
   });
   document.addEventListener("pointercancel", endPress);
   document.addEventListener("contextmenu", (ev) => { if (press && press.on) ev.preventDefault(); });
@@ -5143,6 +5159,7 @@ function dashEditor(root) {
       if (v === "links") for (const k of ["source", "type", "workflow", "role", "status", "where", "filter", "columns", "group_by", "sort", "descending", "limit", "rows", "measure", "x", "series"]) delete w[k];
       for (const k of ["group_by", "columns", "sort", "limit", "rows", "measure", "x", "series"]) if (!has(w, k)) delete w[k];
       if (!has(w, "sort")) delete w.descending;
+      if (w.kind !== "board") delete w.column;  // a board's own columns (written in the text) go with it
       if (w.kind === "board" && w.group_by && (bucketOf(w.group_by) || !fieldBy(w, w.group_by))) delete w.group_by;
       defaults(w);
       changed(); drawCanvas(); drawPanel();
@@ -5150,7 +5167,7 @@ function dashEditor(root) {
     if (w.kind === "links") return linksPanel(w);
     if (ks.sources.length > 1) {
       panel.append(field("Shows", select_(ks.sources.map((k) => [k, spec.sources[k]]), s, (v) => {
-        for (const k of ["type", "workflow", "role", "status", "where", "filter", "columns", "group_by", "sort", "rows", "measure", "x", "series"]) delete w[k];
+        for (const k of ["type", "workflow", "role", "status", "where", "filter", "columns", "group_by", "sort", "rows", "measure", "x", "series", "column"]) delete w[k];
         w.source = v === "records" ? undefined : v;
         if (v === "records") delete w.source;
         defaults(w); changed(); drawCanvas(); drawPanel();
@@ -5158,7 +5175,7 @@ function dashEditor(root) {
     }
     if (s === "records") {
       panel.append(field("Record type", select_(cat.types.map((t) => [t.id, t.label]), w.type, (v) => {
-        for (const k of ["where", "filter", "columns", "group_by", "sort", "rows", "measure", "x", "series"]) delete w[k];
+        for (const k of ["where", "filter", "columns", "group_by", "sort", "rows", "measure", "x", "series", "column"]) delete w[k];
         w.type = v; defaults(w); changed(); drawCanvas(); drawPanel();
       }, w.type ? undefined : "Choose a type")));
       const tables = (typeOf(w) || {}).tables || [];
@@ -5192,6 +5209,7 @@ function dashEditor(root) {
       const g = pathOf(w.group_by), gf = anyField(w, w.group_by);
       const box = el("div", { class: "dz-row" }, select_(opts, g, (v) => {
         const f = anyField(w, v), b = bucketOf(w.group_by);
+        if (v !== w.group_by) delete w.column;  // the columns named states of the old grouping
         set(w, "group_by", v && b && isDate(f) ? `${v}:${b}` : v, true);
       }, "Choose a field"));
       box.firstChild.id = "dz-group";

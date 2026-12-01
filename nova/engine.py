@@ -222,27 +222,36 @@ def act_record_update(engine, run, step, params, actor):
     if params.get("by_signature"):
         return _move_by_signature(engine, run, ref, rec, params)
     # increment: a list of fields, each up by one (a document's revision), or a table of field = amount (stock on hand
-    # up by what was received); decrement: a table, down by the amount. The amount is checked to be a number here,
-    # after its placeholder is filled: a move of "two boxes" fails the step rather than writing nonsense.
-    deltas: list[tuple[str, object]] = []
+    # up by what was received, hours logged: 1.5); decrement: a table, down by the amount. The amount is checked to be
+    # a number here, after its placeholder is filled: a move of "two boxes" fails the step rather than writing
+    # nonsense. A decimal (a decimal field's value, or its exact text, "1.50") is added exactly, never as a float;
+    # whole numbers and floats add as they always did.
+    deltas: list[tuple[str, object, int]] = []
     inc = params.get("increment") or []
     if isinstance(inc, list) and all(isinstance(x, str) for x in inc):
-        deltas += [(p, 1) for p in inc]
+        deltas += [(p, 1, 1) for p in inc]
     elif isinstance(inc, dict):
-        deltas += list(inc.items())
+        deltas += [(p, v, 1) for p, v in inc.items()]
     else:
         raise ValueError("record.update: increment is a list of field names or a table of field = amount")
     dec = params.get("decrement") or {}
     if not isinstance(dec, dict):
         raise ValueError("record.update: decrement is a table of field = amount")
-    deltas += [(p, -v if isinstance(v, (int, float)) and not isinstance(v, bool) else v) for p, v in dec.items()]
-    for path, by in deltas:
-        if isinstance(by, bool) or not isinstance(by, (int, float)):
+    deltas += [(p, v, -1) for p, v in dec.items()]
+    for path, by, sign in deltas:
+        if isinstance(by, bool) or not isinstance(by, (int, float, decimals.Decimal, str)):
             raise ValueError(f"record.update: the amount for {path} is not a number ({by!r})")
         cur = expr.lookup(rec, path)
-        if isinstance(cur, bool) or (cur is not None and not isinstance(cur, (int, float))):
+        if isinstance(cur, bool) or (cur is not None and not isinstance(cur, (int, float, decimals.Decimal))):
             raise ValueError(f"record.update: {path} is not a number")
-        params = {**params, "set": {**(params.get("set") or {}), path: (cur or 0) + by}}
+        if isinstance(by, (decimals.Decimal, str)) or isinstance(cur, decimals.Decimal):
+            try:
+                total = decimals.to_decimal(cur or 0) + sign * decimals.to_decimal(by)
+            except ValueError:
+                raise ValueError(f"record.update: the amount for {path} is not a number ({by!r})") from None
+        else:
+            total = (cur or 0) + sign * by
+        params = {**params, "set": {**(params.get("set") or {}), path: total}}
     params = _record_update_append(rec, params)
     sets = params.get("set") or {}
     if sets and all(_blank(v) and _blank(expr.lookup(rec, p)) for p, v in sets.items()):
