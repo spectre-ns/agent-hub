@@ -882,10 +882,24 @@ class CatalogMixin:
                     ot = self.record_type(v.of) if v.of else None
                     if ot is not None:
                         problems += views_history.of_problems(self.record_type, ot, w, where)
-                if rt and w["kind"] == "board" and w["group_by"] and w["group_by"].split(".")[0] in names:
+                if rt and w["kind"] == "timeline":
+                    dates = [f["name"] for f in rt.fields if f["type"] in ("date", "datetime") and not f.get("list")
+                             and "*" not in f["path"]]
+                    for k in ("start", "end"):
+                        f = rt.field(w[k]) if w.get(k) else None
+                        if not w.get(k):
+                            continue  # said by the widget
+                        if f is None:
+                            problems.append(f"{where}: {k}: {rt.label} has no field {w[k]!r} (its date fields: "
+                                            f"{', '.join(dates) or 'none'})")
+                        elif f["name"] not in dates:
+                            problems.append(f"{where}: {k}: {f['label']} is not a date or a time ({f['type']}): a "
+                                            f"timeline's start and end are date fields (its date fields: "
+                                            f"{', '.join(dates) or 'none'})")
+                if rt and w["kind"] in ("board", "timeline") and w["group_by"] and w["group_by"].split(".")[0] in names:
                     try:
                         if views_query.resolve(self.record_type, rt, w["group_by"]).hop:
-                            problems.append(f"{where}: a board groups by a field of its own records, not one a "
+                            problems.append(f"{where}: a {w['kind']} groups by a field of its own records, not one a "
                                             f"reference reaches ({w['group_by']})")
                     except ValueError as exc:
                         problems.append(f"{where}: {exc}")
