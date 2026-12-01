@@ -627,6 +627,8 @@ def parse(source: str, catalog=None) -> Workflow:
                 try:
                     for p in expr.paths(cond):
                         head = p.split(".")[0]
+                        if p == "me":  # said already, by check
+                            continue
                         if head not in ids and head not in ("run", "input", "record"):
                             problems.append(f"step {s.id}: the condition reads {p!r}, but there is no step {head!r}")
                 except expr.ExprError:
