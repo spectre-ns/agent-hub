@@ -425,7 +425,7 @@ group_by = "status"
 columns = ["name", "host"]
 ```
 
-Widget kinds are `count`, `table`, `list`, `board`, `chart`, `tree` and `links`.
+Widget kinds are `count`, `table`, `list`, `board`, `chart`, `line`, `tree`, `timeline` and `links`.
 
 ## 5. A capability any practice can install: a module
 

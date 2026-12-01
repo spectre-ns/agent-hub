@@ -591,7 +591,7 @@ nav = true                    # in the sidebar
 roles = ["manager"]           # who sees it and may open it, by its address too; none: everyone (a policy owner always)
 
 [[widget]]
-kind = "line"                 # count, table, list, board, chart, line, tree, links
+kind = "line"                 # count, table, list, board, chart, line, tree, timeline, links
 type = "Order"
 measure = "sum(total)"        # sum, avg, min or max of a number; none: how many
 x = "placed_on:month"         # a date, by month, quarter or year
@@ -602,12 +602,13 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 
 | Key | Means |
 |---|---|
-| `kind` | `count` a number; `table`, `list`; `board` a column per value; `chart` a bar per value; `line` a number over time; `tree` an outline of a type with a parent; `links` places to go |
+| `kind` | `count` a number; `table`, `list`; `board` a column per value; `chart` a bar per value; `line` a number over time; `tree` an outline of a type with a parent; `timeline` records as bars over time; `links` places to go |
 | `source` | `records` (the default), `items`, `runs` or `signatures` |
 | `type` | the record type (for records: required; for sign-offs: those on that type, else on every type the reader may read) |
 | `where` | a condition over `record` (records) or `row` (the rest) |
 | `columns`, `sort`, `descending`, `limit` | a table's or list's columns, its order, and at most how many rows (25, up to 1000) |
-| `group_by` | a board's columns, a chart's bars |
+| `group_by` | a board's columns, a chart's bars, a timeline's bands |
+| `start`, `end` | a timeline's two date fields (dates or times of the type): a bar runs from one to the other, both days included |
 | `measure` | `sum(path)`, `avg(path)`, `min(path)` or `max(path)` (min and max also of a date); on a number, a chart or a line; `sum(a - b)` a net of two |
 | `rows` | a table of the type (`"lines"`): a number, a chart or a line of records counts each of its rows once |
 | `x`, `series` | a line's date and what it draws a line for |
@@ -620,6 +621,13 @@ An unknown key is refused, with the nearest key it may mean.
 A path is a field's name or path. A computed widget may follow one reference to a field of the record it names
 (`customer.owner`, when `customer` is one reference to one type), and may group a date by `:month`, `:quarter` or
 `:year` (in Nova's time zone). A board groups by its records' own fields, unbucketed.
+
+A timeline (`kind = "timeline"`, `type`, `start`, `end`, optionally `group_by`, `where`, `limit` up to 500 by default) draws
+each record as a bar from its `start` date to its `end` date, in a band for each value of `group_by` (none: one band), with a
+line across for today, and each bar opens its record. A record with only one of the two dates is drawn as a point; a record
+with neither is not drawn, and a line under the chart counts them. It only shows: nothing on it moves a record. `start` and
+`end` must be date or time fields of the type, and `group_by` a field of its own records (not a date by month, nor one a
+reference reaches). In a view `of` a type it draws that record's related records, as every widget does.
 
 A number or a chart with a measure, a chart grouped by a date's month, quarter or year or by a field a reference
 reaches, every line, and every chart of sign-offs are worked out in the database, not counted from the rows a table

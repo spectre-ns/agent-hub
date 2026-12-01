@@ -3131,6 +3131,11 @@ class RecordPages:
                 + "</li>" for d, r in w["tree"])
             return f"<div class='section'>{head}" + (f"<ul class='tree'>{items}</ul>" if items else
                                                      "<p class='muted'>Nothing yet.</p>") + "</div>"
+        if w["kind"] == "timeline":
+            from .timeline import draw
+            return (f"<div class='section'>{head}" + draw(
+                w["bars"], hub.engine.now().date(), title=w["title"] or fallback, href=self.record_href,
+                grouped=bool(w.get("group_by")), undated=w["undated"], cut=w["cut"], limit=w["limit"]) + "</div>")
         aside = f"<p class='muted dash-aside'>{e(w['aside'][0].upper() + w['aside'][1:])}.</p>" if w.get("aside") else ""
         if w["kind"] == "count":
             stat = w["stat"] if w.get("computed") else w["total"]

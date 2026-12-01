@@ -8,7 +8,8 @@
     summary = "What the lab sent today"
 
     [[widget]]
-    kind = "count"                 # count | table | list | board | chart | tree (records of a type with a parent)
+    kind = "count"                 # count | table | list | board | chart | tree (records of a type with a parent) |
+                                   # timeline (records as bars over time)
     title = "Waiting for a physician"
     source = "items"               # items | runs | records
     workflow = "lab-result-review" # items and runs: of this workflow
@@ -62,6 +63,19 @@
     source = "signatures"          # sign-offs: who signed what, and when (type: of that type; else of every type
     columns = ["at", "by", "meaning", "record", "current"]  # they read); a condition reads ``row``
 
+A timeline draws each record as a bar from one date field to another, in rows grouped by a field, with a line for
+today across it. It only shows: nothing on it moves a record, and each bar opens its record::
+
+    [[widget]]
+    kind = "timeline"
+    type = "Release"
+    start = "starts_on"            # a date or time field of the type: where the bar begins
+    end = "ships_on"               # a date or time field of the type: where it ends
+    group_by = "team"              # a field of its own records, one band of bars for each value (left out: one band)
+    where = "record.status != 'dropped'"   # a record with one of the two dates is drawn as a point; one with neither is
+                                   # not drawn, and is counted in a line under the chart
+    limit = 500                    # the most bars drawn (the rest are counted, not drawn)
+
 A view may be of one record (``of``), over a period: it opens as a tab on that record's page, or at
 ``/views/<id>?of=Client/7f3a&from=2026-01-01&through=2026-03-31``, and is in no sidebar::
 
@@ -109,7 +123,7 @@ from .workflows import DefinitionError
 from . import decimals
 
 ID = re.compile(r"[a-z][a-z0-9\-]*")
-WIDGETS = ("count", "table", "list", "board", "chart", "line", "tree", "links")
+WIDGETS = ("count", "table", "list", "board", "chart", "line", "tree", "timeline", "links")
 SOURCES = ("items", "runs", "records", "signatures")
 ITEM_STATUS = ("open", "claimed", "held", "done", "cancelled")
 RUN_STATUS = ("running", "completed", "cancelled")
@@ -135,6 +149,8 @@ KINDS = {
              "options": ["filter", "rows", "measure", "x", "series"], "size": [12, 4]},
     "tree": {"label": "Tree", "about": "Records of a type with a parent, as an outline", "sources": ("records",),
              "options": ["filter", "columns", "limit"], "size": [6, 5]},
+    "timeline": {"label": "Timeline", "about": "Records as bars from one date to another, in bands, with a line for today",
+                 "sources": ("records",), "options": ["filter", "group_by", "start", "end", "limit"], "size": [12, 5]},
     "links": {"label": "Links", "about": "Places to go: other views, lists, pages", "sources": (),
               "options": ["links"], "size": [4, 3]},
 }
@@ -280,6 +296,7 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
         problems.append(f"{where}: rows is for a number, a bar chart or a line chart of records")
     if kind in ("board", "chart") and not w.get("group_by"):
         problems.append(f"{where}: a {kind} needs group_by: the path whose values make its columns")
+    problems += _timeline_problems(w, kind, where)
     problems += _numbers_problems(w, kind, src, where)
     cols = []
     for c in w.get("columns", []) or []:
@@ -304,7 +321,7 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
         problems.append(f"{where}: sort is the path of the field the rows are ordered by")
         sort = None
     try:
-        limit = int(w.get("limit", 500 if kind == "tree" else 25))
+        limit = int(w.get("limit", 500 if kind in ("tree", "timeline") else 25))
     except (TypeError, ValueError):
         problems.append(f"{where}: limit is a whole number")
         limit = 25
@@ -313,7 +330,20 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
              "workflow": w.get("workflow"), "status": status, "role": w.get("role"), "where": w.get("where"),
              "columns": cols, "group_by": w.get("group_by"), "sort": sort, "descending": bool(w.get("descending")),
              "limit": limit, "links": links, "grid": grid, "measure": w.get("measure"), "x": w.get("x"),
-             "series": w.get("series"), "rows_of": rows}, problems)
+             "series": w.get("series"), "rows_of": rows, "start": w.get("start"), "end": w.get("end")}, problems)
+
+
+def _timeline_problems(w: dict, kind: str, where: str) -> list[str]:
+    """What is wrong with a timeline's ``start`` and ``end``, as written (``catalog.check_view`` resolves them against
+    the type), and with those keys on any other kind."""
+    out = []
+    for k in ("start", "end"):
+        if kind != "timeline":
+            if w.get(k) is not None:
+                out.append(f"{where}: {k} is for a timeline")
+        elif not isinstance(w.get(k), str) or not w[k]:
+            out.append(f"{where}: a timeline needs {k}: the date field its bars {'begin' if k == 'start' else 'end'} at")
+    return out
 
 
 def _numbers_problems(w: dict, kind: str, src, where: str) -> list[str]:
@@ -357,8 +387,8 @@ def _numbers_problems(w: dict, kind: str, src, where: str) -> list[str]:
             out.append(f"{where}: x is a date or time by month, quarter or year ({w[k]}:month)")
         if k == "series" and bucket:
             out.append(f"{where}: series is a line per value: a date by {bucket} is the x axis")
-        if k == "group_by" and bucket and (kind == "board" or src not in ("records", "signatures")):
-            out.append(f"{where}: group_by: a board groups by a field as it is; a date by {bucket} is for a number, "
+        if k == "group_by" and bucket and (kind in ("board", "timeline") or src not in ("records", "signatures")):
+            out.append(f"{where}: group_by: a {'timeline' if kind == 'timeline' else 'board'} groups by a field as it is; a date by {bucket} is for a number, "
                        f"a bar chart or a line chart of records or sign-offs")
     return out
 
@@ -448,7 +478,7 @@ def placed(widgets: list[dict]) -> list[dict]:
 # ============================================================================================ the editor's document
 TOP = ("id", "title", "summary", "of", "period", "nav", "roles")
 WIDGET_KEYS = ("kind", "title", "source", "type", "workflow", "role", "status", "where", "rows", "measure", "x",
-               "series", "columns", "group_by", "sort", "descending", "limit", "links", "grid")
+               "series", "columns", "group_by", "sort", "descending", "limit", "links", "grid", "start", "end")
 _BARE = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -538,7 +568,7 @@ def to_toml(doc: dict) -> str:
             if k == "source" and (v == "records" or kind == "links"):
                 continue
             if kind == "links" and k in ("type", "workflow", "role", "status", "where", "rows", "measure", "x",
-                                         "series", "columns", "group_by", "sort", "descending", "limit"):
+                                         "series", "columns", "group_by", "sort", "descending", "limit", "start", "end"):
                 continue
             if k == "columns":  # a column with no label of its own is just its path
                 v = [c["path"] if isinstance(c, dict) and set(c) == {"path"} or
@@ -953,6 +983,32 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
     return rows, note
 
 
+def _day(v) -> date | None:
+    """The day a date or a time field holds (a time's first ten characters), None for none or what is no date."""
+    try:
+        return date.fromisoformat(str(v)[:10]) if v not in (None, "") else None
+    except ValueError:
+        return None
+
+
+def timeline_of(hub, member: dict, w: dict, rows: list[dict], value) -> dict:
+    """What a timeline widget draws from its rows: ``bars``, each ``{ref, title, start, end, group}`` (``start`` and
+    ``end`` days; one of them None for a record that holds only the other, which is drawn as a point), the most the
+    widget's limit says, ``cut`` (dated records past it), ``undated`` (records holding neither date, counted and not
+    drawn) and ``rows`` (the records drawn, for the member's access trail)."""
+    rt = hub.record_type(w["type"])
+    paths = [(rt.field(w[k]) or {}).get("path") for k in ("start", "end")]  # a field since removed holds no date
+    both = [(r, *(_day(schema.first(r, p)) if p else None for p in paths)) for r in rows]
+    dated = [x for x in both if x[1] or x[2]]
+    bars = []
+    for r, a, b in dated[: w["limit"]]:
+        group = value(r, w["group_by"]) if w.get("group_by") else None
+        bars.append({"ref": f"{r.get('resourceType') or w['type']}/{r['id']}", "title": hub.title(r),
+                     "start": a, "end": b, "group": str(group) if group not in (None, "") else ""})
+    return {"bars": bars, "cut": max(0, len(dated) - len(bars)), "undated": len(both) - len(dated),
+            "rows": [r for r, _, _ in dated[: w["limit"]]]}
+
+
 def _mark_current(hub, rows: list[dict], member: dict) -> None:
     """Whether each sign-off shown still covers its record as it is (``Hub._signatures_of``), for these rows only:
     a later write leaves an earlier signature not current, as the record's page says; and, when not, what it
@@ -1064,6 +1120,8 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None) -> list[dict
             keep = {r["id"] for r in rows}
             d["tree"] = [(dep, r) for dep, r in hub.tree(member, w["type"], where=lambda r: r["id"] in keep)][: w["limit"]]
             d["rows"] = [r for _, r in d["tree"]]
+        elif w["kind"] == "timeline":
+            d.update(timeline_of(hub, member, w, rows, value))
         elif w["kind"] in ("board", "chart"):
             groups: dict = {}
             for r in rows:

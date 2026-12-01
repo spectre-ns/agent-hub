@@ -34,7 +34,7 @@ HELP = {
              '<code>states</code> it is allowed in, and <code>moves_to</code> to move the record when signed.</li>'),
     "view": ('<li><code>id</code>, <code>title</code>, <code>summary</code>, <code>nav</code> (in the sidebar) and '
              '<code>roles</code> (who sees it there).</li><li><code>[[widget]]</code>: <code>kind</code> (count, '
-             'table, list, board, chart, line, tree, links), <code>source</code> (records, items, runs, signatures), '
+             'table, list, board, chart, line, tree, timeline, links), <code>source</code> (records, items, runs, signatures), '
              '<code>type</code>, <code>where</code> (a condition over <code>record</code> or <code>row</code>), '
              '<code>columns</code>, <code>group_by</code>, <code>sort</code> and <code>descending</code>, '
              '<code>limit</code>, <code>links</code> and <code>grid</code> (<code>{ x, y, w, h }</code> on 12 '
