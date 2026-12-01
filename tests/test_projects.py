@@ -453,6 +453,37 @@ def test_the_demo_has_two_projects_on_different_workflows_issues_at_every_state_
     assert code.summarize({"resourceType": "Bug", "title": "Alpha", "status": "todo"}) == "Bug: Alpha (todo)"
 
 
+def test_the_dialog_that_starts_work_offers_the_projects_agent_and_in_review_s_never_does(firm):
+    """The assignee a work field picks says ``agents = true`` (fields.normalize keeps it): the dialog that starts an
+    issue lists the agent that could do the work in progress beside the project members; the dialog that sends it for
+    review, whose picker is for the review (people only, kept off whoever did the work), never lists one."""
+    from nova.web.server import App
+    code = next(m for m in firm.pack.modules if m.id == "projects").module
+    code.demo(firm)
+    app, agent = App(firm, dev=False), firm.member("projects-agent")
+
+    def dialog(who, ref, step, outcome):
+        tok = firm.issue_token(who, who["id"], "test")
+        iid = item_for(firm, run_of(firm, ref), step)
+        got, _, page = app.handle("GET", f"/items/{iid}/answer?outcome={outcome}",
+                                  {"authorization": f"Bearer {tok}"}, b"")
+        assert got == 200, page
+        return page.decode()
+
+    todo = next(r for r in firm.search_records(firm.member("lee"), "Issue", limit=None)
+                if r["status"] == "todo" and not r.get("assignee") and r["meta"]["workflow"] == "projects-simple")
+    page = dialog(firm.member("lee"), f"{todo['resourceType']}/{todo['id']}", "begin", "started")
+    assert 'name="assignee"' in page and agent["name"] in page and firm.member("kim")["name"] in page
+    assert f'<option value="{agent["id"]}">' in page
+    flow = next(r for r in firm.search_records(firm.member("lee"), "Issue", limit=None)
+                if r["status"] == "in-progress" and r["meta"]["workflow"] == "projects-review"
+                and open_work(firm, f"{r['resourceType']}/{r['id']}")[1] not in (None, "projects-agent"))
+    ref = f"{flow['resourceType']}/{flow['id']}"
+    page = dialog(firm.member(open_work(firm, ref)[1]), ref, "work", "finished")
+    assert "Who does “Review the work”" in page and agent["name"] not in page
+    assert f'<option value="{agent["id"]}"' not in page
+
+
 def test_it_names_no_practice_and_no_shared_pack_installs_it_by_default():
     mod = ROOT / "modules" / "projects"
     text = "\n".join(p.read_text() for p in mod.rglob("*") if p.is_file() and p.suffix in (".toml", ".py"))
@@ -602,9 +633,8 @@ def test_an_agent_can_be_picked_as_the_assignee_and_does_the_work_in_progress(fi
     agent = worker(firm)
     web = project(firm, lee, "WEB")
     a = issue(firm, lee, web, "Tidy the footer")
-    # the issue's own form offers the agent beside the people (its Assignee says agents = true); the dialog that
-    # starts the work takes it when it is named (the engine accepts any holder of the role). The dialog's own list of
-    # people does not offer an agent yet: a work field's ``agents`` is a core gap (fields.normalize drops it).
+    # the issue's own form offers the agent beside the people (its Assignee says agents = true), and so does the
+    # dialog that starts the work (its field says so too: see the dialog test below)
     from nova.web.server import App
     offered = {m["id"] for m in App(firm, dev=False).member_choices(firm.record_type("Story").field("assignee"))}
     assert {"worker", "lee", "kim"} <= offered

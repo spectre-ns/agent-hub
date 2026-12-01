@@ -964,7 +964,7 @@ written.
 The types are `string`, `text`, `number`, `boolean`, `date`, `datetime`, `choice` (with `choices = [...]` or
 `choices_from = "<context entry>"`), `list` and `member`. The options are `required`, `default`, `help`, `min`, `max`
 and `max_length`; a choice may give `labels` (each value in words), and a `member` field `roles` (only holders of one
-may be picked: an answer naming anyone else is refused). A `list` with `choices` or `choices_from` is a choice of
+may be picked: an answer naming anyone else is refused), and `agents = true`: an agent may be picked too. Its dialog then offers the active agents who hold the field's `roles` beside the people; where a later step's `assign_to` reads the field (`assign_to = "{{pick.biller}}"`), only the agents that could take that step's work (its role, risk, skill, an active sponsor), and none when that step is for `persons_only` or a decision a person signs. A `list` with `choices` or `choices_from` is a choice of
 several: its form ticks or picks any number, and sends each one. A `default` may be one placeholder read from the run
 as it is now: `default = "{{record.documents}}"` starts the answer with what the record holds (ticked in the form),
 and is the answer where none is given for the field (an agent's that leaves it out), so a CAPA's investigation names

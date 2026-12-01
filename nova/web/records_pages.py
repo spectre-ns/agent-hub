@@ -139,9 +139,13 @@ class RecordPages:
         """Whom a member field, or a table's member column, offers: the active people, and the active agents too
         when the field says an agent may be chosen (``agents = true``); of those, only who holds one of its ``roles``
         when it has them; with whoever it names now kept, so a form saved again keeps them. A save that adds anyone
-        else is refused (``Hub._check_people_named``, ``Hub._role_problems``; a step's, ``Engine._pick_problems``)."""
+        else is refused (``Hub._check_people_named``, ``Hub._role_problems``; a step's, ``Engine._pick_problems``).
+        A step's answer field may carry ``_agents``, the ids of the agents that could take the work it names
+        (``Engine.answer_agents``): no other agent is offered."""
         kinds = ("person", "agent") if f.get("agents") else ("person",)
         out = [m for k in kinds for m in self.hub.members(k) if m["status"] == "active"]
+        if "_agents" in f:
+            out = [m for m in out if m["kind"] != "agent" or m["id"] in f["_agents"]]
         if f.get("roles"):
             held = {m["id"] for r in f["roles"] for m in self.hub.active_holders(r)}
             out = [m for m in out if m["id"] in held]
