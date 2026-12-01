@@ -39,10 +39,14 @@
                                    # field with rank = true; a record not yet placed comes last); a row is dragged to
                                    # a place, by those who may edit it (``POST /records/<Type>/<id>/place``). A board
                                    # keeps its cards in order within each column
-    sections = "sprint"            # a list with order: split by a reference field, a section for each record it may
+    sections = "crate"             # a list with order: split by a reference field, a section for each record it may
                                    # point at (those not in a final state, or with rows), and a last one for rows
                                    # that point at none; dropping a row into another sets the field with its place
-    unsectioned = "Backlog"        # with sections: what that last section is called
+    # sections = { field = "crate", where = "record.owner == of and record.status != 'closed'" }
+    #                              # or only the records that hold the condition (read as a widget's where is, over the
+    #                              # section's record: ``of`` the record the view is of, ``me``) become sections, and a
+    #                              # row is not dropped into one the list does not offer
+    unsectioned = "Loose"          # with sections: what that last section is called
     limit = 25
     grid = { x = 0, y = 2, w = 8, h = 4 }  # where it sits on a 12-column grid (x, w: columns; y, h: rows)
 
@@ -366,7 +370,7 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
     problems += _timeline_problems(w, kind, where)
     problems += _numbers_problems(w, kind, src, where)
     problems += _lanes_problems(w, kind, where)
-    order, sections, unsectioned = _order_problems(w, kind, src, where, problems)
+    order, sections, sections_where, unsectioned = _order_problems(w, kind, src, where, problems)
     if kind == "history":
         from .views_history import window_problems
         problems += window_problems(w, where)
@@ -411,7 +415,7 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
              "measure": w.get("measure"), "x": w.get("x"), "series": w.get("series"), "rows_of": rows,
              "lanes": w.get("lanes") if isinstance(w.get("lanes"), str) else None,
              "board_columns": own_columns, "order": order, "sections": sections,
-             "unsectioned": unsectioned, "quick": quick, "days": w.get("days"), "window": w.get("window"),
+             "sections_where": sections_where, "unsectioned": unsectioned, "quick": quick, "days": w.get("days"), "window": w.get("window"),
              "stack": bool(w.get("stack")), "guide": bool(w.get("guide")),
              "start": w.get("start"), "end": w.get("end")}, problems)
 
@@ -517,10 +521,29 @@ def _lanes_problems(w: dict, kind: str, where: str) -> list[str]:
 
 def _order_problems(w: dict, kind: str, src, where: str, problems: list[str]) -> tuple:
     """A widget's manual order and sections, as written: ``order = "rank"`` for a list or board of records,
-    ``sections = "<field>"`` and ``unsectioned = "<label>"`` for a list in that order (``catalog.check_view``
-    resolves the fields against the type). Returns (order, sections, unsectioned), each None when not given or
-    wrong."""
+    ``sections = "<field>"`` (or ``{ field = "<field>", where = "<condition>" }``: only the records that hold it
+    become sections) and ``unsectioned = "<label>"`` for a list in that order (``catalog.check_view`` resolves the
+    fields against the type). Returns (order, sections, sections_where, unsectioned), each None when not given or
+    wrong; ``sections`` is the field's name either way."""
     order, sections, unsectioned = w.get("order"), w.get("sections"), w.get("unsectioned")
+    sections_where = None
+    if isinstance(sections, dict):
+        extra = sorted(k for k in sections if k not in ("field", "where"))
+        sections_where = sections.get("where")
+        if extra:
+            problems.append(f"{where}: sections has no key {extra[0]!r} (it has field and where)")
+        if sections_where is not None and (not isinstance(sections_where, str) or not sections_where.strip()):
+            problems.append(f"{where}: sections: where is a condition on the record a section is, e.g. "
+                            f"where = \"record.owner == of\"")
+            sections_where = None
+        elif sections_where is not None:
+            try:
+                expr.check(sections_where, reader=True)
+                if any(p == "it" or p.startswith("it.") for p in expr.paths(sections_where)):
+                    problems.append(f"{where}: sections: where: it is a row of a table, and a section is a record")
+            except expr.ExprError as exc:
+                problems.append(f"{where}: sections: where: {exc}")
+        sections = sections.get("field")
     if order is not None and order != "rank":
         problems.append(f"{where}: order is \"rank\": the order people gave the records by dragging them")
         order = None
@@ -530,7 +553,8 @@ def _order_problems(w: dict, kind: str, src, where: str, problems: list[str]) ->
     if order and w.get("sort"):
         problems.append(f"{where}: a widget in manual order (order) is not also sorted (sort): give one")
     if sections is not None and (not isinstance(sections, str) or not sections):
-        problems.append(f"{where}: sections is the name of a reference field: a section for each record it points at")
+        problems.append(f"{where}: sections is the name of a reference field (a section for each record it points "
+                        f"at), or {{ field = \"<field>\", where = \"<condition>\" }}")
         sections = None
     elif sections is not None and (kind != "list" or src != "records"):
         problems.append(f"{where}: sections is for a list of records")
@@ -540,12 +564,13 @@ def _order_problems(w: dict, kind: str, src, where: str, problems: list[str]) ->
     if unsectioned is not None and (not isinstance(unsectioned, str) or not unsectioned.strip()
                                     or len(unsectioned) > 60):
         problems.append(f"{where}: unsectioned is the words for the section of rows that point at none, "
-                        f"e.g. \"Backlog\" (at most 60 characters)")
+                        f"e.g. \"Loose\" (at most 60 characters)")
         unsectioned = None
     elif unsectioned is not None and not sections:
         problems.append(f"{where}: unsectioned names the last section of a list split by sections: say sections too")
         unsectioned = None
-    return order, sections, unsectioned.strip() if unsectioned else None
+    return order, sections, (sections_where.strip() if sections and sections_where else None), \
+        unsectioned.strip() if unsectioned else None
 
 
 MAX_QUICK = 8  # quick filters on one board
@@ -714,6 +739,19 @@ def _scope_problems(widgets: list[dict], of: str | None, period: bool) -> list[s
             if reads_of(w):
                 out.append(f"{where}: window: of.<field> is a date of the record a view is of, and this view is of "
                            f"none (say of = the type)")
+        try:
+            sec = [p for p in expr.paths(w["sections_where"])] if w.get("sections_where") else []
+        except expr.ExprError:
+            sec = []
+        if any(p.startswith("me.") for p in sec):
+            out.append(f"{where}: sections: where: me is the member looking at the view, as their id: it has no "
+                       f"fields")
+        if any(p.split(".")[0] == "of" for p in sec) and not of:
+            out.append(f"{where}: sections: where: of is the record a view is of, and this view is of none (say "
+                       f"of = the type)")
+        if any(p.split(".")[0] == "period" for p in sec) and not period:
+            out.append(f"{where}: sections: where: period is the view's period, and this view has none (say "
+                       f"period = true)")
         roots = {p.split(".")[0] for p in read}
         if any(p.startswith("me.") for p in read):
             out.append(f"{where}: where: me is the member looking at the view, as their id (record.assignee == me): "
@@ -1359,11 +1397,13 @@ def _rank_of(hub, w: dict) -> dict | None:
     return schema.rank_field(hub.record_type(w["type"]))
 
 
-def _sections(hub, member: dict, w: dict, rows: list[dict]) -> dict | None:
+def _sections(hub, member: dict, w: dict, rows: list[dict], ctx: dict | None = None) -> dict | None:
     """A list split by a reference field: ``{"field", "sections": [{"ref", "title", "rows"}], "unsectioned"}``. A
     section is each record the field may point at that the member reads (one in a final state only when it has
     rows), then each one the rows name that is not among them; the rows that point at none are the last section,
-    ``unsectioned`` in the words of the widget. None when the field is not a reference (``check_view`` says so)."""
+    ``unsectioned`` in the words of the widget. A widget that gives ``sections_where`` has only the records that hold
+    it as sections (a record the rows name that does not is still shown, with its rows, but is not one to drop a row
+    into: ``section_refusal``). None when the field is not a reference (``check_view`` says so)."""
     rt = hub.record_type(w["type"])
     f = rt.field(w["sections"]) if rt else None
     if f is None or f["type"] != "reference" or f.get("list") or "*" in f["path"]:
@@ -1378,6 +1418,8 @@ def _sections(hub, member: dict, w: dict, rows: list[dict]) -> dict | None:
         kin = hub.record_type(t)
         for rec in hub.search_records(member, t, limit=200):
             ref = f"{rec['resourceType']}/{rec['id']}"
+            if not _section_holds(hub, w, rec, ctx):
+                continue
             rtype = hub.record_type(rec["resourceType"]) or kin
             final = bool(rtype and rtype.lifecycle and schema.sealed(rtype, schema.first(rec, rtype.lifecycle["path"])))
             if ref in seen or (final and not by.get(ref)):
@@ -1389,9 +1431,51 @@ def _sections(hub, member: dict, w: dict, rows: list[dict]) -> dict | None:
             name = hub.title(hub.read_record(member, ref))
         except Exception:  # noqa: BLE001 - not theirs to read: said so, never shown
             name = "A record you may not read"
-        out.append({"ref": ref, "title": name, "rows": by[ref], "final": False})
+        out.append({"ref": ref, "title": name, "rows": by[ref], "final": False, "offered": _offered(hub, member, w, ref,
+                                                                                                   ctx)})
     return {"field": f["name"], "sections": out, "unsectioned": by.get(None, []),
             "label": w.get("unsectioned") or "Not in " + (f["label"] or f["name"]).lower()}
+
+
+def _offered(hub, member: dict, w: dict, ref: str, ctx: dict | None) -> bool:
+    """Whether a record a list's rows name is one it offers as a section (a row is dropped into it)."""
+    if not w.get("sections_where"):
+        return True
+    try:
+        return _section_holds(hub, w, hub.read_record(member, ref), ctx)
+    except Exception:  # noqa: BLE001 - not theirs to read: shown by the rows, never dropped into
+        return False
+
+
+def _section_holds(hub, w: dict, rec: dict, ctx: dict | None) -> bool:
+    """Whether a record may be a section of the widget: it holds ``sections_where`` (read as a widget's ``where`` is,
+    with the record as ``record``), or the widget gives none."""
+    if not w.get("sections_where"):
+        return True
+    return expr.holds(w["sections_where"], {"record": rec, "row": rec, "today": hub.engine.now().date().isoformat(),
+                                            **scope(ctx)})
+
+
+def section_refusal(hub, member: dict, view_id: str, widget: int, of: str | None, section: str) -> str | None:
+    """Why a row is not dropped into ``section`` (a record's ``Type/id``) of a list widget (its place in the view,
+    from 1), in words: the list does not offer it, because it does not hold the widget's ``sections_where`` (``of``:
+    the record the view is of, as it is read there). None when the list offers it, when it has no such condition,
+    and when there is no such list (the field's own rules are then all that apply)."""
+    from .hub import Denied, Invalid, NotFound
+    view = hub.view(view_id)
+    if view is None or not 1 <= widget <= len(view.widgets) or not view.widgets[widget - 1].get("sections_where"):
+        return None
+    w = view.widgets[widget - 1]
+    try:
+        ctx = context(hub, member, view, of or None)
+        rec = hub.read_record(member, section)
+        held = _section_holds(hub, w, rec, ctx)
+        name = hub.title(rec)
+    except (ValueError, Denied, NotFound, Invalid):
+        return "the list this was dragged on cannot be worked out any more: reload it and drop the row again"
+    if held:
+        return None
+    return f"{name} is not one of the sections this list offers, so a row is not dropped into it"
 
 
 def scope(ctx: dict | None) -> dict:
@@ -1514,7 +1598,9 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None, quick: dict[
         else:
             d["rows"] = rows[: w["limit"]]
             if w.get("sections") and rank:
-                d["split"] = _sections(hub, member, w, d["rows"])
+                d["split"] = _sections(hub, member, w, d["rows"], ctx)
+                if w.get("sections_where"):  # a drop says which list it was on, so the place can be checked
+                    d["offers"] = {"view": view.id, "widget": n, "of": ctx.get("ref") or ""}
         d["value"] = value
         if rank:
             d["rank"] = rank["name"]

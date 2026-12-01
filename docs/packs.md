@@ -529,6 +529,28 @@ approval stays on this version through to complete; a line's part, quantity or p
 approval on an earlier version, as before. A column a person writes is not a note ("note is for a field only a
 workflow writes").
 
+### A reference that shares a scope
+
+A reference field may say that the record it names has the same value of another field as this record:
+
+```toml
+[[field]]
+name = "site"
+type = "reference"
+target = ["Site"]
+
+[[field]]
+name = "crate"
+type = "reference"
+target = ["Crate"]
+same = "site"             # a Crate of the same site: its own `site` is this record's
+```
+
+The named field is one value of this type, and each type the reference may point at has a field of that name and kind.
+Every write keeps it, whoever writes it, when it adds the reference or changes the field it shares (a pack upgrade, and a
+record kept as it was, do not run it): "Crate: Crate 3 is not of the same site as this parcel: choose a crate of its own
+site". A `[[check]]` reads only its own record, so it cannot say this.
+
 ### Checks
 
 A type's `[[check]]` is a rule every write of its records keeps, whoever writes (a person, the API, MCP, a workflow,
@@ -753,7 +775,16 @@ rank field, for neighbours that are no longer in that order, and when the versio
 record the field may point at that the reader may read (one in a final state only while it has rows), then a last
 section for the rows that point at none, called what `unsectioned` says (the module's word: `"Backlog"`). Dropping a
 row in another section sends `sections` (the field) and `section` (the record, or empty for the last section) with its
-place, and the field is set in the same write. A view whose `order` names a type with no rank field, or whose
+place, and the field is set in the same write.
+
+A list can offer only some of those records as sections: `sections = { field = "crate", where = "record.owner == of and
+record.status != 'closed'" }`. The `where` is read as a widget's `where` is, over each record the field may point at
+(`record` is that record; `of` the record the view is of, `me` and `period` as there; `record.owner == of` is true of a
+record whose `owner` reference names the viewed one). A record that does not hold it is no section (one the rows still
+name is drawn with them, but takes no drop). The page sends the list it was drawn for (`view`, `widget` its place in the
+view from 1, `of`) with a drop into another section, and the place is refused in words when the record is not one the
+list offers: "<title> is not one of the sections this list offers, so a row is not dropped into it". A request that does
+not say which list is checked by the field's own rules alone (`same`, below), which are the lasting ones. A view whose `order` names a type with no rank field, or whose
 `sections` field is not a reference to one record, is refused when it is saved, naming the type and the field.
 
 A path is a field's name or path. A computed widget may follow one reference to a field of the record it names

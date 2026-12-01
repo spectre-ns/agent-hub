@@ -4075,6 +4075,43 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     out.append(f"{f['label']}: only someone who is a {' or '.join(names).lower()} may be chosen")
         return out
 
+    def _same_problems(self, rt: schema.RecordType, rec: dict, before: dict | None) -> list[str]:
+        """A reference with ``same`` names a record that has the same value of that field as this one (a parcel's
+        crate is one at its own site: ``same = "site"``). Checked when a write adds the reference or changes
+        the field it shares: one kept from before, with the field as it was, still saves, and so does a record a pack
+        upgrade carries over. A record the reference names that does not exist is the references' problem."""
+        if getattr(self, "_upgrading", False):
+            return []
+        out = []
+        for f in rt.fields:
+            if f["type"] != "reference" or not f.get("same") or f.get("list") or "*" in f["path"]:
+                continue
+            sf = rt.field(f["same"])
+            if sf is None:
+                continue
+            to = schema.ref_of(schema.first(rec, f["path"]))
+            mine = schema.ref_of(schema.first(rec, sf["path"])) if sf["type"] == "reference" \
+                else schema.first(rec, sf["path"])
+            if not to or (before and to == schema.ref_of(schema.first(before, f["path"]))
+                          and mine == (schema.ref_of(schema.first(before, sf["path"])) if sf["type"] == "reference"
+                                       else schema.first(before, sf["path"]))):
+                continue
+            t, _, tid = to.partition("/")
+            tt, there = self.record_type(t), self.records.read(t, tid) if self.record_type(t) else None
+            tsf = tt.field(f["same"]) if tt else None
+            if not there or tsf is None:
+                continue
+            theirs = schema.ref_of(schema.first(there, tsf["path"])) if tsf["type"] == "reference" \
+                else schema.first(there, tsf["path"])
+            if theirs != mine:
+                name = self.title(there)
+                out.append(f"{f['label']}: {name} is not of the same {sf['label'].lower()} as this "
+                           f"{rt.label.lower()}: choose a {tt.label.lower()} of its own {sf['label'].lower()}"
+                           if mine else
+                           f"{f['label']}: this {rt.label.lower()} has no {sf['label'].lower()}, so it has no "
+                           f"{tt.label.lower()} to choose")
+        return out
+
     def _check_refs_readable(self, member: dict, rt: schema.RecordType, rec: dict, before: dict | None) -> None:
         """A person or an agent adds a reference only to a record they may read: its type's data class, and not one a
         restriction withholds from them whole. Said the same way whether or not there is such a record, and before
@@ -4139,8 +4176,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def _check_record(self, rt: schema.RecordType, rec: dict, before: dict | None = None) -> None:
         problems = schema.validate(rt, rec, members=self._member_ids(), is_a=self.is_a)
-        problems += self._role_problems(rt, rec, before) + schema.provided_problems(rt, rec, before) if not problems \
-            else []
+        problems += self._role_problems(rt, rec, before) + schema.provided_problems(rt, rec, before) \
+            + self._same_problems(rt, rec, before) if not problems else []
         for a in _files_in(rec):  # a file is added first (``add_file``); a record names only one the hub has
             if self.db.file_meta(a["blob"]) is None:
                 problems.append(f"{rt.label}: no file {a['blob'][:12]}… was added to this practice")
@@ -5416,15 +5453,18 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def place_record(self, member: dict, ref: str, *, after: str | None = None, before: str | None = None,
                      rank: str | None = None, sections: str | None = None, section: str | None = None,
-                     expected_version: str | None = None) -> dict:
+                     expected_version: str | None = None, list_of: tuple[str, int, str] | None = None) -> dict:
         """Put a record in a place in its type's manual order: between the records it was dropped between, ``after``
         (the one above it) and ``before`` (the one below it), each a record's id (or ``Type/id`` of its family), either
         None at an end of the list. It is given a rank halfway between theirs (``nova/ranks.py``), so it alone changes,
         in one version that its History words as "placed". ``rank``: the field that keeps the order, when the type's
         is not the only way to say it (None: the type's own). ``sections`` (a reference field) with ``section`` (the
         record it points at, "" for none): the row was dropped in another section, and the field is set in the same
-        write. Refused, in words, to someone who may not edit the record, for a type with no field that keeps an
-        order, for a ``sections`` field that is not a reference, and for neighbours that do not hold an order."""
+        write. ``list_of``: the list it was dropped on, ``(view id, the widget's place in it from 1, the record the
+        view is of or "")``; a list whose ``sections`` say ``where`` offers only the records that hold it, and a row
+        is not moved into another. Refused, in words, to someone who may not edit the record, for a type with no
+        field that keeps an order, for a ``sections`` field that is not a reference, for a section the list does not
+        offer, and for neighbours that do not hold an order."""
         rtype, _, rid = ref.partition("/")
         rt = self._type(rtype)
         if not self.may_write(member, rtype):
@@ -5449,6 +5489,11 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if to and "/" not in to:
                 raise Invalid(f"a section is a record ({'/'.join(sf['target'][:1] or ['Type'])}/id), not {to!r}")
         rec = self.read_record(member, ref, raw=True)
+        if sf is not None and to and list_of and list_of[0] and to != schema.ref_of(schema.first(rec, sf["path"])):
+            from . import views as viewmod  # moved to a section: one the list offers
+            why = viewmod.section_refusal(self, member, list_of[0], list_of[1], list_of[2], to)
+            if why:
+                raise Invalid(why)
         mine = [n for n in (after, before) if n]
         if len(set(mine)) != len(mine) or any(n in (rid, ref) for n in mine):
             raise Invalid(f"a {rt.label.lower()} is put between two other records, not beside itself")

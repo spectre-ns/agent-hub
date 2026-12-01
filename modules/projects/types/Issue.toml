@@ -105,7 +105,8 @@ label = "Sprint"
 type = "reference"
 target = ["Sprint"]
 rel = "sprint"
-help = "the sprint it is planned for; left empty it is in the backlog"
+same = "project"    # a sprint of its own project: another project's is refused
+help = "the sprint it is planned for, one of its project's; left empty it is in the backlog"
 
 # its place among the project's issues, in the order people drag them (the backlog, a board's column)
 [[field]]

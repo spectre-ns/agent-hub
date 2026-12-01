@@ -760,6 +760,15 @@ class CatalogMixin:
             for t in x["to"]:
                 if t != "*" and t not in known:
                     problems.append(f"link {x['rel']!r}: there is no record type {t!r} to point at")
+        for f in rt.references:  # a field that must share a scope: the types it points at have that scope too
+            mine = rt.field(f["same"]) if f.get("same") else None
+            for t in f["target"] if mine else []:
+                tt = self.record_type(t) if t != "*" else None
+                theirs = tt.field(f["same"]) if tt else None
+                if tt is not None and (theirs is None or theirs["type"] != mine["type"] or theirs.get("list")
+                                       or "*" in theirs["path"]):
+                    problems.append(f"field {f['name']}: same: {f['same']} is a field of {rt.label}; {tt.label} has no "
+                                    f"{mine['type']} field {f['same']!r} to share it by")
         base = schema.bases().get(rt.base or "")
         for bname, m in (rt.base_map.items() if base else ()):
             bf = base.field(bname)
@@ -1056,6 +1065,21 @@ class CatalogMixin:
                     elif sf["type"] != "reference" or sf.get("list") or "*" in sf["path"]:
                         problems.append(f"{where}: sections: {sf['label']} is not a reference to one record, so "
                                         f"a list cannot be split by it (a section is each record it may point at)")
+                    elif w.get("sections_where"):  # the condition reads fields of the records a section may be
+                        try:
+                            read = expr.paths(w["sections_where"])
+                        except expr.ExprError:
+                            read = []
+                        for t in sf["target"]:
+                            st = self.record_type(t)
+                            have = {f["name"] for f in st.fields} | st.top_keys() if st else None
+                            for p in read:
+                                root, _, rest = p.partition(".")
+                                if have is not None and root in ("record", "row") and rest \
+                                        and rest.split(".")[0] not in have:
+                                    problems.append(f"{where}: sections: where: {st.label} has no field "
+                                                    f"{rest.split('.')[0]!r} (its fields: "
+                                                    f"{', '.join(f['name'] for f in st.fields)})")
                 if rt and hist:
                     try:
                         views_history.history_columns(self.record_type, rt, w)

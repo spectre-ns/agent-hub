@@ -97,7 +97,10 @@ An issue's **place** (Place, not shown on its form) is kept by dragging. A new i
 
 - `projects-backlog` (a tab on a project): the project's open issues in that order, a section for each sprint and the
   backlog last. A row dropped in another section sets the issue's Sprint in the same write as its place; only that
-  issue changes. The sections are the sprints you may read, including other projects': archive a sprint to take it out.
+  issue changes. The sections are the project's own sprints that are planned or active (`sections = { field = "sprint", where = ... }`), so
+  the list offers no other project's sprint and no completed one; a drop into one it does not offer is refused. An issue's
+  Sprint must be one of its own project's (`same = "project"`): another project's is refused on every write, and an issue
+  moved to another project leaves its sprint first.
 - `projects-sprint` (a tab on a sprint): its issues by status, a row for each assignee, in the same order, with how many
   are left and how many points.
 - `projects-sprint-report` (a tab on a sprint): the burndown, points left each day from the sprint's own start to its
