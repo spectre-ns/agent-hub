@@ -43,7 +43,7 @@ import re
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
-from practicehub import importer
+from nova import importer
 
 ZERO = Decimal(0)
 CENT = Decimal("0.01")

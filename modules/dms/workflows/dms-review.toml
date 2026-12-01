@@ -7,7 +7,7 @@ document's status is where this work is."""
 record = "Document"
 
 # The Document type names this workflow: making a document starts it, and the document's status is its position.
-# Written as the document's states and the edges between them (practicehub/states.py), listed in the order a revision
+# Written as the document's states and the edges between them (nova/states.py), listed in the order a revision
 # goes through them. A revision is one run: an edge back to an earlier state (returned, revised, sent back for review,
 # kept) ends the run there, and the next one walks the next revision, knowing who wrote it; who wrote a revision never
 # approves it. Each run is walked from where the document is when it starts. Nothing else starts it. The periodic

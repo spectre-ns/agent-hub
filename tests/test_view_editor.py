@@ -8,9 +8,9 @@ import re
 import pytest
 
 from conftest import M
-from practicehub import views as viewmod
-from practicehub.hub import Denied
-from practicehub.workflows import DefinitionError
+from nova import views as viewmod
+from nova.hub import Denied
+from nova.workflows import DefinitionError
 from test_web import call, server, token  # noqa: F401 - server is a fixture
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent

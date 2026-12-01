@@ -23,7 +23,7 @@ hosted = []
 # two lines of its own, true for this practice: what an enquiry is used for, and that its agents work on the firm's
 # own model, in Canada (privacy, and the notice before a client sends a document). tests/test_crm.py holds the rest of
 # it to the base's, so a change to the base's portal is copied here too.
-# The client portal (practicehub portal serve; docs/portal.md). A client signs in with their client number, date of
+# The client portal (nova portal serve; docs/portal.md). A client signs in with their client number, date of
 # birth and a code by email, and may approve a return (the T183 authorisation) or sign an engagement. It never
 # books time. A company's return is approved by its owner, signed in as themselves.
 [portal]

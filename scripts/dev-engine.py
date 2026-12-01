@@ -3,10 +3,10 @@
 webhook call and does the block's work with a local model through Ollama.
 
     scripts/dev-engine.py                                  # on http://127.0.0.1:8215/, model qwen3.5:4b
-    PRACTICEHUB_ENGINE_WEBHOOK_URL=http://127.0.0.1:8215/hook \\
-      python3 -m practicehub.cli serve --dev --agents      # the hub posts its engine blocks here
+    NOVA_ENGINE_WEBHOOK_URL=http://127.0.0.1:8215/hook \\
+      python3 -m nova.cli serve --dev --agents      # the hub posts its engine blocks here
 
-The hub's webhook engine (practicehub/backends.py) posts ``{block, version, target, input, run, step}`` and checks
+The hub's webhook engine (nova/backends.py) posts ``{block, version, target, input, run, step}`` and checks
 the answer against the block's outputs, like any answer. Here a block's ``target`` names a **flow**: what the model is
 asked to do with the inputs, and the shape its answer must have. One flow is built in, for the block the
 general-practice pack ships (``post-claim-to-erp``, target ``erpnext/claim``); ``--flows flows.json`` adds yours::
@@ -21,7 +21,7 @@ posts nothing anywhere; the model makes its answer up. The model's answer is dat
 what the flow's shape names, and handed back for the hub to check. Nothing it says is run.
 
 It listens on this machine only unless told otherwise, and it talks only to Ollama (``OLLAMA_URL``, default
-http://localhost:11434): what a block is sent stays on the machine. If ``PRACTICEHUB_ENGINE_WEBHOOK_TOKEN`` is set,
+http://localhost:11434): what a block is sent stays on the machine. If ``NOVA_ENGINE_WEBHOOK_TOKEN`` is set,
 a call must carry it (``Authorization: Bearer ...``), as the hub's does. The runtime is the standard library.
 """
 
@@ -84,7 +84,7 @@ def make_handler(flows: dict, model: str, ollama: str, token: str = "", log=say)
             self.wfile.write(data)
 
         def do_GET(self):  # what is here, for a person who opens it
-            self._answer(200, {"engine": "practicehub dev engine", "model": model, "flows": sorted(flows)})
+            self._answer(200, {"engine": "nova dev engine", "model": model, "flows": sorted(flows)})
 
         def do_POST(self):
             if token and self.headers.get("Authorization") != f"Bearer {token}":
@@ -140,7 +140,7 @@ def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description="A dev engine for the hub's engine blocks, run by a local model.")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8215)
-    ap.add_argument("--model", default=os.environ.get("PRACTICEHUB_DEV_ENGINE_MODEL", "qwen3.5:4b"),
+    ap.add_argument("--model", default=os.environ.get("NOVA_DEV_ENGINE_MODEL", "qwen3.5:4b"),
                     help="the Ollama model that answers (default qwen3.5:4b)")
     ap.add_argument("--flows", help="a JSON file of more flows: {target: {\"ask\": ..., \"output\": {schema}}}")
     args = ap.parse_args(argv)
@@ -148,11 +148,11 @@ def main(argv=None) -> None:
         raise SystemExit(f"port {args.port} is kept for something else on this machine; choose another")
     ollama = os.environ.get("OLLAMA_URL") or "http://localhost:11434"
     flows = load_flows(args.flows)
-    handler = make_handler(flows, args.model, ollama, os.environ.get("PRACTICEHUB_ENGINE_WEBHOOK_TOKEN", ""))
+    handler = make_handler(flows, args.model, ollama, os.environ.get("NOVA_ENGINE_WEBHOOK_TOKEN", ""))
     httpd = ThreadingHTTPServer((args.host, args.port), handler)
     print(f"dev engine on http://{args.host}:{args.port}/ ; {args.model} through {ollama}; "
           f"flows: {', '.join(sorted(flows))}\n"
-          f"point the hub at it: PRACTICEHUB_ENGINE_WEBHOOK_URL=http://{args.host}:{args.port}/hook", flush=True)
+          f"point the hub at it: NOVA_ENGINE_WEBHOOK_URL=http://{args.host}:{args.port}/hook", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

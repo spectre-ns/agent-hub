@@ -7,7 +7,7 @@ second). A move that cannot post goes back to its author with the reason."""
 record = "StockMove"
 
 # The StockMove type names this workflow: making a stock move starts it, and its status is this work's position.
-# Written as the move's states and the edges between them (practicehub/states.py), listed in the order a pass goes
+# Written as the move's states and the edges between them (nova/states.py), listed in the order a pass goes
 # through them. A move sent back (refused by the check, not signed, or the stock changed since it was checked) goes to
 # rejected, which ends the pass; the next run walks it again once revised. Every check runs before anyone signs, and
 # the post checks again: a signature covers only the stock it was checked against. A move that needs no signature

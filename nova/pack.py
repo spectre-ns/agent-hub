@@ -1,0 +1,807 @@
+"""Practice packs: what makes a hub a general practice, a dental office, a law firm or any other practice.
+
+A pack is a directory:
+
+    pack.toml          practice defaults, version, roles, data classes and grants, events, calendar, seed members,
+                       and ``modules = [...]``: overlay modules installed with it
+    types/*.toml       record types: the object model (``nova/schema.py``)
+    workflows/*.toml   the starting workflows (a practice changes them through change control)
+    skills/*.toml      what agents know how to do: instructions and the shape of their answer
+    blocks/*.toml      reusable, parameterised steps: python code, injected prompts, external engine calls
+    views/*.toml       screens and dashboards (``nova/views.py``)
+    pack.py            optional: deterministic actions, context providers, stand-in answers, summaries, and
+                       ``UPGRADES``: what a new version does to the records an older one left (``Hub.run_pack_upgrades``).
+                       A ``facts``, ``summarize`` or stand-in that takes an ``is_a`` argument is given the hub's
+                       ``is_a(type, base)``, so it treats a record by its type's family (an overlay's own kind of a
+                       pack's type is that type) rather than by its exact type
+    lib/*.py           optional, with pack.py: more of its code, a module a file (``lib/<name>.py``). Each runs first,
+                       in name order, as a module of its own that sees ``pack`` (pack.py's module) and ``lib`` (every
+                       one of them by name); pack.py then runs, seeing ``lib``. One hash covers pack.py and every one
+                       of them, and only the bytes that were hashed run (``code_sha256``)
+
+A **custom overlay** is a practice pack that names another as its ``base = "<pack>"``: one client's practice built on a
+shared pack. It gets the base's code and every definition, and replaces what it has itself: a ``[practice]`` key at a
+time, any other top-level key (``modules``, ``roles``, ``members``...) whole, and a type, workflow, skill, block or view
+by its id. It brings no pack.py of its own (the code that runs is the base's, reviewed with it), and a base is not
+itself an overlay. So two clinics on general-practice can choose different modules.
+
+A **module** (``modules/<id>/module.toml``: document control, quality, product lifecycle...) has the same layout with
+``[module]`` in place of ``[practice]``. It adds roles, data classes, grants, events, types, workflows, blocks, skills
+and views to whatever practice it is installed in; its workflow, block and view ids start with ``<module id>-``.
+
+Everything here is a first version: once installed, the practice owns it and changes it through change control.
+``nova pack plan`` shows how a newer pack differs from what the practice runs, and ``pack upgrade`` turns the
+differences into proposals for a policy owner to approve.
+
+The core knows nothing about medicine; everything clinical is in the general-practice pack.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import os
+import re
+import tomllib
+import types
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .fields import check_spec, normalize
+
+PACKS_DIR = Path(os.environ.get("NOVA_PACKS") or Path(__file__).resolve().parent.parent / "packs")
+MODULES_DIR = Path(os.environ.get("NOVA_MODULES") or Path(__file__).resolve().parent.parent / "modules")
+
+
+@dataclass
+class Skill:
+    id: str
+    title: str
+    instructions: str
+    output: list[dict]
+    source: str = ""
+    reading: dict | None = None  # how a picture its step carries is read first (``[reading]``, :func:`parse_reading`)
+
+
+def taken(fn, **offered) -> dict:
+    """Of ``offered``, the arguments ``fn`` (a pack's code) takes, by name and given a value: the core offers its code
+    more as it grows (``today``, ``is_a``), and code written before takes what it always took."""
+    import inspect
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return {}
+    return {k: v for k, v in offered.items() if v is not None and k in params}
+
+
+@dataclass
+class Pack:
+    id: str
+    dir: Path
+    practice: dict
+    roles: list[dict]
+    data_classes: list[dict]
+    grants: dict
+    members: list[dict]
+    calendar: dict
+    skills: dict[str, Skill]
+    workflow_sources: dict[str, str]
+    record_labels: dict[str, str]
+    module: object | None = None
+    subject: dict = field(default_factory=dict)
+    actions: dict = field(default_factory=dict)
+    providers: dict = field(default_factory=dict)
+    standins: dict = field(default_factory=dict)
+    guards: dict = field(default_factory=dict)
+    checks: dict = field(default_factory=dict)     # id -> fn(record, ...): a move's check that is code (problems)
+    upgrades: dict = field(default_factory=dict)   # id -> fn(hub, actor): None until it can run, then what it did
+    block_sources: dict = field(default_factory=dict)
+    type_sources: dict = field(default_factory=dict)
+    view_sources: dict = field(default_factory=dict)
+    events: list = field(default_factory=list)
+    version: str = "0"
+    kind: str = "practice"           # or "module"
+    modules: list = field(default_factory=list)   # overlay Packs (kind = "module") installed with this one
+    module_sha256: str = ""          # of pack.py: written to the track at install and upgrade
+    digest: str = ""                 # of every file in the module: what a second policy owner reviews
+    skills_fn: object = None         # set by the hub: the skills the practice runs now (under change control)
+    types_fn: object = None          # set by the hub: the record types the practice has now
+    requires: list = field(default_factory=list)  # modules this one builds on (a CAPA points at a controlled Document)
+    requires_version: dict = field(default_factory=dict)  # the least version of each it needs ("inventory>=6"): id → "6"
+    extensions: dict = field(default_factory=dict)  # (kind, id) -> TOML that adds to another part's type or view
+    portal: dict = field(default_factory=dict)      # [portal]: the online booking portal (``nova/portal.py``)
+    models: dict = field(default_factory=dict)      # [[models.hosted]]: models off the premises, and who may use them
+    base: str = ""                   # a custom overlay's: the pack it is built on (its ``base``); "" for a pack itself
+    named_modules: dict = field(default_factory=dict)  # each module a ``modules`` list names: "overlay" or "pack", by
+    #                                                    whose pack.toml names it (``module_reasons``)
+
+    @property
+    def name(self) -> str:
+        return str(self.dir.relative_to(PACKS_DIR)) if self.dir.is_relative_to(PACKS_DIR) else str(self.dir)
+
+    def all_parts(self) -> list["Pack"]:
+        return [self, *self.modules]
+
+    # --- lookups, across the practice and its modules
+    def role_ids(self) -> set[str]:
+        return {r["id"] for p in self.all_parts() for r in p.roles}
+
+    def all_data_classes(self) -> list[dict]:
+        return [dc for p in self.all_parts() for dc in p.data_classes]
+
+    def class_of(self, rtype: str) -> str | None:
+        for dc in self.all_data_classes():
+            if rtype in dc.get("record_types", []):
+                return dc["id"]
+        return None
+
+    def record_types(self) -> list[str]:
+        return [t for dc in self.all_data_classes() for t in dc.get("record_types", [])]
+
+    def all_skills(self) -> dict:
+        return {k: v for p in self.all_parts() for k, v in p.skills.items()}
+
+    def member_types(self) -> set[str]:
+        """Record types whose references name a member of the practice (``Practitioner/<member id>``)."""
+        return set(self.practice.get("member_types", ["Member"])) | {"Member"}
+
+    # --- the subject: who or what the practice's work is about (a patient, a client, a matter)
+    @property
+    def subject_type(self) -> str:
+        return self.subject["type"]
+
+    def facts(self, rec: dict, today=None, is_a=None) -> dict | None:
+        """The headline facts on a subject's page, when the pack's code says (``facts``); else None, and the core
+        shows the type's ``fact = true`` fields. ``today`` (the practice's date) and ``is_a`` (the hub's) go to a
+        ``facts`` that takes them."""
+        fn = getattr(self.module, "facts", None) if self.module else None
+        if fn:
+            try:
+                return fn(rec, **taken(fn, today=today, is_a=is_a))
+            except Exception:  # cosmetic, like summaries
+                pass
+        return None
+
+    def summarize(self, rec: dict, is_a=None) -> str | None:
+        """A record's name, when a module's or the practice's code gives one (``summarize``); else None, and the
+        core names it from its type's ``title``. ``is_a`` (the hub's) goes to a ``summarize`` that takes it."""
+        for part in [*self.modules, self]:  # a module summarizes its own types; the practice the rest
+            fn = getattr(part.module, "summarize", None) if part.module else None
+            if fn:
+                try:
+                    text = fn(rec, **taken(fn, is_a=is_a))
+                    if text:
+                        return text
+                except Exception:  # a summary is cosmetic; never let it break a page
+                    pass
+        return None
+
+    def check_workflow(self, wf) -> list[str]:
+        """Pack-level checks of a parsed workflow (roles, skills, actions, data classes exist)."""
+        from .engine import CORE_ACTIONS, CORE_PROVIDERS
+
+        problems = []
+        roles = self.role_ids()
+        classes = {dc["id"] for dc in self.all_data_classes()}
+        skills = self.skills_fn() if self.skills_fn else self.all_skills()
+        types = self.types_fn() if self.types_fn else set(self.record_types())
+        if wf.record and wf.record not in types:
+            problems.append(f"record: {wf.record!r} is not a record type of this practice")
+        for r in wf.starters:
+            if r not in roles:
+                problems.append(f"trigger.starters: there is no role {r!r}")
+        if getattr(wf, "deadline_escalate_to", None) and wf.deadline_escalate_to not in roles:
+            problems.append(f"deadline: there is no role {wf.deadline_escalate_to!r} (roles: {', '.join(sorted(roles))})")
+        for r in getattr(wf, "cancel_by", None) or []:
+            if r not in roles:
+                problems.append(f"cancel_by: there is no role {r!r} (roles: {', '.join(sorted(roles))})")
+        for s in getattr(wf, "on_cancel", None) or []:
+            if s.action and s.action not in CORE_ACTIONS and s.action not in self.actions:
+                known = sorted(set(CORE_ACTIONS) | set(self.actions))
+                problems.append(f"on_cancel {s.id}: there is no action {s.action!r} (actions: {', '.join(known)})")
+        for s in wf.steps:
+            if s.role and s.role not in roles:
+                problems.append(f"step {s.id}: there is no role {s.role!r} (roles: {', '.join(sorted(roles))})")
+            for r in (s.escalate_to, s.people_role):
+                if r and r not in roles:
+                    problems.append(f"step {s.id}: there is no role {r!r} (roles: {', '.join(sorted(roles))})")
+            if s.skill and s.skill not in skills:
+                problems.append(f"step {s.id}: there is no skill {s.skill!r}")
+            for f in s.fields:
+                for r in f.get("roles") or []:
+                    if r not in roles:
+                        problems.append(f"step {s.id}: field {f['name']}: there is no role {r!r} (roles: "
+                                        f"{', '.join(sorted(roles))})")
+            if s.action and s.action not in CORE_ACTIONS and s.action not in self.actions:
+                known = sorted(set(CORE_ACTIONS) | set(self.actions))
+                problems.append(f"step {s.id}: there is no action {s.action!r} (actions: {', '.join(known)})")
+            for c in s.context:
+                if c.startswith("record:"):
+                    if c[7:] not in classes:
+                        problems.append(f"step {s.id}: context {c!r}: there is no data class {c[7:]!r}")
+                elif c.startswith("file:"):
+                    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", c[5:]):
+                        problems.append(f"step {s.id}: context {c!r}: file: names an attachment field of the run's "
+                                        f"record, e.g. file:document")
+                    elif not any(x.startswith("record:") for x in s.context):
+                        problems.append(f"step {s.id}: context {c!r}: say the data class the run's record is read in "
+                                        f"too (record:<class>): the file is that record's")
+                elif c.startswith("provider:"):
+                    name = c[9:]
+                    if name not in CORE_PROVIDERS and name not in self.providers:
+                        problems.append(f"step {s.id}: context {c!r}: there is no provider {name!r}")
+        return problems
+
+
+SKILL_ID = re.compile(r"[a-z][a-z0-9\-]*")
+
+
+def parse_skill(source: str) -> Skill:
+    """A skill: what an agent is told to do, and the shape of its answer (``kind = "skill"`` under change control)."""
+    from .workflows import DefinitionError
+
+    try:
+        s = tomllib.loads(source)
+    except tomllib.TOMLDecodeError as exc:
+        raise DefinitionError([f"The skill is not valid TOML: {exc}"]) from None
+    problems = []
+    sid = str(s.get("id", ""))
+    if not SKILL_ID.fullmatch(sid) or sid == "new":
+        problems.append("id: give the skill an id of lower-case letters, digits and dashes")
+    if not str(s.get("instructions", "")).strip():
+        problems.append("instructions: say what the agent is to do")
+    problems += [q for spec in s.get("output", []) for q in check_spec(spec)]
+    reading, more = parse_reading(s.get("reading"), s.get("output", []))
+    problems += more
+    if problems:
+        raise DefinitionError(problems)
+    return Skill(id=sid, title=str(s.get("title", sid)), instructions=str(s.get("instructions", "")).strip(),
+                 output=[normalize(f) for f in s.get("output", [])], source=source, reading=reading)
+
+
+READ_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+
+
+def parse_reading(r, output: list) -> tuple[dict | None, list[str]]:
+    """A skill's ``[reading]``: how a picture its step carries is read, by the agent's reading model (its profile's
+    ``reading_model``), before the step is answered from what was read. ``words``: the output field (text) the
+    picture's words go in, as read; the answering model does not write it. ``[[reading.form]]``: a kind of document,
+    known by its words (``says``: any of these, whole, in any case), and the ``fields`` read from a picture of one
+    (each a key the reading model fills, named for what it holds: ``box_14_employment_income``). Its ``answer``: the
+    output fields given as read, which the answering model is not asked: an output takes one field's value
+    (``amount = "box_14_employment_income"``), and a text output takes a line, ``label: value``, for each of its
+    fields that was read (``boxes = { "16" = "box_16_cpp" }``). Its ``always``: the fields every document of the form
+    has (a T4's boxes 24 and 26), each of which, not read with the rest, is asked for again, alone (a reading model
+    asked many keys at once leaves some out; asked again for all it left out, it fills boxes the document does not
+    have). A picture whose words are no form's is answered from its words alone. ``(reading, problems)``."""
+    if r is None:
+        return None, []
+    if not isinstance(r, dict):
+        return None, ["reading: a table, with words and its forms"]
+    problems = []
+    extra = sorted(set(r) - {"words", "form"})
+    if extra:
+        problems.append(f"reading holds words and form, not {', '.join(extra)}")
+    words = r.get("words")
+    kinds = {str(f.get("name")): f.get("type") for f in output if isinstance(f, dict)}
+    if words is not None and kinds.get(str(words)) != "text":
+        problems.append(f"reading.words: {words!r} is not a text field of the skill's output")
+    forms = []
+    for i, f in enumerate(r.get("form") or []):
+        says = f.get("says") if isinstance(f, dict) else None
+        keys = f.get("fields") if isinstance(f, dict) else None
+        if not isinstance(f, dict) or sorted(set(f) - {"says", "fields", "answer", "always"}):
+            problems.append(f"reading.form {i + 1}: says, fields, answer and always, nothing else")
+            continue
+        if not says or not isinstance(says, list) or not all(isinstance(w, str) and w.strip() for w in says):
+            problems.append(f"reading.form {i + 1}: says is a list of the words a document of this form has")
+        if not keys or not isinstance(keys, list) or not all(isinstance(k, str) and READ_KEY.fullmatch(k)
+                                                             for k in keys) or len(set(keys)) != len(keys):
+            problems.append(f"reading.form {i + 1}: fields is a list of keys (letters, digits and _), each once")
+            continue
+        answer, before = f.get("answer") or {}, len(problems)
+        if not isinstance(answer, dict):
+            problems.append(f"reading.form {i + 1}: answer is a table of the output fields given as read")
+            answer = {}
+        for name, src in answer.items():
+            if name not in kinds or name == words:
+                problems.append(f"reading.form {i + 1}: answer.{name} is not a field of the skill's output (its "
+                                f"words go in {words})" if name == words and words else
+                                f"reading.form {i + 1}: answer.{name} is not a field of the skill's output")
+            elif isinstance(src, str) and src in keys:
+                continue
+            elif (isinstance(src, dict) and src and kinds[name] == "text"
+                  and all(isinstance(k, str) and k.strip() and v in keys for k, v in src.items())):
+                continue
+            else:
+                problems.append(f"reading.form {i + 1}: answer.{name} names one of the form's fields, or (a text "
+                                f"field) its lines, each label naming one")
+        always = f.get("always") or []
+        if not isinstance(always, list) or not all(isinstance(k, str) and k in keys for k in always):
+            problems.append(f"reading.form {i + 1}: always lists some of its fields, the ones every such document has")
+        if len(problems) == before:
+            forms.append({"says": [w.strip() for w in says], "fields": list(keys),
+                          "answer": {k: (dict(v) if isinstance(v, dict) else v) for k, v in answer.items()},
+                          **({"always": list(always)} if always else {})})
+    if not words and not forms and not problems:
+        problems.append("reading: name the field its words go in (words), a form to read, or both")
+    return ({"words": str(words) if words else None, "forms": forms} if not problems else None), problems
+
+
+def reading_form(reading: dict | None, words: str) -> dict | None:
+    """The first of a reading's forms whose words (``says``) the picture's words have, whole and in any case."""
+    for f in (reading or {}).get("forms") or []:
+        if any(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", words or "", re.I) for w in f["says"]):
+            return f
+    return None
+
+
+def _code(code_dir: Path) -> dict[str, bytes] | None:
+    """A pack's code, as bytes by path: ``pack.py``, and each ``lib/<name>.py`` (none without a pack.py)."""
+    libs = sorted((code_dir / "lib").glob("*.py")) if (code_dir / "lib").is_dir() else []
+    if not (code_dir / "pack.py").exists():
+        if libs:
+            raise ValueError(f"{code_dir.name}: lib/ holds more of a pack.py's code, and there is no pack.py")
+        return None
+    out = {"pack.py": (code_dir / "pack.py").read_bytes()}
+    for p in libs:
+        if not p.stem.isidentifier() or p.stem.startswith("_"):
+            raise ValueError(f"{code_dir.name}: lib/{p.name}: a module's name is a Python name, not starting with _")
+        out[f"lib/{p.name}"] = p.read_bytes()
+    return out
+
+
+def code_sha256(code: dict[str, bytes] | None) -> str:
+    """One hash over a pack's code: pack.py's own sha256 when it is the whole of it (so a pack that adds no lib/ keeps
+    the hash it was installed with), else over every file's path and bytes."""
+    if not code:
+        return ""
+    if list(code) == ["pack.py"]:
+        return hashlib.sha256(code["pack.py"]).hexdigest()
+    h = hashlib.sha256()
+    for path in sorted(code):
+        h.update(path.encode() + b"\0" + code[path] + b"\0")
+    return h.hexdigest()
+
+
+def _load_module(pack_dir: Path, pack_id: str, code: dict[str, bytes] | None = None):
+    """Run a pack's code. ``code``: the bytes that were hashed (``_code``), so what runs is exactly what was checked:
+    each ``lib/<name>.py`` first, in name order, then pack.py."""
+    code = _code(pack_dir) if code is None else code
+    if not code:
+        return None
+    name = f"nova_pack_{pack_id.replace('-', '_')}"
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_file_location(name, pack_dir / "pack.py"))
+    lib = types.SimpleNamespace()
+    for path in sorted(p for p in code if p != "pack.py"):
+        stem = path[len("lib/"):-len(".py")]
+        part = importlib.util.module_from_spec(importlib.util.spec_from_file_location(f"{name}_{stem}",
+                                                                                     pack_dir / path))
+        part.__dict__.update(pack=mod, lib=lib)
+        setattr(lib, stem, part)
+        exec(compile(code[path], str(pack_dir / path), "exec"), part.__dict__)
+    mod.__dict__["lib"] = lib
+    exec(compile(code["pack.py"], str(pack_dir / "pack.py"), "exec"), mod.__dict__)
+    return mod
+
+
+def _subject(s: dict, kind: str = "practice") -> dict:
+    """Who the practice's work is about. The pack says so (``[subject] type = "Patient"``, ``"Client"``): the core
+    assumes no profession."""
+    t = s.get("type")
+    if not t and kind == "module":
+        return {}  # a module adds to a practice; the practice says who its work is about
+    if not t:
+        raise ValueError("pack.toml: [subject] type is required (the type, extending the core's Subject, that "
+                         "the practice's work is about)")
+    label = s.get("label", t)
+    return {"type": t, "label": label, "plural": s.get("plural", label + "s"),
+            "path": s.get("path", (label + "s").lower().replace(" ", "-")),
+            "registered_event": s.get("registered_event", f"{t.lower()}.registered"),
+            "register_label": s.get("register_label", f"Start {label.lower()} intake")}
+
+
+def _sources(d: Path) -> dict[str, str]:
+    out = {}
+    for p in sorted(d.glob("*.toml")) if d.is_dir() else []:
+        src = p.read_text()
+        out[str(tomllib.loads(src)["id"])] = src
+    return out
+
+
+class ModuleChanged(ValueError):
+    """A module's pack.py is not the code that was installed: it is not run until someone upgrades to it."""
+
+
+EXTENDS = {"types": "type", "views": "view", "workflows": "workflow"}
+
+
+def _extensions(d: Path) -> dict:
+    """``extends/types/<Type>.toml``, ``extends/views/<view>.toml`` and ``extends/workflows/<id>.toml``: fields,
+    signatures, lifecycle moves, columns, widgets, or a workflow's states and edges (``[[state]]``, ``[[edge]]``; work
+    on a state it has, ``[[state]] state = "<id>"`` with ``[[state.work]]``; automations on an edge it has,
+    ``[[edge]] edge = "<id>"`` with ``[[edge.do]]``: ``nova/states.py``) a module adds to a definition another
+    part of the practice owns. A practice changes or removes what others own through change control. Only additions:
+    every value is a list of tables (``[[field]]``, ``[[lifecycle.transition]]``), appended to what the practice has."""
+    out = {}
+    for sub, kind in EXTENDS.items():
+        for p in sorted((d / "extends" / sub).glob("*.toml")) if (d / "extends" / sub).is_dir() else []:
+            src = p.read_text()
+            doc = tomllib.loads(src)
+            def additions(v):
+                return isinstance(v, list) and all(isinstance(x, dict) for x in v)
+            bad = [k for k, v in doc.items()
+                   if not (additions(v) or (isinstance(v, dict) and v and all(additions(x) for x in v.values())))]
+            if kind == "workflow":
+                bad += [k for k in doc if k not in ("state", "edge") and k not in bad]
+            if bad:
+                raise ValueError(f"extends/{sub}/{p.name}: only adds lists of tables ([[field]], [[state]], "
+                                 f"[[edge]], [[lifecycle.transition]]...), not {', '.join(bad)}")
+            out[(kind, p.stem)] = src
+    return out
+
+
+def _merged_ext(layers: list[Path]) -> dict:
+    return {k: v for d in layers for k, v in _extensions(d).items()}
+
+
+def find(name_or_path: str, kind: str = "practice") -> Path:
+    p = Path(name_or_path)
+    marker = "pack.toml" if kind == "practice" else "module.toml"
+    for d in (p, (PACKS_DIR if kind == "practice" else MODULES_DIR) / name_or_path):
+        if (d / marker).exists():
+            return d.resolve()
+    raise FileNotFoundError(f"no {kind} {'pack' if kind == 'practice' else ''} at {name_or_path}".replace("  ", " "))
+
+
+def load_module(name_or_path: str, expect_sha256: str | None = None, *, run_code: bool = True,
+                expect_digest: str | None = None) -> Pack:
+    """An overlay module (document control, quality, product lifecycle...): a pack with ``[module]`` instead of
+    ``[practice]``. ``expect_sha256``: the pack.py that was installed; other code is refused before it runs.
+    ``expect_digest``: every file as it was reviewed and installed (code and definitions); a module whose files differ
+    is refused before its code runs. ``run_code=False`` reads its definitions only (to list or plan it), without
+    running its pack.py."""
+    if expect_digest:
+        pack_dir = find(name_or_path, "module")
+        now = digest(pack_dir)
+        if now != expect_digest:
+            load(name_or_path, kind="module", run_code=False)  # a file that does not read is named as such first
+            raise ModuleChanged(f"the files of the {pack_dir.name} module are not the ones that were reviewed and "
+                                f"installed (it was {expect_digest[:12]}, it is {now[:12]} now): it is not run until a "
+                                f"policy owner reviews and upgrades it")
+    m = load(name_or_path, kind="module", expect_sha256=expect_sha256, run_code=run_code)
+    if expect_digest and m.digest != expect_digest:  # changed between the check and the read
+        raise ModuleChanged(f"the files of the {m.id} module changed while it was being loaded: it is not run until "
+                            f"a policy owner reviews and upgrades it")
+    return m
+
+
+def _layers(pack_dir: Path, kind: str) -> list[Path]:
+    """The directories a pack is read from, base first: a custom overlay is ``[base, overlay]``."""
+    if kind != "practice":
+        return [pack_dir]
+    base = tomllib.loads((pack_dir / "pack.toml").read_text()).get("base")
+    if not base:
+        return [pack_dir]
+    if not isinstance(base, str):
+        raise ValueError(f"the practice {pack_dir.name}: base names one pack")
+    base_dir = find(base)
+    if base_dir == pack_dir:
+        raise ValueError(f"the practice {pack_dir.name}: base names itself")
+    if tomllib.loads((base_dir / "pack.toml").read_text()).get("base"):
+        raise ValueError(f"the practice {pack_dir.name}: its base {base} is a custom overlay itself; build on the "
+                         f"pack it is built on")
+    if (pack_dir / "pack.py").exists() or (pack_dir / "lib").exists():
+        raise ValueError(f"the practice {pack_dir.name}: a custom overlay brings no pack.py or lib/; the code that "
+                         f"runs is its base's ({base})")
+    return [base_dir, pack_dir]
+
+
+def _overlaid(docs: list[dict]) -> dict:
+    """The base's pack.toml with the overlay's on top: [practice] key by key, any other key whole."""
+    out = dict(docs[0])
+    for d in docs[1:]:
+        for k, v in d.items():
+            if k == "practice":
+                out["practice"] = {**out.get("practice", {}), **v}
+            elif k != "base":
+                out[k] = v
+    out.pop("base", None)
+    return out
+
+
+def digest(pack_dir: Path) -> str:
+    """One hash over every file of a pack (its code and its definitions), so a review covers all of it; a custom
+    overlay's covers its base's files too, so a change to either is reviewed."""
+    layers = _layers(pack_dir, "practice") if (pack_dir / "pack.toml").exists() else [pack_dir]
+    if len(layers) > 1:
+        h = hashlib.sha256()
+        for d in layers:
+            h.update(_files_digest(d).encode() + b"\0")
+        return h.hexdigest()
+    return _files_digest(pack_dir)
+
+
+def _files_digest(pack_dir: Path) -> str:
+    h = hashlib.sha256()
+    for p in sorted(pack_dir.rglob("*")):
+        if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc":
+            h.update(p.relative_to(pack_dir).as_posix().encode() + b"\0" + p.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
+def load(name_or_path: str, kind: str = "practice", expect_sha256: str | None = None, *, run_modules: bool | None = None,
+         run_code: bool = True) -> Pack:
+    pack_dir = find(name_or_path, kind)
+    try:
+        return _load(pack_dir, kind, expect_sha256, run_code, run_modules)
+    except (KeyError, TypeError, AttributeError, tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+        # a file without an id, or not TOML at all: named, so the practice can say which module is broken
+        raise ValueError(f"the {kind} {pack_dir.name} has a file that does not read: {type(exc).__name__} {exc}") \
+            from None
+
+
+def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
+          run_modules: bool | None = None) -> Pack:
+    layers = _layers(pack_dir, kind)
+    code_dir = layers[0]  # a custom overlay runs its base's code
+    code = _code(code_dir)
+    mod_sha = code_sha256(code)
+    if expect_sha256 is not None and mod_sha != expect_sha256:
+        raise ModuleChanged(f"{pack_dir.name}/pack.py{' and lib/' if len(code or {}) > 1 else ''} is not the code that "
+                            f"was installed (it was "
+                            f"{expect_sha256[:12] or 'absent'}, it is {mod_sha[:12] or 'absent'} now): it is not run "
+                            f"until a policy owner upgrades the module")
+    docs = [tomllib.loads((d / ("pack.toml" if kind == "practice" else "module.toml")).read_text()) for d in layers]
+    doc = _overlaid(docs)
+    if kind == "module":
+        doc["practice"] = doc.pop("module", {})
+    skills = {}
+    for p in [p for d in layers for p in sorted((d / "skills").glob("*.toml"))]:
+        try:
+            sk = parse_skill(p.read_text())
+        except ValueError as exc:
+            raise ValueError(f"skill {p.name}: {exc}") from None
+        skills[sk.id] = sk
+    workflows = {}
+    for p in [p for d in layers for p in sorted((d / "workflows").glob("*.toml"))]:
+        workflows[tomllib.loads(p.read_text())["id"]] = p.read_text()
+    blocks = {}
+    for p in [p for d in layers for p in sorted((d / "blocks").glob("*.toml"))]:
+        blocks[tomllib.loads(p.read_text())["id"]] = p.read_text()
+    pack_id = doc["practice"].get("id") if kind == "module" else doc["practice"].get("kind", code_dir.name)
+    pack_id = pack_id or pack_dir.name
+    from .contract import check_requires
+    check_requires(f"the {kind} {pack_dir.name}", doc["practice"].get("requires_core"))
+    if kind == "practice":  # its "now" and "today" (``clock``): a pack that does not say would date notes in UTC
+        from .clock import zone
+        if not str(doc["practice"].get("timezone") or "").strip():
+            raise ValueError(f"the practice {pack_dir.name}: [practice] timezone: say the practice's time zone "
+                             "(a name like America/Halifax)")
+        zone(doc["practice"]["timezone"])
+    needs = [parse_require(f"the {kind} {pack_dir.name}", r) for r in doc["practice"].get("requires", []) or []]
+    mod = _load_module(code_dir, pack_id, code) if run_code else None
+    pack = Pack(id=pack_id, dir=pack_dir, practice=doc["practice"], roles=doc.get("roles", []),
+                data_classes=doc.get("data_classes", []), grants=doc.get("grants", {}), members=doc.get("members", []),
+                calendar=doc.get("calendar", {}), skills=skills, workflow_sources=workflows,
+                record_labels=doc.get("record_labels", {}), module=mod, subject=_subject(doc.get("subject", {}), kind),
+                block_sources=blocks, type_sources={k: v for d in layers for k, v in _sources(d / "types").items()},
+                view_sources={k: v for d in layers for k, v in _sources(d / "views").items()},
+                events=list(doc.get("events", [])), version=str(doc.get("version") or doc["practice"].get("version", "0")),
+                kind=kind, module_sha256=mod_sha, digest=digest(pack_dir), requires=[r for r, _ in needs],
+                requires_version={r: v for r, v in needs if v},
+                extensions=_merged_ext(layers), portal=dict(doc.get("portal") or {}),
+                models=_models(doc.get("models"), f"the {kind} {pack_dir.name}"),
+                base=str(docs[-1].get("base") or "") if len(layers) > 1 else "",
+                named_modules={m: "overlay" if len(layers) > 1 and "modules" in docs[-1] else "pack"
+                               for m in doc.get("modules", []) or []} if kind == "practice" else {})
+    if any(r.get("id") == "everyone" for r in pack.roles):
+        raise ValueError("roles: 'everyone' is reserved: [grants.everyone] gives every member read access")
+    if set(pack.grants.get("everyone", {})) - {"read"}:
+        raise ValueError("grants.everyone: every member may be given read access only")
+    if kind == "module":
+        if pack_id != pack_dir.name:
+            raise ValueError(f"the module in {pack_dir.name}/ calls itself {pack_id}: a module's id is its directory's "
+                             f"name, so the practice finds it again when it starts")
+        prefix = pack_id + "-"
+        for what, ids in (("workflow", workflows), ("block", blocks), ("view", pack.view_sources)):
+            bad = [i for i in ids if not i.startswith(prefix)]
+            if bad:
+                raise ValueError(f"module {pack_id}: {what} ids start with {prefix!r}: {', '.join(bad)}")
+    else:
+        # ``run_modules=False``: the modules it lists are read, not run; the hub runs each one's code only if it is
+        # the code that was signed in
+        # a pack that builds on modules says so (``[practice] requires``): they are installed with it, first, whether
+        # or not its ``modules`` (an overlay's) names them, so an overlay adds modules to them and never drops one
+        listed = [m for m in pack.requires if m not in doc.get("modules", [])] + list(doc.get("modules", []))
+        pack.modules = [load_module(m, run_code=run_code if run_modules is None else run_modules and run_code)
+                        for m in listed]
+        old = too_old(pack, {m.id: m.version for m in pack.modules})
+        if old:
+            raise ValueError(f"the practice {pack_dir.name} builds on {', '.join(old)}")
+    if mod is not None:
+        pack.actions = dict(getattr(mod, "ACTIONS", {}))
+        pack.providers = dict(getattr(mod, "PROVIDERS", {}))
+        pack.standins = dict(getattr(mod, "STANDINS", {}))
+        pack.guards = dict(getattr(mod, "GUARDS", {}))
+        pack.checks = dict(getattr(mod, "CHECKS", {}))
+        pack.upgrades = dict(getattr(mod, "UPGRADES", {}))
+    for m in pack.modules:
+        add_module(pack, m)
+    if kind == "practice":  # [portal] names roles, workflows and members of the practice and its modules: checked
+        from .portal import check_config  # once they are all read, with every problem named at once
+        problems = check_config(pack)
+        if problems:
+            raise ValueError(f"the practice {pack_dir.name}: [portal]: " + "; ".join(problems))
+        _check_hosted_agents(pack)
+    return pack
+
+
+HOSTED_BACKENDS = ("anthropic", "litellm", "ollama")  # a backend whose models may be listed as hosted
+
+
+def _models(doc, where: str) -> dict:
+    """``[[models.hosted]]``: the models off the premises the practice has decided its data may be sent to, and the
+    agents that may use each. Each names its ``provider`` and ``region`` (shown wherever the model is picked), its
+    ``models`` (``backend/name``, as a profile names them) and its ``agents`` (member ids). A model off the premises
+    that no entry lists for an agent is refused for it, in its profile and when it is used, whatever the hub's
+    ``NOVA_ALLOW_EXTERNAL_MODELS`` says: both must allow it. It is pinned with the pack's other settings, so
+    it changes only by a reviewed pack upgrade."""
+    if doc is None:
+        return {}
+    if not isinstance(doc, dict) or set(doc) - {"hosted"}:
+        raise ValueError(f"{where}: [models] holds only [[models.hosted]] entries")
+    hosted, seen = [], {}
+    for n, e in enumerate(doc.get("hosted") or [], 1):
+        at = f"{where}: models.hosted entry {n}"
+        if not isinstance(e, dict) or set(e) - {"provider", "region", "models", "agents"}:
+            raise ValueError(f"{at}: an entry names provider, region, models and agents, nothing else")
+        provider, region = str(e.get("provider") or "").strip(), str(e.get("region") or "").strip()
+        if not provider or not region:
+            raise ValueError(f"{at}: say who the provider is and where it reads the data (provider, region)")
+        specs, agents = e.get("models") or [], e.get("agents") or []
+        if not isinstance(specs, list) or not specs or not all(isinstance(x, str) for x in specs):
+            raise ValueError(f"{at}: models is a list of the models it allows (backend/name)")
+        if not isinstance(agents, list) or not all(isinstance(x, str) and x.strip() for x in agents):
+            raise ValueError(f"{at}: agents is a list of the agents (member ids) that may use them")
+        for spec in specs:
+            backend, _, name = spec.partition("/")
+            if backend not in HOSTED_BACKENDS or not name:
+                raise ValueError(f"{at}: {spec!r} is not a model (backend/name; backend is "
+                                 f"{', '.join(HOSTED_BACKENDS)})")
+            if spec in seen:
+                raise ValueError(f"{at}: {spec} is listed already, in entry {seen[spec]}")
+            seen[spec] = n
+        hosted.append({"provider": provider, "region": region, "models": list(specs),
+                       "agents": sorted({a.strip() for a in agents})})
+    return {"hosted": hosted} if hosted else {}
+
+
+def hosted_for(models: dict | None, agent_id: str) -> dict[str, dict]:
+    """The models off the premises an agent may use, by the practice's ``[[models.hosted]]``: ``{spec: {provider,
+    region}}``. None for one it does not list."""
+    return {spec: {"provider": e["provider"], "region": e["region"]}
+            for e in (models or {}).get("hosted") or [] if agent_id in e["agents"] for spec in e["models"]}
+
+
+def _check_hosted_agents(pack: Pack) -> None:
+    """An agent the practice adds (or a module adds) that names a Claude model is one ``[[models.hosted]]`` lists for
+    it: a pack does not put an agent on a model off the premises without saying so. A document is read on the
+    premises: no agent's vision or reading model is Claude, and one answered by Claude names neither."""
+    for part in pack.all_parts():
+        for m in part.members:
+            if m.get("kind") != "agent":
+                continue
+            allowed, profile = hosted_for(pack.models, m.get("id", "")), m.get("profile") or {}
+            where = f"the practice {pack.dir.name}: the agent {m.get('id')}"
+            for key in ("vision_model", "reading_model"):
+                spec = str(profile.get(key) or "")
+                if spec.startswith("anthropic/"):
+                    raise ValueError(f"{where} names {spec} as its {key}: a document is read on the premises, by a "
+                                     "model here")
+            spec = str(profile.get("model") or "")
+            if spec.startswith("anthropic/") and spec not in allowed:
+                raise ValueError(f"{where} names {spec} as its model, which sends practice data off the premises: "
+                                 "list it for the agent in [[models.hosted]]")
+            if spec.startswith("anthropic/") and (profile.get("vision_model") or profile.get("reading_model")):
+                raise ValueError(f"{where} is answered by {spec}, off the premises, so it is shown no document: it "
+                                 "names no vision_model or reading_model")
+
+
+REQUIRE = re.compile(r"\s*([a-z][a-z0-9-]*)\s*(?:>=\s*(\d+(?:\.\d+)*))?\s*")
+
+
+def parse_require(where: str, text) -> tuple[str, str | None]:
+    """One of a module's ``requires``: a module id, and the least version of it this one needs (``inventory>=6``)."""
+    m = REQUIRE.fullmatch(str(text))
+    if not m:
+        raise ValueError(f"{where}: requires = {text!r}: a module id, or one with the least version it needs "
+                         f"(\"inventory>=6\")")
+    return m.group(1), m.group(2)
+
+
+def version_key(v) -> tuple:
+    """A module version to compare: "6" < "6.1" < "10"; words in it count as nothing."""
+    return tuple(int(x) if x.isdigit() else 0 for x in str(v or "0").split("."))
+
+
+def module_reasons(pack: Pack, installed: list[str]) -> dict[str, list[tuple[str, str]]]:
+    """Why each installed module of a practice is there, as its pack was read (``_layers``): ``{module: [(why,
+    who)]}``. ``why`` is ``requires`` (the pack builds on it: its ``[practice] requires``, installed with it whatever
+    an overlay says; ``who`` the pack, an overlay's base), ``overlay`` (a custom overlay's ``modules`` adds it;
+    ``who`` the overlay), ``pack`` (the pack's own ``modules`` names it) or ``module`` (``who``, another installed
+    module, builds on it). None: a policy owner installed it on the practice's own, on the Modules page."""
+    builds_on = {m.id: m.requires for m in pack.modules}
+    out = {}
+    for mid in installed:
+        why = [("requires", pack.base or pack.dir.name)] if mid in pack.requires else []
+        if mid in pack.named_modules:
+            why.append((pack.named_modules[mid], pack.dir.name))
+        why += [("module", other) for other in installed if other != mid and mid in builds_on.get(other, ())]
+        out[mid] = why
+    return out
+
+
+def needs_words(m: Pack) -> list[str]:
+    """What a module builds on, as its module.toml says it: "dms", "inventory 6 or later"."""
+    return [f"{r} {m.requires_version[r]} or later" if r in m.requires_version else r for r in m.requires]
+
+
+def too_old(m: Pack, versions: dict) -> list[str]:
+    """Of what ``m`` builds on, those installed at a version older than it needs (``versions``: id → version), each
+    as "inventory 5 (needs 6 or later)"."""
+    return [f"{r} {versions[r]} (needs {want} or later)" for r, want in m.requires_version.items()
+            if r in versions and version_key(versions[r]) < version_key(want)]
+
+
+# the code tables a part's pack.py brings (ACTIONS, PROVIDERS, STANDINS, GUARDS, CHECKS), merged into the practice's
+CODE_TABLES = ("actions", "providers", "standins", "guards", "checks")
+
+
+def add_module(pack: Pack, m: Pack) -> None:
+    """Merge an overlay module's code (actions, providers, guards, checks, stand-ins) into the practice. Its definitions stay
+    in the module; lookups span every part. A module may not replace what the practice or another module defines."""
+    have = {x.id for x in pack.modules if x is not m}
+    missing = [r for r in m.requires if r not in have]
+    if missing:
+        raise ValueError(f"module {m.id} builds on {', '.join(missing)}: install {'it' if len(missing) == 1 else 'them'}"
+                         f" first")
+    old = too_old(m, {x.id: x.version for x in pack.modules if x is not m})
+    if old:
+        raise ValueError(f"module {m.id} builds on {', '.join(old)}: upgrade {'it' if len(old) == 1 else 'them'} first")
+    # check everything before changing anything, so a refused module leaves the practice as it was
+    for what in CODE_TABLES:
+        mine, theirs = getattr(pack, what), getattr(m, what)
+        clash = sorted(k for k in set(mine) & set(theirs) if mine[k] is not theirs[k])
+        if clash:
+            raise ValueError(f"module {m.id}: {what} {', '.join(clash)} already exist in this practice")
+    ids = {r["id"] for p in pack.all_parts() if p is not m for r in p.roles}
+    clash = sorted(ids & {r["id"] for r in m.roles})
+    if clash:
+        raise ValueError(f"module {m.id}: roles {', '.join(clash)} already exist in this practice")
+    if m not in pack.modules:
+        pack.modules.append(m)
+    for what in CODE_TABLES:
+        getattr(pack, what).update(getattr(m, what))
+
+
+def forked(pack: Pack) -> Pack:
+    """A copy of the practice whose module list and code tables are its own: changed off to the side and then put in
+    place with one assignment, so a request running in another thread sees the old modules or the new, never half."""
+    import copy
+    new = copy.copy(pack)
+    new.modules = list(pack.modules)
+    for what in CODE_TABLES:
+        setattr(new, what, dict(getattr(pack, what)))
+    return new
+
+
+def remove_module(pack: Pack, m: Pack) -> None:
+    """Undo ``add_module`` (an install that failed part way, or a module taken out)."""
+    if m in pack.modules:
+        pack.modules.remove(m)
+    for what in CODE_TABLES:
+        mine = getattr(pack, what)
+        for k, v in getattr(m, what).items():
+            if mine.get(k) is v:
+                del mine[k]

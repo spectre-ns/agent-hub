@@ -1,4 +1,4 @@
-"""A view's numbers worked out in the database (``practicehub/views_query.py``): a measure, a date by month, one
+"""A view's numbers worked out in the database (``nova/views_query.py``): a measure, a date by month, one
 reference followed, a line over time and the sign-offs, over the records the reader may read and no more."""
 
 import json
@@ -7,10 +7,10 @@ from decimal import Decimal
 import pytest
 
 from conftest import M
-from practicehub import expr
-from practicehub import views as viewmod
-from practicehub import views_query as vq
-from practicehub.web import charts
+from nova import expr
+from nova import views as viewmod
+from nova import views_query as vq
+from nova.web import charts
 
 ACCOUNT = '''id = "Account"
 key = "ACX"

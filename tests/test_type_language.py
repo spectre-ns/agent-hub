@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 
 from conftest import M
-from practicehub import schema
-from practicehub.hub import Invalid
-from practicehub.workflows import DefinitionError
+from nova import schema
+from nova.hub import Invalid
+from nova.workflows import DefinitionError
 
 ROOT = Path(__file__).parent.parent
 HEAD = 'id = "Part"\ndata_class = "clinical"\n'

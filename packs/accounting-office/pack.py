@@ -24,7 +24,7 @@ import re
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-from practicehub.fields import FOR_A_PERSON  # a check's problem that is a person's to see to, not the model's
+from nova.fields import FOR_A_PERSON  # a check's problem that is a person's to see to, not the model's
 
 # =====================================================================================================================
 # FOUNDATION
@@ -135,7 +135,7 @@ def _communication(engine, run, actor, client_ref, *, channel, subject, body, ab
     """A message on the client's file (a Communication) and, for one the firm sends, the outbox message that delivers
     it: email to the client's address, or the portal (the client's file is the recipient). ``files``: attachments
     the message carries (a statement's PDF)."""
-    from practicehub.engine import act_message_send
+    from nova.engine import act_message_send
     hub = engine.hub
     client = _read(hub, client_ref) or {}
     out = {}
@@ -1803,7 +1803,7 @@ def _titled(refs: str, titles: dict) -> str:
 def t1_export(ret: dict, client_name: str = "", titles: dict | None = None) -> tuple[bytes, str, str]:
     """The return as the hub worked it out, for the partner to key into the firm's certified tax software (the hub
     files nothing): a CSV of every line and each class's CCA (form, line, what, amount, how, from), and a summary's
-    title and text for :func:`practicehub.pdf.render`. ``titles`` names each record a line came from. The same return
+    title and text for :func:`nova.pdf.render`. ``titles`` names each record a line came from. The same return
     always makes the same bytes, so the review signature covers the export it was given."""
     import csv
     import io
@@ -2097,7 +2097,7 @@ def _export_files(hub, actor, ret: dict) -> dict:
     without lines (no rates, or nothing read yet)."""
     if not ret.get("lines"):
         return {"export_csv": None, "export_pdf": None}
-    from practicehub import pdf
+    from nova import pdf
     refs = {s.strip() for r in ret["lines"] for s in (r.get("sources") or r.get("source") or "").split(", ")
             if re.fullmatch(r"[A-Za-z]\w*/[\w.:-]+", s.strip())}
     titles = {r: hub.title(rec) for r in sorted(refs) if (rec := _read(hub, r))}
@@ -3276,7 +3276,7 @@ def parse_statement(data: bytes, name: str = "") -> dict:
     period_to, opening_balance, closing_balance, year, lines, checked, problems}``. ``lines``: oldest first, each
     ``{n, date, description, amount, balance}``, money in positive and money out negative (a card's charges are
     negative). ``problems``: why it cannot be read (then nothing else is to be relied on)."""
-    from practicehub import filetext
+    from nova import filetext
     text = filetext._plain_text(data)
     if text is None:
         return {"problems": ["it is not a statement's text (a CSV or OFX file)"], "lines": []}
@@ -3336,7 +3336,7 @@ def parse_statement(data: bytes, name: str = "") -> dict:
 
 def statement_file(data: bytes) -> bool:
     """Whether a document's file is a bank's export of a statement (a CSV or an OFX/QFX file), by its bytes."""
-    from practicehub import filetext
+    from nova import filetext
     return bool(filetext.ofx_type(data) or filetext.csv_type(data))
 
 
@@ -3805,7 +3805,7 @@ def act_t1_document_check(engine, run, step, params, actor):
     A scan of several pages is sorted by the documents agent, whose models read its pages on the premises. One with
     pages of words and pages that are pictures, or one too long or locked to read here, is sorted by a person
     (``by_hand``: why)."""
-    from practicehub import filetext
+    from nova import filetext
     hub, ref = engine.hub, run["record"]
     doc = _read(hub, ref)
     got = _doc_file(hub, doc)
@@ -3873,7 +3873,7 @@ def act_t1_document_split(engine, run, step, params, actor):
     statement (an investment account's) is kept on the document, for the books. The document then says what is in it,
     and which slip was made of which pages (``parts``, ``slips``). ``words``: what was read of a scan's pages, kept on
     the document."""
-    from practicehub import filetext
+    from nova import filetext
     hub, ref = engine.hub, run["record"]
     doc = _read(hub, ref)
     got = _doc_file(hub, doc)
@@ -3947,7 +3947,7 @@ def _statement_read(data, att, first, last, whole, words) -> dict:
     (:func:`parse_pdf_statement`) or, for a scan, those its pages were read as on the premises (``words``, each page's
     after [page N]). ``problems``: why it is not read; ``bank``: whether its words say it is a bank or card statement
     (an investment account's is not one, kept for the books)."""
-    from practicehub import filetext
+    from nova import filetext
     name = att.get("name") or ""
     if data[:5] != b"%PDF-":
         if whole and statement_file(data):
@@ -5293,10 +5293,10 @@ def _quiet(*_):
 
 
 def _agents_work(hub):
-    """Every agent works its inbox, as `practicehub agents run` would, but answered by the pack's stand-ins whatever
+    """Every agent works its inbox, as `nova agents run` would, but answered by the pack's stand-ins whatever
     model it names: the demo's past is built without a model, and the same every time."""
-    from practicehub.agents.runner import run_all_local
-    from practicehub.models import ModelGateway
+    from nova.agents.runner import run_all_local
+    from nova.models import ModelGateway
     run_all_local(hub, ModelGateway(hub, scripted=True), log=_quiet)
 
 
@@ -5356,7 +5356,7 @@ def demo_foundation(hub):
 def slip_pdf(text: str) -> bytes:
     """A slip as the bank or employer sends it: a PDF of its words, its first line the title, one line a paragraph.
     The hub reads its text when the slip is attached (the slip's ``text`` is ``from_file``)."""
-    from practicehub import pdf
+    from nova import pdf
     head, *rest = text.split("\n")
     return pdf.render(head, "\n\n".join(rest))
 
@@ -5486,7 +5486,7 @@ def _engage(hub, name, year, previous=None, *, sign=True, answer="approve"):
 def _upload(hub, name, year, slips, *, only=None):
     """The client sends this year's slips on the portal (Send us your documents), having read what is done with
     them (the upload's notice); the documents agent reads each."""
-    from practicehub.portal import Portal
+    from nova.portal import Portal
     portal = Portal(hub)
     # what the organizer did not expect first: the return is drafted as soon as the expected ones are all in
     for kind, issuer, _, _, amount, tax in sorted(slips, key=lambda s: s[2] is not None):

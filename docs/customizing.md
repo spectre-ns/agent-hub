@@ -1,8 +1,8 @@
-# Customizing Practice Hub
+# Customizing Nova
 
 The core knows nothing about any one business. What makes a hub a clinic, an accounting office or your own practice
 is a set of **definitions**: TOML that says what you keep records of, how work moves, who may do what, and what
-agents know how to do. You customize Practice Hub by changing definitions, not by changing the core.
+agents know how to do. You customize Nova by changing definitions, not by changing the core.
 
 If you have not run the demo yet, start with [Getting started](getting-started.md).
 
@@ -80,7 +80,7 @@ timezone = "America/Toronto"
 Set it up like any pack:
 
 ```sh
-practicehub init --pack northside --demo
+nova init --pack northside --demo
 ```
 
 What an overlay may say:
@@ -98,7 +98,7 @@ What an overlay may say:
 - **An overlay brings no `pack.py` or `lib/`.** The code that runs is the base's, reviewed with it.
 - **A base is not itself an overlay.** Build on the pack your base is built on.
 
-Packs are looked up in `packs/`, or in the directory `PRACTICEHUB_PACKS` names. `--pack` also takes a path, so your
+Packs are looked up in `packs/`, or in the directory `NOVA_PACKS` names. `--pack` also takes a path, so your
 overlay can live in a repository of its own.
 
 Useful `[practice]` settings:
@@ -157,15 +157,15 @@ place to customize:
 | **Roles** | the Team page, or `[[members]]` in the pack | which work it is offered, and through the roles' grants, which data classes it reads and writes |
 | **Skills** | its profile | which tasks it knows how to do; a task names the skill it needs |
 | **Risk limit** (`max_risk`) | its profile | the riskiest step it may take: `low`, `medium` or `high` |
-| **Model** | its profile | what answers: `ollama/<model>` (a new agent is given `PRACTICEHUB_DEFAULT_MODEL`, else `ollama/qwen3.5:4b`), `litellm/<model>`, `anthropic/<model>`, or `standin` for the pack's fixed answers |
+| **Model** | its profile | what answers: `ollama/<model>` (a new agent is given `NOVA_DEFAULT_MODEL`, else `ollama/qwen3.5:4b`), `litellm/<model>`, `anthropic/<model>`, or `standin` for the pack's fixed answers |
 | **Sponsor** | the Team page | the person accountable for it, who issues its tokens and can switch it off |
 
 Add an agent and give it a profile:
 
 ```sh
-practicehub member add filing-agent "Filing agent" --kind agent --sponsor dr-amara --as rana
-practicehub member profile filing-agent --model ollama/qwen3.5:4b --max-risk low --skill intake-review --as rana
-practicehub member approve-profile filing-agent 2 --as dr-amara
+nova member add filing-agent "Filing agent" --kind agent --sponsor dr-amara --as rana
+nova member profile filing-agent --model ollama/qwen3.5:4b --max-risk low --skill intake-review --as rana
+nova member approve-profile filing-agent 2 --as dr-amara
 ```
 
 On the agent's page under **Team**, the model is picked from the models the hub can reach now (Ollama's installed
@@ -176,7 +176,7 @@ The hub holds you to these while you do it:
 
 - The sponsor is someone other than whoever adds the agent, and must themselves reach whatever the agent's roles
   reach.
-- A role that reads or writes restricted data waits for a second policy owner (`practicehub member approve-roles`).
+- A role that reads or writes restricted data waits for a second policy owner (`nova member approve-roles`).
 - Taking a role, a skill or risk away applies at once.
 
 **Design the data classes first.** Permissions are per data class, never per record type, so the classes decide what
@@ -476,15 +476,15 @@ and view ids start with its own id (`visitors-board`).
 Install it the way any module is installed. One policy owner reviews what is on disk, and another installs it:
 
 ```sh
-practicehub module plan visitors                   # what installing it would add
-practicehub module review --as rana visitors
-practicehub module install --as dr-amara visitors
+nova module plan visitors                   # what installing it would add
+nova module review --as rana visitors
+nova module install --as dr-amara visitors
 ```
 
 A running hub picks it up on its next request. To have a practice start with it, name it in the pack or overlay:
 `modules = ["visitors"]`.
 
-Modules are looked up in `modules/`, or in the directory `PRACTICEHUB_MODULES` names.
+Modules are looked up in `modules/`, or in the directory `NOVA_MODULES` names.
 
 A module can also add to a workflow another module owns, with `extends/workflows/<id>.toml`: new states and edges,
 more work on a state, more automations on an edge. It can never change or remove what is there. See "A module adding
@@ -507,7 +507,7 @@ Two packs to read first:
 - `packs/accounting-office` is a full one.
 
 ```sh
-practicehub init --pack tests/packs/accounting     # a pack by its path
+nova init --pack tests/packs/accounting     # a pack by its path
 ```
 
 [Packs](packs.md) is the reference for `pack.toml` and for the optional `pack.py`, which is where a practice's
@@ -533,13 +533,13 @@ needs something the core cannot do, add it to the core as something any practice
 | To | Use |
 |---|---|
 | Start work from another system | `POST /api/events` or `POST /api/runs`, as a `service` member with a token; a workflow's `[trigger] event` listens |
-| Run a step on an automation engine | an **engine block**, on Kestra (`KESTRA_URL`) or any JSON webhook (`PRACTICEHUB_ENGINE_WEBHOOK_URL`); the hub keeps the gates and the track |
+| Run a step on an automation engine | an **engine block**, on Kestra (`KESTRA_URL`) or any JSON webhook (`NOVA_ENGINE_WEBHOOK_URL`); the hub keeps the gates and the track |
 | Try an engine block on one machine | `scripts/dev-engine.py`, a small webhook engine that answers with a local Ollama model |
 | Deliver messages (email, fax, a pager) | a connector: a `service` member granted a channel, working the outbox through `/api/outbox` |
 | Let an agent or a tool use the hub | MCP: every module and the practice's own definitions are MCP servers at `/mcp/<server>`, generated from the definitions in force |
-| Run an agent as its own process | `practicehub agents run --agent <id> --url <hub> --token-file <file>`, with a token its sponsor issued |
+| Run an agent as its own process | `nova agents run --agent <id> --url <hub> --token-file <file>`, with a token its sponsor issued |
 | Let the public book online | the booking portal: `[portal]` in the pack, and [The booking portal](portal.md) |
-| Bring records in from a file (a spreadsheet, another system's export) | **Import** on a type's list, `practicehub import`, or `POST /api/records/<Type>/$import`, with a mapping ([Importing records](#importing-records)) |
+| Bring records in from a file (a spreadsheet, another system's export) | **Import** on a type's list, `nova import`, or `POST /api/records/<Type>/$import`, with a mapping ([Importing records](#importing-records)) |
 | Let people send you documents | `[portal.uploads.<id>]`: each file a record of a type whose workflow takes it in ([Sending documents](portal.md#sending-documents-portaluploadsid)) |
 
 The README's "The stack" and "MCP" sections cover each of these.
@@ -565,8 +565,8 @@ date = "Date"
 ```
 
 ```sh
-practicehub import --as rana --mapping entries.toml --file january.csv --dry-run   # check every row; write nothing
-practicehub import --as rana --mapping entries.toml --file january.csv
+nova import --as rana --mapping entries.toml --file january.csv --dry-run   # check every row; write nothing
+nova import --as rana --mapping entries.toml --file january.csv
 ```
 
 What holds, whichever way you import:
@@ -592,13 +592,13 @@ Once a pack or module is installed, the practice owns its definitions. The files
 practice's own later versions win. To ship a newer pack or module to a hub that is running:
 
 ```sh
-practicehub pack status                            # is the pack on disk the one in force?
-practicehub pack review --as rana                  # one policy owner signs that they reviewed it
-practicehub pack upgrade --as dr-amara             # another puts it in force
+nova pack status                            # is the pack on disk the one in force?
+nova pack review --as rana                  # one policy owner signs that they reviewed it
+nova pack upgrade --as dr-amara             # another puts it in force
 
-practicehub module plan dms                        # how the module on disk differs from what the practice runs
-practicehub module review --as rana dms
-practicehub module upgrade --as dr-amara dms
+nova module plan dms                        # how the module on disk differs from what the practice runs
+nova module review --as rana dms
+nova module upgrade --as dr-amara dms
 ```
 
 New definitions arrive, and changed ones become proposals for a policy owner to approve. Raise `version` in
@@ -623,4 +623,4 @@ and none of them is removed while the practice runs. A shared pack otherwise nam
    `standin` model and the pack's stand-in answers first.
 6. Let it answer with a model (a new agent's default is a local one through Ollama) once its work reads right with
    stand-ins.
-7. Run `practicehub verify`, and keep a copy of the track's head off the machine.
+7. Run `nova verify`, and keep a copy of the track's head off the machine.

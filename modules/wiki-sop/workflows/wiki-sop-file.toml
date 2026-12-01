@@ -25,7 +25,7 @@ label = "Title"
 type = "string"
 help = "leave it empty to use the page's title"
 
-# Written as states and edges (practicehub/states.py) whose states are none of the page's statuses: they are this
+# Written as states and edges (nova/states.py) whose states are none of the page's statuses: they are this
 # run's own stops (the run keeps where it is), and the page stays as it is. The filing is the entry edge's automation.
 
 [start]

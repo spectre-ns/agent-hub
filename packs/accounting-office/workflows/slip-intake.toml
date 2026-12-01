@@ -11,7 +11,7 @@ goes to the office.
 [trigger]
 starters = ["partner", "manager", "senior", "staff", "bookkeeper", "admin", "client-portal"]
 
-# Written as the slip's states and the edges between them (see practicehub/states.py). Received, the documents agent
+# Written as the slip's states and the edges between them (see nova/states.py). Received, the documents agent
 # reads it (or a person records what it says, on the slip's page); read, it counts on the client's return. A slip's
 # words are read from its file when it is attached (a PDF's text); a photo is shown to the agent's model for pictures,
 # which writes its words as printed, and what it read is checked against them.

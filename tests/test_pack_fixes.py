@@ -6,9 +6,9 @@ from conftest import M
 
 def _served(tmp_path, monkeypatch):
     """A served hub and a command line on the same database, with a copy of the dms module that the test may edit."""
-    from practicehub import pack as packmod
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova import pack as packmod
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     mods = tmp_path / "modules"
     shutil.copytree(packmod.MODULES_DIR / "dms", mods / "dms", ignore=shutil.ignore_patterns("__pycache__"))
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
@@ -19,7 +19,7 @@ def _served(tmp_path, monkeypatch):
 
 def test_a_module_whose_definitions_changed_on_disk_is_not_loaded(tmp_path, monkeypatch):
     """pack.py is the same, but a definition was edited after the review: the module is not run, and it says why."""
-    from practicehub.hub import Hub
+    from nova.hub import Hub
     served, cli, d = _served(tmp_path, monkeypatch)
     cli.approve_module_code(M(cli, "dr-amara"), "dms")
     cli.install_module(M(cli, "rana"), "dms")

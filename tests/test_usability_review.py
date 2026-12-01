@@ -8,11 +8,11 @@ import re
 import pytest
 
 from conftest import M, item_for
-from practicehub import expr
-from practicehub.hub import Duplicate
-from practicehub.models import Standin
-from practicehub.web.assets import JS
-from practicehub.workflows import DefinitionError, parse
+from nova import expr
+from nova.hub import Duplicate
+from nova.models import Standin
+from nova.web.assets import JS
+from nova.workflows import DefinitionError, parse
 from test_web import call, server, token  # noqa: F401
 
 CALLBACK = '''id = "callback"

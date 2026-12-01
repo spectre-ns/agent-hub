@@ -18,9 +18,9 @@ from conftest import quiet
 from test_accounting_office import IMPORTER, _accept, _engagement, _sign
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 from test_document_intake import _read, _send
-from practicehub import views as viewmod
-from practicehub.agents.runner import run_all_local
-from practicehub.hub import Denied, Invalid
+from nova import views as viewmod
+from nova.agents.runner import run_all_local
+from nova.hub import Denied, Invalid
 
 D = Decimal
 APPROVE = "I approve this entry"
@@ -222,7 +222,7 @@ def test_an_adjusting_entry_waits_for_a_manager_who_did_not_write_it_and_a_wrong
     with _no("Drafted by is for a person"):
         _entry(firm, "colleen", cref, [("5150", "4.95", None), ("1060", None, "4.95")], source="agent",
                drafted_by="tax-agent")
-    hub_writes = {"id": "hub", "kind": "automation", "name": "Practice Hub"}
+    hub_writes = {"id": "hub", "kind": "automation", "name": "Nova"}
     ag = "JournalEntry/" + firm.create_record(hub_writes, "JournalEntry", {
         "client": cref, "date": firm.engine.now().date().isoformat(), "kind": "entry", "source": "agent",
         "status": "draft", "description": "Bank fee", "drafted_by": "tax-agent",

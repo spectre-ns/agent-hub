@@ -15,7 +15,7 @@ from decimal import Decimal
 import pytest
 
 from conftest import snapshot_hub
-from practicehub import pack as packmod
+from nova import pack as packmod
 
 mod = packmod.load("accounting-office").module
 D = Decimal
@@ -474,7 +474,7 @@ def test_the_1_15_upgrade_adds_the_years_amounts_and_corrects_the_2025_federal_r
     """A firm on 1.14 has its rates without the year's other amounts, and 2025's federal lowest rate at 15%: the
     upgrade adds each amount a rate lacks (keeping one the firm entered), corrects that rate and its first bracket,
     and changes nothing the second time."""
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
 
     def as_1_14(hub):
         hub.install(PACK)
@@ -508,7 +508,7 @@ def _new_in_116(name):
 def test_the_1_16_upgrade_adds_the_amounts_of_the_benefit_the_minimum_tax_and_the_ei_repayment(monkeypatch):
     """A firm on 1.15 has its rates without what 1.16 works with: the upgrade adds each such amount, and no other
     rate is changed; the second time nothing is."""
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
 
     def as_1_15(hub):
         hub.install(PACK)

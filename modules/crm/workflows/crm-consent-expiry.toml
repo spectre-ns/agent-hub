@@ -6,7 +6,7 @@ commercial messages to them."""
 record = "Person"
 
 # A scheduled companion: a contact has no lifecycle (Person is no workflow's record to walk), so this sweep starts on
-# its schedule and writes only consent fields. Written as states and edges (practicehub/states.py): with no state field
+# its schedule and writes only consent fields. Written as states and edges (nova/states.py): with no state field
 # on a contact, the run keeps where it is itself and moves nothing on the record.
 
 [trigger]

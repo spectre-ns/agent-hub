@@ -2,7 +2,7 @@
 
 import pytest
 
-from practicehub.store import DuplicateKey
+from nova.store import DuplicateKey
 
 pytestmark = pytest.mark.own_shapes  # the store is tried with documents made for the trial, not the hub's
 
@@ -54,7 +54,7 @@ def test_a_memoized_collection_is_read_once_in_a_transaction_and_again_after_it_
     transaction reads one snapshot, so the same read is the same rows until the transaction writes to that
     collection (or undoes a block that did). Outside a transaction every read goes to the database, where another
     process may have changed it; what a read gives cannot change what the next one gives."""
-    from practicehub.store import Store
+    from nova.store import Store
     store.memoized.add("defs")
     store.defs.insert({"_id": "a", "v": 1})
     other = Store(store.uri, store.name)  # another process
@@ -116,7 +116,7 @@ def test_files_round_trip_through_gridfs(store):
 
 # ------------------------------------------------------------------------------------------- two writers at once
 def _track(store):
-    from practicehub.track import Track
+    from nova.track import Track
     return Track(store, "test-secret")
 
 
@@ -125,7 +125,7 @@ def test_two_stores_on_one_database_both_write_and_the_track_never_forks(store):
     A's transaction instead of failing on the track's next number, both commit, and the chain verifies."""
     import threading
     import time
-    from practicehub.store import Store
+    from nova.store import Store
     other = Store(store.uri, store.name)
     a, b = _track(store), _track(other)
     a.append({"id": "rana", "kind": "person"}, "start", "x")
@@ -162,7 +162,7 @@ def test_two_processes_append_at_once_and_every_event_is_kept(store, tmp_path):
     script.write_text(
         "import sys\n"
         f"sys.path.insert(0, {str(Path(__file__).resolve().parent.parent)!r})\n"
-        "from practicehub.store import Store\nfrom practicehub.track import Track\n"
+        "from nova.store import Store\nfrom nova.track import Track\n"
         "s = Store(sys.argv[1], sys.argv[2]); t = Track(s, 'test-secret')\n"
         "def batch(i):\n"
         "    for j in range(20):\n"
@@ -189,7 +189,7 @@ def test_a_lost_transaction_is_run_again_and_a_swallowed_loss_still_fails(store)
     goes on is not committed as if nothing happened."""
     import threading
     import time
-    from practicehub.store import Transient
+    from nova.store import Transient
     t = _track(store)
     t.append({"id": "rana", "kind": "person"}, "start", "x")
     raw = store.client.start_session()

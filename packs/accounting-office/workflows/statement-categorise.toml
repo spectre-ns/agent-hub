@@ -12,7 +12,7 @@ them on the portal. A statement of a client with neither is kept, read, for noth
 [trigger]
 starters = ["partner", "manager", "senior", "staff", "bookkeeper", "admin", "client-portal"]
 
-# Written as the statement's states and the edges between them (see practicehub/states.py). Received, it is checked
+# Written as the statement's states and the edges between them (see nova/states.py). Received, it is checked
 # (t1.statement_check, in code): a client with no business or rental keeps it, read. Otherwise the bookkeeping agent
 # places its lines (a bookkeeper, when the agent cannot), and the placing is written on the statement
 # (t1.statement_categorised): the client's questions are sent, and a return already drafted is drafted again.

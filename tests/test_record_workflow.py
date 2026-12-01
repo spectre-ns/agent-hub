@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from practicehub import schema
+from nova import schema
 from tests.conftest import M, item_for, quiet, run_all_local
 
 
@@ -41,7 +41,7 @@ def _at_the_visit(hub, ref, minutes=0):
 
 
 def test_starting_a_request_makes_the_requested_visit_on_the_chart(hub):
-    from practicehub.web.server import App
+    from nova.web.server import App
     jo = M(hub, "jo")
     pat = _pat(hub, "MacLeod")
     run = hub.engine.start(jo, "appointment-request", record=pat, inputs={"reason": "my knee hurts when I run",
@@ -153,7 +153,7 @@ def test_the_nurse_books_an_urgent_request_on_the_same_visit(hub):
 def test_the_same_request_twice_is_refused_but_a_new_concern_is_its_own_screened_visit(hub):
     """Only the same submission twice (a double press, two people taking one call) is refused, and the refusal
     names the open request. Any other request, above all an urgent one, makes its own visit and is screened."""
-    from practicehub.hub import Duplicate
+    from nova.hub import Duplicate
     jo, noor = M(hub, "jo"), M(hub, "noor")
     pat = _pat(hub, "MacLeod")
     first = hub.engine.start(jo, "appointment-request", record=pat, inputs={"reason": "my knee hurts when I run"})
@@ -172,7 +172,7 @@ def test_the_same_request_twice_is_refused_but_a_new_concern_is_its_own_screened
     runs = list(hub.db.runs.find({"workflow_id": "appointment-request", "subject": pat, "status": "running"}))
     assert {r["id"] for r in runs} >= {first["id"], chest["id"]}
     assert len({r["item"] for r in runs}) == len(runs)
-    from practicehub.web.server import App
+    from nova.web.server import App
     app = App(hub, dev=False)
     nurse = M(hub, "noor")
     app._local.me = nurse
@@ -204,7 +204,7 @@ def test_one_visit_walks_from_requested_to_completed_with_one_item(hub):
     run_all_local(hub, log=quiet)
     assert _status(hub, ref) == "planned" and hub.records.read(*ref.split("/", 1))["plannedStartDate"]
     # checking in on the visit's own page (its lifecycle transition) moves the workflow on: no button of its own
-    from practicehub.web.server import App
+    from nova.web.server import App
     _at_the_visit(hub, ref, -180)
     page = App(hub, dev=False).page_record({"me": jo, "query": {}, "path": "/records/" + ref}, *ref.split("/", 1))
     assert "Check in from" in page  # not yet: it opens two hours before the visit
@@ -259,8 +259,8 @@ def test_a_visit_is_checked_in_from_two_hours_before_and_marked_a_no_show_only_o
     """The desk who opens tomorrow's visit by mistake can neither check it in nor mark it missed: Check in opens two
     hours before the time it is booked for, a no-show at that time; the page says when each opens, and the no-show's
     confirm says what follows (the message, the slot freed)."""
-    from practicehub.hub import Invalid
-    from practicehub.web.server import App
+    from nova.hub import Invalid
+    from nova.web.server import App
     jo = M(hub, "jo")
     run = hub.engine.start(jo, "appointment-request", record=_pat(hub, "MacLeod"), inputs={
         "reason": "a form for work", "kind": "forms", "slot": "2027-03-09T11:00|dr-amara"})
@@ -293,7 +293,7 @@ def test_a_visit_is_checked_in_from_two_hours_before_and_marked_a_no_show_only_o
 def test_cancelling_a_visit_asks_who_cancelled_and_works_out_the_notice(hub, who, hours, late, told):
     """Cancel the visit asks who cancelled and says how much notice that is; only the patient's late cancellation runs
     the missed-appointment policy, from the visit's own run. One the practice made tells the patient, with no fee."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     jo = M(hub, "jo")
     run = hub.engine.start(jo, "appointment-request", record=_pat(hub, "MacLeod"), inputs={
         "reason": "a form for work", "kind": "forms", "slot": "2027-03-09T11:00|dr-amara"})
@@ -531,7 +531,7 @@ def test_a_visit_booked_on_the_calendar_starts_its_workflow_booked(hub):
 def test_the_run_page_and_the_visit_show_the_one_item_and_where_it_is(hub):
     """The run page opens on its one item: its key, its title, the step it is at and whose it is, and the visit in
     its state. The visit's page shows its state and the hand-off (who holds the work); the board shows the visit."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     jo, amara, app = M(hub, "jo"), M(hub, "dr-amara"), App(hub, dev=False)
     pat = _pat(hub, "MacLeod")
     run = hub.engine.start(jo, "appointment-request", record=pat, inputs={"reason": "a form for work",
@@ -540,7 +540,7 @@ def test_the_run_page_and_the_visit_show_the_one_item_and_where_it_is(hub):
     ref = run["record"]
     req = lambda path: {"me": amara, "query": {}, "path": path}
     app._local.me = amara  # who reads, as the server sets it per request
-    from practicehub.web.server import Redirect
+    from nova.web.server import Redirect
     with pytest.raises(Redirect) as went:  # the run's page is the record's: there its work is worked on
         app.page_run(req(f"/runs/{run['id']}"), run["id"])
     assert went.value.to == f"{app.record_href(ref)}#work"
@@ -569,7 +569,7 @@ def _to_the_visit(hub, by):
 def test_the_patient_stepping_out_is_a_side_move_named_as_an_action(hub):
     """A visit in progress offers the pause as a secondary button named for what happened, never as the main one;
     back from it, the visit is in progress again."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     amara = M(hub, "dr-amara")
     run, ref = _to_the_visit(hub, amara)
     page = lambda: App(hub, dev=False).page_record({"me": amara, "query": {}, "path": "/records/" + ref},
@@ -588,7 +588,7 @@ def test_only_its_workflow_moves_the_visit_and_a_person_only_through_a_move_it_w
     """A type that names its workflow lets that workflow alone move its state: a person's move goes through only when
     the open step waits on it (a wait's until, a step's moves), never another workflow's run, never a move the work
     has gone past. The record's move and the run's step are one transaction."""
-    from practicehub.hub import Invalid
+    from nova.hub import Invalid
     amara = M(hub, "dr-amara")
     run, ref = _to_the_visit(hub, amara)
     hub.update_record(amara, ref, {"status": "onleave"})  # the end step lists it: the physician steps out
@@ -598,7 +598,7 @@ def test_only_its_workflow_moves_the_visit_and_a_person_only_through_a_move_it_w
     with pytest.raises(Invalid, match="does not move from 'drafting'"):  # the visit has ended: being documented
         hub.update_record(amara, ref, {"status": "onleave"})
     # the page offers no move its workflow is not waiting for
-    from practicehub.web.server import App
+    from nova.web.server import App
     app = App(hub, dev=False)
     app._local.me = amara
     page = app.page_record({"me": amara, "query": {}, "path": "/records/" + ref}, *ref.split("/", 1))
@@ -657,8 +657,8 @@ def test_the_note_names_who_wrote_it_and_who_signed_it_with_what_the_signature_m
 
 
 def test_the_record_page_says_who_holds_it_what_is_next_and_when_it_is_due_even_when_a_step_stopped(hub, monkeypatch):
-    from practicehub import engine
-    from practicehub.web.server import App
+    from nova import engine
+    from nova.web.server import App
     amara, jo = M(hub, "dr-amara"), M(hub, "jo")
     run, ref = _to_the_visit(hub, amara)
     app = App(hub, dev=False)
@@ -703,7 +703,7 @@ def test_the_front_desk_sees_where_a_visit_is_on_the_chart_but_not_the_clinical_
     """On the patient's chart the front desk sees each visit's work with the visit's state, who holds it and when it
     is due, so they can answer "where is it"; the step itself (editing the clinical note) is a step they may not see:
     neither its title nor what it needs access to. The physician sees the step."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     amara, jo = M(hub, "dr-amara"), M(hub, "jo")
     run, ref = _to_the_visit(hub, amara)
     hub.engine.complete(amara, item_for(hub, run, "end"), {"transcript": TRANSCRIPT, "visit_type": "minor",
@@ -728,7 +728,7 @@ def test_a_discarded_note_leaves_the_visit_completed_without_a_note_flagged_for_
     """Discarding the draft never leaves the visit in progress, and never plain Completed: it is Completed: no note,
     and the physician has a task to write it (on their work, due); no note is filed from the draft, nothing is
     billed. Once they have written it, the visit is completed; one that needs none stays Completed: no note."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     amara = M(hub, "dr-amara")
     run, ref = _to_the_note(hub, amara)
     hub.engine.decide(amara, item_for(hub, run, "sign"), "discard", "wrong patient's transcript")
@@ -778,13 +778,13 @@ def test_referrals_written_in_the_note_are_records_of_their_own_walked_by_the_re
         assert hub.engine.parent_record(kid["ref"]) == ref
     assert {hub.records.read(*k["ref"].split("/", 1))["code"]["text"] for k in kids} == {"Cardiology", "Dermatology"}
     assert run["status"] == "completed" or run["steps"]["refer"]["state"] == "done"
-    from practicehub.web.server import App
+    from nova.web.server import App
     app = App(hub, dev=False)
     page = app.page_record({"me": amara, "query": {}, "path": "/records/" + ref}, *ref.split("/", 1))
     # in the page's main column, before the side panel: what was started from the visit, and where each one is
     started = page.index("Started from this visit")
     assert started < page.index('class="issue-side"') and f'/referrals/{kids[0]["ref"].split("/")[1]}"' in page[started:] and "Letter to finalize" in page
-    from practicehub.visibility import Viewer
+    from nova.visibility import Viewer
     viewer = Viewer(hub, amara)
     stuck, rank = app._child_work({**kids[0]["run"], "steps": {"draft": {"state": "failed"}}}, viewer)
     assert "Stuck: " in stuck and "failed" in stuck and rank[0] == 0  # stuck ones first
@@ -847,8 +847,8 @@ def test_a_visit_is_part_of_its_patient(hub):
     Visit, the sidebar lit on the patients), listed once in the chart's Visits section, never moved to another
     patient, and with no Create of its own; its note, a part of the visit, is reached through both."""
     import re as _re
-    from practicehub.hub import Invalid
-    from practicehub.web.server import App
+    from nova.hub import Invalid
+    from nova.web.server import App
     amara = M(hub, "dr-amara")
     run, ref = _to_the_note(hub, amara)
     hub.engine.decide(amara, item_for(hub, run, "sign"), "sign", "")

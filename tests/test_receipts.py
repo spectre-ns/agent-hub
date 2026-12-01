@@ -17,7 +17,7 @@ from test_accounting_office import _signed_up, _the_return
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 from test_document_intake import _pdf, _read, _send
 from test_t1_books import TD, _questions
-from practicehub.agents.runner import run_all_local
+from nova.agents.runner import run_all_local
 
 PACK_DIR = Path(__file__).resolve().parent.parent / "packs" / "accounting-office"
 D = Decimal

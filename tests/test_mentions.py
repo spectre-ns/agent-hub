@@ -3,9 +3,9 @@
 import pytest
 
 from conftest import M, snapshot_onto
-from practicehub.hub import Denied, Invalid, member_ref
-from practicehub.live import Live
-from practicehub.mentions import mentioned_ids, mentions_of
+from nova.hub import Denied, Invalid, member_ref
+from nova.live import Live
+from nova.mentions import mentioned_ids, mentions_of
 from test_rules import install, item_for
 
 AGENT = "scribe-agent"

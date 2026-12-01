@@ -249,13 +249,13 @@ def _quiet(*_):
 
 
 def _agents_work(hub):
-    """Every agent works its inbox, as `practicehub agents run` does: with the model its profile names (the hub's
+    """Every agent works its inbox, as `nova agents run` does: with the model its profile names (the hub's
     default when it was added), through the hub's own gateway, so what a demo shows an agent wrote is what the model
     wrote. An answer the pack's guards refuse is asked again, then goes to a person, as the runner does; a model that
     fails or is unsure leaves the work with a person too, and the demo goes on around it. Only where the hub's default
     is the stand-in (tests, an install without a model) does every agent answer from the pack's stand-ins."""
-    from practicehub.agents.runner import run_all_local
-    from practicehub.models import ModelGateway, default_model
+    from nova.agents.runner import run_all_local
+    from nova.models import ModelGateway, default_model
     scripted = default_model().partition("/")[0] == "standin"
     run_all_local(hub, ModelGateway(hub, scripted=True) if scripted else hub.models, log=_quiet)
 
@@ -303,7 +303,7 @@ def _days(hub, n: int) -> str:
 def _years_on(day: str, n: int) -> str:
     """``day`` n years on (back, when n is negative), as a workflow's ``+ 1y`` counts it: dms sets a document's next
     review a year after the day it comes into force."""
-    from practicehub.expr import shift_date
+    from nova.expr import shift_date
     return shift_date(day, "+" if n >= 0 else "-", abs(n), "y")
 
 
@@ -492,7 +492,7 @@ def _supply(hub, parts: dict):
     Ken wrote Bay Moulding up for the mouthpieces and Ines approved it; a flow sensor maker waits for her. Ken's order
     for 500 mouthpieces, approved by Ines, came in as two lots: BM-2410 tested and released, BM-2411 still in
     inspection (its certificate has not come)."""
-    from practicehub import pdf
+    from nova import pdf
 
     me, ken, ines = IMPORTER, hub.member("ken"), hub.member("ines")
     site = hub.create_record(me, "Location", {"name": "Fundy plant", "kind": "site", "structural": True})
@@ -703,7 +703,7 @@ def _wiki(hub):
     controlled document from its page (**Make a controlled document**)."""
     if not hub.record_type("WikiPage"):
         return
-    from practicehub.hub import member_ref
+    from nova.hub import member_ref
     owners = [m["id"] for m in hub.members("person") if hub.is_policy_owner(m)]
     hub.authz.write([("role:wiki-owner", "assignee", member_ref(m)) for m in owners]
                     + [("role:wiki-editor", "assignee", member_ref(m["id"])) for m in hub.members("person")

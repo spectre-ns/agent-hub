@@ -6,7 +6,7 @@ signed by someone other than its author whenever the policy in force or the new 
 record = "InventoryPolicy"
 
 # The InventoryPolicy type names this workflow: a policy in draft or in review is walked by it, and its status is this
-# work's position. Written as the policy's states and the edges between them (practicehub/states.py), listed in the
+# work's position. Written as the policy's states and the edges between them (nova/states.py), listed in the
 # order a pass goes through them. Refused by its check or sent back, it goes to draft, which ends the pass; the next
 # run walks it again once resubmitted.
 

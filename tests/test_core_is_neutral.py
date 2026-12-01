@@ -4,7 +4,7 @@ core is a sign that a rule of that trade has crept in where every practice runs.
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent / "practicehub"
+ROOT = Path(__file__).resolve().parent.parent / "nova"
 # whole words of one trade, any case: "syntax" and "credentials" are not "tax" and "credit"
 TRADE = re.compile(r"\b(invoices?|ledgers?|fiscal|debits?|credits?|tax(?:es)?|hst|gst|bookkeep\w*|accounting|"
                    r"accountants?|"

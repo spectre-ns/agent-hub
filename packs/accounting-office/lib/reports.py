@@ -672,7 +672,7 @@ def _amount(v) -> str:
 
 
 def statements_text(lines: list[dict], year_end, corporation: bool, prior_shown: bool = True) -> list[str]:
-    """The statements as formatted text (for :mod:`practicehub.pdf`): each a heading and its rows in columns."""
+    """The statements as formatted text (for :mod:`nova.pdf`): each a heading and its rows in columns."""
     out = []
     head = f"{_long_day(year_end)}"
     for statement in ("balance", "income", "equity", "cash"):
@@ -779,7 +779,7 @@ def act_fs_figures(engine, run, step, params, actor):
 
 
 def _fs_pdf(hub, actor, fs, rows, corp, notes) -> dict:
-    from practicehub import pdf
+    from nova import pdf
     name = _client_name(hub, fs.get("client"))
     title = f"{name} · Financial statements"
     text = [f"# {name}", f"Financial statements for the year ended {_long_day(fs.get('year_end'))}",
@@ -1014,7 +1014,7 @@ def _gifi_tables(g: dict) -> tuple[list, list]:
 
 
 def _t2_files(hub, actor, t2: dict, values: dict) -> dict:
-    from practicehub import pdf
+    from nova import pdf
     name = _client_name(hub, t2.get("client"))
     buf = io.StringIO()
     out = csv.writer(buf)
@@ -1251,7 +1251,7 @@ def act_mr_figures(engine, run, step, params, actor):
 
 
 def _mr_pdf(hub, actor, mr, commentary) -> dict:
-    from practicehub import pdf
+    from nova import pdf
     name = _client_name(hub, mr.get("client"))
     month = lib.ledger._month_words(pack._as_day(mr.get("through")))
     title = f"{name} · {month}"

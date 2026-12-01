@@ -1,7 +1,7 @@
-"""What a move set going (practicehub/activity.py): per move of a record, the automations on the edge it took, each
+"""What a move set going (nova/activity.py): per move of a record, the automations on the edge it took, each
 with its outcome, the records they started and the messages they queued; and where a started run came from
 (``ctx.run.origin``, ``Engine.started_by``). On the demo hub's lab-result review."""
-from practicehub import engine as engmod
+from nova import engine as engmod
 from tests.conftest import M, follow_up_run, visit_run
 from tests.test_clinic_records import _flagged_review, _pat
 

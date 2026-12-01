@@ -1,4 +1,4 @@
-"""Block automations as jobs: where a worker runs (``Hub.jobs_async``, set by ``practicehub serve``), a block is queued,
+"""Block automations as jobs: where a worker runs (``Hub.jobs_async``, set by ``nova serve``), a block is queued,
 taken by a worker (running), run with no transaction open, and its answer written (done or failed). The tests drive
 the three phases by hand (``Engine.job_start``, ``job_call``, ``job_finish``): no threads, nothing left to timing."""
 
@@ -7,7 +7,7 @@ import threading
 import pytest
 
 from conftest import M, item_for
-from practicehub import backends
+from nova import backends
 from test_clinic_records import LAB, _pat
 
 
@@ -234,7 +234,7 @@ def test_the_page_shows_a_job_in_the_queue_under_way_and_done(hub):
 
 @pytest.mark.parametrize("who,sees", [("dr-amara", True), ("jo", False)])
 def test_no_one_is_shown_which_worker_has_a_job(hub, who, sees):
-    from practicehub import visibility
+    from nova import visibility
     run, ref = _lab(hub)
     hub.engine.job_start(run["id"], "check")
     row = hub.engine.run(run["id"])

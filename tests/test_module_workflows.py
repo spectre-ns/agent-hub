@@ -10,7 +10,7 @@ import shutil
 import pytest
 
 from conftest import M, item_for, snapshot_onto
-from practicehub.hub import Denied, Invalid
+from nova.hub import Denied, Invalid
 from test_web import call, server, token  # noqa: F401 - server is a fixture: the pages a signer reads
 
 
@@ -121,8 +121,8 @@ def test_a_documents_revision_and_effective_date_are_its_workflows_never_typed(d
     """Only dms-review writes a document's Revision (revising it numbers the next) and Effective from (approving it
     puts that revision in force): no form or tool offers either, a person who writes one is refused, at create as in
     a draft's edit, and a draft never lists them as not filled in."""
-    from practicehub import mcp
-    from practicehub.web.server import App
+    from nova import mcp
+    from nova.web.server import App
     hub = docs
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
     app = App(hub, dev=False)
@@ -258,7 +258,7 @@ def test_the_signer_reads_the_record_and_what_changed_and_each_pass_says_how_the
     assert "Body: Use the yellow bin. → <b>Use the yellow bin by the sink.</b>" in hist
     assert "Say where the bins are" in hist and "Control a document, 2nd time" in hist  # decisions, by which time
     assert ", pass " not in hist and "<th>Pass</th>" not in hist
-    from practicehub.web.server import App  # the work's own heading says which time the same way
+    from nova.web.server import App  # the work's own heading says which time the same way
     wf = hub.workflow(third["workflow_id"], third["version"])[0]
     assert App(hub, dev=False)._run_heading(hub.member("rana"), third, wf).endswith(", 3rd time")
     assert "Changed by the Control a document workflow" in hist and ">module:dms<" not in hist
@@ -314,7 +314,7 @@ def earlier_dms(hub, tmp_path, monkeypatch):
     type does not name its workflow yet, and that workflow starts itself when a document is made
     (``record.created:Document``), as modules did before types named their workflows. Calling it puts today's files
     in the modules directory, has them reviewed and upgrades to them: what that proposed, ``{(kind, id): version}``."""
-    from practicehub import pack as packmod
+    from nova import pack as packmod
     shipped, d = packmod.MODULES_DIR / "dms", tmp_path / "modules" / "dms"
 
     def copy():
@@ -469,8 +469,8 @@ FORM_CHECK = ('id = "dms-form-check"\ntitle = "Check a form"\nrecord = "Form"\n[
 def test_an_upgrade_retires_a_type_the_module_no_longer_ships_and_the_workflow_about_it(hub, tmp_path, monkeypatch):
     """Rule: what a module no longer ships is retired by the upgrade itself, not proposed: a record type too, after
     the workflows about it (a type an active workflow is about is never retired)."""
-    from practicehub import pack as packmod
-    from practicehub.hub import NotFound
+    from nova import pack as packmod
+    from nova.hub import NotFound
     mods = tmp_path / "modules"
     shutil.copytree(packmod.MODULES_DIR / "dms", mods / "dms", ignore=shutil.ignore_patterns("__pycache__"))
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
@@ -500,7 +500,7 @@ def _approve_docs(hub, refs, by):
 
 
 def test_a_capa_is_walked_by_its_workflow_and_a_pass_found_not_effective_is_walked_again(docs):
-    from practicehub.hub import member_ref
+    from nova.hub import member_ref
     hub = docs
     hub.authz.write([("role:quality-manager", "assignee", member_ref("dr-liam")),
                      ("role:document-controller", "assignee", member_ref("dr-liam"))])
@@ -950,7 +950,7 @@ def test_a_build_is_walked_from_draft_and_a_rejected_one_is_revised_and_walked_a
 
 # ------------------------------------------------------------------------------------------- crm: Interaction, Person
 def _interaction(hub, who, **more):
-    from practicehub.hub import member_ref
+    from nova.hub import member_ref
     hub.authz.write([("role:relationship-manager", "assignee", member_ref(who["id"]))])
     if not hub.records.search("Organization", limit=1):
         demo(hub, "crm")

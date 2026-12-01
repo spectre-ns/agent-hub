@@ -261,11 +261,11 @@ max_slots = 16
 hours = { mon = ["09:00", "17:00"], tue = ["09:00", "17:00"], wed = ["09:00", "17:00"], thu = ["09:00", "19:00"], fri = ["09:00", "13:00"] }
 
 # ----------------------------------------------------------------------------------------------------------- portal
-# The online booking portal (practicehub portal serve; docs/portal.md): what patients may book from the internet. It
+# The online booking portal (nova portal serve; docs/portal.md): what patients may book from the internet. It
 # acts as the portal member (patient-portal: it writes contact details, intake and messages, and starts the workflows
 # that name it as a starter), never reads the chart, and books only by starting a workflow. The portal's pages are a
 # process of their own with a portal-scoped token of that member; this hub keeps the codes, sessions and the track.
-# Like every setting here, a change to [portal] on an existing hub waits for two policy owners (practicehub upgrade).
+# Like every setting here, a change to [portal] on an existing hub waits for two policy owners (nova upgrade).
 [portal]
 member = "portal"
 title = "Harbourview Family Medicine: book online"

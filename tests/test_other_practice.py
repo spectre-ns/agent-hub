@@ -5,15 +5,15 @@ from pathlib import Path
 import pytest
 
 from conftest import quiet, snapshot_hub
-from practicehub.agents.runner import run_all_local
-from practicehub.hub import Denied
+from nova.agents.runner import run_all_local
+from nova.hub import Denied
 
 PACK = str(Path(__file__).parent / "packs" / "accounting")
 
 
 @pytest.fixture
 def firm(monkeypatch):
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     return snapshot_hub("accounting", PACK, lambda h: h.install(PACK))
 
 
@@ -43,9 +43,9 @@ def test_an_accounting_practice_files_a_return(firm):
 
 
 def test_its_web_pages_say_clients(firm):
-    from practicehub.web.server import App
+    from nova.web.server import App
     app = App(firm, dev=True)
-    kim = {"cookie": "ph_as=kim"}
+    kim = {"cookie": "nova_as=kim"}
     code, _, body = app.handle("POST", "/clients", {**kim, "content-type": "application/x-www-form-urlencoded"},
                                b"name.0.text=Avery+Boudreau&email=a%40example.com&intake=1")
     assert code == 303
@@ -59,7 +59,7 @@ def test_its_web_pages_say_clients(firm):
 # --------------------------------------------------------------------------------- the core's base types
 def test_a_firm_books_a_meeting_through_the_core(firm):
     """Meeting extends the core's Booking: the core's calendar and booking.book keep it, knowing nothing of firms."""
-    from practicehub.engine import act_booking_book, bookings
+    from nova.engine import act_booking_book, bookings
     kim = firm.member("kim")
     client = firm.create_record(kim, "Client", {"name": [{"text": "Avery Boudreau"}], "email": "a@example.com"})
     ref = f"Client/{client['id']}"
@@ -79,9 +79,9 @@ def test_a_firm_books_a_meeting_through_the_core(firm):
 
 
 def test_registering_the_same_client_twice_is_noticed(firm):
-    from practicehub.web.server import App
+    from nova.web.server import App
     app = App(firm, dev=True)
-    kim = {"cookie": "ph_as=kim", "content-type": "application/x-www-form-urlencoded"}
+    kim = {"cookie": "nova_as=kim", "content-type": "application/x-www-form-urlencoded"}
     assert app.handle("POST", "/clients", kim, b"name.0.text=H%C3%A9l%C3%A8ne+C%C3%B4t%C3%A9")[0] == 303
     code, _, body = app.handle("POST", "/clients", kim, b"name.0.text=helene+cote")
     assert code == 200 and b"may be someone already registered" in body and len(firm.records.search("Client")) == 1
@@ -90,8 +90,8 @@ def test_registering_the_same_client_twice_is_noticed(firm):
 
 
 def test_a_pack_type_keeps_the_base_contract_or_is_refused():
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError
+    from nova import schema
+    from nova.workflows import DefinitionError
     head = 'id = "Visit"\ndata_class = "x"\nextends = "Booking"\n'
     for bad, says in ((head + '[base]\nstart = "when"\n[[field]]\nname = "when"\ntype = "number"\n', "start is datetime"),
                       (head + '[base]\nstart = false\n', "Booking needs it"),
@@ -108,7 +108,7 @@ def test_a_pack_type_keeps_the_base_contract_or_is_refused():
 
 def test_a_module_reference_to_subject_takes_the_practices_subjects(firm):
     """A module says target = ["Subject"] (a CAPA about whoever the work is about): any type extending it fits."""
-    from practicehub import schema
+    from nova import schema
     capa = schema.parse('id = "Finding"\ndata_class = "profile"\n[[field]]\nname = "about"\ntype = "reference"\n'
                         'target = ["Subject"]\n', catalog=firm)
     kim = firm.member("kim")
@@ -122,7 +122,7 @@ def test_a_module_reference_to_subject_takes_the_practices_subjects(firm):
 
 def test_a_practice_without_a_portal_has_none(firm):
     """``[portal]`` is a pack's choice: a firm that sets none loads, and has no portal to serve."""
-    from practicehub.portal import Portal, check_config
+    from nova.portal import Portal, check_config
     assert firm.pack.portal == {} and check_config(firm.pack) == []
     with pytest.raises(ValueError, match="no \\[portal\\]"):
         Portal(firm)
@@ -135,7 +135,7 @@ def test_the_core_names_no_pack_type():
     from pathlib import Path
     names = {"Patient", "Appointment", "Practitioner", "Observation", "Encounter", "Client", "Meeting", "TaxSlip",
              "Visit", "patient", "patients", "appointment.book"}
-    root = Path(__file__).parent.parent / "practicehub"
+    root = Path(__file__).parent.parent / "nova"
     found = []
     for p in root.rglob("*.py"):
         if p.name == "records.py":
@@ -154,8 +154,8 @@ def test_the_core_names_no_pack_type():
 
 def test_every_record_the_core_reads_keeps_the_contract(firm, hub):
     """What the core reads of a pack's record (its projection) fits the base type's Avro schema, in both packs."""
-    from practicehub import contract
-    from practicehub.engine import act_booking_book
+    from nova import contract
+    from nova.engine import act_booking_book
     kim = firm.member("kim")
     c = firm.create_record(kim, "Client", {"name": [{"text": "Avery Boudreau"}], "email": "a@example.com"})
     act_booking_book(firm.engine, {"id": None, "record": f"Client/{c['id']}"}, None,
@@ -170,7 +170,7 @@ def test_every_record_the_core_reads_keeps_the_contract(firm, hub):
     assert seen >= 3
     out = contract.export([firm.record_type("Meeting")])
     assert out["version"] == contract.CORE_CONTRACT and {t["name"] for t in out["types"]} == {"Subject", "Booking", "Restriction"}
-    assert out["extensions"] == [{"type": "Meeting", "extends": "ca.practicehub.core.Booking",
+    assert out["extensions"] == [{"type": "Meeting", "extends": "ca.nova.core.Booking",
                                   "base": {"start": {"fields": ["start"]}, "end": {"fields": ["end"]},
                                            "reason": {"fields": ["reason"]}, "subject": {"fields": ["client"]},
                                            "with": {"fields": ["staff"]}, "cancelled": {"fields": ["called_off"]},
@@ -180,7 +180,7 @@ def test_every_record_the_core_reads_keeps_the_contract(firm, hub):
 
 def test_a_pack_for_another_contract_is_refused(tmp_path):
     import shutil
-    from practicehub.pack import load
+    from nova.pack import load
     d = tmp_path / "acct"
     shutil.copytree(PACK, d)
     toml = (d / "pack.toml").read_text()
@@ -194,12 +194,12 @@ def test_a_pack_for_another_contract_is_refused(tmp_path):
 
 def test_a_reference_to_subject_is_picked_by_the_clients_title(firm):
     """A field written against the core's Subject offers the firm's clients, and takes one typed as shown."""
-    from practicehub import schema
-    from practicehub.web.server import App
+    from nova import schema
+    from nova.web.server import App
     app = App(firm, dev=True)
     kim = firm.member("kim")
     c = firm.create_record(kim, "Client", {"name": [{"text": "Avery Boudreau"}], "email": "a@example.com"})
-    h = {"cookie": "ph_as=kim", "content-type": "application/x-www-form-urlencoded"}
+    h = {"cookie": "nova_as=kim", "content-type": "application/x-www-form-urlencoded"}
     code, _, page = app.handle("GET", "/records/Complaint/new", h, b"")
     assert code == 200 and b"Avery Boudreau \xc2\xb7 a@example.com" in page
     body = "about=Avery+Boudreau+%C2%B7+a%40example.com&what=Late+filing".encode()
@@ -215,7 +215,7 @@ def test_a_record_named_by_its_id_is_said_in_the_log_once_for_its_type(hub, capl
     import logging
     rec = {"resourceType": "NoSuchType", "id": "abc123"}
     monkeypatch.setattr(hub.pack, "summarize", lambda rec, is_a=None: None)  # as when the pack's code names nothing
-    with caplog.at_level(logging.WARNING, logger="practicehub.catalog"):
+    with caplog.at_level(logging.WARNING, logger="nova.catalog"):
         assert hub.title(rec) == "NoSuchType abc123"
         assert hub.title({**rec, "id": "def456"}) == "NoSuchType def456"
     said = [r.getMessage() for r in caplog.records if "named by its type and id" in r.getMessage()]

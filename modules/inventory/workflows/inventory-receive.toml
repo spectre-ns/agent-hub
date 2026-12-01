@@ -8,7 +8,7 @@ rejects it and it is held. Below that the lot is in use as soon as it is receive
 record = "GoodsReceipt"
 
 # The GoodsReceipt type names this workflow: making a receipt starts it, and its status is this work's position.
-# Written as the receipt's states and the edges between them (practicehub/states.py), listed in the order a pass goes
+# Written as the receipt's states and the edges between them (nova/states.py), listed in the order a pass goes
 # through them. Refused when it is received, it goes back to draft with the reason, which ends the pass; the next run
 # walks it again. A release refused (a test voided or failed since it was offered, the lot held since) leaves it in
 # inspection, which also ends the pass: the next run starts there. The lot is posted by inventory.receive and released

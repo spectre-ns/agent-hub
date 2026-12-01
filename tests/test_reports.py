@@ -17,8 +17,8 @@ from test_accounting_office import IMPORTER, _accept, _engagement, _sign
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 from test_document_intake import _read, _send
 from test_ledger import APPROVE, CLOSE, RECONCILED, RUN, _acct, _month_csv, _no, _one
-from practicehub import views as viewmod
-from practicehub.agents.runner import run_all_local
+from nova import views as viewmod
+from nova.agents.runner import run_all_local
 
 D = Decimal
 FINAL = "I reviewed the year's trial balance and make it final"

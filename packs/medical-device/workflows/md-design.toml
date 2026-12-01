@@ -6,7 +6,7 @@ its lead works on it again. The last review transfers the design to production."
 record = "DesignProject"
 
 # The DesignProject type names this workflow: making a project starts it, and the project's status is its position.
-# Written as the project's states and edges (practicehub/states.py). Each phase is a state with its lead's task and a
+# Written as the project's states and edges (nova/states.py). Each phase is a state with its lead's task and a
 # review state with its gate; a review reads the project as submitted (it is locked under review). Whoever wrote the
 # project, its lead, and whoever did the phase's task never review it. A run started on a project nothing walks (one
 # whose run was cancelled) is walked from where it is.

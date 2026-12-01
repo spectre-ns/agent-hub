@@ -31,7 +31,7 @@ choices = ["approve", "question"]
 labels = { approve = "I approve and sign", question = "I have a question first" }
 required = true
 
-# Written as states and edges (see practicehub/states.py). A client has no state field: the run keeps where it is.
+# Written as states and edges (see nova/states.py). A client has no state field: the run keeps where it is.
 # The answer is recorded at once; one the hub could not record (a question, or nothing waiting) goes to the office.
 [start]
 to = "answered"

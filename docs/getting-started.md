@@ -9,14 +9,14 @@ accounting office's documents agent reads photos of slips with it, and sorts sca
 ## 1. Get the code
 
 ```sh
-git clone https://github.com/spectre-ns/agent-hub.git
-cd agent-hub
+git clone https://github.com/spectre-ns/nova.git
+cd nova
 python3 -m venv .venv
 . .venv/bin/activate
 pip install -e .            # the hub is the standard library, pymongo and pypdf
 ```
 
-That puts the `practicehub` command on your path. `python -m practicehub.cli` is the same command.
+That puts the `nova` command on your path. `python -m nova.cli` is the same command.
 
 ## 2. Start MongoDB
 
@@ -24,29 +24,29 @@ The hub keeps everything in MongoDB, and writes in transactions, so the server m
 do:
 
 ```sh
-docker run -d --name practicehub-mongo -p 127.0.0.1:27017:27017 mongo:7.0 --replSet rs0 --bind_ip_all
-docker exec practicehub-mongo mongosh --quiet --eval \
+docker run -d --name nova-mongo -p 127.0.0.1:27017:27017 mongo:7.0 --replSet rs0 --bind_ip_all
+docker exec nova-mongo mongosh --quiet --eval \
   'rs.initiate({_id: "rs0", members: [{_id: 0, host: "localhost:27017"}]})'
 ```
 
 If the second command says the connection was refused, the server is still starting: run it again.
 
 The hub looks for `mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true` by default. To use another
-server, set `PRACTICEHUB_DATABASE` to its URI. The database is named `practicehub` unless the URI names one or
-`PRACTICEHUB_DATABASE_NAME` does.
+server, set `NOVA_DATABASE` to its URI. The database is named `nova` unless the URI names one or
+`NOVA_DATABASE_NAME` does.
 
 ## 3. Set up the demo practice
 
 ```sh
-practicehub init --demo            # Harbourview Family Medicine, a fictional clinic, with demo patients and open work
-practicehub agents run --once      # the agents take what is theirs in the inbox, then stop
-practicehub verify                 # check the track: its hash chain, seals and signatures
+nova init --demo            # Harbourview Family Medicine, a fictional clinic, with demo patients and open work
+nova agents run --once      # the agents take what is theirs in the inbox, then stop
+nova verify                 # check the track: its hash chain, seals and signatures
 ```
 
 `init` prints what it set up (13 members, 9 workflows). Each agent is given the hub's default model, a local model
 through Ollama (`ollama/qwen3.5:4b`), written into its profile. If Ollama is not running, the agents pass their
 work to people, saying the model could not be reached. To try the demo with no model at all, set
-`PRACTICEHUB_DEFAULT_MODEL=standin` before `init`: the agents then answer with **stand-ins**, fixed, deterministic
+`NOVA_DEFAULT_MODEL=standin` before `init`: the agents then answer with **stand-ins**, fixed, deterministic
 answers that ship with the pack. `verify` should end with "chain, seals and signatures intact".
 
 The hub also writes a `state/` directory beside you. It holds the key that signs the track (`state/.secret`) and
@@ -55,7 +55,7 @@ the track's anchors. It is gitignored; do not commit it.
 ## 4. Open it
 
 ```sh
-practicehub serve --dev --agents   # http://127.0.0.1:8200/
+nova serve --dev --agents   # http://127.0.0.1:8200/
 ```
 
 `--dev` lets you sign in as any member without a passphrase, and only listens on this machine. Signing still asks for
@@ -65,11 +65,11 @@ agents in the same process, so they take new work as it appears.
 
 To sign as the demo's people the way a hub in use does (for a walkthrough or a recording), give them all one
 passphrase first. A member admin or policy owner sets it on the hub's computer; it is read from
-`PRACTICEHUB_PASSPHRASE`, or from stdin, never from the command's arguments:
+`NOVA_PASSPHRASE`, or from stdin, never from the command's arguments:
 
 ```sh
-read -rs PRACTICEHUB_PASSPHRASE && export PRACTICEHUB_PASSPHRASE   # at least 12 characters, a few words
-practicehub member set-passphrase --every-person --as rana          # or name the people: ... set-passphrase jo sam --as rana
+read -rs NOVA_PASSPHRASE && export NOVA_PASSPHRASE   # at least 12 characters, a few words
+nova member set-passphrase --every-person --as rana          # or name the people: ... set-passphrase jo sam --as rana
 ```
 
 It is stored as any passphrase is (a salted scrypt hash), and the track says it was set, by whom, for each person,
@@ -100,13 +100,13 @@ second one both:
 
 ```sh
 # a clinic with document control, quality, a wiki and stock (an overlay: see the customization guide)
-PRACTICEHUB_DATABASE_NAME=harbourview practicehub --state state-harbourview init --pack harbourview --demo
+NOVA_DATABASE_NAME=harbourview nova --state state-harbourview init --pack harbourview --demo
 
 # an accounting office: personal tax, bookkeeping, corporate year-end, GST/HST and payroll
-PRACTICEHUB_DATABASE_NAME=accounting practicehub --state state-accounting init --pack accounting-office --demo
+NOVA_DATABASE_NAME=accounting nova --state state-accounting init --pack accounting-office --demo
 
 # a medical device maker's quality system (ISO 13485, 21 CFR 820); ironbound is the same with the company wiki
-PRACTICEHUB_DATABASE_NAME=devices practicehub --state state-devices init --pack medical-device --demo
+NOVA_DATABASE_NAME=devices nova --state state-devices init --pack medical-device --demo
 ```
 
 At the device maker, an agent reads each complaint as it comes in (what happened, whether anyone was hurt, whether it
@@ -165,11 +165,11 @@ figures and last quarter's return for Rob.
 Serve one by passing the same two settings to `serve`:
 
 ```sh
-PRACTICEHUB_DATABASE_NAME=accounting practicehub --state state-accounting serve --dev --agents --port 8201
+NOVA_DATABASE_NAME=accounting nova --state state-accounting serve --dev --agents --port 8201
 ```
 
 `init --force` replaces the hub in the database it is pointed at. It **drops that database**. `--state` does not
-choose the database; `PRACTICEHUB_DATABASE` and `PRACTICEHUB_DATABASE_NAME` do. The anchors of the track it drops are
+choose the database; `NOVA_DATABASE` and `NOVA_DATABASE_NAME` do. The anchors of the track it drops are
 set aside in the state folder (`track.anchors.replaced-<time>`, kept, never deleted), and the new hub's start afresh.
 Anchors that name nothing that database held (another database's, or one lost or replaced before) stay in force,
 `init` warns, and the new hub's Track page says the track does not verify until the file is moved aside.
@@ -180,10 +180,10 @@ An agent's profile names its model as `<backend>/<model>`:
 
 | Model | What answers |
 |---|---|
-| `ollama/<model>` | a local model through Ollama (`OLLAMA_URL`, default `http://localhost:11434`). A new agent is given `PRACTICEHUB_DEFAULT_MODEL`, else `ollama/qwen3.5:4b`. Every call asks Ollama for a 32k-token window (`OLLAMA_NUM_CTX`), and asks it to refuse a prompt the window does not hold rather than cut it: that work goes to a person. The hub sets no temperature or other sampling, so each model answers with the settings it ships with: greedy decoding (temperature 0) makes a model that thinks repeat itself. A model thinks before it answers only with `OLLAMA_THINK=1`; its thinking is shown as it comes, folded under the agent's work in the record's History and under each answer in the chat, and a call whose thinking goes round in a loop is stopped |
+| `ollama/<model>` | a local model through Ollama (`OLLAMA_URL`, default `http://localhost:11434`). A new agent is given `NOVA_DEFAULT_MODEL`, else `ollama/qwen3.5:4b`. Every call asks Ollama for a 32k-token window (`OLLAMA_NUM_CTX`), and asks it to refuse a prompt the window does not hold rather than cut it: that work goes to a person. The hub sets no temperature or other sampling, so each model answers with the settings it ships with: greedy decoding (temperature 0) makes a model that thinks repeat itself. A model thinks before it answers only with `OLLAMA_THINK=1`; its thinking is shown as it comes, folded under the agent's work in the record's History and under each answer in the chat, and a call whose thinking goes round in a loop is stopped |
 | `standin` | the pack's fixed answers, with no model |
 | `litellm/<model>` | a model behind your LiteLLM proxy (`LITELLM_URL`, `LITELLM_API_KEY`) |
-| `anthropic/<model>` | Claude through the Anthropic API (`ANTHROPIC_API_KEY`). It sends data off the premises, so it is refused unless the server sets `PRACTICEHUB_ALLOW_EXTERNAL_MODELS=1` and the practice's pack lists it for that agent ([packs.md](packs.md#models-off-the-premises-modelshosted)). It is sent words alone: a file stays on the premises, read here, and Claude is given the values read from it |
+| `anthropic/<model>` | Claude through the Anthropic API (`ANTHROPIC_API_KEY`). It sends data off the premises, so it is refused unless the server sets `NOVA_ALLOW_EXTERNAL_MODELS=1` and the practice's pack lists it for that agent ([packs.md](packs.md#models-off-the-premises-modelshosted)). It is sent words alone: a file stays on the premises, read here, and Claude is given the values read from it |
 
 On a GPU with 8 GB, Ollama keeps more of a model on the GPU when its context cache is 8-bit: start the Ollama server
 with `OLLAMA_KV_CACHE_TYPE=q8_0` (it needs flash attention, which Ollama turns on for the models that support it). With
@@ -193,8 +193,8 @@ A profile is under change control, like everything else an agent may do. One pol
 another approves it:
 
 ```sh
-practicehub member profile scribe-agent --model ollama/qwen3.5:4b --as rana
-practicehub member approve-profile scribe-agent 2 --as dr-amara    # 2: the version the first command printed
+nova member profile scribe-agent --model ollama/qwen3.5:4b --as rana
+nova member approve-profile scribe-agent 2 --as dr-amara    # 2: the version the first command printed
 ```
 
 The agent's page under **Team** does the same in the browser. There the model is picked from a list of the models
@@ -205,12 +205,12 @@ pictures, list only those that can see. A server that does not answer is named u
 ## 7. Run it for real
 
 Outside `--dev`, people sign in with their member id and a passphrase, and the hub should get its signing key from
-the environment (`PRACTICEHUB_SECRET`), not from `state/.secret`.
+the environment (`NOVA_SECRET`), not from `state/.secret`.
 
 `deploy/docker-compose.yml` runs the hub with its MongoDB:
 
 ```sh
-cp deploy/env.example deploy/.env      # then set PRACTICEHUB_SECRET in it
+cp deploy/env.example deploy/.env      # then set NOVA_SECRET in it
 docker compose -f deploy/docker-compose.yml run --rm hub init --pack general-practice
 docker compose -f deploy/docker-compose.yml up hub
 ```
@@ -235,7 +235,7 @@ python -m pytest -q
 
 ## Where next
 
-- [Customizing Practice Hub](customizing.md): make it your own practice, from the settings pages to a pack of your
+- [Customizing Nova](customizing.md): make it your own practice, from the settings pages to a pack of your
   own.
 - [Writing workflows](workflows.md): the reference for workflows, blocks, conditions and risk.
 - [Packs](packs.md): setting up another kind of practice.

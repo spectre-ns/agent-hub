@@ -7,7 +7,7 @@ import re
 import pytest
 
 from conftest import M
-from practicehub.hub import member_ref
+from nova.hub import member_ref
 from test_web import call, passphrase, server, token  # noqa: F401 - the fixture
 
 
@@ -148,8 +148,8 @@ def test_a_remote_agent_answers_where_it_was_mentioned_over_the_api(wiki):
     """The agent loop answers a mention over the API with the agent's own token, as the hub's own agents do in
     process: the reply is in the thread, marked as an agent's, and the notice is done."""
     from conftest import quiet
-    from practicehub.agents.runner import AgentRunner, HttpClient
-    from practicehub.models import ModelGateway
+    from nova.agents.runner import AgentRunner, HttpClient
+    from nova.models import ModelGateway
     hub, srv = wiki
     p = _page(hub, "Backups")
     url, agent = f"/records/WikiPage/{p['id']}", "scribe-agent"

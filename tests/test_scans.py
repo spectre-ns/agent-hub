@@ -4,8 +4,8 @@ Nothing leaves this machine."""
 import struct
 import zlib
 
-from practicehub import filetext, models
-from practicehub.pdf import render
+from nova import filetext, models
+from nova.pdf import render
 
 W, H = 40, 30
 
@@ -247,7 +247,7 @@ def test_a_box_every_such_form_has_left_out_is_asked_for_alone_and_one_read_from
 
 
 def test_a_form_s_always_names_its_own_fields():
-    from practicehub.pack import parse_reading
+    from nova.pack import parse_reading
     out = [{"name": "text", "type": "text"}, {"name": "amount", "type": "decimal"}]
     ok, problems = parse_reading({"words": "text", "form": [{"says": ["T4"], "fields": ["a", "b"], "always": ["a"]}]},
                                  out)

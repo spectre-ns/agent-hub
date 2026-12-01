@@ -4,7 +4,7 @@ them with what they ran."""
 from datetime import datetime, timedelta
 
 from conftest import M, item_for, quiet
-from practicehub.agents.runner import run_all_local
+from nova.agents.runner import run_all_local
 
 
 def _pat(hub, family="MacLeod"):

@@ -7,7 +7,7 @@ then Not sent until its owner follows it up another way or says it is not needed
 record = "Interaction"
 
 # The Interaction type names this workflow: logging an interaction starts it, and its status is this work's position.
-# Written as the interaction's states and the edges between them (practicehub/states.py). One run is one follow-up:
+# Written as the interaction's states and the edges between them (nova/states.py). One run is one follow-up:
 # it notes who logged it, waits for its follow-up date (marked by the daily crm-follow-up-due sweep, which never moves
 # the status), and follows it up; followed up, it is back where it began, which ends the run, and the next run waits
 # for the next date. An email the hub refuses does not end it: the record goes to Not sent (``on_fail``) for its

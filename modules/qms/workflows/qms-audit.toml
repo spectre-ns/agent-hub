@@ -6,7 +6,7 @@ to the audit, and plans the next audit of the same scope when one is asked for."
 record = "Audit"
 
 # The Audit type names this workflow: making an audit starts it, and the audit's status is its position. Written as
-# the audit's states and the edges between them (practicehub/states.py). A report sent back goes back to fieldwork,
+# the audit's states and the edges between them (nova/states.py). A report sent back goes back to fieldwork,
 # which ends the pass; the next run walks the next one from where the audit is. A quality manager may also start it
 # by hand on an audit nothing walks (one whose work was cancelled).
 [trigger]

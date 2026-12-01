@@ -1,4 +1,4 @@
-"""The flow map's geometry (practicehub/web/flowmap.py): what must hold of every picture it lays out.
+"""The flow map's geometry (nova/web/flowmap.py): what must hold of every picture it lays out.
 
 No hub and no database: the layout is names in, numbers out.
 """
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from practicehub.web.flowmap import layout, path_d
+from nova.web.flowmap import layout, path_d
 
 W, H, GX, GY, PAD = 136, 34, 28, 60, 16
 
@@ -364,7 +364,7 @@ def test_a_move_along_a_row_dips_into_the_gap_below_it():
 def test_the_layout_does_not_depend_on_how_this_process_hashes_names():
     """A set walked anywhere in the layout would show here: each process below hashes strings its own way."""
     nodes, edges, start, last = GRAPHS["visit"]
-    code = ("import json, sys; from practicehub.web.flowmap import layout; g = json.load(sys.stdin); "
+    code = ("import json, sys; from nova.web.flowmap import layout; g = json.load(sys.stdin); "
             "print(repr(layout(g['nodes'], [tuple(e) for e in g['edges']], g['start'], last=g['last'])))")
     root = Path(__file__).resolve().parent.parent
     for seed in ("1", "2"):

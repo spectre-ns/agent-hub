@@ -15,9 +15,9 @@ What a practice sets for it is in its pack or overlay, under ``[practice.crm]`` 
 
 import re
 
-from practicehub import expr, schema
-from practicehub.fields import FOR_A_PERSON  # a check's problem that is a person's to see to, not the model's
-from practicehub import workflows as wfmod
+from nova import expr, schema
+from nova.fields import FOR_A_PERSON  # a check's problem that is a person's to see to, not the model's
+from nova import workflows as wfmod
 
 
 def summarize(rec: dict) -> str:
@@ -405,8 +405,8 @@ def demo(hub) -> None:
     enquiries; a few organisations and contacts (with consent express, implied and lapsing, none, and withdrawn),
     interactions, and enquiries at each stage: one from the portal read by the agent, one waiting to be read, one
     won (opening what the practice sets up for it), one lost."""
-    from practicehub.hub import member_ref
-    from practicehub.expr import shift_date
+    from nova.hub import member_ref
+    from nova.expr import shift_date
 
     owners = [m for m in hub.members("person") if hub.is_policy_owner(m)]
     if not owners:
@@ -556,10 +556,10 @@ def demo(hub) -> None:
 
 
 def run_all_agents(hub, only: str | None = None) -> None:
-    """Every agent (or ``only`` that one) works its inbox once, as ``practicehub agents run --once`` would, answered
+    """Every agent (or ``only`` that one) works its inbox once, as ``nova agents run --once`` would, answered
     by the pack's stand-ins."""
-    from practicehub.agents.runner import AgentRunner, LocalClient
-    from practicehub.models import ModelGateway
+    from nova.agents.runner import AgentRunner, LocalClient
+    from nova.models import ModelGateway
     gateway = ModelGateway(hub, scripted=True)
     for m in hub.members("agent"):
         if only and m["id"] != only:

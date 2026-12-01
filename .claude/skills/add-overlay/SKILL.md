@@ -1,9 +1,9 @@
 ---
 name: add-overlay
-description: Add a Practice Hub custom overlay (packs/<name>/pack.toml with base = "<pack>"), one client's practice on a shipped pack, or change an existing one such as packs/harbourview. Use it whenever someone wants a new clinic, office, firm or client org set up on general-practice or accounting-office; wants to choose which modules one practice runs; wants to give one practice its own name, time zone, people, agents or portal; wants a kind of a pack's type for one client (a Farmer under Individual); or wants one practice's own version of a workflow, skill, view or block. This applies even when they don't say "overlay" ("set up Northside on the clinic pack", "a demo firm with crm and dms"). Not for changing a shared pack for every practice, a new module, or a new kind of business (add-pack).
+description: Add a Nova custom overlay (packs/<name>/pack.toml with base = "<pack>"), one client's practice on a shipped pack, or change an existing one such as packs/harbourview. Use it whenever someone wants a new clinic, office, firm or client org set up on general-practice or accounting-office; wants to choose which modules one practice runs; wants to give one practice its own name, time zone, people, agents or portal; wants a kind of a pack's type for one client (a Farmer under Individual); or wants one practice's own version of a workflow, skill, view or block. This applies even when they don't say "overlay" ("set up Northside on the clinic pack", "a demo firm with crm and dms"). Not for changing a shared pack for every practice, a new module, or a new kind of business (add-pack).
 ---
 
-# Add a Practice Hub custom overlay
+# Add a Nova custom overlay
 
 An overlay is a pack that names another as its `base`. It is how one clinic or office gets its own name, people,
 modules and definitions without copying the shared pack. `packs/harbourview` is the shipped example: seven lines on
@@ -11,7 +11,7 @@ modules and definitions without copying the shared pack. `packs/harbourview` is 
 
 - `docs/customizing.md` §2 (overlays), "A kind of another type", §8 (upgrades)
 - `docs/packs.md`: the `pack.toml` reference (practice, subject, roles, data classes, grants, members, portal)
-- `practicehub/pack.py`: the module docstring, `_layers` (what is refused) and `_overlaid` (how the files merge)
+- `nova/pack.py`: the module docstring, `_layers` (what is refused) and `_overlaid` (how the files merge)
 - the base's `pack.toml`, top to bottom: its header says what it is, and every key you replace is there
 - `tests/test_rules.py::test_a_custom_overlay_is_its_base_with_its_own_modules_and_changes`, the mechanism's test
 
@@ -33,7 +33,7 @@ client's modules always go in its overlay, never in the shared pack.
 
 ## 2. How an overlay merges
 
-The loader reads the base, then puts the overlay on top (`_overlaid` in `practicehub/pack.py`):
+The loader reads the base, then puts the overlay on top (`_overlaid` in `nova/pack.py`):
 
 - **`[practice]` is merged key by key**, one level deep. Name only what differs. A nested table is one key:
   `[practice.outbox.fax]` replaces the base's whole `outbox`, not just its fax.
@@ -159,7 +159,7 @@ is abandoned. A role on work only limits who may be picked; agents never sign (`
 
 - In this repository, `packs/<name>/`, when it is an example or demo that ships. Otherwise in a directory or
   repository of its own, set up with `--pack <path>`; its `base` is still found in `packs/`. Avoid pointing
-  `PRACTICEHUB_PACKS` at the overlay's directory: it replaces `packs/` for the base's lookup too, so the base is not
+  `NOVA_PACKS` at the overlay's directory: it replaces `packs/` for the base's lookup too, so the base is not
   found ("no practice pack at accounting-office") unless it is there as well.
 - A hub records the overlay's absolute directory when it is set up and reads it from there on every start. Set it up
   from the path where the overlay will stay, not from a worktree or scratch copy you will delete.
@@ -198,15 +198,15 @@ scripts/test-mongo.sh                                              # the test re
 
 The script reads the overlay as the hub will and says what it adds and replaces. Check that list against what you
 meant: an unexpected "replaces the base's whole 'grants'" is the §2 trap. It then sets up a hub from the overlay in a
-fresh database of its own (never `--force`, which drops whatever database `PRACTICEHUB_DATABASE` names), runs the
+fresh database of its own (never `--force`, which drops whatever database `NOVA_DATABASE` names), runs the
 agents once, verifies the track and drops the database. Run it from the checkout whose code you mean to test. The
 agents run on the hub's default model, the local Ollama one, so read what they answered in its output; with
-`PRACTICEHUB_DEFAULT_MODEL=standin` it is a quicker check of the files alone.
+`NOVA_DEFAULT_MODEL=standin` it is a quicker check of the files alone.
 
 If the overlay ships in `packs/`, also run the full suite, since the shipped-files tests read it:
 
 ```sh
-PH_TEST_MONGO_TMPFS=1 PH_TEST_SLOTS=1 scripts/test-parallel.sh
+NOVA_TEST_MONGO_TMPFS=1 NOVA_TEST_SLOTS=1 scripts/test-parallel.sh
 ```
 
 If the overlay changes agent work (agents, skills, workflows with agent steps), make sure that work ran on the local

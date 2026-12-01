@@ -17,7 +17,7 @@ month is written.
 [trigger]
 starters = ["partner", "manager", "bookkeeper"]
 
-# Written as the entry's states and the edges between them (see practicehub/states.py). Approving is a signed move on
+# Written as the entry's states and the edges between them (see nova/states.py). Approving is a signed move on
 # the entry's page; so is sending it back. Sent back and changed, it walks again from the check (a pass of its own).
 [start]
 to = "draft"

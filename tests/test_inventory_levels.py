@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from conftest import M, item_for, snapshot_onto
-from practicehub.hub import Denied, Invalid
+from nova.hub import Denied, Invalid
 from test_rules import _inv, _part, _policy, _run, _sign
 
 
@@ -135,7 +135,7 @@ def test_an_order_s_received_and_accepted_are_counted_by_the_hub_never_typed(sho
     """What came in against an order's line (Received) and what of it was released (Accepted) are the goods
     receipts' count, written by the order's workflow (``by = "workflow"`` on their columns): the order's form has no
     input for them, and a person's write of them is refused; submitting the order writes them, at nothing."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     hub, rana = shop, M(shop, "rana")
     sref = next(f"Supplier/{s['id']}" for s in hub.records.search("Supplier", limit=None)
                 if s["name"] == "Northline Medical Supply")
@@ -309,7 +309,7 @@ def test_at_tracked_an_order_needs_no_approval_and_any_listed_supplier_will_do(s
 
 
 def test_the_purchasing_view_shows_orders_suppliers_and_the_work_waiting(shop):
-    from practicehub import views
+    from nova import views
     hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
     _policy(hub, rana, "regulated")
     sup = _approved(hub, rana, amara)
@@ -638,7 +638,7 @@ def test_a_result_is_judged_against_its_own_part_and_a_voided_one_no_longer_coun
 
 
 def test_the_quality_view_shows_what_waits_in_inspection_and_the_suppliers_due_for_review(shop):
-    from practicehub import views
+    from nova import views
     hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
     _policy(hub, rana, "regulated")
     sup, po = _placed(hub, rana, amara, until=30)
@@ -765,7 +765,7 @@ def test_what_to_link_first_is_said_of_the_decisions_that_need_it_not_of_every_w
     reopen ends without one. Once it is linked, the page asks for nothing."""
     import html
     import re
-    from practicehub.web.server import App
+    from nova.web.server import App
     hub, rana = shop, M(shop, "rana")
     ref = _nc(hub, rana, [_lot_of(hub)])
     _propose(hub, rana, ref, "not-nonconforming", investigation="The seal was intact: a crease, not a tear.")
@@ -927,7 +927,7 @@ def test_stock_quality_lists_under_held_only_the_stock_a_nonconformance_still_ho
     """What a nonconformance holds (``held``) is the stock still held for it: what its disposition wrote off,
     returned or released leaves it, and reworked stock stays until the rework is verified. So Stock quality's Open
     nonconformances never lists a scrapped lot under Held; its containment and its moves still say what it held."""
-    from practicehub import views
+    from nova import views
     hub, rana, amara = shop, M(shop, "rana"), M(shop, "dr-amara")
     _policy(hub, rana, "regulated")
     w = next(x for x in hub.view("inventory-quality").widgets if x["title"] == "Open nonconformances")
@@ -985,7 +985,7 @@ def test_at_regulated_held_stock_leaves_quarantine_only_by_a_nonconformance_and_
     assert nc["status"] == "verification" and _read(hub, got["lot"])["status"] == "available"
     assert _read(hub, gr)["status"] == "rejected"   # the receipt stays rejected: its line is still to come
     # the views list what is open
-    from practicehub import views
+    from nova import views
     other = _nc(hub, rana, [_lot_of(hub, "VX-FLU")], code="VX-FLU", description="Label smudged.")
     rows = {w["title"]: views.rows_for(hub, amara, w)[0] for w in hub.view("inventory-quality").widgets}
     assert {r["id"] for r in rows["Open nonconformances"]} == {nc["id"], other.split("/")[1]}

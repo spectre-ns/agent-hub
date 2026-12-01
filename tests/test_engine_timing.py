@@ -7,8 +7,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from conftest import M, item_for
-from practicehub.engine import _slot
-from practicehub.workflows import DefinitionError, parse
+from nova.engine import _slot
+from nova.workflows import DefinitionError, parse
 
 
 def _utc(*a):
@@ -285,7 +285,7 @@ def test_the_workflow_page_shows_its_schedule_deadline_and_timers_in_words(hub):
     import threading
     from http.server import ThreadingHTTPServer
     from test_web import call, token
-    from practicehub.web.server import App, make_handler
+    from nova.web.server import App, make_handler
     src = ('id = "timed"\ntitle = "Timed"\nrecord = "Patient"\n[trigger]\nstarters = ["front-desk"]\nschedule = "weekly mon,wed,fri 08:00"\n'
            + DEADLINE + _walk(("chase", 'kind = "wait"\nuntil = "false"\ntimeout = "2d"\n'),
                              ("pause", 'kind = "wait"\nfor = "3d"\n')))
@@ -307,7 +307,7 @@ def test_work_s_due_badge_reads_the_time_it_was_given_as_it_opens_and_says_when_
     nearest day, hour or minute by the hub's clock, and on hover says when it is due in the practice's time: due
     15:00 UTC is 11:00 in Halifax."""
     from datetime import timedelta
-    from practicehub.web.server import App
+    from nova.web.server import App
     start = _utc(2026, 11, 23, 15, 0)
     hub.engine._now = start
     wid = _install(hub, _wf("badge", _walk(("two", 'kind = "task"\nrole = "front-desk"\ndue = "2d"\n'

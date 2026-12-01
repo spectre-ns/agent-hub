@@ -46,7 +46,7 @@ help = "name and fax of the pharmacy"
 
 # ---------------------------------------------------------------------------------------------------------------
 # Written as the request's states (where it stops, and the work done there) and the edges between them (what the
-# person working it chose, with the automations that run on the way). See practicehub/states.py. Preparing, To
+# person working it chose, with the automations that run on the way). See nova/states.py. Preparing, To
 # decide, Issuing, Not on the chart, Writing and To sign are stops FHIR's status has no code for: the request's type
 # lists them as values of its status all the same, so the record says where it is until an edge makes it the active
 # order or closes it (cancelled).

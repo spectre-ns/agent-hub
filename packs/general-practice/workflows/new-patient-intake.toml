@@ -24,7 +24,7 @@ registration = "received"
 
 # ---------------------------------------------------------------------------------------------------------------
 # Written as the registration's states (where it waits, and the work done there) and the edges between them (what the
-# person working it chose, with the automations that run on the way). See practicehub/states.py.
+# person working it chose, with the automations that run on the way). See nova/states.py.
 
 [start]
 to = "received"

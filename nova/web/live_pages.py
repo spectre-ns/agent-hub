@@ -1,0 +1,561 @@
+"""Pages and calls for writing a record's text together: the live editor on the page, comments, and versions.
+
+Generic: a type opts in with ``live = true`` on a markdown field (see README, "Writing together"). Every other record's
+page has its comments too, below what it says (:meth:`LivePages.comments_section`). Nothing here knows any module's
+types. The editor's script is ``assets.LIVE_JS``; the merging is ``nova.live``.
+
+Permissions are the hub's: joining, every change, and every comment are checked as the signed-in member. Anyone who
+may read a record may comment on it (no grant of its own: a comment changes nothing the record says); a thread is
+resolved by whoever started it or by someone who may change the record.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import urllib.parse
+
+from .. import schema
+from ..hub import Denied, Invalid, NotFound
+from ..live import live_fields, live_of, names, word_diff
+from .. import markup
+from .. import decimals
+
+e = html.escape
+T = r"(?P<rtype>[A-Za-z][\w]*)"
+I = r"(?P<rid>[\w.-]+)"
+F = r"(?P<field>[A-Za-z_][\w.]*)"
+
+
+class LivePages:
+    def live_routes(self, R) -> None:
+        base = rf"/api/live/{T}/{I}/{F}"
+        R("POST", base + r"/join", self.api_live_join)
+        R("GET", base + r"/state", self.api_live_state)
+        R("POST", base + r"/ops", self.api_live_ops)
+        R("GET", base + r"/poll", self.api_live_poll)
+        R("POST", base + r"/caret", self.api_live_caret)
+        R("POST", base + r"/leave", self.api_live_leave)
+        R("POST", base + r"/done", self.api_live_done)
+        R("POST", rf"/api/records/{T}/{I}/title", self.api_record_title)
+        R("POST", rf"/records/{T}/{I}/comments", self.post_comment)
+        R("POST", rf"/records/{T}/{I}/comments/(?P<cid>c-[0-9a-f]+)/(?P<verb>reply|resolve|reopen)",
+          self.post_comment_verb)
+        R("POST", rf"/records/{T}/{I}/comments/(?P<cid>c-[0-9a-f]+)/suggestions/(?P<sid>r-[0-9a-f]+)/"
+                  r"(?P<verb>accept|reject)", self.post_suggestion)
+        R("GET", r"/api/mentions/candidates", self.api_mention_candidates)
+        R("GET", r"/api/links/suggest", self.api_link_suggest)
+        R("GET", r"/api/mentions/(?P<mid>mn-[0-9a-f]+)", self.api_mention)
+        R("POST", r"/api/mentions/(?P<mid>mn-[0-9a-f]+)/(?P<verb>reply|suggest)", self.api_mention_verb)
+        R("GET", rf"/records/{T}/{I}/compare", self.page_compare)
+        R("POST", rf"/records/{T}/{I}/restore", self.post_restore)
+
+    @property
+    def live(self):
+        return live_of(self.hub)
+
+    # ------------------------------------------------------------------ the editor's calls (JSON)
+    def api_live_join(self, req, rtype, rid, field):
+        return self.live.join(req["me"], f"{rtype}/{rid}", field)
+
+    def api_live_state(self, req, rtype, rid, field):
+        return self.live.watch(req["me"], f"{rtype}/{rid}", field)
+
+    def api_live_ops(self, req, rtype, rid, field):
+        b = self.body_json(req)
+        try:
+            base = int(b.get("base", -1))
+        except (TypeError, ValueError):
+            raise Invalid("base is the sequence number the change was made on") from None
+        return self.live.submit(req["me"], f"{rtype}/{rid}", field, str(b.get("cid", "")), base, b.get("op"),
+                                caret=b.get("caret"))
+
+    def api_live_poll(self, req, rtype, rid, field):
+        q = req["query"]
+        try:
+            since, pv = int(q.get("since", 0)), int(q.get("pv", -1))
+            wait = min(float(q.get("wait", 25)), 25.0)
+        except ValueError:
+            raise Invalid("since, pv and wait are numbers") from None
+        return self.live.poll(req["me"], f"{rtype}/{rid}", field, since, pv=pv, wait=wait)
+
+    def api_live_caret(self, req, rtype, rid, field):
+        b = self.body_json(req)
+        try:
+            at, end, seq = int(b.get("at", 0)), int(b.get("end", b.get("at", 0))), int(b.get("seq", 0))
+        except (TypeError, ValueError):
+            raise Invalid("at, end and seq are numbers") from None
+        return self.live.caret(req["me"], f"{rtype}/{rid}", field, at, end, seq)
+
+    def api_live_leave(self, req, rtype, rid, field):
+        return self.live.leave(req["me"], f"{rtype}/{rid}", field)
+
+    def api_live_done(self, req, rtype, rid, field):
+        return self.live.done(req["me"], f"{rtype}/{rid}", field)
+
+    def api_record_title(self, req, rtype, rid):
+        """The editor's title box: the record's ``title`` field, saved as it is typed (a version of its own; the live
+        session takes it in when it next saves). The hub checks the write, as for any edit."""
+        rt = self.hub.record_type(rtype)
+        if not rt or not self._title_field(rt):
+            raise NotFound(f"a {rtype} has no title to change here")
+        v = " ".join(str(self.body_json(req).get("title", "")).split())
+        if not v or len(v) > 200:
+            raise Invalid("a title is 1 to 200 characters")
+        ref = f"{rtype}/{rid}"
+        rec = self.hub.records.read(rtype, rid)
+        if rec and rec.get("title") != v:
+            self.hub.update_record(req["me"], ref, {"title": v})
+        return {"ok": True, "title": v}
+
+    @staticmethod
+    def _title_field(rt):
+        return next((f for f in rt.fields if f["path"] == "title" and f["type"] in ("string", "text")), None)
+
+    def _publish_move(self, rt, st):
+        """The move the editor's main button makes, Confluence-style "Publish": the first move a person makes from
+        the state a new record starts in, when the record is still in it and the move needs nothing more."""
+        lc = rt.lifecycle
+        if not lc or st != lc.get("initial"):
+            return None
+        for t in lc.get("transition", []):
+            if schema.leaves(rt.lifecycle, t, st) and t["to"] != st and t["by"] != "workflow" \
+                    and not t["asks"] and not t["comment"] and not self._undoing(t):
+                return {"to": t["to"], "label": t["label"]}
+        return None
+
+    # ------------------------------------------------------------------ on the record's page
+    def live_parts(self, req, rt, rec, ref, st, tab, may_write, locked) -> dict:
+        """What a page-layout record adds to its page: the live editor on its text, a banner for a record under
+        release control, read-and-sign, and the comments. Empty for a type that has none of these."""
+        me, hub = req["me"], self.hub
+        lc = rt.lifecycle
+        out = {"rec": rec, "banner": "", "side": "", "after": "", "article": "", "edit": None}
+        lf = live_fields(rt)
+        banner = []
+        # a record being revised: who may only read it reads the version in use; who writes it may look at either
+        used = hub.in_use_version(me, ref) if lc and lc.get("in_use") and tab == "details" else None
+        show = req["query"].get("show")
+        if used:
+            reading_used = show == "in-use" or (not may_write and show != "current")
+            when = str(used["at"])[:10]
+            toggle = ""
+            if may_write:
+                toggle = ('<div class="seg" role="group" aria-label="Which version">'
+                          f'<a href="?show=in-use"{" aria-current=true" if reading_used else ""}>'
+                          f'{e(lc["in_use"].capitalize())}</a>'
+                          f'<a href="?show=current"{"" if reading_used else " aria-current=true"}>'
+                          f'{e(str(st).capitalize())}</a></div>')
+            if reading_used:
+                out["rec"] = {**used["data"], "meta": rec.get("meta")}
+                banner.append(f'<p><b>A new revision is being written</b> ({e(str(st))}). This is the '
+                              f'{e(lc["in_use"])} version, in use since {e(when)}: work from it until the new one is '
+                              f'{e(lc["in_use"])}.</p>')
+            else:
+                banner.append(f'<p>You are reading the <b>{e(str(st))}</b>. Everyone else works from the '
+                              f'{e(lc["in_use"])} version of {e(when)} until this one is {e(lc["in_use"])}.</p>')
+            banner.append(toggle)
+            out["reading_used"] = reading_used
+        # who is editing it now
+        everyone = self.live.editing(ref) if lf else []
+        now = [m for m in everyone if m["id"] != me["id"]]
+        live_now = ""
+        if lf and tab == "details":
+            ppl = names([m["name"] for m in now])
+            live_now = (f'<p class="live-now" data-live-now aria-live="polite"{"" if now else " hidden"}>'
+                        + (f'{self._live_faces(now)} <b>{e(ppl)}</b> {"is" if len(now) == 1 else "are"} editing this '
+                           f'page now.' if now else "") + '</p>')
+        # read and sign: a signature the type asks of its readers, in the state the record is in
+        sign = self._read_and_sign(me, rt, rec, ref, st) if tab == "details" and not out.get("reading_used") else ""
+        if banner or sign:
+            out["banner"] = (f'<section class="page-banner" aria-label="About this version">{"".join(banner)}'
+                             f'{sign}</section>')
+        out["banner"] += live_now
+        if not lf or tab != "details" or out.get("reading_used"):
+            if tab == "details" and not out.get("reading_used"):  # a page with no live text: its comments below it
+                out["after"] = self.comments_section(me, rt, rec, ref)
+            return out
+        f = lf[0]
+        why = None
+        if not may_write:
+            why = "You may read this page and comment on it, but not change it."
+        elif locked:
+            why = f"It is {st}: it is not edited."
+        url = f"/records/{e(rt.id)}/{e(rec['id'])}"
+        out["article"] = (f' data-live="{e(json.dumps({"ref": ref, "field": f["path"], "may": why is None, "active": bool(everyone), "me": me["id"], "url": f"/records/{rt.id}/{rec["id"]}",
+                                                         **self._editor_extras(rt, rec, st),
+                                                         "colors": [self.AV_COLORS[i % len(self.AV_COLORS)] for i in range(8)]}, default=decimals.jsonable))}"')
+        if why is None:
+            out["edit"] = (f'<a class="btn primary" href="{url}?edit=1#edit" data-live-edit accesskey="e" '
+                           f'aria-keyshortcuts="Alt+E">Edit</a>')
+            titles = sorted({hub.title(r) for r in hub.records.search(rt.id, limit=300)})
+            out["after"] = ('<datalist id="live-titles">' + "".join(f'<option value="{e(t)}">' for t in titles)
+                            + "</datalist>")
+        out["side"], bottom = self._comments_panel(me, rt, rec, ref)
+        out["after"] = bottom + out["after"]
+        return out
+
+    def _editor_extras(self, rt, rec, st) -> dict:
+        out = {}
+        if self._title_field(rt):
+            out["title"] = str(rec.get("title") or "")
+        mv = self._publish_move(rt, st)
+        if mv:
+            out["publish"] = mv
+        return out
+
+    def _live_faces(self, people) -> str:
+        return "".join(self._av(m["id"]) for m in people)
+
+    def _read_and_sign(self, me, rt, rec, ref, st) -> str:
+        asks = [g for g in rt.signatures if g.get("readers") and (not g["states"] or st in g["states"])
+                and not g.get("moves_to")]
+        if not asks or me.get("kind") != "person":
+            return ""
+        sigs = self.hub.signatures(me, ref)
+        out = []
+        for g in asks:
+            here = [s for s in sigs if s["meaning"] == g["meaning"] and s["current"] and s["valid"]]
+            mine = next((s for s in here if s["by"] == me["id"]), None)
+            may = not g["roles"] or set(g["roles"]) & set(me["roles"])
+            if mine:
+                out.append(f'<p class="signed"><span class="loz success">signed</span> You signed “{e(g["meaning"])}” '
+                           f'for this version, {e(mine["at"][:10])}.</p>')
+            elif may:
+                out.append(f'<form method="post" action="/records/{e(rt.id)}/{e(rec["id"])}/sign" class="read-sign">'
+                           f'<input type="hidden" name="meaning" value="{e(g["meaning"])}">'
+                           f'<input type="hidden" name="seen" value="{self.hub._record_digest(rec)}">'
+                           f'<p>Read it, then sign: “{e(g["meaning"])}”.</p>{self._sign_prompt(me)}'
+                           f'<button class="primary">Read and sign</button></form>')
+            if self.hub.may_write(me, rt.id) and here:
+                who = names([self._member_name(s["by"]) for s in here][:12])
+                out.append(f'<p class="muted">Signed for this version by {len(here)}: {e(who)}'
+                           + ("…" if len(here) > 12 else "") + '.</p>')
+        return "".join(out)
+
+    def _kind(self, mid) -> str:
+        try:
+            return self.hub.member(mid)["kind"]
+        except NotFound:
+            return ""
+
+    def _member_name(self, mid) -> str:
+        try:
+            return self.hub.member(mid)["name"]
+        except NotFound:
+            return str(mid)
+
+    # ------------------------------------------------------------------ comments
+    def _comments_panel(self, me, rt, rec, ref) -> str:
+        cs = self.live.comments(me, ref, file="")  # threads on a file are shown beside that file
+        plain = " ".join(markup.plain(v, 10 ** 7) for f in rt.fields if f["type"] == "markdown"
+                         for v in schema.get(rec, f["path"]) if isinstance(v, str))
+        url = f"/records/{e(rt.id)}/{e(rec['id'])}"
+        may_write = self.hub.may_write(me, rt.id)
+
+        def thread(c):
+            return self._thread_html(me, c, ref=ref, url=url, may_write=may_write, plain=plain)
+        opened = [c for c in cs if not c["resolved"]]
+        done = [c for c in cs if c["resolved"]]
+        on_text = [c for c in opened if c["quote"]]
+        on_page = [c for c in opened if not c["quote"]]
+        side = (f'<aside class="comments-side" aria-labelledby="c-side-h"><h2 id="c-side-h">Comments '
+                f'<span class="muted">{len(on_text)}</span></h2>'
+                + (f'<ul class="plain threads">{"".join(thread(c) for c in on_text)}</ul>' if on_text else
+                   '<p class="muted">Select words on the page, then Comment, to comment on them.</p>')
+                + (f'<details><summary>Resolved ({len(done)})</summary><ul class="plain threads">'
+                   f'{"".join(thread(c) for c in done)}</ul></details>' if done else "") + '</aside>')
+        new = (f'<form method="post" action="{url}/comments" class="stack c-new" id="c-new">'
+               f'<input type="hidden" name="quote" value=""><input type="hidden" name="before" value="">'
+               f'<input type="hidden" name="after" value="">'
+               f'<p class="c-on muted" hidden></p>'
+               f'<label>Comment on the page<textarea name="body" rows="3" required data-at="{e(ref)}" '
+               f'aria-describedby="c-new-help"></textarea></label><small id="c-new-help">'
+               f'{e(self.mention_help(ref, "page"))}</small>'
+               f'<div class="filters"><button class="primary">Comment</button>'
+               f'<button type="button" class="secondary" data-c-cancel hidden>Comment on the whole page instead</button>'
+               f'</div></form>')
+        bottom = (f'<section class="page-comments" aria-labelledby="c-page-h"><h2 id="c-page-h">Comments on the '
+                  f'page</h2>' + (f'<ul class="plain threads">{"".join(thread(c) for c in on_page)}</ul>' if on_page
+                                  else "") + new + '</section>')
+        return side, bottom
+
+    def comments_section(self, me, rt, rec, ref) -> str:
+        """The comments on any record's page (a subject's included) that has no live text: its threads, oldest
+        first, those resolved folded away, and a box to start one. For a person who may read the record: anyone who
+        reads it may comment, and mention a person or an agent. Threads on a file are beside that file."""
+        from .. import visibility
+        if me.get("kind") != "person" or (visibility.withheld(rec) or {}).get("whole"):
+            return ""
+        try:
+            cs = self.live.comments(me, ref, file="")
+        except (Denied, NotFound):
+            return ""
+        plain = " ".join(markup.plain(v, 10 ** 7) for f in rt.fields if f["type"] == "markdown"
+                         for v in schema.get(rec, f["path"]) if isinstance(v, str))
+        url = f"/records/{e(rt.id)}/{e(rec['id'])}"
+        may_write = self.hub.may_write(me, rt.id)
+        opened = [c for c in cs if not c["resolved"]]
+        done = [c for c in cs if c["resolved"]]
+
+        def threads(some):
+            return ('<ul class="plain threads">' + "".join(
+                self._thread_html(me, c, ref=ref, url=url, may_write=may_write, plain=plain) for c in some) + "</ul>")
+        return (f'<section class="page-comments record-comments" aria-labelledby="c-rec-h"><h2 id="c-rec-h">'
+                f'Comments <span class="muted">{len(opened)}</span></h2>'
+                + (threads(opened) if opened else "")
+                + (f'<details><summary>Resolved ({len(done)})</summary>{threads(done)}</details>' if done else "")
+                + f'<form method="post" action="{url}/comments" class="stack c-new">'
+                  f'<label>Comment<textarea name="body" rows="3" required data-at="{e(ref)}" '
+                  f'aria-describedby="c-rec-help"></textarea></label><small id="c-rec-help">'
+                  f'{e(self.mention_help(ref, "record"))}</small><div class="filters"><button class="primary">Comment</button>'
+                  f'</div></form></section>')
+
+    def _agent_mark(self, x) -> str:
+        # who() marks an agent already (its square avatar, and its badge unless its name says agent); an agent's words
+        # that its member row no longer says are marked here
+        return "" if not x.get("agent") or self._kind(x["by"]) == "agent" else ' <span class="badge agent">agent</span>'
+
+    def _suggestion_html(self, me, c, r, *, url, may_write, back="") -> str:
+        s = r.get("suggestion")
+        if not s:
+            return ""
+        nxt = f'<input type="hidden" name="next" value="{e(back)}">' if back else ""
+        change = f'<p class="diff c-change"><del>{e(s["find"])}</del> <ins>{e(s["text"])}</ins></p>'
+        by_hand = bool(s.get("file"))
+        if s["status"] != "open":
+            said = ("Made in the file by" if by_hand and s["status"] == "accepted" else
+                    f'{s["status"].capitalize()} by')
+            return (f'<div class="c-sug">{change}<p class="muted">{e(said)} '
+                    f'{e(self._member_name(s.get("by")))}</p></div>')
+        act = ""
+        if me["kind"] == "person" and may_write:
+            base = f'{url}/comments/{e(c["id"])}/suggestions/{e(r["id"])}'
+            yes = "I made this change" if by_hand else "Accept"
+            act = (f'<div class="filters"><form method="post" action="{base}/accept" class="inline">{nxt}<button '
+                   f'class="primary">{yes}</button></form><form method="post" action="{base}/reject" '
+                   f'class="inline">{nxt}<button class="secondary">Reject</button></form></div>')
+        if by_hand:
+            head = (f'<p class="muted">Suggested change to {e(s["file"])}. The hub does not edit the file: a person '
+                    f'who may change it makes this change in the document, then marks it made.</p>')
+        else:
+            head = '<p class="muted">Suggested change to the text, waiting for a person to accept it:</p>'
+        return f'<div class="c-sug" aria-label="Suggested change">{head}{change}{act}</div>'
+
+    def _thread_html(self, me, c, *, ref, url, may_write, plain="", back="") -> str:
+        """One comment thread: its quote, the comment, replies (an agent's marked), suggestions and the forms.
+        ``back``: where its forms return to (the record page when empty)."""
+        nxt = f'<input type="hidden" name="next" value="{e(back)}">' if back else ""
+        gone = c["quote"] and not c.get("file") and not self.live.anchored(c, plain)
+        quote = ""
+        if c["quote"]:
+            quote = (f'<blockquote class="c-quote{" gone" if gone else ""}" data-quote="{e(c["quote"])}" '
+                     f'data-before="{e(c.get("before") or "")}" data-after="{e(c.get("after") or "")}">'
+                     f'{e(c["quote"])}</blockquote>'
+                     + ('<p class="muted c-gone">On text that was removed.</p>' if gone else ""))
+        replies = "".join(f'<li{" class=by-agent" if r.get("agent") else ""}><p class="c-by">{self.who(r["by"])}'
+                          f'{self._agent_mark(r)} <span class="muted">{self._at(r["at"])}'
+                          f'</span></p><p>{self._comment_text(r["body"])}</p>'
+                          f'{self._suggestion_html(me, c, r, url=url, may_write=may_write, back=back)}</li>'
+                          for r in c["replies"])
+        may_resolve = c["by"] == me["id"] or may_write
+        verb = "reopen" if c["resolved"] else "resolve"
+        act = (f'<form method="post" action="{url}/comments/{e(c["id"])}/{verb}" class="inline">{nxt}'
+               f'<button class="subtle">{"Reopen" if c["resolved"] else "Resolve"}</button></form>'
+               if may_resolve else "")
+        return (f'<li class="thread{" resolved" if c["resolved"] else ""}{" by-agent" if c.get("agent") else ""}" '
+                f'id="{e(c["id"])}" data-comment="{e(c["id"])}">'
+                f'{quote}<p class="c-by">{self.who(c["by"])}{self._agent_mark(c)} <span class="muted">'
+                f'{self._at(c["at"])}</span>'
+                f'{" <span class=loz>resolved</span>" if c["resolved"] else ""}</p>'
+                f'<p>{self._comment_text(c["body"])}</p>'
+                + (f'<ul class="plain replies">{replies}</ul>' if replies else "")
+                + f'<details class="c-reply"><summary>Reply</summary><form method="post" '
+                  f'action="{url}/comments/{e(c["id"])}/reply" class="stack">{nxt}<label>Reply<textarea name="body" '
+                  f'rows="2" required data-at="{e(ref)}"></textarea></label><button>Reply</button></form></details>'
+                  f'{act}</li>')
+
+    def _comment_text(self, body: str) -> str:
+        return self.mention_text(body)
+
+    def _back(self, rtype, rid, anchor="", req=None) -> None:
+        """Back to the record's page where it is read (a subject's page, a part's under its owner), or to ``next``
+        when it is a page of the same record (the office editor)."""
+        base = f"/records/{rtype}/{rid}"
+        nxt = str(self.form(req).get("next") or "") if req is not None else ""
+        if not (nxt.startswith(base + "/") and __import__("re").fullmatch(r"/[\w./%=?&-]*", nxt)):
+            nxt = self.record_href(base[len("/records/"):])
+        raise self._redirect(nxt + (f"#{anchor}" if anchor else ""))
+
+    def post_comment(self, req, rtype, rid):
+        f = self.form(req)
+        c = self.live.comment(req["me"], f"{rtype}/{rid}", str(f.get("body", "")), quote=str(f.get("quote", "")),
+                              before=str(f.get("before", "")), after=str(f.get("after", "")),
+                              field=str(f.get("field", "")), file=str(f.get("file", "")))
+        self._back(rtype, rid, c["id"], req)
+
+    def post_suggestion(self, req, rtype, rid, cid, sid, verb):
+        self.live.decide_suggestion(req["me"], f"{rtype}/{rid}", cid, sid, verb == "accept")
+        self._back(rtype, rid, cid, req)
+
+    # ------------------------------------------------------------------ mentions (people and agents)
+    @property
+    def mentions(self):
+        from ..mentions import mentions_of
+        return mentions_of(self.hub)
+
+    def api_mention_candidates(self, req):
+        """Whom the signed-in member may mention on ``ref``, for the @ picker (agents marked, and who may not read
+        it said, so nobody is mentioned who would be refused)."""
+        q = req["query"]
+        ref = str(q.get("ref") or "")
+        if "/" not in ref:
+            raise Invalid("say which record: ref=Type/id")
+        return {"members": self.mentions.candidates(req["me"], ref, str(q.get("q") or ""))[:50]}
+
+    def mention_help(self, ref: str, where: str = "page") -> str:
+        """What ``@`` does in a comment on ``ref``, as its box says: a person is told in their inbox; an agent answers
+        here only where one may read it (``Mentions.answerers``), and those that may are named, so a person knows whom
+        to ask. Where none may, the box offers people alone: an agent mentioned there would be refused."""
+        agents = self.mentions.answerers(ref)
+        if not agents:
+            return f"Write @ to mention a person: they are told in their inbox. Anyone who may read this {where} may comment."
+        names = ", ".join(m["name"] for m in agents[:3]) + (f" and {len(agents) - 3} more" if len(agents) > 3 else "")
+        return (f"Write @ to mention a person or an agent: they are told in their inbox, and an agent answers here "
+                f"({names} may read this {where}). Anyone who may read this {where} may comment.")
+
+    LINK_SUGGESTIONS = 10
+
+    def api_link_suggest(self, req):
+        """``GET /api/links/suggest?type=WikiPage&q=...``: the records a ``[[...]]`` being written in a record of
+        ``type`` may link, for the link box, besides its own kind's pages (which the page offers by title): first the
+        record the words name exactly (its key, its own number or its identifier: DOC-7, SOP-014), then those whose
+        key, number or identifier starts with them (SOP-11 offers SOP-110, WI-2 offers WI-210: ``Hub.names_starting``),
+        then the records of other kinds with those words in them. Each is ``{"target", "words", "about"}``: what goes
+        between the brackets (the key, number or identifier typed or begun; else its key), what the link shows (its
+        title), and its kind with its number and key. Only records the member may read, and the list is on the track as
+        any search is."""
+        me, hub = req["me"], self.hub
+        q = " ".join(str(req["query"].get("q") or "").split())[:100]
+        rt = hub.record_type(str(req["query"].get("type") or ""))
+        kin = set(hub.family(hub.root_of(rt))) if rt else set()
+        if len(q) < 2:
+            return {"records": []}
+        out, seen, shown = [], set(), []
+
+        def add(rec, target=None):
+            t = rec.get("resourceType") or ""
+            ref = f"{t}/{rec.get('id')}"
+            rrt = hub.record_type(t)
+            if ref in seen or rrt is None or (t in kin and not target) or not hub.may_read(me, t):
+                return
+            seen.add(ref)
+            shown.append(rec)
+            key = (rec.get("meta") or {}).get("key") or ""
+            names = [n for n in hub.names_of(rrt, rec) if n != key]
+            out.append({"target": target or key or (names[0] if names else ref),
+                        "words": hub.short_title(rec, seen=True),
+                        "about": " · ".join([rrt.label, *names[:1], *([key] if key else [])])})
+
+        found = hub.find_key(me, q)
+        if found and found.get("ref"):  # named exactly: offered whatever kind it is, as it was named
+            rec = hub.redact(me, hub.records.read(*found["ref"].split("/", 1)))
+            if rec:
+                add(rec, found.get("identifier") or found.get("number") or found["key"])
+        for got in hub.names_starting(me, q, limit=self.LINK_SUGGESTIONS):  # named in part: as it would be named
+            if len(out) >= self.LINK_SUGGESTIONS:
+                break
+            rec = hub.redact(me, hub.records.read(*got["ref"].split("/", 1)))
+            if rec:
+                add(rec, got["name"])
+        for rec in hub.search_records(me, None, text=q, limit=4 * self.LINK_SUGGESTIONS):
+            if len(out) >= self.LINK_SUGGESTIONS:
+                break
+            add(rec)
+        hub.note_list(me, shown, how="search", what="links", text=q)
+        return {"records": out}
+
+    def api_mention(self, req, mid):
+        """What a mentioned member is given: the record, the passage, and the thread (only what they may read)."""
+        return self.mentions.context(req["me"], mid)
+
+    def api_mention_verb(self, req, mid, verb):
+        """The mentioned member answers in the thread, or (``suggest``) proposes a change a person accepts."""
+        b = self.body_json(req)
+        return self.mentions.reply(req["me"], mid, str(b.get("body") or ""),
+                                   suggest={k: b.get(k) for k in ("field", "find", "text")} if verb == "suggest" else None)
+
+    def post_comment_verb(self, req, rtype, rid, cid, verb):
+        ref = f"{rtype}/{rid}"
+        if verb == "reply":
+            self.live.reply(req["me"], ref, cid, str(self.form(req).get("body", "")))
+        else:
+            self.live.resolve(req["me"], ref, cid, resolved=verb == "resolve")
+        self._back(rtype, rid, cid, req)
+
+    # ------------------------------------------------------------------ versions
+    def page_compare(self, req, rtype, rid):
+        """Two versions of a record side by side, as one text: what was taken out, and what was put in."""
+        me, hub = req["me"], self.hub
+        ref = f"{rtype}/{rid}"
+        rt = hub.record_type(rtype)
+        if not rt:
+            raise NotFound(f"there is no record type {rtype}")
+        versions = hub.record_history(me, ref)
+        if not versions:
+            raise NotFound(f"{ref} has no versions")
+        by_n = {v["version"]: v for v in versions}
+        q = req["query"]
+        try:
+            b = int(q.get("b") or versions[0]["version"])
+            a = int(q.get("a") or (versions[1]["version"] if len(versions) > 1 else b))
+        except ValueError:
+            raise Invalid("a and b are version numbers") from None
+        if a not in by_n or b not in by_n:
+            raise NotFound("there is no such version")
+        va, vb = by_n[a], by_n[b]
+        url = f"/records/{e(rtype)}/{e(rid)}"
+
+        def pick(name, cur):
+            return (f'<label>{"From" if name == "a" else "To"} <select name="{name}">' + "".join(
+                f'<option value="{v["version"]}"{" selected" if v["version"] == cur else ""}>v{v["version"]} · '
+                f'{self._at(v["at"])} · {e(self._member_name(v["actor"]) if v["actor"] else "")}'
+                f'{(" · " + e(v["comment"])) if v.get("comment") else ""}</option>' for v in versions)
+                + "</select></label>")
+        out = [f'<form method="get" class="filters" action="{url}/compare">{pick("a", a)}{pick("b", b)}'
+               f'<button>Compare</button></form>']
+        any_change = False
+        for f in rt.fields:
+            if f.get("show", True) is False:
+                continue
+            x = schema.get(va["data"], schema.locate(va["data"], f["path"], f.get("with")))
+            y = schema.get(vb["data"], schema.locate(vb["data"], f["path"], f.get("with")))
+            if x == y:
+                continue
+            any_change = True
+            sx = "\n".join(str(v) if not isinstance(v, (dict, list)) else json.dumps(v, default=decimals.jsonable) for v in x)
+            sy = "\n".join(str(v) if not isinstance(v, (dict, list)) else json.dumps(v, default=decimals.jsonable) for v in y)
+            runs = "".join(f"<del>{e(t)}</del>" if k == "del" else f"<ins>{e(t)}</ins>" if k == "ins" else e(t)
+                           for k, t in word_diff(sx, sy))
+            out.append(f'<section class="diff"><h2>{e(f["label"])}</h2><div class="diff-text">{runs}</div></section>')
+        if not any_change:
+            out.append("<p class='muted'>These two versions say the same.</p>")
+        out.insert(0, '<p class="muted diff-key">Taken out: <del>like this</del>. Put in: <ins>like this</ins>.</p>')
+        if hub.may_write(me, rtype) and a != versions[0]["version"]:
+            out.append(f'<form method="post" action="{url}/restore" class="card stack"><input type="hidden" '
+                       f'name="version" value="{a}"><p>Make version {a} the page’s text again. It is saved as a new '
+                       f'version; nothing in between is lost.</p><button class="secondary" '
+                       f'data-confirm="Restore version {a}?">Restore version {a}</button></form>')
+        title = hub.short_title(hub.read_record(me, ref))
+        return self.layout(req, f"Compare versions of {title}", "".join(out),
+                           crumbs=[("/records", "Records"), (f"/records/{rtype}", rt.plural),
+                                   (f"/records/{rtype}/{rid}", title), (None, "Compare versions")])
+
+    def post_restore(self, req, rtype, rid):
+        f = self.form(req)
+        try:
+            v = int(f.get("version", ""))
+        except ValueError:
+            raise Invalid("choose a version to restore") from None
+        self.live.restore(req["me"], f"{rtype}/{rid}", v)
+        raise self._redirect(f"/records/{rtype}/{rid}?tab=history")

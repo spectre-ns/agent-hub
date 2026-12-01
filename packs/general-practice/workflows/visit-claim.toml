@@ -9,7 +9,7 @@ for billing staff. Routine, low-value claims may be submitted by the billing age
 submit it.
 
 Written as the charge's states (where it waits, and the work done there) and the edges between them: see
-practicehub/states.py.
+nova/states.py.
 """
 
 [trigger]

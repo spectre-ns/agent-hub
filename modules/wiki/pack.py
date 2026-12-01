@@ -4,7 +4,7 @@
 def summarize(rec: dict) -> str:
     if rec.get("resourceType") != "WikiPage":
         return ""
-    from practicehub.markup import plain
+    from nova.markup import plain
     words = plain(rec.get("body") or "", 140)
     title = str(rec.get("title", ""))
     return f"{title}: {words}" if words else title
@@ -12,7 +12,7 @@ def summarize(rec: dict) -> str:
 
 def demo(hub) -> None:
     """Demo only: every person writes in the wiki, the policy owners own it, and two spaces have a few pages."""
-    from practicehub.hub import member_ref
+    from nova.hub import member_ref
 
     owners = [m for m in hub.members("person") if hub.is_policy_owner(m)]
     if not owners:
@@ -84,8 +84,8 @@ Accounts, devices and backups. The hub keeps every record in one database; see [
 A backup runs every night. To check one:
 
 ```
-practicehub backup --to /backups/tonight
-practicehub verify
+nova backup --to /backups/tonight
+nova verify
 ```
 
 Restores are done by IT only, and every restore is written to the track.

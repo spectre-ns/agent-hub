@@ -11,9 +11,9 @@ from pathlib import Path
 import pytest
 
 from conftest import M
-from practicehub import mcp
-from practicehub.hub import Denied
-from practicehub.web.server import App, make_handler
+from nova import mcp
+from nova.hub import Denied
+from nova.web.server import App, make_handler
 
 
 def install_dms(hub):
@@ -100,7 +100,7 @@ def test_initialize_negotiates_the_protocol_version(hub, server):
 def test_a_bad_token_is_401_and_a_bad_origin_403(hub, server):
     st, h, _ = rpc(server, "practice", None, "ping")
     assert st == 401 and "Bearer" in h.get("WWW-Authenticate", "")
-    st, _, _ = rpc(server, "practice", "ph_not-a-token", "ping")
+    st, _, _ = rpc(server, "practice", "nova_not-a-token", "ping")
     assert st == 401
     tok = token(hub, "jo")
     st, _, _ = rpc(server, "practice", tok, "ping", headers={"Origin": "https://evil.example"})
@@ -110,7 +110,7 @@ def test_a_bad_token_is_401_and_a_bad_origin_403(hub, server):
     # a page's cookie is not a credential here: not a signed-in session, and not a token put in one
     req = urllib.request.Request(f"{server}/mcp/practice", method="POST", data=b'{"jsonrpc":"2.0","id":1,"method":"ping"}',
                                  headers={"Content-Type": "application/json",
-                                          "Cookie": f"ph_session={hub.start_session(M(hub, 'jo'))}; ph_token={tok}"})
+                                          "Cookie": f"nova_session={hub.start_session(M(hub, 'jo'))}; nova_token={tok}"})
     with pytest.raises(urllib.error.HTTPError) as exc:
         urllib.request.urlopen(req)
     assert exc.value.code == 401
@@ -358,12 +358,12 @@ def test_unreadable_records_are_refused(hub):
 def test_resources_are_types_and_documents_in_force(hub):
     install_dms(hub)
     rs = mcp.resources(hub, "dms", M(hub, "jo"))
-    assert any(r["uri"] == "practicehub://dms/types/Document" for r in rs)
-    got = mcp.read_resource(hub, "dms", M(hub, "jo"), "practicehub://dms/types/Document")
+    assert any(r["uri"] == "nova://dms/types/Document" for r in rs)
+    got = mcp.read_resource(hub, "dms", M(hub, "jo"), "nova://dms/types/Document")
     sch = json.loads(got["contents"][0]["text"])
     assert sch["properties"]["title"]["type"] == "string" and "title" in sch["required"]
     with pytest.raises(mcp.RpcError):
-        mcp.read_resource(hub, "practice", M(hub, "scheduling-agent"), "practicehub://practice/types/Claim")
+        mcp.read_resource(hub, "practice", M(hub, "scheduling-agent"), "nova://practice/types/Claim")
 
 
 # ------------------------------------------------------------------ never signs, never approves
@@ -442,11 +442,11 @@ def test_an_agents_decision_is_only_a_proposal_its_sponsor_signs(hub):
 
 # ------------------------------------------------------------------ the core names no module or practice
 def test_the_mcp_core_names_no_module_or_practice(hub):
-    import practicehub
-    from practicehub import pack as packmod
+    import nova
+    from nova import pack as packmod
     words = set(packmod.MODULES_DIR.glob("*/module.toml"))
     banned = {d.parent.name for d in words} | {"general-practice", "Document", "Patient", "clinic"}
-    root = Path(practicehub.__file__).parent
+    root = Path(nova.__file__).parent
     for f in (root / "mcp.py", root / "mcp_bridge.py", root / "web" / "mcp_pages.py", root / "chat.py"):
         for node in ast.walk(ast.parse(f.read_text())):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -455,7 +455,7 @@ def test_the_mcp_core_names_no_module_or_practice(hub):
 
 
 def test_a_call_the_hub_cannot_finish_is_an_error_to_the_agent_and_a_failure_on_the_track(hub, monkeypatch):
-    from practicehub.store import Transient
+    from nova.store import Transient
     pat = hub.records.search("Patient", limit=1)[0]
 
     def broken(*a, **k):

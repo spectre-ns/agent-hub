@@ -8,9 +8,9 @@
 # 3. lets the agents work their inboxes once, and verifies the track;
 # 4. drops that database and its state directory, whatever happened.
 #
-# The agents run on the hub's default model: the local Ollama one, unless PRACTICEHUB_DEFAULT_MODEL names another
+# The agents run on the hub's default model: the local Ollama one, unless NOVA_DEFAULT_MODEL names another
 # (standin for a quick check of the files alone).
-# The database server is $PRACTICEHUB_DATABASE, else the test replica set scripts/test-mongo.sh starts
+# The database server is $NOVA_DATABASE, else the test replica set scripts/test-mongo.sh starts
 # (127.0.0.1:27118). Run it from anywhere in the repository or a worktree of it (with .venv linked).
 set -euo pipefail
 
@@ -23,16 +23,16 @@ py="$root/.venv/bin/python"
 [[ -x "$py" ]] || py=python3
 cd "$root"
 
-export PRACTICEHUB_DATABASE="${PRACTICEHUB_DATABASE:-mongodb://127.0.0.1:27118/?replicaSet=rs0&directConnection=true}"
-export PRACTICEHUB_DATABASE_NAME="overlay_check_$(date +%s)_$$"
+export NOVA_DATABASE="${NOVA_DATABASE:-mongodb://127.0.0.1:27118/?replicaSet=rs0&directConnection=true}"
+export NOVA_DATABASE_NAME="overlay_check_$(date +%s)_$$"
 state="$(mktemp -d -t overlay-check-XXXXXX)"
 
 cleanup() {
-    "$py" - <<'EOF' || echo "could not drop the scratch database $PRACTICEHUB_DATABASE_NAME: drop it by hand" >&2
+    "$py" - <<'EOF' || echo "could not drop the scratch database $NOVA_DATABASE_NAME: drop it by hand" >&2
 import os
 from pymongo import MongoClient
-MongoClient(os.environ["PRACTICEHUB_DATABASE"], serverSelectionTimeoutMS=5000).drop_database(
-    os.environ["PRACTICEHUB_DATABASE_NAME"])
+MongoClient(os.environ["NOVA_DATABASE"], serverSelectionTimeoutMS=5000).drop_database(
+    os.environ["NOVA_DATABASE_NAME"])
 EOF
     rm -rf "$state"
 }
@@ -41,7 +41,7 @@ trap cleanup EXIT
 echo "== 1. reading $overlay"
 OVERLAY="$overlay" "$py" - <<'EOF'
 import os, tomllib
-from practicehub import pack as packmod
+from nova import pack as packmod
 
 ov = packmod.load(os.environ["OVERLAY"])
 own = tomllib.loads((ov.dir / "pack.toml").read_text())
@@ -67,11 +67,11 @@ for what, attr in (("type", "type_sources"), ("workflow", "workflow_sources"), (
         print(f"{what}s it replaces by id (the whole file, not merged): {', '.join(replaced)}")
 EOF
 
-echo "== 2. setting up a hub from it in the scratch database $PRACTICEHUB_DATABASE_NAME"
-"$py" -m practicehub.cli --state "$state" init --pack "$overlay" $demo
+echo "== 2. setting up a hub from it in the scratch database $NOVA_DATABASE_NAME"
+"$py" -m nova.cli --state "$state" init --pack "$overlay" $demo
 
 echo "== 3. agents work their inboxes once; the track is verified"
-"$py" -m practicehub.cli --state "$state" agents run --once
-"$py" -m practicehub.cli --state "$state" verify
+"$py" -m nova.cli --state "$state" agents run --once
+"$py" -m nova.cli --state "$state" verify
 
 echo "== the overlay sets up${demo:+, its demo runs} and the track verifies"

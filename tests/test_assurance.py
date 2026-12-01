@@ -18,7 +18,7 @@ from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the a
 from test_document_intake import _read
 from test_ledger import APPROVE, _no, _one
 from test_reports import FINAL, FS_SIGN, _print_shop, _subjects
-from practicehub.agents.runner import run_all_local
+from nova.agents.runner import run_all_local
 
 D = Decimal
 DECLARE = "I declare that I am independent of this client"

@@ -10,8 +10,8 @@ import pytest
 
 from conftest import M, item_for, snapshot_onto
 from test_web import call, server, token  # noqa: F401 - server is a fixture
-from practicehub import catalog, schema
-from practicehub.hub import Denied, Invalid, member_ref
+from nova import catalog, schema
+from nova.hub import Denied, Invalid, member_ref
 
 REPORT = "I report the findings of this audit"
 APPROVE = "I approve the outputs of this management review"
@@ -702,7 +702,7 @@ def test_inputs_named_that_are_not_a_review_s_topics_say_so_and_the_review_is_no
 
 # ------------------------------------------------------------------------------------------------ views
 def test_the_audits_view_shows_open_audits_their_findings_and_the_reviews(quality):
-    from practicehub import views
+    from nova import views
     hub = quality
     rana = M(hub, "rana")
     open_ref = _audit(hub)

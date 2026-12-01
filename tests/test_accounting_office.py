@@ -15,8 +15,8 @@ from decimal import ROUND_HALF_UP, Decimal
 import pytest
 
 from conftest import quiet, snapshot_hub
-from practicehub.agents.runner import run_all_local
-from practicehub.hub import Denied, Invalid
+from nova.agents.runner import run_all_local
+from nova.hub import Denied, Invalid
 
 PACK = "accounting-office"
 REVIEW = "I reviewed this return and it is ready for the client"
@@ -41,7 +41,7 @@ def _install_with_rates(hub):
 
 @pytest.fixture
 def firm(monkeypatch):
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     return snapshot_hub("accounting_office", PACK, _install_with_rates)
 
 
@@ -423,7 +423,7 @@ def test_a_return_that_was_assessed_is_not_started_again_and_its_page_does_not_o
     """Starting a return's workflow puts it back at the organizer, whatever state it was in. For last year's return,
     filed and assessed, that would open its figures to changes and walk it to a second filing: it is refused, for
     whoever asks, and the button is not on its page. A return still being gathered keeps its button."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     ethan, anne = firm.member("ethan"), firm.member("anne")
     cref = _client(firm)
     last = next(r for r in firm.records.search("T1Return", subject=cref, limit=None) if r["year"] == 2024)
@@ -499,7 +499,7 @@ def test_what_the_documents_agent_hands_to_people_is_work_the_office_administrat
 
 
 def test_the_demo_has_every_t1_state_and_work_in_each_person_s_inbox(monkeypatch):
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     hub = snapshot_hub("accounting_office_demo", PACK, lambda h: h.install(PACK, demo=True))
     states = {r["status"] for r in hub.records.search("T1Return", limit=None) if r["year"] == hub.engine.now().year - 1}
     # Kevin's slips are still missing after the reminder; Mei has the summary; Fatima's assessment differs
@@ -828,8 +828,8 @@ def test_the_reviewer_sees_each_line_and_signs_the_export_the_partner_keys_in(fi
     import csv
     import io
 
-    from practicehub import filetext
-    from practicehub.web.server import App
+    from nova import filetext
+    from nova.web.server import App
     rob = firm.member("rob")
     cref, ref = _in_review(firm)
     ret = firm.records.read(*ref.split("/", 1))
@@ -1010,7 +1010,7 @@ def test_filing_waits_for_the_client_s_authorisation_and_never_writes_it(firm):
 def test_the_client_s_authorisation_is_recorded_on_the_return_they_chose_and_no_other(firm):
     """With two years' returns waiting for the client, the portal offers each, and the one they approve is the one
     marked: the T183 binds to the return they read, never to the latest one waiting."""
-    from practicehub.portal import Portal
+    from nova.portal import Portal
     cref, ref = _in_review(firm)
     firm.move_record(firm.member("rob"), ref, "client-approval", {"review_notes": "Checked."}, signature=REVIEW)
     run_all_local(firm, log=quiet)
@@ -1077,7 +1077,7 @@ def _new_engagement(firm, *, status="acceptance"):
 def test_no_engagement_letter_goes_out_before_a_partner_accepts_it_for_the_firm(firm):
     """An engagement waits for a partner to accept it (independence, conflicts, competence), signed: until then no
     letter is written or sent and the client has nothing to sign. Accepting it says who did and when."""
-    from practicehub.portal import Portal
+    from nova.portal import Portal
     anne = firm.member("anne")
     cref, eref = _new_engagement(firm)
     eng = firm.records.read(*eref.split("/"))
@@ -1159,7 +1159,7 @@ def test_last_month_s_close_is_opened_only_on_a_bookkeeping_engagement_under_way
     """A month is closed for a client whose books the firm keeps: their bookkeeping engagement accepted, signed and
     active. One nobody has accepted yet is not offered "Open last month's close", and it is not started on it by
     hand: no close is made for that client, nor their chart copied. Once it is under way it is offered."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     anne, sophie = firm.member("anne"), firm.member("sophie")
     c = firm.create_record(sophie, "Business", {"name": "Driftwood Café", "email": "books@driftwood.example",
                                                 "business_type": "ccpc", "services": ["bookkeeping"],
@@ -1300,7 +1300,7 @@ def test_a_return_is_estimated_with_its_own_year_s_rates_and_a_year_with_none_go
 
 
 def test_an_upgrade_to_1_7_enters_the_rates_the_pack_had_in_its_code_once(monkeypatch):
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     hub = snapshot_hub("accounting_office_without_rates", PACK, lambda h: h.install(PACK))
     assert not hub.records.search("TaxRate", limit=None)  # a firm installing the pack enters its own
     hub.db.set_setting("pack_upgrades_done", [])  # as a hub on 1.6 has it
@@ -1410,13 +1410,13 @@ def test_an_overlay_s_own_kind_of_individual_is_filed_like_any_individual(firm):
     assert mod._first_name(jean, firm.is_a) == "Jean" and mod._kind(jean, firm.is_a) == "Individual"
     assert "self-employed" in firm.pack.summarize(jean, is_a=firm.is_a)
     assert firm.facts(jean)["age"] >= 50
-    from practicehub.portal import Portal
+    from nova.portal import Portal
     assert Portal(firm)._find("1970-05-05", jean["client_number"]) == ref
 
 
 def _numbers(firm, who, vid):
     """The view's widgets as ``who`` sees them, by title."""
-    from practicehub import views as viewmod
+    from nova import views as viewmod
     view = firm.view(vid)
     assert firm.check_view(view) == []
     return {w["title"]: w for w in viewmod.compute(firm, firm.member(who), view)}
@@ -1564,7 +1564,7 @@ def test_a_slip_photo_is_read_by_the_model_that_can_see_it_and_checked_against_t
     words from a picture, so the agent's model for pictures is shown it. It writes the slip's words as printed and
     reads the slip from them: an answer with no words is refused, and so is an amount that is not in them. What it
     wrote is the slip's text from then on."""
-    from practicehub.models import ModelGateway
+    from nova.models import ModelGateway
     mod = firm.pack.module
     _sees_without_reading(firm)
     cref = _signed_up(firm)
@@ -1632,7 +1632,7 @@ def test_a_photo_the_model_says_it_could_not_read_clearly_goes_to_a_person(firm)
     """gemma4, shown a blurred photo, wrote the slip's words and added a note of its own that the picture was blurry.
     What it wrote is not the document's words, and a reading it was unsure of is not one anyone can check: it is
     refused each time, the slip is not read, and it goes to a person, who sees the photo."""
-    from practicehub.models import ModelGateway
+    from nova.models import ModelGateway
     mod = firm.pack.module
     _sees_without_reading(firm)
     cref = _signed_up(firm)
@@ -1668,7 +1668,7 @@ def test_a_photo_s_reading_names_its_issuer_in_its_own_field(firm):
     expecting 'T5 · Scotiabank' does not count: the skill asks for the issuer of every document, an answer without one
     is refused, it reads the slip again, and the slip is filed with who issued it. Its answers written in the words
     are refused too."""
-    from practicehub.models import ModelGateway
+    from nova.models import ModelGateway
     mod = firm.pack.module
     assert next(o for o in firm.skill("slip-extract").output if o["name"] == "issuer").get("required")
     _sees_without_reading(firm)
@@ -1705,7 +1705,7 @@ def test_a_reading_the_slip_would_refuse_is_sent_back_to_the_agent(firm):
     """gemma4 read a T5 photo with -1.00 tax deducted (a T5 has none): the slip keeps its tax deducted at 0 or more,
     which the skill does not say. The answer is refused as it is given, with why, and the agent reads it again; the
     slip is filed, never left with a step done and its move failed."""
-    from practicehub.models import ModelGateway
+    from nova.models import ModelGateway
     mod = firm.pack.module
     _sees_without_reading(firm)
     cref = _signed_up(firm)
@@ -1740,7 +1740,7 @@ def test_a_t4_photo_is_read_by_the_reading_model_and_filed_when_its_boxes_hold_t
     client's. The words are the slip's text and its year, employer, amounts and boxes the answer, as read: the model
     is not asked them (one that copied them put box 44's amount in box 17), so what it would have written does not
     count. Its boxes hold together (each printed, CPP and EI as the 2025 rates give), so it is filed."""
-    from practicehub.models import ModelGateway
+    from nova.models import ModelGateway
     mod = firm.pack.module
     _answers_on_ollama(firm)
     cref = _signed_up(firm)
@@ -1770,8 +1770,8 @@ def test_a_scanned_t4_is_read_page_by_page_here_and_filed_when_its_boxes_hold_to
     of the file, here, and the reading model (GLM-OCR) reads it as it reads a photo: words, then the T4's boxes. The
     slip is filed from what was read, as for a photo; nothing of the scan goes to another model."""
     import zlib
-    from practicehub import filetext
-    from practicehub.models import ModelGateway
+    from nova import filetext
+    from nova.models import ModelGateway
     from test_scans import scanned_pdf
     _answers_on_ollama(firm)
     cref = _signed_up(firm)
@@ -1797,7 +1797,7 @@ def test_a_t4_photo_whose_boxes_do_not_hold_together_goes_to_a_person(firm):
     slip, but neither is what the 2025 rates give from its earnings: the answer is refused, with why, and the slip goes
     to a person at once, who reads the photo. Its boxes were read for the agent (by its reading model), so asking it
     again would only give the same boxes back. Nothing of it is filed."""
-    from practicehub.models import ModelGateway
+    from nova.models import ModelGateway
     mod = firm.pack.module
     _answers_on_ollama(firm)
     cref = _signed_up(firm)
@@ -1964,7 +1964,7 @@ def test_an_upgrade_to_1_10_proposes_the_reading_model_and_enters_the_cpp2_rates
     proposes the reading model the pack names, in the hub's name, and enters the CPP2 rates the pack knows, for the
     years the firm has none: until a policy owner approves the model, a photo is still shown to the model that sees
     it. A CPP2 rate the firm entered itself is left as it is."""
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     hub = snapshot_hub("accounting_office_without_rates", PACK, lambda h: h.install(PACK))
     mod = hub.pack.module
     kinds = {r["kind"] for r in mod.SEED_RATES}
@@ -2018,7 +2018,7 @@ def test_an_upgrade_to_1_12_proposes_the_agents_models_off_the_premises_and_noth
 def test_the_firm_s_pages_say_its_data_is_kept_in_canada_and_who_works_on_some_of_it_outside(firm):
     """The firm keeps its data in Canada (``data_residency``); its pack lists a model off the premises, so its
     pages say who works on some of its values, and where (never a file), instead of saying it stays in Canada."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     anne = firm.member("anne")
     app = App(firm, dev=False)
     req = {"me": anne, "query": {}, "path": "/settings/practice"}
@@ -2046,7 +2046,7 @@ def _docs_of(firm, cref):
 
 
 def test_the_firm_s_portal_takes_documents_as_pdfs_and_photos(firm):
-    from practicehub.portal import UPLOAD_FILE, Portal, check_config
+    from nova.portal import UPLOAD_FILE, Portal, check_config
     assert check_config(firm.pack) == []
     got = Portal(firm).public()["uploads"]
     assert [(u["id"], u["accept"], u["max_files"], u["max_bytes"]) for u in got] == [
@@ -2072,7 +2072,7 @@ def test_the_firm_s_portal_takes_documents_as_pdfs_and_photos(firm):
     (lambda u: u.update(notice="x" * 1201), "uploads.slips.notice"),
 ])
 def test_a_bad_upload_is_refused_with_a_clear_problem(firm, change, says):
-    from practicehub.portal import check_config
+    from nova.portal import check_config
     pack = _upload_pack(firm)
     change(pack.portal["uploads"]["slips"])
     problems = check_config(pack)
@@ -2083,7 +2083,7 @@ def test_an_upload_the_portal_s_member_may_not_write_or_whose_type_reads_nothing
     """What a person sends is written as the portal's member, and its type's own workflow takes it in: a type the
     member may not write, or one whose record sent would start no workflow, is refused before anyone sends a file."""
     import dataclasses
-    from practicehub.portal import Portal, check_config
+    from nova.portal import Portal, check_config
     pack = _upload_pack(firm)
     grants = {r: dict(g) for r, g in pack.grants.items()}
     grants["client-portal"]["write"] = [c for c in grants["client-portal"]["write"] if c != "client-documents"]
@@ -2100,7 +2100,7 @@ def test_each_file_a_client_sends_is_a_document_of_theirs_sorted_into_the_slips_
     portal's member, received from the portal today, its file as the hub read it from its bytes (not its name), and
     document-intake sorts each. The PDF's words say it is a T4, and the photo is one page: each is a slip of theirs,
     of the same file, which slip-intake takes in; the documents agent reads the PDF's."""
-    from practicehub.portal import Portal
+    from nova.portal import Portal
     mod = firm.pack.module
     cref = _signed_up(firm)
     before, slips = set(_docs_of(firm, cref)), set(_slips_of(firm, cref))
@@ -2133,7 +2133,7 @@ def test_each_file_a_client_sends_is_a_document_of_theirs_sorted_into_the_slips_
 def test_a_file_that_is_not_a_document_is_refused_by_its_bytes_and_then_nothing_is_kept(firm):
     """A file is what its own first bytes say, never its name: one that is not a PDF or a photo, or is too large,
     is refused by name, and then nothing sent with it is kept; nothing at all, or too many, is refused too."""
-    from practicehub.portal import UPLOAD_FILE, Portal
+    from nova.portal import UPLOAD_FILE, Portal
     mod = firm.pack.module
     cref = _signed_up(firm)
     p = Portal(firm)
@@ -2158,7 +2158,7 @@ def test_a_client_reads_what_is_done_with_what_they_send_once_and_again_once_it_
     outside Canada (the documents are not sent), and the portal says so before they first send a slip. Until they
     tick that they read it, nothing is kept; their tick is on the track, for that wording, and they are not asked
     again; once the firm rewords it (a reviewed upgrade of its pack), they are."""
-    from practicehub.portal import Portal
+    from nova.portal import Portal
     mod = firm.pack.module
     cref = _signed_up(firm)
     p = Portal(firm)
@@ -2192,7 +2192,7 @@ def test_a_client_reads_what_is_done_with_what_they_send_once_and_again_once_it_
 
 
 def _client_session(firm, cref, client="10.7.0.1"):
-    from practicehub.portal import Portal
+    from nova.portal import Portal
     p = Portal(firm, dev=True)
     rec = firm.records.read(*cref.split("/"))
     got = p.begin_sign_in(rec["birth_date"], rec["client_number"], client=client)
@@ -2201,7 +2201,7 @@ def _client_session(firm, cref, client="10.7.0.1"):
 
 
 def _firm_api(firm, op, data):
-    from practicehub.web.server import App
+    from nova.web.server import App
     tok = firm.issue_token(firm.member("sophie"), "client-portal", "portal process", scope="portal")
     status, _, body = App(firm, dev=True).handle("POST", f"/api/portal/{op}", {"authorization": f"Bearer {tok}"},
                                                  json.dumps(data).encode())
@@ -2244,8 +2244,8 @@ def test_a_client_sends_so_many_files_a_day_and_the_same_form_twice_is_one_answe
 
 
 def _firm_portal(firm):
-    from practicehub.web.portal_app import LocalClient, PortalApp
-    from practicehub.web.server import App
+    from nova.web.portal_app import LocalClient, PortalApp
+    from nova.web.server import App
     tok = firm.issue_token(firm.member("sophie"), "client-portal", "portal process", scope="portal")
     return PortalApp(LocalClient(App(firm, dev=True), tok), dev=True)
 
@@ -2338,8 +2338,8 @@ def test_only_files_a_signed_in_client_sends_from_the_portal_may_be_a_large_body
     import threading
     from http.server import ThreadingHTTPServer
     from test_portal import Browser
-    from practicehub.web.portal_app import MAX_FORM, UPLOAD_BODY
-    from practicehub.web.server import MAX_BODY, make_handler
+    from nova.web.portal_app import MAX_FORM, UPLOAD_BODY
+    from nova.web.server import MAX_BODY, make_handler
     cref = _signed_up(firm)
     app = _firm_portal(firm)
     b = Browser(app)

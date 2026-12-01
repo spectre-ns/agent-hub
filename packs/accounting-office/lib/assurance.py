@@ -417,7 +417,7 @@ def act_report_draft(engine, run, step, params, actor):
 
 
 def _report_pdf(hub, actor, f: dict) -> dict:
-    from practicehub import pdf
+    from nova import pdf
     client = pack._ref(f.get("client"))
     name = lib.reports._client_name(hub, client)
     fs = pack._read(hub, f.get("statements")) or {}

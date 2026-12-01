@@ -8,7 +8,7 @@ record = "Enquiry"
 
 # The Enquiry type names this workflow: an enquiry made by hand, through the portal's enquiry form, or by the
 # crm-enquiry-in workflow (an event from the practice's website) starts it, and its status is this work's position.
-# Written as the enquiry's states and the edges between them (practicehub/states.py). The agent only suggests: what it
+# Written as the enquiry's states and the edges between them (nova/states.py). The agent only suggests: what it
 # read is written on the enquiry for the person who answers it, and it decides nothing. Spam is a suggestion: only a
 # person marks it lost. Lost is a move by hand, open from every stage before the end to the person whose work it is
 # then (moves = ["lost"]; never the agent's); it ends the work.

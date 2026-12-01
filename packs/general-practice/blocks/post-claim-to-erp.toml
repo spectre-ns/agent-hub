@@ -6,7 +6,7 @@ target = "erpnext/claim"
 summary = """
 Sends a submitted claim to the back-office engine (for example a flow that writes a Sales Invoice in ERPNext) and
 records the reference it returns. The hub stays the system of record for the work; the back office for the money.
-Set PRACTICEHUB_ENGINE_WEBHOOK_URL to switch it on.
+Set NOVA_ENGINE_WEBHOOK_URL to switch it on.
 """
 
 [[input]]

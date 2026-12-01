@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from practicehub import backends
+from nova import backends
 
 _spec = importlib.util.spec_from_file_location("dev_engine",
                                                Path(__file__).resolve().parent.parent / "scripts" / "dev-engine.py")

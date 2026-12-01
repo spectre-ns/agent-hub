@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from conftest import M
-from practicehub.hub import Denied, Invalid
-from practicehub.web.server import App
+from nova.hub import Denied, Invalid
+from nova.web.server import App
 from test_rules import _ellen_and_her_result, _lockbox
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -19,7 +19,7 @@ def test_every_file_the_core_reads_from_beside_its_code_is_installed_with_it():
     """The image runs the installed package, not the source: a file that is not Python is installed only when
     pyproject.toml declares it as package data. Without its base types the hub cannot be set up."""
     declared = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
-    files = [p for p in (ROOT / "practicehub").rglob("*") if p.is_file() and p.suffix not in (".py", ".pyc")]
+    files = [p for p in (ROOT / "nova").rglob("*") if p.is_file() and p.suffix not in (".py", ".pyc")]
     assert {p.name for p in files} >= {"Booking.toml", "Restriction.toml", "Subject.toml"}
     for p in files:
         package = ".".join(p.parent.relative_to(ROOT).parts)
@@ -145,7 +145,7 @@ def test_a_directive_keeps_a_restricted_files_hash_from_opening_it_elsewhere(hub
 
 
 def test_a_files_hash_is_on_the_track_only_for_those_who_read_what_it_was_added_for(hub):
-    from practicehub.visibility import Viewer
+    from nova.visibility import Viewer
     _, _, blob = _a_file_on_ellens_result(hub)
     added = [e for e in hub.db.events.find({"action": "file.added"}) if e["subject"] == f"file:{blob}"]
     assert added
@@ -169,8 +169,8 @@ def test_an_answer_is_not_taken_unchecked_while_the_code_that_checks_it_waits_fo
     is not run until two policy owners have reviewed and upgraded it. Meanwhile its guards fail closed, as its
     actions do: the guarded step takes no answer, and work that code never checked goes on."""
     import shutil
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     copy = tmp_path / "packs" / "accounting"
     shutil.copytree(ROOT / "tests" / "packs" / "accounting", copy, ignore=shutil.ignore_patterns("__pycache__"))
     code = copy / "pack.py"
@@ -219,7 +219,7 @@ def test_an_agent_changes_records_only_through_the_work_it_is_given(hub):
     the work it is given. Its roles' write grants are the same as a person's in that role (the billing agent holds
     the billing role, as Sam does), so a write outside any work would have none of those limits: there is none,
     unless its approved profile allows direct writes."""
-    from practicehub import mcp
+    from nova import mcp
     body, charge = _sams_charge(hub)
     agent = M(hub, "billing-agent")
     assert hub.can(agent, "writer", "data_class:billing") and not agent["profile"].get("direct_writes")
@@ -265,7 +265,7 @@ def test_an_event_a_workflow_refuses_to_start_on_reaches_the_escalation_role(hub
     """An event from outside (a lab feed) that the listening workflow's start form refuses started nothing: the
     sender gets the refusal, and so that the result is not lost with it, the escalation role is told at once. What
     was wrong is on the track for those who read what the event carries, not in the notice."""
-    from practicehub.visibility import Viewer
+    from nova.visibility import Viewer
     ref, _ = _ellen_and_her_result(hub)
     before = {i["id"] for i in hub.db.items.find({"kind": "notice"})}
     with pytest.raises(Invalid) as refusal:
@@ -283,7 +283,7 @@ def test_an_event_a_workflow_refuses_to_start_on_reaches_the_escalation_role(hub
 
 
 def test_an_event_sent_again_for_work_already_open_raises_no_alarm(hub):
-    from practicehub.hub import Conflict
+    from nova.hub import Conflict
     ref, obs = _ellen_and_her_result(hub)
     data = {"test": "Potassium", "value": "5.6", "unit": "mmol/L", "range": "3.5-5.0", "flag": "abnormal",
             "observation": obs}

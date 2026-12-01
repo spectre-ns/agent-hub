@@ -4,9 +4,9 @@ The portal lets the people a practice serves book online and send the practice d
 the internet. The staff hub stays inside.
 
 The portal process has no database and none of the hub's secrets. It does not hold the MongoDB URI or
-`PRACTICEHUB_SECRET`. It talks to the hub over a private link, acting as the `[portal] member` service (`portal` in
+`NOVA_SECRET`. It talks to the hub over a private link, acting as the `[portal] member` service (`portal` in
 the clinic pack), with a token whose scope is `portal`. That token opens the hub's `/api/portal/` and nothing else,
-and no other token opens `/api/portal/`. Everything the portal does is kept on the hub, in `practicehub/portal.py`:
+and no other token opens `/api/portal/`. Everything the portal does is kept on the hub, in `nova/portal.py`:
 the codes, the sessions, the counts, the answers to forms, the bookings and the track. The portal keeps the
 session the hub gave in the person's cookie, without reading it.
 
@@ -22,9 +22,9 @@ browser ──TLS──> nginx ──> portal serve (127.0.0.1:8210) ──priva
 Run these two steps on one machine:
 
 ```sh
-practicehub serve --dev                                   # the hub, http://127.0.0.1:8200/
-practicehub token portal --as jo --portal > portal.token  # once: the portal member's token (jo is its sponsor)
-practicehub portal serve --dev --token-file portal.token  # the portal, http://127.0.0.1:8210/
+nova serve --dev                                   # the hub, http://127.0.0.1:8200/
+nova token portal --as jo --portal > portal.token  # once: the portal member's token (jo is its sponsor)
+nova portal serve --dev --token-file portal.token  # the portal, http://127.0.0.1:8210/
 ```
 
 A dev portal shows the sign-in code on screen, marked dev-only, because nothing sends it. It only listens on this
@@ -35,11 +35,11 @@ put behind a proxy by mistake. It works only with a dev hub: the hub gives the c
 ### For real
 
 The hub's private listener should be reachable only from the portal's host, over a private network or a WireGuard
-link. Set the token in `PRACTICEHUB_PORTAL_TOKEN`, or give its file with `--token-file`:
+link. Set the token in `NOVA_PORTAL_TOKEN`, or give its file with `--token-file`:
 
 ```sh
-PRACTICEHUB_PORTAL_TOKEN=$(cat /etc/practicehub/portal.token) \
-  practicehub portal serve --hub http://10.0.0.2:8200 --public-origin https://book.example.ca
+NOVA_PORTAL_TOKEN=$(cat /etc/nova/portal.token) \
+  nova portal serve --hub http://10.0.0.2:8200 --public-origin https://book.example.ca
 ```
 
 The portal checks the hub at start. It refuses to start if the hub refuses its token or the portal is closed (see
@@ -119,7 +119,7 @@ details, intake, messages and visits, and reads no clinical record. It makes onl
   `crm-enquiry` gives an agent to read and a person to answer.
 
 The code makes and cancels bookings in exactly one place each: `Portal._book` and `Portal._cancel` in
-`practicehub/portal.py`.
+`nova/portal.py`.
 
 What a person sees of a booking is when it is, with whom, the kind in the portal's words, and the state in the
 lifecycle's words. They never see why.
@@ -148,7 +148,7 @@ lifecycle's words. They never see why.
    - All sign-ins and registrations together are capped at `[portal] per_minute` (default 60). Past that, everyone
      is told to try again in a minute.
 
-`practicehub tick`, and the clock in `practicehub serve`, sweep spent codes (their messages withdrawn), ended
+`nova tick`, and the clock in `nova serve`, sweep spent codes (their messages withdrawn), ended
 sessions, old counts and old form answers.
 
 **No message provider is connected.** Codes wait on the outbox, so a real portal works only once a connector
@@ -193,7 +193,7 @@ The hub's `/api/portal/` answers 503, and the portal shows "Online booking is cl
 - **A workflow the portal starts is not an active definition of the hub's**, or the definition in force no longer
   screens what the kind asks.
 
-`[portal]` is one of the pack's pinned settings. A change to it on an existing hub waits for `practicehub pack
+`[portal]` is one of the pack's pinned settings. A change to it on an existing hub waits for `nova pack
 review` and `pack upgrade` by two policy owners, like any other pack setting. A hub that pinned its settings before
 `[portal]` was a setting takes it from disk only if the files are exactly the ones put into force. Otherwise it
 starts with no portal until the upgrade.
@@ -201,7 +201,7 @@ starts with no portal until the upgrade.
 ## `[portal]` in the pack
 
 It is checked when the pack loads, and a mistake stops the load with a clear problem
-(`practicehub/portal.py: check_config`). Modules may add kinds under `[portal.kinds]` and uploads under
+(`nova/portal.py: check_config`). Modules may add kinds under `[portal.kinds]` and uploads under
 `[portal.uploads]`.
 
 | Key | |
@@ -407,7 +407,7 @@ crm module's `enquiry-intake`. Until then it is not listed and `/ask/<id>` is no
 **Its sponsor reaches as far.** The portal member's sponsor issues its token, so they must reach what it writes.
 The office administrator who sponsors it in the accounting office does not reach enquiries. A member admin names a
 relationship manager as its sponsor first, and that person issues the portal's token
-(`practicehub token client-portal --as <them> --portal`). The crm module's demo names one.
+(`nova token client-portal --as <them> --portal`). The crm module's demo names one.
 
 **What is kept.** Each field is trimmed: a line to 200 characters, a text to 4,000, control characters removed. An
 empty required field, or a choice that is not offered, is refused with the problem on the page, and what they wrote

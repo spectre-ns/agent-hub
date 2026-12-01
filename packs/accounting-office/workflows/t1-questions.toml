@@ -209,7 +209,7 @@ label = "Split pension income with a spouse"
 type = "choice"
 choices = ["no", "yes"]
 
-# Written as states and edges (see practicehub/states.py). A client has no state field: the run keeps where it is.
+# Written as states and edges (see nova/states.py). A client has no state field: the run keeps where it is.
 # The answers are written at once; answers the hub could not write (the return is not theirs, or not gathering any
 # more) go to the office.
 [start]

@@ -15,8 +15,8 @@ from conftest import quiet
 from test_accounting_office import IMPORTER, T4, _run_on, _signed_up, _the_return
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 from test_document_intake import _read, _send
-from practicehub.agents.runner import run_all_local
-from practicehub.portal import Portal
+from nova.agents.runner import run_all_local
+from nova.portal import Portal
 
 PACK_DIR = Path(__file__).resolve().parent.parent / "packs" / "accounting-office"
 # a TD-style export: no headings; date, words, money out, money in, balance; newest last
@@ -134,7 +134,7 @@ def test_answers_go_to_the_office_for_a_return_no_longer_gathering_and_never_to_
     """Answers for a return of theirs that is no longer gathering (last year's, assessed) are not written: the office
     looks at them. A return of another client's is refused when the questions are started, whoever sends it."""
     import pytest
-    from practicehub.hub import Invalid
+    from nova.hub import Invalid
     cref = _signed_up(firm)
     old = next(r for r in firm.records.search("T1Return", subject=cref, limit=None) if r["year"] == 2024)
     run = _questions(firm, cref, f"T1Return/{old['id']}", marital_status="married")

@@ -1,9 +1,9 @@
-"""A workflow written as its record's states and the edges between them (practicehub/states.py): people choose the
+"""A workflow written as its record's states and the edges between them (nova/states.py): people choose the
 edge, never the state; an edge's condition says whether it is offered; automations run on the edge and may divert
 the record; an automated state leaves by the first edge whose condition holds."""
 import pytest
 
-from practicehub import workflows as wfmod
+from nova import workflows as wfmod
 
 HEAD = '''id = "w"
 title = "W"
@@ -312,11 +312,11 @@ def test_the_hubs_own_workflows_are_written_as_workflows_that_only_act(hub):
     """The homes of the hub's own notices (an event no workflow took, an emergency access, a member's account, a
     change waiting for approval, a mention) are about no record type: each is a workflow that only acts, read by
     the same rules as any workflow, with the one step its notices are about. None is a list of steps."""
-    from practicehub.credentials import ACCOUNT_SOURCE, ACCOUNT_WORKFLOW
-    from practicehub.engine import UNHANDLED_SOURCE, UNHANDLED_WORKFLOW
-    from practicehub.hub import APPROVAL_SOURCE, APPROVAL_WORKFLOW
-    from practicehub.mentions import MENTION_SOURCE, MENTION_WORKFLOW
-    from practicehub.restrictions import OVERRIDE_SOURCE, OVERRIDE_WORKFLOW
+    from nova.credentials import ACCOUNT_SOURCE, ACCOUNT_WORKFLOW
+    from nova.engine import UNHANDLED_SOURCE, UNHANDLED_WORKFLOW
+    from nova.hub import APPROVAL_SOURCE, APPROVAL_WORKFLOW
+    from nova.mentions import MENTION_SOURCE, MENTION_WORKFLOW
+    from nova.restrictions import OVERRIDE_SOURCE, OVERRIDE_WORKFLOW
     homes = {UNHANDLED_WORKFLOW: (UNHANDLED_SOURCE, "look"), OVERRIDE_WORKFLOW: (OVERRIDE_SOURCE, "review"),
              ACCOUNT_WORKFLOW: (ACCOUNT_SOURCE, "look"), APPROVAL_WORKFLOW: (APPROVAL_SOURCE, "look"),
              MENTION_WORKFLOW: (MENTION_SOURCE, "look")}
@@ -363,7 +363,7 @@ def test_an_id_with_a_double_dash_is_the_workflows_own_to_make():
 def test_do_that_is_not_a_list_of_automations_is_a_problem_said_in_words():
     """A file is read from anywhere (the editor, an import): whatever stands where an edge's automations go, the
     answer is a problem in words, never an error of the hub's own."""
-    from practicehub.states import compile_states
+    from nova.states import compile_states
     for doc, where in (({"start": {"to": "a"}, "state": [{"id": "a"}], "edge": [{"id": "e", "from": "a", "to": "a",
                                                                                  "do": 5}]}, "edge e"),
                        ({"start": {"to": "a", "do": "x"}, "state": [{"id": "a"}]}, "start")):

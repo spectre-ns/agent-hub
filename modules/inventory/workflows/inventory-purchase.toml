@@ -7,7 +7,7 @@ Goods receipts against its lines count what comes in: it completes when every li
 record = "PurchaseOrder"
 
 # The PurchaseOrder type names this workflow: making an order starts it, and its status is this work's position.
-# Written as the order's states and the edges between them (practicehub/states.py), listed in the order a pass goes
+# Written as the order's states and the edges between them (nova/states.py), listed in the order a pass goes
 # through them. Sent back (refused by the check, not approved, or its supplier lapsed before it was placed), it goes
 # to draft, which ends the pass; the next run walks it again. Below the regulated level an order needs no approval:
 # checked, it is ready to place.

@@ -5,7 +5,7 @@ general-practice pack's: a renewal request, a lab result, a patient's question, 
 privacy directive."""
 import pytest
 
-from practicehub.hub import Denied, Invalid
+from nova.hub import Denied, Invalid
 from tests.conftest import M, item_for, quiet, run_all_local, run_of
 
 
@@ -237,7 +237,7 @@ def test_a_result_the_lab_files_starts_its_review_and_the_lab_still_corrects_it(
 
 
 def test_a_result_named_for_another_patient_is_refused(hub):
-    from practicehub.hub import Invalid
+    from nova.hub import Invalid
     other = next(p for p in hub.records.search("Patient", limit=None) if p["name"][0]["family"] != "MacLeod")
     ref = _lab_obs(hub, f"Patient/{other['id']}")
     with pytest.raises(Invalid) as refused:
@@ -438,7 +438,7 @@ def test_a_physician_takes_over_a_late_critical_call_from_its_notice(hub):
     goes overdue. The physician's notice offers Take it over first (Acknowledge second), and it hands them the call."""
     from datetime import datetime, timezone
 
-    from practicehub.web.server import App, Redirect
+    from nova.web.server import App, Redirect
     run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub),
                            inputs={"test": "Potassium", "value": "6.9", "unit": "mmol/L", "range": "3.5-5.0",
                                    "flag": "critical"})
@@ -495,7 +495,7 @@ def test_a_patients_message_is_filed_and_walked_from_received_to_closed(hub):
 def test_a_new_question_is_its_own_message_but_the_same_one_twice_is_one(hub):
     """A second question while the first waits is its own message and run, screened like any (an urgent one is
     never refused or folded in); only the same words sent twice a moment ago are refused, naming the first."""
-    from practicehub.hub import Duplicate
+    from nova.hub import Duplicate
     jo, pat = M(hub, "jo"), _pat(hub)
     first = hub.engine.start(jo, "patient-question", record=pat, inputs={"question": "Can I book a physical?"})
     with pytest.raises(Duplicate) as exc:
@@ -505,7 +505,7 @@ def test_a_new_question_is_its_own_message_but_the_same_one_twice_is_one(hub):
         "question": "Crushing chest pain since this morning"})["id"])
     assert urgent["record"] != hub.engine.run(first["id"])["record"] and urgent["ctx"]["screen"]["red_flag"] is True
     # the patient's chart shows every open message, the urgent one marked as such
-    from practicehub.web.server import App
+    from nova.web.server import App
     app = App(hub, dev=False)
     noor = M(hub, "noor")
     app._local.me = noor

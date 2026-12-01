@@ -4,7 +4,7 @@ A pack is a directory that makes a hub a particular kind of practice: a family c
 an accountancy. `packs/general-practice` is the full example. `tests/packs/accounting` is a minimal one, about 300
 lines in all.
 
-[Customizing Practice Hub](customizing.md) says when to write a pack, and when an overlay (your own practice on a
+[Customizing Nova](customizing.md) says when to write a pack, and when an overlay (your own practice on a
 pack that ships, `base = "<pack>"`) or a module is enough.
 
 ```
@@ -17,8 +17,8 @@ pack.py            optional Python: summaries, registration, actions, providers,
 lib/*.py           optional, with pack.py: more of its code, a module a file
 ```
 
-Install a pack with `practicehub init --pack <name or path>`. Packs are looked up in `packs/`, or in
-`$PRACTICEHUB_PACKS`.
+Install a pack with `nova init --pack <name or path>`. Packs are looked up in `packs/`, or in
+`$NOVA_PACKS`.
 
 ## pack.toml
 
@@ -76,7 +76,7 @@ roles = ["preparer"]
 profile = { model = "litellm/firm-local", max_risk = "medium", skills = ["return-prep"] }
 ```
 
-An agent that names no `model` is given the hub's default when it is installed: `PRACTICEHUB_DEFAULT_MODEL`, else
+An agent that names no `model` is given the hub's default when it is installed: `NOVA_DEFAULT_MODEL`, else
 `ollama/qwen3.5:4b`, a local model through Ollama (`OLLAMA_URL`). It is written into the agent's profile, so a
 later change of the default moves no agent. `model = "standin"` answers from the pack's `STANDINS`, with no model.
 `vision_model` names the model a picture is shown to, and `reading_model` the one a picture is read with first
@@ -93,7 +93,7 @@ Some models send what they are given off the premises:
 
 An agent uses one only when both of these hold:
 
-1. The hub's server allows it: `PRACTICEHUB_ALLOW_EXTERNAL_MODELS=1`.
+1. The hub's server allows it: `NOVA_ALLOW_EXTERNAL_MODELS=1`.
 2. The practice's pack lists it for that agent:
 
 ```toml
@@ -163,7 +163,7 @@ that let it do its job. A scheduling agent needs demographics and appointments, 
 ## Record types
 
 `types/*.toml` holds the first version of each record type: its fields, lifecycle, screens and signatures. The whole
-language is in the docstring of `practicehub/schema.py`. A type's records are keyed in it:
+language is in the docstring of `nova/schema.py`. A type's records are keyed in it:
 
 ```toml
 id = "T1Return"

@@ -14,7 +14,7 @@ read its pages on the premises. A document the agent cannot sort goes to the off
 [trigger]
 starters = ["partner", "manager", "senior", "staff", "bookkeeper", "admin", "client-portal"]
 
-# Written as the document's states and the edges between them (see practicehub/states.py). Received, it is checked
+# Written as the document's states and the edges between them (see nova/states.py). Received, it is checked
 # (t1.document_check, in code): a file already on file goes no further, and one whose pages say what they are is
 # sorted then and there. The rest (a scan of several pages, a PDF whose words leave it unsure) is sorted by the
 # documents agent; one it cannot read here (pages of words and pages that are pictures, too long, locked) by a

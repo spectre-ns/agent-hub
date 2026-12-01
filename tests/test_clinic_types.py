@@ -8,9 +8,9 @@ from http.server import ThreadingHTTPServer
 import pytest
 
 from conftest import snapshot_hub
-from practicehub import workflows as wfmod
-from practicehub import schema
-from practicehub.web.server import App, make_handler
+from nova import workflows as wfmod
+from nova import schema
+from nova.web.server import App, make_handler
 from test_web import call, token
 
 WHEN = "2026-11-20T09:30"
@@ -71,8 +71,8 @@ OWNED = {"AllergyIntolerance": "Patient", "Consent": "Patient", "Condition": "Pa
 @pytest.fixture
 def clinic(monkeypatch):
     """The clinic pack with its team and no demo data: one patient, and a server."""
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
-    monkeypatch.delenv("PRACTICEHUB_ALLOW_EXTERNAL_MODELS", raising=False)
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
+    monkeypatch.delenv("NOVA_ALLOW_EXTERNAL_MODELS", raising=False)
     def build(hub):
         hub.install("general-practice", demo=False)
         pat = hub.records.create("Patient", {"name": [{"given": ["Ellen"], "family": "MacLeod"}],
@@ -168,7 +168,7 @@ def test_a_reference_inside_a_list_is_a_picker(clinic, rtype, name):
 
 def test_a_person_starts_a_record_where_its_lifecycle_starts(clinic):
     hub, base, patient, visit = clinic
-    from practicehub.hub import Invalid
+    from nova.hub import Invalid
     with pytest.raises(Invalid, match="starts as 'received'"):
         hub.create_record(hub.member("dr-amara"), "Observation",
                           {"status": "final", "review": "closed", "subject": {"reference": patient},
@@ -189,7 +189,7 @@ def test_no_one_finishes_a_visit_in_progress_by_hand(clinic):
     """A visit in progress ends when its note is signed (visit documentation), not by a person setting the status:
     the lifecycle move is the workflow's, for every person, a physician as much as a nurse."""
     hub, base, patient, visit = clinic
-    from practicehub.hub import Invalid
+    from nova.hub import Invalid
     noor = hub.member("noor")
     visit = hub.create_record(noor, "Encounter", {"subject": {"reference": patient}, "plannedStartDate": WHEN})
     ref = f"Encounter/{visit['id']}"
@@ -231,7 +231,7 @@ def test_a_reference_inside_a_list_is_edited_in_place_and_read_as_a_link(clinic)
 def test_a_nested_picker_past_the_list_is_typed_and_found_when_saved(clinic, monkeypatch):
     """Past PICK records a nested reference is a search box: a typed name is found on save, and a name two records
     share is refused, not guessed."""
-    from practicehub.web import records_pages
+    from nova.web import records_pages
     hub, base, patient, visit = clinic
     monkeypatch.setattr(records_pages, "PICK", 3)
     mk = lambda med: hub.records.create("MedicationRequest", {

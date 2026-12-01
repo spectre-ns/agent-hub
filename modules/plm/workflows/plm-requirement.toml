@@ -7,7 +7,7 @@ on its own."""
 record = "Requirement"
 
 # The Requirement type names this workflow: a requirement in draft or in review is walked by it, and its status is
-# this work's position. Written as the requirement's states and the edges between them (practicehub/states.py), listed
+# this work's position. Written as the requirement's states and the edges between them (nova/states.py), listed
 # in the order a revision goes through them. Returned, it goes back to draft, which ends the pass; the next run walks
 # it again, and who wrote it still does not approve it. Approved or verified, nothing walks it: a change order holding
 # it starts this again from draft, and a verification moves it between approved and verified.

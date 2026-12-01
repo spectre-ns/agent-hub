@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from conftest import M, item_for, snapshot_onto
-from practicehub.hub import Denied, Invalid
+from nova.hub import Denied, Invalid
 from test_module_workflows import install, items_of, open_run, runs, step_state
 
 READ = "I have read and understood this document"
@@ -101,7 +101,7 @@ def test_a_revision_coming_into_force_asks_each_person_it_names_and_never_an_age
 def test_the_documents_page_says_who_was_asked_in_the_modules_words_and_links_each_training_record(dms):
     """The approve move's block on the document says what asking did, in the action's own words, and lists each
     training record it made, linked: not only "done"."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     hub = dms
     rana = M(hub, "rana")
     ref = _in_force(hub, "Cold chain", ["billing", "noor"])
@@ -128,8 +128,8 @@ def test_a_document_says_how_long_its_readers_have(dms):
 def test_a_reading_is_due_by_its_training_records_due_date(dms):
     """The reading's work is due when its record says (dms-training's read: ``due = "{{record.due_on}}"``), at the end
     of that day in the practice: Your work and the record's page show when it is due, and that it is late after."""
-    from practicehub import clock
-    from practicehub import workflows as wfmod
+    from nova import clock
+    from nova import workflows as wfmod
     hub = dms
     ref = _in_force(hub, "Spill kit", ["noor"], training_days=7)
     rec = _one(hub, ref, "noor")
@@ -166,7 +166,7 @@ def test_a_first_issue_is_revision_0_on_the_document_as_on_its_training_records(
     its page says "Revision 0", never that its revision is not filled in, beside training records titled "revision 0".
     One whose revision was given keeps it."""
     import re
-    from practicehub.web.server import App
+    from nova.web.server import App
     hub = dms
     rana = M(hub, "rana")
     ref = _in_force(hub, "Eyewash", ["noor"])
@@ -192,8 +192,8 @@ def test_no_page_offers_new_training_record_since_document_control_makes_them(dm
     """A training record's check names its document, revision and reader, all document control's: no page offers
     New or Create for one (the document's training list, the list, Create's pick, MCP), and its address says why
     instead of opening an empty form that Create refuses."""
-    from practicehub import mcp
-    from practicehub.web.server import App
+    from nova import mcp
+    from nova.web.server import App
     hub, rana = dms, M(dms, "rana")
     ref = _in_force(hub, "Fridge log", ["noor"])
     app = App(hub, dev=False)
@@ -294,7 +294,7 @@ def test_a_new_revision_withdraws_what_was_not_read_and_asks_everyone_to_read_it
     hub.engine.tick(_morning(hub, 1))
     assert {w: len(rows) for w, rows in _trainings(hub, ref, revision=1).items()} == {"sam": 1, "noor": 1}
     # the Training view says what the withdrawn one came to, and shows no due date for it as if it were still owed
-    from practicehub import views as viewmod
+    from nova import views as viewmod
     w = {x["title"]: x for x in viewmod.compute(hub, rana, hub.view("dms-training"))}
     table = w["Training records, by document"]
     assert "due_on" not in [c["path"] for c in table["columns"]]
@@ -443,7 +443,7 @@ def test_the_training_view_shows_what_is_still_to_read_by_person_document_and_ro
     hub = dms
     ref = _in_force(hub, "Masks", ["billing", "noor"])
     hub.sign_record(M(hub, "noor"), ref, READ)
-    from practicehub import views as viewmod
+    from nova import views as viewmod
     w = {x["title"]: x for x in viewmod.compute(hub, M(hub, "rana"), hub.view("dms-training"))}
     assert w["Still to read"]["total"] == 1 and w["Overdue"]["total"] == 0   # sam's; noor read it
     assert w["Still to read, by role"]["counts"] == {"Billing": 1}

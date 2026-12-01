@@ -6,7 +6,7 @@ are verified; failed, those it had verified are approved (unverified) again; or 
 record = "Verification"
 
 # The Verification type names this workflow: a verification planned or executed is walked by it, and its status is
-# this work's position. Written as the verification's states and the edges between them (practicehub/states.py),
+# this work's position. Written as the verification's states and the edges between them (nova/states.py),
 # listed in the order a run of it goes through them. Sent back to be run again, it goes back to planned, which ends the
 # pass; the next run walks it again, and whoever ran it still does not review it.
 

@@ -8,7 +8,7 @@ action linked when one was opened."""
 record = "Nonconformance"
 
 # The Nonconformance type names this workflow: making one starts it, and its status is this work's position. Written
-# as its states and the edges between them (practicehub/states.py), listed in the order a pass goes through them. Its
+# as its states and the edges between them (nova/states.py), listed in the order a pass goes through them. Its
 # stock changes only by posted stock moves that name it as their authority (inventory.nc-contain, inventory.nc-dispose,
 # inventory.nc-close): under a policy that asks for one (nc_required), the only way held stock leaves quarantine. A
 # disposition that cannot be carried out (the stock changed since, a lot expired, no place to release it into) sends it

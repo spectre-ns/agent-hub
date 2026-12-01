@@ -8,7 +8,7 @@ never edited. A wrong one is voided, with the reason, and the receipt counts its
 record = "TestResult"
 
 # The TestResult type names this workflow: recording a result starts it, and voiding one starts it once more (the lot
-# is counted without it). Written as the result's states and the edges between them (practicehub/states.py). A result
+# is counted without it). Written as the result's states and the edges between them (nova/states.py). A result
 # that cannot be judged as it is (no value, a test of another part, its evidence missing, its equipment out of service
 # or out of calibration) waits in entered with the reason; recording it again walks the edge.
 

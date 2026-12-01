@@ -7,10 +7,10 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from conftest import M
-from practicehub import analytics
-from practicehub.engine import _item_doc
-from practicehub.hub import Denied
-from practicehub.web.server import App
+from nova import analytics
+from nova.engine import _item_doc
+from nova.hub import Denied
+from nova.web.server import App
 
 WF = "new-patient-intake"  # its steps: review ("Check the paperwork"), then the accept gate
 
@@ -122,7 +122,7 @@ def test_only_a_policy_owner_sees_it(seeded):
     with pytest.raises(Denied):
         analytics.report(hub, M(hub, "jo"))
     app = App(hub, dev=True)
-    jo, rana = {"cookie": "ph_as=jo"}, {"cookie": "ph_as=rana"}
+    jo, rana = {"cookie": "nova_as=jo"}, {"cookie": "nova_as=rana"}
     for path in ("/settings/analytics", "/api/analytics"):
         code, _, body = app.handle("GET", path, jo, b"")
         assert code == 403 and b"Check the paperwork" not in body
@@ -135,7 +135,7 @@ def test_only_a_policy_owner_sees_it(seeded):
 def test_the_page_shows_the_bottleneck_and_nothing_about_anyone(seeded):
     hub, patient, _ = seeded
     app = App(hub, dev=True)
-    rana = {"cookie": "ph_as=rana"}
+    rana = {"cookie": "nova_as=rana"}
     code, _, body = app.handle("GET", "/settings/analytics?days=30", rana, b"")
     page = body.decode()
     assert code == 200

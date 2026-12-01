@@ -12,7 +12,7 @@ agent, from what was read of it alone, and the return counts it. A receipt of a 
 [trigger]
 starters = ["partner", "manager", "senior", "staff", "bookkeeper", "admin", "client-portal"]
 
-# Written as the receipt's states and the edges between them (see practicehub/states.py). Received, the documents agent
+# Written as the receipt's states and the edges between them (see nova/states.py). Received, the documents agent
 # reads it (or a person records what it says, on its page). Read, it is checked (t1.receipt_check, in code): a client
 # with no business or rental keeps it; one a statement's line already is, is that line's. Otherwise the bookkeeping
 # agent places it, shown only what was read of it (the check's fields, each named): the receipt is a client's document,

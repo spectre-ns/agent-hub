@@ -32,7 +32,7 @@ help = "what they want withheld (a result, their mental-health notes, everything
 
 # ---------------------------------------------------------------------------------------------------------------
 # Written as the directive's states (where it stops, and the work done there) and the edges between them (what the
-# privacy officer chose, with the automations that run on the way). See practicehub/states.py.
+# privacy officer chose, with the automations that run on the way). See nova/states.py.
 
 [start]
 to = "requested"

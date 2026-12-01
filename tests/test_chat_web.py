@@ -5,9 +5,9 @@ import json
 import time
 from datetime import datetime, timedelta, timezone
 
-from practicehub.chat import chat_of
-from practicehub.models import ModelGateway
-from practicehub.web.server import App
+from nova.chat import chat_of
+from nova.models import ModelGateway
+from nova.web.server import App
 from test_portal import Browser, _sign_in, person, portal_app
 from test_rules import _ellen_and_her_result
 from test_web import token
@@ -98,7 +98,7 @@ def test_another_person_s_chat_is_not_found_and_an_agent_has_none(hub):
 def test_a_turn_being_answered_says_so_however_long_its_model_takes(hub, monkeypatch):
     """A model has no time limit, so a long turn is not a dead one: while a turn is answered, its chat's busy mark
     is renewed, and only a turn whose machine stopped renewing it is taken to have died."""
-    from practicehub import chat as chatmod
+    from nova import chat as chatmod
     monkeypatch.setattr(chatmod, "BEAT_SECONDS", 0.05)
     beats = []
 
@@ -116,8 +116,8 @@ def test_a_turn_being_answered_says_so_however_long_its_model_takes(hub, monkeyp
 
 
 def test_a_turn_left_busy_on_another_machine_is_cut_off_only_once_it_stops_saying_so(hub):
-    from practicehub import chat as chatmod
-    from practicehub.db import utcnow
+    from nova import chat as chatmod
+    from nova.db import utcnow
     ch = chat_of(hub)
     rana = hub.member("rana")
     cid = ch.start(rana, "scheduling-agent")["id"]

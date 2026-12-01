@@ -71,7 +71,7 @@ help = "The result the lab filed for this patient, if it filed one (another pati
 
 # ---------------------------------------------------------------------------------------------------------------
 # Written as the result's states (where it stops, and the work done there) and the edges between them (what the
-# person working it chose, with the automations that run on the way). See practicehub/states.py.
+# person working it chose, with the automations that run on the way). See nova/states.py.
 
 # Filed (or sent again, corrected): checked against its range, by code. A critical one pages the physicians and goes
 # straight to review; any other is sorted first.

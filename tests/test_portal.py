@@ -1,5 +1,5 @@
-"""The booking portal for the people a practice serves (``practicehub/portal.py``, the hub's side;
-``practicehub/web/portal_api.py``, what the portal's process may ask; ``practicehub/web/portal_app.py``, the pages):
+"""The booking portal for the people a practice serves (``nova/portal.py``, the hub's side;
+``nova/web/portal_api.py``, what the portal's process may ask; ``nova/web/portal_app.py``, the pages):
 its ``[portal]`` checked at pack load, sign-in by details on file and a one-time code, caps on sends, slots, booking
 through workflows, the person's own view, and that the core names nothing of a pack's."""
 
@@ -16,9 +16,9 @@ from pathlib import Path
 import pytest
 
 from conftest import M, item_for
-from practicehub import portal as portal_mod
-from practicehub.hub import Denied, Invalid
-from practicehub.portal import Clash, Portal, check_config
+from nova import portal as portal_mod
+from nova.hub import Denied, Invalid
+from nova.portal import Clash, Portal, check_config
 
 ROOT = Path(__file__).resolve().parent.parent
 CARD = "1234 567 890"
@@ -57,13 +57,13 @@ def portal_token(hub):
 
 def portal_app(hub, dev=True):
     """The portal's pages, a client of this hub's API with the portal's own token (as its process is)."""
-    from practicehub.web.portal_app import LocalClient, PortalApp
-    from practicehub.web.server import App
+    from nova.web.portal_app import LocalClient, PortalApp
+    from nova.web.server import App
     return PortalApp(LocalClient(App(hub, dev=dev), portal_token(hub)), dev=dev)
 
 
 def api(hub, op, data=None, token=None, dev=True):
-    from practicehub.web.server import App
+    from nova.web.server import App
     status, _, body = App(hub, dev=dev).handle("POST", f"/api/portal/{op}", {
         "authorization": f"Bearer {token or portal_token(hub)}"}, json.dumps(data or {}).encode())
     return status, json.loads(body)
@@ -128,7 +128,7 @@ def test_a_question_in_a_persons_own_words_needs_a_screen(hub, kind):
 
 def test_a_bad_portal_stops_the_pack_loading(tmp_path):
     import shutil
-    from practicehub.pack import load as load_pack
+    from nova.pack import load as load_pack
     dst = tmp_path / "general-practice"
     shutil.copytree(ROOT / "packs" / "general-practice", dst)
     toml = (dst / "pack.toml").read_text()
@@ -142,7 +142,7 @@ def test_the_type_that_signs_in_may_be_one_under_the_subject_type(tmp_path, monk
     workflows about the subject type are its own through the types above it. An abstract one is refused while people
     register online, since a registration is made as the type that signs in."""
     import shutil
-    from practicehub.pack import load as load_pack
+    from nova.pack import load as load_pack
     dst = tmp_path / "general-practice"
     shutil.copytree(ROOT / "packs" / "general-practice", dst)
     (dst / "types" / "Resident.toml").write_text('id = "Resident"\nextends = "Patient"\nlabel = "Resident"\n'
@@ -189,7 +189,7 @@ def test_the_portal_is_closed_while_the_pack_has_a_problem(hub):
 
 
 def test_the_portal_is_closed_while_a_kinds_workflow_is_not_active(hub, monkeypatch):
-    from practicehub.hub import NotFound
+    from nova.hub import NotFound
     real = hub.workflow
 
     def workflow(wid, *a, **kw):
@@ -355,7 +355,7 @@ def test_a_code_expires(hub):
 
 
 def test_tick_sweeps_spent_codes_and_ended_sessions(hub):
-    from practicehub.cli import portal_sweep
+    from nova.cli import portal_sweep
     p, ref, token = signed_in(hub)
     hub.db.portal_sessions.set(portal_mod._sha(token), {"expires_at": "2000-01-01T00:00:00+00:00"})
     got = p.begin_sign_in(BORN, CARD, client="10.0.1.9")
@@ -660,7 +660,7 @@ def test_the_hub_answers_only_the_portal_members_portal_token(hub):
         assert api(hub, "config", token=other)[0] == 401, "only the [portal] member's"
     with pytest.raises(Invalid):
         hub.issue_token(M(hub, "jo"), "jo", "x", scope="portal")  # a person never holds a portal token
-    from practicehub.web.server import App
+    from nova.web.server import App
     tok = portal_token(hub)
     status, _, _ = App(hub).handle("GET", "/api/me", {"authorization": f"Bearer {tok}"}, b"")
     assert status in (401, 403), "the portal's token opens nothing else of the hub's"
@@ -671,18 +671,18 @@ def test_the_portal_process_holds_no_database_and_no_secret():
     and a token, not a Hub."""
     import ast
     import inspect
-    from practicehub.web import portal_app
+    from nova.web import portal_app
     tree = ast.parse(Path(portal_app.__file__).read_text())
     mods = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)} | \
         {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
-    assert not mods & {"..hub", "..db", "..store", "..portal", "pymongo", "practicehub.hub", "practicehub.db"}, mods
+    assert not mods & {"..hub", "..db", "..store", "..portal", "pymongo", "nova.hub", "nova.db"}, mods
     src = Path(portal_app.__file__).read_text()
-    assert "PRACTICEHUB_SECRET" not in src and "PRACTICEHUB_DATABASE" not in src and "MongoClient" not in src
+    assert "NOVA_SECRET" not in src and "NOVA_DATABASE" not in src and "MongoClient" not in src
     assert list(inspect.signature(portal_app.serve).parameters)[:2] == ["hub_url", "token"]
 
 
 def test_portal_serve_refuses_the_reserved_ports_and_a_dev_portal_off_this_machine():
-    from practicehub.web.portal_app import serve
+    from nova.web.portal_app import serve
     for port in (8080, 9980, 11434):
         with pytest.raises(SystemExit):
             serve("http://127.0.0.1:1", "t", "127.0.0.1", port)
@@ -694,8 +694,8 @@ def test_portal_serve_refuses_the_reserved_ports_and_a_dev_portal_off_this_machi
 
 def test_the_portal_talks_to_a_served_hub_over_http(hub):
     from http.server import ThreadingHTTPServer
-    from practicehub.web.portal_app import HubClient
-    from practicehub.web.server import App, make_handler
+    from nova.web.portal_app import HubClient
+    from nova.web.server import App, make_handler
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(App(hub, dev=False)))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
@@ -724,7 +724,7 @@ class Browser:
 
     def go(self, method, path, form=None, origin=None, headers=None, raw=None):
         """``raw``: the body as it is (a multipart form, with its content-type in ``headers``)."""
-        hd = {"host": self.host, "x-practicehub-client": self.client,
+        hd = {"host": self.host, "x-nova-client": self.client,
               "cookie": "; ".join(f"{k}={v}" for k, v in self.jar.items()), **(headers or {})}
         if origin:
             hd["origin"] = origin
@@ -868,7 +868,7 @@ def test_a_wrong_code_shows_the_form_again(hub):
 
 def test_the_portal_does_not_take_the_staff_sign_in(hub):
     b = Browser(portal_app(hub))
-    b.jar = {"ph_session": "anything", "ph_as": "dr-amara"}
+    b.jar = {"nova_session": "anything", "nova_as": "dr-amara"}
     assert b.go("GET", "/me")[1]["Location"] == "/sign-in"
 
 
@@ -880,7 +880,7 @@ def test_a_dev_portal_answers_this_machine_only(hub):
 
 
 def test_a_large_form_is_refused_before_it_is_read(hub):
-    from practicehub.web.portal_app import MAX_FORM
+    from nova.web.portal_app import MAX_FORM
     status, _, _ = portal_app(hub).handle("POST", "/sign-in", {"host": "127.0.0.1"}, b"x" * (MAX_FORM + 1))
     assert status == 413
 
@@ -888,7 +888,7 @@ def test_a_large_form_is_refused_before_it_is_read(hub):
 def test_the_listener_refuses_a_large_body_by_its_length_and_times_out_an_idle_client(hub):
     import socket
     from http.server import ThreadingHTTPServer
-    from practicehub.web.server import make_handler
+    from nova.web.server import make_handler
     app = portal_app(hub)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app, max_body=1024, timeout=0.5))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -925,8 +925,8 @@ def test_registering_lands_on_a_request_page(hub):
 def test_the_portal_core_names_nothing_of_a_pack():
     words = re.compile(r"\b(patients?|Patient|appointments?|Appointment|Encounter|Practitioner|clinic|physician|"
                        r"health.card|new-concern|appointment-request)\b")
-    for f in (ROOT / "practicehub" / "portal.py", ROOT / "practicehub" / "web" / "portal_app.py",
-              ROOT / "practicehub" / "web" / "portal_api.py"):
+    for f in (ROOT / "nova" / "portal.py", ROOT / "nova" / "web" / "portal_app.py",
+              ROOT / "nova" / "web" / "portal_api.py"):
         found = words.findall(f.read_text())
         assert not found, f"{f.name} names {sorted(set(found))}"
 
@@ -1121,7 +1121,7 @@ def test_a_booking_is_the_done_pages_hero(hub):
 
 
 def test_the_portals_colours_follow_the_theme():
-    from practicehub.web import portal_app as pa
+    from nova.web import portal_app as pa
     assert "#9b1c1c" not in pa.PORTAL_CSS and "#fdecec" not in pa.PORTAL_CSS and "#b45309" not in pa.PORTAL_CSS
     assert ".portal .err{display:block;color:var(--danger-fg)" in pa.PORTAL_CSS
     assert "font-size:18px" in pa.PORTAL_CSS and ".portal label,.portal legend{font-size:16px" in pa.PORTAL_CSS
@@ -1134,8 +1134,8 @@ def _laid_out(page: str, width: int) -> dict:
     import os
     import subprocess
     import tempfile
-    from practicehub.web.assets import CSS
-    from practicehub.web.portal_app import PORTAL_CSS
+    from nova.web.assets import CSS
+    from nova.web.portal_app import PORTAL_CSS
     from test_wiki_editor import _chrome
     exe = _chrome()
     if not exe:
@@ -1156,8 +1156,8 @@ def _laid_out(page: str, width: int) -> dict:
         path = os.path.join(tmp, "p.html")
         Path(path).write_text(page, encoding="utf-8")
         env = dict(os.environ)
-        if os.environ.get("PRACTICEHUB_TEST_CHROME_LIBS"):
-            env["LD_LIBRARY_PATH"] = os.environ["PRACTICEHUB_TEST_CHROME_LIBS"]
+        if os.environ.get("NOVA_TEST_CHROME_LIBS"):
+            env["LD_LIBRARY_PATH"] = os.environ["NOVA_TEST_CHROME_LIBS"]
         try:
             out = subprocess.run([exe, "--headless", "--disable-gpu", "--no-sandbox", f"--user-data-dir={tmp}/u",
                                   f"--window-size={width},900", "--dump-dom", "file://" + path],
@@ -1174,7 +1174,7 @@ def test_a_buttons_words_wrap_inside_it_and_never_run_out_of_both_ends(hub):
     "Sign in to ..." says what signing in is for). Its words wrap onto more lines inside the button, on a phone and on
     a desktop alike: a button kept to one line ran its words out of both ends, white on the page's white, and read
     "gn in to send us your documents, ... sign your engageme"."""
-    from practicehub.web import portal_app as pa
+    from nova.web import portal_app as pa
     rule = re.search(r"^\.portal \.btn\{([^}]*)\}", pa.PORTAL_CSS, re.M).group(1)
     assert "white-space:normal" in rule and "height:auto" in rule, "a portal button wraps, and grows to its words"
     long = "Sign in to send us your documents, approve what we prepared for you or sign this year's agreement"
@@ -1302,7 +1302,7 @@ OFX_EXPORT = b"OFXHEADER:100\r\nDATA:OFXSGML\r\n\r\n<OFX><BANKMSGSRSV1><STMTTRNR
 def test_a_bank_s_table_is_told_by_its_bytes(data, csv, ofx):
     """A CSV or an OFX file is told by its bytes, never its name: text (UTF-8, or Windows-1252 as a bank's export in
     Canada may be), rows of values, or an OFX header; a letter, a PDF, a picture or binary is neither."""
-    from practicehub import filetext
+    from nova import filetext
     assert (filetext.csv_type(data) == filetext.CSV, filetext.ofx_type(data) == filetext.OFX) == (csv, ofx)
 
 
@@ -1313,7 +1313,7 @@ def test_a_bank_s_table_is_told_by_its_bytes(data, csv, ofx):
     ("date", "2025-03-01", None), ("date", "March 1", "year-month-day"), ("date", "2025-02-30", "year-month-day"),
 ])
 def test_a_figure_or_a_date_a_person_writes_is_read_as_one_or_refused_in_their_words(kind, value, says):
-    from practicehub.portal import answer_problem
+    from nova.portal import answer_problem
     got = answer_problem({"label": "Amount", "type": kind, "required": False}, value)
     assert (got is None) if says is None else (says in got), got
     assert "answer it" in answer_problem({"label": "Amount", "type": kind, "required": True}, " ")

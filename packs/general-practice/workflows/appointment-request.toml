@@ -39,7 +39,7 @@ A visit filed after the fact (a call, a visit at home) is a visit made under way
 signed, completed and billed like any other.
 
 Written as the visit's states (where it waits, and the work done there) and the edges between them (what the person
-working it chose, with the automations that run on the way): see practicehub/states.py.
+working it chose, with the automations that run on the way): see nova/states.py.
 """
 
 [trigger]

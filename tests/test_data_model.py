@@ -1,4 +1,4 @@
-"""The data model is what ``practicehub/db.py`` writes down: every collection, every field, every index.
+"""The data model is what ``nova/db.py`` writes down: every collection, every field, every index.
 
 After every test, ``conftest.stored_as_written_down`` reads what the test changed and fails on a field or a
 collection ``SHAPES`` does not name. These tests state that rule, and read a whole worked hub once.
@@ -7,7 +7,7 @@ collection ``SHAPES`` does not name. These tests state that rule, and read a who
 import pytest
 
 from conftest import M, stored_as_written_down
-from practicehub import db as model
+from nova import db as model
 
 
 def test_everything_a_worked_practice_stores_is_written_down(worked):

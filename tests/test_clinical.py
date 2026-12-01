@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from practicehub import schema
+from nova import schema
 from tests.conftest import M, item_for, quiet, run_all_local, run_of, visit_run
 
 def read(hub, ref):
@@ -105,7 +105,7 @@ def test_signed_note_keeps_follow_up(worked):
 
 
 def test_a_filed_note_carries_the_physicians_signature_and_is_locked(worked):
-    from practicehub.hub import Denied, Invalid
+    from nova.hub import Denied, Invalid
     run = visit_run(worked)
     amara = M(worked, "dr-amara")
     item = item_for(worked, run, "edit")
@@ -121,7 +121,7 @@ def test_a_filed_note_carries_the_physicians_signature_and_is_locked(worked):
     assert note["attester"][0]["party"]["reference"] == "Practitioner/dr-amara"
     with pytest.raises((Denied, Invalid)):
         worked.update_record(amara, ref, {"title": "Changed after signing"})
-    from practicehub.web.server import App
+    from nova.web.server import App
     page = App(worked, dev=False).page_record({"me": amara, "query": {}, "path": "/records/" + ref}, "Composition",
                                               note["id"])
     assert "Subjective" in page and "&quot;title&quot;" not in page and '"title"' not in page
@@ -288,7 +288,7 @@ def test_a_result_the_lab_files_itself_is_read_from_its_codes_too(hub, interpret
 
 def test_the_sort_may_not_lower_a_flag_the_lab_sent_as_a_code(hub):
     """The sort may raise what the lab said, never lower it, and that holds for a flag sent as a code: H is abnormal."""
-    from practicehub.hub import Invalid
+    from nova.hub import Invalid
     run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub), inputs={**CREATININE, "flag": "H"})
     with pytest.raises(Invalid) as refused:
         hub.engine.complete(M(hub, "clinical-admin-agent"), item_for(hub, run, "sort"),
@@ -312,7 +312,7 @@ def test_a_patient_nobody_could_reach_goes_to_a_physician(hub):
 
 
 def test_the_range_check_reads_values_and_ranges(hub):
-    from practicehub import sandbox
+    from nova import sandbox
     blk, _ = hub.block("lab-range-check")
     band = lambda **i: sandbox.run_code(blk.code, {"unit": "", "range": "", **i})["output"]["band"]  # noqa: E731
     assert band(test="Sodium", value="139", unit="mmol/L", range="135 - 145") == "normal"
@@ -359,7 +359,7 @@ def test_the_range_check_reads_values_and_ranges(hub):
     ("Troponin I", "<5", "ng/L", "<26", "normal"),
 ])
 def test_critical_limits_hold_in_any_unit(test, value, unit, rng, want):
-    from practicehub import sandbox
+    from nova import sandbox
     import tomllib
     code = tomllib.loads((PACK / "blocks" / "lab-range-check.toml").read_text())["code"]
     out = sandbox.run_code(code, {"test": test, "value": value, "unit": unit, "range": rng})["output"]
@@ -559,7 +559,7 @@ def test_a_screen_that_fails_still_reaches_a_nurse(hub, monkeypatch):
 
 
 def test_the_request_form_does_not_ask_for_the_machine_slot(hub):
-    from practicehub.web.server import App
+    from nova.web.server import App
     wf = hub.workflow("appointment-request")[0]
     assert next(i for i in wf.inputs if i["name"] == "slot").get("hidden") is True
     urgency = next(i for i in wf.inputs if i["name"] == "urgency")

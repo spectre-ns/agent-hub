@@ -9,7 +9,7 @@ pass walks it again."""
 record = "ChangeOrder"
 
 # The ChangeOrder type names this workflow: making a change order starts it, and its status is this work's position.
-# Written as the change order's states and the edges between them (practicehub/states.py), listed in the order a pass
+# Written as the change order's states and the edges between them (nova/states.py), listed in the order a pass
 # goes through them. One pass is one run: an edge back to an earlier state (rejected, returned) ends the run there,
 # the next run walks the next pass, and who reviewed it before still does not release it. Nothing else starts it.
 

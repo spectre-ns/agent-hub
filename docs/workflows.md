@@ -8,7 +8,7 @@ depends on who holds the role and on the rules below.
 
 > A list of `[[steps]]` with `after` is not a way to write a workflow, and is refused wherever one is read. Write states
 > and edges.
-> The hub still compiles a workflow to steps internally (`practicehub/states.py`, `compile_states`), so runs, their
+> The hub still compiles a workflow to steps internally (`nova/states.py`, `compile_states`), so runs, their
 > history, analytics and the BPMN export read as before.
 
 ```toml
@@ -250,7 +250,7 @@ A workflow is about a record (`record = "<Type>"`). The states form moves that r
 - **A type with a lifecycle**: each state id is a value of its state field. The type lists the values the field
   takes, the moves people make **by hand** (corrections, putting a job on hold) and where a record goes when its
   work is cancelled (`abandoned`). The workflow's edges become the type's moves "by workflow"
-  (`practicehub/catalog.py`, `_with_workflow_moves`), each from the state it leaves to every state it can land in,
+  (`nova/catalog.py`, `_with_workflow_moves`), each from the state it leaves to every state it can land in,
   so nobody makes those moves by hand while the workflow walks the record. The workflow's state labels and tones
   are the type's. See "What the type says, and what its workflow says" below.
 - **Where the state field is a fixed standard vocabulary** (a FHIR status) that cannot say every stop, the type
@@ -310,7 +310,7 @@ workflow is about to say itself comes off the type first.
 
 ### How it runs
 
-The workflow is compiled to ordinary steps (`practicehub/states.py`): each piece of work is a step with its id; each
+The workflow is compiled to ordinary steps (`nova/states.py`): each piece of work is a step with its id; each
 edge automation is a step after the from-state's work, run when that edge was chosen; each edge ends with a step that
 moves the record (its id is `<edge>--to`, which no author writes). So placeholders read work and automations by their
 ids (`{{decide.by}}`, `{{review.outcome}}`, `{{check.band}}`), and the run's history, analytics and BPMN export read
@@ -359,7 +359,7 @@ through change control, not by a module.
 
 ### What the record page shows of a move
 
-A move is one edge taken in one run (`Hub.record_activity`, `practicehub/activity.py`). The record's page shows what
+A move is one edge taken in one run (`Hub.record_activity`, `nova/activity.py`). The record's page shows what
 each move ran and started, in the edge's own words, so write automation titles a person can read ("Page the
 physicians", "Ask a nurse to call the patient"):
 
@@ -380,7 +380,7 @@ physicians", "Ask a nurse to call the patient"):
   are not listed. The block stays on a closed record while what it started is open, refreshes itself while anything is
   still going on (`GET /records/<Type>/<id>/activity`, with a Refresh link without JavaScript), and folds to one line
   once settled.
-- **History** tells the record's whole journey, nested (`Hub.record_journey`, `practicehub/journey.py`). Across
+- **History** tells the record's whole journey, nested (`Hub.record_journey`, `nova/journey.py`). Across
   the top are the stages it has been in, in order: a stop its own workflow keeps is one, but another workflow's
   stop is where that run is, not the record (a record another workflow has filed elsewhere is still where it was),
   so that move is told in the stage the record stayed in, without where the run went. The first stage names whoever made the record (no one, when the
@@ -396,7 +396,7 @@ physicians", "Ask a nurse to call the patient"):
   did not go through stays in the stage it was tried from, with what went wrong and each retry. The section
   refreshes itself while a job is in the queue or under way, an agent has work open, or a message is on its way
   (`GET /records/<Type>/<id>/journey`, answered `304` until something changes; a Refresh link without JavaScript).
-- **View workflow** opens the type's states and moves as a map (`practicehub/web/flowmap.py` places it: no arrow
+- **View workflow** opens the type's states and moves as a map (`nova/web/flowmap.py` places it: no arrow
   crosses a box). Drawn over it is the way this record came: its moves numbered in order and named, the states it
   has been in solid and the rest faint, where it is now ringed, and the moves a person can make from here in the
   accent colour. Where the workflow starts a record is one Start, and an ending many states can reach (cancelled,
@@ -813,7 +813,7 @@ tone = "warm"
 - A run keeps the block versions that were active when it started (`run.blocks`).
 - Work that uses a block takes no `action`, `skill` or `fields`: those come from the block. A failing block fails the
   work and sends a notice to the practice's escalation role, like any automation.
-- **A python or external block is a job where the hub is served.** `practicehub serve` runs workers
+- **A python or external block is a job where the hub is served.** `nova serve` runs workers
   (`--job-workers`, 3 by default; the first takes only python blocks, so a quick screen never waits behind a slow
   engine). There a block automation is not run in the request that makes it ready: it is queued, a worker takes it
   (running), calls its engine with no transaction open, and writes the answer (done or failed) before the run goes
@@ -823,7 +823,7 @@ tone = "warm"
   patient from what the screen found (`Engine.jobs_inline`).
 - **To try an engine block on one machine**, `scripts/dev-engine.py` is a real engine for the webhook path: a small
   HTTP service that does a block's work with a local model through Ollama (`--model`, default `qwen3.5:4b`).
-  Start it, then serve the hub with `PRACTICEHUB_ENGINE_WEBHOOK_URL=http://127.0.0.1:8215/hook`. A block's
+  Start it, then serve the hub with `NOVA_ENGINE_WEBHOOK_URL=http://127.0.0.1:8215/hook`. A block's
   `target` names a flow there (what the model is asked, and the shape of its answer); the pack's
   `post-claim-to-erp` has one built in, and `--flows` adds more. It posts nothing anywhere: it is for seeing an
   engine block queued, under way and done with a call that really takes time, not a back office.

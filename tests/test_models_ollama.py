@@ -1,7 +1,7 @@
 """The on-premises model (Ollama): what is sent, and an empty answer is an error that says why, not a JSON error."""
 import pytest
 
-from practicehub import models
+from nova import models
 
 
 def streamed(post):

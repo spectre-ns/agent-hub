@@ -16,9 +16,9 @@ from test_accounting_office import _signed_up, _the_return
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 from test_document_intake import _read, _send
 from test_t1_books import OFX, _questions
-from practicehub import filetext
-from practicehub import pack as packmod
-from practicehub.agents.runner import run_all_local
+from nova import filetext
+from nova import pack as packmod
+from nova.agents.runner import run_all_local
 
 mod = packmod.load("accounting-office").module
 D = Decimal

@@ -12,10 +12,10 @@ from bson import json_util
 from conftest import M, claim_run, item_for, quiet, run_of, snapshot_onto, visit_run
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 from test_medical_device import company  # noqa: F401 - company is a fixture: the device maker's hub
-from practicehub.agents.runner import AgentRunner, LocalClient, Refused, run_all_local
-from practicehub.hub import Denied, Invalid, NotFound, member_ref
-from practicehub import decimals, models, visibility
-from practicehub.models import PICTURE_TYPES, ModelError, ModelGateway, default_model
+from nova.agents.runner import AgentRunner, LocalClient, Refused, run_all_local
+from nova.hub import Denied, Invalid, NotFound, member_ref
+from nova import decimals, models, visibility
+from nova.models import PICTURE_TYPES, ModelError, ModelGateway, default_model
 
 
 # ------------------------------------------------------------------------------------------- agents are members
@@ -121,7 +121,7 @@ def test_a_step_reading_a_clinical_step_needs_clinical_access(worked):
     hub.approve_workflow(M(hub, "rana"), "appointment-request", out["version"])
     pat = hub.records.search("Patient")[0]
     run = _visit_filed(hub, "dr-amara", f"Patient/{pat['id']}", "Patient: cough.\nAssessment: cold.\nPlan: rest.")
-    from practicehub.agents.runner import run_all_local
+    from nova.agents.runner import run_all_local
     run_all_local(hub, log=quiet)
     amara = M(hub, "dr-amara")
     iid = item_for(hub, run, "edit")
@@ -173,7 +173,7 @@ def test_agent_gate_decisions_stay_within_criteria_and_separation_of_duties(work
     hub.engine.complete(amara, item_for(hub, run, "edit"), {
         "subjective": "s", "assessment": "a", "plan": "p", "diagnosis_codes": "034"})
     hub.engine.decide(amara, item_for(hub, run, "sign"), "sign", "")
-    from practicehub.agents.runner import run_all_local
+    from nova.agents.runner import run_all_local
     run_all_local(hub, log=quiet)
     claim = claim_run(hub, run)  # billing works on the visit's charge, a record of its own
     r = hub.engine.run(claim["id"])
@@ -242,7 +242,7 @@ def test_a_scheduled_workflow_is_started_by_hand_only_on_a_record_its_where_pick
     """A workflow its schedule starts for each record of ``trigger.for_each`` where ``trigger.where`` holds is for
     those records alone. Those who may also start it by hand are offered it on such a record's page and on no other,
     and a start by hand on any other is refused; a record that comes to fit the condition is offered it then."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     jo, rana = M(hub, "jo"), M(hub, "rana")
     pats = hub.records.search("Patient", limit=None)
     picked, other = (next(f"Patient/{p['id']}" for p in pats if p.get("gender") == g) for g in ("female", "male"))
@@ -302,7 +302,7 @@ def test_the_track_detects_tampering(worked):
 
 def _rechain(hub, start):
     """What someone with the database but not the secret can do: rewrite events and recompute every hash."""
-    from practicehub.track import GENESIS
+    from nova.track import GENESIS
     prev = hub.db.events.find_one({"seq": start - 1})
     prev = prev["hash"] if prev else GENESIS
     for row in hub.db.events.find({"seq": {"$gte": start}}, sort="seq"):
@@ -380,10 +380,10 @@ def test_a_local_model_is_never_given_a_prompt_cut_to_fit(monkeypatch):
 def test_an_agent_names_its_model_and_one_added_without_is_given_the_hubs_default_a_local_ollama_model(
         hub, monkeypatch):
     """The model an agent answers with is in its reviewed profile, always. One added without a model is given the
-    hub's default (PRACTICEHUB_DEFAULT_MODEL, else a local Ollama model) when it is added; changing the default later
+    hub's default (NOVA_DEFAULT_MODEL, else a local Ollama model) when it is added; changing the default later
     moves no agent. A demo's past is answered by stand-ins whatever the agents name."""
     rana = M(hub, "rana")
-    monkeypatch.delenv("PRACTICEHUB_DEFAULT_MODEL")
+    monkeypatch.delenv("NOVA_DEFAULT_MODEL")
     assert default_model() == "ollama/qwen3.5:4b"
     hub.add_member(rana, {"id": "helper", "kind": "agent", "name": "Helper", "sponsor": "jo", "roles": []})
     assert M(hub, "helper")["profile"]["model"] == "ollama/qwen3.5:4b"
@@ -394,7 +394,7 @@ def test_an_agent_names_its_model_and_one_added_without_is_given_the_hubs_defaul
                           "profile": {"model": " ", "skills": ["slot-proposal"]}})
     assert M(hub, "helper-2")["profile"] == {"model": "ollama/qwen3.5:4b", "max_risk": "low", "skills": []}
     assert hub.agent_profile_proposal("helper-2")["profile"]["model"] == "ollama/qwen3.5:4b"
-    monkeypatch.setenv("PRACTICEHUB_DEFAULT_MODEL", "litellm/firm-local")
+    monkeypatch.setenv("NOVA_DEFAULT_MODEL", "litellm/firm-local")
     assert M(hub, "helper")["profile"]["model"] == "ollama/qwen3.5:4b"  # a new default moves no agent
     hub.add_member(rana, {"id": "helper-3", "kind": "agent", "name": "Helper 3", "sponsor": "jo", "roles": []})
     assert M(hub, "helper-3")["profile"]["model"] == "litellm/firm-local"
@@ -441,7 +441,7 @@ def test_work_is_said_to_be_an_agents_only_when_an_agent_here_could_take_it(hub)
     """A step that lets agents do it is shown as work an agent may do only while an agent of the hub could take it as
     ``eligibility`` would: it holds the step's role, its profile allows the step's risk and has its skill, and its
     sponsor is active. With none, the workflow's pages say a person does it."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     wf = next(r["workflow"] for r in hub.workflows() if r["workflow"].id == "prescription-renewal")
     prepare = next(s for s in wf.steps if s.id == "prepare")
     agent = M(hub, "clinical-admin-agent")
@@ -525,7 +525,7 @@ def test_litellm_backend_sends_a_schema_and_trace_metadata(hub):
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
-        from practicehub.models import LiteLLM
+        from nova.models import LiteLLM
         gw = ModelGateway(hub)
         gw.backends["litellm"] = LiteLLM(f"http://127.0.0.1:{httpd.server_port}", key="")
         agent = M(hub, "clinical-admin-agent")
@@ -721,7 +721,7 @@ def test_blocks_need_a_different_policy_owner_and_the_approval_names_the_code(hu
 
 
 def test_block_code_is_checked_and_sandboxed(monkeypatch):
-    from practicehub import sandbox
+    from nova import sandbox
     assert any("import os" in p for p in sandbox.check_code("import os\ndef run(input):\n    return {}"))
     assert any("open" in p for p in sandbox.check_code("def run(input):\n    return {'x': open('/etc/hosts').read()}"))
     assert any("__class__" in p for p in sandbox.check_code("def run(input):\n    return {'x': ().__class__}"))
@@ -854,14 +854,14 @@ amount = "{{input.amount}}"
     hub.approve_workflow(M(hub, "rana"), "post-claim", out["version"])
     sam = M(hub, "sam")
     # no engine set up: the step fails and a person is told, nothing is guessed
-    monkeypatch.delenv("PRACTICEHUB_ENGINE_WEBHOOK_URL", raising=False)
+    monkeypatch.delenv("NOVA_ENGINE_WEBHOOK_URL", raising=False)
     run = hub.engine.run(hub.engine.start(sam, "post-claim", record=_patient(hub), inputs={"amount": 80})["id"])
     assert run["steps"]["post"]["state"] == "failed" and "not set up" in run["steps"]["post"]["error"]
 
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Engine)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    monkeypatch.setenv("PRACTICEHUB_ENGINE_WEBHOOK_URL", f"http://127.0.0.1:{httpd.server_port}/hook")
-    monkeypatch.setenv("PRACTICEHUB_ENGINE_WEBHOOK_TOKEN", "engine-token")
+    monkeypatch.setenv("NOVA_ENGINE_WEBHOOK_URL", f"http://127.0.0.1:{httpd.server_port}/hook")
+    monkeypatch.setenv("NOVA_ENGINE_WEBHOOK_TOKEN", "engine-token")
     try:
         with pytest.raises(Denied):  # a retry acts with the workflow's authority
             hub.engine.retry(sam, run["id"], "post")
@@ -912,7 +912,7 @@ def _doc(hub):
 
 
 def test_a_block_is_a_job_where_a_worker_runs_and_no_transaction_waits_on_its_engine(hub, monkeypatch):
-    """Rule: where a worker runs (``Hub.jobs_async``, which ``practicehub serve`` sets), a block automation is not
+    """Rule: where a worker runs (``Hub.jobs_async``, which ``nova serve`` sets), a block automation is not
     run in the request that makes it ready. It is queued (``runs.steps[sid].state`` queued, ``runs.jobs``), taken by
     one worker (running: ``step.started`` puts what it is sent on the track before it is sent), run with no
     transaction open (no other request waits on its engine), and its answer written in a transaction of its own
@@ -920,7 +920,7 @@ def test_a_block_is_a_job_where_a_worker_runs_and_no_transaction_waits_on_its_en
     inputs, as in place. A job on an engine that was cut short fails and is never run again by itself: whether it
     finished there is not known, so a person decides. With no worker (a command, a test) a block runs where it
     becomes ready, as it always did."""
-    from practicehub import backends
+    from nova import backends
     from test_clinic_records import LAB
     lab = M(hub, "lab-feed")
     inline = hub.engine.run(hub.engine.start(lab, "lab-result-review", record=_patient(hub), inputs=dict(LAB))["id"])
@@ -1141,8 +1141,8 @@ def test_an_office_document_saved_in_collabora_becomes_a_new_version_by_its_edit
         quality):
     """An office document saved in Collabora becomes a new version of the record, by the people who edited it; a
     released document opens read-only."""
-    from practicehub.integrations import collabora as cool
-    from practicehub.integrations.wopi import EDITED_BY, Wopi
+    from nova.integrations import collabora as cool
+    from nova.integrations.wopi import EDITED_BY, Wopi
     hub, rana, amara = quality, M(quality, "rana"), M(quality, "dr-amara")
     w = Wopi(hub, cool.Collabora("http://127.0.0.1:9", "http://hub"))  # no Collabora: no proof keys to check
     att = hub.add_file(rana, "Document", cool.blank_document("odt"), "Rota.odt", cool.mime_of("odt"))
@@ -1249,7 +1249,7 @@ def test_a_retired_record_type_s_records_can_still_be_read(hub):
 
 # ------------------------------------------------------------------------------------------- triggers and time
 def test_an_empty_ref_never_updates_the_runs_own_record(hub):
-    from practicehub.engine import act_record_update
+    from nova.engine import act_record_update
 
     class S:
         params = {"ref": "{{nothing}}"}
@@ -1265,8 +1265,8 @@ def test_work_due_by_a_date_its_record_holds_is_due_when_the_record_says(company
     the 26th is reviewed by the 24th and filed by the 26th, not "in 2 days". Anything else is refused, and the work's
     page says it in words (``workflows.due_words``)."""
     from datetime import datetime, timedelta
-    from practicehub import clock
-    from practicehub import workflows as wfmod
+    from nova import clock
+    from nova import workflows as wfmod
     from test_medical_device import _agents, _complaint, _decided, _item, _today
     work = lambda due: wfmod.parse(
         'id = "w"\ntitle = "W"\nrecord = "Patient"\n[trigger]\nstarters = ["x"]\n[start]\nto = "s"\n'
@@ -1348,7 +1348,7 @@ def test_a_module_install_that_fails_leaves_the_practice_as_it_was(hub, monkeypa
 def mods(tmp_path, monkeypatch):
     """A modules directory of our own, holding copies of dms and qms, that tests may change."""
     import shutil
-    from practicehub import pack as packmod
+    from nova import pack as packmod
     d = tmp_path / "modules"
     for name in ("dms", "qms"):
         shutil.copytree(packmod.MODULES_DIR / name, d / name)
@@ -1391,7 +1391,7 @@ def test_a_module_may_only_add_to_another_type(hub, mods):
 def test_a_practice_change_keeps_what_a_module_added_and_never_takes_it_over(hub, mods):
     """The practice owns its own text of a type a module extends: the module's lines are put back after it on save,
     and a proposal that adds, changes, removes or redefines them is refused, saying so."""
-    from practicehub import schema
+    from nova import schema
     rana = M(hub, "rana")
     install(hub, "dms")
     _site_module(mods)
@@ -1492,8 +1492,8 @@ def test_an_upgrade_whose_new_type_has_problems_puts_in_none_of_them(hub, mods):
 
 
 def test_changed_module_code_is_not_run_until_someone_upgrades_to_it(tmp_path, mods, monkeypatch):
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     state = tmp_path / "state"
     h = Hub(state, pack="general-practice")
     h.install("general-practice", demo=True)
@@ -1523,7 +1523,7 @@ def test_changed_module_code_is_not_run_until_someone_upgrades_to_it(tmp_path, m
 
 
 def test_for_each_is_for_automations_over_one_list():
-    from practicehub import workflows as wfmod
+    from nova import workflows as wfmod
     base = ('id = "w"\ntitle = "W"\nrecord = "Patient"\n[trigger]\nstarters = ["x"]\n[start]\nto = "s"\n'
             '[[edge]]\nid = "e"\nfrom = "s"\nto = "t"\n[[state]]\nid = "t"\n'
             '[[state]]\nid = "s"\n[[state.work]]\nid = "a"\nkind = "automation"\naction = "record.update"\n')
@@ -1569,8 +1569,8 @@ def test_a_stale_proposal_never_undoes_a_change_approved_since(quality):
 
 
 def test_new_is_never_a_definition_id_because_it_names_the_page_for_a_new_one(hub):
-    from practicehub import schema
-    from practicehub.pack import parse_skill
+    from nova import schema
+    from nova.pack import parse_skill
     with pytest.raises(Exception):
         schema.parse('id = "new"\ndata_class = "clinical"\n[[field]]\nname = "x"\nlabel = "X"\ntype = "text"\n')
     with pytest.raises(Exception):
@@ -1640,8 +1640,8 @@ def test_an_upgrade_does_not_bring_back_what_the_practice_retired(hub, mods):
 
 
 def test_a_broken_file_in_a_module_never_stops_the_practice_starting(tmp_path, mods, monkeypatch):
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     state = tmp_path / "state"
     h = Hub(state, pack="general-practice")
     h.install("general-practice", demo=True)
@@ -1845,7 +1845,7 @@ def test_what_changed_since_the_version_in_use_is_only_what_the_records_page_sho
     of it now) is no change, nor a line of what is signed. A record in its ``in_use`` state now is the version in use
     (its periodic review reads it): nothing is compared."""
     from types import SimpleNamespace
-    from practicehub.web.server import App
+    from nova.web.server import App
     _type(hub, LEAFLET.replace(
         '[[field]]\nname = "status"',
         '[[field]]\nname = "asked"\nlabel = "Review asked for"\ntype = "date"\nby = "workflow"\nshow = false\n'
@@ -1878,7 +1878,7 @@ def test_what_changed_since_the_version_in_use_is_only_what_the_records_page_sho
 
 
 def test_a_wait_step_is_checked(hub):
-    from practicehub.workflows import DefinitionError, parse
+    from nova.workflows import DefinitionError, parse
     head = ('id = "w"\ntitle = "W"\nrecord = "Patient"\n[trigger]\nstarters = ["nurse"]\n[start]\nto = "s"\n'
             '[[edge]]\nid = "e"\nfrom = "s"\nto = "t"\n[[state]]\nid = "t"\n'
             '[[state]]\nid = "s"\n[[state.work]]\nid = "x"\ntitle = "X"\n')
@@ -1896,7 +1896,7 @@ def test_a_wait_step_is_checked(hub):
 def test_a_step_setting_cannot_hide_among_its_parameters(hub):
     """Written after [steps.params] in TOML, when (or after, due...) becomes a parameter and the step runs every time;
     the check refuses it and says where it goes."""
-    from practicehub.workflows import DefinitionError, parse
+    from nova.workflows import DefinitionError, parse
     src = ('id = "w"\ntitle = "W"\nrecord = "Patient"\n[trigger]\nstarters = ["nurse"]\n[start]\nto = "s"\n'
            '[[edge]]\nid = "e"\nfrom = "s"\nto = "t"\n[[state]]\nid = "t"\n'
            '[[state]]\nid = "s"\n[[state.work]]\nid = "x"\ntitle = "X"\n'
@@ -1990,7 +1990,7 @@ def test_who_viewed_a_chart_is_recorded_once_per_visit(hub):
 def test_the_openfga_model_matches_the_dsl():
     """What `openfga init` uploads allows exactly the subjects the DSL (and the local authorizer) allows."""
     import re as _re
-    from practicehub.authz import AUTHZ_MODEL_DSL, model_json
+    from nova.authz import AUTHZ_MODEL_DSL, model_json
     dsl, typ = {}, None
     for line in AUTHZ_MODEL_DSL.splitlines():
         if m := _re.match(r"type (\w+)", line.strip()):
@@ -2022,22 +2022,22 @@ def test_work_handed_back_never_waits_on_a_role_no_person_holds(worked):
 
 def test_the_core_knows_no_profession(hub):
     """What an agent of a clinic must not do is the pack's to say; the core prompt names no profession."""
-    from practicehub import models
+    from nova import models
     assert "diagnos" not in models.SYSTEM and "clinical" not in models.SYSTEM
     ctx = {"step": {"title": "T", "kind": "task", "risk": "low", "role": "r", "fields": []}, "run": {"title": "R"},
            "schema": {}, "context": {}, "fields": []}
     system, _ = models.build_prompt({"name": "A"}, ctx, "P", hub.pack.practice.get("agent_rules"))
     assert "You do not diagnose" in system
-    from practicehub.engine import bookings
+    from nova.engine import bookings
     assert hub.of_base("Booking") == ["Encounter"] and all(b["start"] for b in bookings(hub))
 
 
 def test_a_changed_practice_pack_waits_for_two_policy_owners(tmp_path, monkeypatch):
     """The practice pack's code and settings are under the same two-person rule as a module's."""
     import shutil
-    from practicehub import pack as packmod
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova import pack as packmod
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     src = Path(packmod.find("general-practice", "practice"))
     copy = tmp_path / "packs" / "general-practice"
     shutil.copytree(src, copy, ignore=shutil.ignore_patterns("__pycache__"))
@@ -2067,9 +2067,9 @@ def test_a_changed_practice_pack_waits_for_two_policy_owners(tmp_path, monkeypat
 
 def test_a_module_the_pack_lists_runs_only_the_code_that_was_installed(tmp_path, monkeypatch):
     import shutil
-    from practicehub import pack as packmod
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova import pack as packmod
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     mods = tmp_path / "modules"
     shutil.copytree(packmod.MODULES_DIR / "dms", mods / "dms", ignore=shutil.ignore_patterns("__pycache__"))
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
@@ -2092,9 +2092,9 @@ def test_a_module_the_pack_lists_runs_only_the_code_that_was_installed(tmp_path,
 
 def test_pack_data_classes_and_roles_are_under_change_control(tmp_path, monkeypatch):
     import shutil
-    from practicehub import pack as packmod
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova import pack as packmod
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     copy = tmp_path / "packs" / "general-practice"
     shutil.copytree(packmod.find("general-practice"), copy, ignore=shutil.ignore_patterns("__pycache__"))
     state = tmp_path / "state"
@@ -2110,7 +2110,7 @@ def test_pack_data_classes_and_roles_are_under_change_control(tmp_path, monkeypa
 def _building_on(tmp_path, monkeypatch, requires: str, code: str = ""):
     """A copy of the small accounting pack whose own work is written on modules: ``[practice] requires``."""
     import shutil
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     copy = tmp_path / "packs" / "accounting"
     shutil.copytree(Path(__file__).parent / "packs" / "accounting", copy, ignore=shutil.ignore_patterns("__pycache__"))
     toml = copy / "pack.toml"
@@ -2126,8 +2126,8 @@ def test_a_practice_that_builds_on_modules_is_installed_with_them_and_none_is_re
     """Rule: a practice whose own types and workflows are written on modules names them (``[practice] requires``,
     with a least version as a module names one): they are installed with it though its ``modules`` lists none, a
     version older than the one it names is refused, and none of them is removed while the practice runs."""
-    from practicehub import pack as packmod
-    from practicehub.hub import Hub
+    from nova import pack as packmod
+    from nova.hub import Hub
     with pytest.raises(ValueError, match=r"the practice accounting builds on dms \d+ \(needs 99 or later\)"):
         packmod.load(str(_building_on(tmp_path / "old", monkeypatch, '["dms>=99"]')))
     copy = _building_on(tmp_path, monkeypatch, '["dms"]')
@@ -2145,7 +2145,7 @@ def test_a_practice_that_builds_on_modules_is_installed_with_them_and_none_is_re
 def test_a_practice_whose_demo_makes_a_modules_records_itself_does_not_run_that_modules_demo(tmp_path, monkeypatch):
     """Rule: a module's demo is written for any practice; a practice whose own demo makes that module's records as it
     keeps them says so (``DEMO_REPLACES`` in its pack.py), and the module's demo is not run beside it."""
-    from practicehub.hub import Hub
+    from nova.hub import Hub
     copy = _building_on(tmp_path, monkeypatch, '["dms"]', 'DEMO_REPLACES = ["dms"]\n\n\ndef demo(hub):\n'
                         '    hub.create_record({"id": "import:test", "kind": "automation", "name": "Import", '
                         '"status": "active"}, "Document", {"title": "Engagement letter", "status": "draft"})')
@@ -2157,9 +2157,9 @@ def test_a_practice_whose_demo_makes_a_modules_records_itself_does_not_run_that_
 def test_a_reviewed_pack_upgrade_takes_break_glass_away(tmp_path, monkeypatch):
     """Overriding a patient's directive is a grant like any other: a pack that no longer gives it takes it away."""
     import shutil
-    from practicehub import pack as packmod
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova import pack as packmod
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     copy = tmp_path / "packs" / "general-practice"
     shutil.copytree(packmod.find("general-practice"), copy, ignore=shutil.ignore_patterns("__pycache__"))
     state = tmp_path / "state"
@@ -2183,9 +2183,9 @@ def test_a_pack_upgrade_checks_a_new_workflow_against_the_data_classes_it_brings
     """A pack that adds a data class and a workflow reading it upgrades: the workflow is checked against the
     upgraded pack's classes and roles, not the ones in force before it. A refused upgrade leaves those as they were."""
     import shutil
-    from practicehub import pack as packmod
-    from practicehub.hub import Hub, Invalid
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova import pack as packmod
+    from nova.hub import Hub, Invalid
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     copy = tmp_path / "packs" / "general-practice"
     shutil.copytree(packmod.find("general-practice"), copy, ignore=shutil.ignore_patterns("__pycache__"))
     state = tmp_path / "state"
@@ -2260,7 +2260,7 @@ def _upgrade_calls(monkeypatch):
     """Every call the hub makes of a pack's upgrade function, whichever Hub object makes it, in order: where the
     function was told it stopped (``hub.upgrade_state``), whether it was called inside a transaction, and how many of
     its batches someone else reading the database found written at that moment (so: committed before the call)."""
-    from practicehub import pack as packmod
+    from nova import pack as packmod
     calls, real = [], packmod.load
 
     def load(*a, **k):
@@ -2292,8 +2292,8 @@ def _firm_on_disk(tmp_path, monkeypatch, *, version=1, clients=0):
     other puts into force, installed on ``version`` in a state directory of its own, with ``clients`` clients on file.
     Returns (the state directory, the copy, the clients' refs in id order)."""
     import shutil
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     copy = tmp_path / "packs" / "accounting"
     shutil.copytree(ACCOUNTING, copy, ignore=shutil.ignore_patterns("__pycache__"))
     toml = copy / "pack.toml"
@@ -2312,7 +2312,7 @@ def _firm_on_disk(tmp_path, monkeypatch, *, version=1, clients=0):
 def _upgrade_to_version_2(state, copy) -> int:
     """Version 2 arrives; one partner reviews it and the other upgrades to it. Its changed Client type is proposed
     (returned: the version the first partner may approve), and its pack.py runs from the next time the hub opens."""
-    from practicehub.hub import Hub
+    from nova.hub import Hub
     _version_2_arrives(copy)
     hub = Hub(state)
     hub.review_pack(M(hub, "lee"))
@@ -2335,7 +2335,7 @@ def test_a_pack_upgrade_runs_once(tmp_path, monkeypatch):
     its function returns what it did, the hub records the upgrade as done (``pack_upgrades_done``) and says so on the
     track (``practice.upgrade_applied``: by the hub, after whose approval, what it did), and the function is never
     called again: not when another definition is approved, not when it is asked for, not when the hub opens again."""
-    from practicehub.hub import Hub
+    from nova.hub import Hub
     calls = _upgrade_calls(monkeypatch)
     state, copy, refs = _firm_on_disk(tmp_path, monkeypatch, clients=3)
     version = _upgrade_to_version_2(state, copy)
@@ -2363,7 +2363,7 @@ def test_a_pack_upgrade_that_cannot_run_yet_is_tried_again_until_it_can(tmp_path
     """A function that returns None is not done: what it needs is not in force yet (here the Client type version 2
     brings is still proposed). Nothing is recorded, and it is called again each time the hub opens and when a record
     type is approved, so the upgrade happens whichever comes last: here at the approval of the type it waited for."""
-    from practicehub.hub import Hub
+    from nova.hub import Hub
     calls = _upgrade_calls(monkeypatch)
     state, copy, refs = _firm_on_disk(tmp_path, monkeypatch, clients=2)
     version = _upgrade_to_version_2(state, copy)
@@ -2384,7 +2384,7 @@ def test_a_pack_upgrade_works_in_batches_each_a_transaction_of_its_own(tmp_path,
     own, written before the next call is made, and finds in ``hub.upgrade_state`` what the call before left there.
     Every batch is on the track (``practice.upgrade_progress``, with what it did, counted); the last is
     ``practice.upgrade_applied``, with what all of them did together, and the upgrade's place is cleared."""
-    from practicehub.hub import Hub
+    from nova.hub import Hub
     monkeypatch.setattr(Hub, "UPGRADE_BATCH", 2)  # two clients a batch: five take three
     calls = _upgrade_calls(monkeypatch)
     state, copy, refs = _firm_on_disk(tmp_path, monkeypatch, clients=5)
@@ -2410,7 +2410,7 @@ def test_a_pack_upgrade_that_fails_part_way_keeps_its_batches_and_goes_on_from_t
     (``pack_upgrade_progress``). The approval that set the upgrade off stands and the hub still opens: the failure is
     on the track (``practice.upgrade_failed``). The next start goes on from the last batch written, so every record is
     done, and none twice."""
-    from practicehub.hub import Hub
+    from nova.hub import Hub
     monkeypatch.setattr(Hub, "UPGRADE_BATCH", 2)
     calls = _upgrade_calls(monkeypatch)
     state, copy, refs = _firm_on_disk(tmp_path, monkeypatch, clients=6)
@@ -2453,7 +2453,7 @@ def test_a_pack_upgrade_that_fails_part_way_keeps_its_batches_and_goes_on_from_t
 def test_a_practice_that_starts_on_a_version_has_none_of_its_upgrades_to_run(tmp_path, monkeypatch):
     """A practice installed on a version has nothing an older one left: its upgrades are recorded as done when it is
     installed, and their functions are never called, then or when the hub opens."""
-    from practicehub.hub import Hub
+    from nova.hub import Hub
     calls = _upgrade_calls(monkeypatch)
     state, _, refs = _firm_on_disk(tmp_path, monkeypatch, version=2, clients=1)
     hub = Hub(state)
@@ -2467,8 +2467,8 @@ def _firm_with_prospects(tmp_path, monkeypatch):
     """The accounting practice with one more type, Prospect: someone who asked about the firm, kept apart from its
     clients in a type of the same shape, as a pack might before a version that merges the two."""
     import shutil
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     copy = tmp_path / "packs" / "accounting"
     shutil.copytree(ACCOUNTING, copy, ignore=shutil.ignore_patterns("__pycache__"))
     client = (copy / "types" / "Client.toml").read_text()
@@ -2484,9 +2484,9 @@ def test_a_converted_record_is_one_of_the_other_type_and_what_pointed_at_it_poin
     type is. The old one is gone from the store and its versions stay; every record that pointed at it points at the
     new one, in a version of its own; a queued message to it goes to the new one (``repoint=False`` leaves that to a
     caller that repoints many at once); and the track says what became what. A conversion refused changes nothing."""
-    from practicehub.engine import act_message_send
+    from nova.engine import act_message_send
     hub = _firm_with_prospects(tmp_path, monkeypatch)
-    kim, by = M(hub, "kim"), {"id": "hub", "kind": "automation", "name": "Practice Hub"}  # as an upgrade is run
+    kim, by = M(hub, "kim"), {"id": "hub", "kind": "automation", "name": "Nova"}  # as an upgrade is run
     asked = lambda name, **more: hub.create_record(kim, "Prospect", {"name": [{"text": name}], **more})  # noqa: E731
     fields = lambda rec: {k: v for k, v in rec.items() if k not in ("resourceType", "id", "meta")}  # noqa: E731
     avery, robin = asked("Avery Boudreau", email="a@example.com"), asked("Robin LeBlanc", email="r@example.com")
@@ -2543,9 +2543,9 @@ def test_work_under_way_follows_a_record_to_its_new_ref_and_finished_work_keeps_
     running names the new ref wherever it named the old (its record, its subject, its context), and so do an open
     item's output and a queued message, so the work goes on with the record that is there. Finished work (a cancelled
     run and its item, a message delivered) keeps what it named, as the track does. It returns how many it rewrote."""
-    from practicehub.engine import act_message_send
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova.engine import act_message_send
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     firm = Hub(None, pack=str(ACCOUNTING))
     firm.install(str(ACCOUNTING))
     firm.authz.write([("data_class:messages", "reader", member_ref("lee"))])  # the firm names no message class
@@ -2581,8 +2581,8 @@ def test_work_under_way_follows_a_record_to_its_new_ref_and_finished_work_keeps_
 def test_a_forged_event_is_never_sealed_or_trusted(tmp_path, monkeypatch):
     """Someone who can write the database but does not hold the secret cannot add a trusted event."""
     import hashlib
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     state = tmp_path / "state"
     hub = Hub(state, pack="general-practice")
     hub.install("general-practice")
@@ -2603,9 +2603,9 @@ def test_a_forged_event_is_never_sealed_or_trusted(tmp_path, monkeypatch):
 
 def test_unreviewed_module_code_never_runs_when_install_is_refused(tmp_path, monkeypatch):
     import shutil
-    from practicehub import pack as packmod
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova import pack as packmod
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     mods = tmp_path / "modules"
     shutil.copytree(packmod.MODULES_DIR / "dms", mods / "dms", ignore=shutil.ignore_patterns("__pycache__"))
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
@@ -2626,7 +2626,7 @@ def test_unreviewed_module_code_never_runs_when_install_is_refused(tmp_path, mon
 
 def _raw_db():
     """The hub's database as someone who can write it, but does not hold the secret, opens it."""
-    from practicehub.db import open_database
+    from nova.db import open_database
     return open_database()
 
 
@@ -2637,8 +2637,8 @@ def _strip_seals(where):
 def test_pack_code_is_given_only_the_arguments_it_names():
     """``summarize``, ``facts`` and a stand-in take more as the core offers more (``today``, ``is_a``): each is given
     what it names, so a pack written before an argument existed runs as it always did."""
-    from practicehub.models import Standin
-    from practicehub.pack import taken
+    from nova.models import Standin
+    from nova.pack import taken
 
     def old(rec):
         return rec
@@ -2663,9 +2663,9 @@ def test_pack_code_never_runs_without_a_sealed_record_of_it(tmp_path, monkeypatc
     """Strip the seals from the pack's events and delete its pinned settings: changed pack code still never runs,
     on this start or the next, and nothing is pinned from the files on disk."""
     import shutil
-    from practicehub import pack as packmod
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova import pack as packmod
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     copy = tmp_path / "packs" / "general-practice"
     shutil.copytree(Path(packmod.find("general-practice", "practice")), copy, ignore=shutil.ignore_patterns("__pycache__"))
     state = tmp_path / "state"
@@ -2683,9 +2683,9 @@ def test_pack_code_never_runs_without_a_sealed_record_of_it(tmp_path, monkeypatc
 def test_an_unsealed_install_row_never_stands_in_for_a_review(tmp_path, monkeypatch):
     """A forged ``module.upgraded`` row naming the changed module does not let one owner skip the second review."""
     import shutil
-    from practicehub import pack as packmod
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova import pack as packmod
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     mods = tmp_path / "modules"
     shutil.copytree(packmod.MODULES_DIR / "dms", mods / "dms", ignore=shutil.ignore_patterns("__pycache__"))
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
@@ -2713,9 +2713,9 @@ def test_an_unsealed_install_row_never_stands_in_for_a_review(tmp_path, monkeypa
 def test_an_approved_pack_change_to_access_takes_effect(tmp_path, monkeypatch):
     """Reviewed and upgraded: a grant taken away is taken away, and a new role can be given to someone."""
     import shutil
-    from practicehub import pack as packmod
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova import pack as packmod
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     copy = tmp_path / "packs" / "general-practice"
     shutil.copytree(packmod.find("general-practice"), copy, ignore=shutil.ignore_patterns("__pycache__"))
     state = tmp_path / "state"
@@ -2738,9 +2738,9 @@ def test_an_approved_pack_change_to_access_takes_effect(tmp_path, monkeypatch):
 
 def test_modules_the_pack_lists_are_installed_and_stay_installed(tmp_path, monkeypatch):
     import shutil
-    from practicehub import pack as packmod
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova import pack as packmod
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     copy = tmp_path / "packs" / "general-practice"
     shutil.copytree(packmod.find("general-practice"), copy, ignore=shutil.ignore_patterns("__pycache__"))
     toml = copy / "pack.toml"
@@ -2762,9 +2762,9 @@ def test_a_custom_overlay_is_its_base_with_its_own_modules_and_changes(tmp_path,
     of modules, its own [practice] keys and its own definitions by id. It runs no code of its own, builds on a pack
     that is not an overlay itself, and a change to its base changes its digest, so it is reviewed."""
     import shutil
-    from practicehub import pack as packmod
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova import pack as packmod
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     gp = packmod.load("general-practice", run_modules=False)
     hv = packmod.load("harbourview", run_modules=False)
     assert [m.id for m in gp.modules] == [] and [m.id for m in hv.modules] == ["dms", "qms", "wiki", "wiki-sop",
@@ -2830,9 +2830,9 @@ def test_work_for_a_role_nobody_on_duty_holds_is_raised_with_someone(hub):
 
 def _pack_with_marker(tmp_path, monkeypatch):
     import shutil
-    from practicehub import pack as packmod
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova import pack as packmod
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     copy = tmp_path / "packs" / "general-practice"
     shutil.copytree(Path(packmod.find("general-practice", "practice")), copy, ignore=shutil.ignore_patterns("__pycache__"))
     state = tmp_path / "state"
@@ -2849,9 +2849,9 @@ def test_pack_code_in_lib_runs_only_as_reviewed_with_pack_py(tmp_path, monkeypat
     after the install runs no more than a changed pack.py does."""
     import hashlib
     import shutil
-    from practicehub import pack as packmod
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova import pack as packmod
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     copy = tmp_path / "packs" / "general-practice"
     shutil.copytree(Path(packmod.find("general-practice", "practice")), copy,
                     ignore=shutil.ignore_patterns("__pycache__"))
@@ -2890,7 +2890,7 @@ def test_pack_code_in_lib_runs_only_as_reviewed_with_pack_py(tmp_path, monkeypat
 
 def test_a_sealed_row_whose_data_was_rewritten_is_not_trusted(tmp_path, monkeypatch):
     """Keep a row's hash and seal, rewrite what it says: the pack code it now names still never runs."""
-    from practicehub.hub import Hub
+    from nova.hub import Hub
     state, marker, evil = _pack_with_marker(tmp_path, monkeypatch)
     raw = _raw_db()
     for row in raw.events.find({"action": {"$regex": r"^practice\."}}, sort="seq"):
@@ -2904,8 +2904,8 @@ def test_a_sealed_row_whose_data_was_rewritten_is_not_trusted(tmp_path, monkeypa
 
 def test_a_rebuilt_unsealed_chain_is_never_sealed_on_start(tmp_path, monkeypatch):
     """Rebuild every hash with no secret, strip every seal and the anchors: starting the hub blesses nothing."""
-    from practicehub.hub import Hub
-    from practicehub.track import GENESIS, canonical
+    from nova.hub import Hub
+    from nova.track import GENESIS, canonical
     import hashlib
     state, marker, evil = _pack_with_marker(tmp_path, monkeypatch)
     raw = _raw_db()
@@ -2939,9 +2939,9 @@ def test_a_reviewed_pack_change_to_a_screen_is_proposed_not_dropped(tmp_path, mo
     """A field added to a type in the pack is not lost on upgrade: it is proposed, and goes live once a policy
     owner other than the one who upgraded approves it. A grant the hub held but the pack no longer gives goes."""
     import shutil
-    from practicehub import pack as packmod
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova import pack as packmod
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     copy = tmp_path / "packs" / "general-practice"
     shutil.copytree(packmod.find("general-practice"), copy, ignore=shutil.ignore_patterns("__pycache__"))
     state = tmp_path / "state"
@@ -3146,7 +3146,7 @@ def test_an_appointment_for_a_symptom_is_read_by_a_nurse_before_a_slot_is_booked
 
 
 def test_two_people_editing_one_record_never_overwrite_each_other_unseen(hub):
-    from practicehub.hub import Conflict
+    from nova.hub import Conflict
     ref = f"Patient/{hub.records.search('Patient')[0]['id']}"
     ver = hub.records.read(*ref.split("/"))["meta"]["versionId"]
     hub.update_record(M(hub, "jo"), ref, {"gender": "female"}, expected_version=ver)
@@ -3182,7 +3182,7 @@ def test_no_search_is_cut_short_by_a_record_limit(hub):
     for i in range(2500):
         hub.records.create("Encounter", doc(f"2026-01-{1 + i % 28:02d}T{8 + i % 9:02d}:00"))
     run = {"id": "r1", "record": None}
-    from practicehub.engine import act_booking_book
+    from nova.engine import act_booking_book
     with pytest.raises(ValueError, match="taken in the meantime"):
         act_booking_book(hub.engine, run, None, {"slot": "2027-03-02T09:00|dr-liam"}, M(hub, "jo"))
     # a range search returns only that day; a text search finds the oldest patient among 600 newer ones
@@ -3200,8 +3200,8 @@ def test_no_search_is_cut_short_by_a_record_limit(hub):
 # ------------------------------------------------------------------------------------------- screens
 def test_a_screen_arranges_fields_and_a_bad_one_is_refused():
     """Screens say which fields a form shows, in what tabs; what a field is stays with the field."""
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError
+    from nova import schema
+    from nova.workflows import DefinitionError
     head = ('id = "Lot"\ndata_class = "x"\n[[field]]\nname = "code"\nrequired = true\n[[field]]\nname = "note"\n'
             '[[field]]\nname = "status"\ntype = "choice"\nchoices = ["open", "shut"]\n'
             '[lifecycle]\ninitial = "open"\n[[lifecycle.transition]]\nfrom = ["open"]\nto = "shut"\n')
@@ -3284,7 +3284,7 @@ def test_a_version_switched_back_on_outside_change_control_does_not_run(hub):
 
 # ------------------------------------------------------------------------------ verify: owners, and incremental
 def test_only_a_policy_owner_verifies_the_track(hub):
-    from practicehub.web.server import App
+    from nova.web.server import App
     app = App(hub, dev=False)
     for who in ("jo", "dr-liam", "scribe-agent"):
         with pytest.raises(Denied):
@@ -3295,7 +3295,7 @@ def test_only_a_policy_owner_verifies_the_track(hub):
 
 
 def test_the_track_page_verifies_what_is_new_and_still_catches_a_change(hub, monkeypatch):
-    from practicehub.track import Track
+    from nova.track import Track
     monkeypatch.setattr(Track, "CHUNK", 7)  # several chunks, to exercise the streaming
     full = hub.verify()
     assert full["ok"] and full["events"] == hub.db.events.count()
@@ -3319,10 +3319,10 @@ def test_a_forged_kept_verify_result_is_not_built_on(hub):
 
 # ------------------------------------------------------------------------------------- backup and restore
 def test_a_backup_restores_and_the_loss_is_recorded_not_hidden(tmp_path, monkeypatch):
-    from practicehub import cli
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
-    monkeypatch.delenv("PRACTICEHUB_ANCHORS", raising=False)
+    from nova import cli
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
+    monkeypatch.delenv("NOVA_ANCHORS", raising=False)
     state, dest = tmp_path / "state", tmp_path / "backup"
     hub = Hub(state, pack="general-practice")
     hub.install("general-practice", demo=False)
@@ -3331,7 +3331,7 @@ def test_a_backup_restores_and_the_loss_is_recorded_not_hidden(tmp_path, monkeyp
     # the database is copied out of MongoDB into the backup directory, beside the anchors and backup.json
     import json
     meta = json.loads((dest / "backup.json").read_text())
-    assert meta["format"] == "practicehub-mongodb/1" and (dest / "track.anchors").exists()
+    assert meta["format"] == "nova-mongodb/1" and (dest / "track.anchors").exists()
     assert meta["head"]["seq"] == hub.track.head()["seq"] and meta["collections"]["events"] == meta["head"]["seq"]
     lines = (dest / "events.jsonl").read_text().splitlines()
     assert len(lines) == meta["head"]["seq"] and (dest / "files" / "index.json").exists()
@@ -3365,10 +3365,10 @@ def test_a_forced_reinstall_sets_the_dropped_tracks_anchors_aside(tmp_path, monk
     """`init --force` drops the database on purpose: the anchors of the track it drops are set aside, kept beside
     their file and never deleted, and the new hub's start afresh, so its track verifies. Anchors naming nothing the
     dropped database holds are another track's (another database's, or one lost before) and stay in force."""
-    from practicehub import cli
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
-    monkeypatch.delenv("PRACTICEHUB_ANCHORS", raising=False)
+    from nova import cli
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
+    monkeypatch.delenv("NOVA_ANCHORS", raising=False)
     state = tmp_path / "state"
     anchors = state / "track.anchors"
     cli.main(["--state", str(state), "init"])
@@ -3386,7 +3386,7 @@ def test_a_forced_reinstall_sets_the_dropped_tracks_anchors_aside(tmp_path, monk
 
     # the same state folder, another database: these anchors are not its track's, so they stay and still hold
     mine = anchors.read_text()
-    monkeypatch.setenv("PRACTICEHUB_DATABASE_NAME", "ph_0a1b2c3d4e5f")
+    monkeypatch.setenv("NOVA_DATABASE_NAME", "nova_0a1b2c3d4e5f")
     cli.main(["--state", str(state), "init", "--force"])
     assert anchors.read_text() == mine and len(list(state.glob("track.anchors.replaced-*"))) == 1
     assert "will not verify against them" in capsys.readouterr().out
@@ -3609,7 +3609,7 @@ def test_an_event_no_workflow_takes_reaches_the_escalation_role(hub):
     run = hub.db.runs.get(notice["run_id"])
     assert run["status"] == "completed"
     assert hub.workflow(run["workflow_id"], run["version"])  # the pages that show a run can show this one
-    from practicehub.web.server import App
+    from nova.web.server import App
     app = App(hub, dev=False)
     page = app.page_item({"me": M(hub, "rana"), "query": {}, "path": "/"}, notice["id"])
     assert "lab.result_lost_in_the_post" in str(page)
@@ -3844,7 +3844,7 @@ def test_a_signature_is_not_given_by_whom_its_not_by_names(hub):
         hub.sign_record(amara, f"Paper/{three['id']}", "Seen")
     hub.sign_record(noor, f"Paper/{three['id']}", "Seen")
     # a step's not_by: the same names, and one that is no member field of the type keeps everyone off
-    from practicehub import workflows as wfmod
+    from nova import workflows as wfmod
     assert wfmod.not_by_people("record.team") and not wfmod.not_by_people("review")
     assert "whoever is one of its team" in hub.not_by_refusal(["record.team"], noor, ref2)
     assert hub.not_by_refusal(["record.team"], amara, ref2) is None
@@ -3982,7 +3982,7 @@ def test_a_page_still_queued_past_its_deadline_is_escalated_and_given_to_a_perso
 
 
 def test_a_failed_delivery_is_given_to_a_person_and_its_reason_is_hidden_from_who_may_not_read_it(hub):
-    from practicehub.visibility import Viewer
+    from nova.visibility import Viewer
     run, msg = _critical_page(hub)
     pager = _connector(hub)
     hub.outbox_claim(pager, msg["id"])
@@ -4025,7 +4025,7 @@ def _page(hub, title):
 
 
 def test_formatted_text_never_passes_html_or_a_script_link_through():
-    from practicehub import markup
+    from nova import markup
     out = markup.render('<img src=x onerror=alert(1)> **b** [x](javascript:alert(1)) [y](//evil.example) '
                         '[z](https://ok.example/a?b=1) `<i>` [[Page "q"]]\n\n```\n<script>\n```')
     assert "<img" not in out and "<script>" not in out and "<i>" not in out
@@ -4059,8 +4059,8 @@ def test_a_page_links_a_record_by_its_key_or_the_number_people_call_it_and_only_
     a field marked ``identifier`` (a document's number); the record names the page on its Linked tab. A page naming a
     number no record has yet links the record given it, and no longer one that gives it up. Which record a number
     names is told (the search box, the link box) only to who may read its type."""
-    from practicehub.workflows import DefinitionError
-    from practicehub import schema
+    from nova.workflows import DefinitionError
+    from nova import schema
     hub, sam, amara = wiki, M(wiki, "sam"), M(wiki, "dr-amara")
     sop = next(r for r in hub.records.search("Document") if r.get("number") == "SOP-014")
     sref = f"Document/{sop['id']}"
@@ -4118,8 +4118,8 @@ def test_a_wiki_page_never_sits_under_itself(wiki):
         with pytest.raises(Invalid) as exc:
             hub.update_record(sam, f"WikiPage/{home['id']}", {"parent": {"reference": f"WikiPage/{under['id']}"}})
         assert any("cannot sit under itself" in p for p in exc.value.problems)
-    from practicehub.workflows import DefinitionError
-    from practicehub import schema
+    from nova.workflows import DefinitionError
+    from nova import schema
     with pytest.raises(DefinitionError, match="parent"):
         schema.parse('id = "X"\ndata_class = "wiki"\nparent = "up"\n[[field]]\nname = "up"\ntype = "reference"\n'
                      'target = ["Y"]\n')
@@ -4127,7 +4127,7 @@ def test_a_wiki_page_never_sits_under_itself(wiki):
 
 def test_everyone_reads_the_wiki_and_only_wiki_editors_write_in_it(wiki):
     hub = wiki
-    from practicehub.hub import member_ref
+    from nova.hub import member_ref
     hub.authz.delete([("role:wiki-editor", "assignee", member_ref("noor"))])
     noor = M(hub, "noor")
     assert hub.may_read(noor, "WikiPage") and not hub.may_write(noor, "WikiPage")
@@ -4161,7 +4161,7 @@ def test_only_a_pages_check_says_when_it_was_last_checked(wiki):
     """A page's "Last checked" is the date its check's confirm wrote, beside the wiki owner's signature
     (``by = "workflow"``): no form offers it, and a wiki editor who gives it, editing a page or writing a new one, is
     refused. So a page never claims a check nobody signed."""
-    from practicehub import schema
+    from nova import schema
     hub, sam, rana = wiki, M(wiki, "sam"), M(wiki, "rana")
     rt = hub.record_type("WikiPage")
     assert "checked" not in [f["name"] for f in schema.form_fields(rt, moves=True)]
@@ -4388,7 +4388,7 @@ def test_a_locked_record_says_what_reopens_it_and_never_names_a_move_that_only_m
     person makes back to a state it is edited in; else the move a workflow makes so; else that it only moves on. A
     move to another locked or final state (making a requirement obsolete) is never named as the way to change it
     (``schema.reopened_by``)."""
-    from practicehub import schema
+    from nova import schema
     hub = products
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
     ref = _requirement(hub, rana)
@@ -4442,9 +4442,9 @@ def test_not_filled_in_names_only_what_a_person_fills_in_and_a_field_may_say_wha
     cancelled) (``schema.filled_in_by_hand``). A field's ``empty`` says, in a few words, what leaving it empty means
     where that is not "nothing" (a policy's switch left empty takes its level's setting): its form's empty choice
     and its page say those words. A choice's empty card is never "None" beside a choice that is."""
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError
-    from practicehub.web.records_pages import RecordPages
+    from nova import schema
+    from nova.workflows import DefinitionError
+    from nova.web.records_pages import RecordPages
     hub = products
     rt = hub.record_type("GoodsReceipt")
     assert schema.written_by(rt, rt.field("received_by")) == "workflow"
@@ -4620,7 +4620,7 @@ def test_an_approval_covers_what_a_requirement_says_not_the_verification_traced_
     another workflow traces on an approved requirement (linked, run, passed) and its move to verified leave the
     approval on this version. A real change, the requirement revised under a change order, still leaves it on the
     version it was given on, said with what changed (the trace not among it)."""
-    from practicehub import schema
+    from nova import schema
     hub = products
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
     ref = _requirement(hub, rana)
@@ -4734,8 +4734,8 @@ def test_a_note_is_a_workflow_s_field_of_its_own_and_a_type_under_it_keeps_it():
     """``note = true`` is said of a field only a workflow writes, one field: not a pin, a stamp or a path through a
     list; or of a table's column only a workflow writes (its own by or its table's), left out of each row; a type
     under another keeps its parent's notes as they are."""
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError
+    from nova import schema
+    from nova.workflows import DefinitionError
     head = 'id = "X"\ndata_class = "x"\n[[field]]\nname = "n"\ntype = "reference"\ntarget = ["X"]\n'
     assert schema.parse(head + 'by = "workflow"\nnote = true\n').field("n")["note"]
     assert [f["name"] for f in schema.notes(schema.parse(head + 'by = "workflow"\nnote = true\n'))] == ["n"]
@@ -5344,7 +5344,7 @@ def test_what_a_build_makes_expires_with_the_first_of_what_went_in_and_its_count
 def test_a_part_being_revised_still_runs_low(stock):
     """Rule: a part being revised is stocked as last approved, so it shows as running low like any part in use; an
     obsolete one does not."""
-    from practicehub import views
+    from nova import views
     hub, rana = stock, M(stock, "rana")
     w = next(x for x in hub.view("inventory-stock").widgets if x.get("title") == "Running low")
     low = lambda: {r["code"] for r in views.rows_for(hub, rana, w)[0]}
@@ -5942,7 +5942,7 @@ def test_a_record_moved_out_of_its_workflow_s_hands_stops_its_open_run_on_the_tr
 def test_not_by_keeps_off_whoever_did_the_step_in_any_earlier_pass_of_the_record(hub):
     """Rule: the passes of a record (``run.previous``, all the way back) are one piece of work for ``not_by``:
     whoever did a named step in any pass, not only the last pass that did it, does not take the step it names."""
-    from practicehub.hub import member_ref
+    from nova.hub import member_ref
     install(hub, "dms")
     install(hub, "qms")
     for m in hub.pack.modules:
@@ -6018,7 +6018,7 @@ def test_a_resting_wait_is_rechecked_only_by_its_own_record_is_not_open_work_and
     hub.engine.recheck_waits(None, refs[0])
     assert woke == [runs[0]["id"]]  # the other document's wait cannot see this write
     monkeypatch.setattr(hub.engine, "advance", real)
-    from practicehub import analytics
+    from nova import analytics
     assert all(f["open"] == 0 for f in analytics.report(hub, rana)["workflows"] if f["id"] == "dms-review")
     hub.uninstall_module(rana, "dms", "no longer needed")
     assert all(hub.engine.run(r["id"])["status"] == "cancelled" for r in runs)
@@ -6029,7 +6029,7 @@ def test_unclaimed_overdue_work_reaches_its_escalate_to_role_even_someone_who_al
     work they never took, so a holder of that role who also holds the step's own role is told all the same (the
     only medical director is also a physician)."""
     from datetime import datetime, timezone
-    from practicehub.hub import member_ref
+    from nova.hub import member_ref
     hub.authz.write([("role:nurse", "assignee", member_ref("dr-amara"))])
     run = hub.engine.start(M(hub, "jo"), "patient-question", record=_patient(hub),
                            inputs={"question": "My knee hurts"})
@@ -6085,7 +6085,7 @@ def test_a_run_moving_a_record_nothing_walks_moves_it_and_its_workflow_picks_it_
 
 
 def test_increment_and_decrement_take_amounts_and_for_each_takes_one_reference(hub):
-    from practicehub.workflows import parse
+    from nova.workflows import parse
     base = ('id = "w"\ntitle = "W"\nrecord = "Patient"\n[trigger]\nstarters = ["physician"]\n[start]\nto = "s"\n'
             '[[edge]]\nid = "e"\nfrom = "s"\nto = "t"\n[[state]]\nid = "t"\n[[state]]\nid = "s"\n'
             '[[state.work]]\nid = "a"\n'
@@ -6161,7 +6161,7 @@ def test_only_a_policy_owner_changes_the_practice_and_who_it_is_stays_with_its_p
 def test_a_record_type_stored_before_a_stricter_check_is_set_aside_not_a_failure(hub, monkeypatch):
     """A type the hub stored before a check that now refuses it is treated as absent (no page or list fails on it) and
     named, with why, until a fixed version is proposed and approved; the other types work as before."""
-    from practicehub.workflows import DefinitionError
+    from nova.workflows import DefinitionError
     parse = type(hub)._def_parse
 
     def strict(self, kind, source):
@@ -6262,8 +6262,8 @@ WIDGET = ('id = "Widget"\ndata_class = "clinical"\n[[field]]\nname = "status"\nt
 def test_a_lifecycle_has_no_ended():
     """Rule: a run moves its record itself, so a lifecycle does not say where a run that "ended" without moving it
     leaves its record: ``lifecycle.ended`` is a key a lifecycle does not have, refused like any other."""
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError
+    from nova import schema
+    from nova.workflows import DefinitionError
     life = 'abandoned = { b = "a" }\n'
     assert "ended" not in schema.parse(WIDGET.format(life=life, rows="")).lifecycle
     with pytest.raises(DefinitionError) as exc:
@@ -6276,7 +6276,7 @@ def test_abandoned_is_a_move_of_its_own_that_no_transition_is_written_for(hub):
     about it is cancelled: the type writes no transition for it. A state named as its own target stays where it is.
     The move is the workflow's (``by = "workflow"``): a person cannot make it by hand, and no page or tool offers it.
     Where the type's workflow has an edge that makes the same move, that edge's move stands, in its own words."""
-    from practicehub import mcp, schema
+    from nova import mcp, schema
     alone = schema.parse(ERRAND.format(top="")).lifecycle["transition"]
     assert [(t["from"], t["to"], t["by"], t["label"], t.get("abandon")) for t in alone] == [
         (["asked"], "dropped", "workflow", "Dropped", True), (["checking"], "done", "workflow", "Done", True)]
@@ -6325,8 +6325,8 @@ def test_a_move_by_the_workflow_that_only_repeats_abandoned_is_refused():
     names says nothing more, and is refused. One that carries ``asks``, ``requires`` or ``sign``, one that also makes
     another move, and a move people make by hand are the type's to write: such a row stands and no move is added
     for that pair. ``abandoned`` names states of the type, and needs no transition between them."""
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError
+    from nova import schema
+    from nova.workflows import DefinitionError
     life = 'abandoned = { b = "a" }\n'
     back = '[[lifecycle.transition]]\nfrom = ["b"]\nto = "a"\n'
     for rows in (back + 'by = "workflow"\n', back + 'by = "workflow"\nlabel = "Hand it back"\n'):
@@ -6390,9 +6390,9 @@ def test_a_state_s_words_and_tone_are_said_once(hub):
     ``labels`` or ``tones`` of its own (nothing that shows a state reads them). A state the type's own workflow has
     is named and toned by that workflow: the type's ``lifecycle.labels`` and ``tones`` are for a value the workflow
     has no state for. Both are refused whichever side is changed: the type, or the workflow gaining the state."""
-    from practicehub import schema
-    from practicehub.catalog import lifecycle_fit
-    from practicehub.workflows import DefinitionError, parse
+    from nova import schema
+    from nova.catalog import lifecycle_fit
+    from nova.workflows import DefinitionError, parse
     with pytest.raises(DefinitionError) as exc:
         schema.parse(WIDGET.format(life="", rows="").replace('choices = ["a", "b", "c"]\n',
                                                              'choices = ["a", "b", "c"]\nlabels = { a = "Ay" }\n'))
@@ -6452,9 +6452,9 @@ def test_a_type_does_not_repeat_the_moves_its_workflow_makes(hub):
     type's to write where it attaches ``asks``, ``requires`` or ``sign`` to the move, for a move no edge makes (one
     made from outside its own run, by another workflow or a signature) and from a value the workflow has no state
     for."""
-    from practicehub import schema
-    from practicehub.catalog import lifecycle_fit
-    from practicehub.workflows import parse
+    from nova import schema
+    from nova.catalog import lifecycle_fit
+    from nova.workflows import parse
     own, flow = ERRAND.format(top=ERRAND_OWN), parse(ERRAND_FLOW)
     assert lifecycle_fit(schema.parse(own), flow) == []
     assert lifecycle_fit(schema.parse(own + _by_workflow("asked", "doing")), flow) == [ERRAND_REPEATS_A_MOVE]
@@ -6481,9 +6481,9 @@ def test_a_state_only_its_workflow_leaves_says_where_cancelled_work_leaves_it(hu
     work is cancelled (itself, if it stays), so a cancelled run never strands it unseen. The type's own moves and its
     workflow's edges are read together: an edge out of a state counts, a move by hand or a correction open from every
     state means a person can still move it. Refused whichever side is changed."""
-    from practicehub import schema
-    from practicehub.catalog import lifecycle_fit
-    from practicehub.workflows import parse
+    from nova import schema
+    from nova.catalog import lifecycle_fit
+    from nova.workflows import parse
     flow = parse(ERRAND_FLOW)
     bare = ERRAND.format(top=ERRAND_OWN).replace('doing = "doing"\n', "")
     assert schema.parse(bare).transition("doing", "checking") is None  # alone, the type has no move out of doing
@@ -6531,9 +6531,9 @@ def test_every_shipped_type_fits_its_workflow_and_lists_only_values_a_record_can
     value a state field lists is one a record can come to be in: where it starts, where a move, an edge, a signature
     or ``abandoned`` puts it, or what a workflow writes; a standard's own codes aside (``STANDARD_CODES``). A pack is
     read as the hub reads it, so a custom overlay's types and workflows are read with its base's."""
-    from practicehub import pack as packmod, schema
-    from practicehub.catalog import lifecycle_fit
-    from practicehub.workflows import parse
+    from nova import pack as packmod, schema
+    from nova.catalog import lifecycle_fit
+    from nova.workflows import parse
     types, flows = [], {}  # each type with the workflows read beside it; every workflow shipped, by id
     for part in sorted(d for top in (packmod.PACKS_DIR, packmod.MODULES_DIR) for d in top.iterdir() if d.is_dir()):
         if part.parent == packmod.PACKS_DIR:
@@ -6620,7 +6620,7 @@ def test_a_clinician_may_squeeze_in_an_urgent_visit_saying_why(hub):
     assert ev["actor"] == "noor"
     assert ev["data"]["over"] == [f"Encounter/{first['id']}"] and ev["data"]["with"] == ["dr-liam"]
     assert "chest pain" in ev["data"]["reason"]
-    from practicehub.visibility import Viewer
+    from nova.visibility import Viewer
     assert "chest pain" not in json.dumps(Viewer(hub, jo).event(ev))  # the reason is clinical: not the desk's
     assert "chest pain" in json.dumps(Viewer(hub, amara).event(ev))
     assert "text" not in hub.read_record(jo, f"Encounter/{over['id']}")["priority"]  # urgent, yes; why, no
@@ -6628,7 +6628,7 @@ def test_a_clinician_may_squeeze_in_an_urgent_visit_saying_why(hub):
     hub.engine._now = datetime(2027, 3, 2, 9, 0)  # at its time: it may be checked in (from two hours before)
     for st in ("arrived", "in-progress"):  # nothing about the first visit's time changed: no clash to refuse
         hub.update_record(jo, f"Encounter/{first['id']}", {"status": st})
-    from practicehub.engine import bookings
+    from nova.engine import bookings
     held = {b["record"]["id"]: b for b in bookings(hub, since="2027-03-02", until="2027-03-03")}
     assert held[over["id"]]["priority"] == "urgent" and not held[first["id"]]["priority"]
 
@@ -6636,7 +6636,7 @@ def test_a_clinician_may_squeeze_in_an_urgent_visit_saying_why(hub):
 def test_a_type_says_who_may_overbook_never_the_core(hub):
     """The roles and words come from the type's [booking]; a type naming none lets nobody book over another, and a
     [booking] on a type that is no booking, or naming a priority it does not keep, is refused."""
-    from practicehub import schema
+    from nova import schema
     rt = hub.record_type("Encounter")
     assert rt.booking["overbook"] == ["physician", "nurse"] and rt.booking["overbook_label"] == "Squeeze in as urgent"
     assert hub.may_overbook(M(hub, "dr-amara"), rt) and not hub.may_overbook(M(hub, "jo"), rt)
@@ -6725,7 +6725,7 @@ def test_the_visit_a_note_is_for_is_one_of_this_patients_active_visits(hub):
     """A start-form input that takes an active record (``active = true``) offers only this patient's visits that are
     still under way (by time and physician, the one in progress chosen). (The visit's note is now written on the
     visit's own run, so no pack workflow asks for one; the input kind stays for packs that do.)"""
-    from practicehub.web.server import App
+    from nova.web.server import App
     amara = M(hub, "dr-amara")
     pat, other = _pat(hub), _pat(hub, "Omar", "Haddad")
     now = hub.engine.now().replace(second=0, microsecond=0)
@@ -6746,7 +6746,7 @@ def test_the_visit_a_note_is_for_is_one_of_this_patients_active_visits(hub):
 
 # ------------------------------------------------------------------------------------------- live co-editing and SOPs
 def test_two_people_editing_a_page_live_keep_both_changes_and_the_version_names_both(wiki):
-    from practicehub.live import Live
+    from nova.live import Live
     hub = wiki
     lv = hub._live = Live(hub)
     jo, noor = M(hub, "jo"), M(hub, "noor")
@@ -6809,12 +6809,12 @@ def test_an_agent_is_mentioned_only_where_it_may_read_and_never_changes_the_text
     """Rule: a mention hands an agent only what its grants let it read; what it proposes is a suggestion a person
     accepts or rejects (tests/test_mentions.py has the whole of it)."""
     hub = wiki
-    from practicehub.hub import member_ref
-    from practicehub.live import Live
+    from nova.hub import member_ref
+    from nova.live import Live
     lv = hub._live = Live(hub)
     p = next(r for r in hub.records.search("WikiPage", limit=None) if r["title"] == "Backups")
     ref, jo = f"WikiPage/{p['id']}", M(hub, "jo")
-    from practicehub.mentions import mentions_of
+    from nova.mentions import mentions_of
     assert "scribe-agent" not in [m["id"] for m in mentions_of(hub).answerers(ref)]  # the box offers people alone
     with pytest.raises(Invalid):
         lv.comment(jo, ref, "@scribe-agent please look")
@@ -6831,9 +6831,9 @@ def test_a_suggestion_on_a_file_is_never_applied_by_the_hub(quality):
     """Rule: on a file a record holds, an agent's suggestion is words; the hub never edits the file. Accepting it is a
     person with write access saying they made the change themselves (tests/test_office_mentions.py has the rest)."""
     hub = quality
-    from practicehub.hub import member_ref
-    from practicehub.integrations import collabora as cool
-    from practicehub.live import Live
+    from nova.hub import member_ref
+    from nova.integrations import collabora as cool
+    from nova.live import Live
     lv = hub._live = Live(hub)
     rana, agent = M(hub, "rana"), M(hub, "scribe-agent")
     hub.authz.write([("data_class:documents", "reader", member_ref("scribe-agent"))])
@@ -6865,8 +6865,8 @@ def _export_reads(hub, fmt=None):
 
 
 def test_a_type_says_it_is_a_fhir_resource_and_the_hub_checks_it_can_be():
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError
+    from nova import schema
+    from nova.workflows import DefinitionError
     head = 'id = "Thing"\nlabel = "Thing"\ndata_class = "clinical"\nstrict = true\n'
     field = '[[field]]\nname = "status"\nlabel = "Status"\ntype = "string"\n'
     assert schema.parse(head + 'standard = "fhir-r4"\n' + field).standard == "fhir-r4"
@@ -6881,14 +6881,14 @@ def test_a_type_says_it_is_a_fhir_resource_and_the_hub_checks_it_can_be():
 
 
 def test_the_clinic_packs_types_are_fhir_resources(hub):
-    from practicehub import export
+    from nova import export
     fhir = {t for t, rt in hub.record_types().items() if export.is_fhir(rt)}
     assert hub.subject_types() and set(hub.subject_types()) <= fhir
     assert {"MedicationRequest", "Observation", "AllergyIntolerance", "Condition", "Immunization"} <= fhir
 
 
 def test_a_record_exports_as_fhir_json_that_round_trips(hub):
-    from practicehub import export
+    from nova import export
     amara = M(hub, "dr-amara")
     rec = next(r for r in hub.records.search("MedicationRequest") if not hub.restrictions.restricted(r))  # no directive
     x = export.record(hub, amara, f"MedicationRequest/{rec['id']}", "fhir")
@@ -6903,7 +6903,7 @@ def test_a_record_exports_as_fhir_json_that_round_trips(hub):
 
 
 def test_a_subjects_file_is_a_bundle_of_its_parts_and_links_and_counts_what_is_left_out(hub):
-    from practicehub import export
+    from nova import export
     ref = _file_of_ellen(hub)
     about = {f"{r['resourceType']}/{r['id']}" for r in hub.records.search(subject=ref, limit=None)}
     x = export.subject_file(hub, M(hub, "dr-amara"), ref, "fhir")
@@ -6930,7 +6930,7 @@ def test_a_subjects_file_is_a_bundle_of_its_parts_and_links_and_counts_what_is_l
 
 
 def test_every_export_logs_each_record_as_a_read_and_the_export_itself(hub):
-    from practicehub import export
+    from nova import export
     amara = M(hub, "dr-amara")
     ref = _file_of_ellen(hub)
     before = len(_export_reads(hub))
@@ -6948,12 +6948,12 @@ def test_every_export_logs_each_record_as_a_read_and_the_export_itself(hub):
     report = hub.access_report(M(hub, "rana"), ref)
     assert any(r["action"] == "exported" for r in report)
     assert any(r["how"] == "export (odt)" for r in report)
-    from practicehub.visibility import Viewer
+    from nova.visibility import Viewer
     assert "records.exported" in Viewer.ACCESS_EVENTS
 
 
 def test_only_a_policy_owner_makes_a_bulk_export(hub):
-    from practicehub import export
+    from nova import export
     jo = M(hub, "jo")
     with pytest.raises(Denied):
         export.records_list(hub, jo, "Patient", "csv", every=True)
@@ -6973,8 +6973,8 @@ def test_only_a_policy_owner_makes_a_bulk_export(hub):
 def test_a_bulk_export_records_every_read_in_batches_each_its_own_transaction(hub, monkeypatch):
     """The whole hub is never one transaction: the reads go on the track a batch at a time, each batch lost to
     another writer is run again (not doubled), and every record exported is a read, then the export itself."""
-    from practicehub import export
-    from practicehub.store import Store, Transient
+    from nova import export
+    from nova.store import Store, Transient
     monkeypatch.setattr(export, "LOG_BATCH", 3)
     opened, real_enter = [], Store.__enter__
 
@@ -7009,7 +7009,7 @@ def test_a_bulk_export_records_every_read_in_batches_each_its_own_transaction(hu
 
 
 def test_a_type_that_is_not_a_fhir_resource_offers_no_fhir_format(quality):
-    from practicehub import export
+    from nova import export
     hub = quality
     rt = hub.record_type("Document")
     assert not export.is_fhir(rt)
@@ -7054,15 +7054,15 @@ def test_a_commercial_message_goes_only_with_consent_that_holds_checked_when_que
     """Canada's anti-spam law: a commercial message goes only to someone whose consent is recorded: express (until
     withdrawn) or implied (for two years), with its date and source, and not withdrawn. The hub refuses it, whatever
     a page or an agent does: when the message is queued, and again when it is delivered."""
-    from practicehub.expr import shift_date
-    from practicehub.hub import Hub
-    from practicehub import schema
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova.expr import shift_date
+    from nova.hub import Hub
+    from nova import schema
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     pack = str(Path(__file__).parent / "packs" / "accounting")   # a practice that is not a clinic, with the CRM
     h = Hub(None, pack=pack)
     h.install(pack)
     h.install_module({"id": "installer", "kind": "installer", "name": "Installer", "status": "active"}, "crm")
-    from practicehub.hub import member_ref
+    from nova.hub import member_ref
     h.authz.write([("role:relationship-manager", "assignee", member_ref("lee")),
                    ("data_class:messages", "reader", member_ref("lee"))])  # the firm names no message class
     lee = h.member("lee")
@@ -7094,7 +7094,7 @@ def test_a_commercial_message_goes_only_with_consent_that_holds_checked_when_que
     assert "purpose" in h.consent_problem(ok, "newsletter")
 
     # queued: refused by message.send itself, so no workflow, page or agent gets around it
-    from practicehub.engine import act_message_send
+    from nova.engine import act_message_send
     run = {"id": "run-x", "workflow_id": "crm-follow-up", "version": 1}
     step = h.workflow("crm-follow-up", 1)[0].step("email")
     # refused with the reason in words, for the person who reads it on the record (not the action's name)
@@ -7128,7 +7128,7 @@ def _visit_with_a_reason(hub, word="Zebrafinch"):
 def test_a_field_of_a_class_a_member_may_not_read_is_never_shown_nor_written(hub):
     """The front desk reads visits but not what is clinical in them: the reason is left out everywhere (the record,
     lists and searches, exports, MCP, history, titles), and they may not write it."""
-    from practicehub import export, mcp
+    from nova import export, mcp
     jo, amara = M(hub, "jo"), M(hub, "dr-amara")
     v = _visit_with_a_reason(hub)
     ref = f"Encounter/{v['id']}"
@@ -7204,15 +7204,15 @@ def test_a_field_names_a_declared_data_class(hub):
 # ------------------------------------------------------------------------------------------- modules from another process
 def _two_processes(tmp_path, monkeypatch):
     """A served hub and a command line on the same database, as two Hub objects (each loads what the track says)."""
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     served = Hub(tmp_path / "served", pack="general-practice")
     served.install("general-practice", demo=True)
     return served, Hub(tmp_path / "cli")
 
 
 def test_a_running_hub_loads_a_module_the_command_line_installed(tmp_path, monkeypatch):
-    from practicehub import mcp
+    from nova import mcp
     served, cli = _two_processes(tmp_path, monkeypatch)
     cli.approve_module_code(M(cli, "dr-amara"), "dms")
     cli.install_module(M(cli, "rana"), "dms")
@@ -7246,7 +7246,7 @@ def test_a_running_hub_runs_only_module_code_the_track_sealed(tmp_path, monkeypa
 
 # ------------------------------------------------------------------------------------------- MCP: who may connect
 def test_no_mcp_server_is_reachable_until_a_second_policy_owner_approves(hub):
-    from practicehub import mcp
+    from nova import mcp
     jo = M(hub, "jo")
     assert all(not s["enabled"] for s in mcp.servers(hub))
     for sid in ("core", "practice"):
@@ -7263,7 +7263,7 @@ def test_no_mcp_server_is_reachable_until_a_second_policy_owner_approves(hub):
 
 
 def test_an_mcp_token_is_not_an_api_token_and_an_agent_still_cannot_sign(hub):
-    from practicehub import mcp
+    from nova import mcp
     roles = [r["id"] for r in hub.roles()]
     mcp.ask_access(hub, M(hub, "rana"), "core", roles=roles, reason="agents", acknowledged=True,
                    clients=[{"name": "runner", "runs_in": mcp.residency(hub)}])
@@ -7405,7 +7405,7 @@ def test_breaking_the_glass_needs_the_grant_and_a_reason_and_the_privacy_officer
 def test_an_emergency_access_from_the_chart_is_never_told_to_whom_the_directive_excludes(hub):
     """Broken on the patient (the nurse's usual path) or on a result: the review goes to the privacy role, never to
     the medical director the directive leaves out, and the track keeps the reason from her too."""
-    from practicehub.visibility import Viewer
+    from nova.visibility import Viewer
     ref, obs = _ellen_and_her_result(hub)
     _lockbox(hub, ref, withhold_classes=["clinical"], allow_members=[{"reference": "Practitioner/dr-liam"}])
     noor, amara = M(hub, "noor"), M(hub, "dr-amara")
@@ -7499,7 +7499,7 @@ def test_a_search_matches_only_what_the_member_may_read_and_is_answered_by_the_d
     monkeypatch.setattr(hub.records, "search", lambda *a, **k: calls.append(k) or real(*a, **k))
     # the restrictions in force are read again every few seconds, which a slow run can land between these searches:
     # read them every time, so that read is always among the calls, and only the searches by words are pages
-    monkeypatch.setattr("practicehub.restrictions._TTL", 0)
+    monkeypatch.setattr("nova.restrictions._TTL", 0)
     assert [r["id"] for r in hub.search_records(amara, "Encounter", text="quokka")] == [v["id"]]  # by its start
     assert hub.search_records(jo, "Encounter", text="quokkaburn") == []
     assert hub.search_records(jo, None, text="quokkaburn cough") == []
@@ -7535,7 +7535,7 @@ def test_a_list_or_search_that_shows_patients_is_in_each_patients_access_report(
     """A list page or a search shows each patient's name and birth date: it is one records.listed event naming every
     record shown, and the access report for each of those patients says who saw them in a list, and how. The same
     list shown again soon is one listing; a list of nothing about a patient writes nothing."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     app = App(hub, dev=False)
     noor = M(hub, "noor")
     pats = hub.records.search("Patient", limit=None)
@@ -7565,7 +7565,7 @@ def test_today_is_the_practices_date_not_the_servers(hub, monkeypatch):
     import time
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    from practicehub import expr
+    from nova import expr
     monkeypatch.setenv("TZ", "Asia/Tokyo")  # whatever the server's own zone is, it is never used
     time.tzset()
     try:
@@ -7671,7 +7671,7 @@ def test_a_move_the_hub_makes_when_a_wait_ends_later_heads_its_own_block(quality
     while the CAPA was already in Verification), and its block is shown though the move ran nothing."""
     import html
     from test_module_workflows import open_run
-    from practicehub.web.server import App
+    from nova.web.server import App
     hub = quality
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
     dref = _doc(hub)
@@ -7714,7 +7714,7 @@ def test_a_wait_another_records_work_ends_names_that_work(stock, monkeypatch):
     record is not told it."""
     import html
     from test_inventory_levels import _order, _place as _place_order, _receipt
-    from practicehub.web.server import App
+    from nova.web.server import App
     hub, rana = stock, M(stock, "rana")
     sup = next(f"Supplier/{s['id']}" for s in hub.records.search("Supplier", limit=None))
     po = _order(hub, rana, sup, lines=(("GZ-10", 5, "1.25"),))
@@ -7741,7 +7741,7 @@ def test_another_runs_move_out_of_an_automated_state_heads_what_it_set_going(qua
     (``ActivityMixin._moved_by_another_run``), credited to the record's own automation: the page reads
     "After “Revise”", never "After “Signed as read”" (or whatever moved it before) with "Then, “Revise”"."""
     from test_module_workflows import open_run
-    from practicehub.web.server import App
+    from nova.web.server import App
     hub = quality
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
     d = hub.create_record(rana, "Document", {"title": "Sterile field", "body": "Keep it sterile.", "owner": "rana"})
@@ -7821,8 +7821,8 @@ def test_a_record_shows_each_field_as_its_type_says_of_it(hub):
     true``) reads as the roles' and the people's names. A field only a move or a workflow writes (``by``) is never
     named under "Not filled in", nor on the edit form. A board grouped by anything but a lifecycle keeps a written
     value as it is (SOP-110 is not "SOP 110") and says a code in words, and a number on a card says its column."""
-    from practicehub import schema
-    from practicehub.web.server import App
+    from nova import schema
+    from nova.web.server import App
     from test_view_numbers import _show, _type
     _type(hub, READING, "Reading")
     rana = M(hub, "dr-amara")  # a physician: writes and reads clinical records
@@ -7855,7 +7855,7 @@ def test_a_record_shows_each_field_as_its_type_says_of_it(hub):
     edit = app.page_record({"me": rana, "query": {"edit": "1"}, "path": f"/records/Reading/{kept['id']}"}, "Reading",
                            kept["id"])
     assert 'name="title"' in edit and 'name="why_withdrawn"' not in edit and 'name="kept_by"' not in edit
-    from practicehub.workflows import DefinitionError
+    from nova.workflows import DefinitionError
     for cond in ("record.status ==", "no"):  # broken, or reads nothing of the record
         with pytest.raises(DefinitionError, match="show is true or false, or a condition over record"):
             schema.parse(READING.replace("show = \"record.status != 'withdrawn'\"", f'show = "{cond}"'))
@@ -7892,9 +7892,9 @@ def test_the_practice_time_zone_setting_moves_the_clock(hub):
 
 
 def test_a_hub_with_an_unknown_time_zone_refuses_to_open(tmp_path, monkeypatch):
-    from practicehub.clock import ZoneError
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova.clock import ZoneError
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     state = tmp_path / "state"
     Hub(state, pack="general-practice").install("general-practice")
     h = Hub(state)
@@ -7907,7 +7907,7 @@ def test_a_hub_with_an_unknown_time_zone_refuses_to_open(tmp_path, monkeypatch):
 def test_no_tz_data_on_the_machine_fails_loudly(monkeypatch):
     """A slim container without tzdata knows no zone at all: the hub says so, not "not a time zone name"."""
     import zoneinfo
-    from practicehub import clock
+    from nova import clock
 
     def nothing(key):
         raise zoneinfo.ZoneInfoNotFoundError(f"No time zone found with key {key}")
@@ -7919,8 +7919,8 @@ def test_no_tz_data_on_the_machine_fails_loudly(monkeypatch):
 def test_a_practice_pack_must_name_its_time_zone(tmp_path):
     import re
     import shutil
-    from practicehub import pack as packmod
-    from practicehub.clock import ZoneError
+    from nova import pack as packmod
+    from nova.clock import ZoneError
     copy = tmp_path / "packs" / "general-practice"
     shutil.copytree(packmod.find("general-practice"), copy, ignore=shutil.ignore_patterns("__pycache__"))
     toml = copy / "pack.toml"
@@ -7935,7 +7935,7 @@ def test_a_practice_pack_must_name_its_time_zone(tmp_path):
 
 def test_pages_show_track_times_in_the_practices_zone():
     from zoneinfo import ZoneInfo
-    from practicehub import clock
+    from nova import clock
     hfx = ZoneInfo("America/Halifax")
     assert clock.shown("2026-11-23T00:30:00Z", hfx) == "2026-11-22 20:30"  # an instant: converted
     assert clock.shown("2026-11-23T09:30", hfx) == "2026-11-23 09:30"      # a wall time: already the practice's
@@ -7945,7 +7945,7 @@ def test_pages_show_track_times_in_the_practices_zone():
 
 def test_a_visit_a_directive_withholds_still_holds_its_time_on_the_calendar(hub):
     """Withholding visits hides what and whom for, never that the time is taken: it is Busy, not free."""
-    from practicehub.engine import bookings
+    from nova.engine import bookings
     ref, _ = _ellen_and_her_result(hub)
     v = hub.create_record(M(hub, "jo"), "Encounter", _visit(ref, "dr-liam", "2031-05-05T10:00", "2031-05-05T10:15"))
     _lockbox(hub, ref, withhold_classes=["visits"], allow_members=[{"reference": "Practitioner/dr-amara"}])
@@ -8152,8 +8152,8 @@ def test_a_message_to_an_outside_party_goes_to_its_address_and_carries_its_files
     its type names (``contact``), copied onto the message when it is queued; with none there it is refused. Its files
     are read by the connector that claimed it while it sends it, or a person who may deliver it, each read on the
     track. It is about the patient whose work sent it, so the patient's directive keeps it from whom it keeps them."""
-    from practicehub import schema
-    from practicehub.engine import act_message_send
+    from nova import schema
+    from nova.engine import act_message_send
     for bad, said in (('"nope"', "contact: name the string field that holds its address ('nope' is not one)"),
                       ('"since"', "contact: name the string field that holds its address ('since' is not one)"),
                       ('{ "fax!" = "fax" }', "contact.fax!: a channel is a name like fax or email"),
@@ -8270,7 +8270,7 @@ AUTHOR = 'meanings_if_did = { write = "I wrote this note and it is accurate" }\n
 
 def test_a_signature_says_authorship_when_the_signer_wrote_it():
     """``meanings_if_did``: the meaning when the signer did an earlier step; it must name one that comes before."""
-    from practicehub import workflows as wfmod
+    from nova import workflows as wfmod
     wf = wfmod.parse(SIGNED.format(wid="w", extra=AUTHOR))
     assert wf.step("sign").meanings_if_did == {"write": "I wrote this note and it is accurate"}
     for bad, why in (('meanings_if_did = { nope = "x" }\n', "does not exist"),
@@ -8311,7 +8311,7 @@ def test_a_signed_decision_on_a_record_says_the_way_it_went_by_its_edge_s_label(
     """Rule: a record's signatures (``Hub.signatures``) carry the step each decision was signed at; its Signatures
     tab (``App._signed_outcome``) says the way it went by the label of its edge ("Sign and close"), never the edge's
     id; an edge with no label by its id made readable."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     wid = "note-close"
     src = SIGNED.format(wid=wid, extra="").replace('[[edge]]\nid = "sign"\nfrom = "signing"\nto = "done"\n',
                                                    '[[edge]]\nid = "sign"\nlabel = "Sign and close"\n'
@@ -8342,7 +8342,7 @@ def test_an_outcome_with_its_own_meaning_says_it_even_for_the_author(hub):
 
 
 def test_the_visit_note_says_author_for_its_editor_and_reviewed_for_anyone_else():
-    from practicehub import workflows as wfmod
+    from nova import workflows as wfmod
     from pathlib import Path
     wf = wfmod.parse(Path("packs/general-practice/workflows/appointment-request.toml").read_text())
     s = wf.step("sign")
@@ -8409,7 +8409,7 @@ def test_failed_sign_ins_lock_the_address_first_and_tell_a_locked_member(hub):
 def test_the_setup_code_refusal_names_who_may_issue_it_or_the_holders_command(hub):
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
     why = hub.setup_code_refusal(rana, "dr-liam")
-    assert why and why["reach"] and "practicehub member passphrase-link dr-liam --as dr-liam" in why["why"]
+    assert why and why["reach"] and "nova member passphrase-link dr-liam --as dr-liam" in why["why"]
     for actor in (rana, amara):
         for target in ("dr-liam", "noor", "jo", "sam", "dr-amara", "rana"):
             refused = hub.setup_code_refusal(actor, target)
@@ -8426,8 +8426,8 @@ def test_a_demo_hub_sets_its_peoples_passphrases_from_the_command_line_hashed_an
     """A demo (``init --demo``) signs as its people: a member admin at the hub's computer sets their passphrase from
     the command line (read from the environment or stdin, never an argument). Each is stored as any passphrase is,
     hashed, and the track says it was set and by whom, never what it is; all or none; never an agent's."""
-    from practicehub import cli
-    from practicehub.credentials import check_passphrase
+    from nova import cli
+    from nova.credentials import check_passphrase
     words = "kettle orchard lantern"
     rana = M(hub, "rana")
     assert hub.is_demo()
@@ -8441,7 +8441,7 @@ def test_a_demo_hub_sets_its_peoples_passphrases_from_the_command_line_hashed_an
         hub.set_demo_passphrases(rana, ["noor"], "too short")
     assert not hub.has_passphrase("noor")  # all or none
     monkeypatch.setattr(cli, "build_hub", lambda args, pack=None: hub)
-    monkeypatch.setenv("PRACTICEHUB_PASSPHRASE", words)
+    monkeypatch.setenv("NOVA_PASSPHRASE", words)
     with pytest.raises(SystemExit):
         cli.main(["member", "set-passphrase", "--as", "rana"])  # nobody named
     cli.main(["member", "set-passphrase", "--every-person", "--as", "rana"])
@@ -8460,15 +8460,15 @@ def test_a_demo_hub_sets_its_peoples_passphrases_from_the_command_line_hashed_an
     assert all(set_[f"member:{mid}"]["data"]["how"] == "set from the command line on a demo hub" for mid in people)
     assert all(set_[f"member:{mid}"]["actor"] == "cli:rana" for mid in people)
     assert words not in json.dumps(track, default=str)
-    from practicehub.web import server
+    from nova.web import server
     assert "set_demo_passphrases" not in Path(server.__file__).read_text()  # no page or API call reaches it
 
 
 def test_a_hub_set_up_for_use_never_sets_a_passphrase_from_the_command_line(tmp_path, monkeypatch):
     """Only a hub its signed track says was set up as a demo takes a passphrase from the command line: one set up for
     use refuses it, and writing ``demo`` into its install event does not make it one."""
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     state = tmp_path / "state"
     Hub(state, pack="general-practice").install("general-practice")
     hub = Hub(state)
@@ -8484,7 +8484,7 @@ def test_a_hub_set_up_for_use_never_sets_a_passphrase_from_the_command_line(tmp_
 def test_a_field_with_roles_names_only_a_member_holding_one(hub):
     """A reference to a member may be limited to the holders of some roles (``roles``): only on a reference field;
     a write that adds anyone else is refused; one kept from before (someone who has since left the role) still saves."""
-    from practicehub import schema
+    from nova import schema
     for bad in ('roles = "lead"\ntype = "reference"\ntarget = ["Practitioner"]', 'roles = ["lead"]\ntype = "string"'):
         with pytest.raises(schema.DefinitionError):
             schema.parse(f'id = "Thing"\ndata_class = "clinical"\n[[field]]\nname = "x"\n{bad}\n')
@@ -8508,8 +8508,8 @@ def test_a_record_type_names_its_workflow_and_a_step_names_the_state_it_puts_the
     has a lifecycle. A step's ``state`` is a state of the record's lifecycle, and needs a record to move. A workflow
     that makes its record (``[new_record]``) says which type; ``one_open_while`` goes with ``one_open_per``.
     ``required_unless`` lets a required field be empty while a condition over the record holds."""
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError, parse
+    from nova import schema
+    from nova.workflows import DefinitionError, parse
 
     def job(top="", fields="", life=True):
         return ('id = "Job"\ndata_class = "x"\n' + top + '[[field]]\nname = "status"\ntype = "choice"\n'
@@ -8554,7 +8554,7 @@ def test_a_step_lists_the_moves_it_waits_on_and_a_trigger_refuses_only_the_same_
     """``moves`` on a person's step or a wait (of a workflow about a record) lists the states a person may move the
     record to while it is open. ``one_open_within`` (a duration) and ``one_open_same`` (the workflow's inputs) go with
     one_open_per and narrow it to the same submission twice."""
-    from practicehub.workflows import DefinitionError, parse
+    from nova.workflows import DefinitionError, parse
     head = ('id = "w"\ntitle = "W"\nrecord = "Encounter"\n[trigger]\nstarters = ["front-desk"]\n{trig}'
             '[[input]]\nname = "reason"\ntype = "text"\n'
             '[start]\nto = "in-progress"\n[[edge]]\nid = "e"\nfrom = "in-progress"\nto = "finished"\n'
@@ -8585,8 +8585,8 @@ def test_record_update_appends_one_entry_per_pass_and_never_an_empty_one():
     """record.update's ``append`` (a table of list field = entry) adds each entry to the end of that list on the
     record, so what every pass did is kept rather than written over; an empty entry adds nothing. A workflow that
     gives it anything else is refused when it is read."""
-    from practicehub.engine import _record_update_append
-    from practicehub.workflows import DefinitionError, parse
+    from nova.engine import _record_update_append
+    from nova.workflows import DefinitionError, parse
     rec = {"done": ["first"]}
     assert _record_update_append(rec, {"append": {"done": "second"}})["set"] == {"done": ["first", "second"]}
     assert _record_update_append(rec, {"append": {"done": ""}})["set"] == {"done": ["first"]}
@@ -8673,7 +8673,7 @@ def test_who_did_a_step_is_named_in_a_sentence_and_stays_their_id_where_it_is_th
     a CAPA's actions, a design review) names that member the way a reader knows them, as the engine renders every
     step's params. Where it is the value itself, sits only beside other placeholders, or is part of a reference
     (``Practitioner/{{sign.by}}``), it stays the member's id, as a member field or a reference needs."""
-    from practicehub.workflows import render
+    from nova.workflows import render
     ctx = {"review": {"by": "ines", "comment": "Fine."}, "sign": {"by": "omar"}, "run": {"today": "2026-11-30"}}
     names = {"ines": "Ines Doucet", "omar": "Omar Haddad"}.get
     assert render("{{run.today}}, {{review.by}}: {{review.comment}}", ctx, names) == "2026-11-30, Ines Doucet: Fine."
@@ -8718,7 +8718,7 @@ def test_the_portal_books_only_through_workflows_and_never_reads_the_chart(hub):
     practice's own appointment-request, screened like any other), or a move of a visit's state that the visit's own
     workflow waits on (a cancellation), never a write of its own; and its member may not read the practice's clinical
     records, so what the person sees of a booking is when, with whom, what kind and its state, never why."""
-    from practicehub.portal import Portal
+    from nova.portal import Portal
     p = Portal(hub, dev=True)
     ref = _portal_person(hub)
     before = {r["id"] for r in hub.engine.runs(limit=1000)}
@@ -8736,7 +8736,7 @@ def test_the_portal_books_only_through_workflows_and_never_reads_the_chart(hub):
 def test_the_portal_answers_the_same_whoever_is_on_file(hub):
     """Rule: the portal's sign-in says the same thing, sends nothing and counts a failure for details that match no
     one, so it never tells anyone whether a person is on file; the code is kept only as a hash and is used once."""
-    from practicehub import portal as portal_mod
+    from nova import portal as portal_mod
     p = portal_mod.Portal(hub, dev=True)
     _portal_person(hub)
     yes = p.begin_sign_in("1990-02-03", "1234 567 890", client="10.9.0.1")
@@ -8756,7 +8756,7 @@ def test_a_portal_token_opens_the_portals_api_and_nothing_else(hub):
     /api/portal/ and nothing else; no other token (a staff member's API token, another service's) opens /api/portal/;
     a person never holds one."""
     import json as _json
-    from practicehub.web.server import App
+    from nova.web.server import App
     app = App(hub, dev=False)
     tok = hub.issue_token(M(hub, "jo"), "portal", "portal", scope="portal")
     staff = hub.issue_token(M(hub, "jo"), "jo", "api")
@@ -8780,9 +8780,9 @@ def test_a_file_sent_on_the_portal_is_kept_only_as_the_document_its_bytes_show_a
     is checked before any is kept, so one refused keeps none; each one kept is a record of the upload's type about
     the person, made by the portal's member, that its type's own workflow takes in; and the portal reads a large
     body only from a signed-in person posting from its own pages to /send/."""
-    from practicehub.portal import Portal
-    from practicehub.web.portal_app import MAX_FORM, LocalClient, PortalApp
-    from practicehub.web.server import App
+    from nova.portal import Portal
+    from nova.web.portal_app import MAX_FORM, LocalClient, PortalApp
+    from nova.web.server import App
     mod = firm.pack.module
     c = firm.create_record(M(firm, "sophie"), "Individual", {"name": "Ada Lane", "email": "ada@example.ca",
                                                               "birth_date": "1990-02-03", "services": ["t1"],
@@ -8816,9 +8816,9 @@ def test_a_new_portal_setting_on_an_existing_hub_is_not_taken_from_disk(tmp_path
     knew [portal], what the files on disk say of it is taken only if they are exactly the files put into force;
     otherwise it starts empty (no portal) and waits for pack review and pack upgrade by two policy owners."""
     import shutil
-    from practicehub import pack as packmod
-    from practicehub.hub import Hub
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    from nova import pack as packmod
+    from nova.hub import Hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     copy = tmp_path / "packs" / "general-practice"
     shutil.copytree(Path(packmod.find("general-practice", "practice")), copy, ignore=shutil.ignore_patterns("__pycache__"))
     state = tmp_path / "state"
@@ -8862,8 +8862,8 @@ def test_no_two_records_share_a_unique_key_whoever_writes_them(hub):
     key and the record that has it, writing nothing. A key is checked only when all its fields are filled in (a
     record with no serial shares none), text compared as a search compares it ("GL-M" is " gl-m"), and on a change
     only when the key changed, so two records that shared one before the type said unique may still be edited."""
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError
+    from nova import schema
+    from nova.workflows import DefinitionError
     for bad, says in (('unique = ["cod"]', 'no field \'cod\' (did you mean "code"?)'),
                       ('unique = ["note"]', "note is text"),
                       ('unique = [["batch", "batch"]]', "names a field twice"),
@@ -9024,8 +9024,8 @@ def test_a_transition_asks_requires_and_signs_and_a_move_missing_a_required_fiel
     signature meaning, which must be one of the type's ``[[signature]]`` meanings when it lists any). A move that
     leaves a required field empty is refused, naming the field in words, by hand or by a workflow; a signed move is
     made only by a person's signature with that meaning."""
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError
+    from nova import schema
+    from nova.workflows import DefinitionError
     rt = schema.parse(JOB.format(top=""))
     t = rt.transition("doing", "done")
     assert t["asks"] == ["outcome", "hours"] and t["requires"] == ["outcome"] and t["sign"] is None
@@ -9063,8 +9063,8 @@ def test_a_move_says_asks_and_requires_and_the_older_names_are_refused(hub):
     transition does not have, refused like any other and with the key that is meant named. Every move a
     reader of a type meets, one the type writes or one its workflow's edge makes, is made by ``schema.move_row``
     and so carries the same keys."""
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError
+    from nova import schema
+    from nova.workflows import DefinitionError
     job = JOB.format(top="")
     for old, says in ((job.replace('requires = ["outcome"]', 'require = ["outcome"]'),
                        'lifecycle.transition to \'done\': unknown key "require" (did you mean "requires"?)'),
@@ -9374,7 +9374,7 @@ def test_what_a_member_may_not_do_names_each_role_by_its_name_never_its_id(compa
     for, the roles a signature needs and the role whose taken-up work keeps a run from being cancelled. Each is said
     mid-sentence (lower-cased, an acronym kept: "partner (CPA) role"), several as any one of them, and a role since
     removed by its id (``Hub.role_name``)."""
-    from practicehub import schema
+    from nova import schema
     hub = company
     ines = hub.member("ines")
     rec = hub.create_record(ines, "Complaint", {
@@ -9514,8 +9514,8 @@ def test_a_member_field_names_a_person_unless_it_says_an_agent_may_be_chosen(hub
     service or the hub's own automation there is refused in words, and its picker offers only active people (and
     whoever it names now). ``agents = true`` says an agent may be chosen too; it is for a member field only. What a
     workflow writes (a run's write, a field ``by = "workflow"``) is its own doing, and what was there is kept."""
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError
+    from nova import schema
+    from nova.workflows import DefinitionError
     src = JOB.format(top="").replace("[[signature]]", '[[field]]\nname = "lead"\nlabel = "Lead"\ntype = "member"\n'
                                      '[[field]]\nname = "drafter"\nlabel = "Drafted by"\ntype = "member"\n'
                                      'agents = true\n[[signature]]', 1)
@@ -9543,9 +9543,9 @@ def test_a_member_field_with_roles_names_only_someone_holding_one(hub):
     owner, a relationship manager): its picker offers only them, and a create, an edit or a step's answer naming
     anyone else is refused in words. Whoever it names already (who has since left the role) is kept, so the record
     still saves. Its roles are the practice's: one it does not have is a problem of the type, and of a step's field."""
-    from practicehub import fields as fieldmod, schema
-    from practicehub.web.server import App
-    from practicehub.workflows import DefinitionError
+    from nova import fields as fieldmod, schema
+    from nova.web.server import App
+    from nova.workflows import DefinitionError
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
     src = JOB.format(top="").replace("[[signature]]", '[[field]]\nname = "lead"\nlabel = "Lead"\ntype = "member"\n'
                                      'roles = ["physician"]\n[[signature]]', 1)
@@ -9588,8 +9588,8 @@ def test_a_choice_given_by_a_provider_offers_its_list_says_its_words_and_keeps_w
     offers that list, a new value outside it is refused, the record's title and pages say a value by the provider's
     label, and a value kept from before (since dropped from the list) still saves. A provider the pack does not have
     is a problem of the type; ``choices_from`` is for a choice field only."""
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError
+    from nova import schema
+    from nova.workflows import DefinitionError
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
     offered = [{"value": "repair", "label": "Repair a device"}, {"value": "clean", "label": "Deep clean"}]
     monkeypatch.setitem(hub.pack.providers, "job-kinds", lambda engine, run, step, member: list(offered))
@@ -9621,7 +9621,7 @@ def test_a_portal_ask_says_only_its_own_help_never_the_type_s(hub):
     """Rule: a field of a portal ask (``[portal.asks.<id>]``) says the help the ask gives it, or none: never its
     type's help, which is written for the practice's staff (what it holds, how it is coded), not for whoever fills in
     the form."""
-    from practicehub.portal import Portal
+    from nova.portal import Portal
     rt = hub.record_type("AllergyIntolerance")
     f = next(f for f in rt.fields if f.get("help"))
     got = Portal(hub, dev=True).ask_fields({"type": rt.id, "fields": [f["name"], {"field": f["name"],
@@ -9783,9 +9783,9 @@ def test_a_value_reads_as_a_person_writes_it_while_what_leaves_the_hub_stays_exa
     (``App._cell_words``), and a time the hub kept as an instant in the practice's zone; a row of linked records
     gives a date only for a type that has one of its own, never the time it was last written."""
     from decimal import Decimal
-    from practicehub import clock, decimals, schema
-    from practicehub import views as viewmod
-    from practicehub.web.server import App
+    from nova import clock, decimals, schema
+    from nova import views as viewmod
+    from nova.web.server import App
     from test_view_numbers import _sale, _show, _types
     assert [decimals.words(Decimal(x)) for x in ("12.30", "200.000", "2.500", "0.005", "100", "-1.50")] == \
         ["12.30", "200", "2.5", "0.005", "100", "-1.50"]
@@ -9853,7 +9853,7 @@ def test_a_list_field_is_edited_whole_and_each_of_its_references_reads_as_its_re
     saving keeps every value sent, each once, in the order sent; sent empty with none picked, it is cleared, as
     unticking every one does. A field of one value keeps the last one sent. Each reference of such a list reads as its
     record: in a view's column by its key and title, on the record's page as a link by its title; never as Type/id."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     from test_view_numbers import _sale, _show, _type, _types
     _types(hub)
     _type(hub, LISTED, "Listed")
@@ -9894,8 +9894,8 @@ def test_a_record_s_open_work_is_its_own_and_a_card_of_states_and_edges_says_the
     card of a workflow written as states and edges says the ways on from where the record is, each edge by its label
     and the state it leads to, and never a step the workflow makes for itself to move the record
     (``states.made_by_workflow``: ``<edge>--to``, ``<state>--route``, ``<step>--failed``)."""
-    from practicehub import states
-    from practicehub.web.server import App
+    from nova import states
+    from nova.web.server import App
     assert states.made_by_workflow("finished--to") and states.made_by_workflow("open--route")
     assert not states.made_by_workflow("work") and not states.made_by_workflow(None)
     _jobs(hub)
@@ -10172,7 +10172,7 @@ def test_a_task_with_one_way_on_says_what_follows_it_and_asks_who_does_that(hub)
     through (``Engine.outcome_follows``, ``Engine._as_made``). Its answer is not typed yet, so what a condition
     reads of it is taken as given unless that would divert the record (``gather.urgent``); the work where the edge
     lands follows. The run then does what the dialog said, and the work goes to the person chosen."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     jo, rana, noor = M(hub, "jo"), M(hub, "rana"), M(hub, "noor")
     p = hub.propose_workflow(jo, ONE_WAY, "one-way")
     hub.approve_workflow(rana, "one-way", p["version"])
@@ -10306,7 +10306,7 @@ def test_thinking_still_coming_keeps_the_history_fetching_and_is_shown_folded_as
     changes its token as it grows; the History shows it folded under the work, with what it has said so far.
     Thinking that has not been written for a while is taken to have stopped with whatever was running it. Only the
     agent holding the work writes it, and an attempt that has ended stays as it ended."""
-    from practicehub import journey
+    from nova import journey
     agent = M(hub, "clinical-admin-agent")
     item = hub.db.items.find_one({"step_id": "sort", "status": "open"})
     ref, sort = hub.engine.run(item["run_id"])["record"], item["id"]
@@ -10386,7 +10386,7 @@ def test_on_cancel_actions_run_in_the_cancel_and_cancel_by_gives_cancelling_to_t
     ``cancel.reason`` and ``cancel.by``); one that fails refuses the cancel, so nothing of it is kept. ``cancel_by``
     lists roles: once a step for one of them is claimed, only someone holding that role, or a policy owner, may
     cancel the run; until then, whoever started it or a policy owner (``Engine.cancel_refusal``, in words)."""
-    from practicehub.workflows import DefinitionError, parse
+    from nova.workflows import DefinitionError, parse
     for bad, says in ((JOB_CHECK.replace('cancel_by = ["physician"]', 'cancel_by = ["nurse"]'), "no step"),
                       (JOB_CHECK.replace('action = "message.send"\nwhen', 'when'), "name the action"),
                       (JOB_CHECK.replace('id = "fails"', 'id = "check"'), "not a step's id")):
@@ -10425,8 +10425,8 @@ def test_a_write_that_makes_the_type_s_again_hold_starts_its_workflow_again_wher
     hold, where it did not hold before (a lab writing status = "corrected" on a result already reviewed), starts the
     type's workflow about the record again, from where it is, with the last run as its previous one, when no run of
     it walks the record now; ``when`` does not apply to it. A write that leaves ``again`` as it was starts nothing."""
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError
+    from nova import schema
+    from nova.workflows import DefinitionError
     with pytest.raises(DefinitionError) as exc:
         schema.parse(JOB.format(top='workflow = { id = "job-flow", again = "record.outcome ==" }'))
     assert any("workflow.again" in p for p in exc.value.problems)
@@ -10601,7 +10601,7 @@ def test_a_move_may_open_only_at_a_time_its_record_keeps_and_say_what_follows():
     """``opens`` on a transition: a person may make the move only from a time the record keeps, moved on or back by
     minutes, hours or days; ``confirm`` is what the person is told follows. A malformed one is refused."""
     from datetime import datetime
-    from practicehub import schema
+    from nova import schema
     rt = schema.parse(_TIMED)
     here, missed = (rt.transition("booked", s) for s in ("here", "missed"))
     assert here["opens"] == {"field": "start", "minutes": -120} and missed["opens"] == {"field": "start", "minutes": 15}
@@ -10639,8 +10639,8 @@ def test_a_lifecycle_declares_how_each_state_reads_not_guessed_from_its_words(hu
     """``tones`` on a lifecycle: each state is waiting, active, attention, done or ended, as the type says. A state it
     declares none for falls back to the generic words; a tone that is not one of those, or a state it does not have,
     is refused."""
-    from practicehub import schema
-    from practicehub.web.records_pages import RecordPages
+    from nova import schema
+    from nova.web.records_pages import RecordPages
     rt = schema.parse(_TIMED.replace('initial = "booked"',
                                      'initial = "booked"\ntones = { booked = "waiting", here = "active", missed = "ended" }'))
     assert rt.lifecycle["tones"] == {"booked": "waiting", "here": "active", "missed": "ended"}
@@ -10742,7 +10742,7 @@ def test_a_reviewed_result_is_closed_by_its_review_and_never_by_hand(hub):
     """A result its review is walking is moved only along the review's edges: nobody closes it by hand. The
     physician's decision closes it once what follows is set going (here, a visit asked for), without waiting for
     the visit."""
-    from practicehub.agents.runner import run_all_local
+    from nova.agents.runner import run_all_local
     run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_patient(hub),
                            inputs={"test": "Sodium", "value": "131", "unit": "mmol/L", "range": "135-145",
                                    "flag": "abnormal"})
@@ -10844,8 +10844,8 @@ def test_a_task_with_no_role_is_its_one_persons_own_work_and_nobody_else_does_it
     ``people_role``. A task with neither a role nor ``assign_to``, and a gate with no role, are refused as before. When
     the one it names is not an active person here (an agent, say), it is raised, never left to wait unseen
     (``Engine._nobody_holds``)."""
-    from practicehub import workflows as wfmod
-    from practicehub.workflows import DefinitionError
+    from nova import workflows as wfmod
+    from nova.workflows import DefinitionError
     assert not wfmod.parse(OWN_WORK).step("read").role
     for bad, says in ((OWN_WORK.replace('assign_to = "{{input.who}}"\n', ""), "say which role does this step"),
                       (OWN_WORK.replace('assign_to = "{{input.who}}"\n',
@@ -10909,7 +10909,7 @@ def test_a_signature_on_a_record_starts_the_workflows_that_listen_and_may_make_i
     ``by_signature = true``: ``_move_by_signature``): as the signer, through a transition signed with the
     signature's meaning, setting the state field and nothing else. A run no signature started makes no such move,
     nor one through a transition signed otherwise, nor one that sets other fields."""
-    from practicehub import engine as engmod
+    from nova import engine as engmod
     _jobs(hub, walked=False)
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
     for src in (JOB_SIGNED, JOB_SIGNED.replace('id = "job-signed"', 'id = "job-by-hand"').replace(
@@ -10944,7 +10944,7 @@ def test_a_type_declares_the_links_people_make_by_hand_and_the_hub_refuses_any_o
     """``[[link]]`` on a type: the links a person makes from its page, not by filling in a field. The hub refuses a
     rel the type does not declare, a target of a type the link does not allow, a second one of a single link, and
     a field's own rel; hand links survive the record's saves (which rebuild its field links)."""
-    from practicehub import schema
+    from nova import schema
     head = 'id = "X"\nlabel = "X"\ndata_class = "clinical"\n[[field]]\nname = "who"\ntype = "reference"\ntarget = ["Patient"]\n'
     with pytest.raises(schema.DefinitionError, match="name this one apart"):
         schema.parse(head + '[[link]]\nrel = "who"\nto = ["Patient"]\n')
@@ -10982,7 +10982,7 @@ def test_a_type_declares_the_links_people_make_by_hand_and_the_hub_refuses_any_o
 def test_a_workflow_step_may_require_links_and_its_check_knows_the_record_types_links(hub):
     """``requires_links`` on a person's step names links its record's type has: one it allows, or one another type
     allows to it (``from``); ``outcomes`` is for a gate's own outcomes. The check refuses anything else."""
-    from practicehub.workflows import DefinitionError
+    from nova.workflows import DefinitionError
     src = hub.workflow("referral")[1]["source"]
     hub.check_workflow(src)
 
@@ -11026,8 +11026,8 @@ def test_an_automation_says_what_it_did_in_its_own_words_and_names_only_what_it_
     calls them (``ActivityMixin._started_by_step``): never one it only names. Its words, like what went wrong, are
     not given for a step the member may not see, nor for a run a directive withholds from them."""
     from conftest import follow_up_run
-    from practicehub import engine as engmod
-    from practicehub.web.server import App
+    from nova import engine as engmod
+    from nova.web.server import App
     from tests.test_clinic_records import _flagged_review
     start = engmod.CORE_ACTIONS["workflow.start"]
 
@@ -11066,11 +11066,11 @@ def test_every_run_is_written_with_every_field_a_run_has(worked):
     """A run is one shape, whoever makes it: a workflow started, and the five runs the hub's own notices hang on
     (an event no workflow took, an emergency access, a member's account, a change waiting for approval, a
     mention). So a query never has to ask whether a field is there."""
-    from practicehub.credentials import ACCOUNT_WORKFLOW
-    from practicehub.engine import UNHANDLED_WORKFLOW, _run_doc
-    from practicehub.hub import APPROVAL_WORKFLOW
-    from practicehub.mentions import MENTION_WORKFLOW, mentions_of
-    from practicehub.restrictions import OVERRIDE_WORKFLOW
+    from nova.credentials import ACCOUNT_WORKFLOW
+    from nova.engine import UNHANDLED_WORKFLOW, _run_doc
+    from nova.hub import APPROVAL_WORKFLOW
+    from nova.mentions import MENTION_WORKFLOW, mentions_of
+    from nova.restrictions import OVERRIDE_WORKFLOW
     hub, rana = worked, M(worked, "rana")
     hub.engine.emit(rana, "lab.result_lost_in_the_post", data={"note": "x"})
     ref, obs = _ellen_and_her_result(hub)
@@ -11360,8 +11360,8 @@ def test_a_key_typed_in_a_reference_box_names_its_record_not_one_whose_words_hol
     words, as any name is, and naming nothing there, the form says so; a name is still found by its words. The cell
     says it takes a name or a key."""
     import urllib.parse
-    from practicehub import schema
-    from practicehub.web.server import App
+    from nova import schema
+    from nova.web.server import App
     amara = M(hub, "dr-amara")
     _widget(hub, 'key = "WID"\ntitle = "{x}"\n')
     _type(hub, CRATE, "Crate")
@@ -11429,7 +11429,7 @@ from = ["draft", "sent"]
 to = "void"
 label = "Void"
 '''
-HUB_ITSELF = {"id": "hub", "kind": "automation", "name": "Practice Hub", "status": "active"}
+HUB_ITSELF = {"id": "hub", "kind": "automation", "name": "Nova", "status": "active"}
 
 
 def _letters(hub):
@@ -11537,7 +11537,7 @@ _KIT_HEAD = 'id = "Kit"\ndata_class = "products"\n[[field]]\nname = "code"\n'
 def test_graph_references_are_declared_right(fields, words):
     """Rule: a graph reference (``graph``) names its two ways and points at records of its own type, from a field of
     its own, a list of them, or a table's column; a number more than a bound (``above``) leaves room up to its max."""
-    from practicehub import schema
+    from nova import schema
     with pytest.raises(schema.DefinitionError) as exc:
         schema.parse(_KIT_HEAD + fields)
     assert words in str(exc.value), str(exc.value)
@@ -11701,7 +11701,7 @@ def test_a_reference_is_added_only_to_a_record_its_writer_may_read_and_said_alik
     says the same whether or not there is such a record, so a write never tells anyone what they may not read. A
     reference to any record that names a member names one the hub has, or one of the hub's own actors (a workflow
     that asked for a follow-up)."""
-    from practicehub.hub import member_ref
+    from nova.hub import member_ref
     hub = stock
     hub.authz.write([("role:stock-keeper", "assignee", member_ref("jo"))])  # front desk: no clinical record
     jo = M(hub, "jo")
@@ -11727,7 +11727,7 @@ def test_a_module_needs_the_version_it_names_of_what_it_builds_on_and_an_upgrade
     only over that version or a later one; an upgrade that would leave it on an older one is refused, and so is one
     that drops a record type with records of it."""
     from conftest import KIT_MODULE, kit, kit_module
-    from practicehub import pack as packmod
+    from nova import pack as packmod
     kit_module(hub, monkeypatch, tmp_path)
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
     kits = packmod.MODULES_DIR / "kits"
@@ -11838,8 +11838,8 @@ def test_nothing_changes_a_final_record_not_its_workflow_nor_a_signature(hub):
 def test_no_move_leaves_a_final_state():
     """A final state is left by no move: a transition from it is refused, one from any state ("*") does not leave it,
     and where cancelled work leaves a record is not said of it (it stays)."""
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError
+    from nova import schema
+    from nova.workflows import DefinitionError
     with pytest.raises(DefinitionError) as e:
         schema.parse(POSTING + '[[lifecycle.transition]]\nfrom = ["posted"]\nto = "draft"\n')
     assert any("nothing moves a record out of 'posted', which is final" in p for p in e.value.problems)
@@ -11856,8 +11856,8 @@ def test_a_final_record_is_corrected_by_one_record_that_reverses_it(hub):
     """A final record is corrected by a new record of its type that reverses it (``reverses``): it reverses one
     that is final, that no other record reverses, and which one it reverses never changes. The core copies the
     record into the reversing one's form; what the pack's practice changes in it (the sign) is the pack's."""
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError
+    from nova import schema
+    from nova.workflows import DefinitionError
     _type(hub, POSTING, "Posting")
     amara = M(hub, "dr-amara")
     ref = _posted(hub, amara)
@@ -12163,8 +12163,8 @@ def test_a_closed_period_reopens_only_by_a_signed_move(hub):
 def test_a_period_and_its_close_are_declared_soundly(hub):
     """[period] names a type with [closing], a required date and the same scope as the close; [closing] names a
     required date, its states, and a signed move out of each."""
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError
+    from nova import schema
+    from nova.workflows import DefinitionError
     for bad, want in ((CLOSE.replace('sign = "I reopen this period"\n', ''), "it reopens a closed period"),
                       (CLOSE.replace('states = ["closed"]', 'states = ["shut"]'), "'shut' is not one of its states"),
                       (CLOSE.replace('through = "through"\n', 'through = "thru"\n'), 'did you mean "through"'),
@@ -12233,7 +12233,7 @@ def test_an_exact_number_is_kept_with_its_places_in_the_database_the_track_and_a
     """A decimal field's value is stored exact (Decimal128) and read back with its places (12.30, not 12.3 or the
     float nearest it); the track still verifies over it, and a backup restores it exactly."""
     from bson.decimal128 import Decimal128
-    from practicehub import cli
+    from nova import cli
     amara = _bills(hub)
     rec = hub.create_record(amara, "Bill", {"memo": "visit", "amount": "12.30", "rate": 0.15})
     ref = f"Bill/{rec['id']}"
@@ -12251,7 +12251,7 @@ def test_an_exact_number_is_kept_with_its_places_in_the_database_the_track_and_a
 
 def test_block_code_gets_and_gives_exact_numbers():
     """Python block code is given an exact number as a Decimal and what it gives back as one stays exact."""
-    from practicehub import sandbox
+    from nova import sandbox
     out = sandbox.run_code("def run(input):\n    return {'sum': input['a'] + input['b'], 'text': str(input['a'] + input['b'])}",
                            {"a": Decimal("0.10"), "b": Decimal("0.20")})["output"]
     assert out == {"sum": Decimal("0.30"), "text": "0.30"} and str(out["sum"]) == "0.30"  # a float would be 0.3000…04
@@ -12260,7 +12260,7 @@ def test_block_code_gets_and_gives_exact_numbers():
 def test_an_exact_number_is_rounded_half_up_to_its_places_and_refused_when_it_is_not_one(hub):
     """A decimal is rounded half up, away from zero, to its field's places; text with grouping commas is read;
     true and false, NaN, more than 15 digits and words are refused, saying how to write one."""
-    from practicehub import decimals
+    from nova import decimals
     assert str(decimals.to_decimal(12.345, 2)) == "12.35" and str(decimals.to_decimal(-2.345, 2)) == "-2.35"
     assert str(decimals.to_decimal("1,234.5", 2)) == "1234.50" and str(decimals.to_decimal("-0.001", 2)) == "0.00"
     for bad, why in ((True, "not true or false"), (float("nan"), "not NaN"), ("1234567890123456", "at most 15 digits"),
@@ -12280,7 +12280,7 @@ def test_an_exact_number_is_rounded_half_up_to_its_places_and_refused_when_it_is
 def test_an_exact_number_compares_exactly_and_the_same_one_written_again_changes_nothing(hub):
     """In a condition a stored 0.10 is 0.1; writing the same decimal again (12.3 over 12.30) changes no field, so a
     signature over it stays current; a different one is a change."""
-    from practicehub import expr
+    from nova import expr
     assert expr.holds("record.amount == 0.1", {"record": {"amount": Decimal("0.10")}})
     assert expr.holds("record.amount > 12.29 and record.amount < 12.31", {"record": {"amount": Decimal("12.30")}})
     amara = _bills(hub)
@@ -12298,7 +12298,7 @@ def test_an_exact_number_compares_exactly_and_the_same_one_written_again_changes
 def test_an_exact_number_reaches_every_surface_as_its_exact_text(hub):
     """Search finds a decimal by its exact text; JSON, CSV and MCP give it as that text (12.30); FHIR, whose decimal
     is a JSON number, gets a number."""
-    from practicehub import decimals, export, mcp
+    from nova import decimals, export, mcp
     amara = _bills(hub)
     rec = hub.create_record(amara, "Bill", {"memo": "visit", "amount": "12.30",
                                              "lines": [{"what": "a", "amount": 12}, {"what": "b", "amount": "0.30"}]})
@@ -12320,7 +12320,7 @@ def test_an_exact_number_reaches_every_surface_as_its_exact_text(hub):
 def test_a_decimal_is_asked_of_a_model_as_a_number_and_kept_exact_at_its_places():
     """A model is asked for a decimal as a JSON number (a local model's structured output leaves a string with a
     pattern empty); what it answers is kept exactly at the field's places, to the 15 digits a decimal may have."""
-    from practicehub import fields as fieldmod
+    from nova import fields as fieldmod
     spec = [{"name": "amount", "label": "Amount", "type": "decimal", "scale": 2, "required": True},
             {"name": "rate", "label": "Rate", "type": "decimal", "scale": 4}]
     schema = fieldmod.json_schema(spec)
@@ -12336,7 +12336,7 @@ def test_a_model_is_asked_for_every_field_of_its_step_in_the_step_s_order():
     """Rule: a model is asked for every field of its step, in the step's order, one it may leave empty as null: a
     model's structured output writes the fields it must before any it may, and a small model ends there, never
     reaching a field it may leave out. A null is an empty field. A person or an MCP client may still leave one out."""
-    from practicehub import fields as fieldmod, models
+    from nova import fields as fieldmod, models
     spec = [{"name": "text", "label": "Words", "type": "text"},
             {"name": "kind", "label": "Kind", "type": "choice", "choices": ["a", "b"], "required": True},
             {"name": "tax", "label": "Tax", "type": "decimal", "scale": 2},
@@ -12359,7 +12359,7 @@ def test_a_field_asked_only_for_some_of_its_task_s_outcomes_is_required_and_take
     """Rule: a task's field that names ``outcomes`` is asked only when the answer ends one of those ways: there a
     required one must be filled in; any other way, it is neither required nor taken, whatever was sent. Its outcomes
     are ways its task ends, or the workflow is refused; a model is told when it is asked and may send it as null."""
-    from practicehub import fields as fieldmod, models, workflows as wfmod
+    from nova import fields as fieldmod, models, workflows as wfmod
     text = ('id = "w"\ntitle = "W"\nrecord = "Patient"\n[trigger]\nstarters = ["x"]\n[start]\nto = "s"\n'
             '[[state]]\nid = "s"\n[[state.work]]\nid = "a"\ntitle = "Call"\nkind = "task"\nrole = "r"\n'
             '[[state.work.fields]]\nname = "on"\nlabel = "Reached on"\ntype = "date"\nrequired = true\n'
@@ -12392,7 +12392,7 @@ def test_a_condition_adds_multiplies_and_totals_exactly():
     """Conditions do + - * / exactly (0.1 + 0.2 is 0.3), in brackets too; a whole number with a whole number stays
     one. Anything over a missing value or text is null, and so is dividing by zero. sum, min, max and count read
     every item of a list, ``it`` each one: a sum skips blanks and is 0 over nothing; min and max of nothing are null."""
-    from practicehub import expr
+    from nova import expr
     assert expr.holds("0.1 + 0.2 == 0.3", {}) and expr.value("10 / 4", {}) == Decimal("2.5")
     assert expr.value("7 - 2 * 3", {}) == 1 and expr.value("(7 - 2) * 3", {}) == 15 and type(expr.value("2 + 3", {})) is int
     assert expr.value("-record.a", {"record": {"a": 2}}) == -2 and expr.value("round(10 / 3, 2)", {}) == Decimal("3.33")
@@ -12415,7 +12415,7 @@ def test_a_condition_adds_multiplies_and_totals_exactly():
 def test_a_date_shift_still_works_an_unquoted_date_is_refused_and_a_dashed_name_is_one_name():
     """``run.today + 30d`` moves a date as before; 2025-01-31 unquoted would be a sum, so it is refused, saying to
     quote it; ``a-b`` is still one name, ``a - b`` a difference."""
-    from practicehub import expr
+    from nova import expr
     assert expr.value("run.today + 30d", {"run": {"today": "2026-01-31"}}) == "2026-03-02"
     with pytest.raises(expr.ExprError, match="a date is written in quotes: '2025-01-31'"):
         expr.check("record.on > 2025-01-31")
@@ -12473,8 +12473,8 @@ def test_a_type_whose_check_only_a_workflow_meets_is_offered_to_nobody_by_hand(h
     (``schema.made_only_by_workflow``). Nothing offers anyone New for it (``Hub.may_create``): not its list's Create,
     not New on the page of the record it names, not Create's pick nor MCP's create tool; its create form says who makes
     one instead of showing an empty form. A check that reads a field a person gives leaves New offered."""
-    from practicehub import mcp
-    from practicehub.web.server import App
+    from nova import mcp
+    from nova.web.server import App
     src = '''id = "Handout"
 key = "HND"
 label = "Handout"
@@ -12881,9 +12881,9 @@ def test_a_column_only_a_workflow_writes_is_on_no_form_or_tool_and_no_hand_chang
     each row's values in those columns stay as they were, in their order, but for a row taken out with them (a row
     holding none may be a new one), and the form keeps what each row it keeps holds; a workflow writes them. A
     column's ``by`` is "anyone" or "workflow", never "move" (a move asks for a field)."""
-    from practicehub import mcp, schema
-    from practicehub.web.server import App
-    from practicehub.workflows import DefinitionError
+    from nova import mcp, schema
+    from nova.web.server import App
+    from nova.workflows import DefinitionError
     with pytest.raises(DefinitionError) as e:
         schema.parse(COUNTED_TALLY.replace('by = "workflow"', 'by = "move"'))
     assert any("a column's by is 'anyone' or 'workflow'" in p for p in e.value.problems), e.value.problems
@@ -13000,7 +13000,7 @@ def test_a_view_of_one_record_counts_only_what_is_about_it_over_the_period_it_is
     ``period.through`` and ``period.before``, the year so far when none is given. It counts nothing for no record,
     refuses one of another type, and counts none of the records about it withheld from the reader at its subject's
     request, saying so; it is in no sidebar, and its tool takes the record and the days."""
-    from practicehub import mcp, views as viewmod
+    from nova import mcp, views as viewmod
     from test_view_numbers import BOOKS_OF, _books, _lockbox as _directive
     p1, p2, cash, sales = _books(hub)
     _directive(hub, p1, withhold_classes=["clinical"], allow_members=[{"reference": "Practitioner/dr-amara"}])
@@ -13097,7 +13097,7 @@ def test_a_moves_stamp_names_who_made_it_and_when_and_nothing_else_writes_it(hub
 def test_a_workflows_move_is_stamped_with_whoever_did_the_work_it_follows(hub, flow):
     """A move its workflow makes is stamped with a person, never the workflow: whoever did the step that is the move
     or, when the edge makes the move once the work on the state is done, whoever did that work."""
-    from practicehub import workflows
+    from nova import workflows
     makes = next(s for s in workflows.parse(flow).steps if s.state == "done")
     assert makes.kind == ("task" if flow is JOB_FLOW else "automation")
     _stamped_jobs(hub, flow)
@@ -13121,8 +13121,8 @@ def test_a_field_a_later_move_decides_is_given_by_that_move_never_at_create_or_i
     """A field marked ``by = "move"`` (the outcome the Finish move asks for) is not on the create or the edit form, a
     new record or a plain edit that gives it is refused, and the move that asks for it writes it: its screen still asks
     for it. So what a move decided stays as that move wrote it."""
-    from practicehub import schema
-    from practicehub.web.server import App
+    from nova import schema
+    from nova.web.server import App
     rana, amara, liam = M(hub, "rana"), M(hub, "dr-amara"), M(hub, "dr-liam")
     hub.approve(amara, "type", "Job", hub.propose("type", rana, DECIDED_JOB.format(top=""), "jobs")["version"])
     rt = hub.record_type("Job")
@@ -13153,8 +13153,8 @@ def test_a_field_only_a_move_gives_is_asked_for_by_one_not_required_and_on_no_cr
     """``by = "move"`` is checked as the type is read: a move asks for the field, it is not required (a new record
     could never give it) and no create or edit screen shows it. A field inside one a workflow writes (a list's items)
     is the workflow's, off every form like it."""
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError
+    from nova import schema
+    from nova.workflows import DefinitionError
     decided = DECIDED_JOB.format(top="")
     for bad, says in ((decided.replace('asks = ["outcome", "hours"]\nrequires = ["outcome"]\n', 'asks = ["hours"]\n'),
                        "no move of the type does"),
@@ -13266,7 +13266,7 @@ def test_a_type_inherits_everything_and_only_adds_or_narrows(hub):
     own fields after them; a field it names again is narrowed (required, fewer choices, a tighter bound, its own
     label), never changed. Its own id, label and abstract are its own. A parent's screen it keeps shows the fields it
     adds in a last tab of its own."""
-    from practicehub import contract
+    from nova import contract
     _in_force(hub, PARTY)
     person = _in_force(hub, PERSON)
     assert [f["name"] for f in person.fields] == ["name", "code", "email", "tier", "score", "birth_date"]
@@ -13437,7 +13437,7 @@ def test_naming_a_type_takes_in_every_type_under_it(hub):
     search find theirs, a view's numbers add theirs up, its workflow's trigger fires on theirs, a grant or a
     subject's directive over it covers theirs, and its MCP tools find and read theirs. An abstract type's tools
     find and read; they make nothing."""
-    from practicehub import mcp
+    from nova import mcp
     from test_view_numbers import _lockbox, _patients, _sale, _show, _types
     amara, noor = M(hub, "dr-amara"), M(hub, "noor")
     _types(hub)
@@ -13486,7 +13486,7 @@ def test_naming_a_type_takes_in_every_type_under_it(hub):
     makes = SALE_LOOK.replace('record = "Sale"', 'record = "Party"').replace('event = "record.created:Sale"',
                                                                          'starters = ["front-desk"]')
     assert hub.check_workflow(makes).record == "Party"
-    from practicehub.workflows import DefinitionError
+    from nova.workflows import DefinitionError
     with pytest.raises(DefinitionError) as exc:
         hub.check_workflow(makes + '[new_record]\nname = "x"\n')
     assert any("new_record: Party is abstract" in x for x in exc.value.problems), exc.value.problems
@@ -13701,9 +13701,9 @@ def test_the_runtime_is_the_standard_library_pymongo_and_pypdf():
     import ast
     import sys
     root = Path(__file__).parent.parent
-    allowed = set(sys.stdlib_module_names) | {"practicehub", "pymongo", "bson", "gridfs", "pypdf", "__future__"}
+    allowed = set(sys.stdlib_module_names) | {"nova", "pymongo", "bson", "gridfs", "pypdf", "__future__"}
     found, pdf_users = {}, set()
-    for path in [*root.glob("practicehub/**/*.py"), *root.glob("packs/*/**/*.py"), *root.glob("modules/*/**/*.py")]:
+    for path in [*root.glob("nova/**/*.py"), *root.glob("packs/*/**/*.py"), *root.glob("modules/*/**/*.py")]:
         for node in ast.walk(ast.parse(path.read_text(), str(path))):
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else \
                 [node.module] if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module else []
@@ -13714,7 +13714,7 @@ def test_the_runtime_is_the_standard_library_pymongo_and_pypdf():
                 if top == "pypdf":
                     pdf_users.add(str(path.relative_to(root)))
     assert not found, f"imports outside the runtime: {found}"
-    assert pdf_users == {"practicehub/filetext.py"}, pdf_users
+    assert pdf_users == {"nova/filetext.py"}, pdf_users
 
 
 FILED_LETTER = """id = "Letter"
@@ -13920,7 +13920,7 @@ def test_a_hosted_model_answers_only_for_an_agent_the_pack_lists_is_given_no_fil
     gw.allow_external = False
     n = len(asked)
     item, _ = look()
-    assert len(asked) == n and "PRACTICEHUB_ALLOW_EXTERNAL_MODELS" in item["note"] and len(used()) == 1
+    assert len(asked) == n and "NOVA_ALLOW_EXTERNAL_MODELS" in item["note"] and len(used()) == 1
     # the pack no longer lists it for this agent: nothing is sent either
     gw.allow_external = True
     monkeypatch.setattr(hub.pack, "models", {"hosted": [{**HOSTED["hosted"][0], "agents": ["intake-agent"]}]})
@@ -14006,7 +14006,7 @@ def test_a_chat_with_a_model_off_the_premises_is_on_the_track_and_one_not_listed
     """Rule: each turn a chat's model off the premises takes is written on the track (``chat.model_used``: the
     model, who served it, who runs it and where, the tokens), never what was said; an agent the pack does not list
     for the model does not chat with it."""
-    from practicehub.chat import Chat
+    from nova.chat import Chat
     amara, agent = M(hub, "dr-amara"), "clinical-admin-agent"
 
     class Hosted:
@@ -14069,7 +14069,7 @@ def test_a_skill_s_reading_names_the_field_its_words_go_in_and_the_forms_it_know
     knows by their words, each with the keys a reading model fills from one and the output fields it gives the answer
     as read (``answer``: a field takes one key's value; a text field takes a line for each of its keys); anything else
     is refused. A picture's form is the first whose words it has, whole and in any case."""
-    from practicehub.pack import parse_reading, reading_form
+    from nova.pack import parse_reading, reading_form
     out = [{"name": "text", "type": "text"}, {"name": "kind", "type": "choice"}, {"name": "boxes", "type": "text"}]
     form = {"says": ["Referral"], "fields": ["patient", "box_14"]}
     r, problems = parse_reading({"words": "text", "form": [form]}, out)
@@ -14109,7 +14109,7 @@ def test_a_picture_is_read_first_by_the_reading_model_and_the_step_answered_from
     which are the skill's words field as read, not as the answering model would write them, nor the fields the
     form gives the answer, which are filled as read (whatever the model says). A field the step requires that the
     reading did not give goes to a person, unasked; so does a picture that cannot be read."""
-    from practicehub.models import READ_FIELDS, READ_WORDS
+    from nova.models import READ_FIELDS, READ_WORDS
     _filed_letters(hub)
     jo, rana, amara, agent = M(hub, "jo"), M(hub, "rana"), M(hub, "dr-amara"), "scheduling-agent"
     hub.approve_workflow(rana, "letter-look", hub.propose_workflow(jo, LOOK, "a look")["version"])
@@ -14196,8 +14196,8 @@ def _with_mention(hub, fn):
 def test_an_agent_mentioned_in_a_thread_answers_in_it(hub):
     """Rule: an agent mentioned in a comment answers in that thread, from what it was given there (the record as it
     may read it, and the thread), through the reply a remote agent posts over the API; the notice is then done."""
-    from practicehub.agents.runner import run_all_local
-    from practicehub.live import live_of
+    from nova.agents.runner import run_all_local
+    from nova.live import live_of
     _, oref = _ellen_and_her_result(hub)
     asked = []
 
@@ -14221,7 +14221,7 @@ def test_an_agent_mentioned_in_a_thread_answers_in_it(hub):
 def test_only_a_person_brings_an_agent_into_a_thread(hub):
     """Rule: an @ an agent writes names people (they are told) but never another agent, which is then only a word:
     agents answering each other would not stop, and what an agent is asked to do is a person's call."""
-    from practicehub.live import live_of
+    from nova.live import live_of
     _, oref = _ellen_and_her_result(hub)
     lv, agent = live_of(hub), M(hub, "clinical-admin-agent")
     c = lv.comment(agent, oref, "@scribe-agent @clinical-admin-agent @dr-liam please check")
@@ -14239,7 +14239,7 @@ def test_only_a_person_brings_an_agent_into_a_thread(hub):
 def test_an_agent_that_cannot_answer_says_so_in_the_thread(hub):
     """Rule: an agent that cannot answer where it was mentioned (it escalates, its reply is refused twice, or its
     model fails) says so in the thread, and why, for a person to take up; the notice is done either way."""
-    from practicehub.live import live_of
+    from nova.live import live_of
     _, oref = _ellen_and_her_result(hub)
     lv, amara, agent = live_of(hub), M(hub, "dr-amara"), M(hub, "clinical-admin-agent")
     answers = [{"answer": {}, "escalate": True, "reason": "Nothing I was given says who ordered it."},
@@ -14271,8 +14271,8 @@ def test_an_agent_that_cannot_answer_says_so_in_the_thread(hub):
 def test_a_mention_respects_the_subject_s_directive(hub):
     """Rule: a member a subject's directive keeps their file from is not mentioned on it, as one whose grants do not
     reach it is not; a directive made after a mention is respected when the mention is read."""
-    from practicehub.live import live_of
-    from practicehub.mentions import mentions_of
+    from nova.live import live_of
+    from nova.mentions import mentions_of
     lv, liam, agent = live_of(hub), M(hub, "dr-liam"), M(hub, "clinical-admin-agent")
     nref = next(c for c in hub.records.search("Consent", limit=None) if c["status"] == "active")["patient"]["reference"]
     cref = "Condition/" + next(r for r in hub.records.search("Condition", subject=nref))["id"]
@@ -14298,7 +14298,7 @@ def test_a_mention_respects_the_subject_s_directive(hub):
 def _chat(hub, *script):
     """A chat whose model answers from a script: each entry is its next move ({text, calls}); what it was given
     each time is kept."""
-    from practicehub.chat import Chat
+    from nova.chat import Chat
     given, steps = [], list(script)
 
     def chat(ctx):
@@ -14320,7 +14320,7 @@ def test_a_chat_reaches_a_record_only_when_both_the_person_and_the_agent_may(hub
     may not read is not offered, a record of it is refused, a subject's directive keeping it from either is respected,
     and what comes back is what both may see (a field the person may not read is left out, a hit only the agent's
     reading finds is dropped)."""
-    from practicehub.chat import Offer
+    from nova.chat import Offer
     jo, amara, liam = M(hub, "jo"), M(hub, "dr-amara"), M(hub, "dr-liam")
     agent = M(hub, "clinical-admin-agent")
     _, oref = _ellen_and_her_result(hub)
@@ -14361,8 +14361,8 @@ def test_a_chat_finds_the_records_about_one_both_may_reach(hub):
     """Rule: a chat's search can ask for the records about one (those naming it as their subject), only one the person
     and the agent may both reach, and only of a type whose records are about another; the MCP search takes the same
     ``about``. With nothing both may start, the agent is told so, and told it sees no other kind of record."""
-    from practicehub import mcp
-    from practicehub.chat import Offer
+    from nova import mcp
+    from nova.chat import Offer
     amara, agent = M(hub, "dr-amara"), M(hub, "clinical-admin-agent")
     eref, oref = _ellen_and_her_result(hub)
     tools = {t["name"]: t for sv in mcp.servers(hub) if not sv.get("unavailable") for t in mcp.tools(hub, sv["id"], amara)}
@@ -14402,7 +14402,7 @@ def test_a_chat_agent_acts_only_within_its_own_grants(hub):
     """Rule: in a chat the agent acts as itself: an agent its profile does not let write a record (no
     ``direct_writes``) is offered no tool that does, and a call to one is refused; a workflow both may start it starts,
     and the work goes to whoever its steps name, under the usual reviews. No tool signs or approves."""
-    from practicehub.chat import Offer
+    from nova.chat import Offer
     amara, sam, agent = M(hub, "dr-amara"), M(hub, "sam"), M(hub, "clinical-admin-agent")
     eref, _ = _ellen_and_her_result(hub)
     ch, _ = _chat(hub)
@@ -14507,7 +14507,7 @@ def test_a_chat_stops_when_the_agent_or_its_sponsor_is_disabled(hub):
 def test_a_chat_model_s_calls_are_data(hub):
     """Rule: what the model calls is data: a name from the tools it was given, with arguments that are that tool's.
     Anything else goes back to it as an error and nothing is run; and one answer makes at most ``MAX_CALLS`` calls."""
-    from practicehub.chat import MAX_CALLS
+    from nova.chat import MAX_CALLS
     amara, agent = M(hub, "dr-amara"), M(hub, "clinical-admin-agent")
     _, oref = _ellen_and_her_result(hub)
     ch, given = _chat(hub, _calls(("drop_everything", {}), ("read", {"ref": "Observation/x; db.dropDatabase()"}),
@@ -14532,7 +14532,7 @@ def test_a_chat_shows_its_model_s_thinking_while_it_answers_and_keeps_it_on_the_
     the ``tick`` of the thinking it has is told as soon as there is more (``Chat.wait``). The thinking then goes,
     once, with the first message its call made, and the chat's live copy is gone. Thinking that goes round in a
     loop stops the call: the turn fails, saying so, and keeps the thinking that looped."""
-    from practicehub.chat import Chat
+    from nova.chat import Chat
     amara, rana, agent = M(hub, "dr-amara"), M(hub, "rana"), "clinical-admin-agent"
     hub.approve_agent_profile(amara, agent, hub.propose_agent_profile(rana, agent, {"model": "ollama/thinker"})["version"])
     _, oref = _ellen_and_her_result(hub)
@@ -14675,7 +14675,7 @@ def test_an_import_with_a_failing_row_writes_nothing(hub, monkeypatch, tmp_path,
     with each record in a block of its own: every row's problem is reported and, if there is any, nothing is
     written (a dry run is the same run, undone). A row finds the record it is for by a unique key or its id; the
     file is kept, one event names it with the counts and each record's event names the import and its row."""
-    from practicehub import export, importer
+    from nova import export, importer
     amara, (bakery, marine) = _import_books(hub)
     spec = IMP_VOUCHERS.replace("{book}", bakery)
 
@@ -14767,7 +14767,7 @@ def test_an_import_with_a_failing_row_writes_nothing(hub, monkeypatch, tmp_path,
     assert wages["book"]["reference"] == bakery and wages["active"] is True
 
     # the command line: the same run; a problem is an error naming each row, a dry run says it wrote nothing
-    from practicehub import cli
+    from nova import cli
     monkeypatch.setattr(cli, "build_hub", lambda args, pack=None: hub)
     mp = tmp_path / "accounts.toml"
     mp.write_text(names)
@@ -14914,8 +14914,8 @@ def test_an_edge_automation_that_fails_lands_the_record_where_on_fail_says_and_t
 def test_a_view_for_some_roles_refuses_anyone_else_by_its_address_too(hub):
     """A view that names roles is in the sidebar of those who hold one, and its address refuses anyone else, saying
     why (``view_refusal``); a policy owner, who changes views, may open it. What it shows still needs read access."""
-    from practicehub import views as viewmod
-    from practicehub.web.server import App
+    from nova import views as viewmod
+    from nova.web.server import App
     from test_view_editor import DOC
     p = hub.propose("view", M(hub, "rana"), viewmod.to_toml({**DOC, "roles": ["nurse"]}), "for nurses")
     hub.approve(M(hub, "dr-amara"), "view", "front-desk-day", p["version"])

@@ -1,5 +1,5 @@
 """The visual workflow editor edits a workflow as states and edges: the hub writes the text from the editor's model
-(practicehub/web/workflow_editor.py), checks it, shows it as text, and proposes it. A workflow in the old form (a list
+(nova/web/workflow_editor.py), checks it, shows it as text, and proposes it. A workflow in the old form (a list
 of steps) is never opened in the diagram, nor converted: the page says so and offers the text editor."""
 
 import html
@@ -7,9 +7,9 @@ import json
 import re
 import tomllib
 
-from practicehub.web.assets import JS
-from practicehub.web.workflow_editor import condition_words, editor_toml, is_old_form, source_of
-from practicehub.workflows import parse
+from nova.web.assets import JS
+from nova.web.workflow_editor import condition_words, editor_toml, is_old_form, source_of
+from nova.workflows import parse
 from test_web import call, server, token  # noqa: F401
 
 # what the editor holds after someone built a workflow in it: the controls' leftovers (blank text, empty lists,

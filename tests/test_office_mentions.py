@@ -10,12 +10,12 @@ import zipfile
 import pytest
 
 from conftest import M, snapshot_onto
-from practicehub import filetext
-from practicehub.hub import Denied, Invalid, member_ref
-from practicehub.integrations import collabora as cool
-from practicehub.live import Live
-from practicehub.mentions import mentions_of
-from practicehub.web.server import App
+from nova import filetext
+from nova.hub import Denied, Invalid, member_ref
+from nova.integrations import collabora as cool
+from nova.live import Live
+from nova.mentions import mentions_of
+from nova.web.server import App
 
 AGENT = "scribe-agent"
 TEXT = "Visitors sign in at the front desk. Badges are returned before 17:00."
@@ -63,7 +63,7 @@ def _mention_item(hub, mid):
 
 
 def _page(app, path, mid="rana", method="GET", body=b"", ctype="application/x-www-form-urlencoded"):
-    return app.handle(method, path, {"cookie": f"ph_as={mid}", "host": "127.0.0.1:8204",
+    return app.handle(method, path, {"cookie": f"nova_as={mid}", "host": "127.0.0.1:8204",
                                      "origin": "http://127.0.0.1:8204", "content-type": ctype}, body)
 
 
@@ -91,7 +91,7 @@ def test_a_files_text_is_read_with_the_standard_library():
 
 def test_a_pdf_s_words_are_its_text_layer_and_a_scan_has_none(monkeypatch):
     from pypdf import PdfWriter
-    from practicehub import pdf
+    from nova import pdf
     made = pdf.render("T5 Statement of investment income", "Box 13: 412.50\n\nIssuer: the bank")
     words = filetext.text_of(made, "t5.pdf", "application/pdf")
     assert "Statement of investment income" in words and "412.50" in words
@@ -164,7 +164,7 @@ def test_an_agent_that_may_not_read_the_document_is_not_mentioned(doc, monkeypat
     cands = {c["id"]: c for c in mentions_of(hub).candidates(jo, ref)}
     assert not cands[AGENT]["may_read"] and cands["noor"]["may_read"]
     # the record page refuses it the same way: 422, and nothing is saved
-    monkeypatch.delenv("PRACTICEHUB_COLLABORA_URL", raising=False)
+    monkeypatch.delenv("NOVA_COLLABORA_URL", raising=False)
     code = _page(App(hub, dev=True), f"/records/{ref}/comments", "jo", "POST",
                  _form(body=f"@{AGENT} hello", field="file", file="Visitors.odt"))[0]
     assert code == 422 and not hub.db.live_comments.count({"ref": ref})
@@ -175,7 +175,7 @@ def test_an_agent_replies_in_the_thread_marked_as_an_agents(doc, monkeypatch):
     _let_read(hub)
     c = hub._live.comment(M(hub, "jo"), ref, f"@{AGENT} is this still right?", field="file", file="Visitors.odt")
     item = _mention_item(hub, AGENT)
-    monkeypatch.delenv("PRACTICEHUB_COLLABORA_URL", raising=False)
+    monkeypatch.delenv("NOVA_COLLABORA_URL", raising=False)
     app = App(hub, dev=True)
     code, _, body = _page(app, f"/api/mentions/{item['output']['mention']}/reply", AGENT, "POST",
                           json.dumps({"body": "Yes, 17:00 matches the rota."}).encode(), "application/json")
@@ -199,7 +199,7 @@ def test_a_suggestion_on_a_file_is_made_by_a_person_accepted_or_rejected(doc, mo
     assert sug["agent"] and sug["suggestion"]["status"] == "open" and sug["suggestion"]["by_hand"]
     assert hub.db.events.find_one({"action": "suggestion.proposed", "data.file": "Visitors.odt"})
 
-    monkeypatch.delenv("PRACTICEHUB_COLLABORA_URL", raising=False)
+    monkeypatch.delenv("NOVA_COLLABORA_URL", raising=False)
     app = App(hub, dev=True)
     page = _page(app, f"/records/{ref}")[2].decode()
     assert "The hub does not edit the file" in page and "I made this change" in page

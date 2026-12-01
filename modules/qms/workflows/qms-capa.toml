@@ -6,7 +6,7 @@ action worked. Not effective: the next pass takes further action and is verified
 record = "CAPA"
 
 # The CAPA type names this workflow: making a CAPA starts it, and the CAPA's status is its position. Written as the
-# CAPA's states and the edges between them (practicehub/states.py), listed in the order a pass goes through them. A
+# CAPA's states and the edges between them (nova/states.py), listed in the order a pass goes through them. A
 # CAPA found not effective goes back to further action, which ends the pass; the next run walks the next one: whoever
 # investigated or took the action, in any pass, does not verify it. Each run is walked from where the CAPA is when it
 # starts. A quality manager may also start it by hand on a CAPA nothing walks (one whose work was cancelled).

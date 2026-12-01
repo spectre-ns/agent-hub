@@ -1,4 +1,4 @@
-# Practice Hub
+# Nova
 
 A platform for running an organization's work, where **AI agents are members of the team**. Agents hold roles, take
 work from the same inbox as people, have an accountable sponsor and a kill switch, and leave the same signed audit
@@ -26,22 +26,22 @@ How it is built:
 You need Python 3.12 or later, and a MongoDB replica set to keep the data in. One node will do, and Docker runs one:
 
 ```sh
-git clone https://github.com/spectre-ns/agent-hub.git && cd agent-hub
+git clone https://github.com/spectre-ns/nova.git && cd nova
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e .                                # the hub is the standard library, pymongo and pypdf
 
-docker run -d --name practicehub-mongo -p 127.0.0.1:27017:27017 mongo:7.0 --replSet rs0 --bind_ip_all
-docker exec practicehub-mongo mongosh --quiet --eval \
+docker run -d --name nova-mongo -p 127.0.0.1:27017:27017 mongo:7.0 --replSet rs0 --bind_ip_all
+docker exec nova-mongo mongosh --quiet --eval \
   'rs.initiate({_id: "rs0", members: [{_id: 0, host: "localhost:27017"}]})'
 
-practicehub init --demo          # a demo practice, in ./state, with demo records and open work
-practicehub agents run --once    # the agents work their inboxes, on a local model through Ollama
-practicehub serve --dev --agents # http://127.0.0.1:8200/  (dev: sign in as anyone, local only;
+nova init --demo          # a demo practice, in ./state, with demo records and open work
+nova agents run --once    # the agents work their inboxes, on a local model through Ollama
+nova serve --dev --agents # http://127.0.0.1:8200/  (dev: sign in as anyone, local only;
                                  # --agents: agents take new work as soon as it appears)
-practicehub verify               # check the track's hash chain and signatures
+nova verify               # check the track's hash chain and signatures
 ```
 
-`PRACTICEHUB_DATABASE` is the MongoDB URI (by default
+`NOVA_DATABASE` is the MongoDB URI (by default
 `mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true`), and `deploy/docker-compose.yml` runs the hub and
 its MongoDB together. **[docs/getting-started.md](docs/getting-started.md)** walks through each step, the other demo
 practices, giving an agent a real model, and running it for real.
@@ -53,21 +53,21 @@ change settings and to approve each other's changes; as Dr. Amara to edit and si
 Run an agent as a separate process, with its own token, through the API:
 
 ```sh
-practicehub token <agent> --as <its sponsor> > agent.token      # the sponsor issues it
-practicehub agents run --agent <agent> --url http://127.0.0.1:8200 --token-file agent.token
+nova token <agent> --as <its sponsor> > agent.token      # the sponsor issues it
+nova agents run --agent <agent> --url http://127.0.0.1:8200 --token-file agent.token
 ```
 
 Outside dev mode, people sign in with their member id and a passphrase of their own. A member admin issues a
-one-time setup code (Team page, or `practicehub member passphrase-link <member> --as <member admin>`), and the
+one-time setup code (Team page, or `nova member passphrase-link <member> --as <member admin>`), and the
 person sets their passphrase at `/setup`. Someone already signed in sets or changes theirs under **Your
 passphrase**. The first member admin issues their own code from the command line: `--as` is themselves. On a demo
-hub only (`init --demo`), `practicehub member set-passphrase --every-person --as <member admin>` gives the demo's
-people one passphrase, read from `PRACTICEHUB_PASSPHRASE` or stdin, so they sign as in use (docs/getting-started.md).
+hub only (`init --demo`), `nova member set-passphrase --every-person --as <member admin>` gives the demo's
+people one passphrase, read from `NOVA_PASSPHRASE` or stdin, so they sign as in use (docs/getting-started.md).
 
 A delivery connector, such as an email or SMS gateway, is a `service` member with a token. A member admin grants it
-channels with `practicehub member channel <service> <channel> --as <member admin>`. It lists queued messages with
+channels with `nova member channel <service> <channel> --as <member admin>`. It lists queued messages with
 `GET /api/outbox`, claims one with `POST /api/outbox/<id>/claim`, and reports it with `.../sent` or with
-`.../failed {"reason": ...}`. Run `practicehub tick`, or `serve`, which ticks on its own. It escalates a message
+`.../failed {"reason": ...}`. Run `nova tick`, or `serve`, which ticks on its own. It escalates a message
 still undelivered past its channel's deadline (`[practice.outbox.<channel>]` in pack.toml).
 
 Tests: `pip install -e '.[dev]' && scripts/test-mongo.sh && python -m pytest -q` (the script starts the tests' MongoDB
@@ -100,7 +100,7 @@ timezone = "America/Toronto"
 ```
 
 ```sh
-practicehub init --pack northside --demo
+nova init --pack northside --demo
 ```
 
 Whichever way you choose, a change is a proposal that a second policy owner approves, and the rules below are not
@@ -127,7 +127,7 @@ These rules are enforced in code and each one has a test (`tests/test_rules.py`)
   `direct_writes` in its profile, off unless a second policy owner approved it (taking it away applies at once).
 - **Two policy owners.** Changes are approved by a second policy owner, so the hub refuses whatever leaves fewer than
   two active ones: switching one off, or taking away their role. If the practice is already down to one (someone
-  left in a hurry), whoever holds the server and its secret adds one: `practicehub owners recover --grant <member>`.
+  left in a hurry), whoever holds the server and its secret adds one: `nova owners recover --grant <member>`.
   The track records that the server holder did it.
 - **Risk tiers.** A step's risk must be within the agent's `max_risk`.
   - Low-risk work goes ahead.
@@ -179,7 +179,7 @@ These rules are enforced in code and each one has a test (`tests/test_rules.py`)
   - An event that no workflow takes is not dropped: the track records it (`event.unhandled`) and the escalation role
     gets an urgent notice. The same holds when the workflow that listens refuses to start on what the event carried
     (a payload its start form does not accept): the sender gets the refusal and the escalation role is told.
-- **Verifying the track.** `practicehub verify` checks every event. The Track page (policy owners only, like
+- **Verifying the track.** `nova verify` checks every event. The Track page (policy owners only, like
   `GET /api/track/verify`) checks the events since the last verify and builds on that kept, sealed result; the
   rows are read in chunks so a long track does not hold up the hub.
 - **Model output is data.**
@@ -198,7 +198,7 @@ These rules are enforced in code and each one has a test (`tests/test_rules.py`)
   - Models run on the premises: Ollama, or vLLM behind LiteLLM. An agent added without a model is given a local
     Ollama model, written into its profile; any other model is a reviewed profile change.
   - A model off the premises (Claude, a hosted Ollama model, a LiteLLM route elsewhere) is refused unless the
-    server sets `PRACTICEHUB_ALLOW_EXTERNAL_MODELS=1` and the practice's pack lists it for that agent
+    server sets `NOVA_ALLOW_EXTERNAL_MODELS=1` and the practice's pack lists it for that agent
     (`[[models.hosted]]`, changed only by a reviewed pack upgrade). What each call sent, and to whom, is on the
     track (`item.model_used`, `chat.model_used`). A file never goes: an agent off the premises is given a
     record's values, read here from the file by an agent whose models are on the premises.
@@ -208,7 +208,7 @@ These rules are enforced in code and each one has a test (`tests/test_rules.py`)
 ## The stack
 
 The hub keeps everything in **MongoDB**: records, the track, runs, work, definitions, members, and files in GridFS. It
-runs as a replica set, even of one node, because the hub writes in transactions (`PRACTICEHUB_DATABASE`, a MongoDB
+runs as a replica set, even of one node, because the hub writes in transactions (`NOVA_DATABASE`, a MongoDB
 URI; `scripts/test-mongo.sh` starts one in docker for the tests). The MongoDB server is under the SSPL, the one
 exception to the permissive-licence rule, chosen for its transactions.
 
@@ -228,11 +228,11 @@ not yet been run against live servers:
 |---|---|---|
 | Records | MongoDB | An external record server, **Medplum** (`MEDPLUM_URL`); the hub checks data-class permissions before every call |
 | Back office | The practice's own records | **ERPNext/Frappe** through an engine block (a webhook); no flow on the ERPNext side ships yet. The hub stays the system of record for work, not for accounts |
-| Permissions | Local tuples, OpenFGA-shaped | **OpenFGA** (`practicehub openfga init`). The model has `agent → sponsor`, roles as usersets, data classes |
-| Identity | Passphrases for people (scrypt; sessions and setup codes kept as hashes); API tokens (hashed) for agents, services and API clients | **Keycloak**: `practicehub keycloak realm` exports every member. Each agent is a confidential client with a service account, and tokens are exchanged (RFC 8693) for the hub's audience |
-| Orchestration | The run engine; Python blocks in a sandbox | **Engine blocks** run on Kestra (`KESTRA_URL`) or any JSON webhook (`PRACTICEHUB_ENGINE_WEBHOOK_URL`: Activepieces, an in-house service); the Kestra adapter is not yet run against a live server. Engines can also call `POST /api/events` and `POST /api/runs` as a `service` member. Either way the hub keeps the gates, eligibility and the track. Where the hub is served, a block runs as a job outside the request that made it ready (queued, running, done), and the record's History shows it as it happens |
+| Permissions | Local tuples, OpenFGA-shaped | **OpenFGA** (`nova openfga init`). The model has `agent → sponsor`, roles as usersets, data classes |
+| Identity | Passphrases for people (scrypt; sessions and setup codes kept as hashes); API tokens (hashed) for agents, services and API clients | **Keycloak**: `nova keycloak realm` exports every member. Each agent is a confidential client with a service account, and tokens are exchanged (RFC 8693) for the hub's audience |
+| Orchestration | The run engine; Python blocks in a sandbox | **Engine blocks** run on Kestra (`KESTRA_URL`) or any JSON webhook (`NOVA_ENGINE_WEBHOOK_URL`: Activepieces, an in-house service); the Kestra adapter is not yet run against a live server. Engines can also call `POST /api/events` and `POST /api/runs` as a `service` member. Either way the hub keeps the gates, eligibility and the track. Where the hub is served, a block runs as a job outside the request that made it ready (queued, running, done), and the record's History shows it as it happens |
 | Agent plumbing | `GET /api/inbox`, `/context`, `/complete` | **agentgateway** in front of the API. A2A Agent Cards per agent are *not built yet* (each agent's profile has what a card needs) |
-| Models | Ollama (a new agent's default, `PRACTICEHUB_DEFAULT_MODEL`, else `ollama/qwen3.5:4b`); stand-in answers for tests and a demo's past | **LiteLLM** (`litellm/<model>`) in front of Ollama or vLLM, traced in **Langfuse** with the agent, run and item |
+| Models | Ollama (a new agent's default, `NOVA_DEFAULT_MODEL`, else `ollama/qwen3.5:4b`); stand-in answers for tests and a demo's past | **LiteLLM** (`litellm/<model>`) in front of Ollama or vLLM, traced in **Langfuse** with the agent, run and item |
 
 Everything else is Apache-2.0 or similarly permissive. Windmill and n8n are deliberately not used.
 
@@ -245,27 +245,27 @@ The hub's clock is the practice's, not the server's: "now" and "today" (a record
 calendar's today and free slots, `run.today`, due times) are in the practice's time zone (`[practice] timezone`, changeable on
 the practice settings page), whatever zone the container runs in. Record and calendar times are stored as the
 practice's wall time without an offset; the track and work items keep instants in UTC (`...Z`) and pages show them in
-the practice's zone (`practicehub/clock.py`). The image installs `tzdata`; a hub with an unknown zone, or on a machine
+the practice's zone (`nova/clock.py`). The image installs `tzdata`; a hub with an unknown zone, or on a machine
 without tz data, refuses to open.
 
 ### Kubernetes and Nebari
 
-`deploy/helm/practicehub` is a Helm chart: the hub (one replica: one hub process per database), MongoDB as a one-node
+`deploy/helm/nova` is a Helm chart: the hub (one replica: one hub process per database), MongoDB as a one-node
 replica set on a persistent volume, and the state and the track's anchors on volumes of their own. The secret comes
 from an existing Kubernetes Secret. On first start the chart sets the practice up from its pack (`init --if-new`).
-On Nebari, add it as a `helm_extensions` entry: `deploy/nebari/practicehub.nebari-config.yaml` has the entry and the
+On Nebari, add it as a `helm_extensions` entry: `deploy/nebari/nova.nebari-config.yaml` has the entry and the
 steps before it. Put the cluster in the region the practice's data must stay in.
 
 ### Backup and restore
 
 ```sh
-practicehub backup /backups/2026-11-21          # every collection (one snapshot) and file, and the anchors; never the secret
-practicehub restore /backups/2026-11-21 --force # stop the hub first; the current database is backed up beside the state
-practicehub track restored --as rana --note "disk failed"
-practicehub verify
+nova backup /backups/2026-11-21          # every collection (one snapshot) and file, and the anchors; never the secret
+nova restore /backups/2026-11-21 --force # stop the hub first; the current database is backed up beside the state
+nova track restored --as rana --note "disk failed"
+nova verify
 ```
 
-Keep the secret (`PRACTICEHUB_SECRET`, or `state/.secret`) in your secret store, not with the backups. After a
+Keep the secret (`NOVA_SECRET`, or `state/.secret`) in your secret store, not with the backups. After a
 restore, `verify` reports the anchored events the backup does not have. A policy owner, on the server that holds the
 secret, records that loss with `track restored`: the track gets a signed `track.restored` event and the anchors a
 sealed marker, and from then on verify holds the track to the anchors again. Nothing is dropped silently.
@@ -275,14 +275,14 @@ Medplum the hub matches every page of results itself.
 
 ### Office documents
 
-Practice Hub can open office documents (ODF: .odt, .ods, .odp, .odg; and .docx, .xlsx, .pptx, plus .csv and .txt
+Nova can open office documents (ODF: .odt, .ods, .odp, .odg; and .docx, .xlsx, .pptx, plus .csv and .txt
 where Collabora offers them) in **Collabora Online**, so several people edit one document at the same time. It is
 optional and off until you point the hub at a Collabora server; nothing about it is bundled.
 
-- Set `PRACTICEHUB_COLLABORA_URL` (Collabora as browsers reach it), `PRACTICEHUB_WOPI_BASE` (the hub as Collabora
-  reaches it) and, if the hub must use another address, `PRACTICEHUB_COLLABORA_DISCOVERY_URL`. Collabora's
+- Set `NOVA_COLLABORA_URL` (Collabora as browsers reach it), `NOVA_WOPI_BASE` (the hub as Collabora
+  reaches it) and, if the hub must use another address, `NOVA_COLLABORA_DISCOVERY_URL`. Collabora's
   `aliasgroup1` names the WOPI base, so it opens files from this hub only. `docker compose --profile office`
-  runs one; for local work, `practicehub serve --wopi-host 172.17.0.1` also listens on the docker bridge, for
+  runs one; for local work, `nova serve --wopi-host 172.17.0.1` also listens on the docker bridge, for
   `/wopi/` calls only.
 - An office attachment gets **Open** and **Edit together**; a record with a free attachment field gets **New
   document** (a blank text document, spreadsheet or presentation). The editor is a full page with the record's
@@ -315,7 +315,7 @@ The hub checks the workflow as you edit it and lists every problem, in words. Sa
 owner approves it, after seeing the diff and what agents may now do. Runs that have already started finish on the
 version they started with.
 
-Time is the practice's (its time zone), and the clock's tick (`practicehub tick`, or every minute while serving)
+Time is the practice's (its time zone), and the clock's tick (`nova tick`, or every minute while serving)
 acts on it:
 
 - a **wait** step waits until a condition holds (`until`), for a while (`for = "3d"`), or until a moment
@@ -356,19 +356,19 @@ The diagram editor's step panel sets a wait's condition, duration, moment and ti
 schedule and deadline. The workflow's page says them in words.
 
 To see where a workflow loses time, a policy owner opens **Settings → Process analytics** (`/settings/analytics`;
-`/api/analytics?days=30` as JSON; `practicehub analytics --as <policy owner> --days 30` on the command line). For
+`/api/analytics?days=30` as JSON; `nova analytics --as <policy owner> --days 30` on the command line). For
 the last 7, 30 or 90 days it shows, per workflow: runs started, finished, cancelled and still open; how long
 finished runs took (median and 90th percentile); per step, the median time waiting to be taken and from taken to
 done, how often it was overdue and escalated; the step where most time goes, in a sentence; the work open now by
 age; and missed deadlines. It is counts and times only: no records, no names, no inputs, no item ids. It reads at
 most 20,000 runs of the period and says so when there were more.
 
-- **BPMN 2.0.** **Download as BPMN** on a workflow's page (or `practicehub workflow export-bpmn <id>`) gives a file
+- **BPMN 2.0.** **Download as BPMN** on a workflow's page (or `nova workflow export-bpmn <id>`) gives a file
   Camunda Modeler, bpmn.io and other BPMN tools open. It draws the workflow as the steps it runs as: a lane per role,
   user tasks for tasks and decisions, service tasks for automations, catch events for waits, conditions on the flows,
   gateways where branches split or join, due times as timers, and a diagram. The workflow itself (its states and
   edges, and everything else it says) travels in a `ph:` extension, so a file exported and read back gives the same
-  workflow. **Import BPMN** on the Workflows page (or `practicehub workflow import-bpmn <file>`, which prints the
+  workflow. **Import BPMN** on the Workflows page (or `nova workflow import-bpmn <file>`, which prints the
   TOML, or proposes it with `--propose --as <member>`) reads such a file back and opens it in the editor. The title,
   the summary and how the workflow starts (a timer start is its schedule, a message start its event) come back as
   the BPMN tool left them. The steps do not: they come from the states and edges, so the import says when tasks were
@@ -385,8 +385,8 @@ most 20,000 runs of the period and says so when there were more.
 ## Modules
 
 A module adds record types, views, workflows and roles to any practice, without the core knowing what it is for. One
-policy owner reviews a module's code and another installs it (`practicehub module review --as rana wiki`, then
-`practicehub module install --as <another policy owner> wiki`, or from the Modules page). These ship in `modules/`:
+policy owner reviews a module's code and another installs it (`nova module review --as rana wiki`, then
+`nova module install --as <another policy owner> wiki`, or from the Modules page). These ship in `modules/`:
 
 - **dms**, document control: every controlled document (policies, SOPs, forms).
   - **Its text is its file:** an OpenDocument file (.odt, .ods, .odp) is written together in Collabora Online while the
@@ -560,7 +560,7 @@ These core rules came with inventory, and any module can use them:
     before the type said unique can still be edited.
 
 Assemblies brought these, for any module. A bill of materials, a build's lots and a lot's contents are tables
-(`type = "table"` with `[[field.column]]`, as invoice lines are; see `practicehub/schema.py`):
+(`type = "table"` with `[[field.column]]`, as invoice lines are; see `nova/schema.py`):
 
 - **Times in a table's grid:** a date-and-time cell shows the minute; one sent back as it was keeps its seconds and
   time zone.
@@ -635,13 +635,13 @@ A markdown field with `live = true` is edited by several people at once, on the 
 - **Markdown:** the text may have checklists (`- [ ] to do`, `- [x] done`) and callouts (`> [!note]`, `tip`,
   `warning`, `important`).
 
-The merging is operational transformation (`practicehub/ot.py`, mirrored in the page script) around one ordered log per
+The merging is operational transformation (`nova/ot.py`, mirrored in the page script) around one ordered log per
 field. The server keeps the order and transforms each change past those made since its sender last heard.
 
 ### Mentions: people and agents
 
 Write `@` in a page or a comment and pick a member: people first, then agents (marked *agent*). The mention is kept as
-that member's reference with the record, the passage and the thread (`practicehub/mentions.py`; it knows nothing of
+that member's reference with the record, the passage and the thread (`nova/mentions.py`; it knows nothing of
 wikis, so any record with text can use it). The member gets a notice in their inbox; an agent finds it in
 `/api/inbox`, reads what it was asked with `GET /api/items/<item>/context` (the record, the passage and the thread,
 asked again as that agent: only what its grants let it read), and answers with its own token:
@@ -655,7 +655,7 @@ there (the Ironbound overlay's wiki agent holds it and nothing else). The track 
 `mention.answered` and `suggestion.proposed`/`accepted`/`rejected`. An agent never releases a SOP (the release is a
 person's signature) and never signs.
 
-The hub's own agents (`serve --agents`, `practicehub agent`) answer a mention the same way: from what they were given
+The hub's own agents (`serve --agents`, `nova agent`) answer a mention the same way: from what they were given
 there, with the profile's model, in the thread (`AgentRunner.answer_mention`). An agent that cannot answer (its model
 escalates, fails, or its reply is refused twice) says so in the thread, and why, so a person takes it up there. Only a
 person brings an agent into a thread: an `@` an agent writes tells the people it names but never another agent, so two
@@ -664,7 +664,7 @@ it, as one whose grants do not reach it is not; a directive made after the menti
 
 ### Talking to an agent
 
-A chat is a conversation between one person and one agent, about no one record (`practicehub/chat.py`). A person
+A chat is a conversation between one person and one agent, about no one record (`nova/chat.py`). A person
 may talk with any active agent whose sponsor is active; each turn and each call asks again. The agent answers with
 its profile's model and a small fixed set of tools: find a record by its key, search a type, read a record, describe
 a type, make, change or move a record, and start a workflow. Each is the agent's own MCP tool, run as the agent: its
@@ -722,17 +722,17 @@ Nothing signs: there is no signature tool, and an agent's `propose_decision` wai
 it (the engine also refuses a signature from any agent, on any path). Moves that put a record into force are not offered to agents and are refused if called. Arguments are data,
 checked against the schema and never evaluated.
 
-The `Origin` header is checked: another site gets a 403 (allow more with `PRACTICEHUB_MCP_ORIGINS`). A member's token
-is required as `Authorization: Bearer ph_...`, and cookies are not accepted (401). A server that is switched off is a
+The `Origin` header is checked: another site gets a 403 (allow more with `NOVA_MCP_ORIGINS`). A member's token
+is required as `Authorization: Bearer nova_...`, and cookies are not accepted (401). A server that is switched off is a
 404. **Settings → Connections (MCP)** lists each server's URL and tool count, shows how to connect, and lets a policy
 owner switch servers on and off, which is tracked. For clients that start a command:
 
-    PRACTICEHUB_TOKEN=ph_... practicehub mcp dms --url https://hub.example.ca
+    NOVA_TOKEN=nova_... nova mcp dms --url https://hub.example.ca
 
 ## Layout
 
 ```
-practicehub/          the core: hub, engine, workflows, blocks, sandbox, backends, track, authz, records, models, web, cli
+nova/          the core: hub, engine, workflows, blocks, sandbox, backends, track, authz, records, models, web, cli
   agents/runner.py    an agent's loop: inbox → context → model → answer (or escalate)
   integrations/       Keycloak; Collabora (discovery, proof keys, blank documents) and its WOPI host
 packs/                practice packs (general-practice, accounting-office, medical-device): roles, data classes,

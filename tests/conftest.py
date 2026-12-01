@@ -11,15 +11,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 # The suite needs no model: an agent added without one is given the pack's stand-ins, not the hub's default (Ollama).
 # A test of the default itself unsets this.
-os.environ["PRACTICEHUB_DEFAULT_MODEL"] = "standin"
+os.environ["NOVA_DEFAULT_MODEL"] = "standin"
 # Nor does it reach a model server: an agent's profile form lists the models the hub can reach, and here there are none
 # (a test of the list gives the gateway backends of its own).
 os.environ["OLLAMA_URL"] = "http://127.0.0.1:9"
 os.environ.pop("LITELLM_URL", None)
 
-from practicehub import sandbox  # noqa: E402
-from practicehub.agents.runner import run_all_local  # noqa: E402
-from practicehub.hub import Hub  # noqa: E402
+from nova import sandbox  # noqa: E402
+from nova.agents.runner import run_all_local  # noqa: E402
+from nova.hub import Hub  # noqa: E402
 
 # A block's wall clock is longer here: the parallel suite on every core can take more than the hub's few seconds just
 # to start the block's interpreter, and a block that overran fails closed (a general-practice request then goes to a
@@ -41,19 +41,19 @@ def quiet(*_):
     pass
 
 
-# Tests run against a MongoDB replica set: PRACTICEHUB_TEST_DATABASE, else a one-node set on 127.0.0.1:27118
+# Tests run against a MongoDB replica set: NOVA_TEST_DATABASE, else a one-node set on 127.0.0.1:27118
 # (scripts/test-mongo.sh starts one in docker).
-TEST_URI = os.environ.get("PRACTICEHUB_TEST_DATABASE",
+TEST_URI = os.environ.get("NOVA_TEST_DATABASE",
                           "mongodb://127.0.0.1:27118/?replicaSet=rs0&directConnection=true")
 
 # Every test still has databases of its own, but a test process makes them once and hands them on: making a database
 # means dozens of collections and index files, seconds a test and thousands of files on the server. A test asks for
-# a new database as the hub does (``ph_<random>``: PRACTICEHUB_DATABASE_NAME, scratch_store, Hub(None)); each name
+# a new database as the hub does (``nova_<random>``: NOVA_DATABASE_NAME, scratch_store, Hub(None)); each name
 # it uses is given one of this process's databases instead, and after the test each is put back as it was handed
 # out, in place: an empty one emptied, a prepared hub's (below) given back its documents. Its collections and
 # indexes are kept; no test sees what another left.
 _PREFIX = f"pht{os.getpid()}"
-_RANDOM = re.compile(r"ph_[0-9a-f]{12}")
+_RANDOM = re.compile(r"nova_[0-9a-f]{12}")
 _EMPTY_MD5 = "d41d8cd98f00b204e9800998ecf8427e"
 _DATABASES: set = set()   # every database this process made: dropped when it ends
 _BASELINE: dict = {}      # database -> (snapshot it is put back to, or None for empty; dbHash of that state)
@@ -61,7 +61,7 @@ _TEST: dict = {}          # this test's: random name -> database given, "used" -
 
 
 def _db(name: str):
-    from practicehub.store import client_for
+    from nova.store import client_for
     return client_for(TEST_URI)[name]
 
 
@@ -123,7 +123,7 @@ def _scratch() -> str:
 
 
 def _given(name: str) -> str:
-    """The database a test that asked for ``name`` gets: a new name (``ph_<random>``) is one of the pool's."""
+    """The database a test that asked for ``name`` gets: a new name (``nova_<random>``) is one of the pool's."""
     if not _TEST or not _RANDOM.fullmatch(name):
         return name
     if name not in _TEST["names"]:
@@ -134,7 +134,7 @@ def _given(name: str) -> str:
 @pytest.fixture(scope="session", autouse=True)
 def _databases():
     yield
-    from practicehub.store import client_for
+    from nova.store import client_for
     for name in _DATABASES:
         client_for(TEST_URI).drop_database(name)
 
@@ -142,9 +142,9 @@ def _databases():
 @pytest.fixture(autouse=True)
 def _database(monkeypatch, request):
     _TEST.update(names={}, used=[])
-    monkeypatch.setenv("PRACTICEHUB_DATABASE", TEST_URI)
-    monkeypatch.setenv("PRACTICEHUB_DATABASE_NAME", _scratch())  # the name itself: a subprocess opens it too
-    import practicehub.store as st
+    monkeypatch.setenv("NOVA_DATABASE", TEST_URI)
+    monkeypatch.setenv("NOVA_DATABASE_NAME", _scratch())  # the name itself: a subprocess opens it too
+    import nova.store as st
     real = st.Store.__init__
 
     def given(self, uri=None, database=None, **k):
@@ -180,24 +180,24 @@ _READ: set = set()  # (collection, dbHash of its documents): documents already r
 
 
 def stored_as_written_down(name: str) -> None:
-    """Every collection in the database ``name``, and every field of its documents, is one ``practicehub/db.py``
+    """Every collection in the database ``name``, and every field of its documents, is one ``nova/db.py``
     names (``SHAPES``): the data model is what is written down there, and a field added in passing fails here.
     Only what a test changed is read (one dbHash says what); the same documents are not read twice.
     A test that stores documents of its own making, not the hub's, says so: ``@pytest.mark.own_shapes``."""
-    from practicehub import db as model
+    from nova import db as model
     database = _db(name)
     for coll, md5 in _hashes(name).items():
         if coll.startswith(("system.", "files.")) or md5 == _EMPTY_MD5 or (coll, md5) in _READ:
             continue
-        assert coll in model.SHAPES, f"the collection {coll} is not written down in practicehub/db.py (SHAPES)"
+        assert coll in model.SHAPES, f"the collection {coll} is not written down in nova/db.py (SHAPES)"
         extra = sorted({r["_id"] for r in database[coll].aggregate(_KEYS)} - model.fields(coll))
-        assert not extra, f"{coll}: {', '.join(extra)} is not written down in practicehub/db.py (SHAPES)"
+        assert not extra, f"{coll}: {', '.join(extra)} is not written down in nova/db.py (SHAPES)"
         _READ.add((coll, md5))
 
 
 @pytest.fixture
 def store():
-    from practicehub.store import scratch_store
+    from nova.store import scratch_store
     return scratch_store()
 
 
@@ -205,7 +205,7 @@ def store():
 # first test that asks for a given hub builds it for real, in a database this process keeps for it, and its
 # documents are kept (raw BSON, every collection and its indexes); after every test that used it, that database is
 # put back to them, and the next test gets a new Hub object over it.
-# PH_SNAPSHOTS (scripts/test-parallel.sh sets it, one directory per run): the copies are files there, so the shards
+# NOVA_SNAPSHOTS (scripts/test-parallel.sh sets it, one directory per run): the copies are files there, so the shards
 # of one run build each of them once between them (the first shard to need one builds it; the others wait for it).
 _SNAPSHOTS: dict = {}
 
@@ -215,7 +215,7 @@ def _shared(key: str, make):
     got = _SNAPSHOTS.get(key)
     if got is not None:
         return got, False
-    where = os.environ.get("PH_SNAPSHOTS")
+    where = os.environ.get("NOVA_SNAPSHOTS")
     if not where:
         got = _SNAPSHOTS[key] = make()
         return got, True
@@ -255,7 +255,7 @@ def _snapshot(h) -> dict:
 
 def _as_built(h, modules) -> None:
     """The hub's memory as the build left it: the modules it installed (in memory), no cached parse."""
-    from practicehub import pack as packmod
+    from nova import pack as packmod
     for name in modules:  # what install_module did in memory: the module's code runs in this hub
         packmod.add_module(h.pack, packmod.load_module(name))
     h._defs_reset()
@@ -339,8 +339,8 @@ def _worked(h):
 
 @pytest.fixture
 def hub(monkeypatch, request):
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
-    monkeypatch.delenv("PRACTICEHUB_ALLOW_EXTERNAL_MODELS", raising=False)
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
+    monkeypatch.delenv("NOVA_ALLOW_EXTERNAL_MODELS", raising=False)
     if "worked" in request.fixturenames:  # the test wants the worked hub: copy that one, and worked() returns it
         h = snapshot_hub("worked", "general-practice", _worked)
         h._test_worked = True
@@ -398,8 +398,8 @@ def follow_up_run(hub, run):
 
 
 def pytest_collection_modifyitems(config, items):
-    """PH_SHARD=i/n keeps every n-th test from the i-th: scripts/test-parallel.sh runs n shards at once."""
-    shard = os.environ.get("PH_SHARD")
+    """NOVA_SHARD=i/n keeps every n-th test from the i-th: scripts/test-parallel.sh runs n shards at once."""
+    shard = os.environ.get("NOVA_SHARD")
     if not shard:
         return
     i, n = (int(x) for x in shard.split("/"))
@@ -472,7 +472,7 @@ type = "datetime"
 def kit_module(hub, monkeypatch, tmp_path):
     """A module of our own, installed: Kit, whose table (``bom``) names other kits through a graph column."""
     import shutil
-    from practicehub import pack as packmod
+    from nova import pack as packmod
     d = tmp_path / "modules"
     shutil.copytree(packmod.MODULES_DIR, d)
     (d / "kits" / "types").mkdir(parents=True)

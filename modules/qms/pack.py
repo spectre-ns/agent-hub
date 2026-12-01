@@ -5,7 +5,7 @@ provider offers a CAPA's investigation the controlled documents to name as affec
 
 from datetime import date, datetime
 
-from practicehub import expr
+from nova import expr
 
 SUMMARIES = {"Audit": "Internal audit", "ManagementReview": "Management review"}
 
@@ -29,7 +29,7 @@ def _ref(v) -> str:
 
 def _day(at, tz) -> str | None:
     """The practice's date of a time the hub kept (an instant, ``...Z``), as ``YYYY-MM-DD``."""
-    from practicehub import clock
+    from nova import clock
     if isinstance(at, str):
         try:
             at = datetime.fromisoformat(at.replace("Z", "+00:00"))
@@ -318,7 +318,7 @@ PROVIDERS = {"controlled-documents": provide_documents}
 def demo(hub) -> None:
     """Demo only: the practice's policy owners hold the module's roles. No audit is planned here: a planned audit is
     work under way (its lead auditor prepares it), and a module is not taken out while its work is."""
-    from practicehub.hub import member_ref
+    from nova.hub import member_ref
 
     owners = [m for m in hub.members("person") if hub.is_policy_owner(m)]
     hub.authz.write([(f"role:{r}", "assignee", member_ref(m["id"])) for m in owners

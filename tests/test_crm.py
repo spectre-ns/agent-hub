@@ -7,11 +7,11 @@ from pathlib import Path
 import pytest
 
 from conftest import item_for, quiet, snapshot_hub
-from practicehub import export, fields, mcp, schema
-from practicehub import views as viewmod
-from practicehub.agents.runner import run_all_local
-from practicehub.expr import shift_date
-from practicehub.hub import Denied, Invalid, member_ref
+from nova import export, fields, mcp, schema
+from nova import views as viewmod
+from nova.agents.runner import run_all_local
+from nova.expr import shift_date
+from nova.hub import Denied, Invalid, member_ref
 
 ROOT = Path(__file__).parent.parent
 PACK = str(Path(__file__).parent / "packs" / "accounting")
@@ -20,7 +20,7 @@ INSTALLER = {"id": "installer", "kind": "installer", "name": "Installer", "statu
 
 @pytest.fixture
 def firm(monkeypatch):
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
 
     def build(h):
         h.install(PACK)
@@ -36,7 +36,7 @@ OFFICE = str(ROOT / "packs" / "accounting-office")
 def office(monkeypatch):
     """The accounting office with crm: its [practice.crm] names its services, and what a won enquiry opens (a client,
     and the engagement for the service they asked about). Anne is a relationship manager."""
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
 
     def build(h):
         h.install(OFFICE)
@@ -84,7 +84,7 @@ def test_its_types_and_which_are_fhir(firm):
     res = export.fhir_resource(firm, rts["Organization"], firm.read_record(lee, org))
     assert res["type"] == [{"text": "partner"}] and res["telecom"] == [{"value": "902-555-0140", "system": "phone"}]
     ext = {x["url"].rsplit(":", 1)[1]: x for x in res["extension"]}
-    assert ext["account_owner"] == {"url": "urn:practicehub:Organization:account_owner",
+    assert ext["account_owner"] == {"url": "urn:nova:Organization:account_owner",
                                     "valueReference": {"reference": f"{firm.member_ref_type()}/lee"}}
     assert ext["crm_status"]["valueString"] == "active"
     assert all(schema.FHIR_ELEMENT.fullmatch(k) for k in res if k not in ("resourceType", "id", "meta"))
@@ -249,7 +249,7 @@ def test_what_an_enquiry_is_about_is_said_in_words_wherever_it_shows(office):
     reads (with the kind and urgency, under their fields' labels), and in what a won enquiry opens (the client's
     services, the engagement's title)."""
     import json
-    from practicehub.web.server import App
+    from nova.web.server import App
     anne = office.member("anne")
     reader(office, "anne")
     service = office.record_type("Enquiry").field("service")
@@ -296,7 +296,7 @@ def test_more_work_from_a_client_names_the_client_or_goes_to_a_person(office):
     """An agent that reads an enquiry as more work from a client names the client on file it is from (match). With
     someone on file it may be from, the model is asked again, and refused twice the work goes to a person. With nobody
     on file, no answer of the model's could name one: a person finds the client (or says what it is) at once."""
-    from practicehub.models import ModelGateway
+    from nova.models import ModelGateway
     anne = office.member("anne")
     reader(office, "anne")
     asked = []
@@ -431,7 +431,7 @@ def test_the_reply_goes_through_the_outbox_only_if_they_may_be_written_to(firm):
     # automation that did not go through (the block above the step, and the History), never to the Outbox
     said = " ".join(firm.engine.context(lee, answer)["step"]["instructions"].split())
     assert "beside “Email the reply” above, and in the History" in said and "outbox says" not in said.lower()
-    from practicehub.web.server import App
+    from nova.web.server import App
     block = App(firm, dev=False)._activity_html(lee, no, "/x")
     assert "Email the reply" in block and "did not go through" in block and "does not permit commercial" in block
     firm.engine.complete(lee, answer, {"how": "Called them back."})
@@ -443,7 +443,7 @@ def test_an_enquiry_comes_in_from_the_website_as_an_event_by_a_service_with_a_to
     the enquiry is filed with who asked, how to reach them, what they asked, when and their consent, and its own work
     starts. No one else files it this way."""
     import json
-    from practicehub.web.server import App
+    from nova.web.server import App
     lee, kim = firm.member("lee"), firm.member("kim")
     firm._create_member(lee, {"id": "web-form", "kind": "service", "name": "Website enquiry form", "sponsor": "lee",
                               "roles": ["enquiry-intake"]})
@@ -506,7 +506,7 @@ def test_won_opens_the_client_and_the_engagement_the_practice_sets_up(office):
     (erun,) = [r for r in office.engine.runs() if r["record"] == engagement]
     assert erun["workflow_id"] == "engagement" and erun["status"] == "running"
     # the enquiry's page says what Won opened: the client and the engagement, each a link, not only "done"
-    from practicehub.web.server import App
+    from nova.web.server import App
     app = App(office, dev=False)
     (opened,) = [r for m in office.record_activity(anne, cafe) for r in m["ran"] if r["step"] == "opened"]
     assert [s["ref"] for s in opened["started"]] == [client, engagement]
@@ -585,7 +585,7 @@ def test_the_portal_s_enquiry_form_files_an_enquiry_with_their_consent_once_its_
     is offered once the practice gives its portal's member enquiry-intake, and each one sent is an Enquiry with who
     asked, how to reach them, what they asked, the day and their consent, filed as the portal's member, so its own
     work starts on it. Only the choices the ask offers may be picked (never none: they are asking for a reply)."""
-    from practicehub.portal import Portal
+    from nova.portal import Portal
     anne = office.member("anne")
     assert "enquiry" not in Portal(office, dev=True).asks()
     intake(office)
@@ -627,8 +627,8 @@ def test_the_portal_s_pages_offer_the_enquiry_form_and_send_it(office):
     (saying why, keeping what was written), files one sent whole once however often it is sent, and says so."""
     import re
     from test_portal import Browser
-    from practicehub.web.portal_app import LocalClient, PortalApp
-    from practicehub.web.server import App
+    from nova.web.portal_app import LocalClient, PortalApp
+    from nova.web.server import App
     intake(office)
     token = office.issue_token(office.member("rob"), "client-portal", "portal process", scope="portal")
     b = Browser(PortalApp(LocalClient(App(office, dev=True), token), dev=True))
@@ -649,13 +649,13 @@ def test_the_portal_s_pages_offer_the_enquiry_form_and_send_it(office):
 
 
 def test_a_portal_ask_the_portal_could_not_file_is_refused_with_a_clear_problem(office):
-    """Rule (practicehub/portal.py): an ask names a record type the portal's member may write, whose own workflow
+    """Rule (nova/portal.py): an ask names a record type the portal's member may write, whose own workflow
     takes in what is sent; it asks fields a person fills in (words or a choice), never one a workflow or a move
     writes, and gives or asks every field the type requires. A module's ask is offered once the practice lets its
     portal's member write it, so it is not a problem before then."""
     import copy
     import dataclasses
-    from practicehub.portal import check_config
+    from nova.portal import check_config
     assert check_config(office.pack) == []
 
     def pack_with(ask, intake=True):
@@ -692,7 +692,7 @@ def test_a_new_enquiry_asks_what_is_known_and_won_picks_what_it_became(firm):
     are the Lost and Won screens'). What it became is any record, picked from those the member reads by name or key,
     not an address typed."""
     import re
-    from practicehub.web.server import App
+    from nova.web.server import App
     lee, kim = firm.member("lee"), firm.member("kim")
     client = firm.create_record(kim, "Client", {"name": [{"text": "Avery Boudreau"}]})
     ref = f"Client/{client['id']}"
@@ -783,7 +783,7 @@ def test_a_follow_up_to_a_contact_without_consent_is_refused_and_the_person_told
     answer = item_for(firm, run, "answer")
     assert firm.engine.item(answer)["assignee"] == "lee"
     # its page: Not sent, the email did not go through (why), no Stuck banner and no "Try it again" for a policy owner
-    from practicehub.web.server import App
+    from nova.web.server import App
     app = App(firm, dev=False)
     rt = firm.record_type("Interaction")
     for who in (lee, firm.member(next(m["id"] for m in firm.members("person") if firm.is_policy_owner(m)))):
@@ -807,7 +807,7 @@ def test_a_follow_up_email_refused_at_delivery_shows_on_the_interaction_linked_t
     """Consent withdrawn after the email was queued: delivering it by hand is refused, the outbox page says so at
     its row (not an error page), and the interaction, though its next follow-up has begun, still shows its last
     email's outcome, linked to the message."""
-    from practicehub.web.server import App, Redirect
+    from nova.web.server import App, Redirect
     drafter(firm)
     lee = firm.member("lee")
     raj = _follow_up(firm, {"consent": "express", "consent_date": shift_date(today(firm), "-", 30, "d"),
@@ -864,8 +864,8 @@ def test_implied_consent_lapsing_within_30_days_is_flagged_for_its_owner(firm):
     assert firm.engine.item(task)["assignee"] == "lee" and firm.engine.item(task)["persons_only"]
     # due as it lapses (the end of its last day, as the hub reads it), not 30 days from the sweep
     from datetime import datetime, timedelta
-    from practicehub import clock
-    from practicehub import workflows as wfmod
+    from nova import clock
+    from nova import workflows as wfmod
     lapses = shift_date(firm.read_record(lee, soon)["consent_date"], "+", 2, "y")
     assert firm.consent_problem(soon, "commercial", shift_date(lapses, "-", 1, "d")) is None
     assert "lapsed on " + lapses in firm.consent_problem(soon, "commercial", lapses)
@@ -956,7 +956,7 @@ def test_the_demo_s_refused_follow_up_is_to_someone_with_no_consent_anywhere(off
                and r["record"] == f"Interaction/{call['id']}" and r["status"] == "running")
     send = item_for(office, run, "send")
     # what the owner reads: the action's answer (who to write to) by the interaction's own fields, in words
-    from practicehub.web.server import App
+    from nova.web.server import App
     item = office.engine.item(send)
     form = App(office, dev=False)._work_form(office.member(item["assignee"]), item, send,
                                              office.engine.step_of(item)[2])
@@ -975,7 +975,7 @@ def test_tidewater_crm_says_what_is_true_of_it_on_its_portal_and_beside_its_hub(
     premises: no [[models.hosted]]). [portal] is a whole table, so the overlay copies the base's: it is the base's but
     for those two lines."""
     import tomllib
-    from practicehub.pack import load
+    from nova.pack import load
     base, mine = load(str(ROOT / "packs" / "accounting-office")), load(str(ROOT / "packs" / "tidewater-crm"))
     assert mine.version == base.version and (mine.models or {}).get("hosted", []) == []
     text = (ROOT / "packs" / "tidewater-crm" / "pack.toml").read_text()
@@ -1000,8 +1000,8 @@ def test_tidewater_crm_s_hub_says_its_data_stays_in_canada():
     """Beside the hub (the sidebar's legal line, from the pack's [[models.hosted]]): with no model off the premises,
     its data stays in Canada; the base, whose tax agents run on a hosted model, says by whom its values are worked on."""
     from types import SimpleNamespace
-    from practicehub.pack import load
-    from practicehub.web.server import App
+    from nova.pack import load
+    from nova.web.server import App
     for name, says, not_said in (("tidewater-crm", "data stays in Canada", "worked on by"),
                                  ("accounting-office", "some values are worked on by", "data stays in")):
         pack = load(str(ROOT / "packs" / name))
@@ -1012,7 +1012,7 @@ def test_tidewater_crm_s_hub_says_its_data_stays_in_canada():
 
 
 def test_a_condition_moves_a_date_by_days_weeks_months_or_years():
-    from practicehub import expr
+    from nova import expr
     ctx = {"run": {"today": "2026-11-21"}, "record": {"given": "2024-12-10", "none": None}}
     assert expr.holds("record.given + 2y > run.today and record.given + 2y <= run.today + 30d", ctx)
     assert not expr.holds("record.given + 2y <= run.today", ctx)

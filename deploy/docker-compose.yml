@@ -1,4 +1,4 @@
-# Practice Hub and, optionally, the rest of the stack. Everything stays on this host (PHIA: data in Canada).
+# Nova and, optionally, the rest of the stack. Everything stays on this host (PHIA: data in Canada).
 #
 #   docker compose -f deploy/docker-compose.yml run --rm hub init --pack general-practice
 #   docker compose -f deploy/docker-compose.yml up hub                      # the hub and its MongoDB (local tuples)
@@ -6,13 +6,13 @@
 #   docker compose -f deploy/docker-compose.yml --profile authz up          # + OpenFGA
 #   docker compose -f deploy/docker-compose.yml --profile models up         # + LiteLLM (with Langfuse callbacks)
 #   docker compose -f deploy/docker-compose.yml --profile office up         # + Collabora Online (office documents;
-#                                                       set the PRACTICEHUB_COLLABORA_* lines in deploy/.env too)
+#                                                       set the NOVA_COLLABORA_* lines in deploy/.env too)
 #   docker compose -f deploy/docker-compose.yml run --rm -v /backups:/backups hub backup /backups/$(date +%F)
 #
 # Ports avoid 8080, 9980 and 11434. Pin image versions to the ones you have tested before going live.
 # Secrets come from deploy/.env (gitignored); see deploy/env.example.
 
-name: practicehub
+name: nova
 
 services:
   hub:
@@ -23,15 +23,15 @@ services:
     volumes: ["hub-state:/state", "hub-anchors:/anchors"]
     env_file: [{ path: .env, required: false }]
     environment:
-      PRACTICEHUB_STATE: /state
-      PRACTICEHUB_ANCHORS: /anchors/track.anchors
-      PRACTICEHUB_DATABASE: mongodb://mongo:27017/practicehub?replicaSet=rs0&directConnection=true
+      NOVA_STATE: /state
+      NOVA_ANCHORS: /anchors/track.anchors
+      NOVA_DATABASE: mongodb://mongo:27017/nova?replicaSet=rs0&directConnection=true
     depends_on: { mongo: { condition: service_healthy } }
     restart: unless-stopped
 
   mongo:
     # The database: records, the track, runs, work, definitions, members, and files (GridFS). A one-node replica
-    # set, because the hub writes in transactions. Not published on the host; back it up with `practicehub backup`.
+    # set, because the hub writes in transactions. Not published on the host; back it up with `nova backup`.
     image: mongo:7.0
     command: ["--replSet", "rs0", "--bind_ip_all"]
     volumes: ["mongo-data:/data/db"]
@@ -46,13 +46,13 @@ services:
 
   agents:
     # every agent works its inbox in-process; for per-agent tokens over the API, run one
-    # `practicehub agents run --agent <id> --url http://hub:8200` per agent instead
+    # `nova agents run --agent <id> --url http://hub:8200` per agent instead
     build: ..
     command: ["agents", "run", "--interval", "10"]
     volumes: ["hub-state:/state", "hub-anchors:/anchors"]
     environment:
-      PRACTICEHUB_ANCHORS: /anchors/track.anchors
-      PRACTICEHUB_DATABASE: mongodb://mongo:27017/practicehub?replicaSet=rs0&directConnection=true
+      NOVA_ANCHORS: /anchors/track.anchors
+      NOVA_DATABASE: mongodb://mongo:27017/nova?replicaSet=rs0&directConnection=true
     env_file: [{ path: .env, required: false }]
     depends_on: [hub, mongo]
     restart: unless-stopped
@@ -65,7 +65,7 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in deploy/.env}
     ports: ["127.0.0.1:8180:8180"]
-    volumes: ["./keycloak:/opt/keycloak/data/import:ro"]  # practicehub keycloak realm > deploy/keycloak/practice.json
+    volumes: ["./keycloak:/opt/keycloak/data/import:ro"]  # nova keycloak realm > deploy/keycloak/practice.json
     profiles: ["identity"]
 
   openfga:
@@ -116,7 +116,7 @@ services:
     # Collabora Online (MPL-2.0), for editing office documents together; the hub is its WOPI host and keeps the
     # files. CODE is the development edition: for production use a supported Collabora build or subscription.
     # The browser loads the editor from 127.0.0.1:9981; Collabora fetches and saves files at http://hub:8200/wopi/
-    # on the compose network only. The hub reads discovery at http://collabora:9980 (PRACTICEHUB_COLLABORA_DISCOVERY_URL).
+    # on the compose network only. The hub reads discovery at http://collabora:9980 (NOVA_COLLABORA_DISCOVERY_URL).
     image: collabora/code:26.04.5.2.1
     environment:
       aliasgroup1: http://hub:8200  # the only WOPI host it will open files from
@@ -130,7 +130,7 @@ services:
     profiles: ["office"]
 
 volumes:
-  mongo-data:    # the practice's data: back it up (practicehub backup) and keep it in Canada
+  mongo-data:    # the practice's data: back it up (nova backup) and keep it in Canada
   hub-state:
   hub-anchors:   # keep on different storage from hub-state; back it up separately
   openfga-db:

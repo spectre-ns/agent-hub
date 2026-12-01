@@ -7,7 +7,7 @@ that names it) waits in draft until that change puts it back in use; it is not a
 record = "Part"
 
 # The Part type names this workflow: a part in draft or in review is walked by it, and its status is this work's
-# position. Written as the part's states and the edges between them (practicehub/states.py), listed in the order a
+# position. Written as the part's states and the edges between them (nova/states.py), listed in the order a
 # revision goes through them. Sent back, it goes to draft, which ends the pass; the next run walks it again. The
 # policy in force is read as the run starts: with no part approval (basic, tracked) the part goes straight into use.
 

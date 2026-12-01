@@ -13,8 +13,8 @@ from http.server import ThreadingHTTPServer
 import pytest
 
 from conftest import M, follow_up_run, item_for, quiet, visit_run
-from practicehub.agents.runner import AgentRunner, HttpClient
-from practicehub.web.server import App, make_handler
+from nova.agents.runner import AgentRunner, HttpClient
+from nova.web.server import App, make_handler
 from test_crm import firm  # noqa: F401 - a fixture: an accounting firm with the relationships module
 from test_medical_device import company  # noqa: F401 - a fixture: the device maker's hub
 from test_rules import PAPER, _first, _in_force, _jobs
@@ -97,7 +97,7 @@ def test_a_run_about_a_record_opens_the_record_and_one_about_none_keeps_its_page
     assert code == 303
     code, page = follow(server, f"/runs/{run['id']}", amara)
     assert code == 200 and 'id="work"' in page
-    from practicehub.web.server import App
+    from nova.web.server import App
     app = App(hub, dev=False)
     assert app.run_href(run) == f"{app.record_href(run['record'])}#work"
     assert app.run_href({"id": "run-x"}) == "/runs/run-x"
@@ -498,7 +498,7 @@ def test_a_move_named_by_the_state_it_enters_says_that_word_once_in_the_history(
 
 
 def test_a_move_summary_counts_what_ran_what_did_not_go_through_and_what_it_started():
-    from practicehub.web.records_pages import ran_summary
+    from nova.web.records_pages import ran_summary
     ran = [{"state": "done", "started": [{"ref": "Task/1"}]}, {"state": "done"}, {"state": "failed"},
            {"state": "held"}, {"state": "done", "hidden": True, "started": [{"ref": "Task/2"}]}]
     assert ran_summary(ran) == ("3 automations ran, 1 automation did not go through, 1 automation waiting, "
@@ -994,7 +994,7 @@ def test_a_review_approved_tells_its_preparation_done_and_its_signature_with_its
     # workflow's note, not what was approved, so the approval is still on this version
     req = _first(hub, "Requirement", title="Weighs under 120 g")
     sigs = html.unescape(call(web, "GET", f"/records/{req}?tab=signatures", token(hub, "omar"))[1])
-    from practicehub.schema import ref_of
+    from nova.schema import ref_of
     rec = hub.records.read(*req.split("/"))
     assert rec["status"] == "approved" and ref_of(rec["verification"]) and rec["verification_result"]
     assert [s["current"] for s in hub.signatures(hub.member("omar"), req)] == [True]
@@ -1052,8 +1052,8 @@ def test_a_value_naming_a_member_says_their_name_and_text_keeps_its_lines_and_it
     """Who a notice or an event is about, by or for is said by name (never the member's id); a text of several lines
     keeps them in the page's own type; a text its own label leads loses that label beside it; a date in a title is
     never broken across lines."""
-    from practicehub import schema
-    from practicehub.web.records_pages import keep_dates, lines_html
+    from nova import schema
+    from nova.web.records_pages import keep_dates, lines_html
     hub, _ = company_web
     app = App(hub, dev=False)
     said = html.unescape(app._values({"about": "complaint-agent", "by": "ines", "summary": "ines"}, hub.member("omar")))
@@ -1078,8 +1078,8 @@ def test_a_list_draws_a_flag_in_its_tone_and_a_good_value_never_as_an_alarm(comp
     attention), so a test passed, a lot available or an instrument found in tolerance is never drawn as an alarm. A
     result's own words keep the flag (high is critical, normal is quiet), and so does free text written there. A tone
     that is not one, for a value that is not one of the choices or on a field with none is refused."""
-    from practicehub import schema
-    from practicehub.workflows import DefinitionError
+    from nova import schema
+    from nova.workflows import DefinitionError
     from test_medical_device import _one, _ref, _today
     hub, web = company_web
     omar, ken = token(hub, "omar"), hub.member("ken")
@@ -1138,7 +1138,7 @@ def test_a_list_draws_a_flag_in_its_tone_and_a_good_value_never_as_an_alarm(comp
 def test_a_date_in_a_view_is_never_broken_across_lines(firm):
     """A view's dates and times are kept whole, in its tables, lists, trees and cards alike: a narrow first column
     once broke "Due now"'s follow-up date at its hyphen ("2026-11-" over "30")."""
-    from practicehub import views as viewmod
+    from nova import views as viewmod
     from test_crm import _follow_up, today
     lee, day = firm.member("lee"), today(firm)
     _follow_up(firm, {})  # a meeting at 08:00 today, to be followed up today

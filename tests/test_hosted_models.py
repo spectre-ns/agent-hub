@@ -3,8 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from practicehub import models
-from practicehub.pack import _check_hosted_agents, _models, hosted_for
+from nova import models
+from nova.pack import _check_hosted_agents, _models, hosted_for
 
 ENTRY = {"provider": "Anthropic", "region": "outside Canada", "models": ["anthropic/claude-sonnet-5-5"],
          "agents": ["tax-agent", "documents-agent"]}

@@ -1,22 +1,22 @@
 #!/bin/sh
 # Run the suite in N shards at once. Usage: scripts/test-parallel.sh [N|auto] [pytest arguments, e.g. tests/test_web.py]
 # auto (the default): one shard per core, fewer if free memory allows less (about 700 MB a shard), at most 24.
-# The shards (and every other run on the machine) share one MongoDB, ph-test-mongo-shared; every test process
+# The shards (and every other run on the machine) share one MongoDB, nova-test-mongo-shared; every test process
 # has databases of its own inside it.
 set -u
-# Several runs at a time share the machine (PH_TEST_SLOTS, default half the cores): more queue here instead of
+# Several runs at a time share the machine (NOVA_TEST_SLOTS, default half the cores): more queue here instead of
 # starving each other, and each run takes at most its share of cores and of free memory. A run holds its slot's lock on fd 9, which pytest and docker inherit until the run ends.
-lock="${XDG_RUNTIME_DIR:-/tmp}/practicehub-tests.lock"
-slots=${PH_TEST_SLOTS:-$(( $(nproc) / 2 ))}; [ "$slots" -lt 1 ] && slots=1
-if [ -z "${PH_TEST_LOCKED:-}" ]; then
+lock="${XDG_RUNTIME_DIR:-/tmp}/nova-tests.lock"
+slots=${NOVA_TEST_SLOTS:-$(( $(nproc) / 2 ))}; [ "$slots" -lt 1 ] && slots=1
+if [ -z "${NOVA_TEST_LOCKED:-}" ]; then
   said=""
   while :; do
-    # any free slot of the machine's (half the cores): PH_TEST_SLOTS sets a run's share of the cores, not which
+    # any free slot of the machine's (half the cores): NOVA_TEST_SLOTS sets a run's share of the cores, not which
     # slots it may take, so a whole-machine run never waits on a small one holding the first
     for k in $(seq 1 "$(( $(nproc) / 2 > 1 ? $(nproc) / 2 : 1 ))"); do
       f=$lock; [ "$k" -gt 1 ] && f=$lock.$k
       exec 9>"$f"
-      if flock -n 9; then PH_TEST_LOCKED=1 exec "$0" "$@"; fi
+      if flock -n 9; then NOVA_TEST_LOCKED=1 exec "$0" "$@"; fi
       exec 9>&-
     done
     [ -z "$said" ] && echo "waiting for a free test slot on this machine" >&2 && said=1
@@ -38,10 +38,10 @@ mkdir "$out/snapshots"
 # One MongoDB serves every run on the machine (tests no longer create collections per test, so shards do not wait on
 # each other's catalog locks): it stays up between runs, and each test process drops its own databases when it ends.
 # Databases of a process that died (pht<pid>_...) are dropped here.
-name=ph-test-mongo-shared
+name=nova-test-mongo-shared
 cleanup() { rm -rf "$out/snapshots"; }
 trap cleanup EXIT INT TERM
-if ! flock "$lock.mongo" env PH_TEST_MONGO=$name PH_TEST_MONGO_PORT=auto PH_TEST_MONGO_CACHE_GB="${PH_TEST_MONGO_CACHE_GB:-2}" \
+if ! flock "$lock.mongo" env NOVA_TEST_MONGO=$name NOVA_TEST_MONGO_PORT=auto NOVA_TEST_MONGO_CACHE_GB="${NOVA_TEST_MONGO_CACHE_GB:-2}" \
     scripts/test-mongo.sh >"$out/mongo.log" 2>&1; then
   cat "$out/mongo.log" >&2; echo "The tests' MongoDB did not start" >&2; exit 1
 fi
@@ -65,7 +65,7 @@ for name in c.list_database_names():
 PYEOF
 pids=""
 for i in $(seq 0 $((N - 1))); do
-  PH_SHARD=$i/$N PH_SNAPSHOTS="$out/snapshots" PRACTICEHUB_TEST_DATABASE="$uri" \
+  NOVA_SHARD=$i/$N NOVA_SNAPSHOTS="$out/snapshots" NOVA_TEST_DATABASE="$uri" \
     .venv/bin/python -m pytest -q -p no:cacheprovider "$@" >"$out/$i.log" 2>&1 &
   pids="$pids $!"
 done

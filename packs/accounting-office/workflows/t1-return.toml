@@ -29,7 +29,7 @@ starters = ["partner", "manager", "senior", "staff", "admin"]
 within = "26w"
 escalate_to = "partner"
 
-# Written as the return's states and the edges between them (see practicehub/states.py). The review and filing are
+# Written as the return's states and the edges between them (see nova/states.py). The review and filing are
 # signed moves on the return's page: each is the one way on from its state, so making it does that state's task.
 
 [start]

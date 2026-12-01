@@ -16,9 +16,9 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from conftest import quiet, snapshot_hub
-from practicehub.agents.runner import run_all_local
-from practicehub.hub import Denied, Invalid
-from practicehub.models import ModelError, ModelGateway
+from nova.agents.runner import run_all_local
+from nova.hub import Denied, Invalid
+from nova.models import ModelError, ModelGateway
 
 PACK = "medical-device"
 DECIDED = "Reportability decided"
@@ -29,7 +29,7 @@ FILED = "Filed with the regulator"
 def company(monkeypatch):
     """Fundy Medical Instruments, as its demo leaves it: a released spirometer, a device in design, two lots built,
     and two complaints (one decided reportable, its reports drafted; one waiting for the decision)."""
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     return snapshot_hub("medical_device", PACK, lambda h: h.install(PACK, demo=True))
 
 
@@ -126,7 +126,7 @@ def test_a_device_s_facts_are_named_as_its_type_writes_them_and_the_sidebar_list
     """A device's banner names its facts by their labels (UDI device identifier, FDA class), not as a key raised
     (Udi device identifier); the sidebar's Practice section lists complaints, design projects, production records
     and adverse event reports before the modules' records."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     hub = company
     app, omar = App(hub, dev=False), hub.member("omar")
     banner = app.subject_banner(omar, _one(hub, "Device", model_number="SL-100"))
@@ -258,7 +258,7 @@ def test_a_complaint_closed_with_a_corrective_action_opens_one_raised_from_it(co
 
 def _page(hub, who, path):
     """A page of the hub as ``who`` sees it."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     app, req = App(hub, dev=False), {"me": hub.member(who), "query": {}, "path": path}
     if path.startswith("/workflows/"):
         return app.page_workflow(req, path.split("/")[2])
@@ -403,7 +403,7 @@ def test_each_demo_document_is_owned_by_a_document_author_and_its_revision_goes_
     "Waiting for Document author": June owns the SL-100's design and production documents and the Mini's design
     inputs, Ines the quality procedures. Paul, who leads the internal audits, owns none, and revises none of them
     for himself."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     hub = company
     docs = {d["number"]: d for d in hub.records.search("Document", limit=None)}
     assert {n: d["owner"] for n, d in docs.items()} == {
@@ -428,7 +428,7 @@ def test_the_demo_s_dated_records_bring_document_control_s_morning_work_round(co
     SOP-120's review to Ines, its owner, and finds Ken's reading overdue: she is told and he is reminded. They are
     made last, so no key the demo gives moves."""
     from datetime import datetime
-    from practicehub.expr import shift_date
+    from nova.expr import shift_date
     hub, ines = company, company.member("ines")
     today = _today(hub)
     yesterday = (today - timedelta(days=1)).isoformat()
@@ -568,7 +568,7 @@ def test_the_agents_triage_is_refused_when_it_reads_harm_away(company):
 
 def test_the_demos_agent_answers_with_the_hubs_model_and_one_that_fails_leaves_the_work_with_a_person(
         company, monkeypatch):
-    """The demo's agent works as `practicehub agents run` does, through the hub's own gateway, unless the hub's default
+    """The demo's agent works as `nova agents run` does, through the hub's own gateway, unless the hub's default
     model is the stand-in; a model that fails leaves the triage with a person and the demo goes on."""
     hub, asked = company, []
 
@@ -582,7 +582,7 @@ def test_the_demos_agent_answers_with_the_hubs_model_and_one_that_fails_leaves_t
     answered = _complaint(hub, _today(hub))
     work(hub)  # the default is the stand-in (the tests): the pack's stand-ins answer, not the hub's model
     assert asked == [] and hub.read_record(hub.member("omar"), answered)["status"] == "reportability"
-    monkeypatch.setenv("PRACTICEHUB_DEFAULT_MODEL", "ollama/qwen3.5:4b")
+    monkeypatch.setenv("NOVA_DEFAULT_MODEL", "ollama/qwen3.5:4b")
     failed = _complaint(hub, _today(hub))
     work(hub)
     assert asked == ["read"]
@@ -669,7 +669,7 @@ def test_a_lot_names_each_document_it_was_built_to_by_the_revision_it_keeps(comp
 # ----------------------------------------------------------------------------------------- purchasing and stock
 def test_mouthpieces_come_in_only_on_an_inspected_receipt_and_someone_other_than_their_receiver_releases_them(
         company):
-    from practicehub import pdf
+    from nova import pdf
     from test_rules import _move
     hub = company
     ken, ines = hub.member("ken"), hub.member("ines")
@@ -927,7 +927,7 @@ def test_the_trace_names_each_input_s_part_what_satisfies_it_and_how_its_verific
 def test_why_a_part_or_input_is_made_obsolete_is_given_in_that_move_never_on_the_edit_form(company):
     """A reason a move asks for (why a part is made obsolete, an order closed short, a project cancelled) is given in
     that move: neither the edit form nor a plain edit writes it."""
-    from practicehub import schema
+    from nova import schema
     hub = company
     asked = {("Part", "obsolete_reason"): "Make obsolete", ("Requirement", "obsolete_reason"): "Make obsolete",
              ("PurchaseOrder", "close_reason"): "Close short", ("Supplier", "suspend_reason"): "Suspend",
@@ -1084,7 +1084,7 @@ def test_a_device_s_page_opens_its_own_record_where_its_design_transfer_and_its_
     """/devices/<id> is the device's file (its design projects and risk files); "Design transferred" and "Release for
     sale" are on the device's own record, which the file links."""
     import html
-    from practicehub.web.server import App
+    from nova.web.server import App
     hub = company
     app, june = App(hub, dev=False), hub.member("june")
     for model, there in (("SL-100", "Design transferred</th><td>Yes"), ("SL-200", "Release for sale")):
@@ -1099,7 +1099,7 @@ def test_a_device_s_page_opens_its_own_record_where_its_design_transfer_and_its_
 @pytest.fixture
 def ironbound(monkeypatch):
     """Ironbound Medical Devices (packs/ironbound): the pack in New Jersey, with the company wiki and wiki-sop."""
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     return snapshot_hub("ironbound", "ironbound", lambda h: h.install("ironbound", demo=True))
 
 
@@ -1132,8 +1132,8 @@ def test_the_company_s_wiki_agent_answers_a_person_who_mentions_it_on_a_page_and
     answers in the thread a person mentions it in. Sponsored by Omar; its model is the hub's default."""
     import tomllib
     from pathlib import Path
-    from practicehub.live import live_of
-    from practicehub.web.server import App
+    from nova.live import live_of
+    from nova.web.server import App
     hub = ironbound
     base = tomllib.loads((Path(__file__).parent.parent / "packs" / PACK / "pack.toml").read_text())["members"]
     mine = tomllib.loads((Path(__file__).parent.parent / "packs" / "ironbound" / "pack.toml").read_text())["members"]
@@ -1165,7 +1165,7 @@ def test_the_company_s_wiki_agent_answers_a_person_who_mentions_it_on_a_page_and
 
 
 def test_the_practice_says_it_is_an_overlay_on_its_pack_and_why_each_module_is_here(ironbound):
-    from practicehub import pack as packmod
+    from nova import pack as packmod
     hub = ironbound
     assert (hub.pack.base, hub.pack.named_modules) == (PACK, {"wiki": "overlay", "wiki-sop": "overlay"})
     # what its reviews count, as the pack's [practice] says: inherited, as each key the overlay does not set

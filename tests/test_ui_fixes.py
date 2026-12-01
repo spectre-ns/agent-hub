@@ -10,8 +10,8 @@ from http.server import ThreadingHTTPServer
 import pytest
 
 from conftest import M
-from practicehub.web.assets import JS
-from practicehub.web.server import App, make_handler
+from nova.web.assets import JS
+from nova.web.server import App, make_handler
 
 
 def _here_paths(svg):

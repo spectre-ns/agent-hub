@@ -20,7 +20,7 @@ starters = ["partner", "manager", "bookkeeper"]
 within = "8w"
 escalate_to = "manager"
 
-# Written as the year's states and the edges between them (see practicehub/states.py). Sending it for review and
+# Written as the year's states and the edges between them (see nova/states.py). Sending it for review and
 # making it final are moves on its page. Sent back, or not ready, it is adjusted again: a pass of its own.
 [start]
 to = "adjusting"

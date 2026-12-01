@@ -1,0 +1,1087 @@
+"""Views and dashboards: screens a practice or a module defines as data, under change control (``kind = "view"``).
+
+    id = "results-today"
+    title = "Results to review"
+    nav = true                     # show it in the sidebar
+    roles = ["physician"]          # who sees it and may open it (empty: everyone; a policy owner always may);
+                                   #   records still need read access
+    summary = "What the lab sent today"
+
+    [[widget]]
+    kind = "count"                 # count | table | list | board | chart | tree (records of a type with a parent)
+    title = "Waiting for a physician"
+    source = "items"               # items | runs | records
+    workflow = "lab-result-review" # items and runs: of this workflow
+    status = ["open", "claimed"]   # items: open claimed held done; runs: running completed cancelled
+    role = "physician"             # items: for this role
+
+    [[widget]]
+    kind = "table"
+    source = "items"
+    workflow = "lab-result-review"
+    columns = ["record", "held_by", "due_at"]  # items: the record the work walks (by its key and title), who holds
+                                   # it (by name, else "anyone in" its role), when it is due (in the practice's
+                                   # zone); work is the step it is at. None given: work, record, held_by
+
+    [[widget]]
+    kind = "table"
+    source = "records"
+    type = "Observation"
+    where = "record.status == 'final'"     # a condition over ``record`` (records) or ``row`` (items and runs), and
+                                           # ``today`` (the practice's date: ``record.due <= today + 7d``)
+    columns = [{ label = "Test", path = "code.text" }, { label = "Value", path = "valueQuantity.value" }]
+    group_by = "status"            # board and chart: one column or bar per value
+    sort = "valueQuantity.value"   # table and list: the field the rows are ordered by (else newest first)
+    descending = true              # with sort: largest or latest first
+    limit = 25
+    grid = { x = 0, y = 2, w = 8, h = 4 }  # where it sits on a 12-column grid (x, w: columns; y, h: rows)
+
+    [[widget]]
+    kind = "links"                 # links: places to go, not records
+    title = "Shortcuts"
+    links = [{ label = "Results", href = "/records/Observation" }]
+
+    [[widget]]
+    kind = "line"                  # line: a number over time
+    type = "Order"
+    measure = "sum(total)"         # count, chart and line, of records: sum | avg | min | max of a number or decimal
+                                   # field (min and max: a date too); none: how many
+    x = "placed_on:month"          # line: a date or time field by month, quarter or year
+    series = "customer.owner"      # line, optional: a line per value (the 8 largest; the rest as "Other")
+
+    [[widget]]
+    kind = "chart"
+    type = "Entry"
+    rows = "lines"                 # count, chart and line, of records: each row of a table once, not each record
+    group_by = "lines.*.account.group"     # a column of the rows, or one reference followed from it
+    measure = "sum(lines.*.amount_in - lines.*.amount_out)"   # a column, or a net of two (a missing side as 0)
+    where = "it.memo != 'opening'"         # ``it``: the row; ``record``: the record it is in
+
+    [[widget]]
+    kind = "table"
+    source = "signatures"          # sign-offs: who signed what, and when (type: of that type; else of every type
+    columns = ["at", "by", "meaning", "record", "current"]  # they read); a condition reads ``row``
+
+A view may be of one record (``of``), over a period: it opens as a tab on that record's page, or at
+``/views/<id>?of=Client/7f3a&from=2026-01-01&through=2026-03-31``, and is in no sidebar::
+
+    id = "client-books"
+    of = "Client"                  # a type work is about (a subject type): records widgets count only the records
+                                   # about the one it is opened on, sign-offs only those on them
+    period = true                  # it asks for a period (left out: the year so far)
+
+    [[widget]]
+    kind = "chart"
+    type = "Entry"
+    where = "record.on >= period.from and record.on <= period.through"   # period.before: the day before it;
+                                   # of.<field>: the record it is of, as the member may read it
+
+A view of one record shows records and sign-offs, never work items or runs.
+
+A path (``group_by``, ``x``, ``series``, ``measure``) is a field by its name or path, or one reference followed to a
+field of the record it names (``customer.owner``). A date or time grouped by ``:month``, ``:quarter`` or ``:year``
+(``group_by = "placed_on:quarter"``), a reference followed, a measure, a series or a line are worked out in the
+database (``nova/views_query.py`` says how, and what they may hold); a board groups by a field of its own
+records as they are.
+
+Every widget is computed for the member looking at it: records only from data classes they may read, items and
+runs only with what visibility allows.
+
+The graphical editor (``nova/web/dashboard_pages.py``) works on the document ``doc_of`` reads from the text
+and writes it back with ``to_toml``; what it offers (kinds, sources, operators) is ``editor_spec``, from the lists
+below, so the editor and the checks never disagree. A filter it builds with pickers is ``{"match": "all"|"any",
+"rules": [{"path", "op", "value"|"today"}]}``, written as a ``where`` condition by ``where_of`` and read back by
+``where_parts`` (None when a condition says more than pickers can: it stays as written).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import tomllib
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+
+from . import expr
+from . import schema
+from . import views_query
+from .workflows import DefinitionError
+from . import decimals
+
+ID = re.compile(r"[a-z][a-z0-9\-]*")
+WIDGETS = ("count", "table", "list", "board", "chart", "line", "tree", "links")
+SOURCES = ("items", "runs", "records", "signatures")
+ITEM_STATUS = ("open", "claimed", "held", "done", "cancelled")
+RUN_STATUS = ("running", "completed", "cancelled")
+RESERVED = {"new"}
+COLUMNS = 12          # the grid's columns
+MAX_ROWS = 200        # how far down a widget may sit
+MAX_HEIGHT = 24       # rows one widget may span
+HREF = re.compile(r"(/(?!/)[^\s\"'<>]*|https://[^\s\"'<>]+)")  # a page of the hub, or a secure address elsewhere
+
+# What each kind of widget shows and which keys it uses: the editor's palette and side panel are built from this.
+KINDS = {
+    "count": {"label": "Number", "about": "How many records or items match, or a total of their values",
+              "sources": SOURCES, "options": ["filter", "rows", "measure"], "size": [3, 2]},
+    "table": {"label": "Table", "about": "Rows with the columns you choose", "sources": SOURCES,
+              "options": ["filter", "columns", "sort", "limit"], "size": [12, 4]},
+    "list": {"label": "List", "about": "A short list: each row's first column, the others beside it",
+             "sources": SOURCES, "options": ["filter", "columns", "sort", "limit"], "size": [6, 4]},
+    "board": {"label": "Board", "about": "A column per value, with a card per row", "sources": ("items", "runs", "records"),
+              "options": ["filter", "group_by", "columns", "limit"], "size": [12, 5]},
+    "chart": {"label": "Bar chart", "about": "How many rows have each value, or a total for each", "sources": SOURCES,
+              "options": ["filter", "rows", "group_by", "measure"], "size": [6, 4]},
+    "line": {"label": "Line chart", "about": "A number by month, quarter or year", "sources": ("records", "signatures"),
+             "options": ["filter", "rows", "measure", "x", "series"], "size": [12, 4]},
+    "tree": {"label": "Tree", "about": "Records of a type with a parent, as an outline", "sources": ("records",),
+             "options": ["filter", "columns", "limit"], "size": [6, 5]},
+    "links": {"label": "Links", "about": "Places to go: other views, lists, pages", "sources": (),
+              "options": ["links"], "size": [4, 3]},
+}
+SOURCE_LABELS = {"records": "Records", "items": "Work items", "runs": "Workflow runs", "signatures": "Sign-offs"}
+# What a filter over work items or runs may look at (records: the fields of their type).
+ROW_FIELDS = {
+    "items": [{"name": "title", "path": "title", "label": "Title", "type": "string"},
+              # what the work is: the step it is at (Check the draft), else its title
+              {"name": "work", "path": "work", "label": "Work", "type": "string"},
+              {"name": "role", "path": "role", "label": "Role", "type": "role"},
+              {"name": "kind", "path": "kind", "label": "Kind", "type": "choice",
+               "choices": ["task", "gate", "notice", "hold"]},
+              {"name": "priority", "path": "priority", "label": "Priority", "type": "string"},
+              {"name": "claimed_by", "path": "claimed_by", "label": "Claimed by", "type": "string"},
+              # who holds it: who took it, else whom it was given to (shown by name; with neither, its role)
+              {"name": "held_by", "path": "held_by", "label": "Held by", "type": "string"},
+              {"name": "run_title", "path": "run_title", "label": "About", "type": "string"},
+              # the record the work walks (Type/id; shown by its key and title: JOB-4 Fix the autoclave)
+              {"name": "record", "path": "record", "label": "Record", "type": "reference"},
+              {"name": "created_at", "path": "created_at", "label": "Created", "type": "datetime"},
+              {"name": "due_at", "path": "due_at", "label": "Due", "type": "datetime"}],
+    "runs": [{"name": "title", "path": "title", "label": "Title", "type": "string"},
+             {"name": "workflow_id", "path": "workflow_id", "label": "Workflow", "type": "string"},
+             {"name": "status", "path": "status", "label": "Status", "type": "choice", "choices": list(RUN_STATUS)},
+             {"name": "started_by", "path": "started_by", "label": "Started by", "type": "string"},
+             {"name": "created_at", "path": "created_at", "label": "Started", "type": "datetime"}],
+    # a sign-off (a person's signature on a record, or on a decision about one); current: whether it still covers
+    # the record as it is, worked out for the rows a table or list shows (not filtered or counted on)
+    "signatures": [{"name": "at", "path": "at", "label": "Signed", "type": "datetime"},
+                   {"name": "by", "path": "by", "label": "Signed by", "type": "member"},
+                   {"name": "meaning", "path": "meaning", "label": "Meaning", "type": "string"},
+                   {"name": "record", "path": "record", "label": "Record", "type": "reference"},
+                   {"name": "type", "path": "type", "label": "Record type", "type": "string"},
+                   {"name": "title", "path": "title", "label": "Record title", "type": "string"},
+                   {"name": "version", "path": "version", "label": "Version", "type": "number"},
+                   {"name": "comment", "path": "comment", "label": "Comment", "type": "text"},
+                   {"name": "current", "path": "current", "label": "Still current", "type": "boolean",
+                    "filter": False}],
+}
+# What a table, list or board of work shows when it names no columns: what the work is (the step it is at), the
+# record it is on (its key and title) and who holds it; never the workflow's name alone, which every row shares.
+ITEM_COLUMNS = [{"label": "Work", "path": "work"}, {"label": "Record", "path": "record"},
+                {"label": "Held by", "path": "held_by"}]
+
+
+def shown_columns(w: dict) -> list[dict]:
+    """The columns a table, list or board widget shows: its own, else (work items) ``ITEM_COLUMNS``, else the title.
+    The first names the row and opens it."""
+    if w.get("columns"):
+        return w["columns"]
+    return ITEM_COLUMNS if w.get("source") == "items" else [{"label": "Title", "path": "title"}]
+
+
+MEASURE_KINDS = ("count", "chart", "line")  # the kinds a measure, a bucket or a reference followed is worked out for
+# Filter operators, as the editor names them, and the condition each writes.
+# (a date field's editor says "is before" for <, "is on or after" for >=...)
+OPS = {"==": "is", "!=": "is not", "in": "is one of", "not in": "is none of", "<": "is less than",
+       "<=": "is at most", ">": "is more than", ">=": "is at least", "empty": "is empty", "set": "is not empty"}
+
+
+@dataclass
+class View:
+    id: str
+    title: str
+    summary: str = ""
+    nav: bool = True
+    roles: list[str] = field(default_factory=list)
+    widgets: list[dict] = field(default_factory=list)
+    source: str = ""
+    of: str | None = None   # the type of the one record it is opened on (``context``)
+    period: bool = False    # it is over a period: ``period.from``, ``period.through``, ``period.before``
+
+
+PERIOD_KEYS = ("from", "through", "before")
+
+
+def editor_spec() -> dict:
+    """What the graphical editor offers, from this module's own lists."""
+    from .views_query import BUCKETS, MEASURES
+    return {"kinds": {k: {**v, "sources": list(v["sources"])} for k, v in KINDS.items()},
+            "sources": SOURCE_LABELS, "item_status": list(ITEM_STATUS), "run_status": list(RUN_STATUS),
+            "row_fields": ROW_FIELDS, "ops": OPS, "columns": COLUMNS, "max_height": MAX_HEIGHT,
+            "measures": list(MEASURES), "buckets": list(BUCKETS)}
+
+
+def _grid(g, where: str, problems: list[str]) -> dict | None:
+    if g is None:
+        return None
+    if not isinstance(g, dict) or not all(isinstance(g.get(k), int) and not isinstance(g.get(k), bool)
+                                          for k in ("x", "y", "w", "h")):
+        problems.append(f"{where}: grid is {{ x = column, y = row, w = columns wide, h = rows high }}, in whole numbers")
+        return None
+    x, y, w, h = g["x"], g["y"], g["w"], g["h"]
+    if not (0 <= x < COLUMNS and 1 <= w <= COLUMNS and x + w <= COLUMNS):
+        problems.append(f"{where}: grid: it must fit the {COLUMNS} columns (x from 0, x + w at most {COLUMNS})")
+    if not (0 <= y <= MAX_ROWS and 1 <= h <= MAX_HEIGHT):
+        problems.append(f"{where}: grid: y is 0 to {MAX_ROWS} and h 1 to {MAX_HEIGHT}")
+    return {"x": x, "y": y, "w": w, "h": h}
+
+
+def widget(w, i: int) -> tuple[dict | None, list[str]]:
+    """One widget as the hub uses it, and what is wrong with it (in words, naming it)."""
+    problems: list[str] = []
+    if not isinstance(w, dict):
+        return None, [f"widget {i + 1}: a widget is a table of keys ([[widget]])"]
+    where = f"widget {w.get('title') or i + 1}"
+    kind = w.get("kind", "table")
+    src = None if kind == "links" else w.get("source", "records")
+    for k in w:
+        if k not in WIDGET_KEYS:
+            import difflib
+            near = difflib.get_close_matches(str(k), WIDGET_KEYS, n=1)
+            problems.append(f"{where}: a widget has no key {k!r}" + (f" (did you mean {near[0]!r}?)" if near else
+                                                                    f" (its keys: {', '.join(WIDGET_KEYS)})"))
+    if kind not in WIDGETS:
+        problems.append(f"{where}: kind is one of {', '.join(WIDGETS)}")
+    if kind != "links" and src not in SOURCES:
+        problems.append(f"{where}: source is one of {', '.join(SOURCES)}")
+    elif kind in KINDS and kind != "links" and src not in KINDS[kind]["sources"]:
+        problems.append(f"{where}: a {KINDS[kind]['label'].lower()} shows "
+                        + " or ".join(SOURCE_LABELS[x].lower() for x in KINDS[kind]["sources"]))
+    if src == "records" and not w.get("type"):
+        problems.append(f"{where}: say which record type it shows")
+    status = w.get("status") or []
+    status = [status] if isinstance(status, str) else list(status)
+    allowed = ITEM_STATUS if src == "items" else RUN_STATUS if src == "runs" else None
+    if allowed:
+        for s in status:
+            if s not in allowed:
+                problems.append(f"{where}: status {s!r} is not one of {', '.join(allowed)}")
+    if w.get("where"):
+        try:
+            expr.check(w["where"])
+            if not w.get("rows") and any(p == "it" or p.startswith("it.") for p in expr.paths(w["where"])):
+                problems.append(f"{where}: where: it is a row of the table rows names, and this widget counts no rows")
+        except expr.ExprError as exc:
+            problems.append(f"{where}: where: {exc}")
+    rows = w.get("rows")
+    if rows is not None and (not isinstance(rows, str) or not rows):
+        problems.append(f"{where}: rows is the name of one of the type's tables (lines): each row is counted once")
+        rows = None
+    elif rows is not None and (kind not in ("count", "chart", "line") or src != "records"):
+        problems.append(f"{where}: rows is for a number, a bar chart or a line chart of records")
+    if kind in ("board", "chart") and not w.get("group_by"):
+        problems.append(f"{where}: a {kind} needs group_by: the path whose values make its columns")
+    problems += _numbers_problems(w, kind, src, where)
+    cols = []
+    for c in w.get("columns", []) or []:
+        if isinstance(c, str):
+            c = {"path": c}
+        if not isinstance(c, dict) or not c.get("path"):
+            problems.append(f"{where}: every column needs a path")
+            continue
+        cols.append({"label": c.get("label") or c["path"].split(".")[-1].replace("_", " ").capitalize(),
+                     "path": c["path"]})
+    links = []
+    for ln in w.get("links", []) or []:
+        if not isinstance(ln, dict) or not ln.get("label") or not HREF.fullmatch(str(ln.get("href", ""))):
+            problems.append(f"{where}: every link needs a label and an href: a page of the hub (/...) or an "
+                            f"https:// address")
+            continue
+        links.append({"label": str(ln["label"]), "href": str(ln["href"])})
+    if kind == "links" and not links:
+        problems.append(f"{where}: a links widget needs at least one link")
+    sort = w.get("sort")
+    if sort is not None and (not isinstance(sort, str) or not sort):
+        problems.append(f"{where}: sort is the path of the field the rows are ordered by")
+        sort = None
+    try:
+        limit = int(w.get("limit", 500 if kind == "tree" else 25))
+    except (TypeError, ValueError):
+        problems.append(f"{where}: limit is a whole number")
+        limit = 25
+    grid = _grid(w.get("grid"), where, problems)
+    return ({"kind": kind, "source": src, "title": str(w.get("title", "")), "type": w.get("type"),
+             "workflow": w.get("workflow"), "status": status, "role": w.get("role"), "where": w.get("where"),
+             "columns": cols, "group_by": w.get("group_by"), "sort": sort, "descending": bool(w.get("descending")),
+             "limit": limit, "links": links, "grid": grid, "measure": w.get("measure"), "x": w.get("x"),
+             "series": w.get("series"), "rows_of": rows}, problems)
+
+
+def _numbers_problems(w: dict, kind: str, src, where: str) -> list[str]:
+    """What is wrong with a widget's measure, x axis, series and buckets, as written (``catalog.check_view``
+    resolves the paths against the type)."""
+    from .views_query import parse_measure, parse_path
+    out = []
+    for k in ("measure", "x", "series", "group_by"):
+        if w.get(k) is not None and not isinstance(w[k], str):
+            out.append(f"{where}: {k} is a field's path, as text")
+    if out:
+        return out
+    if w.get("measure"):
+        if kind not in MEASURE_KINDS:
+            out.append(f"{where}: measure is for a number, a bar chart or a line chart")
+        elif src != "records":
+            out.append(f"{where}: measure reads the fields of records (a sign-off, a work item or a run is counted)")
+        else:
+            try:
+                parse_measure(w["measure"])
+            except ValueError as exc:
+                out.append(f"{where}: {exc}")
+    if kind == "line":
+        if not w.get("x"):
+            out.append(f"{where}: a line chart needs x: a date or time by month, quarter or year (issued_on:month)")
+        if w.get("group_by"):
+            out.append(f"{where}: a line chart has no group_by: its x is the date, and series a line per value")
+    else:
+        for k in ("x", "series"):
+            if w.get(k):
+                out.append(f"{where}: {k} is for a line chart")
+    for k in ("x", "series", "group_by"):
+        if not w.get(k) or (k in ("x", "series") and kind != "line"):
+            continue
+        try:
+            _, bucket = parse_path(w[k])
+        except ValueError as exc:
+            out.append(f"{where}: {k}: {exc}")
+            continue
+        if k == "x" and not bucket:
+            out.append(f"{where}: x is a date or time by month, quarter or year ({w[k]}:month)")
+        if k == "series" and bucket:
+            out.append(f"{where}: series is a line per value: a date by {bucket} is the x axis")
+        if k == "group_by" and bucket and (kind == "board" or src not in ("records", "signatures")):
+            out.append(f"{where}: group_by: a board groups by a field as it is; a date by {bucket} is for a number, "
+                       f"a bar chart or a line chart of records or sign-offs")
+    return out
+
+
+def parse(source: str, catalog=None) -> View:
+    try:
+        doc = tomllib.loads(source)
+    except tomllib.TOMLDecodeError as exc:
+        raise DefinitionError([f"The view is not valid TOML: {exc}"]) from None
+    problems = []
+    vid = str(doc.get("id", ""))
+    if not ID.fullmatch(vid) or vid in RESERVED:
+        problems.append("id: give the view an id of lower-case letters, digits and dashes (not 'new')")
+    if not doc.get("title"):
+        problems.append("title: give the view a title")
+    widgets = []
+    for i, w in enumerate(doc.get("widget", []) or []):
+        one, wrong = widget(w, i)
+        problems += wrong
+        if one:
+            widgets.append(one)
+    if not widgets:
+        problems.append("widget: a view needs at least one widget")
+    of, period = doc.get("of"), doc.get("period", False)
+    if of is not None and (not isinstance(of, str) or not of):
+        problems.append('of: the record type the view is of, as text (of = "Account"): it opens on one of them')
+        of = None
+    if not isinstance(period, bool):
+        problems.append("period: true or false: whether the view asks for a period (from, through)")
+        period = False
+    if of and doc.get("nav") is True:
+        problems.append("nav: a view of one record opens on that record's page, not in the sidebar (leave nav out)")
+    problems += _scope_problems(widgets, of, period)
+    v = View(id=vid, title=str(doc.get("title", "")), summary=str(doc.get("summary", "")).strip(),
+             nav=bool(doc.get("nav", not of)), roles=list(doc.get("roles", []) or []), widgets=widgets, source=source,
+             of=of or None, period=period)
+    if catalog is not None:
+        try:
+            problems += [p for p in catalog.check_view(v) if p not in problems]
+        except Exception:  # noqa: BLE001
+            pass
+    if problems:
+        raise DefinitionError(problems)
+    return v
+
+
+def _scope_problems(widgets: list[dict], of: str | None, period: bool) -> list[str]:
+    """What is wrong with a view's widgets for what it is of and over: a view of one record shows records and
+    sign-offs, and a condition reads ``of`` and ``period`` only in a view that has them."""
+    out = []
+    for i, w in enumerate(widgets):
+        where = f"widget {w['title'] or i + 1}"
+        if of and w["source"] in ("items", "runs"):
+            out.append(f"{where}: a view of one {of} shows records and sign-offs about it, not work items or runs")
+        try:
+            read = expr.paths(w["where"]) if w.get("where") else []
+        except expr.ExprError:
+            continue  # said already
+        roots = {p.split(".")[0] for p in read}
+        if "of" in roots and not of:
+            out.append(f"{where}: where: of is the record a view is of, and this view is of none (say of = the type)")
+        if "period" in roots and not period:
+            out.append(f"{where}: where: period is the view's period, and this view has none (say period = true)")
+        elif "period" in roots and any(p not in {f"period.{k}" for k in PERIOD_KEYS}
+                                       for p in read if p.split(".")[0] == "period"):
+            out.append(f"{where}: where: a period is read as period.from, period.through or period.before")
+    return out
+
+
+def placed(widgets: list[dict]) -> list[dict]:
+    """Each widget's place on the grid: its own, else the next free spot below the placed ones, side by side while
+    they fit a row, in their kind's usual size."""
+    bottom = max([g["y"] + g["h"] for g in (w.get("grid") for w in widgets) if g] or [0])
+    out, x, y, row_h = [], 0, bottom, 0
+    for w in widgets:
+        if w.get("grid"):
+            out.append(dict(w["grid"]))
+            continue
+        gw, gh = KINDS.get(w.get("kind", "table"), KINDS["table"])["size"]
+        if x + gw > COLUMNS:
+            x, y, row_h = 0, y + row_h, 0
+        out.append({"x": x, "y": y, "w": gw, "h": gh})
+        x, row_h = x + gw, max(row_h, gh)
+    return out
+
+
+# ============================================================================================ the editor's document
+TOP = ("id", "title", "summary", "of", "period", "nav", "roles")
+WIDGET_KEYS = ("kind", "title", "source", "type", "workflow", "role", "status", "where", "rows", "measure", "x",
+               "series", "columns", "group_by", "sort", "descending", "limit", "links", "grid")
+_BARE = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _tk(k: str) -> str:
+    return k if _BARE.fullmatch(k) else json.dumps(k, ensure_ascii=False, default=decimals.jsonable)
+
+
+def _tv(v) -> str:
+    """A TOML value: JSON's strings, numbers and arrays are TOML's; a table is written inline."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, decimals.Decimal):
+        return decimals.text(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(_tv(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f"{_tk(str(k))} = {_tv(x)}" for k, x in v.items()) + " }" if v else "{}"
+    return json.dumps(v if isinstance(v, str) else str(v), ensure_ascii=False, default=decimals.jsonable)
+
+
+def _prefix(source: str | None) -> str:
+    return "row." if source in ("items", "runs", "signatures") else "record."
+
+
+def doc_of(source: str) -> dict:
+    """The editor's document from a view's text (the practice's own part): its keys as written, each widget's
+    filter as pickers when its condition is one they can show. Invalid TOML raises DefinitionError."""
+    try:
+        doc = tomllib.loads(schema.own_text(source) if source.strip() else "")
+    except tomllib.TOMLDecodeError as exc:
+        raise DefinitionError([f"The view is not valid TOML: {exc}"]) from None
+    out = {k: doc[k] for k in doc if k != "widget"}
+    widgets = []
+    for w in doc.get("widget", []) or []:
+        if not isinstance(w, dict):
+            continue
+        w = dict(w)
+        if isinstance(w.get("status"), str):
+            w["status"] = [w["status"]]
+        cols = []
+        for c in w.get("columns", []) or []:
+            cols.append({"path": c} if isinstance(c, str) else dict(c) if isinstance(c, dict) else c)
+        if "columns" in w:
+            w["columns"] = cols
+        if w.get("where"):
+            parts = where_parts(str(w["where"]), w.get("source", "records"))
+            if parts:
+                w["filter"] = parts
+        widgets.append(w)
+    out["widget"] = widgets
+    return out
+
+
+def to_toml(doc: dict) -> str:
+    """The view's text from the editor's document. A widget's ``filter`` (pickers) is written as its ``where``;
+    defaults are left out, so a view read and written back reads the same."""
+    out: list[str] = []
+    for k in TOP:
+        v = doc.get(k)
+        if k == "nav":
+            if v is False and not doc.get("of"):
+                out.append("nav = false")
+        elif k == "period":
+            if v is True:
+                out.append("period = true")
+        elif k == "roles":
+            if v:
+                out.append(f"roles = {_tv(list(v))}")
+        elif v not in (None, ""):
+            out.append(f"{k} = {_tv(v)}")
+    for k, v in doc.items():
+        if k not in TOP and k != "widget" and v is not None:
+            out.append(f"{_tk(k)} = {_tv(v)}")
+    for w in doc.get("widget", []) or []:
+        w = dict(w)
+        if "filter" in w:
+            f = w.pop("filter")
+            w["where"] = where_of(f, w.get("source", "records")) if f else ""
+        out.extend(["", "[[widget]]"])
+        kind = w.get("kind", "table")
+        for k in WIDGET_KEYS + tuple(x for x in w if x not in WIDGET_KEYS):
+            v = w.get(k)
+            if v is None or v == "" or v == [] or (k == "descending" and not v):
+                continue
+            if k == "source" and (v == "records" or kind == "links"):
+                continue
+            if kind == "links" and k in ("type", "workflow", "role", "status", "where", "rows", "measure", "x",
+                                         "series", "columns", "group_by", "sort", "descending", "limit"):
+                continue
+            if k == "columns":  # a column with no label of its own is just its path
+                v = [c["path"] if isinstance(c, dict) and set(c) == {"path"} or
+                     isinstance(c, dict) and set(c) == {"path", "label"} and not c["label"] else c for c in v]
+            if k == "grid" and isinstance(v, dict):
+                v = {g: v[g] for g in ("x", "y", "w", "h") if g in v}
+            out.append(f"{_tk(k)} = {_tv(v)}")
+    return "\n".join(out).strip() + "\n"
+
+
+# ============================================================================================ filters as pickers
+def _lit(v) -> str:
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, decimals.Decimal):  # a number written with a point reads back as one (1.50 is 1.50)
+        return decimals.text(v)
+    s = str(v)
+    if "'" not in s:
+        return f"'{s}'"
+    if '"' not in s:
+        return f'"{s}"'
+    raise DefinitionError([f"a filter value cannot hold both kinds of quote: {s}"])
+
+
+SHIFT = re.compile(r"([+-])\s*(\d{1,4})\s*([dwmy])")
+PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_\-]*(\.[A-Za-z0-9_\-]+)*")
+
+
+def where_of(f: dict, source: str | None = "records") -> str:
+    """The condition a filter of pickers stands for: ``record.status == 'final' and record.due <= today + 7d``."""
+    pre, parts = _prefix(source), []
+    for r in (f or {}).get("rules") or []:
+        path, op = str(r.get("path") or ""), r.get("op", "==")
+        if not path:
+            continue
+        if not PATH.fullmatch(path) or op not in OPS:
+            raise DefinitionError([f"a filter cannot use {path!r} {op!r}"])
+        left = pre + path
+        if op == "empty":
+            parts.append(f"{left} == null")
+            continue
+        if op == "set":
+            parts.append(f"{left} != null")
+            continue
+        if "today" in r:
+            shift = str(r.get("today") or "").replace(" ", "")
+            m = SHIFT.fullmatch(shift)
+            if shift and not m:
+                raise DefinitionError([f"a filter's date is today, or today moved by days, weeks, months or years "
+                                       f"(+7d, -2w): not {shift!r}"])
+            right = "today" + (f" {m.group(1)} {m.group(2)}{m.group(3)}" if m else "")
+        elif op in ("in", "not in"):
+            vals = r.get("value")
+            vals = vals if isinstance(vals, list) else [x.strip() for x in str(vals or "").split(",") if x.strip()]
+            right = "[" + ", ".join(_lit(x) for x in vals) + "]"
+        else:
+            right = _lit(r.get("value"))
+        if op == "not in":
+            parts.append(f"not {left} in {right}")
+        else:
+            parts.append(f"{left} {op} {right}")
+    join = " or " if (f or {}).get("match") == "any" else " and "
+    return join.join(parts)
+
+
+def _rule(node, pre: str) -> dict | None:
+    neg = False
+    if node[0] == "not":
+        neg, node = True, node[1]
+        if node[0] != "cmp" or node[1] != "in":
+            return None
+    if node[0] != "cmp" or node[2][0] != "path" or not node[2][1].startswith(pre):
+        return None
+    op, path, right = node[1], node[2][1][len(pre):], node[3]
+    if right[0] == "lit":
+        if right[1] is None and op in ("==", "!="):
+            return {"path": path, "op": "empty" if op == "==" else "set"}
+        if op == "in":
+            return None
+        return {"path": path, "op": op, "value": right[1]}
+    if right[0] == "list" and op == "in" and all(x[0] == "lit" and x[1] is not None for x in right[1]):
+        return {"path": path, "op": "not in" if neg else "in", "value": [x[1] for x in right[1]]}
+    if op == "in":
+        return None
+    shift = ""
+    if right[0] == "shift" and right[1] == ("path", "today"):
+        shift = f"{right[2]}{right[3]}{right[4]}"
+    elif right != ("path", "today"):
+        return None
+    return {"path": path, "op": op, "today": shift}
+
+
+def where_parts(where: str, source: str | None = "records") -> dict | None:
+    """A condition as a filter of pickers, when it is one: comparisons of a field with a value (or with today,
+    moved or not) joined all by ``and`` or all by ``or``. None for anything else."""
+    try:
+        node = expr.Parser(where).parse()
+    except expr.ExprError:
+        return None
+    pre = _prefix(source)
+    match = "any" if node[0] == "or" else "all"
+    leaves: list = []
+
+    def walk(n):
+        if n[0] in ("and", "or"):
+            if n[0] != ("or" if match == "any" else "and"):
+                raise ValueError
+            walk(n[1])
+            walk(n[2])
+        else:
+            leaves.append(n)
+    try:
+        walk(node)
+    except ValueError:
+        return None
+    rules = [_rule(n, pre) for n in leaves]
+    if any(r is None for r in rules):
+        return None
+    out = {"match": match, "rules": rules}
+    try:  # only what writes back meaning the same
+        if expr.Parser(where_of(out, source)).parse() != node:
+            return None
+    except (DefinitionError, expr.ExprError):
+        return None
+    return out
+
+
+def _value(row: dict, path: str):
+    v = schema.first(row, path) if "." in path or path in row else None
+    if isinstance(v, dict):
+        v = v.get("text") or v.get("display") or v.get("reference") or v.get("value")
+    if isinstance(v, list):
+        v = ", ".join(str(x.get("text") if isinstance(x, dict) else x) for x in v)
+    return v
+
+
+def ref_words(hub, member: dict, raw):
+    """A reference in a cell: a member by name; a record by its key and title (REQ-3 Weighs under 120 g) when the
+    member may read its type, else as it is."""
+    ref = schema.ref_of(raw)
+    if not ref or "/" not in ref:
+        return raw
+    t, _, rid = ref.partition("/")
+    if t in hub.member_types():
+        try:
+            return hub.member(rid)["name"]
+        except Exception:  # noqa: BLE001 - gone: its reference
+            return ref
+    rec = hub.records.read(t, rid) if hub.record_type(t) and hub.may_read(member, t) else None
+    if not rec:
+        return ref
+    key = hub.key_of(ref)
+    return f"{key} {hub.short_title(rec)}" if key else hub.short_title(rec)
+
+
+def _words_value(hub, member: dict, rtype: str | None):
+    """A records widget's cell: a reference by its record's key and title (when the member may read it), a member by
+    name, a choice or state in words, each of a list so; any other value as ``_value`` gives it."""
+    rt = hub.record_type(rtype) if rtype else None
+
+    def one(f: dict, v):
+        """One value of ``f`` in words."""
+        if v in (None, ""):
+            return v
+        if f["type"] == "choice":  # a code in words (AMB: "In clinic")
+            if rt.lifecycle and f["path"] == rt.lifecycle["path"] and hasattr(rt, "state_label"):
+                return rt.state_label(v)  # a state in the lifecycle's words
+            words = schema.choice_words(f, v)  # a code without a label as words: new-concern -> New concern
+            return schema.state_words(words) if words == str(v) and re.fullmatch(r"[a-z][a-z0-9_-]*", words) else words
+        if f["type"] == "member":
+            mid = str(v).removeprefix("member:")
+            try:
+                return hub.member(mid)["name"]
+            except Exception:  # noqa: BLE001 - gone: its id
+                return mid
+        if f["type"] == "reference":
+            return ref_words(hub, member, v)
+        if f.get("people") and isinstance(v, str):  # a role or a member, by name
+            kind, words = hub.named_by(v)
+            return f"{words} (role)" if kind == "role" else words
+        return v
+
+    def value(row: dict, path: str):
+        f = rt.field(path) if rt else None
+        if f is None and rt:
+            f = next((g for g in rt.fields if g["path"] == path), None)
+        if f is None:
+            return _value(row, path)
+        # a list: each of its values as its item's field says (``requirements`` of ``requirements.*``, or a list field)
+        item = f if f.get("list") or f.get("people") else next((g for g in rt.fields
+                                                                 if g["path"] == f["path"] + ".*"), None)
+        raw = schema.first(row, f["path"])
+        if item is not None and isinstance(raw, list):
+            said = [one(item, x) for x in raw]
+            return ", ".join(str(x) for x in said if x not in (None, "")) or None
+        if f["type"] not in ("reference", "member", "choice") and not f.get("people"):
+            return _value(row, f["path"])
+        return one(f, _value(row, f["path"]) if f["type"] == "choice" else raw)
+    return value
+
+
+SIGNED_LIMIT = 5000  # the newest sign-offs a widget reads
+
+
+def signature_rows(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[dict], str | None, dict]:
+    """The sign-offs a member may see, newest first: a person's signature on a record (``record.signed``), or on a
+    decision about one (a gate's or a hold's), of a type they read (``type``: of that type). A record withheld from
+    them at its subject's request is not shown, and the note says how many were not. In a view of one record
+    (``ctx``, from ``context``), only those on records about it. Returns the rows, the note and the records they
+    name, as the member may see them (by reference)."""
+    from .visibility import withheld
+    if w.get("type"):
+        if not hub.may_read(member, w["type"]):
+            return [], f"needs access to {hub.class_of(w['type'])} records", {}
+        types = set(hub.family(w["type"]))
+    else:
+        types = {t for t in hub.record_types() if hub.may_read(member, t)}
+    flt = {"$or": [{"action": "record.signed"},
+                   {"action": {"$in": ["gate.decided", "hold.decided"]}, "data.signed.record": {"$exists": True}}]}
+    events = hub.db.events.find(flt, sort=[("seq", -1)], limit=SIGNED_LIMIT)
+    today = hub.engine.now().date().isoformat()
+    rows, recs, people, hidden = [], {}, {}, 0
+    about, of = set((ctx or {}).get("about") or ()), {}
+    for e in events:
+        d = e.get("data") or {}
+        sg = d.get("signed") or {}
+        ref = sg.get("record")
+        if not isinstance(ref, str) or "/" not in ref or not e.get("signature"):  # an agent's decision is no signature
+            continue
+        t, rid = ref.split("/", 1)
+        if t not in types:
+            continue
+        if e["actor"] not in people:
+            people[e["actor"]] = hub.db.members.get(e["actor"])
+        who = people[e["actor"]]
+        if not who or who.get("kind") != "person":
+            continue
+        if ref not in recs:
+            raw = hub.records.read(t, rid)
+            recs[ref] = hub.redact(member, raw) if raw else None
+            of[ref] = hub.subject_of(raw) if raw and about else None
+        if about and of[ref] not in about:
+            continue
+        rec = recs[ref]
+        gone = withheld(rec)
+        if gone and gone.get("whole"):
+            hidden += 1
+            continue
+        row = {"id": e["seq"], "seq": e["seq"], "at": e["at"], "by": e["actor"], "name": who.get("name") or e["actor"],
+               "meaning": sg.get("meaning"), "record": ref, "type": t,
+               "title": hub.short_title(rec) if rec else ref, "version": sg.get("version"),
+               "comment": d.get("comment", "")}
+        if w.get("where") and not expr.holds(w["where"], {"row": row, "today": today, **scope(ctx)}):
+            continue
+        rows.append(row)
+    notes = []
+    if hidden:
+        notes.append(f"{hidden} on records withheld from you at their subject's request")
+    if len(events) >= SIGNED_LIMIT:
+        notes.append(f"only the newest {SIGNED_LIMIT} sign-offs are read")
+    return rows, "; ".join(notes) or None, {k: v for k, v in recs.items() if v}
+
+
+ITEM_MEMBERS = ("held_by", "claimed_by", "assignee", "done_by")   # an item's fields that name a member
+ITEM_TIMES = ("created_at", "due_at", "claimed_at", "done_at")      # and that are instants
+
+
+def _item_value(hub, member: dict):
+    """A work item's cell: who holds it (``held_by``, as every page says it: who took it, else whom it was given to,
+    else "anyone in" its role) and any other member by name, the record it is about (``record``) by its key and
+    title when the member may read it (else its type's label), a time in the practice's zone; anything else as
+    ``_value`` gives it."""
+    from . import clock
+    try:
+        zone = hub.engine.zone()
+    except Exception:  # noqa: BLE001 - a zone this machine cannot read: the time as it is stored
+        zone = None
+    names: dict = {}
+
+    def name(mid: str) -> str:
+        if mid not in names:
+            try:
+                names[mid] = hub.member(mid)["name"]
+            except Exception:  # noqa: BLE001 - gone: its id
+                names[mid] = mid
+        return names[mid]
+
+    def value(row: dict, path: str):
+        if path in ITEM_MEMBERS:
+            if row.get(path):
+                return name(str(row[path]).removeprefix("member:"))
+            if path == "held_by" and row.get("role") and row.get("status") not in ("done", "cancelled"):
+                try:
+                    return f"anyone in {hub.role(row['role']).get('name') or row['role']}"
+                except Exception:  # noqa: BLE001 - a role since removed
+                    return f"anyone in {row['role']}"
+            return None
+        if path == "record":
+            ref = row.get("record") or ""
+            if "/" not in ref:
+                return None
+            t, _, rid = ref.partition("/")
+            rt = hub.record_type(t)
+            if rt is None:
+                return ref
+            if not hub.may_read(member, t):
+                return rt.label
+            try:
+                rec = hub.records.read(t, rid)
+            except Exception:  # noqa: BLE001 - since deleted
+                rec = None
+            if not rec:
+                return rt.label
+            key = hub.key_of(ref)  # by its key and title, as a reference in a records widget is (ref_words)
+            return f"{key} {hub.short_title(rec)}" if key else hub.short_title(rec)
+        if path in ITEM_TIMES:
+            v = row.get(path)
+            return clock.shown(v, zone) if v and zone else v
+        return _value(row, path)
+    return value
+
+
+def _signature_value(hub):
+    """A sign-off's cell: who signed by name, the record by its title, its type in words, current as Yes or No."""
+    def value(row: dict, path: str):
+        if path == "by":
+            return row.get("name") or row.get("by")
+        if path == "record":
+            return row.get("title") or row.get("record")
+        if path == "type":
+            rt = hub.record_type(row.get("type") or "")
+            return rt.label if rt else row.get("type")
+        if path == "current":  # not current: which version it was given on and what changed after it
+            v = row.get("current")
+            since = row.get("covers") or ""
+            return None if v is None else "Yes" if v else f"No: {since[:1].lower()}{since[1:]}" if since else "No"
+        return _value(row, path)
+    return value
+
+
+def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[dict], str | None]:
+    """The widget's rows for this member, and a note when some were not shown. In a view of one record (``ctx``,
+    from ``context``): records about it."""
+    note = None
+    if w["source"] == "signatures":
+        rows, note, _ = signature_rows(hub, member, w, ctx)
+        return rows, note
+    if w["source"] == "records":
+        if not hub.may_read(member, w["type"]):
+            return [], f"needs access to {hub.class_of(w['type'])} records"
+        if (ctx or {}).get("about"):  # its subject named by its own type or one above it: each a search
+            rows = [r for ref in ctx["about"] for r in hub.search_records(member, w["type"], limit=None, subject=ref)]
+        else:
+            rows = hub.search_records(member, w["type"], limit=None)  # a filter sees only what the member sees
+        today = hub.engine.now().date().isoformat()
+        rows = [r for r in rows if not w["where"] or expr.holds(w["where"], {"record": r, "row": r, "today": today,
+                                                                             **scope(ctx)})]
+        rt = hub.record_type(w["type"])
+        rows.sort(key=lambda r: schema.record_date(rt, r), reverse=True)
+        return rows, note
+    if w["source"] == "items":
+        from .visibility import Viewer
+        statuses = w["status"] or ["open", "claimed"]
+        rows, viewer, hidden = [], Viewer(hub, member), 0
+        # work, not what someone was told about it (a reassignment, an escalation): a notice is listed only by a
+        # widget that asks for notices by name (its where reads row.kind)
+        kinds = {"kind": {"$ne": "notice"}} if "row.kind" not in (expr.paths(w["where"]) if w["where"] else []) \
+            else {}
+        for r in hub.db.items.find({"status": {"$in": list(statuses)}, **kinds}, sort=[("created_at", -1)],
+                                   limit=1000, fields=["id"]):
+            it = hub.engine.item(r["id"])
+            run = hub.engine.run(it["run_id"])
+            if w["workflow"] and run["workflow_id"] != w["workflow"]:
+                continue
+            if w["role"] and it["role"] != w["role"]:
+                continue
+            # that an item exists is the audit; what a step wrote is shown as the item's page shows it: only to a
+            # member who may read every class it carries, and never past a patient's directive
+            if it["kind"] == "notice":
+                ok = it.get("assignee") == member.get("id") or it.get("role") in (member.get("roles") or [])
+            else:
+                wf = viewer.workflow_of_run(run["id"])
+                ok = bool(wf) and (viewer.step_visible(wf, it["step_id"])[0] if it.get("step_id") else True)
+            if ok and not (it["kind"] == "notice" and it.get("assignee") == member.get("id")) \
+                    and hub.restrictions.withholds_from(member, run.get("record")):
+                ok = False
+            if not ok:
+                hidden += 1
+                it = {k: v for k, v in it.items() if k not in ("output", "inputs", "note", "context")}
+                if it["kind"] == "notice":
+                    it["title"], it["step_title"] = "A notice for someone else", None
+            from .web.holder import holder  # who holds it, as every page says it
+            row = {**it, "workflow": run["workflow_id"], "run_title": hub.run_title(member, run), "record": run["record"],
+                   "held_by": holder(it)["member"], "work": hub.engine.what(it)}
+            if w["where"] and not expr.holds(w["where"], {"row": row, "today": hub.engine.now().date().isoformat()}):
+                continue
+            rows.append(row)
+        if hidden:
+            note = f"what {hidden} of these hold is not shown: it needs access you do not have"
+        return rows, note
+    statuses = w["status"] or list(RUN_STATUS)
+    runs = [r for r in hub.engine.runs(limit=1000) if r["status"] in statuses
+            and (not w["workflow"] or r["workflow_id"] == w["workflow"])]
+    rows = [{**{k: r[k] for k in ("id", "workflow_id", "version", "record", "status", "started_by", "created_at")},
+             "title": hub.run_title(member, r)} for r in runs]
+    today = hub.engine.now().date().isoformat()
+    rows = [r for r in rows if not w["where"] or expr.holds(w["where"], {"row": r, "today": today})]
+    return rows, note
+
+
+def _mark_current(hub, rows: list[dict], member: dict) -> None:
+    """Whether each sign-off shown still covers its record as it is (``Hub._signatures_of``), for these rows only:
+    a later write leaves an earlier signature not current, as the record's page says; and, when not, what it
+    covers in words (``Hub.signed_covers``: the version signed and what changed after it, as the member sees it)."""
+    by: dict = {}
+    for r in rows:
+        if r["record"] not in by:
+            t, rid = r["record"].split("/", 1)
+            raw = hub.records.read(t, rid)
+            by[r["record"]] = {x["seq"]: x for x in hub._signatures_of(r["record"], raw)} if raw else {}
+        sig = by[r["record"]].get(r["seq"])
+        r["current"] = sig["current"] if sig else None
+        if sig and not sig["current"]:
+            r["covers"] = hub.signed_covers(member, r["record"], sig)
+
+
+def _sort_key(v):
+    """Rows by a value: numbers as numbers, the rest as text, the empty ones last."""
+    if v is None or v == "":
+        return (2, 0, "")
+    if isinstance(v, (int, float, decimals.Decimal)) and not isinstance(v, bool):
+        return (0, v, "")
+    return (1, 0, str(v).casefold())
+
+
+def context(hub, member: dict, view: View, of: str | None = None, start: str | None = None,
+            through: str | None = None) -> dict:
+    """What a view of one record over a period is computed for (``compute``'s ``ctx``): ``of``, the record as the
+    member may read it (named by its own type or one above it: ``ref`` is by its own), and ``about``, its reference
+    under its own type and each type above it, what records about it may hold; ``period``: its days ``from`` and
+    ``through`` and the day ``before`` it (left out: the year so far). A view of one record given none has no ``of``
+    (each widget says to choose one). Raises ValueError, in words, for a record it is not of or a day that is no
+    date; reading the record may be refused (``Denied``)."""
+    from .visibility import withheld
+    out: dict = {}
+    if view.of and of:
+        vt = hub.record_type(view.of)
+        label = (vt.label if vt else view.of).lower()
+        own = hub.resolve_ref(of)
+        if not own:
+            raise ValueError(f"there is no {of}")
+        t, rid = own.split("/", 1)
+        if not hub.is_a(t, view.of):
+            raise ValueError(f"this view is of one {label}, and {of} is not one")
+        rec = hub.read_record(member, own)
+        gone = withheld(rec)
+        if gone and gone.get("whole"):
+            raise ValueError(f"{of} is withheld from you at its subject's request")
+        rt = hub.record_type(t)
+        out = {"of": rec, "ref": own, "about": [f"{x}/{rid}" for x in (t, *(rt.ancestors if rt else ()))]}
+    if view.period:
+        today = hub.engine.now().date()
+        try:
+            a = date.fromisoformat(start) if start else today.replace(month=1, day=1)
+            b = date.fromisoformat(through) if through else today
+        except (TypeError, ValueError):
+            raise ValueError("a period's days are dates (2026-01-31)") from None
+        if a > b:
+            raise ValueError(f"a period runs from a day to one on or after it ({a.isoformat()} is after "
+                             f"{b.isoformat()})")
+        out["period"] = {"from": a.isoformat(), "through": b.isoformat(), "before": (a - timedelta(days=1)).isoformat()}
+    return out
+
+
+def scope(ctx: dict | None) -> dict:
+    """What a view's condition reads besides its records and today: ``of`` and ``period``, when it has them."""
+    return {k: ctx[k] for k in ("of", "period") if k in (ctx or {})}
+
+
+def compute(hub, member: dict, view: View, ctx: dict | None = None) -> list[dict]:
+    """Each widget computed for the member. A view of one record over a period is computed for ``ctx``
+    (``context``); without one, for no record (each widget says to choose one) and the year so far."""
+    ctx = context(hub, member, view) if ctx is None else ctx
+    if view.of and not ctx.get("of"):
+        vt = hub.record_type(view.of)
+        label = (vt.label if vt else view.of).lower()
+        return [{**w, "note": f"it is of one {label}: open it from that {label}'s page", "total": 0, "rows": [],
+                 "value": _value} if w["kind"] != "links" else
+                {**w, "note": None, "total": len(w["links"]), "rows": [], "value": _value} for w in view.widgets]
+    out = []
+    for w in view.widgets:
+        if w["kind"] == "links":
+            out.append({**w, "note": None, "total": len(w["links"]), "rows": [], "value": _value})
+            continue
+        recs: dict = {}
+        if w["source"] == "signatures":
+            rows, note, recs = signature_rows(hub, member, w, ctx)
+        if views_query.computed(hub, w):  # its numbers are worked out, not counted from rows it lists
+            if w["source"] == "signatures":
+                d, seen = views_query.signature_numbers(hub, member, w, rows, note)
+            else:
+                d, seen = views_query.records_numbers(hub, member, w, ctx)
+            if seen:
+                hub.note_list(member, seen, how="view", what=f"view:{view.id}")
+            out.append({**w, **d, "value": _value})
+            continue
+        if w["source"] != "signatures":
+            rows, note = rows_for(hub, member, w, ctx)
+        value = (_words_value(hub, member, w["type"]) if w["source"] == "records"
+                 else _signature_value(hub) if w["source"] == "signatures"
+                 else _item_value(hub, member) if w["source"] == "items" else _value)
+        if w.get("sort"):
+            filled = [r for r in rows if value(r, w["sort"]) not in (None, "")]
+            empty = [r for r in rows if value(r, w["sort"]) in (None, "")]
+            rows = sorted(filled, key=lambda r: _sort_key(value(r, w["sort"])), reverse=w.get("descending", False))
+            rows += empty
+        d = {**w, "note": note, "total": len(rows)}
+        if w["kind"] == "tree":
+            keep = {r["id"] for r in rows}
+            d["tree"] = [(dep, r) for dep, r in hub.tree(member, w["type"], where=lambda r: r["id"] in keep)][: w["limit"]]
+            d["rows"] = [r for _, r in d["tree"]]
+        elif w["kind"] in ("board", "chart"):
+            groups: dict = {}
+            for r in rows:
+                groups.setdefault(str(_value(r, w["group_by"]) or "none"), []).append(r)
+            d["groups"] = {k: v[: w["limit"]] for k, v in sorted(groups.items())}
+            d["counts"] = {k: len(v) for k, v in sorted(groups.items())}
+        else:
+            d["rows"] = rows[: w["limit"]]
+        d["value"] = value
+        if w["source"] == "records" and w["kind"] != "chart":  # a chart shows counts; the rest show the records
+            shown = d.get("rows") if "rows" in d else [r for v in d.get("groups", {}).values() for r in v]
+            hub.note_list(member, shown, how="view", what=f"view:{view.id}")
+        if w["source"] == "signatures":
+            shown = d.get("rows") if "rows" in d else [r for v in d.get("groups", {}).values() for r in v]
+            if w["kind"] in ("table", "list"):
+                _mark_current(hub, d["rows"], member)
+            named = [recs[r["record"]] for r in shown if r["record"] in recs]
+            if named:  # each row shows the title of the record it is on
+                hub.note_list(member, list({id(x): x for x in named}.values()), how="view", what=f"view:{view.id}")
+        out.append(d)
+    return out

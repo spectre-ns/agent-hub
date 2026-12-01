@@ -160,7 +160,7 @@ def _line(lot, part, quantity, status, location, baseline, **more) -> dict:
 
 def _ref(v):
     """What a line's value says, for comparing: a reference by what it names, a blank as None."""
-    from practicehub.schema import ref_of
+    from nova.schema import ref_of
     if v in (None, ""):
         return None
     return ref_of(v) or v if isinstance(v, dict) else v
@@ -221,7 +221,7 @@ def part_in_use(hub, part: dict) -> dict | None:
 def _versions(hub, ref: str) -> list[dict]:
     """A record's versions, newest first (what it said each time it was written)."""
     rtype, rid = ref.split("/", 1)
-    from practicehub.store import DESC
+    from nova.store import DESC
     return [r.get("data") or {} for r in hub.db.record_versions.find({"type": rtype, "id": rid},
                                                                     sort=[("version", DESC)])]
 
@@ -1440,7 +1440,7 @@ def equipment_problem(hub, tr: dict, t: dict, tested_on: str, pol: dict) -> str 
     else the state it starts in: not taken out of service or retired), and its calibration was not due before the day
     it was tested. Under a policy that inspects deliveries, a measured value (a test with limits) names its equipment
     wherever the practice keeps its equipment as records (``equipment_types``); an identifier alone cannot be checked."""
-    from practicehub import schema
+    from nova import schema
     ref = _ref_text(tr.get("instrument"))
     if not ref:
         measured = t.get("min") not in (None, "") or t.get("max") not in (None, "")
@@ -1784,7 +1784,7 @@ def demo(hub) -> None:
     shelf, a few parts, and their opening stock received by posted moves (under the module's own basic policy, so
     nothing waits for a signature). A dressing kit is an assembly of pads and saline, and a posted build made five:
     the kits' lot traces back to the pad and saline lots in it, and each of those forward to the kits."""
-    from practicehub.hub import member_ref
+    from nova.hub import member_ref
 
     owners = [m for m in hub.members("person") if hub.is_policy_owner(m)]
     if not owners:

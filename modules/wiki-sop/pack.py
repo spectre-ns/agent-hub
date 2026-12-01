@@ -1,6 +1,6 @@
 """Wiki to SOP: the step that files a PDF of a wiki page in document control as a new controlled document."""
 
-from practicehub import pdf, schema
+from nova import pdf, schema
 
 
 def file_page(engine, run, step, params, actor):

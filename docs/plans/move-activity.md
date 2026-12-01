@@ -3,7 +3,7 @@
 Status: planned 2026-11-23, not started. Written for whoever implements it; read `AGENTS.md` first.
 
 Line numbers below are from the working tree on 2026-11-23, which had the states-and-edges work uncommitted
-(`practicehub/states.py`, `engine.py`, `workflows.py`, `catalog.py`, the general-practice workflows). Build on that
+(`nova/states.py`, `engine.py`, `workflows.py`, `catalog.py`, the general-practice workflows). Build on that
 work as you find it; find code by name if the lines have moved.
 
 ## Why
@@ -80,7 +80,7 @@ Lines use the automation's authored title and a status word ("Page the physician
   that names a workflow starts it with no parent at all (`Hub._start_record_workflow`, `hub.py:3752`). Nothing says
   which step or edge made the spawn.
 - **Web layer.** Standard library `http.server`, pages are f-strings escaped with `html.escape` (`e`), one CSS and
-  one JS string in `practicehub/web/assets.py`. The record page: `page_record` (`records_pages.py:1436`), the work
+  one JS string in `nova/web/assets.py`. The record page: `page_record` (`records_pages.py:1436`), the work
   section `RecordWork.record_work` (`record_work.py:46-158`), History `_history_panel` (`records_pages.py:1952`)
   over `Hub.record_timeline` (`moves.py:209`). The only partial refresh in the app is the board's fetch-and-redraw
   with a hidden `aria-live` region (`assets.py`, `boards()`, about line 2285).
@@ -89,7 +89,7 @@ Lines use the automation's authored title and a status word ("Page the physician
 
 ## The model: a move is (run, edge)
 
-New module `practicehub/activity.py`, a Hub mixin beside `moves.py`, with one public function:
+New module `nova/activity.py`, a Hub mixin beside `moves.py`, with one public function:
 
 `Hub.record_activity(viewer, ref) -> list[move]`, oldest first, over runs with `record == ref` of any status.
 
@@ -139,7 +139,7 @@ No new collection and no new index. The only change to stored shapes is the adde
 
 ## Record page
 
-### 1. The block in the work section (`practicehub/web/record_work.py`)
+### 1. The block in the work section (`nova/web/record_work.py`)
 
 - New `RecordWork._activity_html(me, ref, url)` renders the latest cascade:
   `<section id="activity" class="rw-activity" aria-labelledby="rw-activity-h">`, heading
@@ -160,7 +160,7 @@ No new collection and no new index. The only change to stored shapes is the adde
 - No new buttons. The page keeps its one primary move.
 - Share the list rendering with History through one helper, `_ran_list_html(me, ran)`.
 
-### 2. History (`practicehub/moves.py`, `practicehub/web/records_pages.py`)
+### 2. History (`nova/moves.py`, `nova/web/records_pages.py`)
 
 - `_run_rows` (`moves.py:305`): events of an automation step with `on_edge` no longer make rows of their own. That
   removes the "skipped" lines for edges not taken and the "'Move to X' done" line beside "Moved from … to …".
@@ -174,7 +174,7 @@ No new collection and no new index. The only change to stored shapes is the adde
   "3 automations ran, 1 record started" and whose body is `_ran_list_html`, the started records shown as they are
   now. `_fold` and the "not shown to you" lines are unchanged.
 
-### 3. Started from / Made for (`practicehub/web/work_panel.py`)
+### 3. Started from / Made for (`nova/web/work_panel.py`)
 
 - `started_from` (`:144`): list every record a move of this record started, `engine.children_of(ref)` plus the
   started records in `record_activity`, deduplicated by ref. The follow-up Task then appears on the lab result.
@@ -219,14 +219,14 @@ No new collection and no new index. The only change to stored shapes is the adde
 
 | File | Change |
 |---|---|
-| `practicehub/activity.py` (new) | `record_activity`, the move model |
-| `practicehub/hub.py` | mix it in; `create_record` / `_start_record_workflow` pass parent and origin |
-| `practicehub/engine.py` | `start(origin=)`, `act_workflow_start`, `make_child_record` / `_start_child_run`, `started_by` |
-| `practicehub/moves.py` | `_run_rows`: moves as rows with `ran`; automated-state work |
-| `practicehub/web/record_work.py` | `_activity_html`, `_ran_list_html`, placement in `record_work` |
-| `practicehub/web/records_pages.py` | the `/activity` route; `_history_panel` nested list |
-| `practicehub/web/work_panel.py` | `started_from`, `family_panel` |
-| `practicehub/web/assets.py` | `activity()` script, CSS |
+| `nova/activity.py` (new) | `record_activity`, the move model |
+| `nova/hub.py` | mix it in; `create_record` / `_start_record_workflow` pass parent and origin |
+| `nova/engine.py` | `start(origin=)`, `act_workflow_start`, `make_child_record` / `_start_child_run`, `started_by` |
+| `nova/moves.py` | `_run_rows`: moves as rows with `ran`; automated-state work |
+| `nova/web/record_work.py` | `_activity_html`, `_ran_list_html`, placement in `record_work` |
+| `nova/web/records_pages.py` | the `/activity` route; `_history_panel` nested list |
+| `nova/web/work_panel.py` | `started_from`, `family_panel` |
+| `nova/web/assets.py` | `activity()` script, CSS |
 | `docs/workflows.md` | a short section: what the record page shows of a move |
 
 ## Order of work
@@ -263,8 +263,8 @@ Each step leaves the suite green. Steps 1 to 3 are useful without 4.
 
 ```sh
 scripts/test-mongo.sh && .venv/bin/python -m pytest -q
-python3 -m practicehub.cli --state /tmp/ph init --demo --force
-python3 -m practicehub.cli --state /tmp/ph serve --agents      # port 8200
+python3 -m nova.cli --state /tmp/ph init --demo --force
+python3 -m nova.cli --state /tmp/ph serve --agents      # port 8200
 ```
 
 In the browser as a physician: open a lab result in review and choose "Needs a call". The page returns with the

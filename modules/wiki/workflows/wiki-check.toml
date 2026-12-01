@@ -5,7 +5,7 @@ record = "WikiPage"
 
 # The WikiPage type names this workflow: a page flagged as out of date is walked by it until it is checked, and its
 # status is this work's position. Each flag is one run; while it is flagged, its check confirms or archives it.
-# Written as the page's states and the edges between them (practicehub/states.py).
+# Written as the page's states and the edges between them (nova/states.py).
 
 [start]
 to = "needs-check"

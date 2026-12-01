@@ -5,7 +5,7 @@ steps it says what it waits on and is in nobody's to-do."""
 import pytest
 
 from conftest import M, item_for, one_item_per_run
-from practicehub.hub import Denied
+from nova.hub import Denied
 
 FIELD = '[[state.work.fields]]\nname = "done"\ntype = "boolean"\n'
 

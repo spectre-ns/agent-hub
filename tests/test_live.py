@@ -5,9 +5,9 @@ import threading
 import pytest
 
 from conftest import M, snapshot_onto
-from practicehub import ot
-from practicehub.hub import Denied, Invalid, member_ref
-from practicehub.live import Live, word_diff
+from nova import ot
+from nova.hub import Denied, Invalid, member_ref
+from nova.live import Live, word_diff
 from test_rules import install
 
 

@@ -17,7 +17,7 @@ are imported as that bookkeeper and posted. A transaction imported before is ski
 [trigger]
 starters = ["partner", "manager", "bookkeeper"]
 
-# Written as the import's states and the edges between them (see practicehub/states.py). Importing it is a signed
+# Written as the import's states and the edges between them (see nova/states.py). Importing it is a signed
 # move on the import's page. Not imported, it is put right and read again (a pass of its own).
 [start]
 to = "received"

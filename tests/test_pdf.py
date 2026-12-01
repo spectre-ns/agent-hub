@@ -4,7 +4,7 @@ the same bytes each time for the same page."""
 import re
 import zlib
 
-from practicehub import pdf
+from nova import pdf
 
 PAGE = """# Hand hygiene
 
@@ -27,7 +27,7 @@ and [the guide](https://example.org/guide).
 | Floors | mop |
 
 ```
-practicehub verify
+nova verify
 ```
 
 Résumé (café) – done, and a non-Latin word: 手.
@@ -67,7 +67,7 @@ def test_the_text_is_drawn_without_its_marks_on_every_page_with_its_footer():
     assert pages > 1
     text = _text(data)
     for words in ("Hand hygiene", "Clean your hands", "the backups", "the guide (https://example.org/guide)",
-                  "Note: ", "Floors", "practicehub verify", "R\xe9sum\xe9 (caf\xe9)", "word: ?"):
+                  "Note: ", "Floors", "nova verify", "R\xe9sum\xe9 (caf\xe9)", "word: ?"):
         assert words in text, words
     assert "**" not in text and "[[" not in text and "[!note]" not in text
     assert text.count("the footer") == pages and f"Page {pages} of {pages}" in text

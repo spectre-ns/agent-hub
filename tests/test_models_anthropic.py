@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from practicehub import models
+from nova import models
 
 ANSWER = '{"answer": {"type": "T4"}, "escalate": false, "reason": "read the slip"}'
 
@@ -92,7 +92,7 @@ def api():
 
 
 def test_a_step_streams_and_its_answer_says_who_served_it_and_what_it_used(api, monkeypatch):
-    monkeypatch.delenv("PRACTICEHUB_MODEL_EFFORT", raising=False)
+    monkeypatch.delenv("NOVA_MODEL_EFFORT", raising=False)
     api.said = events(thinking="The slip is a T4 for 2025, issued to the client.")
     seen = []
     thinking = models.Thinking(lambda t: seen.append(t.text))
@@ -114,13 +114,13 @@ def test_a_step_streams_and_its_answer_says_who_served_it_and_what_it_used(api, 
 
 
 def test_each_model_is_asked_for_its_own_effort_and_thinking_is_never_turned_off(api, monkeypatch):
-    monkeypatch.delenv("PRACTICEHUB_MODEL_EFFORT", raising=False)
+    monkeypatch.delenv("NOVA_MODEL_EFFORT", raising=False)
     for model in ("claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-some-older-model"):
         api.claude()(model, "sys", "prompt", {"type": "object"}, {})
     bodies = [b for _, _, b in api.sent]
     assert [b["output_config"]["effort"] for b in bodies] == ["high", "medium", "high", "medium"]
     assert [b.get("thinking") for b in bodies] == [{"type": "adaptive", "display": "summarized"}] * 3 + [None]
-    monkeypatch.setenv("PRACTICEHUB_MODEL_EFFORT", "low")
+    monkeypatch.setenv("NOVA_MODEL_EFFORT", "low")
     api.claude()("claude-sonnet-5-5", "sys", "prompt", {"type": "object"}, {})
     api.claude().chat("claude-sonnet-5-5", "sys", [{"role": "user", "text": "hi"}], [], {})
     assert [b["output_config"]["effort"] for _, _, b in api.sent[-2:]] == ["low", "low"]

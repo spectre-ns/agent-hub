@@ -26,7 +26,7 @@ starters = ["partner", "manager", "bookkeeper"]
 within = "4w"
 escalate_to = "manager"
 
-# Written as the month's states and the edges between them (see practicehub/states.py). Ready for review, the close
+# Written as the month's states and the edges between them (see nova/states.py). Ready for review, the close
 # and a reopen are signed moves on the month's page. Back at reconciling (sent back by the reviewer) or reopened, the
 # month walks again from there, a pass of its own.
 [start]

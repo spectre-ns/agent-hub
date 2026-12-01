@@ -14,9 +14,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from conftest import M, snapshot_onto
-from practicehub.integrations import collabora as cool
-from practicehub.integrations.wopi import EDITED_BY, Wopi
-from practicehub.web.server import App, make_handler
+from nova.integrations import collabora as cool
+from nova.integrations.wopi import EDITED_BY, Wopi
+from nova.web.server import App, make_handler
 
 DISCOVERY = """<?xml version="1.0" encoding="utf-8"?>
 <wopi-discovery><net-zone name="external-http">
@@ -250,7 +250,7 @@ def test_proof_keys_are_checked_with_the_standard_library():
 
 # ---------------------------------------------------------------------------------------------------- pages
 def _page(app, path, mid="rana", method="GET", body=b""):
-    return app.handle(method, path, {"cookie": f"ph_as={mid}", "host": "127.0.0.1:8204",
+    return app.handle(method, path, {"cookie": f"nova_as={mid}", "host": "127.0.0.1:8204",
                                      "origin": "http://127.0.0.1:8204",
                                      "content-type": "application/x-www-form-urlencoded"}, body)
 
@@ -258,16 +258,16 @@ def _page(app, path, mid="rana", method="GET", body=b""):
 def test_office_buttons_only_when_collabora_is_set_up(docs, mock_cool, monkeypatch):
     hub, ref, blob = docs
     path = "/records/" + ref
-    monkeypatch.delenv("PRACTICEHUB_COLLABORA_URL", raising=False)
+    monkeypatch.delenv("NOVA_COLLABORA_URL", raising=False)
     page = _page(App(hub, dev=True), path)[2].decode()
     assert "Visitors.odt" in page and "Edit together" not in page and "New document" not in page
     assert _page(App(hub, dev=True), f"/wopi/files/{'0' * 40}?access_token=x")[0] == 404
 
-    monkeypatch.setenv("PRACTICEHUB_COLLABORA_URL", "http://127.0.0.1:9")  # set, but unreachable
+    monkeypatch.setenv("NOVA_COLLABORA_URL", "http://127.0.0.1:9")  # set, but unreachable
     assert "Edit together" not in _page(App(hub, dev=True), path)[2].decode()
 
-    monkeypatch.setenv("PRACTICEHUB_COLLABORA_URL", mock_cool)
-    monkeypatch.setenv("PRACTICEHUB_WOPI_BASE", "http://172.17.0.1:8204")
+    monkeypatch.setenv("NOVA_COLLABORA_URL", mock_cool)
+    monkeypatch.setenv("NOVA_WOPI_BASE", "http://172.17.0.1:8204")
     app = App(hub, dev=True)
     page = _page(app, path)[2].decode()
     assert "Edit together" in page and ">Open<" in page
@@ -282,7 +282,7 @@ def test_office_buttons_only_when_collabora_is_set_up(docs, mock_cool, monkeypat
 
 def test_a_new_blank_document(docs, mock_cool, monkeypatch):
     hub, _, _ = docs
-    monkeypatch.setenv("PRACTICEHUB_COLLABORA_URL", mock_cool)
+    monkeypatch.setenv("NOVA_COLLABORA_URL", mock_cool)
     app = App(hub, dev=True)
     rec = hub.create_record(M(hub, "rana"), "Document", {"title": "Rota", "status": "draft"})
     path = f"/records/Document/{rec['id']}"
@@ -317,7 +317,7 @@ def test_wopi_listener_serves_nothing_else(docs):
 
 def test_a_signed_file_saved_again_is_said_to_be_unsigned(docs, mock_cool, monkeypatch):
     hub, _, _ = docs
-    monkeypatch.setenv("PRACTICEHUB_COLLABORA_URL", mock_cool)
+    monkeypatch.setenv("NOVA_COLLABORA_URL", mock_cool)
     app = App(hub, dev=True)
     installer = {"id": "module:dms", "kind": "automation", "name": "Document control", "status": "active"}
     att = hub.add_file(M(hub, "rana"), "Document", cool.blank_document("odt"), "Signed.odt", cool.mime_of("odt"))

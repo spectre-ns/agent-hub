@@ -15,10 +15,10 @@ import pytest
 from conftest import quiet
 from test_accounting_office import IMPORTER, LATE_T5, T4, _answers_on_ollama, _refused, _run_on, _signed_up
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
-from practicehub import filetext
-from practicehub.agents.runner import run_all_local
-from practicehub.fields import FOR_A_PERSON
-from practicehub.hub import Invalid
+from nova import filetext
+from nova.agents.runner import run_all_local
+from nova.fields import FOR_A_PERSON
+from nova.hub import Invalid
 
 STATEMENT_1 = ("Scotiabank Chequing Account Statement\nStatement period: January 1 to January 31, 2025\n"
                "Account holder: Sarah MacNeil\nOpening balance: 1,200.00\nDeposit, payroll 2,150.00")
@@ -40,7 +40,7 @@ def _pdf(*texts) -> bytes:
 
 
 def _slip_pdf(text):
-    from practicehub import pdf
+    from nova import pdf
     head, *rest = text.split("\n")
     return pdf.render(head, "\n\n".join(rest))
 
@@ -152,7 +152,7 @@ def test_a_scan_of_several_pages_is_sorted_by_the_documents_agent_from_what_was_
     """Three scanned pages, no words: the hub cannot sort them by their words, so the documents agent does. Its
     reading model reads each page, here, and its model sorts the pages from those words, page by page, shown no
     picture. The words read are kept on the document as read; each part that is a slip is a slip of its own."""
-    from practicehub.models import ModelGateway
+    from nova.models import ModelGateway
     from test_scans import scanned_pdf
     _answers_on_ollama(firm)
     cref = _signed_up(firm)

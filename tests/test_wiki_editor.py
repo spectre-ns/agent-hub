@@ -13,8 +13,8 @@ import tempfile
 
 import pytest
 
-from practicehub import markup
-from practicehub.web import assets
+from nova import markup
+from nova.web import assets
 from test_live_web import _live_cfg, _page, wiki  # noqa: F401 - the fixture
 from test_web import call, server, token  # noqa: F401 - the server fixture
 
@@ -56,7 +56,7 @@ def test_a_title_is_refused_when_empty_too_long_or_from_a_reader(wiki):  # noqa:
     url = f"/api/records/WikiPage/{d['id']}/title"
     assert call(srv, "POST", url, token(hub, "jo"), body={"title": "  "})[0] == 422
     assert call(srv, "POST", url, token(hub, "jo"), body={"title": "x" * 201})[0] == 422
-    from practicehub.hub import member_ref
+    from nova.hub import member_ref
     hub.authz.delete([("role:wiki-editor", "assignee", member_ref("sam"))])
     assert call(srv, "POST", url, token(hub, "sam"), body={"title": "Mine"})[0] in (403, 422)
     assert hub.records.read("WikiPage", d["id"])["title"] == "A new page"
@@ -79,7 +79,7 @@ CORPUS = [
 
 
 def _chrome():
-    for c in [os.environ.get("PRACTICEHUB_TEST_CHROME"), shutil.which("chromium"), shutil.which("google-chrome"),
+    for c in [os.environ.get("NOVA_TEST_CHROME"), shutil.which("chromium"), shutil.which("google-chrome"),
               shutil.which("chrome-headless-shell"),
               *sorted(glob.glob(os.path.expanduser(
                   "~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell")))]:
@@ -99,8 +99,8 @@ def _run_in_chrome(script: str) -> str:
         with open(path, "w", encoding="utf-8") as f:
             f.write(page)
         env = dict(os.environ)
-        if os.environ.get("PRACTICEHUB_TEST_CHROME_LIBS"):
-            env["LD_LIBRARY_PATH"] = os.environ["PRACTICEHUB_TEST_CHROME_LIBS"]
+        if os.environ.get("NOVA_TEST_CHROME_LIBS"):
+            env["LD_LIBRARY_PATH"] = os.environ["NOVA_TEST_CHROME_LIBS"]
         try:
             out = subprocess.run([exe, "--headless", "--disable-gpu", "--no-sandbox", f"--user-data-dir={tmp}/u",
                                   "--dump-dom", "file://" + path], capture_output=True, text=True, timeout=60, env=env)

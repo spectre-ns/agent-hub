@@ -19,8 +19,8 @@ from conftest import quiet
 from test_accounting_office import IMPORTER, _accept, _engagement, _sign
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 from test_document_intake import _read
-from practicehub.agents.runner import run_all_local
-from practicehub.hub import Denied, Invalid
+from nova.agents.runner import run_all_local
+from nova.hub import Denied, Invalid
 
 D = Decimal
 CONFIRM = "I checked where each of their accounts goes, and import this file into the client's books"

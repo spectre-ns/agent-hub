@@ -16,7 +16,7 @@ Each service opens its own work: pack.py's ENGAGEMENT_STARTERS, one entry per se
 [trigger]
 starters = ["partner", "manager", "admin"]
 
-# Written as the engagement's states and the edges between them (see practicehub/states.py). A new engagement has its
+# Written as the engagement's states and the edges between them (see nova/states.py). A new engagement has its
 # partner's acceptance first; a planned one (next year's, made when this year's closes) waits for its season, then
 # is accepted again.
 [start]

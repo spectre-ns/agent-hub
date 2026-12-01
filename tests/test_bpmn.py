@@ -12,11 +12,11 @@ from pathlib import Path
 import pytest
 
 from conftest import M
-from practicehub import bpmn, cli
-from practicehub import workflows as wfmod
-from practicehub.hub import Denied, Invalid
-from practicehub.web.records_pages import Download
-from practicehub.web.server import App
+from nova import bpmn, cli
+from nova import workflows as wfmod
+from nova.hub import Denied, Invalid
+from nova.web.records_pages import Download
+from nova.web.server import App
 
 ROOT = Path(__file__).resolve().parent.parent
 SHIPPED = sorted(glob.glob(str(ROOT / "packs/*/workflows/*.toml")) + glob.glob(str(ROOT / "modules/*/workflows/*.toml"))

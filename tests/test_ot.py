@@ -4,7 +4,7 @@ import random
 
 import pytest
 
-from practicehub import ot
+from nova import ot
 
 
 def ins(text, at, words):

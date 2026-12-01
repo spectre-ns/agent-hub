@@ -42,7 +42,7 @@ def _restore(hub, actor, run_id: str, ref: str, cref: str) -> None:
     """Let a part (or a requirement) go as it was before this change held it: its fields then (what the workflow
     writes, such as its stock and revision, stays as it is now) and its status then (in use, approved or verified, or a
     draft with its author). Edits made under the change are undone; they are kept in its history."""
-    from practicehub.store import DESC
+    from nova.store import DESC
     rtype, rid = ref.split("/", 1)
     now = hub.records.read(rtype, rid)
     if now is None:
@@ -161,7 +161,7 @@ def demo(hub) -> None:
     others) with a specification under document control, a change order to it, still a draft, three approved
     requirements of the kit (a need and two derived from it, satisfied by its specification and its parts), and a
     verification of one of them, planned."""
-    from practicehub.hub import member_ref
+    from nova.hub import member_ref
 
     owners = [m for m in hub.members("person") if hub.is_policy_owner(m)]
     if not owners:

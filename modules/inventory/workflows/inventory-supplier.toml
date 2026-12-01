@@ -7,7 +7,7 @@ with the reason. Below the regulated level nothing asks for it: a supplier is ju
 record = "Supplier"
 
 # The Supplier type names this workflow: a supplier moved to proposed is walked by it, and its status is this work's
-# position. Written as the supplier's states and the edges between them (practicehub/states.py), listed in the order a
+# position. Written as the supplier's states and the edges between them (nova/states.py), listed in the order a
 # pass goes through them. Sent back, it is listed again, which ends the pass; proposed again, the next run walks it.
 # A suspension, a revision and a disqualification are moves people make by hand, outside this work.
 

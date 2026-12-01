@@ -12,10 +12,10 @@ from http.server import ThreadingHTTPServer
 import pytest
 
 from conftest import M, follow_up_run, item_for, quiet, run_of, visit_run
-from practicehub.agents.runner import AgentRunner, HttpClient, Refused
-from practicehub import decimals
-from practicehub.hub import Denied, Invalid
-from practicehub.web.server import App, Redirect, make_handler
+from nova.agents.runner import AgentRunner, HttpClient, Refused
+from nova import decimals
+from nova.hub import Denied, Invalid
+from nova.web.server import App, Redirect, make_handler
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -122,7 +122,7 @@ def browser(base, cookie=None):
         except urllib.error.HTTPError as exc:
             code, hdrs, text = exc.code, exc.headers, exc.read().decode()
         got = hdrs.get("Set-Cookie") or ""
-        if got.startswith("ph_session="):
+        if got.startswith("nova_session="):
             jar["cookie"] = got.split(";", 1)[0] if "Max-Age=0" not in got else None
         if method == "GET" and code == 303 and re.fullmatch(r"/items/[\w-]+", path):
             return go("GET", hdrs["Location"].split("#", 1)[0])  # open work's address goes to its record's page
@@ -133,7 +133,7 @@ def browser(base, cookie=None):
 
 def test_the_api_needs_a_token(server):
     assert call(server, "GET", "/api/me")[0] == 401
-    assert call(server, "GET", "/api/me", token="ph_nope")[0] == 401
+    assert call(server, "GET", "/api/me", token="nova_nope")[0] == 401
     code, _ = call(server, "GET", "/")
     assert code == 303  # pages send you to sign in
     assert call(server, "GET", "/login?as=rana")[0] == 200  # no dev sign-in without --dev: just the form
@@ -202,7 +202,7 @@ def test_reading_a_run_is_in_the_patients_access_report(hub, server):
                for r in hub.access_report(M(hub, "rana"), run["record"]))
 
 def test_a_physician_edits_and_signs_with_forms(hub, server):
-    from practicehub.agents.runner import run_all_local
+    from nova.agents.runner import run_all_local
     run_all_local(hub, log=quiet)
     run = visit_run(hub)
     words = passphrase(hub, "dr-amara")
@@ -211,7 +211,7 @@ def test_a_physician_edits_and_signs_with_forms(hub, server):
     code, html = page("POST", "/login", {"member": "dr-amara", "passphrase": "not her passphrase at all"})
     assert code == 403 and 'value="dr-amara"' in html and page.jar["cookie"] is None
     code, _ = page("POST", "/login", {"member": "dr-amara", "passphrase": words})
-    assert code == 303 and page.jar["cookie"].startswith("ph_session=phs_")
+    assert code == 303 and page.jar["cookie"].startswith("nova_session=novas_")
     assert words not in page.jar["cookie"]
 
     edit = item_for(hub, run, "edit")
@@ -317,7 +317,7 @@ def test_connections_are_off_until_a_second_policy_owner_approves_on_the_page(hu
 
 
 def test_a_module_not_running_says_so_alike_on_every_page(hub, server):
-    from practicehub import mcp
+    from nova import mcp
     rana = _modules(hub, server)
     hub.db.set_setting("modules", [*hub.installed_modules(), "wiki"])  # no sealed install: never run
     hub.db.set_setting("modules_rev", "changed")
@@ -503,7 +503,7 @@ def test_the_type_builder_shows_a_problem_on_the_field_it_is_about(hub, server):
 def test_the_editors_show_what_a_module_added_but_never_let_it_be_changed(hub, server, tmp_path, monkeypatch):
     import shutil
 
-    from practicehub import pack as packmod
+    from nova import pack as packmod
     d = tmp_path / "modules"
     for name in ("dms", "qms"):
         shutil.copytree(packmod.MODULES_DIR / name, d / name)
@@ -700,7 +700,7 @@ def test_what_a_signer_reads_is_in_words_not_keys(hub):
 def test_a_phone_field_edits_the_phone_wherever_it_sits(hub):
     """telecom.0 with system = phone means the phone entry: an email listed first is not overwritten, and an
     unchanged date-time inside a list is not rewritten."""
-    from practicehub import schema
+    from nova import schema
     app = App(hub, dev=False)
     rt = hub.record_type("Patient")
     rec = {"telecom": [{"system": "email", "value": "a@example.org"}, {"system": "phone", "value": "902-555-0101"}]}
@@ -830,8 +830,8 @@ def test_the_team_page_adds_members_and_changes_roles_and_sponsors(hub):
 def test_past_a_list_size_people_are_found_by_typing(hub):
     """With more patients than a picker lists, the picker is a search box; a typed name finds the one meant, two
     people with one name must be told apart, and the patient list says to search rather than hiding anyone."""
-    from practicehub.web.records_pages import PICK
-    from practicehub.web.server import SHOWN
+    from nova.web.records_pages import PICK
+    from nova.web.server import SHOWN
     app = App(hub, dev=False)
     jo = M(hub, "jo")
     old = hub.records.create("Patient", {"name": [{"given": ["Zephyrine"], "family": "Oldfield"}]})
@@ -976,7 +976,7 @@ def test_a_message_to_an_outside_party_shows_its_address_and_its_files_go_to_who
     """The connector reads a letter's file over the API once it has claimed the message; the outbox page shows where
     it goes and links its file for a person who may deliver it by hand."""
     from test_rules import LENDER, _connector, _type
-    from practicehub.engine import act_message_send
+    from nova.engine import act_message_send
     _type(hub, LENDER, "Lender")
     run, _ = _page_message(hub)
     run = hub.engine.run(run["id"])
@@ -1172,8 +1172,8 @@ def test_the_wiki_names_each_check_offers_records_to_link_and_files_a_page_from_
     """The Wiki view's checks name the page, who holds each and when it is due; the link box offers records of any
     kind the member may read, by their number or words; and the work that walks a page (Make a controlled document)
     is on the page beside its own moves, not only on its Work tab."""
-    from practicehub import clock
-    from practicehub.web.holder import holder
+    from nova import clock
+    from nova.web.holder import holder
     rana, amara = token(hub, "rana"), token(hub, "dr-amara")
     for name in ("dms", "wiki", "wiki-sop"):
         assert call(server, "POST", f"/modules/{name}/review-code", amara)[0] == 303
@@ -1376,7 +1376,7 @@ def test_a_reference_to_any_record_is_typed_as_its_address(hub, server):
     two = f"Location/{where['id']}, {patient}"
     code, _ = call(server, "POST", f"/records/Part/{part['id']}/edit", rana, form={"code": "GZ-10", "specs": two})
     assert code == 303
-    from practicehub import schema
+    from nova import schema
     assert [schema.ref_of(x) for x in hub.records.read("Part", part["id"])["specs"]] == [f"Location/{where['id']}",
                                                                                           patient]
     assert {x["to_ref"] for x in hub.db.links.find({"from_ref": f"Part/{part['id']}", "rel": "specified-by"})} == {
@@ -1447,7 +1447,7 @@ def test_forms_mark_required_fields_and_tie_help_to_its_control(hub):
 
 
 def test_words_states_and_the_sidebar(hub):
-    from practicehub.web.records_pages import a_an
+    from nova.web.records_pages import a_an
     assert [a_an(w) for w in ("appointment", "patient", "SOP", "CAPA", "unit", "hour")] == [
         "an appointment", "a patient", "an SOP", "a CAPA", "a unit", "an hour"]
     app = App(hub, dev=False)
@@ -1576,7 +1576,7 @@ def test_short_choices_are_option_cards_and_a_yes_no_is_a_switch(hub):
     assert 'type="checkbox" class="opt-input" name="tags" value="y" checked' in several and 'class="radio multi"' in several
     yes = app._field({"name": "ok", "type": "boolean", "label": "Fine"}, None, True)
     assert 'class="switch-row"' in yes and 'type="checkbox" class="switch"' in yes and " checked" in yes
-    from practicehub.web.assets import CSS as css
+    from nova.web.assets import CSS as css
     assert "input.opt-input{position:absolute;opacity:0;width:1px;height:1px" in css
     assert "label.radio:has(>input.opt-input:checked)" in css and "fieldset.options.decide label.radio{min-width:160px}" in css
 
@@ -1975,7 +1975,7 @@ def test_the_front_desk_red_flag_from_the_start_form_tells_the_caller_too(hub, s
     assert "call 911" in page[tell:tell + 300] and 'role="alert"' in page and "Nothing is booked" in page
     # the form dialog shows this reply in place (it does not reload it away), and reloads once it is closed
     assert "data-modal-stay" in page
-    from practicehub.web.assets import JS
+    from nova.web.assets import JS
     assert "data-modal-stay" in JS
 
 
@@ -2070,7 +2070,7 @@ def test_the_clinic_keeps_one_booking_type_the_visit(hub, server):
 
 def _theme_tokens():
     """The colour tokens of both themes, parsed from the stylesheet: light is the :root block, dark overrides it."""
-    from practicehub.web import assets
+    from nova.web import assets
     light = dict(re.findall(r"--([\w-]+):([^;}]+)", assets.CSS.split(":root{color-scheme:light;", 1)[1].split("}", 1)[0]))
     dark = {**light, **dict(re.findall(r"--([\w-]+):([^;}]+)", assets._DARK))}
     return {"light": light, "dark": dark}
@@ -2132,7 +2132,7 @@ def test_colour_tokens_keep_wcag_contrast_in_both_themes(theme):
     # disabled reads as disabled: fainter than enabled text, yet not invisible
     assert 2.5 <= _contrast(tokens, "disabled-fg", "disabled-bg/bg") < _contrast(tokens, "subtle", "neutral/bg")
     # the focus ring and the card edges come from the tokens, not from fixed colours
-    from practicehub.web.assets import CSS
+    from nova.web.assets import CSS
     assert "#388BFF" not in CSS and "var(--card-edge)" in tokens["shadow-raised"]
 
 
@@ -2363,7 +2363,7 @@ def test_a_subjects_page_links_its_own_record_where_its_fields_moves_and_history
 
 
 def test_a_type_that_is_not_a_fhir_resource_has_no_fhir_export_on_the_web(server, hub):
-    from practicehub import export
+    from nova import export
     t = next((t for t, rt in hub.record_types().items() if not rt.abstract and not export.is_fhir(rt)
               and t not in hub.member_types() and hub.records.search(t)), None)
     if t is None:
@@ -2424,7 +2424,7 @@ def test_a_board_says_its_columns_in_the_lifecycles_words(hub, server):
 
 
 def test_a_type_declares_a_short_title_and_words_for_its_choices(hub):
-    from practicehub import schema
+    from nova import schema
     base = 'id = "Thing"\ndata_class = "visits"\ntitle = "{name}"\n'
     f = '[[field]]\nname = "name"\n\n[[field]]\nname = "kind"\ntype = "choice"\nchoices = ["a", "b"]\n'
     rt = schema.parse(base + 'short_title = "{name}"\n' + f + 'labels = { a = "Ay" }\n')
@@ -2494,7 +2494,7 @@ def test_where_cancelled_work_leaves_a_record_is_not_told_as_a_step_of_its_workf
     """A record's page says where its workflow moves it from here. Where it goes only if that work is cancelled (its
     type's ``abandoned``, a move no transition is written for) is not one of those; the table of its moves says when
     that one is made."""
-    from practicehub import schema
+    from nova import schema
     rt = hub.record_type("QuestionnaireResponse")
     assert rt.transition("received", "withdrawn")["abandon"]  # a registration whose intake is cancelled
     reg = next(r for r in hub.records.search("QuestionnaireResponse", limit=None)
@@ -2536,7 +2536,7 @@ def test_only_a_member_who_may_move_a_record_sees_its_moves(hub, server):
 def test_the_front_desk_sees_no_step_of_a_branch_it_may_not_read(hub, server):
     """A lab result's run: which clinical branch it takes is not shown to the front desk, in the API, on the run's
     page, or in the panel beside the patient's chart."""
-    from practicehub.visibility import Viewer
+    from nova.visibility import Viewer
     run = run_of(hub, "lab-result-review")
     wf, _ = hub.workflow(run["workflow_id"])
     jo = Viewer(hub, M(hub, "jo"))
@@ -2605,7 +2605,7 @@ def test_breaking_the_glass_from_the_page_opens_it_under_a_banner(hub, server):
 
 def test_a_withheld_export_says_it_is_incomplete(hub, server):
     pid, cond = _nadia(hub)
-    from practicehub import export
+    from nova import export
     got = export.subject_file(hub, M(hub, "noor"), f"Patient/{pid}", "print")
     body = got.body.decode() if isinstance(got.body, bytes) else got.body
     assert "Incomplete: information withheld at the patient" in html.unescape(body) and "Depressive" not in body
@@ -2615,7 +2615,7 @@ def test_a_withheld_export_says_it_is_incomplete(hub, server):
 def test_the_track_page_shows_one_page_at_a_time_and_verifies_only_what_is_new(hub, server):
     """The Track page lists the newest events a page at a time, with a link to older ones (read by index, not the
     whole track), and its check of the chain reads nothing more when no event was added since the last."""
-    from practicehub.web.server import App
+    from nova.web.server import App
     rana = token(hub, "rana")
     total = hub.db.events.count({})
     assert total > App.TRACK_PAGE, "the demo has more events than one page"
@@ -2656,7 +2656,7 @@ def test_the_board_links_only_items_the_member_may_open(hub, server):
 
 def test_the_item_open_rule_keeps_step_visibility_for_a_role_holder(hub):
     """Holding an item's role does not open a step its holder may not see; the assignee still opens it."""
-    from practicehub.visibility import Viewer
+    from nova.visibility import Viewer
     run = run_of(hub, "lab-result-review")
     wf, _ = hub.workflow(run["workflow_id"], run["version"])
     jo = M(hub, "jo")
@@ -2798,20 +2798,20 @@ def test_the_setup_code_card_offers_the_button_exactly_when_issuing_is_allowed(h
             allowed = hub.setup_code_refusal(M(hub, viewer), target) is None
             assert ("Issue a setup code" in page) == allowed, (viewer, target)
     page = html.unescape(call(server, "GET", "/team/dr-liam", token(hub, "rana"))[1])
-    assert "practicehub member passphrase-link dr-liam --as dr-liam" in page or "they may issue it" in page
+    assert "nova member passphrase-link dr-liam --as dr-liam" in page or "they may issue it" in page
 
 
 def test_signing_out_clears_the_demo_sign_in_as_cookie_too(server):
     import http.client
     host, port = server.removeprefix("http://").split(":")
     conn = http.client.HTTPConnection(host, int(port))
-    conn.request("GET", "/logout", headers={"Cookie": "ph_session=x; ph_as=jo"})
+    conn.request("GET", "/logout", headers={"Cookie": "nova_session=x; nova_as=jo"})
     r = conn.getresponse()
     got = r.headers.get_all("Set-Cookie")
     conn.close()
     assert r.status in (302, 303)
-    assert any(c.startswith("ph_session=;") and "Max-Age=0" in c for c in got)
-    assert any(c.startswith("ph_as=;") and "Max-Age=0" in c for c in got)
+    assert any(c.startswith("nova_session=;") and "Max-Age=0" in c for c in got)
+    assert any(c.startswith("nova_as=;") and "Max-Age=0" in c for c in got)
 
 
 def test_the_top_bar_names_practice_settings_and_my_settings_apart(hub, server):
@@ -2847,7 +2847,7 @@ def test_your_work_lists_what_waits_for_a_second_policy_owner(hub, server):
 
 
 def test_the_client_address_trusts_a_forwarded_address_only_from_a_proxy_nearby():
-    from practicehub.web.server import client_address
+    from nova.web.server import client_address
     assert client_address("8.8.8.8", {"x-forwarded-for": "1.1.1.1"}) == "8.8.8.8"  # a public peer
     assert client_address("127.0.0.1", {"x-forwarded-for": "10.0.0.1, 198.51.100.4"}) == "198.51.100.4"
     assert client_address("192.168.1.5", {}) == "192.168.1.5"
@@ -2884,7 +2884,7 @@ def test_the_slot_picker_offers_every_day_and_every_physician(hub, server):
 def test_one_holder_is_named_the_same_way_everywhere(hub, server):
     """Who holds a piece of work is one answer (taken, else given, else its role), on the item page, the board,
     Your work and in a refusal; a refusal names the holder rather than "someone else"."""
-    from practicehub.web.holder import holder
+    from nova.web.holder import holder
     assert holder({"status": "claimed", "claimed_by": "noor", "assignee": "jo", "role": "nurse"}) == \
         {"member": "noor", "how": "taken", "role": "nurse"}
     assert holder({"status": "open", "claimed_by": None, "assignee": "noor", "role": "nurse"})["how"] == "given"
@@ -3016,7 +3016,7 @@ def test_a_chart_shows_urgent_work_under_its_banner_at_every_width(hub, server):
     assert 'class="urgent-band"' in page and call_ in page.split('class="urgent-band"', 1)[1].split("</section>")[0]
     banner_end = page.index('class="urgent-band"')
     assert banner_end < page.index("file-tools") and banner_end < page.index('class="wp-inline wp-below')
-    from practicehub.web.assets import CSS
+    from nova.web.assets import CSS
     rule = CSS.split(".urgent-band", 1)[1].split("}", 1)[0]
     assert ".urgent-band" in CSS and not re.search(r"[{;]order:", rule)
 
@@ -3024,7 +3024,7 @@ def test_a_chart_shows_urgent_work_under_its_banner_at_every_width(hub, server):
 def test_a_result_whose_review_asked_for_a_visit_is_closed_and_not_left_on_the_chart(hub, server):
     """A result its review asked a visit for is closed by the decision: the visit request is its own work, so the
     result is not left waiting under Urgent on the chart."""
-    from practicehub.agents.runner import run_all_local
+    from nova.agents.runner import run_all_local
     ref = _ellen(hub)
     run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=ref, inputs={
         "test": "Sodium", "value": "131", "unit": "mmol/L", "range": "135-145", "flag": "abnormal"})
@@ -3131,7 +3131,7 @@ def test_a_records_history_is_fetched_alone_and_answers_304_until_something_chan
     is answered 304. Live (``data-live``, a Refresh link) only while something is going on that no one here is
     doing; busy (``data-busy``) while a job is in the queue or under way. Refused as the page is."""
     from test_clinic_records import LAB, _pat
-    hub.jobs_async = True  # as under ``practicehub serve``: the range check is a job
+    hub.jobs_async = True  # as under ``nova serve``: the range check is a job
     run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub), inputs=dict(LAB))
     ref = hub.engine.run(run["id"])["record"]
     tok = token(hub, "dr-amara")
@@ -3223,7 +3223,7 @@ def test_a_graph_column_is_edited_in_its_grid_and_shown_both_ways(hub, server, m
         ("bom.2.part", f"Kit/{d['id']}"), ("bom.2.quantity", "2"),
         ("bom.3.part", ""), ("bom.3.quantity", "")])
     assert code == 303
-    from practicehub import schema
+    from nova import schema
     rec = hub.records.read("Kit", a["id"])
     assert [(schema.ref_of(x["part"]), x["quantity"]) for x in rec["bom"]] == [(f"Kit/{c['id']}", 5),
                                                                               (f"Kit/{d['id']}", 2)]
@@ -3329,7 +3329,7 @@ def test_an_agent_s_model_is_picked_from_the_models_the_hub_can_reach(hub, serve
     """The profile form offers the models the hub can reach now (``ModelGateway.offered``) in a dropdown: any of them
     for its words, only one that sees for pictures. The agent's own model stays offered when it cannot be reached, so
     changing something else does not change its model, and a server that does not answer is named."""
-    from practicehub.models import ModelError
+    from nova.models import ModelError
 
     class Installed:
         external = False

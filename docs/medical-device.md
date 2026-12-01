@@ -13,11 +13,11 @@ hub for its quality system still validates it for that use (ISO 13485 4.1.6), wr
 for its own records.
 
 ```sh
-PRACTICEHUB_DATABASE_NAME=devices practicehub --state state-devices init --pack medical-device --demo
+NOVA_DATABASE_NAME=devices nova --state state-devices init --pack medical-device --demo
 ```
 
 The demo's agent reads its two complaints and drafts the reports decided on with the hub's own model (the default,
-`PRACTICEHUB_DEFAULT_MODEL` or else `ollama/qwen3.5:4b`), as `practicehub agents run` does: what the demo shows the
+`NOVA_DEFAULT_MODEL` or else `ollama/qwen3.5:4b`), as `nova agents run` does: what the demo shows the
 agent wrote is what the model wrote. An answer the guards refuse is asked once more, then left with a person; a model
 that fails or is unsure leaves the work with a person too, and the demo goes on around it (a complaint whose triage is
 left open waits for it before anyone decides its reportability). Only where the default is `standin` (the tests) are
@@ -98,7 +98,7 @@ a quality notice Production had 30 days to read (Ines is told it is overdue, and
 | 4.1.6 | Validation of software used in the quality system | The company's to do. The tests (`tests/test_medical_device.py`, `tests/test_rules.py`) state what the hub enforces, as a starting point |
 | 4.2.3 | Medical device file | Device: its classes, intended use, and its master record's documents (`dmr`) |
 | 4.2.4 | Control of documents | dms: review, approval, revisions, periodic review, obsolescence |
-| 4.2.5; 820.35 | Control of records | The track: every write and signature in one hash chain (`practicehub verify`). Records in a final state are never changed; one is corrected by a record that reverses it |
+| 4.2.5; 820.35 | Control of records | The track: every write and signature in one hash chain (`nova verify`). Records in a final state are never changed; one is corrected by a record that reverses it |
 | 5.6 | Management review | qms management review: the figures of its period counted for it (CAPAs and audits; the complaints received, by state, and the adverse event reports filed, by regulator, as the pack names them in `[[practice.qms.review_figures]]`), its inputs by the topics of 5.6.2 (a row laid out for each of the twelve as it is prepared, and not recorded as held until each says what it showed: `[practice.qms] review_inputs_required`), and its outputs (each decision with an owner and a due date), approved and signed by top management |
 | 6.2 | Competence, training, and its records | dms training records: a document names who must read it (roles, or people). Each revision in force asks each of them, one record per person per revision, due in 30 days unless the document says, then overdue and its owner told; done only by the reader's own signature. Someone given the role later is asked the next morning; a revision replaced before it was read withdraws what was waiting. The Training view shows who has still to read what |
 | 6.3, 7.6 | Monitoring and measuring equipment | Equipment and Calibration: equipment due within two weeks goes to production each morning, to be calibrated by its own due date; an out-of-tolerance result sends quality to assess what the equipment accepted since its last calibration; a received lot's test result names the equipment it was measured with, and is not recorded when that equipment is out of service or was due for calibration before the day it was tested |

@@ -1,18 +1,18 @@
 ---
 name: add-pack
-description: Add a practice pack to Practice Hub (packs/<kind>), a kind of business no shipped pack fits. Covers choosing between an overlay, a module and a full pack; writing pack.toml, types, workflows, skills and pack.py; installing it into a scratch database; running its agents; verifying the track; testing it; and updating the docs. Use when asked to add, create or scaffold a pack or a new kind of business (a law firm, a dental office, a repair shop) on Practice Hub. For one clinic, office or firm on a pack that already ships (a custom overlay), use add-overlay instead.
+description: Add a practice pack to Nova (packs/<kind>), a kind of business no shipped pack fits. Covers choosing between an overlay, a module and a full pack; writing pack.toml, types, workflows, skills and pack.py; installing it into a scratch database; running its agents; verifying the track; testing it; and updating the docs. Use when asked to add, create or scaffold a pack or a new kind of business (a law firm, a dental office, a repair shop) on Nova. For one clinic, office or firm on a pack that already ships (a custom overlay), use add-overlay instead.
 ---
 
-# Adding a pack to Practice Hub
+# Adding a pack to Nova
 
 A pack makes a hub one kind of practice. The core knows nothing about any one practice, so a new domain goes into
-its pack, never into `practicehub/`. This skill is the order of work. The reference is the docs, which change
+its pack, never into `nova/`. This skill is the order of work. The reference is the docs, which change
 often, so read them each time instead of trusting a summary here:
 
 - `docs/packs.md`: `pack.toml`, record types, views, skills, `pack.py`
 - `docs/customizing.md`: section 2 (overlays), section 5 (modules), section 6 (packs)
 - `docs/workflows.md`: workflows as states and edges, work, risk, context, change control
-- the docstring of `practicehub/schema.py`: the whole type language
+- the docstring of `nova/schema.py`: the whole type language
 - `tests/packs/accounting`: the smallest pack that works (about 300 lines)
 - `packs/accounting-office`: a full pack; `packs/harbourview`: an overlay
 
@@ -56,7 +56,7 @@ name = "<Client name>"
 timezone = "America/Halifax"
 ```
 
-How the loader merges it (`_layers` and `_overlaid` in `practicehub/pack.py`):
+How the loader merges it (`_layers` and `_overlaid` in `nova/pack.py`):
 
 - `[practice]` keys replace the base's one at a time. Write only what differs.
 - Any other top-level key replaces the base's whole. If you write `[[members]]`, you write every member. The same
@@ -75,7 +75,7 @@ Copy `tests/packs/accounting` to `packs/<kind>/`, delete its `__pycache__`, and 
 1. **`[practice]`**: `requires_core`, `id`, `kind`, `name`, `jurisdiction`, `data_residency`, `timezone` and
    `escalation_role`. Put `version` at the top of the file. `timezone` is required. The pack's id is its `kind`
    (else its directory's name), so make the directory name and `kind` the same. Match `requires_core` to
-   `CORE_CONTRACT` in `practicehub/contract.py`.
+   `CORE_CONTRACT` in `nova/contract.py`.
 2. **`[subject]`**: who or what the work is about. It is a record type that `extends = "Subject"`.
 3. **Data classes, then grants.** Permissions are per data class, never per record type. Design the classes
    first, then give each role the narrowest grants that let it do its job. Give two people `policy_owner = true`,
@@ -84,7 +84,7 @@ Copy `tests/packs/accounting` to `packs/<kind>/`, delete its `__pycache__`, and 
    and a `profile` with `max_risk` and `skills`. Leave out `model`: the agent then gets the hub's default (a local
    Ollama model). Do not ship `model = "standin"`; the tests set stand-ins themselves.
 5. **`types/*.toml`**: extend a core base type where one fits (`Subject`, `Booking` and the rest in
-   `practicehub/base/`) so the core's pages and every module work with it. Set `key` and `data_class`. Use
+   `nova/base/`) so the core's pages and every module work with it. Set `key` and `data_class`. Use
    `decimal` with `scale` for money, `[number]` for document numbers, `final` and `reverses` for sign-off that
    holds, and `[[check]]` for rules every write must keep.
 6. **`workflows/*.toml`**: write each workflow as the record's states and the edges between them. Do not use the
@@ -96,12 +96,12 @@ Copy `tests/packs/accounting` to `packs/<kind>/`, delete its `__pycache__`, and 
 8. **`pack.py`**, kept small. Its names are listed in docs/packs.md under "pack.py". Write a `STANDINS` entry
    for every skill so the demo and the tests run without a model. Put hard rules in `GUARDS`. `demo(hub)` makes the
    demo records. The runtime is the standard library, pymongo and pypdf only. Never `eval` or `exec` model output;
-   conditions use `practicehub/expr.py`.
+   conditions use `nova/expr.py`.
 
 Seed members, firms, clients and demo records are fictional. Say so in the header comment of `pack.toml`.
 
 If the pack needs something the core cannot do, add it to the core as something any practice could use, with a
-rule test (see AGENTS.md, "Where the rules live"). The new domain's words and types stay out of `practicehub/`.
+rule test (see AGENTS.md, "Where the rules live"). The new domain's words and types stay out of `nova/`.
 Two tests guard this: `tests/test_core_is_neutral.py` and `test_the_core_names_no_pack_type` in
 `tests/test_other_practice.py`. When the new trade has whole words of its own, add them to the list in the first
 test, so the core stays free of them too.
@@ -111,18 +111,18 @@ test, so the core stays free of them too.
 Load it first. This shows the first problem quickly, by file and key:
 
 ```sh
-.venv/bin/python -c "from practicehub import pack; p = pack.load('packs/<name>'); print(p.id, p.version, sorted(p.skills))"
+.venv/bin/python -c "from nova import pack; p = pack.load('packs/<name>'); print(p.id, p.version, sorted(p.skills))"
 ```
 
 Then install it with its demo into a **scratch database**. `init --force` drops the database that
-`PRACTICEHUB_DATABASE` and `PRACTICEHUB_DATABASE_NAME` name, whatever `--state` says. Never point it at a dev
+`NOVA_DATABASE` and `NOVA_DATABASE_NAME` name, whatever `--state` says. Never point it at a dev
 hub's database:
 
 ```sh
 scripts/test-mongo.sh   # the one-node replica set on 127.0.0.1:27118
-export PRACTICEHUB_DATABASE="mongodb://127.0.0.1:27118/?replicaSet=rs0&directConnection=true"
-export PRACTICEHUB_DATABASE_NAME=scratch_<name> PRACTICEHUB_DEFAULT_MODEL=standin
-PH=".venv/bin/python -m practicehub.cli --state <scratchpad>/state-<name>"
+export NOVA_DATABASE="mongodb://127.0.0.1:27118/?replicaSet=rs0&directConnection=true"
+export NOVA_DATABASE_NAME=scratch_<name> NOVA_DEFAULT_MODEL=standin
+PH=".venv/bin/python -m nova.cli --state <scratchpad>/state-<name>"
 $PH init --pack packs/<name> --demo --force && $PH agents run --once && $PH verify
 ```
 
@@ -131,11 +131,11 @@ overlay on `accounting-office` takes about a minute. When you are done, drop the
 state directory:
 
 ```sh
-.venv/bin/python -c "import pymongo; pymongo.MongoClient('$PRACTICEHUB_DATABASE').drop_database('scratch_<name>')"
+.venv/bin/python -c "import pymongo; pymongo.MongoClient('$NOVA_DATABASE').drop_database('scratch_<name>')"
 ```
 
 Then run the agents on a real local model before calling the pack verified. Run
-`unset PRACTICEHUB_DEFAULT_MODEL`, install again so the agents get the default Ollama model, and run
+`unset NOVA_DEFAULT_MODEL`, install again so the agents get the default Ollama model, and run
 `$PH agents run --once`. Check that their answers pass the guards. To look at the pages, run
 `$PH serve --dev --port <free port>` and sign in as each role. Never use ports 8080, 9980 or 11434.
 
@@ -148,14 +148,14 @@ A full pack gets `tests/test_<kind>.py`. It builds its hub once with `snapshot_h
 import pytest
 
 from conftest import quiet, snapshot_hub
-from practicehub.agents.runner import run_all_local
-from practicehub.hub import Denied
+from nova.agents.runner import run_all_local
+from nova.hub import Denied
 
 PACK = "<kind>"
 
 @pytest.fixture
 def practice(monkeypatch):
-    monkeypatch.setenv("PRACTICEHUB_SECRET", "test-secret")
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
     return snapshot_hub("<kind>", PACK, lambda h: h.install(PACK))
 ```
 
@@ -171,7 +171,7 @@ These tests already cover every pack under `packs/` and every module, so run the
 
 ```sh
 .venv/bin/python -m pytest -q tests/test_<kind>.py tests/test_core_is_neutral.py tests/test_other_practice.py
-PH_TEST_MONGO_TMPFS=1 PH_TEST_SLOTS=1 scripts/test-parallel.sh   # the whole suite, all cores, before you finish
+NOVA_TEST_MONGO_TMPFS=1 NOVA_TEST_SLOTS=1 scripts/test-parallel.sh   # the whole suite, all cores, before you finish
 ```
 
 ## 6. Update the docs
