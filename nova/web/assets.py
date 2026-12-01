@@ -1152,17 +1152,17 @@ document.querySelectorAll("textarea[data-check]").forEach((t) => {
       if (r.status === 401) { s.textContent = "Sign in again to check this."; return; }
       const j = await r.json();
       s.textContent = "";
-      if (!r.ok && !(j.problems && j.problems.length)) { s.textContent = "The hub could not check this: " + (j.error || r.status); return; }
+      if (!r.ok && !(j.problems && j.problems.length)) { s.textContent = "Nova could not check this: " + (j.error || r.status); return; }
       if (!j.problems || !j.problems.length) {
         const ok = document.createElement("span"); ok.className = "loz done"; ok.textContent = "ready";
-        s.append(ok, " The hub accepts this."); return;
+        s.append(ok, " Nova accepts this."); return;
       }
       const b = document.createElement("span"); b.className = "loz bad";
       b.textContent = j.problems.length + " problem" + (j.problems.length === 1 ? "" : "s");
       const ul = document.createElement("ul"); ul.className = "ed-problems";
       for (const p of j.problems) { const li = document.createElement("li"); li.textContent = p; ul.append(li); }
       s.append(b, ul);
-    } catch (e) { s.textContent = "Could not reach the hub to check."; }
+    } catch (e) { s.textContent = "Could not reach Nova to check."; }
   }
   t.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(check, 500); });
   if (t.value.trim() && !s.dataset.checked) check();
@@ -1616,7 +1616,7 @@ function mdEditor(area) {
     const sel = getSelection();
     saved = sel.rangeCount && surface.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
     askKind = kind;
-    askLabel.textContent = kind === "link" ? "Link to (https://…, mailto: or a page in this hub)" : LINK_ASK;
+    askLabel.textContent = kind === "link" ? "Link to (https://…, mailto: or a page in Nova)" : LINK_ASK;
     askInput.setAttribute("aria-label", askLabel.textContent);
     linking.open(kind === "mention");
     askInput.value = kind === "link" ? "https://" : "";
@@ -1630,7 +1630,7 @@ function mdEditor(area) {
     if (!v) return closeAsk();
     if (askKind === "link") {
       if (!/^(https?:\/\/[^\s"'<>\\]+|mailto:[^\s"'<>\\]+|\/(?![\/\\])[^\s"'<>\\]*)$/i.test(v)) {
-        askHint.textContent = "Use an address starting https://, mailto: or / (a page in this hub)."; return;
+        askHint.textContent = "Use an address starting https://, mailto: or / (a page in Nova)."; return;
       }
       closeAsk();
       const words = saved && !saved.collapsed ? "" : MD.esc(v);
@@ -2160,13 +2160,13 @@ function editor(root) {
       showProblems(res.problems || [res.error || "could not check"]);
       return res;
     } catch (e) {
-      status.textContent = "Could not reach the hub to check the workflow.";
+      status.textContent = "Could not reach Nova to check the workflow.";
     }
   }
   function showProblems(problems) {
     status.textContent = "";
     if (!problems.length) {
-      status.append(el("span", { class: "loz success" }, "ready"), " The hub accepts this workflow. Say what changes and propose it.");
+      status.append(el("span", { class: "loz success" }, "ready"), " Nova accepts this workflow. Say what changes and propose it.");
     } else {
       status.append(el("span", { class: "loz removed" }, problems.length + (problems.length === 1 ? " problem" : " problems")),
         el("ul", { class: "ed-problems" }, problems.map((p) => el("li", {}, p))));
@@ -4082,7 +4082,7 @@ function liveEditor(article, cfg) {
     const s = getSelection();
     saved = s.rangeCount && surface.contains(s.anchorNode) ? s.getRangeAt(0).cloneRange() : null;
     askKind = kind;
-    askLabel.textContent = kind === "link" ? "Link to (https://…, mailto: or a page in this hub)" : LINK_ASK;
+    askLabel.textContent = kind === "link" ? "Link to (https://…, mailto: or a page in Nova)" : LINK_ASK;
     askIn.setAttribute("aria-label", askLabel.textContent);
     if (linking) linking.open(kind === "page");
     askIn.value = kind === "link" ? "https://" : "";
@@ -4100,7 +4100,7 @@ function liveEditor(article, cfg) {
     if (!v) { closeAsk(); return; }
     if (askKind === "link") {
       if (!/^(https?:\/\/[^\s"'<>\\]+|mailto:[^\s"'<>\\]+|\/(?![\/\\])[^\s"'<>\\]*)$/i.test(v)) {
-        askHint.textContent = "Use an address starting https://, mailto: or / (a page in this hub)."; return;
+        askHint.textContent = "Use an address starting https://, mailto: or / (a page in Nova)."; return;
       }
       closeAsk();
       if (saved && !saved.collapsed) cmd("createLink", v);
@@ -5428,8 +5428,8 @@ function dashEditor(root) {
     });
     const pick = select_(cat.pages.map((p, i) => [String(i), p.label]), "", (v) => {
       if (v !== "") { ls.push({ ...cat.pages[+v] }); changed(); drawPanel(); }
-    }, "+ Add a page of the hub");
-    pick.setAttribute("aria-label", "Add a page of the hub");
+    }, "+ Add a page in Nova");
+    pick.setAttribute("aria-label", "Add a page in Nova");
     box.append(pick, el("button", { type: "button", class: "subtle", onclick: () => { ls.push({ label: "", href: "" }); drawPanel(); } }, "+ Another address"));
     panel.append(box);
     placePanel(w);
@@ -5452,14 +5452,14 @@ function dashEditor(root) {
       show(res);
       return res;
     } catch (err) {
-      status.textContent = "Could not reach the hub to check the view.";
+      status.textContent = "Could not reach Nova to check the view.";
     }
   }
   function show(res) {
     status.textContent = "";
     const ps = res.problems || [];
-    if (ps.length && !touched) status.append("Give the view a title and add widgets; the hub checks it as you go.");
-    else if (!ps.length) status.append(el("span", { class: "loz done" }, "ready"), " The hub accepts this.");
+    if (ps.length && !touched) status.append("Give the view a title and add widgets; Nova checks it as you go.");
+    else if (!ps.length) status.append(el("span", { class: "loz done" }, "ready"), " Nova accepts this.");
     else status.append(el("span", { class: "loz bad" }, ps.length + " problem" + (ps.length === 1 ? "" : "s")),
       el("ul", { class: "ed-problems" }, ps.map((p) => el("li", {}, p))));
     (res.widgets || []).forEach((p, i) => {

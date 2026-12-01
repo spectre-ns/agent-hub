@@ -90,7 +90,7 @@ moves = ["lost"]              # not one for the practice (spam, not work it does
 context = ["record:relationships", "read"]
 instructions = """Read what they asked and what the agent made of it (its suggestions are on the enquiry). Say who
 owns the enquiry from now on: they answer it and see it through. Then change the draft as needed and send it by email
-(it goes only if they may be written to: the hub checks, and a reply it refuses comes back as Not sent), or say you
+(it goes only if they may be written to: Nova checks, and a reply it refuses comes back as Not sent), or say you
 answered another way (a call). If it is spam or not work the practice does, mark it Lost instead, saying why."""
 [[state.work.fields]]
 name = "owner"
@@ -168,7 +168,7 @@ due = "2d"
 escalate_to = "relationship-manager"
 moves = ["lost"]
 context = ["record:relationships", "reply"]
-instructions = """The hub refused the reply: they asked not to be written to, or they gave no email address. It was
+instructions = """Nova refused the reply: they asked not to be written to, or they gave no email address. It was
 never queued, so the Outbox has no row for it: the reason is beside “Email the reply” above, and in the History.
 Answer them another way they asked for (a call), or mark the enquiry lost, saying why."""
 [[state.work.fields]]

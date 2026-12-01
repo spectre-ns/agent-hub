@@ -293,7 +293,7 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
     links = []
     for ln in w.get("links", []) or []:
         if not isinstance(ln, dict) or not ln.get("label") or not HREF.fullmatch(str(ln.get("href", ""))):
-            problems.append(f"{where}: every link needs a label and an href: a page of the hub (/...) or an "
+            problems.append(f"{where}: every link needs a label and an href: a page in Nova (/...) or an "
                             f"https:// address")
             continue
         links.append({"label": str(ln["label"]), "href": str(ln["href"])})

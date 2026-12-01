@@ -1055,7 +1055,7 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
         if other != f["name"]:
             problems.append(f"field {f['name']}: {other} has the same label {f['label']!r}; give one a label of its own")
     if any(f["path"].split(".")[0] in RESERVED for f in fields):
-        problems.append("field: resourceType, id and meta are kept by the hub")
+        problems.append("field: resourceType, id and meta are kept by Nova")
     active = doc.get("active")
     if active:
         try:
@@ -1495,7 +1495,7 @@ def _check_number(rt: RecordType, raw) -> list[str]:
         out.append(f"number.field: {f['name']} is a {f['type']} field{' of several values' if f.get('list') else ''}"
                    f"; a number is held in a string field, one per record")
     elif f.get("required"):
-        out.append(f"number.field: {f['name']} is not required: the hub writes it, when the record is numbered")
+        out.append(f"number.field: {f['name']} is not required: Nova writes it, when the record is numbered")
     elif rt.lifecycle and f["path"] == rt.lifecycle["path"]:
         out.append(f"number.field: {f['name']} holds the record's state")
     pattern = raw.get("pattern")
@@ -2032,7 +2032,7 @@ def _check_standard(rt: RecordType, std) -> list[str]:
     """A type that says its records are FHIR resources must be able to be one: a resource name, and no keys beyond
     its fields (strict). A field whose key is not a FHIR element name is exported as an extension."""
     if std not in STANDARDS:
-        return [f"standard: {std!r} is not a standard the hub exports ({', '.join(sorted(STANDARDS))})"]
+        return [f"standard: {std!r} is not a standard Nova exports ({', '.join(sorted(STANDARDS))})"]
     out = []
     if not FHIR_NAME.fullmatch(rt.id):
         out.append(f"standard: {rt.id!r} is not a FHIR resource name (letters only, a capital first)")

@@ -52,14 +52,12 @@ name = "Relationships"
 #  30 days on, and renewing it needs when and how it was given (letting it lapse records nothing). An interaction is
 #  named by its kind's words ("Meeting: ..."). A reply or follow-up left Not sent says where its reason is: beside the
 #  email step and in the History (it was never queued, so the Outbox has no row for it).
-version = "11"
-changes = """Qualify the enquiry is due a week after the reply, and Win the enquiry a month after it is qualified;
-past either, the other relationship managers are told, so an enquiry that stalls after the first reply is chased. The
-work to renew a lapsing implied consent is due by the end of the consent's last day, not 30 days after it was asked
-for, and renewing it needs when and how the consent was given; letting it lapse records nothing. An interaction is
-named by its kind's words ("Meeting: ...", not "meeting: ..."). A reply or a follow-up email the hub refused (Not
-sent) says where its reason is: beside the email step and in the History, as it was never queued and the Outbox has no
-row for it. Versions approved before keep running as they were."""
+# 12: the product is called Nova: the workflows say Nova, not "the hub", for what checks and refuses a commercial
+#  message.
+version = "12"
+changes = """The product is called Nova. Where the workflows say what checks and refuses a commercial message (an
+enquiry coming in, the reply to it, a follow-up, a lapsing consent), they say Nova, not "the hub"; nothing else
+changed. Versions approved before keep running as they were."""
 summary = "Organisations, contacts, their interactions and enquiries, with consent to commercial messages (CASL)."
 requires = []
 shortcuts = ["Organization", "Person", "Enquiry"]

@@ -87,7 +87,7 @@ def build_hub(args, pack: str | None = None) -> Hub:
         with database() as store:
             cfg = store.get_setting("openfga")
         if not cfg:
-            raise SystemExit("OPENFGA_URL is set but this hub has no OpenFGA store; run `nova openfga init`")
+            raise SystemExit("OPENFGA_URL is set but this database has no OpenFGA store; run `nova openfga init`")
         authorizer = OpenFGAAuthorizer(os.environ["OPENFGA_URL"], cfg["store_id"], cfg["model_id"],
                                        os.environ.get("OPENFGA_TOKEN"))
     if os.environ.get("MEDPLUM_URL"):
@@ -101,10 +101,10 @@ def cmd_init(args):
     sd = state_dir(args)
     with database() as store:
         if _has_hub(store) and getattr(args, "if_new", False) and not args.force:
-            print(f"the database {store.name} already holds a hub: nothing to set up")
+            print(f"the database {store.name} already holds a practice: nothing to set up")
             return
         if _has_hub(store) and not args.force:
-            raise SystemExit(f"the database {store.name} already holds a hub; pass --force to replace it")
+            raise SystemExit(f"the database {store.name} already holds a practice; pass --force to replace it")
         kept = None
         if args.force:
             kept = _set_aside_anchors(store, sd)  # the dropped track's: the new hub's start afresh
@@ -118,10 +118,10 @@ def cmd_init(args):
           f"{len(hub.workflows())} workflows" + (", demo records and work" if args.demo else "") + ".")
     anchors = _anchors_path(sd)
     if kept:
-        print(f"The anchors of the track it replaced are kept in {kept}; this hub's start afresh in {anchors}.")
+        print(f"The anchors of the track it replaced are kept in {kept}; the new track's start afresh in {anchors}.")
     elif anchors.exists():
         print(f"warning: {anchors} holds the anchors of a track this database does not have (another database's, or "
-              f"one lost or replaced before), so this hub's track will not verify against them. If that track is gone "
+              f"one lost or replaced before), so the track here will not verify against them. If that track is gone "
               f"for good, move the file aside.")
     if args.demo:
         print("Next: `nova agents run` to let the agents work, then `nova serve --dev`.")
@@ -144,7 +144,7 @@ def cmd_serve(args):
               ".secret in the state directory. Set NOVA_SECRET from a secret store.")
     # a hub set up before a rule, or grants widened by a reviewed upgrade, can hold a credential whose issuer or
     # sponsor does not reach as far as its holder: end it now, and say which agents need a new sponsor
-    reach = hub.reach_sweep(None, "the hub started")
+    reach = hub.reach_sweep(None, "Nova started")
     if reach["credentials_ended"]:
         print(f"credentials ended because whoever issued them does not reach as far: "
               f"{', '.join(reach['credentials_ended'])}")
@@ -248,7 +248,7 @@ def start_job_loop(hub, workers: int = 3, interval: float = 5.0, delay: float = 
     try:
         cut = hub.engine.recover_jobs(startup=True)
         if cut:
-            print(f"[jobs] {cut} job(s) were cut short when the hub last stopped", flush=True)
+            print(f"[jobs] {cut} job(s) were cut short when Nova last stopped", flush=True)
     except Exception as exc:  # noqa: BLE001 - the hub still serves; the tick tries again
         print(f"[jobs] could not look for jobs cut short: {exc}", flush=True)
 
@@ -365,7 +365,7 @@ def cmd_member(args):
         out = hub.issue_setup_code(actor, args.id)
         print(f"one-time passphrase setup code for {args.id} (works once, until {out['expires_at']}; give it to them "
               f"in person or by phone, not by email):\n  {out['code']}\n"
-              f"they open /setup on the hub, enter their member id, this code and a passphrase of their own")
+              f"they open /setup in Nova, enter their member id, this code and a passphrase of their own")
     elif args.sub == "set-passphrase":
         ids = ([m["id"] for m in hub.members("person") if m["status"] == "active"] if args.every_person
                else list(args.id))
@@ -545,7 +545,7 @@ def _load(store, src: Path, manifest: dict) -> dict:
     opts = _json_options()
     for name, want in sorted((manifest.get("collections") or {}).items()):
         if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
-            raise SystemExit(f"the backup names a collection {name!r} this hub does not have")
+            raise SystemExit(f"the backup names a collection {name!r} Nova does not have")
         coll, batch, n = store.db[name], [], 0
         with open(src / f"{name}.jsonl", encoding="utf-8") as fh:
             for line in fh:
@@ -585,7 +585,7 @@ def cmd_backup(args):
         raise SystemExit(f"{dest}/ is not empty; back up into a new directory")
     with database() as store:
         if not _has_hub(store):
-            raise SystemExit(f"there is no hub in the database {store.name}")
+            raise SystemExit(f"there is no practice in the database {store.name}")
         manifest = _dump(store, dest)
     anchors = _anchors_path(sd)
     if anchors.exists():
@@ -607,11 +607,11 @@ def cmd_restore(args):
         raise SystemExit(f"there is no backup in {src}/ (no backup.json)")
     manifest = json.loads((src / "backup.json").read_text())
     if manifest.get("format") != BACKUP_FORMAT:
-        raise SystemExit(f"{src}/ is not a backup this hub can restore (format {manifest.get('format')!r})")
+        raise SystemExit(f"{src}/ is not a backup this version of Nova can restore (format {manifest.get('format')!r})")
     with database() as store:
         if not _is_empty(store):
             if not args.force:
-                raise SystemExit(f"the database {store.name} is not empty; stop the hub, then pass --force (the "
+                raise SystemExit(f"the database {store.name} is not empty; stop Nova, then pass --force (the "
                                  f"current one is backed up beside the state first)")
             kept = sd / f"before-restore-{time.strftime('%Y%m%d-%H%M%S')}"
             before = _dump(store, kept)
@@ -685,7 +685,7 @@ def cmd_module_list(args):
         print(f"{m.id:12} {mark:10} {m.practice.get('name', m.id)}: {m.practice.get('summary', '')}{needs}")
 
 
-LIVE_HINT = ("a running hub on this database picks the change up on its next request (no restart needed); its modules "
+LIVE_HINT = ("Nova, running on this database, picks the change up on its next request (no restart needed); its modules "
              "page says if it could not")
 
 
@@ -790,7 +790,7 @@ def cmd_pack_review(args):
 def cmd_pack_upgrade(args):
     hub = build_hub(args)
     out = hub.upgrade_pack(_person(hub, args.as_member))
-    print(f"the practice pack {out['pack']} {out['version']} is in force; restart the hub to run it")
+    print(f"the practice pack {out['pack']} {out['version']} is in force; restart Nova to run it")
     for label in out.get("added", []):
         print(f"  added, active: {label}")
     for d in out.get("proposed", []):
@@ -953,9 +953,9 @@ def main(argv=None):
     p.add_argument("--pack", default="general-practice")
     p.add_argument("--demo", action="store_true", help="add the pack's demo records and start some work")
     p.add_argument("--force", action="store_true",
-                   help="replace an existing hub: drops its database and sets its track's anchors aside")
+                   help="replace an existing practice: drops its database and sets its track's anchors aside")
     p.add_argument("--if-new", action="store_true",
-                   help="do nothing if the database already holds a hub (for a container's first start)")
+                   help="do nothing if the database already holds a practice (for a container's first start)")
     p.set_defaults(fn=cmd_init)
 
     p = sub.add_parser("serve", help="serve the web pages and the API")
@@ -976,22 +976,22 @@ def main(argv=None):
 
     po = sub.add_parser("portal", help="the online booking portal for the people the practice serves"
                         ).add_subparsers(dest="sub", required=True)
-    p = po.add_parser("serve", help="serve the portal's pages (a client of the hub, meant to face the internet "
+    p = po.add_parser("serve", help="serve the portal's pages (a client of Nova, meant to face the internet "
                                     "behind a TLS proxy; no database here)")
-    p.add_argument("--hub", default="http://127.0.0.1:8200", help="the hub's private address")
+    p.add_argument("--hub", default="http://127.0.0.1:8200", help="Nova's private address")
     p.add_argument("--token-file", help="the [portal] member's portal token (or NOVA_PORTAL_TOKEN)")
     p.add_argument("--public-origin", help="the address people use (https://book.example.ca), when behind a proxy; "
                    "default: [portal] public_origin")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8210)
     p.add_argument("--dev", action="store_true", help="show sign-in codes on screen (local only, never real people; "
-                   "the hub must be served with --dev too)")
+                   "Nova must be served with --dev too)")
     p.set_defaults(fn=cmd_portal_serve)
 
     ag = sub.add_parser("agents", help="run agents").add_subparsers(dest="sub", required=True)
     p = ag.add_parser("run", help="let agents work their inboxes")
     p.add_argument("--agent", help="one agent (default: all, in-process)")
-    p.add_argument("--url", help="work through a hub's API instead of in-process")
+    p.add_argument("--url", help="work through Nova's API instead of in-process")
     p.add_argument("--token-file")
     p.add_argument("--once", action="store_true", help="one pass, then stop")
     p.add_argument("--interval", type=float, default=5.0)
@@ -1034,7 +1034,7 @@ def main(argv=None):
     p.add_argument("credential")
     p = mb.add_parser("passphrase-link", help="issue a person a one-time code to set their passphrase (a member admin)")
     p.add_argument("id")
-    p = mb.add_parser("set-passphrase", help="a demo hub only (init --demo): set people's passphrase, read from "
+    p = mb.add_parser("set-passphrase", help="a demo practice only (init --demo): set people's passphrase, read from "
                                              "NOVA_PASSPHRASE or stdin, so a demo signs as them")
     p.add_argument("id", nargs="*", help="the people (or --every-person)")
     p.add_argument("--every-person", action="store_true", help="every active person on the team")
@@ -1086,7 +1086,7 @@ def main(argv=None):
     for p in mb.choices.values():
         p.add_argument("--as", dest="as_member", required=True)
         p.set_defaults(fn=cmd_member)
-    p = sub.add_parser("export", help="export every record of a type, or the whole hub, to files (a policy owner)")
+    p = sub.add_parser("export", help="export every record of a type, or the whole practice, to files (a policy owner)")
     p.add_argument("--as", dest="as_member", required=True, help="the policy owner making the export")
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--type", help="every record of this type")
@@ -1115,7 +1115,7 @@ def main(argv=None):
                                       "directory")
     p.add_argument("dest")
     p.set_defaults(fn=cmd_backup)
-    p = sub.add_parser("restore", help="put a backup's database back (stop the hub first)")
+    p = sub.add_parser("restore", help="put a backup's database back (stop Nova first)")
     p.add_argument("src")
     p.add_argument("--force", action="store_true", help="replace the current database (it is backed up into the "
                                                         "state directory first)")
@@ -1144,7 +1144,7 @@ def main(argv=None):
     p.set_defaults(fn=cmd_pack_upgrade)
     mo = sub.add_parser("module", help="document control, quality and other modules").add_subparsers(dest="sub",
                                                                                                    required=True)
-    p = mo.add_parser("list", help="the modules this hub can install")
+    p = mo.add_parser("list", help="the modules Nova can install")
     p.set_defaults(fn=cmd_module_list)
     p = mo.add_parser("install", help="install a module; a policy owner does it, and the track records who")
     p.add_argument("name")
@@ -1193,7 +1193,7 @@ def main(argv=None):
     p.set_defaults(fn=cmd_workflow_import_bpmn)
 
     fg = sub.add_parser("openfga", help="OpenFGA").add_subparsers(dest="sub", required=True)
-    p = fg.add_parser("init", help="create a store and model, copy the hub's tuples into it")
+    p = fg.add_parser("init", help="create a store and model, copy Nova's tuples into it")
     p.add_argument("--url", required=True)
     p.set_defaults(fn=cmd_openfga_init)
 
@@ -1209,9 +1209,9 @@ def main(argv=None):
     p.add_argument("--pack", help="a practice pack or module (name or directory)")
     p.set_defaults(fn=cmd_contract_export)
 
-    p = sub.add_parser("mcp", help="bridge one of the hub's MCP servers to stdio (for clients that start a command)")
+    p = sub.add_parser("mcp", help="bridge one of Nova's MCP servers to stdio (for clients that start a command)")
     p.add_argument("server", help="core, practice, or an installed module's id")
-    p.add_argument("--url", required=True, help="the hub, e.g. https://hub.example.ca")
+    p.add_argument("--url", required=True, help="Nova's address, e.g. https://hub.example.ca")
     p.add_argument("--token-env", default="NOVA_TOKEN", help="the environment variable holding the token")
     p.add_argument("--ping", type=float, default=30.0, help="seconds between pings, to hear of tool changes (0: off)")
     p.set_defaults(fn=cmd_mcp)

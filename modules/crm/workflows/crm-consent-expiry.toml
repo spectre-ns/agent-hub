@@ -1,7 +1,7 @@
 id = "crm-consent-expiry"
 title = "Implied consent lapsing"
 summary = """A contact whose implied consent to commercial messages lapses within 30 days is flagged, and their owner
-is asked to get express consent, note a new dealing that renews it, or let it lapse. Once it lapses, the hub refuses
+is asked to get express consent, note a new dealing that renews it, or let it lapse. Once it lapses, Nova refuses
 commercial messages to them."""
 record = "Person"
 
@@ -48,7 +48,7 @@ escalate_to = "relationship-manager"
 context = ["record:directory"]
 instructions = """This contact's implied consent to commercial messages lapses in under 30 days, two years after it
 was given. Ask them for express consent and record when and how they gave it, or note a new business dealing that
-implies it afresh (its date and what it was), or let it lapse: after that, the hub sends them no commercial message."""
+implies it afresh (its date and what it was), or let it lapse: after that, Nova sends them no commercial message."""
 # asked, and required, only when it is renewed: letting it lapse records nothing
 [[state.work.fields]]
 name = "date"

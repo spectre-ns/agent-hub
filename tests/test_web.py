@@ -482,7 +482,7 @@ def test_the_type_builder_round_trips_through_toml(hub, server):
                       form=[("source", source), ("did", "Document"), ("note", ""), ("op", "form")])
     assert code == 200 and _BuilderForm(page).pairs == form
     code, page = call(server, "POST", "/define/types/build", rana, form=form + [("op", "check")])
-    assert "The hub accepts this" in page
+    assert "Nova accepts this" in page
 
 
 def test_the_type_builder_shows_a_problem_on_the_field_it_is_about(hub, server):
@@ -1518,7 +1518,7 @@ def test_the_type_builder_says_what_a_type_is_a_kind_of_and_whether_it_is_abstra
     kinds = re.search(r'<select name="t.extends".*?</select>', page, re.S).group(0)
     assert '<option value="Patient">' in kinds and '"Courier"' not in kinds, "any type but itself"
     page = call(server, "POST", "/define/types/build", rana, form=form + [("op", "check")])[1]
-    assert "The hub accepts this" in page
+    assert "Nova accepts this" in page
     form = [(k, v) for k, v in _BuilderForm(call(server, "GET", "/define/types/Errand/edit", rana)[1]).pairs]
     source = _textarea(call(server, "POST", "/define/types/build", rana,
                             form=form + [("t.abstract", "1"), ("op", "toml")])[1], "source")
@@ -2062,7 +2062,7 @@ def test_a_patients_page_shows_their_upcoming_visits(hub, server):
 
 def test_the_clinic_keeps_one_booking_type_the_visit(hub, server):
     """The clinic has one record for a booking and the visit it becomes, the Visit; there is no Appointment type."""
-    assert hub.pack.version == "5.3" and hub.of_base("Booking") == ["Encounter"]
+    assert hub.pack.version == "5.4" and hub.of_base("Booking") == ["Encounter"]
     assert hub.record_type("Appointment") is None and "Appointment" not in json.dumps(hub.practice.get("shortcuts"))
     assert call(server, "GET", "/records/Appointment", token(hub, "jo"))[0] in (404, 422)
     assert hub.db.get_setting("pack_upgrades_done") == list(hub.pack.upgrades)  # a new practice has none left to run
@@ -2457,7 +2457,7 @@ def test_a_long_link_group_offers_every_one_on_a_list_of_its_own(hub, server):
 def test_the_definition_editor_says_whether_the_hub_accepts_the_text_without_asking_again(hub, server):
     page = call(server, "GET", "/define/types/Encounter/edit?as=toml", token(hub, "rana"))[1]
     status = page.split('id="def-status"', 1)[1].split("</div>", 1)[0]
-    assert "The hub accepts this." in status and 'data-checked="1"' in status
+    assert "Nova accepts this." in status and 'data-checked="1"' in status
 
 # ---- the record's own panel: its lifecycle and the open work about it, on its default view
 

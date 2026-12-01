@@ -45,7 +45,9 @@
 #  and Ines Doucet, not Omar Haddad), its CAPA names the document it affects as it is investigated, and it has dated
 #  records for document control's morning checks (a review due, a reading overdue). Needs dms 10, qms 10 (a CAPA's
 #  investigation names the documents it affects), inventory 13 and plm 10.
-version = "4"
+# 5: the product is called Nova: the adverse event report's help and confirmation and the reporting workflows say Nova
+#  sends nothing to a regulator, not "the hub".
+version = "5"
 
 [practice]
 requires_core = "1.2"

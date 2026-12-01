@@ -265,7 +265,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 return portal_api.handle(self, method, path, headers, body)
             return self._dispatch(method, path, query, is_api, req, headers)
         except Transient:  # the database stayed busy past every retry: nothing of this transaction was saved
-            msg = "The hub is busy with other work; try again in a moment."
+            msg = "Nova is busy with other work; try again in a moment."
             h = {"Retry-After": "2"}
             if is_api:
                 return 503, {**h, "Content-Type": "application/json"}, _json({"error": msg})
@@ -2505,7 +2505,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         "item.claimed": "took the work", "item.released": "gave the work back", "item.escalated": "passed the work up",
         "item.overdue": "noted the work is late", "item.taken_over": "took the work over", "item.held": "held the work "
         "for approval", "item.passed_on": "passed the work on", "item.refused": "refused the work",
-        "item.answer_refused": "gave an answer the hub refused",
+        "item.answer_refused": "gave an answer Nova refused",
         "hold.decided": "decided on the held work", "notice.acknowledged": "read a notice",
         "record.created": "created", "record.updated": "changed", "record.transitioned": "moved on",
         "record.signed": "signed", "record.attested": "attested", "record.viewed": "opened",
@@ -3154,7 +3154,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         sign_in = (f'<h2>Signing in and signing</h2><p>Your passphrase is on <a href="/team/{e(me["id"])}#passphrase">'
                    f'your profile</a>: you sign in with it, and every electronic signature asks for it.</p>'
                    if me["kind"] == "person" else "")
-        body = (f'{ok}{err}<p>These change how the hub looks and works for you only. '
+        body = (f'{ok}{err}<p>These change how Nova looks and works for you only. '
                 f'<a href="/team/{e(me["id"])}">Your profile</a> shows your roles and what you may do.</p>'
                 f'<form method="post" action="/me/settings" class="card settings">{groups}'
                 f'<button>Save settings</button></form>{sign_in}')
@@ -3862,11 +3862,11 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         body = (
             '<p class="muted">Blocks are steps the practice builds once and drops into any workflow, with parameters. '
             'Python blocks are deterministic code run in a sandbox; prompt blocks are instructions an agent carries out; '
-            'engine blocks run on an automation engine under the hub. Every block is approved and signed like a '
+            'engine blocks run on an automation engine under Nova. Every block is approved and signed like a '
             'workflow, and runs keep the version they started with.</p>'
             f'<table class="list"><tr><th>Block</th><th>Runs as</th><th>Version</th><th>Inputs</th><th>Outputs</th>'
             f'<th>Used by</th></tr>{"".join(rows) or "<tr><td colspan=6 class=muted>No blocks yet.</td></tr>"}</table>'
-            '<h2>Engines</h2><p class="muted">What runs a block. The hub keeps the gates, eligibility and the track '
+            '<h2>Engines</h2><p class="muted">What runs a block. Nova keeps the gates, eligibility and the track '
             'whichever engine does the work. Engines are set up by the administrator, in the environment.</p>'
             f'<table class="list"><tr><th>Engine</th><th>Status</th><th></th></tr>{engine_rows}</table>')
         new = "".join(f'<a class="btn{" secondary" if i else ""}" href="/blocks/new?runtime={r}">New {lbl.lower()} block</a> '
@@ -3916,10 +3916,10 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 'let timer;async function check(){try{const r=await fetch("/api/blocks/check",{method:"POST",'
                 'credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({source:t.value})});'
                 'const j=await r.json();s.textContent="";if(!j.problems||!j.problems.length){s.innerHTML=\'<span class="loz done">'
-                'ready</span> The hub accepts this block.\';return}const ul=document.createElement("ul");ul.className="ed-problems";'
+                'ready</span> Nova accepts this block.\';return}const ul=document.createElement("ul");ul.className="ed-problems";'
                 'for(const p of j.problems){const li=document.createElement("li");li.textContent=p;ul.append(li)}'
                 'const b=document.createElement("span");b.className="loz bad";b.textContent=j.problems.length+" problem"+'
-                '(j.problems.length===1?"":"s");s.append(b,ul)}catch(e){s.textContent="Could not reach the hub to check."}}'
+                '(j.problems.length===1?"":"s");s.append(b,ul)}catch(e){s.textContent="Could not reach Nova to check."}}'
                 't.addEventListener("input",()=>{clearTimeout(timer);timer=setTimeout(check,500)});check()})();</script>')
         return self.layout(req, title, body, crumbs=crumbs)
 
@@ -4421,7 +4421,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             name = r["spec"].partition("/")[2] or "Stand-ins: the pack's fixed answers"
             where = r.get("hosted")
             return (name + (" · sees pictures" if marks and r["sees"] else "")
-                    + (" · the hub's default" if r["spec"] == default else "")
+                    + (" · Nova's default" if r["spec"] == default else "")
                     + (f" · leaves the premises: {where['provider']}, {where['region']}" if where else ""))
 
         def options(rows, current, none, marks):
@@ -4449,7 +4449,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         note = (f" {e(down)} did not answer, so {'their' if ',' in down else 'its'} models are not listed."
                 if down else "")
         return (f'<div class="field"><label>Model<select name="model" aria-describedby="m-{e(mid)}">{words}</select>'
-                f'</label><small id="m-{e(mid)}" class="help">The models this hub can reach now.{note}</small></div>'
+                f'</label><small id="m-{e(mid)}" class="help">The models Nova can reach now.{note}</small></div>'
                 f'<div class="field"><label>Model for pictures<select name="vision_model" '
                 f'aria-describedby="vm-{e(mid)}">{seeing}</select></label>'
                 f'<small id="vm-{e(mid)}" class="help">A model that can see, shown a photo or scan a step carries.'
@@ -4596,9 +4596,10 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                     who = ", ".join(e(n) for n in refusal["who"])
                     todo = f'Ask {who}: they may issue it.'
                 else:
-                    todo = (f'Nobody on the team may issue it, so the server holder (whoever runs the hub\'s '
-                            f'computer) issues it there with <code>{e(hub.holder_setup_command(mid))}</code> and '
-                            f'gives it to {e(m["name"])} in person or by phone.')
+                    todo = (f'Nobody on the team may issue it, so the server holder (whoever looks after the '
+                            f'computer Nova runs on) issues it there with '
+                            f'<code>{e(hub.holder_setup_command(mid))}</code> and gives it to {e(m["name"])} '
+                            f'in person or by phone.')
                 out.append(f'<h2>Passphrase</h2><div class="card">{said}<p class="muted">{why}</p>'
                            f'<p>{todo}</p></div>')
             elif not refusal:

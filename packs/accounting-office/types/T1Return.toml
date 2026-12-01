@@ -286,14 +286,14 @@ type = "date"
 name = "still_needed"
 label = "Still needed from the client"
 type = "list"
-help = "What the client's portal page lists as still to send or answer: kept by the hub as things come in"
+help = "What the client's portal page lists as still to send or answer: kept by Nova as things come in"
 
 [[field]]
 name = "opening_ucc"
 label = "Undepreciated capital cost at the start of the year"
 type = "table"
 max_rows = 20
-help = "Each class's UCC from last year's return, when the hub did not work it out (its CCA table): what this year's CCA starts from"
+help = "Each class's UCC from last year's return, when Nova did not work it out (its CCA table): what this year's CCA starts from"
 
 [[field.column]]
 name = "schedule"
@@ -570,7 +570,7 @@ labels = { portal = "Signed on the portal", paper = "Signed on paper", email = "
 name = "efile_confirmation"
 label = "EFILE confirmation number"
 type = "string"
-help = "The CRA's confirmation number, copied from the firm's tax software once the return was accepted: the hub transmits nothing and never makes one up"
+help = "The CRA's confirmation number, copied from the firm's tax software once the return was accepted: Nova transmits nothing and never makes one up"
 
 [[field]]
 name = "filed_on"
@@ -683,7 +683,7 @@ sign = "I authorise filing this return with the CRA"
 asks = ["efile_confirmation", "filed_on"]
 requires = ["efile_confirmation", "filed_on"]
 stamp = ["filed_by"]
-confirm = "The hub sends nothing to the CRA. Sign only once the return has been transmitted from the firm's tax software and accepted: you are recording the CRA's confirmation number and the date it was filed."
+confirm = "Nova sends nothing to the CRA. Sign only once the return has been transmitted from the firm's tax software and accepted: you are recording the CRA's confirmation number and the date it was filed."
 # the client's authorisation is a precondition, not something this move asks for (and so could overwrite)
 [[lifecycle.transition.check]]
 must = "record.t183_signed_on != null"

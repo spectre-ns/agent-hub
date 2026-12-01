@@ -93,7 +93,7 @@ class DefinitionPages:
             bad = getattr(hub, "broken_types", {})
             if bad:  # stored before a check that now refuses them: hidden from the work until a fixed version is approved
                 broken = ('<div class="error" role="alert"><b>These record types no longer pass the checks, so the '
-                          'hub hides them until a fixed version is proposed and approved:</b><ul>' + "".join(
+                          'Nova hides them until a fixed version is proposed and approved:</b><ul>' + "".join(
                               f'<li><a href="/define/types/{e(t)}"><code>{e(t)}</code></a>: {e(m)}</li>'
                               for t, m in sorted(bad.items())) + '</ul></div>')
         body = (f'{broken}<p class="muted">Every {noun} the practice runs, under change control: a change is proposed, '
@@ -261,7 +261,7 @@ class DefinitionPages:
             n = len(problems)
             return (f'<span class="loz bad">{n} problem{"" if n == 1 else "s"}</span><ul class="ed-problems">'
                     + "".join(f"<li>{e(p)}</li>" for p in problems) + "</ul>")
-        return '<span class="loz done">ready</span> The hub accepts this.'
+        return '<span class="loz done">ready</span> Nova accepts this.'
 
     def post_definition_propose(self, req, kinds):
         from ..hub import Invalid
@@ -315,7 +315,7 @@ class DefinitionPages:
             return self._builder(req, did, doc, note=note, problems=list(getattr(exc, "problems", [str(exc)])))
         if verb == "propose":
             raise self._redirect(f"/define/types/{out['type_id']}#v{out['version']}")
-        return self._builder(req, did, doc, note=note, notice="The hub accepts this. Propose it when it is ready.",
+        return self._builder(req, did, doc, note=note, notice="Nova accepts this. Propose it when it is ready.",
                              ok=True)
 
     def _builder(self, req, did, doc, *, note="", problems=None, notice="", ok=False, focus=""):

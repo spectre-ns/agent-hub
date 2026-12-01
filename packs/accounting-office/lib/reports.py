@@ -1029,9 +1029,9 @@ def _t2_files(hub, actor, t2: dict, values: dict) -> dict:
         for col in ("opening", "additions", "disposals", "cca", "recapture", "terminal", "closing"):
             out.writerow(["Schedule 8", f"Class {r['class']}", col, f"{pack._cents(r[col])}", ""])
     title = f"T2 figures {t2.get('year') or ''} · {name}"
-    text = [f"# {title}", f"For the year ended {_long_day(t2.get('year_end'))}: the figures the hub worked out from "
-                          f"the year's final trial balance, for keying into the firm's certified tax software. The "
-                          f"hub files nothing with the CRA."]
+    text = [f"# {title}", f"For the year ended {_long_day(t2.get('year_end'))}: the figures Nova worked out from "
+                          f"the year's final trial balance, for keying into the firm's certified tax software. Nova "
+                          f"files nothing with the CRA."]
     for head, rows in (("GIFI Schedule 100: balance sheet", values["gifi_100"]),
                        ("GIFI Schedule 125: income statement", values["gifi_125"])):
         text += [f"## {head}", _code([f"{r['code']:<7}{str(r['label'])[:52]:<53}{_amount(r['amount']):>18}"

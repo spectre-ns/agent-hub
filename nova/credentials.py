@@ -238,7 +238,7 @@ class CredentialsMixin:
         page or API call reaches it."""
         from .hub import Denied, Invalid
         if not self.is_demo():
-            raise Denied("only a demo hub (set up with init --demo) sets a passphrase from the command line; here "
+            raise Denied("only a demo practice (set up with init --demo) sets a passphrase from the command line; here "
                          "each person sets their own, with a setup code (member passphrase-link) for the first")
         if actor.get("kind") != "person" or not (self.can(actor, "member_admin", "practice:main")
                                                   or self.is_policy_owner(actor)):
@@ -257,7 +257,7 @@ class CredentialsMixin:
         by = {"id": f"cli:{actor['id']}", "kind": "installer", "name": f"{actor['name']} (command line)"}
         with self.db:
             for mid in mids:
-                self._store_passphrase(by, mid, new, how="set from the command line on a demo hub")
+                self._store_passphrase(by, mid, new, how="set from the command line on a demo practice")
 
     def _store_passphrase(self, actor: dict, mid: str, new: str, how: str, cause: int | None = None,
                           issued_by: str | None = None) -> None:
@@ -307,8 +307,8 @@ class CredentialsMixin:
         else:
             why = f"{target['name']} approves changes or manages members: a member admin issues their setup code"
         why += (f" ({', '.join(who)})" if who else
-                f". Nobody on the team may, so the server holder issues it on the hub's computer with "
-                f"`{self.holder_setup_command(mid)}`")
+                f". Nobody on the team may, so the server holder issues it on the computer Nova runs "
+                f"on, with `{self.holder_setup_command(mid)}`")
         return {"why": why, "beyond": beyond, "who": who, "reach": True}
 
     @staticmethod

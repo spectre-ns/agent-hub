@@ -65,7 +65,7 @@ name = "opening_ucc"
 label = "Undepreciated capital cost at the year's start"
 type = "table"
 max_rows = 20
-help = "By class, from last year's T2 when last year's figures are not in the hub"
+help = "By class, from last year's T2 when last year's figures are not in Nova"
 
 [[field.column]]
 name = "class"

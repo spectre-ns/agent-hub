@@ -51,7 +51,7 @@ class McpPages:
         path = urllib.parse.urlsplit(raw_path).path.rstrip("/")
         sid = path[len("/mcp/"):]
         if not self._origin_ok(headers):
-            return 403, JSON, _rpc(mcp.INVALID_REQUEST, "this origin may not call the hub's MCP servers")
+            return 403, JSON, _rpc(mcp.INVALID_REQUEST, "this origin may not call Nova's MCP servers")
         auth = headers.get("authorization", "")
         got = self.hub.credential(auth[7:].strip()) if auth.lower().startswith("bearer ") else None
         if not got:

@@ -1822,8 +1822,8 @@ def t1_export(ret: dict, client_name: str = "", titles: dict | None = None) -> t
     at = {(r.get("schedule"), r.get("line")): _cents(r["amount"]) for r in lines}
     who = client_name or "the client"
     title = f"T1 {ret.get('year') or ''} · {who}".strip()
-    text = [f"# {title}", f"The return as the hub worked it out from the slips, statements and answers on file, line "
-                          f"by line, for keying into the firm's certified tax software: the hub sends nothing to the "
+    text = [f"# {title}", f"The return as Nova worked it out from the slips, statements and answers on file, line "
+                          f"by line, for keying into the firm's certified tax software: Nova sends nothing to the "
                           f"CRA. {len(lines)} lines; each one's rule and the records it came from are in the CSV "
                           f"with it."]
     def code(rows):
@@ -2890,7 +2890,7 @@ def standin_t1_draft(ctx):
                 "reason": f"No {ret.get('year')} rates are on file, so nothing was estimated: a person drafts it"}
     if cmp.get("not_worked_out"):
         return {"answer": {}, "escalate": True,
-                "reason": "Not worked out by the hub, so a person drafts it: " + "; ".join(cmp["not_worked_out"])}
+                "reason": "Not worked out by Nova, so a person drafts it: " + "; ".join(cmp["not_worked_out"])}
     est = {k: _dec(v) for k, v in est.items()}
     flags = "\n".join([*(cmp.get("reasons") or []), *(cmp.get("notes") or [])])
     refund = est["net_refund"]
@@ -4067,7 +4067,7 @@ def guard_document_sort(values, ctxview, hub=None):
     parts, problems = parse_parts(values.get("parts"))
     agent = (ctxview.get("by") or {}).get("kind") == "agent"
     if agent:
-        problems += [f"{k!r} is the hub's word for a part it did not sort; say what it is ({', '.join(SORT_KINDS)})"
+        problems += [f"{k!r} is Nova's word for a part it did not sort; say what it is ({', '.join(SORT_KINDS)})"
                      for _, _, k in parts if k == "document"]
     if not problems:
         problems += parts_problems(parts, pages)

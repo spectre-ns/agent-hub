@@ -249,7 +249,7 @@ def test_the_parts_are_every_page_once_in_order_and_an_agent_sorts_only_what_was
     assert "is not a part" in problems(["T4 on page one", "2-3: T5"])[0]
     assert "'W2' is not a kind of part" in problems(["1: W2", "2-3: T5"])[0]
     assert "its pages run backwards" in problems(["3-1: T4"])[0]
-    assert "'document' is the hub's word" in problems(["1: document", "2-3: T5"])[0]
+    assert "'document' is Nova's word" in problems(["1: document", "2-3: T5"])[0]
     assert problems(["1: document", "2-3: T5"], PERSON) == []
     unread = problems(["1: T4", "2-3: T5"], text="[page 1]\nT4\n\n[page 3]\nmore")
     assert unread == [f"{FOR_A_PERSON}page 2 of 3 could not be read here, so the document is sorted by a person, who "

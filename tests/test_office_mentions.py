@@ -202,7 +202,7 @@ def test_a_suggestion_on_a_file_is_made_by_a_person_accepted_or_rejected(doc, mo
     monkeypatch.delenv("NOVA_COLLABORA_URL", raising=False)
     app = App(hub, dev=True)
     page = _page(app, f"/records/{ref}")[2].decode()
-    assert "The hub does not edit the file" in page and "I made this change" in page
+    assert "Nova does not edit the file" in page and "I made this change" in page
     assert "I made this change" not in _page(app, f"/records/{ref}", "jo")[2].decode()  # jo may only read it
 
     with pytest.raises(Denied):  # an agent never decides one, its own included

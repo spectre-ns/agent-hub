@@ -171,7 +171,7 @@ class Chat:
             raise NotFound("there is no such conversation")
         if c.get("busy") and self._stale(cid, c["busy"]):
             if self.db.chats.update({"_id": cid, "busy": c["busy"]}, {"$set": {"busy": None, "thinking": None}}):
-                self._add(cid, "agent", "My answer was cut off: the hub stopped while I was working on it. Please "
+                self._add(cid, "agent", "My answer was cut off: Nova stopped while I was working on it. Please "
                                         "ask again.", error=True)
             c = self.db.chats.get(cid)
         return self._out(c)
@@ -338,7 +338,7 @@ class Chat:
             else:  # a failure of the hub itself: the detail goes to the server's log
                 import traceback
                 traceback.print_exc()
-                why = "the hub could not finish it (an internal error, logged)"
+                why = "Nova could not finish it (an internal error, logged)"
             msg = self._add(cid, "agent", f"I can't answer this: {why}.", error=True,
                             thinking=thought.done("looped" if isinstance(exc, Looped) else "failed") if thought else None)
             try:

@@ -8,7 +8,7 @@ software. Made when the trial balance is made final, for a corporation the firm 
 Code works out the GIFI's Schedules 100 and 125 from the accounts' codes, Schedule 8 from the fixed-asset register
 (the undepreciated capital cost at the start from last year's figures, or entered on these), and Schedule 1, with a
 CSV and a PDF of them. A manager or partner reviews them and marks them ready, signed; what they cannot be ready with
-(a class with no opening UCC) is entered and they are worked out again. The hub files nothing with the CRA.
+(a class with no opening UCC) is entered and they are worked out again. Nova files nothing with the CRA.
 """
 
 [trigger]

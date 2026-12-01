@@ -3355,7 +3355,7 @@ class RecordPages:
         out.append(f"<div class='section'><h2>{heading}</h2>")
         if installed and not plan["needs_review"]:
             out.append("<p class='muted'>" + ("The practice runs this module as it is on disk: there is nothing to "
-                       "upgrade." if st["running"] else "Its files are the ones put into force, but this hub is not "
+                       "upgrade." if st["running"] else "Its files are the ones put into force, but this server is not "
                        "running its code.") + "</p>")
         else:
             out.append(self._module_changes_html(plan))

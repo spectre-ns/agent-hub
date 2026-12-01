@@ -271,8 +271,8 @@ class JourneyPages:
         n = r.get("attempt") or 1
         nth = self.ORDINALS[n - 1] if 0 < n <= len(self.ORDINALS) else f"answer {n}"
         who = (r.get("by") or {}).get("name") or "the agent"
-        why = "; ".join(r.get("problems") or []) or "it did not pass the hub's checks"
-        return (f'<span class="jr-refused muted small">The hub refused {e(who)}’s {e(nth)} answer at '
+        why = "; ".join(r.get("problems") or []) or "it did not pass Nova's checks"
+        return (f'<span class="jr-refused muted small">Nova refused {e(who)}’s {e(nth)} answer at '
                 f'{self._clock(r["at"], day)}: {e(why)}</span>')
 
     def _thought_html(self, t: dict, several: bool) -> str:

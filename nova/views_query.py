@@ -953,7 +953,7 @@ def records_numbers(hub, member, w: dict, ctx: dict | None = None) -> tuple[dict
     if not hub.may_read(member, rt.id):
         return empty(f"needs access to {hub.class_of(rt.id)} records"), []
     if not isinstance(hub.records, LocalRecordStore):
-        return empty("it is worked out in the hub's own record store, and this hub keeps its records elsewhere"), []
+        return empty("it is worked out in Nova's own record store, and this practice keeps its records elsewhere"), []
     try:
         cols = columns_of(hub.record_type, rt, w)
         node = expr.Parser(w["where"]).parse() if w.get("where") else None

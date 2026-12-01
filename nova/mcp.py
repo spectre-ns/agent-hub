@@ -757,9 +757,9 @@ def run_tool(hub, sid: str, member: dict, name: str, args: dict, *, ts: list[dic
                                    "reason": str(exc)[:300]})
         except Exception:  # noqa: BLE001 - the database is what failed: the call still gets an answer
             traceback.print_exc()
-        text = ("the hub was busy with other work and could not finish this call: look at the item or record "
+        text = ("Nova was busy with other work and could not finish this call: look at the item or record "
                 "before trying again" if busy else
-                "the hub could not finish this call (an internal error, logged): look at the item or record "
+                "Nova could not finish this call (an internal error, logged): look at the item or record "
                 "before trying again")
         return seq, {"content": [{"type": "text", "text": text}],
                      "structuredContent": {"error": "busy" if busy else "failed", "reason": text, "problems": []},

@@ -2,7 +2,7 @@ id = "crm-follow-up"
 title = "Follow up an interaction"
 summary = """An interaction whose follow-up date has come goes to its owner (the contact's or organisation's, else who
 logged it). An agent may draft the message; a person reads it and sends it, or follows up another way. A commercial
-message goes only to a contact whose consent to it holds (CASL): the hub refuses it otherwise, and the follow-up is
+message goes only to a contact whose consent to it holds (CASL): Nova refuses it otherwise, and the follow-up is
 then Not sent until its owner follows it up another way or says it is not needed."""
 record = "Interaction"
 
@@ -101,7 +101,7 @@ due = "2d"
 escalate_to = "relationship-manager"
 context = ["record:relationships", "who", "draft"]
 instructions = """Read the draft, change what needs changing, and choose how it went: send it by email (only to a
-contact whose consent to commercial messages holds: the hub checks, and a message it refuses comes back to you as
+contact whose consent to commercial messages holds: Nova checks, and a message it refuses comes back to you as
 Not sent), or say you followed up another way (a call, a visit), or that no follow-up is needed."""
 [[state.work.fields]]
 name = "subject"
@@ -188,7 +188,7 @@ persons_only = true
 due = "2d"
 escalate_to = "relationship-manager"
 context = ["record:relationships", "who", "send"]
-instructions = """The hub refused the follow-up email: the contact's consent to commercial messages does not hold, or
+instructions = """Nova refused the follow-up email: the contact's consent to commercial messages does not hold, or
 they have no email address. It was never queued, so the Outbox has no row for it: the reason is beside
 “Email the contact” above, and in the History. Follow them up another way (a call, a visit), or say that no
 follow-up is needed."""

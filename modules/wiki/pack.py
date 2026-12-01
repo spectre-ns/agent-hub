@@ -45,7 +45,7 @@ How this clinic works, for everyone who works here. Start with [[Onboarding]] if
     page("Onboarding", """
 Welcome. In your first week:
 
-1. Get your account and sign in to the hub with your own name.
+1. Get your account and sign in to Nova with your own name.
 2. Read and sign the controlled documents you work under (**Records → Controlled documents**).
 3. Shadow a colleague for one clinic.
 
@@ -78,7 +78,7 @@ Book a longer visit when the patient brings a list. ~~Double-booking~~ is not al
 """, home, labels=["booking"])
     hub.update_record(me, f"WikiPage/{booking['id']}", {"status": "needs-check"})  # a wiki owner checks it
     it = page("IT and systems", """
-Accounts, devices and backups. The hub keeps every record in one database; see [[Backups]].
+Accounts, devices and backups. Nova keeps every record in one database; see [[Backups]].
 """, labels=["it"])
     page("Backups", """
 A backup runs every night. To check one:

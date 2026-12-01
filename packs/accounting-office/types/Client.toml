@@ -41,7 +41,7 @@ name = "client_number"
 label = "Client number"
 type = "string"
 fact = true
-help = "Given by the hub when the client is made (TW- and four digits): on every letter, and how a client signs in to the portal"
+help = "Given by Nova when the client is made (TW- and four digits): on every letter, and how a client signs in to the portal"
 
 [[field]]
 name = "email"

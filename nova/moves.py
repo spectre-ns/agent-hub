@@ -372,7 +372,7 @@ class MovesMixin:
     def _who(self, names: dict, mid) -> str:
         if mid not in names:
             row = self.db.members.get(mid) if mid else None
-            names[mid] = (row or {}).get("name") or ("the hub" if not mid or ":" in str(mid) else "someone")
+            names[mid] = (row or {}).get("name") or ("Nova" if not mid or ":" in str(mid) else "someone")
         return names[mid]
 
     def _record_changes(self, viewer: dict, rt, ref: str) -> list[dict]:

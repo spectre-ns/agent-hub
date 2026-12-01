@@ -44,7 +44,7 @@ FORMATS = {
              "FHIR R4 JSON, the standard health records are exchanged in"),
     "ndjson": ("FHIR bulk data (.ndjson)", "application/fhir+ndjson", "ndjson",
                "One FHIR resource a line, as FHIR Bulk Data exports them"),
-    "json": ("JSON (for another system)", "application/json", "json", "The record as the hub keeps it"),
+    "json": ("JSON (for another system)", "application/json", "json", "The record as Nova keeps it"),
     "csv": ("CSV", "text/csv; charset=utf-8", "csv", "Plain rows and columns, for any spreadsheet"),
     "ods": ("Spreadsheet (.ods)", ODS, "ods", "Opens in LibreOffice, Excel or Google Sheets"),
     "odt": ("Document (.odt)", ODT, "odt", "Opens in LibreOffice, Word or Google Docs"),
@@ -751,9 +751,9 @@ def everything(hub, member, fmt: str = "ndjson") -> tuple[dict[str, bytes], dict
     """The whole hub, for a policy owner: one file per record type the owner may read (FHIR NDJSON for a FHIR type,
     JSON lines in the hub's own shape for the others; or ``csv``), and a manifest in the shape of a FHIR Bulk Data
     export's. Types the owner may not read are left out and counted."""
-    hub.require(member, "policy_owner", "practice:main", "export the whole hub (a bulk export)")
+    hub.require(member, "policy_owner", "practice:main", "export the whole practice (a bulk export)")
     if fmt not in ("ndjson", "csv"):
-        raise Invalid("the whole hub exports as ndjson or csv")
+        raise Invalid("the whole practice exports as ndjson or csv")
     files: dict[str, bytes] = {}
     output, left_out, refs = [], [], []
     for t, rt in hub.record_types().items():

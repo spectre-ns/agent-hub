@@ -72,7 +72,7 @@ class Bridge:
         except (BridgeError, OSError) as exc:
             if isinstance(msg, dict) and "id" in msg:
                 self.write({"jsonrpc": "2.0", "id": msg["id"],
-                            "error": {"code": -32603, "message": f"the hub did not answer: {exc}"}})
+                            "error": {"code": -32603, "message": f"Nova did not answer: {exc}"}})
             return
         for r in replies:
             if isinstance(msg, dict) and msg.get("method") == "initialize" and "result" in r:

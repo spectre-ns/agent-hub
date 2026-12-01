@@ -19,10 +19,10 @@ name = "Wiki"
 #  when it is due. A page links any record by its key or number ([[DOC-7]], [[SOP-014]]), and the link box offers
 #  records as well as pages.
 # 7: a page's Last checked is written by its signed check alone: no form offers it, and one typed is refused.
-version = "7"
-changes = """A page's Last checked is written by its check alone, beside the wiki owner's signature: the new-page and
-edit forms no longer offer it, a date given by hand or through the API is refused, and a page never checked shows
-none."""
+# 8: the demo's handbook calls the product Nova, not "the hub".
+version = "8"
+changes = """The demo's handbook calls the product Nova, not "the hub": Onboarding asks a new person to sign in to
+Nova, and IT and systems says Nova keeps every record in one database. Pages already made are not changed."""
 summary = "Pages of formatted text in spaces and trees, linked to records and work, checked for being out of date."
 shortcuts = ["WikiPage"]
 

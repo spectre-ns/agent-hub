@@ -913,7 +913,8 @@ class Portal:
             gone = [n for n in [u["file"], *(u.get("values") or {}), *(u.get("today") or [])]
                     if rt is not None and rt.field(n) is None]
             if rt is None or gone:
-                raise ValueError(f"[portal] uploads.{uid}: this hub's {u['type']} has no {', '.join(gone) or 'type'}")
+                raise ValueError(f"[portal] uploads.{uid}: this practice's {u['type']} has no "
+                                 f"{', '.join(gone) or 'type'}")
             if not schema.starts_workflow(rt, self._sent(rt, u, None, None)):
                 raise ValueError(f"[portal] uploads.{uid}: a {u['type']} sent with {u.get('values') or {}} starts no "
                                  f"workflow (its type's workflow when does not hold of it): nothing would read it")
@@ -1067,7 +1068,7 @@ class Portal:
             try:
                 wf, _ = self.hub.workflow(wid)
             except HubError as exc:
-                return f"{where}: {wid} is not an active workflow of this hub ({exc})"
+                return f"{where}: {wid} is not an active workflow of this practice ({exc})"
             if where == "over_limit.workflow":
                 problems = over_limit_problems(wf, self.cfg["over_limit"].get("input"))
                 if problems:

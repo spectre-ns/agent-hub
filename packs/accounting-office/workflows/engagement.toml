@@ -5,7 +5,7 @@ summary = """
 One service for one client for one year. A partner accepts it for the firm first, signed, on the engagement's page
 (or does not, and the work ends there); no letter goes out before. The documents agent then writes the engagement
 letter from the firm's terms and last year's engagement and sends it; the client signs it on the portal (or the office
-records a signature on paper). Once signed the hub opens the work (for a T1, the year's T1 return, which its own
+records a signature on paper). Once signed, Nova opens the work (for a T1, the year's T1 return, which its own
 workflow walks). When the work is done the engagement closes, and next year's is planned: it waits for its season on
 its own, then a partner accepts it again before its letter goes out. A letter not signed in two weeks goes to the
 office to chase; a client may decline on the engagement's page.

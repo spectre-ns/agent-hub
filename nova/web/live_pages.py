@@ -336,7 +336,7 @@ class LivePages:
                    f'class="primary">{yes}</button></form><form method="post" action="{base}/reject" '
                    f'class="inline">{nxt}<button class="secondary">Reject</button></form></div>')
         if by_hand:
-            head = (f'<p class="muted">Suggested change to {e(s["file"])}. The hub does not edit the file: a person '
+            head = (f'<p class="muted">Suggested change to {e(s["file"])}. Nova does not edit the file: a person '
                     f'who may change it makes this change in the document, then marks it made.</p>')
         else:
             head = '<p class="muted">Suggested change to the text, waiting for a person to accept it:</p>'

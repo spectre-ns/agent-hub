@@ -95,7 +95,7 @@ def _unmappable(rt, f: dict) -> str | None:
     """Why the hub, not an import, writes this field; None when an import may."""
     n = rt.number
     if n and f["name"] == n["field"] and not f.get("table"):
-        return f"{f['label']} is the {rt.label.lower()}'s own number, which the hub gives"
+        return f"{f['label']} is the {rt.label.lower()}'s own number, which Nova gives"
     if not f.get("table") and f["name"] in schema.stamped(rt):
         return f"{f['label']} is set by the move that stamps it"
     if f.get("by") == "workflow":
