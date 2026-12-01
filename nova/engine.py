@@ -2509,8 +2509,13 @@ class Engine:
                 m = self.hub.member(who)
             except Exception:  # noqa: BLE001
                 m = None
-            # a step with no role is that one person's own work (assign_to): theirs if they are an active person
-            if m and m["status"] == "active" and (step.role in m["roles"] if step.role else m["kind"] == "person"):
+            # a step with no role is that one person's own work (assign_to): theirs if they are an active person; one
+            # with a role goes to the member it names if they hold it, an agent only if it could take this work (a
+            # step for people only, or a decision a person signs, is never given to one): else it waits for the role
+            if m and m["status"] == "active" and (
+                    m["kind"] == "person" and (not step.role or step.role in m["roles"])
+                    or (step.role and m["kind"] == "agent"
+                        and self._agent_fits(m, step, self._agent_capability(step) or ""))):
                 assignee = m["id"]
         role, persons_only = step.role, bool(step.persons_only) or not step.role
         if run.get("record") and step.role and self.hub.restrictions.of_subject(
@@ -3012,29 +3017,41 @@ class Engine:
         ``eligibility`` that one run does not decide. The step is a task or a decision that is not for people only,
         not signed by a person, and (a decision) gives agents criteria; and an active agent with an active sponsor
         holds its role, may take on its risk, has its skill (or its prompt block's capability) and may read the
-        records the work reads. What a run adds (who did the work before, an earlier step's data, a directive of its
-        subject) may still keep an agent from one item of it. What the workflow's pages mark as work an agent may do."""
-        if step.kind not in ("task", "gate") or not step.agents_may or not step.role or step.assign_to:
-            return False  # no role: one person's own work (assign_to), which nobody takes in their place
+        records the work reads. A step that names its member (``assign_to``) is the same: an agent it names takes
+        the work when it fits so (``_route``); a step with no role is one person's own work, which no agent takes.
+        What a run adds (who did the work before, an earlier step's data, a directive of its subject) may still keep
+        an agent from one item of it. What the workflow's pages mark as work an agent may do."""
+        capability = self._agent_capability(step)
+        return bool(capability) and any(self._agent_fits(m, step, capability)
+                                        for m in self.hub.active_holders(step.role))
+
+    def _agent_capability(self, step) -> str | None:
+        """What an agent's profile must list to take this step's work (its skill, or its prompt block's capability),
+        or None when no agent may take the step whoever it is: not a task or decision, for people only, signed by a
+        person, a decision with no criteria for agents, or with no role (one person's own work, ``assign_to``)."""
+        if step.kind not in ("task", "gate") or not step.agents_may or not step.role:
+            return None
         if step.persons_only or (step.kind == "gate" and (step.signer == "person" or not step.agent_criteria)):
-            return False
-        capability = step.skill
+            return None
         if step.block:
             try:
-                capability = self.hub.block(step.block)[0].capability
+                return self.hub.block(step.block)[0].capability
             except Exception:  # noqa: BLE001 - a block not approved yet: no agent can be given it
-                return False
-        if not capability:
+                return None
+        return step.skill
+
+    def _agent_fits(self, m: dict, step, capability: str) -> bool:
+        """Whether this member is an agent that could take the step's work, as it stands now: it holds the role, its
+        risk is within what it may take on, its sponsor is active, it has the capability, and it may read the
+        records the work reads."""
+        if m["kind"] != "agent" or m.get("status") != "active" or step.role not in m["roles"]:
             return False
-        for m in self.hub.active_holders(step.role):
-            if m["kind"] != "agent" or RISK_ORDER[step.risk] > RISK_ORDER[m["profile"].get("max_risk", "low")]:
-                continue
-            sponsor = self.hub.db.members.get(m["sponsor"]) if m.get("sponsor") else None
-            if (sponsor and sponsor.get("status") == "active" and capability in m["profile"].get("skills", [])
+        if RISK_ORDER[step.risk] > RISK_ORDER[m["profile"].get("max_risk", "low")]:
+            return False
+        sponsor = self.hub.db.members.get(m["sponsor"]) if m.get("sponsor") else None
+        return bool(sponsor and sponsor.get("status") == "active" and capability in m["profile"].get("skills", [])
                     and all(self.hub.can(m, "reader", f"data_class:{c[7:]}") for c in step.context
-                            if c.startswith("record:"))):  # and it may read the records the work reads
-                return True
-        return False
+                            if c.startswith("record:")))  # and it may read the records the work reads
 
     def _holders(self, role: str) -> list[str]:
         return [s.split(":", 1)[1] for (_, _, s) in self.hub.authz.read(obj=f"role:{role}", relation="assignee")]
