@@ -665,7 +665,8 @@ A card in a state no column names is under a last column, "Other" (not a place t
 column, and a board grouped by a lifecycle or a choice names only states or values it has; any other board's columns
 are whatever its records hold. With `wip`, a column's header says how many of how many ("2 of 3"); over the limit it
 says "4 of 3" and "Over the limit", and the column is marked. The limit is said, never enforced: a card is still
-dragged into a full column.
+dragged into a full column. On a board with `lanes`, the columns are the same in every row, and a column's limit counts
+its cards over all the rows: it is said once, in a head above the rows ("5 of 3"), and each row says only how many it holds.
 
 **Manual order.** A string field with `rank = true` keeps a record's place in an order people arrange by dragging (a
 type has one; it is not required, and a record made without a place comes last; `show = false` keeps it off the
@@ -791,7 +792,8 @@ label = "Urgent"
 where = "record.priority == 'urgent'"
 ```
 
-A chip's `where` is a condition as a widget's own is (over `record`, `row` and `today`). The chips switched on combine
+A chip's `where` is a condition as a widget's own is (over `record`, `row` and `today`, and `me`: the reader's own id, so
+`record.assignee == me` is a "Mine" chip that is each reader's own). The chips switched on combine
 with AND, and with the widget's own `where`: the board shows the records every one of them holds for. Which are on is
 in the page's address (`/views/requests?quick1=0,1`: `quick` and the board's place among the view's widgets from 1,
 then the chips' places from 0), so a filtered board can be bookmarked and sent; the chips are plain links. A board has

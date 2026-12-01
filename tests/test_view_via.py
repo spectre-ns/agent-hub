@@ -276,6 +276,51 @@ def test_me_is_refused_where_nothing_is_reading_and_has_no_fields(hub):
     viewmod.parse(src.replace("me.name", "me"), hub)  # but a view's own condition may say it
 
 
+MINE_BOARD = '''id = "my-board"
+title = "My board"
+
+[[widget]]
+kind = "board"
+type = "Engagement"
+group_by = "status"
+columns = ["title"]
+
+[[widget.quick]]
+label = "Mine"
+where = "record.assignee == me"
+
+[[widget.quick]]
+label = "Not mine"
+where = "record.assignee != me"
+'''
+
+
+def test_a_quick_filter_may_say_me_and_is_the_reader_s_own(hub, server):
+    _types(hub)
+    _work(hub)
+    _view(hub, MINE_BOARD)
+    titles = lambda w: sorted(r["title"] for rows in w["groups"].values() for r in rows)  # noqa: E731
+    for who, mine in (("dr-amara", ["Audit the Okafor books", "File the Okafor return"]),
+                      ("dr-liam", ["Plan the Okafor year", "Review the Fraser lease"])):
+        v = hub.view("my-board")
+        got = viewmod.compute(hub, M(hub, who), v, quick={1: [0]})[0]
+        assert titles(got) == mine and got["quick_on"] == [0]
+        other = viewmod.compute(hub, M(hub, who), v, quick={1: [1]})[0]
+        assert not set(titles(other)) & set(mine) and len(titles(other)) == 2
+        assert len(titles(viewmod.compute(hub, M(hub, who), v)[0])) == 4  # no chip on: all four
+    # the page: the chip is a link, and what it keeps is the reader's own
+    amara = _page(server, hub, "dr-amara", "/views/my-board?quick1=0")
+    assert "Audit the Okafor books" in amara and "File the Okafor return" in amara
+    assert "Plan the Okafor year" not in amara and "Review the Fraser lease" not in amara
+    liam = _page(server, hub, "dr-liam", "/views/my-board?quick1=0")
+    assert "Plan the Okafor year" in liam and "Audit the Okafor books" not in liam
+    # me has no fields here too
+    with pytest.raises(DefinitionError) as exc:
+        viewmod.parse(MINE_BOARD.replace('record.assignee != me', 'record.title == me.name'), hub)
+    assert any("me is the member looking at the view, as their id (record.assignee == me): it has no fields" in p
+               for p in exc.value.problems), exc.value.problems
+
+
 # ---------------------------------------------------------------------------------------------------------- the fix
 def test_a_reference_in_a_view_s_condition_is_the_record_it_names_however_it_is_written(hub, server):
     _types(hub)

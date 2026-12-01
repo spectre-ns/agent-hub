@@ -135,3 +135,76 @@ def test_a_workflow_names_a_type_and_a_reference_field_it_has(hub):
         hub.propose_workflow(rana, task, "bad")
     assert any("for_each over linked records is for automations and waits" in p for p in exc.value.problems)
 
+
+
+WAIT_ALL = '''id = "wait-parcels"
+title = "Wait for the parcels"
+record = "Crate"
+[trigger]
+starters = ["physician"]
+[start]
+to = "sealing"
+[[state]]
+id = "sealing"
+[[state.work]]
+id = "all-marked"
+title = "Wait until every parcel is marked"
+kind = "wait"
+for_each = "{{linked.Parcel.crate}}"
+until = "each_record.mark == 'checked'"
+[[edge]]
+id = "sealed"
+from = "sealing"
+to = "sealed"
+[[state]]
+id = "sealed"
+'''
+
+
+def _wait(hub, crate):
+    amara = M(hub, "dr-amara")
+    hub.approve_workflow(amara, "wait-parcels", hub.propose_workflow(M(hub, "rana"), WAIT_ALL, "wait")["version"])
+    return hub.engine.start(amara, "wait-parcels", record=crate)["id"]
+
+
+def _mark(hub, ref):
+    hub.update_record(M(hub, "dr-amara"), ref, {"mark": "checked"})
+
+
+def test_a_wait_over_linked_records_waits_until_every_one_holds_and_sees_one_added_meanwhile(hub):
+    _types(hub)
+    crate, (a, b, c), stray = _crate(hub, ["a", "b", "c"], other=1)
+    run = _wait(hub, crate)
+    step = lambda: hub.engine.run(run)["steps"]["all-marked"]["state"]  # noqa: E731
+    assert step() == "waiting"
+    _mark(hub, a)
+    _mark(hub, b)
+    assert step() == "waiting"  # the third is not marked
+    amara = M(hub, "dr-amara")
+    d = f"Parcel/{hub.create_record(amara, 'Parcel', {'name': 'd', 'crate': {'reference': crate}})['id']}"
+    _mark(hub, c)
+    assert step() == "waiting"  # one named the crate while it waited, and it is waited for too
+    _mark(hub, d)
+    done = hub.engine.run(run)
+    assert done["steps"]["all-marked"]["state"] == "done" and done["status"] == "completed"
+    assert sorted(done["ctx"]["all-marked"]["waited_for"]) == sorted([a, b, c, d])  # not the other crate's parcel
+    assert "mark" not in hub.records.read(*stray[0].split("/"))
+
+
+def test_a_wait_over_no_linked_records_is_over_at_once(hub):
+    _types(hub)
+    crate, _, _ = _crate(hub, [])
+    done = hub.engine.run(_wait(hub, crate))
+    assert done["status"] == "completed" and done["ctx"]["all-marked"]["waited_for"] == []
+
+
+def test_a_wait_over_more_than_the_cap_fails_in_words_and_asks_for_a_person(hub, monkeypatch):
+    _types(hub)
+    monkeypatch.setattr(wfmod, "MAX_EACH", 3)
+    crate, made, _ = _crate(hub, ["a", "b", "c", "d"])
+    run = hub.engine.run(_wait(hub, crate))
+    step = run["steps"]["all-marked"]
+    assert step["state"] == "failed"
+    assert step["error"] == (f"for_each: more than 3 parcels name {crate} in crate; a step goes through 3 records "
+                             f"at most, so narrow them first")
+    assert run["status"] != "completed"
