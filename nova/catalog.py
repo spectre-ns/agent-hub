@@ -708,14 +708,24 @@ class CatalogMixin:
         elif not code.get("key_code"):
             out.append(f"key.from: {target.label}'s {kf['code']} is not marked key_code = true: say which field holds "
                        f"the code that starts a key")
-        mine = self.db.records.find_one({"type": rt.id, "key": {"$type": "string"}}, fields=["key", "data"])
-        if mine and not out:
-            ref = self.resolve_ref(schema.ref_of(schema.first(mine["data"], kf["path"])))
-            scope = self.records.read(*ref.split("/", 1)) if ref else None
-            now = schema.first(scope, target.field(kf["code"])["path"]) if scope else None
-            if now and mine["key"].rsplit("-", 1)[0] != now:
-                out.append(f"key.from: its records are keyed {mine['key'].rsplit('-', 1)[0]} ({mine['key']}), not by "
-                           f"the code of the {target.label.lower()} they point at: a type keeps how its records are keyed")
+        if not out:
+            # every keyed record, not one of them: one group for each scope record they point at and the code
+            # their keys start with (one pass inside the database, a read for each scope, never a read of each record)
+            groups = self.db.records.aggregate([
+                {"$match": {"type": rt.id, "key": {"$type": "string"}}},
+                {"$group": {"_id": {"scope": f"$data.{kf['path']}",
+                                    "code": {"$arrayElemAt": [{"$split": ["$key", "-"]}, 0]}},
+                            "key": {"$min": "$key"}}},
+                {"$sort": {"key": 1}}])
+            for g in groups:
+                ref = self.resolve_ref(schema.ref_of(g["_id"].get("scope")))
+                scope = self.records.read(*ref.split("/", 1)) if ref else None
+                now = schema.first(scope, target.field(kf["code"])["path"]) if scope else None
+                if now and g["_id"]["code"] != now:
+                    out.append(f"key.from: its records are keyed {g['_id']['code']} ({g['key']}), not by "
+                               f"the code of the {target.label.lower()} they point at: a type keeps how its records "
+                               f"are keyed")
+                    break
         return out
 
     def check_type(self, rt: schema.RecordType) -> list[str]:

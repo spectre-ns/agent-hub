@@ -15727,3 +15727,175 @@ def test_a_record_moved_to_a_scope_with_another_code_and_workflow_is_keyed_anew_
     assert hub.find_key(amara, "ACM-1") == {"key": "BIR-3", "ref": ref, "was": "ACM-1"}
     assert hub.db.counters.get("key:BIR")["n"] == 3 and hub.track.verify()["ok"]
     assert hub.key_of(other) == "BIR-1"
+
+
+def test_a_move_and_a_change_of_scope_in_one_write_are_judged_on_the_workflow_it_follows_and_placed_in_the_new_one(hub, monkeypatch):
+    """Rule: a write that moves a record and also points it at a scope that chooses another workflow is one write and
+    one transaction: the move is judged on the workflow the record follows when the write starts (its moves, its
+    checks), its open run is stopped (not advanced), and the new workflow starts where the record ended up, in the
+    state the move gave it. The new workflow having no state for it refuses the whole write, in words; a move only
+    the new workflow has is refused as the old one refuses it."""
+    _engagements(hub)
+    amara = {"id": "hub", "kind": "automation", "name": "Nova"}  # only a workflow (or its automation) moves by its edges
+    plain, strict = _client(hub, "Acme", "engagement-simple", "ACM"), _client(hub, "Birch", "engagement-review", "BIR")
+    ref = _audit(hub, "Moving", plain)
+    status = lambda r: hub.records.read(*r.split("/"))["status"]  # noqa: E731
+    first = hub.db.runs.find_one({"record": ref, "status": "running"})["id"]
+    version = hub.record_version(ref)
+
+    def untouched():
+        assert status(ref) == "todo" and hub.record_version(ref) == version and hub.key_of(ref) == "ACM-1"
+        assert hub.db.records.get(ref)["workflow"] == "engagement-simple" and _running(hub, ref) == "engagement-simple"
+        assert hub.db.runs.get(first)["status"] == "running" and not hub.db.events.exists({"action": "record.handed_over"})
+
+    with pytest.raises(Invalid, match="does not move from 'todo' to 'review'"):  # a move the old workflow has not
+        hub.update_record(amara, ref, {"client": strict, "status": "review"})
+    untouched()
+    real = hub._scope_followed  # the last thing the write does, after the move, the run and the hand-over
+    monkeypatch.setattr(hub, "_scope_followed", lambda *a, **k: (_ for _ in ()).throw(Invalid("fails at the end")))
+    with pytest.raises(Invalid, match="fails at the end"):
+        hub.update_record(amara, ref, {"client": strict, "status": "doing"})
+    monkeypatch.setattr(hub, "_scope_followed", real)
+    untouched()
+    followed = []  # the old workflow's run is not walked on by the move: the hand-over stops it, whatever it waited for
+    real_follow = hub._owner_follows_move
+    monkeypatch.setattr(hub, "_owner_follows_move", lambda *a, **k: followed.append(a[1]) or real_follow(*a, **k))
+    hub.update_record(amara, ref, {"client": strict, "status": "doing"})
+    assert followed == [] and status(ref) == "doing" and hub.record_version(ref) == version + 1
+    assert hub.db.runs.get(first)["status"] == "cancelled" and _running(hub, ref) == "engagement-review"
+    assert hub.db.runs.find_one({"record": ref, "status": "running"})["steps"]["finish"]["state"] == "active"
+    assert _moves_of(hub, ref) == {"doing", "review", "done"} and hub.db.records.get(ref)["workflow"] == "engagement-review"
+    (handed,) = hub.db.events.find({"action": "record.handed_over"})
+    assert handed["data"] == {"from": "engagement-simple", "to": "engagement-review"}
+    assert hub.db.runs.count({"record": ref, "workflow_id": "engagement-simple"}) == 1  # not walked on, not started again
+
+    again = _audit(hub, "Back", strict)  # in review, where the simple workflow has no state
+    _do(hub, again, "begin")
+    _do(hub, again, "finish")
+    with pytest.raises(Invalid, match="Simple engagement has no “In review” state, where this audit is now"):
+        hub.update_record(amara, again, {"client": plain})
+    assert _running(hub, again) == "engagement-review"
+    hub.update_record(amara, again, {"client": plain, "status": "done"})  # the move the review workflow has: done
+    assert status(again) == "done" and hub.db.records.get(again)["workflow"] == "engagement-simple"
+    assert hub.db.runs.count({"record": again, "status": "running"}) == 0 and hub.track.verify()["ok"]
+    moves = _audit(hub, "Moves alone", plain)  # a move with no change of scope is followed by its workflow as ever
+    _do(hub, moves, "begin")
+    assert moves in followed and _running(hub, moves) == "engagement-simple"
+
+
+def test_a_code_is_claimed_by_the_one_record_that_holds_it_and_two_writes_racing_for_it_never_both_win(hub, monkeypatch):
+    """Rule: the counter ``key:<code>`` is the claim, inserted naming the record that holds the code
+    (``Hub._claim_code``), so what guards a code is the claim and not the read before it: two writes of one new code
+    at once (threads, rounds of them) leave exactly one holder and refuse the other in the usual words
+    ("already has the code"), never with a raw error; with the read before it blinded the claim alone refuses; a
+    holder that gives its code up (changes it) frees it; a write that keeps its code writes nothing to its claim."""
+    import threading
+    amara, _web, _ops = _keyed(hub)
+    won, lost = [], []
+    for n in range(5):
+        code = f"RACE{n}"
+        gate, outcome = threading.Barrier(2), {}
+
+        def write(name, code=code, gate=gate, outcome=outcome):
+            gate.wait()
+            try:
+                outcome[name] = hub.create_record(amara, "Client", {"name": name, "code": code})
+            except Invalid as exc:
+                outcome[name] = exc
+        threads = [threading.Thread(target=write, args=(who,)) for who in ("Left", "Right")]
+        [t.start() for t in threads]
+        [t.join(30) for t in threads]
+        made = [v for v in outcome.values() if isinstance(v, dict)]
+        refused = [v for v in outcome.values() if isinstance(v, Invalid)]
+        assert len(made) == 1 and len(refused) == 1, outcome
+        assert refused[0].problems == [f"Code: the client {made[0]['name']} already has the code {code}"], refused[0].problems
+        assert hub.db.counters.get(f"key:{code}") == {"_id": f"key:{code}", "n": 0, "holder": f"Client/{made[0]['id']}"}
+        assert [r["name"] for r in hub.db.records.find({"type": "Client", "data.code": code}, fields=["data"])
+                for r in [r["data"]]] == [made[0]["name"]]
+        won.append(made[0])
+    assert len(won) == 5 and hub.track.verify()["ok"]
+
+    first = won[0]  # the read before the claim missing it: the claim is what refuses
+    monkeypatch.setattr(hub, "code_holder", lambda code, skip=None: None)
+    with pytest.raises(Invalid) as exc:
+        hub.create_record(amara, "Client", {"name": "Late", "code": "RACE0"})
+    assert exc.value.problems == [f"Code: the client {first['name']} already has the code RACE0"]
+    other = hub.create_record(amara, "Client", {"name": "Other", "code": "FREE"})
+    with pytest.raises(Invalid, match="cannot have that code"):
+        hub.update_record(amara, f"Client/{other['id']}", {"code": "RACE0"})
+    assert hub.records.read("Client", other["id"])["code"] == "FREE" and hub.db.counters.get("key:FREE")["holder"] == f"Client/{other['id']}"
+    assert hub.db.counters.get("key:RACE0")["holder"] == f"Client/{first['id']}"
+    before = hub.db.counters.get("key:RACE0")
+    hub.update_record(amara, f"Client/{first['id']}", {"name": "Renamed"})  # keeps its code: its claim is as it was
+    assert hub.db.counters.get("key:RACE0") == before
+    hub.update_record(amara, f"Client/{first['id']}", {"code": "MOVED"})  # gives its code up: another may have it
+    assert hub.db.counters.get("key:RACE0") is None and hub.db.counters.get("key:MOVED")["holder"] == f"Client/{first['id']}"
+    hub.update_record(amara, f"Client/{other['id']}", {"code": "RACE0"})
+    assert hub.db.counters.get("key:RACE0")["holder"] == f"Client/{other['id']}" and hub.db.counters.get("key:FREE") is None
+    old = hub.db.counters.get("key:MOVED")  # a claim made before claims named a holder is given one by its holder's write
+    hub.db.counters.update({"_id": "key:MOVED"}, {"$unset": {"holder": ""}})
+    hub.update_record(amara, f"Client/{first['id']}", {"name": "Renamed again"})
+    assert hub.db.counters.get("key:MOVED") == old
+
+
+def test_a_type_keeps_how_its_records_are_keyed_whichever_of_its_records_shows_it(hub):
+    """Rule: a type keyed from a record (``key = { from = ... }``) is refused when any record already keyed another
+    way is not keyed by the code of the record it points at (``catalog._key_from_problems`` groups them by the record
+    they point at and the code their keys start with, in the database, never judging by the first one it finds): one
+    whose scope is none (the first, here) does not hide another that is keyed otherwise."""
+    _in_force(hub, CLIENT_CODED)
+    amara = M(hub, "dr-amara")
+    web = f"Client/{hub.create_record(amara, 'Client', {'name': 'Acme', 'code': 'WEB'})['id']}"
+    own = 'id = "Job"\ndata_class = "clinical"\nkey = "JOB"\n[[field]]\nname = "title"\n' \
+          '[[field]]\nname = "client"\ntype = "reference"\ntarget = "Client"\n'
+    _in_force(hub, own)
+    none = hub.create_record(amara, "Job", {"title": "Loose"})
+    tied = hub.create_record(amara, "Job", {"title": "Tied", "client": {"reference": web}})
+    assert (none["meta"]["key"], tied["meta"]["key"]) == ("JOB-1", "JOB-2")
+    from_client = own.replace('key = "JOB"', 'key = { from = "client.code" }').replace(
+        'target = "Client"\n', 'target = "Client"\nrequired = true\n')
+    with pytest.raises(Invalid) as e:
+        _in_force(hub, from_client)
+    assert any("key.from: its records are keyed JOB (JOB-2), not by the code of the client they point at: a type "
+               "keeps how its records are keyed" in p for p in e.value.problems), e.value.problems
+    assert hub.record_type("Job").key == "JOB"
+    hub.update_record(amara, f"Job/{tied['id']}", {"client": None})  # nothing keyed otherwise points at a code now
+    hub.db.records.delete({"_id": f"Job/{tied['id']}"})
+    _in_force(hub, from_client)
+    assert hub.record_type("Job").key_from is not None
+
+
+def test_a_write_that_does_not_change_its_scope_or_the_choice_made_there_reads_nothing_of_it(hub, monkeypatch):
+    """Rule: ``Hub._handing_over`` and ``Hub._chosen_workflow`` read the scope record only for a type whose workflow a
+    scope chooses and a write that points the record at another scope (or makes it), and ``Hub._scope_followed``
+    looks for the records following a scope only when its choice field changed: any other write to either costs
+    them no query, and a type with no ``workflow.from`` costs them none at all."""
+    amara = M(hub, "dr-amara")
+    _in_force(hub, CLIENT_CODED)
+    plain = hub.create_record(amara, "Client", {"name": "Plain", "code": "PLN"})
+    calls = []
+
+    def spy(owner, name):
+        real = getattr(owner, name)
+        monkeypatch.setattr(owner, name, lambda *a, **k: calls.append(name) or real(*a, **k))
+    for owner, name in ((hub, "_chosen_workflow"), (hub.db.links, "find")):
+        spy(owner, name)
+    rt = hub.record_type("Client")
+    assert hub._handing_over(rt, plain, plain) is None and calls == []  # no scope: it asks nothing
+    assert hub._chosen_workflow(rt, plain) is None and calls == ["_chosen_workflow"]  # and answers at once
+    calls.clear()
+    hub.update_record(amara, f"Client/{plain['id']}", {"name": "Plain, renamed", "workflow": "engagement-simple"})
+    assert calls == []  # no type has a workflow chosen by a client yet: nothing follows the field it changed
+
+    _engagements(hub)  # a type whose workflow its client chooses, and clients that are its scope
+    strict, loose = _client(hub, "Birch", "engagement-review", "BIR"), _client(hub, "Cedar", "engagement-simple", "CED")
+    ref = _audit(hub, "Year end", strict)
+    calls.clear()
+    hub.update_record(amara, ref, {"title": "Year end, renamed", "notes": "more"})  # the same scope
+    hub.update_record(amara, strict, {"name": "Birch Ltd"})  # a scope whose choice is as it was
+    assert calls == [], calls
+    hub.update_record(amara, ref, {"client": loose})  # another scope: read, and handed over
+    assert "_chosen_workflow" in calls and _running(hub, ref) == "engagement-simple"
+    calls.clear()
+    hub.update_record(amara, strict, {"workflow": "engagement-simple"})  # the choice it makes changed: its records looked for
+    assert "find" in calls
