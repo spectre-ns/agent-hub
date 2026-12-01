@@ -398,6 +398,16 @@ margin:0;padding:8px 12px;background:var(--raised);border-radius:3px;box-shadow:
 .drag-ghost{position:fixed;z-index:100;pointer-events:none;margin:0;opacity:.9;box-shadow:var(--shadow-overlay);transform:rotate(2deg)}
 .touch-dragging,.touch-dragging *{user-select:none;-webkit-user-select:none}
 @media (prefers-reduced-motion:reduce){.board .col{transition:none}.drag-ghost{transform:none}}
+/* a list or board in manual order: a row is dragged to a place (a section of a list, or the column of a card) */
+[data-ranked] [data-place][draggable=true]{cursor:grab}
+.rank-sec{margin:0 0 16px}.rank-h{font-size:14px;margin:12px 0 4px}
+.rank-items:empty{min-height:34px;border:1px dashed var(--border);border-radius:3px}
+.rank-items:empty::before{content:"Drop a row here";display:block;padding:6px 8px;color:var(--subtle);font-size:12px}
+[data-ranked] .rank-row.dragging{opacity:.5}
+[data-ranked] .rank-row.pending{opacity:.6;pointer-events:none}
+[data-ranked] .place-before{box-shadow:0 -2px 0 0 var(--brand)}
+[data-ranked] .place-after{box-shadow:0 2px 0 0 var(--brand)}
+[data-ranked] [data-slot].drop-over{background:var(--selected-bg)}
 /* a form in a dialog over the page (Create, and a move that asks for fields) */
 dialog.form-modal{width:min(720px,calc(100vw - 32px));max-height:calc(100vh - 64px);padding:0;border:0;border-radius:3px;
 background:var(--raised);color:var(--fg);box-shadow:var(--shadow-overlay,var(--shadow-raised))}
@@ -3105,6 +3115,183 @@ function boards(modal) {
   document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && press) endPress(); });
 }
 
+// A list or board in manual order (``order = "rank"``): a row or card is dragged to a place, and the server writes
+// its place beside the two it was dropped between (POST /records/<Type>/<id>/place: only the dragged record
+// changes; a list split into sections also sets the section's field in the same write). The row waits in its new
+// place, marked as moving, until the server accepts it, and the area is then redrawn from the server. A refusal
+// puts it back and says why in the dialog. A board's card is placed only within its own column (to another column
+// it is moved, which ``boards`` does). Mouse: native drag and drop; touch and pen: press and hold, then drag a
+// list's row; keyboard: Alt with the up or down arrow on a row.
+function ranked(modal) {
+  const live = el("div", { class: "visually-hidden", role: "status", "aria-live": "polite" });
+  document.body.appendChild(live);
+  let drag = null;
+  const area = (n) => n && n.closest && n.closest("[data-ranked]");
+  const cfgOf = (a) => { try { return JSON.parse(a.dataset.ranked || "{}"); } catch (e) { return {}; } };
+  const itemsOf = (slot, but) => [...slot.querySelectorAll("[data-place]")].filter((x) => x !== but);
+  function where(card, y, node) {  // the slot and the row it would go before (null: last), under a point
+    const a = area(card), slot = node && node.closest && node.closest("[data-slot]");
+    if (!a || !slot || area(slot) !== a) return null;
+    if (cfgOf(a).kind === "board" && !slot.contains(card)) return null;
+    const items = itemsOf(slot, card);
+    const next = items.find((it) => { const r = it.getBoundingClientRect(); return y < r.top + r.height / 2; }) || null;
+    return { slot, next, items };
+  }
+  function clear(a) {
+    a.querySelectorAll(".place-before,.place-after,.drop-over").forEach((x) => x.classList.remove("place-before", "place-after", "drop-over"));
+  }
+  function show(card, w) {
+    const a = area(card);
+    clear(a);
+    if (!w) return;
+    w.slot.classList.add("drop-over");
+    if (w.next) w.next.classList.add("place-before");
+    else if (w.items.length) w.items[w.items.length - 1].classList.add("place-after");
+  }
+  function redraw(text) {
+    const doc = new DOMParser().parseFromString(text, "text/html");
+    const fresh = doc.querySelectorAll("main [data-ranked]"), mine = document.querySelectorAll("main [data-ranked]");
+    if (fresh.length !== mine.length) return false;
+    mine.forEach((b, i) => b.replaceWith(document.adoptNode(fresh[i])));
+    return true;
+  }
+  async function place(card, w, viaKeys) {
+    const a = area(card), cfg = cfgOf(a);
+    const at = w.next ? w.items.indexOf(w.next) : w.items.length;
+    const prev = w.items[at - 1], all = itemsOf(w.slot);
+    if (w.slot.contains(card) && all[all.indexOf(card) + 1] === (w.next || undefined)) return;  // where it is
+    const from = card.parentNode, next = card.nextSibling;
+    const host = w.slot.querySelector("[data-items]") || w.slot;
+    host.insertBefore(card, w.next);
+    card.classList.add("pending"); card.setAttribute("aria-busy", "true");
+    live.textContent = "Placing…";
+    const data = new URLSearchParams();
+    if (prev) data.set("after", prev.dataset.place);
+    if (w.next) data.set("before", w.next.dataset.place);
+    data.set("rank", cfg.rank || "");
+    if (cfg.sections) { data.set("sections", cfg.sections); data.set("section", w.slot.dataset.section || ""); }
+    data.set("_version", card.dataset.version || "");
+    data.set("_back", location.pathname + location.search);
+    let res = null, text = "";
+    try {
+      res = await fetch("/records/" + card.dataset.place + "/place", { method: "POST", body: data, credentials: "same-origin" });
+      text = await res.text();
+    } catch (e) { res = null; }
+    if (res && res.ok) {
+      const url = new URL(res.url, location.href);
+      if (url.pathname !== location.pathname) { location.href = res.url; return; }
+      if (!redraw(text)) { location.reload(); return; }
+      live.textContent = "Placed.";
+      const again = document.querySelector('[data-place="' + CSS.escape(card.dataset.place) + '"]');
+      if (again && viaKeys) (again.querySelector("a") || again).focus();
+      return;
+    }
+    from.insertBefore(card, next);  // refused, or no answer: back where it was, and why
+    card.classList.remove("pending"); card.removeAttribute("aria-busy");
+    live.textContent = "Not placed.";
+    if (!res) { location.reload(); return; }
+    const got = modal.extract(text);
+    modal.show(got.html || "<p>That did not work.</p>", "Not placed", true, true);
+    try {
+      const now = await fetch(location.href, { credentials: "same-origin" });
+      if (now.ok) redraw(await now.text());
+    } catch (e) { /* the page stays as it was drawn */ }
+  }
+  // ---- mouse
+  document.addEventListener("dragstart", (ev) => {
+    const card = ev.target.closest && ev.target.closest("[data-ranked] [data-place][draggable=true]");
+    if (!card) return;
+    drag = card;
+    ev.dataTransfer.effectAllowed = "move";
+    ev.dataTransfer.setData("text/plain", card.dataset.place);
+    requestAnimationFrame(() => card.classList.add("dragging"));
+  });
+  const card_off = (c) => c.classList.remove("dragging");
+  document.addEventListener("dragend", () => { if (drag) { card_off(drag); show(drag, null); } drag = null; });
+  document.addEventListener("dragover", (ev) => {
+    const w = drag && where(drag, ev.clientY, ev.target);
+    if (!w) { if (drag) show(drag, null); return; }
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = "move";
+    show(drag, w);
+  });
+  document.addEventListener("drop", (ev) => {
+    const w = drag && where(drag, ev.clientY, ev.target);
+    if (!w) return;
+    ev.preventDefault();
+    const card = drag;
+    card_off(card); show(card, null); drag = null;
+    place(card, w, false);
+  });
+  // ---- touch and pen: press and hold a list's row, then drag a copy of it
+  let press = null;
+  function endPress() {
+    if (!press) return;
+    clearTimeout(press.timer);
+    if (press.ghost) press.ghost.remove();
+    if (press.on) { press.card.classList.remove("dragging"); show(press.card, null); document.documentElement.classList.remove("touch-dragging"); }
+    press = null;
+  }
+  document.addEventListener("pointerdown", (ev) => {
+    if (ev.pointerType === "mouse" || press) return;
+    const card = ev.target.closest && ev.target.closest("[data-ranked] [data-place]");
+    if (!card || card.dataset.moves || ev.target.closest("a,button,select,input")) return;
+    press = { card, x: ev.clientX, y: ev.clientY, on: false, ghost: null, id: ev.pointerId };
+    press.timer = setTimeout(() => {
+      if (!press) return;
+      press.on = true;
+      const r = card.getBoundingClientRect();
+      press.dx = press.x - r.left; press.dy = press.y - r.top;
+      press.ghost = card.cloneNode(true);
+      press.ghost.classList.add("drag-ghost");
+      press.ghost.removeAttribute("data-place");
+      press.ghost.setAttribute("aria-hidden", "true");
+      Object.assign(press.ghost.style, { width: r.width + "px", left: r.left + "px", top: r.top + "px" });
+      document.body.appendChild(press.ghost);
+      document.documentElement.classList.add("touch-dragging");
+      card.classList.add("dragging");
+      if (navigator.vibrate) navigator.vibrate(10);
+    }, 350);
+  });
+  const under = (x, y) => where(press.card, y, document.elementFromPoint(x, y));
+  document.addEventListener("pointermove", (ev) => {
+    if (!press || ev.pointerId !== press.id) return;
+    if (!press.on) {
+      if (Math.abs(ev.clientX - press.x) > 8 || Math.abs(ev.clientY - press.y) > 8) endPress();
+      return;
+    }
+    press.ghost.style.left = ev.clientX - press.dx + "px";
+    press.ghost.style.top = ev.clientY - press.dy + "px";
+    show(press.card, under(ev.clientX, ev.clientY));
+  });
+  document.addEventListener("touchmove", (ev) => { if (press && press.on) ev.preventDefault(); }, { passive: false });
+  document.addEventListener("pointerup", (ev) => {
+    if (!press || ev.pointerId !== press.id) return;
+    const was = press.on, card = press.card, w = was ? under(ev.clientX, ev.clientY) : null;
+    endPress();
+    if (was) {
+      const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+      document.addEventListener("click", stop, { capture: true, once: true });
+      setTimeout(() => document.removeEventListener("click", stop, { capture: true }), 400);
+    }
+    if (w) place(card, w, false);
+  });
+  document.addEventListener("pointercancel", endPress);
+  document.addEventListener("contextmenu", (ev) => { if (press && press.on) ev.preventDefault(); });
+  // ---- keyboard: Alt and the up or down arrow on a row puts it one place up or down in its section
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && press) { endPress(); return; }
+    if (!ev.altKey || (ev.key !== "ArrowUp" && ev.key !== "ArrowDown")) return;
+    const card = ev.target.closest && ev.target.closest("[data-ranked] [data-place][draggable=true]");
+    if (!card) return;
+    const slot = card.closest("[data-slot]"), all = itemsOf(slot), i = all.indexOf(card);
+    const next = ev.key === "ArrowUp" ? all[i - 1] : all[i + 2];
+    if ((ev.key === "ArrowUp" && i === 0) || (ev.key === "ArrowDown" && i === all.length - 1)) return;
+    ev.preventDefault();
+    place(card, { slot, next: next || null, items: itemsOf(slot, card) }, true);
+  });
+}
+
 // The parts of a record's page that keep themselves current while something is going on that no one here is doing:
 // what its latest move set going (#activity, RecordWork._activity_html) and its History (#journey,
 // JourneyPages._journey_html). Each says where it alone is fetched from (data-live). It is fetched again every 4 s
@@ -3200,6 +3387,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll(".avatar-menu").forEach(avatarMenu);
   const modal = formModal();
   if (document.querySelector(".board [data-moves]")) boards(modal);
+  if (document.querySelector("[data-ranked] [data-place]")) ranked(modal);
   liveSections();
   document.querySelectorAll("textarea.markdown[id]").forEach(mdEditor);
   formTabs(document);

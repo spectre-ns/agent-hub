@@ -288,7 +288,8 @@ begun offers first the records whose key, number or identifier starts with it (S
 `Hub.names_starting`), then the records with those words in them. A string field
 people name a record by (a document's number, SOP-014) can say `identifier = true`: `[[SOP-014]]` then links that
 record, and the search box opens it. It need not be unique: of several, the one changed last that the reader may
-find. A `member` field names a person: its picker offers only active people, and a write that puts an agent or a
+find. A string field with `rank = true` keeps a record's place in a list people arrange by dragging (see Manual order
+in [packs](packs.md)). A `member` field names a person: its picker offers only active people, and a write that puts an agent or a
 service there is refused. Add `agents = true` to a field an agent may be chosen for too (a drafter, say), and
 `roles = ["relationship-manager"]` to one only holders of a role may be named in (an enquiry's owner): its picker
 offers only them, and a create, an edit or a step's answer naming anyone else is refused (someone kept from before,

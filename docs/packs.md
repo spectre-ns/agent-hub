@@ -609,6 +609,8 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 | `columns`, `sort`, `descending`, `limit` | a table's or list's columns, its order, and at most how many rows (25, up to 1000) |
 | `group_by` | a board's columns, a chart's bars |
 | `lanes` | a board only: a row of columns for each value of this field (as it is, not a date by month), the ones with no value last as "None". A card is dragged to the columns of its own row; the field is not the one that makes the columns |
+| `order` | `"rank"`, for a list or board of records: the order people gave them by dragging (see Manual order, below) |
+| `sections`, `unsectioned` | a list in manual order, split by a reference field, and the words for the last section (the rows that point at none) |
 | `measure` | `sum(path)`, `avg(path)`, `min(path)` or `max(path)` (min and max also of a date); on a number, a chart or a line; `sum(a - b)` a net of two |
 | `rows` | a table of the type (`"lines"`): a number, a chart or a line of records counts each of its rows once |
 | `x`, `series` | a line's date and what it draws a line for |
@@ -642,6 +644,23 @@ column, and a board grouped by a lifecycle or a choice names only states or valu
 are whatever its records hold. With `wip`, a column's header says how many of how many ("2 of 3"); over the limit it
 says "4 of 3" and "Over the limit", and the column is marked. The limit is said, never enforced: a card is still
 dragged into a full column.
+
+**Manual order.** A string field with `rank = true` keeps a record's place in an order people arrange by dragging (a
+type has one; it is not required, and a record made without a place comes last; `show = false` keeps it off the
+pages). A list or board of records with `order = "rank"` shows its records in that order (those with no place last;
+`order` and `sort` are not both given), and whoever may edit the type drags a row, or a board's card within its
+column, to a place, or presses Alt with the up or down arrow on it. The drag posts to
+`POST /records/<Type>/<id>/place` (`after` and `before`: the records it was dropped between, by id; `rank`: the field;
+`_version`), which gives it a rank halfway between theirs, so only the dragged record changes, in one version that its
+History folds and words as "Placed". It is refused, in words, to someone who may not edit the type, for a type with no
+rank field, for neighbours that are no longer in that order, and when the version drawn is no longer the record's.
+
+`sections = "<field>"` (with `order = "rank"`, on a list) splits the list by a reference field: a section for each
+record the field may point at that the reader may read (one in a final state only while it has rows), then a last
+section for the rows that point at none, called what `unsectioned` says (the module's word: `"Backlog"`). Dropping a
+row in another section sends `sections` (the field) and `section` (the record, or empty for the last section) with its
+place, and the field is set in the same write. A view whose `order` names a type with no rank field, or whose
+`sections` field is not a reference to one record, is refused when it is saved, naming the type and the field.
 
 A path is a field's name or path. A computed widget may follow one reference to a field of the record it names
 (`customer.owner`, when `customer` is one reference to one type), and may group a date by `:day`, `:week` (from its

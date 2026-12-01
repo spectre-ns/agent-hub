@@ -170,6 +170,7 @@ class RecordPages:
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/journey", self.page_record_journey)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/(?P<verb>edit|move|sign)", self.post_record)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/move", self.page_move)
+        R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/place", self.post_place)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/attach", self.post_attach)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/link", self.page_link)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/(?P<verb>link|unlink)", self.post_link)
@@ -2993,6 +2994,31 @@ class RecordPages:
             raise Rendered(code, page) from None
         raise self._redirect(back or f"{self.record_href(ref)}")
 
+    def post_place(self, req, rtype, rid):
+        """A row dragged to a place in a manual order (``Hub.place_record``): beside the records it was dropped
+        between (``after``, ``before``), in the section it was dropped in (``sections`` and ``section``). Refused,
+        it says why in the dialog over the page it was dragged on (``_back``), or at the top of the record's page."""
+        from .server import Rendered
+        me, hub = req["me"], self.hub
+        ref = f"{rtype}/{rid}"
+        if not hub.record_type(rtype):
+            raise Invalid(f"there is no record type {rtype}")
+        f = self.form(req)
+        back = self.safe_back(f.get("_back"))
+        try:
+            hub.place_record(me, ref, after=f.get("after") or None, before=f.get("before") or None,
+                             rank=f.get("rank") or None, sections=f.get("sections") if "sections" in f else None,
+                             section=f.get("section") or "", expected_version=f.get("_version") or None)
+        except (Denied, Invalid) as exc:
+            code = 409 if isinstance(exc, Conflict) else 403 if isinstance(exc, Denied) else 422
+            if back:  # from a list or board: why, in the dialog, the row back where it was
+                body = (f'<div data-modal-body><div class="flash error" role="alert">'
+                        f'{self.refusal_html(exc, "It was not placed: ")}</div><p><a class="btn secondary" '
+                        f'href="{e(back)}" data-modal-close>Back</a></p></div>')
+                raise Rendered(code, self.layout(req, "Not placed", body)) from None
+            raise Rendered(code, self.page_record({**req, "query": {}, "_work": {"error": exc}}, rtype, rid)) from None
+        raise self._redirect(back or self.record_href(ref))
+
     def post_attach(self, req, rtype, rid):
         """A file from the record page: kept in the hub, then put in the record's attachment field (a list field
         gets one more)."""
@@ -3159,12 +3185,16 @@ class RecordPages:
             lifecycle = bool(srt and srt.lifecycle and w["group_by"] in (srt.lifecycle["path"],
                                                                          srt.lifecycle.get("field")))
             named = (lambda k: self._state_words(srt, k)) if lifecycle else (lambda k: self._group_words(srt, w, k))
-            cols = "".join(self._board_column(c, named, w, moving, back, me)
+            placing = bool(live and w.get("rank") and srt and self._may_write(me, srt.id))  # in manual order
+            cols = "".join(self._board_column(c, named, w, moving, back, me, placing)
                            for c in viewmod.board_columns(w.get("board_columns") or [], groups, counts))
-            return (f"<div class='section'>{head}<div class='board'>{cols or '<p class=muted>Nothing yet.</p>'}"
-                    f"</div></div>")
+            ranked = (" data-ranked='" + e(json.dumps({"kind": "board", "rank": w["rank"]})) + "'") if placing else ""
+            return (f"<div class='section'>{head}<div class='board'{ranked}>"
+                    f"{cols or '<p class=muted>Nothing yet.</p>'}</div></div>")
         from ..views import shown_columns
         cols = shown_columns(w)  # its own, else what names each row (work: the step, its record, who holds it)
+        if w["kind"] == "list" and w.get("rank"):
+            return self._ranked_list(me, w, head, cols, live)
         if w["kind"] == "list":
             items = "".join(
                 f'<li>{self._view_cell(w, r, cols[0], True)}'
@@ -3190,10 +3220,12 @@ class RecordPages:
         groups = {k: groups.get(k, []) for k in order + [k for k in groups if k not in order]}
         return groups, {k: counts.get(k, 0) for k in groups}
 
-    def _board_column(self, c, named, w, moving, back, me) -> str:
+    def _board_column(self, c, named, w, moving, back, me, placing: bool = False) -> str:
         """One column of a board (``views.board_columns``): its name, its count (with a limit: "4 of 3", and said to be
         over it, never held to it: a card is still dragged in), its cards. A column holding several states is dropped
-        on as its first state the card may move to (``data-states``); "Other" is no place to drop."""
+        on as its first state the card may move to (``data-states``); "Other" is no place to drop. In manual order
+        (``placing``) the column is a place cards are dropped in, and its cards are in that order, whatever states
+        they are in."""
         label = c["label"] or " / ".join(named(k) for k in c["states"])
         wip, over = c["wip"], bool(c["wip"]) and c["n"] > c["wip"]
         attrs = "" if c["other"] else f' data-col="{e(c["states"][0])}"'
@@ -3204,9 +3236,16 @@ class RecordPages:
         n = (f'<span class="n{" over" if over else ""}" data-n="{c["n"]}">{c["n"]} of {wip}</span>'
              f'<span class="over-note"{"" if over else " hidden"}>Over the limit</span>' if wip
              else f'<span class="n">{c["n"]}</span>')
+        rows = c["rows"]
+        if placing:
+            attrs += " data-slot"
+            if len(c["states"]) > 1:  # one order over the states it holds (a rank is no one state's)
+                path = self.hub.record_type(w["type"]).field(w["rank"])["path"]
+                rows = sorted(rows, key=lambda r: (not (v := schema.first(r, path)), v or ""))
         return (f'<section class="col{" over" if over else ""}"{attrs} aria-label="{e(label)}"><header>'
                 f'<span class="col-name">{e(label)}</span>{n}</header>'
-                + "".join(self._view_tile(w, r, moving, back, me) for r in c["rows"]) + "</section>")
+                + "".join(self._placeable(self._view_tile(w, r, moving, back, me), w, r) if placing
+                          else self._view_tile(w, r, moving, back, me) for r in rows) + "</section>")
 
     def _view_lanes(self, req, me, w, fallback: str, *, live: bool) -> str:
         """A board with lanes (``views._lanes``): the widget's own head, then each lane as the board it would be
@@ -3236,6 +3275,48 @@ class RecordPages:
             top = f"<div class='board lane-head' aria-label='Column limits, over all rows'>{heads}</div>"
         head = f"<h2>{e(w['title'] or fallback)} <span class='badge'>{w['total']}</span></h2>"
         return f"<div class='section'>{head}<div class='lanes'>{top}{''.join(out)}</div></div>"
+
+    @staticmethod
+    def _placeable(html_: str, w, r) -> str:
+        """A row or card of a widget in manual order that its reader may place: dragged to a place (``assets.py``,
+        ``ranked``), by the record it is and the version the page drew."""
+        ref = f"{w['type']}/{r['id']}"
+        ver = str((r.get("meta") or {}).get("versionId", ""))
+        return re.sub(r"^<(a|div|li) ", lambda m: f'<{m.group(1)} data-place="{e(ref)}" data-version="{e(ver)}" '
+                                                  f'draggable="true" ', html_, count=1)
+
+    def _ranked_list(self, me, w, head: str, cols: list, live: bool) -> str:
+        """A list in manual order (``order = "rank"``), as it is split into sections when it says (``sections``): a
+        section for each record the field may point at, then one for the rows that point at none. Whoever may edit
+        the type drags a row to a place, and to another section, which sets the field with its place."""
+        rt = self.hub.record_type(w["type"])
+        may = bool(live and rt and self._may_write(me, rt.id))
+
+        def row(r) -> str:
+            li = (f'<li class="rank-row">{self._view_cell(w, r, cols[0], True)}'
+                  + "".join(f' <span class="muted">{keep_dates(self._cell_words(x))}</span>' for x in
+                            (w["value"](r, c["path"]) for c in cols[1:]) if x not in (None, ""))
+                  + "</li>")
+            return self._placeable(li, w, r) if may else li
+        split = w.get("split")
+        if split is None:
+            items = "".join(row(r) for r in w["rows"])
+            body = (f'<section class="rank-sec" data-slot><ul class="dash-list rank-items" data-items>{items}</ul>'
+                    f'</section>' if (items or may) else "<p class='muted'>Nothing yet.</p>")
+        else:
+            def sec(ref, title: str, rows: list) -> str:
+                label = f'<a href="{e(self.record_href(ref))}">{e(title)}</a>' if ref else e(title)
+                return (f'<section class="rank-sec" data-slot data-section="{e(ref or "")}" aria-label="{e(title)}">'
+                        f'<h3 class="rank-h">{label} <span class="badge">{len(rows)}</span></h3>'
+                        f'<ul class="dash-list rank-items" data-items>{"".join(row(r) for r in rows)}</ul></section>')
+            body = "".join(sec(x["ref"], x["title"], x["rows"]) for x in split["sections"]) \
+                + sec(None, split["label"], split["unsectioned"])
+        cfg = {"kind": "list", "rank": w["rank"], **({"sections": split["field"]} if split else {})}
+        hint = ("<p class='muted small'>Drag a row to a place"
+                + (" or into another section" if split else "") + ", or press Alt with the up or down arrow on one."
+                "</p>") if may else ""
+        return (f"<div class='section'>{head}{hint}<div class='ranked' data-ranked='{e(json.dumps(cfg))}'>{body}"
+                f"</div></div>")
 
     def _view_href(self, w, r) -> str:
         if w["source"] == "records":

@@ -22,6 +22,7 @@ from . import blocks as blockmod
 from . import filetext
 from . import markup
 from . import schema
+from . import ranks
 from . import visibility
 from . import pack as packmod
 from . import workflows as wfmod
@@ -4868,6 +4869,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         named = self._check_files_named(member, data, None)
         with self.db:  # the clash check and the write are one step: two people booking one time are never both told yes
             data = self._take_number(rt, None, data)
+            data = self._ranked_last(rt, data)
             data = self._pinned(rt, None, data)
             self._check_reversal(rt, None, {"resourceType": rtype, **data})
             self._check_part_lock(rt, None, data, member, run_id)
@@ -4919,7 +4921,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                       expected_version: str | None = None, comment: str | None = None,
                       authors: list[str] | None = None, overbook: str | None = None,
                       _files: tuple = (), _repin: dict | None = None, _mover: dict | None = None,
-                      _stamp_at: datetime | None = None, imported: dict | None = None) -> dict:
+                      _stamp_at: datetime | None = None, imported: dict | None = None,
+                      placed: bool = False) -> dict:
         """``comment``: why, kept on the version (and on the move, if the record moves). ``authors``: who wrote the
         change, when several people did (each must be a member who may write the record). ``_files``: files the hub
         itself vouches for in this change (``_check_files_named``).
@@ -4931,7 +4934,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         move to their records' versions now (``repin``), {field: [refs] or None for all of it}. ``_mover``: who made
         a workflow's move (whoever did its step), for its ``stamp``; ``_stamp_at``: the time a signed move's stamp
         reads, the one its signature covers. ``imported`` (``{import, row}``): an import changed it, from that row of
-        its file; its event says so.
+        its file; its event says so. ``placed``: the write is a drag to a place in a manual order (``place_record``);
+        its event says so, and the History folds and words it as "placed".
 
         A record in a final state changes for no one: a write that would change it is refused, one that changes
         nothing writes nothing (``schema.sealed``). A record in a locked state is changed by a person only by a move:
@@ -5061,7 +5065,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             changed = sorted(k for k in set(before) | set(rec) if k != "meta" and before.get(k) != rec.get(k))
             ev = self.track.append(member, "record.updated", ref, cause=cause, run_id=run_id,
                                    data={"changed": changed, **({"comment": note} if note and not moved else {}),
-                                         **({"import": imported} if imported else {})})
+                                         **({"import": imported} if imported else {}),
+                                         **({"placed": True} if placed else {})})
             if moved:
                 ev = self.track.append(member, "record.transitioned", ref, cause=ev, run_id=run_id,
                                        data={"from": moved[0], "to": moved[1],
@@ -5079,6 +5084,94 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self.restrictions.reset()
             self.credentials_within_reach(member, "a directive changed")
         return self.redact(member, rec)
+
+    # ------------------------------------------------------------------ manual order (nova/ranks.py)
+    def _ranked_last(self, rt, data: dict) -> dict:
+        """A new record of a type with a manual order (a field with ``rank = true``) that is given no place comes
+        last, so a list in that order has a place to drop a row beside each of them."""
+        rf = schema.rank_field(rt)
+        if rf is None or schema.first(data, rf["path"]) not in (None, "") or not isinstance(self.records, LocalRecordStore):
+            return data
+        top = self.db.records.find({"type": {"$in": self.family(rt.id)}, f"data.{rf['path']}": {"$type": "string"}},
+                                   sort=[(f"data.{rf['path']}", DESC)], limit=1, fields=["data"])
+        try:
+            last = schema.first(top[0]["data"], rf["path"]) if top else ""
+            return schema.put(data, rf["path"], ranks.between(last if ranks.valid(last) else "", None))
+        except ValueError:
+            return data  # a rank that cannot be split further: left unplaced, to be dragged
+
+    def place_record(self, member: dict, ref: str, *, after: str | None = None, before: str | None = None,
+                     rank: str | None = None, sections: str | None = None, section: str | None = None,
+                     expected_version: str | None = None) -> dict:
+        """Put a record in a place in its type's manual order: between the records it was dropped between, ``after``
+        (the one above it) and ``before`` (the one below it), each a record's id (or ``Type/id`` of its family), either
+        None at an end of the list. It is given a rank halfway between theirs (``nova/ranks.py``), so it alone changes,
+        in one version that its History words as "placed". ``rank``: the field that keeps the order, when the type's
+        is not the only way to say it (None: the type's own). ``sections`` (a reference field) with ``section`` (the
+        record it points at, "" for none): the row was dropped in another section, and the field is set in the same
+        write. Refused, in words, to someone who may not edit the record, for a type with no field that keeps an
+        order, for a ``sections`` field that is not a reference, and for neighbours that do not hold an order."""
+        rtype, _, rid = ref.partition("/")
+        rt = self._type(rtype)
+        if not self.may_write(member, rtype):
+            raise Denied(f"{member['name']} may not edit {rt.label.lower()} records, and putting one in a place is "
+                         f"editing it")
+        rf = rt.field(rank) if rank else schema.rank_field(rt)
+        if rank and (rf is None or not rf.get("rank")):
+            raise Invalid(f"{(rf or {}).get('label') or rank} is not a field that keeps an order (rank = true), so "
+                          f"{rt.label.lower()} records are not placed by it")
+        if rf is None:
+            raise Invalid(f"{rt.label} has no field that keeps an order (a string field with rank = true), so its "
+                          f"records are not placed by hand")
+        sf, to = None, None
+        if sections is not None:
+            sf = rt.field(sections)
+            if sf is None:
+                raise Invalid(f"{rt.label} has no field {sections!r} to split a list by")
+            if sf["type"] != "reference" or sf.get("list") or "*" in sf["path"]:
+                raise Invalid(f"{sf['label']} is not a reference to one record, so a list cannot be split into "
+                              f"sections by it and a row is not dropped into one")
+            to = (section or "").strip() or None
+            if to and "/" not in to:
+                raise Invalid(f"a section is a record ({'/'.join(sf['target'][:1] or ['Type'])}/id), not {to!r}")
+        rec = self.read_record(member, ref, raw=True)
+        mine = [n for n in (after, before) if n]
+        if len(set(mine)) != len(mine) or any(n in (rid, ref) for n in mine):
+            raise Invalid(f"a {rt.label.lower()} is put between two other records, not beside itself")
+
+        def neighbour(n: str | None) -> str | None:  # its rank: None when it has none (not yet placed)
+            if not n:
+                return None
+            nref = n if "/" in n else f"{rtype}/{n}"
+            if nref.split("/", 1)[0] not in self.family(rtype):
+                raise Invalid(f"{nref} is not a {rt.label.lower()}, so a {rt.label.lower()} is not placed beside it")
+            got = self.read_record(member, nref)  # as they may read it: a rank they may not read is none
+            v = schema.first(got, rf["path"])
+            return v if isinstance(v, str) and v else None
+        low, high = neighbour(after), neighbour(before)
+        if after and low is None:
+            raise Invalid(f"the {rt.label.lower()} it was dropped under has no place in the order yet, so there is "
+                          f"nowhere to put it after that one: drop it at the top, or reload the list")
+        if low is not None and high is not None and low >= high:
+            raise Invalid(f"the two {rt.plural.lower()} it was dropped between are no longer in that order (someone "
+                          f"placed them since this list was drawn): reload the list and drop it again")
+        here = schema.first(rec, rf["path"])
+        between_them = isinstance(here, str) and ranks.valid(here) and (low is None or here > low) \
+            and (high is None or here < high)
+        after_rec = rec
+        if not between_them:  # one already between them keeps its rank: only its section may change
+            try:
+                after_rec = schema.put(after_rec, rf["path"], ranks.between(low or "", high))
+            except ValueError:
+                raise Invalid(f"there is no room left in the order between those two {rt.plural.lower()} (their "
+                              f"places were split too many times): move one of them first") from None
+        if sf is not None and to != schema.ref_of(schema.first(rec, sf["path"])):
+            after_rec = schema.put(after_rec, sf["path"], {"reference": to} if to else None)
+        change = {k: after_rec.get(k) for k in {p["path"].split(".")[0] for p in (rf, sf) if p}
+                  if after_rec.get(k) != rec.get(k)}
+        if not change:
+            return self.redact(member, rec)  # already there: nothing to write
+        return self.update_record(member, ref, change, expected_version=expected_version, placed=True)
 
     def stamped(self, rt, t: dict, rec: dict, mover: dict, at: datetime | None = None) -> dict:
         """The record as the move ``t`` stamps it (``stamp``): a member field set to who made the move (none, when no
