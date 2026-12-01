@@ -19,6 +19,9 @@ Numbers add, subtract, multiply and divide (``+ - * /``, and ``-x``), exactly: 0
 whole number with a whole number stays whole (except by ``/``); anything else is an exact decimal (``decimals.py``).
 What is not a number, a missing value, or a division by zero gives null. Numbers compare by value: 0.10 == 0.1.
 
+``me`` is the member looking at a view, as their id (``record.assignee == me``): a view's condition only; a check or a
+workflow's condition that says it is refused (``check``).
+
 A path through a list (``*``) is read by a total: ``sum(P)``, ``min(P)``, ``max(P)``, ``count(P)``. Each may take a
 second argument over each item, named ``it``: ``sum(record.lines.*, it.qty * it.price)``, ``count(P, it.done ==
 false)`` (count: a condition; the others: a value). A total skips what is not a number; the sum of nothing is 0, the
@@ -229,10 +232,13 @@ def gather(ctx: dict, path: str) -> list:
 
 
 def _comparable(v):
-    """A number as its exact value (a float through its text), so 0.10 == 0.1; anything else as it is."""
+    """A number as its exact value (a float through its text), so 0.10 == 0.1; a reference as the record it names;
+    anything else as it is."""
     n = decimals.number(v)
     if n is not None:
         return n
+    if isinstance(v, dict) and isinstance(v.get("reference"), str):  # a reference is the record it names, however
+        return v["reference"]                                          # it is written (plainly, or with its display)
     if isinstance(v, list):
         return [_comparable(x) for x in v]
     return v
@@ -353,8 +359,17 @@ def shift_date(value, sign: str, n: int, unit: str):
     return date(y, m + 1, min(d.day, calendar.monthrange(y, m + 1)[1])).isoformat()
 
 
-def check(src: str) -> None:
+NO_READER = ("me is the member looking at a view (record.assignee == me), and nothing here is worked out for a "
+             "reader: a check or a condition of a workflow is the same for whoever writes the record or whatever "
+             "starts the run")
+
+
+def check(src: str, *, reader: bool = False) -> None:
+    """Whether ``src`` is a condition. ``reader``: one a view reads for the member looking at it, which may say
+    ``me``; anywhere else (a check, a workflow's condition) ``me`` is refused, in words."""
     Parser(src).parse()
+    if not reader and "me" in paths(src):
+        raise ExprError(NO_READER)
 
 
 def holds(src: str | None, ctx: dict) -> bool:

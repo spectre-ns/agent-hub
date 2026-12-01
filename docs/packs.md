@@ -685,6 +685,40 @@ date field. A view of one record shows records and sign-offs, not work items or 
 (`nav = true` is refused). Opened for no record, each widget says to open it from one. Its tool (MCP) takes the
 record (`of`) and the days (`from`, `through`).
 
+### A view of a record of any type: `via`
+
+A view may be of a record of any type, not only one work is about. A widget of records says which field of them points
+at the viewed record (`via`), and lists the records whose reference field names it, read from the links index (by the
+record's own type or one above it):
+
+```toml
+id = "client-work"
+title = "Client work"
+of = "Client"                 # any type: a tab on each client's page
+
+[[widget]]
+kind = "board"                # every kind of records widget may say via: a board, a table, a count, a chart
+type = "Engagement"
+via = "client"                # a reference field of Engagement that points at a Client
+group_by = "status"
+```
+
+A widget without `via` still counts records about the viewed one (their `rel = "subject"` reference), so a view of a
+type work is about may mix the two; a view of any other type says `via` in every widget of records, and has no
+sign-offs to show. It is refused when `via` is on a widget of work items or runs, or in a view of no record; when the
+type has no such field; when the field is not a reference; and when the field does not point at the type the view is
+of. A field the reader may not read is not listed through: the widget says what it needs.
+
+### `me` in a view's condition
+
+In a view's `where`, `me` is the member looking at it, as their id, so one view is each reader's own:
+`where = "record.assignee == me"` (a view with `nav = true` is in each reader's sidebar). A member field holds that
+id. `me` has no fields (`me.name` is refused). A type's `[[check]]` and a workflow's conditions are refused if they
+say `me`: they are the same for whoever writes the record or whatever starts the run, so no one is reading.
+
+A reference in a condition (`record.client == 'Client/7f3a'`) is the record it names, however it is written: plainly,
+or with its display, in a list widget and in a number worked out in the database alike.
+
 ## Skills
 
 ```toml

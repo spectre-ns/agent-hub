@@ -1812,6 +1812,9 @@ def _check_rule_paths(rt: RecordType, paths: list[str], parts: bool, read: set,
             elif linked is not None:
                 linked.add(f"{bits[1]}.{bits[2]}")
             continue
+        if p == "me":
+            out.append(f"me: {expr.NO_READER}")
+            continue
         more = ", and parts.<part type>" if parts else ""
         out.append(f"{p}: a check reads record.<field> and today{more}")
     return out

@@ -78,6 +78,22 @@ A view may be of one record (``of``), over a period: it opens as a tab on that r
 
 A view of one record shows records and sign-offs, never work items or runs.
 
+A view may be of a record of any type, not only one work is about: a widget of records says which field of them points
+at it (``via``), and lists the records whose reference field names the viewed one (read from the links index, by the
+record's own type or one above it). It works for every kind of records widget, a board too::
+
+    id = "client-work"
+    of = "Client"                  # any type: the page of one client has a tab for it
+
+    [[widget]]
+    kind = "board"
+    type = "Engagement"            # the records listed ...
+    via = "client"                 # ... whose client is the one the view is of (a reference field of Engagement
+    group_by = "status"            #   that points at a Client)
+
+``me`` in a view's condition is the member looking at it, as their id (``record.assignee == me``), so one view is
+each reader's own. A check or a workflow's condition that says ``me`` is refused: no one is reading there.
+
 A path (``group_by``, ``x``, ``series``, ``measure``) is a field by its name or path, or one reference followed to a
 field of the record it names (``customer.owner``). A date or time grouped by ``:month``, ``:quarter`` or ``:year``
 (``group_by = "placed_on:quarter"``), a reference followed, a measure, a series or a line are worked out in the
@@ -267,11 +283,20 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
                 problems.append(f"{where}: status {s!r} is not one of {', '.join(allowed)}")
     if w.get("where"):
         try:
-            expr.check(w["where"])
+            expr.check(w["where"], reader=True)
             if not w.get("rows") and any(p == "it" or p.startswith("it.") for p in expr.paths(w["where"])):
                 problems.append(f"{where}: where: it is a row of the table rows names, and this widget counts no rows")
         except expr.ExprError as exc:
             problems.append(f"{where}: where: {exc}")
+    via = w.get("via")
+    if via is not None and (not isinstance(via, str) or not via.strip()):
+        problems.append(f"{where}: via is the name of the field of the records that points at the record the view is "
+                        f"of (via = \"client\")")
+        via = None
+    elif via is not None and src != "records":
+        problems.append(f"{where}: via is for a widget of records: it lists the records whose field points at the "
+                        f"record the view is of")
+        via = None
     rows = w.get("rows")
     if rows is not None and (not isinstance(rows, str) or not rows):
         problems.append(f"{where}: rows is the name of one of the type's tables (lines): each row is counted once")
@@ -311,9 +336,9 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
     grid = _grid(w.get("grid"), where, problems)
     return ({"kind": kind, "source": src, "title": str(w.get("title", "")), "type": w.get("type"),
              "workflow": w.get("workflow"), "status": status, "role": w.get("role"), "where": w.get("where"),
-             "columns": cols, "group_by": w.get("group_by"), "sort": sort, "descending": bool(w.get("descending")),
-             "limit": limit, "links": links, "grid": grid, "measure": w.get("measure"), "x": w.get("x"),
-             "series": w.get("series"), "rows_of": rows}, problems)
+             "via": via.strip() if via else None, "columns": cols, "group_by": w.get("group_by"), "sort": sort,
+             "descending": bool(w.get("descending")), "limit": limit, "links": links, "grid": grid,
+             "measure": w.get("measure"), "x": w.get("x"), "series": w.get("series"), "rows_of": rows}, problems)
 
 
 def _numbers_problems(w: dict, kind: str, src, where: str) -> list[str]:
@@ -418,6 +443,12 @@ def _scope_problems(widgets: list[dict], of: str | None, period: bool) -> list[s
         except expr.ExprError:
             continue  # said already
         roots = {p.split(".")[0] for p in read}
+        if any(p.startswith("me.") for p in read):
+            out.append(f"{where}: where: me is the member looking at the view, as their id (record.assignee == me): "
+                       f"it has no fields")
+        if w.get("via") and not of:
+            out.append(f"{where}: via: this view is of no record, and via names the field that points at the one it "
+                       f"is of (say of = the type)")
         if "of" in roots and not of:
             out.append(f"{where}: where: of is the record a view is of, and this view is of none (say of = the type)")
         if "period" in roots and not period:
@@ -447,7 +478,7 @@ def placed(widgets: list[dict]) -> list[dict]:
 
 # ============================================================================================ the editor's document
 TOP = ("id", "title", "summary", "of", "period", "nav", "roles")
-WIDGET_KEYS = ("kind", "title", "source", "type", "workflow", "role", "status", "where", "rows", "measure", "x",
+WIDGET_KEYS = ("kind", "title", "source", "type", "via", "workflow", "role", "status", "where", "rows", "measure", "x",
                "series", "columns", "group_by", "sort", "descending", "limit", "links", "grid")
 _BARE = re.compile(r"[A-Za-z0-9_-]+")
 
@@ -893,7 +924,9 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
     if w["source"] == "records":
         if not hub.may_read(member, w["type"]):
             return [], f"needs access to {hub.class_of(w['type'])} records"
-        if (ctx or {}).get("about"):  # its subject named by its own type or one above it: each a search
+        if w.get("via"):  # the records whose field names the one the view is of
+            rows, note = views_query.via_rows(hub, member, w, ctx)
+        elif (ctx or {}).get("about"):  # its subject named by its own type or one above it: each a search
             rows = [r for ref in ctx["about"] for r in hub.search_records(member, w["type"], limit=None, subject=ref)]
         else:
             rows = hub.search_records(member, w["type"], limit=None)  # a filter sees only what the member sees
@@ -937,7 +970,8 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
             from .web.holder import holder  # who holds it, as every page says it
             row = {**it, "workflow": run["workflow_id"], "run_title": hub.run_title(member, run), "record": run["record"],
                    "held_by": holder(it)["member"], "work": hub.engine.what(it)}
-            if w["where"] and not expr.holds(w["where"], {"row": row, "today": hub.engine.now().date().isoformat()}):
+            if w["where"] and not expr.holds(w["where"], {"row": row, "today": hub.engine.now().date().isoformat(),
+                                                          **scope(ctx)}):
                 continue
             rows.append(row)
         if hidden:
@@ -949,7 +983,7 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
     rows = [{**{k: r[k] for k in ("id", "workflow_id", "version", "record", "status", "started_by", "created_at")},
              "title": hub.run_title(member, r)} for r in runs]
     today = hub.engine.now().date().isoformat()
-    rows = [r for r in rows if not w["where"] or expr.holds(w["where"], {"row": r, "today": today})]
+    rows = [r for r in rows if not w["where"] or expr.holds(w["where"], {"row": r, "today": today, **scope(ctx)})]
     return rows, note
 
 
@@ -983,11 +1017,12 @@ def context(hub, member: dict, view: View, of: str | None = None, start: str | N
     """What a view of one record over a period is computed for (``compute``'s ``ctx``): ``of``, the record as the
     member may read it (named by its own type or one above it: ``ref`` is by its own), and ``about``, its reference
     under its own type and each type above it, what records about it may hold; ``period``: its days ``from`` and
-    ``through`` and the day ``before`` it (left out: the year so far). A view of one record given none has no ``of``
+    ``through`` and the day ``before`` it (left out: the year so far); ``me``, the member's id. A view of one record
+    given none has no ``of``
     (each widget says to choose one). Raises ValueError, in words, for a record it is not of or a day that is no
     date; reading the record may be refused (``Denied``)."""
     from .visibility import withheld
-    out: dict = {}
+    out: dict = {"me": member.get("id")}
     if view.of and of:
         vt = hub.record_type(view.of)
         label = (vt.label if vt else view.of).lower()
@@ -1018,8 +1053,9 @@ def context(hub, member: dict, view: View, of: str | None = None, start: str | N
 
 
 def scope(ctx: dict | None) -> dict:
-    """What a view's condition reads besides its records and today: ``of`` and ``period``, when it has them."""
-    return {k: ctx[k] for k in ("of", "period") if k in (ctx or {})}
+    """What a view's condition reads besides its records and today: ``of`` and ``period``, when it has them, and
+    ``me``, the member looking at it (their id)."""
+    return {k: ctx[k] for k in ("of", "period", "me") if k in (ctx or {})}
 
 
 def compute(hub, member: dict, view: View, ctx: dict | None = None) -> list[dict]:

@@ -923,6 +923,11 @@ not sign.outcome == 'decline'
 Paths look up values in the run, and a missing path is `null`. The operators are `== != < <= > >= in and or not` and
 parentheses.
 
+`me`, the member looking at a view (`record.assignee == me`), is for a view's condition only (`docs/packs.md`). A
+workflow's condition, like a type's check, is the same for whoever writes the record or whatever starts the run, so one
+that says `me` is refused. A reference compares as the record it names (`record.client == 'Client/7f3a'`), however it is
+written.
+
 ## Fields
 
 The types are `string`, `text`, `number`, `boolean`, `date`, `datetime`, `choice` (with `choices = [...]` or

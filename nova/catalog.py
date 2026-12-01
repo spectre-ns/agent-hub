@@ -809,9 +809,22 @@ class CatalogMixin:
         if v.of and v.of not in types:
             problems.append(f"of: there is no record type {v.of!r}")
         elif v.of and v.of not in self.subject_types():
-            problems.append(f"of: a view is of a record work is about ({', '.join(sorted(self.subject_types()))}); "
-                            f"{v.of} is not one")
-        fixed = {**({"of": {}} if v.of else {}),
+            # a record of any other type: its widgets reach records through a field that points at it (``via``)
+            sees = self.record_type(v.of)
+            label = (sees.label if sees else v.of).lower()
+            if not any(w.get("via") for w in v.widgets):
+                problems.append(f"of: a view is of a record work is about ({', '.join(sorted(self.subject_types()))}); "
+                                f"{v.of} is not one (or say via in a widget: the field of its records that points "
+                                f"at one)")
+            for i, w in enumerate(v.widgets if any(x.get("via") for x in v.widgets) else []):
+                if w["source"] == "signatures":
+                    problems.append(f"widget {w['title'] or i + 1}: a {label} is not a record work is about, so it "
+                                    f"has no sign-offs of its own to show")
+                elif w["source"] == "records" and not w.get("via"):
+                    problems.append(f"widget {w['title'] or i + 1}: a {label} is not a record work is about, so a "
+                                    f"widget of records reaches them through a field that points at it: say via = "
+                                    f"that field")
+        fixed = {"me": "", **({"of": {}} if v.of else {}),
                  **({"period": {"from": "2000-01-01", "through": "2000-01-01", "before": "1999-12-31"}}
                     if v.period else {})}
         for i, w in enumerate(v.widgets):
@@ -821,6 +834,10 @@ class CatalogMixin:
                 problems.append(f"{where}: there is no record type {w['type']!r}")
             elif w["source"] == "records" and w["type"]:
                 rt = self.record_type(w["type"])
+                if w.get("via") and rt is not None and v.of in types:  # the field that points at the viewed record
+                    why = views_query.via_problem(self.record_type, rt, w["via"], v.of)
+                    if why:
+                        problems.append(f"{where}: {why}")
                 names = {f["name"] for f in rt.fields} | rt.top_keys() if rt else set()
                 plain = [*w["columns"], *([{"path": w["sort"]}] if w.get("sort") else []),
                          *([{"path": w["group_by"]}] if w["group_by"] and not worked else [])]
