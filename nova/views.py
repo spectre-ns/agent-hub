@@ -133,6 +133,9 @@ record's own type or one above it). It works for every kind of records widget, a
     via = "client"                 # ... whose client is the one the view is of (a reference field of Engagement
     group_by = "status"            #   that points at a Client)
 
+A tree widget whose ``via`` is its type's own tree field (``via = "parent"``) lists the viewed record's whole
+subtree, every level below it, nested; at most its ``limit`` (it says so when there are more).
+
 ``me`` in a view's condition is the member looking at it, as their id (``record.assignee == me``), so one view is
 each reader's own. A check or a workflow's condition that says ``me`` is refused: no one is reading there.
 
@@ -1235,7 +1238,9 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
     if w["source"] == "records":
         if not hub.may_read(member, w["type"]):
             return [], f"needs access to {hub.class_of(w['type'])} records"
-        if w.get("via"):  # the records whose field names the one the view is of
+        if views_query.subtree_via(hub, w):  # a tree by its own tree field: all that is below the one it is of
+            rows, note = views_query.subtree_rows(hub, member, w, ctx)
+        elif w.get("via"):  # the records whose field names the one the view is of
             rows, note = views_query.via_rows(hub, member, w, ctx)
         elif (ctx or {}).get("about"):  # its subject named by its own type or one above it: each a search
             rows = [r for ref in ctx["about"] for r in hub.search_records(member, w["type"], limit=None, subject=ref)]
@@ -1583,6 +1588,10 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None, quick: dict[
         d = {**w, "note": note, "total": len(rows)}
         if w["kind"] == "tree":
             keep = {r["id"] for r in rows}
+            if len(rows) > w["limit"] and views_query.subtree_via(hub, w):  # the walk stops one past it
+                d["total"] = w["limit"]
+                d["aside"] = (f"only the first {w['limit']} records below it are shown, and there are more "
+                              f"(the widget's limit is {w['limit']})")
             d["tree"] = [(dep, r) for dep, r in hub.tree(member, w["type"], where=lambda r: r["id"] in keep)][: w["limit"]]
             d["rows"] = [r for _, r in d["tree"]]
         elif w["kind"] == "timeline":

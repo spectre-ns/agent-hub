@@ -466,6 +466,56 @@ def via_rows(hub, member, w: dict, ctx: dict | None) -> tuple[list[dict], str | 
     return hub.redact_all(member, [r for r in got.values() if r and _names(r, f, refs)]), None
 
 
+def subtree_via(hub, w: dict) -> bool:
+    """Whether a tree widget's ``via`` is its type's own tree field (``parent = "parent"``): it then lists the whole
+    subtree of the viewed record, every level below it, not only the records directly under it."""
+    rt = hub.record_type(w.get("type") or "") if w.get("kind") == "tree" and w.get("via") else None
+    f = rt.field(rt.parent) if rt and rt.parent else None
+    try:
+        return bool(f) and via_field(rt, w["via"])["path"] == f["path"]
+    except ValueError:
+        return False
+
+
+def subtree_rows(hub, member, w: dict, ctx: dict | None) -> tuple[list[dict], str | None]:
+    """A tree widget's records for a view of one record whose ``via`` is the tree field: every record below the viewed
+    one, at any depth and of any type that shares its tree (``Hub.tree_types``), nearest first, as the member may see
+    them, at most ``limit`` and one more (the widget says when there are more). A record of a type the member may not
+    read, or whose tree field they may not read, is left out, and what is below it is still found: it is shown
+    (``Hub.tree`` puts a record whose parent is left out at the top). The widget says what it needs when the member
+    may not read the tree field of its own type."""
+    from .visibility import hides_path
+    rt = hub.record_type(w["type"])
+    ctx = ctx or {}
+    ref = ctx.get("ref") or next(iter(ctx.get("about") or []), None)
+    if rt is None or not ref:
+        return [], None
+    hidden = hides_path(hub, member, rt.id, rt.field(rt.parent)["path"])
+    if hidden:
+        return [], f"needs access to {hidden.get('data_class')} records"
+    kinds = []
+    for kt in hub.tree_types(rt.id):
+        krt = hub.record_type(kt)
+        kf = krt.field(krt.parent)
+        kinds.append((kt, kf["rel"] or krt.parent, hub.may_read(member, kt) and not hides_path(hub, member, kt, kf["path"])))
+    cap = int(w["limit"]) + 1
+    found: list[str] = []
+    seen, frontier = {ref}, [ref]
+    while frontier and len(found) < cap and len(seen) < 20000:  # the cap bounds the walk too
+        below = []
+        for kt, rel, ok in kinds:
+            for x in hub.db.links.find({"to_ref": {"$in": frontier}, "rel": rel,
+                                        "from_ref": {"$regex": f"^{re.escape(kt)}/"}}, sort=[("from_ref", 1)]):
+                if x["from_ref"] not in seen:
+                    seen.add(x["from_ref"])
+                    below.append(x["from_ref"])
+                    if ok:
+                        found.append(x["from_ref"])
+        frontier = below
+    got = hub.records.read_many(found[:cap])
+    return hub.redact_all(member, [got[r] for r in found[:cap] if got.get(r)]), None
+
+
 # ============================================================================================ the pipeline
 def _walk(base, path: str, *, index: bool = True):
     """The value at ``path`` below ``base``, null when it is missing; ``index``: a digit takes a list's item (a

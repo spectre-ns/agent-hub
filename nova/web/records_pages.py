@@ -3316,8 +3316,9 @@ class RecordPages:
                 + "".join(f' <span class="muted">{keep_dates(self._cell_words(x))}</span>' for x in
                           (w["value"](r, c["path"]) for c in w["columns"]) if x not in (None, ""))
                 + "</li>" for d, r in w["tree"])
+            said = f"<p class='muted dash-aside'>{e(w['aside'][0].upper() + w['aside'][1:])}.</p>" if w.get("aside") else ""
             return f"<div class='section'>{head}" + (f"<ul class='tree'>{items}</ul>" if items else
-                                                     "<p class='muted'>Nothing yet.</p>") + "</div>"
+                                                     "<p class='muted'>Nothing yet.</p>") + said + "</div>"
         if w["kind"] == "timeline":
             from .timeline import draw
             return (f"<div class='section'>{head}" + draw(

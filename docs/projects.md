@@ -153,8 +153,8 @@ field also lets an agent be chosen (`agents = true`), for the agents phase.
 ## Views
 
 Tabs on a record's page (`of`): `projects-board` (a project's issues by status, a column for each state, In progress
-saying how many of 5, with quick filters), `projects-backlog`, `projects-epic` (what is part of an epic, its stories, bugs and tasks and the ones under them, and how far
-along), `projects-release` (the issues that name a release and what is still open), `projects-sprint` and
+saying how many of 5, with quick filters), `projects-backlog`, `projects-epic` (what is part of an epic: its stories, bugs and tasks and the ones under them, at every level, as an outline, and how far
+along those directly under it are), `projects-release` (the issues that name a release and what is still open), `projects-sprint` and
 `projects-sprint-report` (a sprint). In the sidebar: `projects-issues` (open and past due, a board of all issues by
 status and a table of those past due), `projects-mine` (the issues assigned to you), `projects-releases`,
 `projects-reports` and `projects-roadmap`. A card on a board opens its issue, where the work in its state is done:

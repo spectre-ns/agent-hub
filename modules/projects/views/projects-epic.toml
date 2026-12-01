@@ -1,6 +1,6 @@
 id = "projects-epic"
 title = "Epic"
-summary = "What is part of an epic: the issues directly under it as an outline (each opens to what is under it), and how far along they are."
+summary = "What is part of an epic: every issue under it, at every level, as an outline (a story, the task under it, the bug under that), and how far along those directly under it are."
 of = "Epic"
 
 [[widget]]
