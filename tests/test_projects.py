@@ -112,10 +112,11 @@ def test_its_types_family_and_fields(firm):
         assert rts["Issue"].field(name)["type"] == "decimal" and rts["Issue"].field(name)["scale"] == 2
     assert rts["Issue"].field("logged")["by"] == "workflow"  # only the log-hours workflow writes it
     assert rts["Issue"].parent == "parent" and all(rts[t].parent == "parent" for t in (
-        "Epic", "Story", "Bug", "ProjectTask", "Subtask"))  # one tree of the family, each kind narrowing its parent field
-    assert rts["Story"].field("parent")["target"] == ["Epic"] and not rts["Story"].field("parent").get("required")
-    assert rts["Subtask"].field("parent")["required"] and rts["Subtask"].field("parent")["target"] == [
-        "Story", "Bug", "ProjectTask"]
+        "Epic", "Story", "Bug", "ProjectTask", "Subtask"))  # one tree of the family
+    assert all(rts[t].field("parent")["target"] == ["Issue"] for t in (
+        "Issue", "Epic", "Story", "Bug", "ProjectTask", "Subtask"))  # any issue under any other
+    assert not any(rts[t].field("parent").get("required") for t in ("Epic", "Story", "Bug", "ProjectTask"))
+    assert rts["Subtask"].field("parent")["required"]  # a subtask is always part of one
     assert {x["rel"] for x in rts["Issue"].links} == {"blocks", "relates-to", "duplicates"}
     assert all(x["to"] == ["*"] for x in rts["Issue"].links)
     lee = firm.member("lee")
