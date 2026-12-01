@@ -840,6 +840,7 @@ class CatalogMixin:
                                             f"reference reaches ({w['group_by']})")
                     except ValueError as exc:
                         problems.append(f"{where}: {exc}")
+            problems += self._board_column_problems(w, where)
             if w["source"] == "signatures" and worked:
                 try:
                     views_query.signature_columns(w)
@@ -858,6 +859,34 @@ class CatalogMixin:
             if w["role"] and w["role"] not in roles:
                 problems.append(f"{where}: there is no role {w['role']!r}")
         return problems
+
+    def _board_column_problems(self, w: dict, where: str) -> list[str]:
+        """What is wrong with a board's own columns: a limit that is not a positive whole number, a state in two
+        columns, a state the cards cannot be in (a lifecycle board: the type's states; one grouped by a choice: its
+        choices; any other board's values are whatever the records hold, so none is unknown)."""
+        out, seen, known, what = [], {}, None, "state"
+        rt = self.record_type(w["type"]) if w["source"] == "records" and w.get("type") else None
+        if rt is not None and w["group_by"]:
+            lc = rt.lifecycle
+            f = next((x for x in rt.fields if w["group_by"] in (x["path"], x["name"])), None)
+            if lc and w["group_by"] in (lc["path"], lc.get("field")):
+                known = rt.states()
+            elif f is not None and f["type"] == "choice":
+                known, what = list(f.get("choices") or []), "value"
+        for i, c in enumerate(w.get("board_columns") or []):
+            named = f"{where}: column {c['label']!r}" if c["label"] else f"{where}: column {i + 1}"
+            wip = c.get("wip")
+            if wip is not None and (isinstance(wip, bool) or not isinstance(wip, int) or wip < 1):
+                out.append(f"{named}: wip is a positive whole number: the most cards the column should hold "
+                           f"(it is said, not enforced)")
+            for st in c["states"]:
+                if known is not None and st not in known:
+                    out.append(f"{named}: {rt.label} has no {what} {st!r} (its {what}s: {', '.join(known)})")
+                elif st in seen:
+                    out.append(f"{named}: {st!r} is already in column {seen[st]}: a {what} is in one column")
+                else:
+                    seen[st] = repr(c["label"]) if c["label"] else i + 1
+        return out
 
     def view(self, vid: str, version: int | None = None) -> viewmod.View | None:
         return self._def_get("view", vid, version)

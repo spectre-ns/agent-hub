@@ -3114,6 +3114,7 @@ class RecordPages:
 
     def view_widget(self, req, me, w, fallback: str = "", *, live: bool = True) -> str:
         """One computed widget (``views.compute``) as HTML."""
+        from .. import views as viewmod
         hub = self.hub
         head = f"<h2>{e(w['title'] or fallback)} <span class='badge'>{w['total']}</span></h2>"
         if w["note"]:
@@ -3150,21 +3151,17 @@ class RecordPages:
         if w["kind"] == "board":
             groups, counts = w["groups"], w["counts"]
             moving = self._board_moves(me, w) if live else None
-            if moving:  # a board of a lifecycle: every state is a column, in the lifecycle's order
-                order = moving.states()
+            srt = hub.record_type(w["type"]) if w["source"] == "records" and w.get("type") else None
+            if moving:  # a board of a lifecycle: a column for each state its cards can be in, in the lifecycle's order
+                order = viewmod.card_states(hub, moving, [r for rows in groups.values() for r in rows])
                 groups = {k: groups.get(k, []) for k in order + [k for k in groups if k not in order]}
                 counts = {k: counts.get(k, 0) for k in groups}
             back = self.here(req)
-            srt = hub.record_type(w["type"]) if w["source"] == "records" and w.get("type") else None
             lifecycle = bool(srt and srt.lifecycle and w["group_by"] in (srt.lifecycle["path"],
                                                                          srt.lifecycle.get("field")))
             named = (lambda k: self._state_words(srt, k)) if lifecycle else (lambda k: self._group_words(srt, w, k))
-            cols = "".join(
-                f'<section class="col" data-col="{e(k)}" aria-label="{e(named(k))}"><header>'
-                f'<span class="col-name">{e(named(k))}</span>'
-                f'<span class="n">{counts[k]}</span></header>'
-                + "".join(self._view_tile(w, r, moving, back, me) for r in rows) + "</section>"
-                for k, rows in groups.items())
+            cols = "".join(self._board_column(c, named, w, moving, back, me)
+                           for c in viewmod.board_columns(w.get("board_columns") or [], groups, counts))
             return (f"<div class='section'>{head}<div class='board'>{cols or '<p class=muted>Nothing yet.</p>'}"
                     f"</div></div>")
         from ..views import shown_columns
@@ -3184,6 +3181,24 @@ class RecordPages:
         return f"<div class='section'>{head}" + (
             f"<div class='tablewrap'><table><thead><tr>{heads}</tr></thead><tbody>{body}</tbody></table></div>"
             if w["rows"] else "<p class='muted'>Nothing yet.</p>") + "</div>"
+
+    def _board_column(self, c, named, w, moving, back, me) -> str:
+        """One column of a board (``views.board_columns``): its name, its count (with a limit: "4 of 3", and said to be
+        over it, never held to it: a card is still dragged in), its cards. A column holding several states is dropped
+        on as its first state the card may move to (``data-states``); "Other" is no place to drop."""
+        label = c["label"] or " / ".join(named(k) for k in c["states"])
+        wip, over = c["wip"], bool(c["wip"]) and c["n"] > c["wip"]
+        attrs = "" if c["other"] else f' data-col="{e(c["states"][0])}"'
+        if len(c["states"]) > 1 and not c["other"]:
+            attrs += f' data-states="{e(json.dumps(c["states"]))}"'
+        if wip:
+            attrs += f' data-wip="{wip}"'
+        n = (f'<span class="n{" over" if over else ""}" data-n="{c["n"]}">{c["n"]} of {wip}</span>'
+             f'<span class="over-note"{"" if over else " hidden"}>Over the limit</span>' if wip
+             else f'<span class="n">{c["n"]}</span>')
+        return (f'<section class="col{" over" if over else ""}"{attrs} aria-label="{e(label)}"><header>'
+                f'<span class="col-name">{e(label)}</span>{n}</header>'
+                + "".join(self._view_tile(w, r, moving, back, me) for r in c["rows"]) + "</section>")
 
     def _view_href(self, w, r) -> str:
         if w["source"] == "records":

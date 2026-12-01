@@ -37,6 +37,17 @@
     grid = { x = 0, y = 2, w = 8, h = 4 }  # where it sits on a 12-column grid (x, w: columns; y, h: rows)
 
     [[widget]]
+    kind = "board"
+    type = "Task"
+    group_by = "status"            # a board's columns are the states of the workflows its cards follow (``card_states``)
+    [[widget.column]]              # optional: name the columns yourself (else one for each state, in the lifecycle's order)
+    label = "Doing"                #   what the column is called (else its state, or its states, in words)
+    states = ["in-progress", "in-review"]   # the states whose cards it holds; none in two columns
+    wip = 3                        #   optional: the most cards it should hold, a positive whole number. Said, never
+                                   #   enforced: the header reads "4 of 3" and marks the column over, and a card is
+                                   #   still dragged in. A card in a state no column names is under "Other"
+
+    [[widget]]
     kind = "links"                 # links: places to go, not records
     title = "Shortcuts"
     links = [{ label = "Results", href = "/records/Observation" }]
@@ -309,11 +320,80 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
         problems.append(f"{where}: limit is a whole number")
         limit = 25
     grid = _grid(w.get("grid"), where, problems)
+    own_columns = _board_columns(w.get("column"), kind, where, problems)
     return ({"kind": kind, "source": src, "title": str(w.get("title", "")), "type": w.get("type"),
              "workflow": w.get("workflow"), "status": status, "role": w.get("role"), "where": w.get("where"),
              "columns": cols, "group_by": w.get("group_by"), "sort": sort, "descending": bool(w.get("descending")),
              "limit": limit, "links": links, "grid": grid, "measure": w.get("measure"), "x": w.get("x"),
-             "series": w.get("series"), "rows_of": rows}, problems)
+             "series": w.get("series"), "rows_of": rows, "board_columns": own_columns}, problems)
+
+
+def _board_columns(raw, kind: str, where: str, problems: list[str]) -> list[dict]:
+    """A board's own columns (``[[widget.column]]``) as written: a label, the states it holds and its limit. Which
+    states there are, that none is in two columns and that a limit is a positive whole number are
+    ``catalog.check_view``'s, which knows the type."""
+    if raw is None:
+        return []
+    if kind != "board":
+        problems.append(f"{where}: column is for a board: its columns, each holding some states")
+        return []
+    if not isinstance(raw, list) or not raw or not all(isinstance(c, dict) for c in raw):
+        problems.append(f"{where}: column is a list of tables ([[widget.column]]), each with label, states and wip")
+        return []
+    out = []
+    for i, c in enumerate(raw):
+        named = f"{where}: column {c['label']!r}" if isinstance(c.get("label"), str) and c["label"] else \
+            f"{where}: column {i + 1}"
+        for k in c:
+            if k not in ("label", "states", "wip"):
+                problems.append(f"{named}: a column has no key {k!r} (its keys: label, states, wip)")
+        states = c.get("states")
+        if not isinstance(states, list) or not states or not all(isinstance(x, str) and x for x in states):
+            problems.append(f"{named}: states is a list of the states it holds, like [\"in-progress\"]")
+            states = []
+        if c.get("label") is not None and not isinstance(c["label"], str):
+            problems.append(f"{named}: label is text")
+        out.append({"label": c["label"] if isinstance(c.get("label"), str) else "", "states": list(states),
+                    "wip": c.get("wip")})
+    return out
+
+
+def card_states(hub, rt, cards) -> list[str]:
+    """The states a board's ``cards`` (records of ``rt``) can be in or be moved to, in the lifecycle's order: those
+    of the workflow the type follows, those a person moves a record to by hand, and the ones the cards are in; not
+    every value the state field takes (a value only the type lists, which nothing moves a record to). A type with
+    no workflow gives every state of its lifecycle. The one place that says it: when a record follows a workflow of
+    its own (``Hub.type_for``) it is read here, so a board shows the states of the workflows its cards follow."""
+    order = rt.states()
+    wf = hub._own_workflow(rt) if getattr(rt, "workflow", None) else None
+    if wf is None:
+        return order
+    lc = rt.lifecycle
+    keep = {st["id"] for st in wf.shape["states"]}
+    keep |= {t["to"] for t in lc.get("transition") or [] if t.get("by") != "workflow" and not t.get("abandon")}
+    keep |= {str(v) for v in (_value(r, lc["path"]) for r in cards) if v}
+    return [s for s in order if s in keep]
+
+
+def board_columns(spec: list[dict], groups: dict, counts: dict) -> list[dict]:
+    """The columns of a board: ``{"label", "states", "wip", "rows", "n", "other"}``. Without ``spec`` one for each
+    group, as ``groups`` gives them (label "": named by its state). With it, those the widget names, in its order,
+    each holding the cards of its states (``n``: how many, as ``counts`` has them, which a limit on the cards shown
+    does not cut), and a last "Other" for the cards in a state none names (a column of nothing is left out)."""
+    if not spec:
+        return [{"label": "", "states": [k], "wip": None, "rows": rows, "n": counts.get(k, len(rows)), "other": False}
+                for k, rows in groups.items()]
+    cols = [{"label": c["label"], "states": c["states"],
+             "wip": c["wip"] if isinstance(c.get("wip"), int) and not isinstance(c["wip"], bool) and c["wip"] > 0
+             else None,
+             "rows": [r for s in c["states"] for r in groups.get(s, [])],
+             "n": sum(counts.get(s, len(groups.get(s, []))) for s in c["states"]), "other": False} for c in spec]
+    named = {s for c in spec for s in c["states"]}
+    rest = [k for k, rows in groups.items() if k not in named and (rows or counts.get(k))]
+    if rest:
+        cols.append({"label": "Other", "states": rest, "wip": None, "rows": [r for k in rest for r in groups[k]],
+                     "n": sum(counts.get(k, len(groups[k])) for k in rest), "other": True})
+    return cols
 
 
 def _numbers_problems(w: dict, kind: str, src, where: str) -> list[str]:
@@ -448,7 +528,7 @@ def placed(widgets: list[dict]) -> list[dict]:
 # ============================================================================================ the editor's document
 TOP = ("id", "title", "summary", "of", "period", "nav", "roles")
 WIDGET_KEYS = ("kind", "title", "source", "type", "workflow", "role", "status", "where", "rows", "measure", "x",
-               "series", "columns", "group_by", "sort", "descending", "limit", "links", "grid")
+               "series", "columns", "group_by", "sort", "descending", "limit", "links", "grid", "column")
 _BARE = re.compile(r"[A-Za-z0-9_-]+")
 
 

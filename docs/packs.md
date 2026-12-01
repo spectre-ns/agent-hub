@@ -614,8 +614,33 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 | `workflow`, `role`, `status` | for work items and runs (work items are work: a notice, such as the one telling someone their work was moved, is listed only when `where` names `row.kind`) |
 | `links` | `[{ label, href }]` for `links` |
 | `grid` | `{ x, y, w, h }`; no two widgets overlap |
+| `column` | a board's own columns, `[[widget.column]]` with `label`, `states` (a list) and `wip` (see below) |
 
 An unknown key is refused, with the nearest key it may mean.
+
+A board of a lifecycle has a column for each state its cards can be in: the states of the workflow the type follows,
+those a person moves a record to by hand and the ones the cards are in (not every value the type's state field takes).
+`[[widget.column]]` names the columns instead:
+
+```toml
+[[widget]]
+kind = "board"
+type = "Order"
+group_by = "status"
+[[widget.column]]
+label = "To do"
+states = ["new"]
+[[widget.column]]
+label = "Doing"
+states = ["packing", "shipping"]   # a column may hold several states; a card dropped on it goes to the first it may move to
+wip = 3                            # the most cards it should hold: a positive whole number
+```
+
+A card in a state no column names is under a last column, "Other" (not a place to drop a card on). A state is in one
+column, and a board grouped by a lifecycle or a choice names only states or values it has; any other board's columns
+are whatever its records hold. With `wip`, a column's header says how many of how many ("2 of 3"); over the limit it
+says "4 of 3" and "Over the limit", and the column is marked. The limit is said, never enforced: a card is still
+dragged into a full column.
 
 A path is a field's name or path. A computed widget may follow one reference to a field of the record it names
 (`customer.owner`, when `customer` is one reference to one type), and may group a date by `:month`, `:quarter` or

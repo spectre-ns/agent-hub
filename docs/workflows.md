@@ -655,6 +655,12 @@ and never evaluated. `{{<work>.by}}` inside a sentence (`"{{run.today}}, {{revie
 name, as a reader knows them; where it is the whole value, sits only beside other placeholders, or is part of a
 reference (`Practitioner/{{sign.by}}`), it is the member's id, as a member field or a reference needs.
 
+A `record.update` may add to a number: `increment = ["revision"]` (each up by one), or a table `increment = { hours =
+1.5 }`, `decrement = { on_hand = "{{record.quantity}}" }` (the amount a number or one placeholder). A decimal is added
+exactly, never as a float: a decimal field's value and its exact text (`"0.30"`) are added as the decimals they are
+(2.25 and 1.5 make 3.75; the field then rounds half up to its places), and whole numbers add as whole numbers. An
+amount that is not a number fails the step.
+
 A `record.update` whose `set` only clears values the record does not hold (a reason it was sent back, on a record
 never sent back) changes nothing: it makes no new version, the move that ran it does not list it, and the decision's
 dialog does not list it under "What follows". One whose value is a placeholder (`"{{approve.comment}}"`) is listed:
