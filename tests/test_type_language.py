@@ -220,7 +220,7 @@ def test_every_shipped_type_has_a_key_no_other_shipped_type_has():
             if (d / "types" / f"{doc.get('extends')}.toml").exists():
                 return d / "types" / f"{doc.get('extends')}.toml"
         return Path(p).parent / f"{doc.get('extends')}.toml"
-    owners = {}
+    owners, scoped = {}, []
     for p in sorted(glob.glob(str(ROOT / "packs/*/types/*.toml")) + glob.glob(str(ROOT / "modules/*/types/*.toml"))):
         doc = tomllib.loads(Path(p).read_text())
         parent = parent_of(p, doc)
@@ -228,10 +228,26 @@ def test_every_shipped_type_has_a_key_no_other_shipped_type_has():
             assert tomllib.loads(parent.read_text()).get("key") or "extends" in tomllib.loads(parent.read_text()), p
             continue
         assert "key" in doc, f"{p}: no key of its own"
+        if isinstance(doc["key"], dict):  # a scoped key (key = { from = "project.code" }): keyed by a scope record's code
+            scoped.append((p, doc))
+            continue
         owners.setdefault(doc["key"], set()).add(Path(p).parts[-3])
     modules = {d.name for d in (ROOT / "modules").iterdir()}
     clash = {k: o for k, o in owners.items() if len(o) > 1 and o & modules}
     assert clash == {}
+    # A scoped key joins no string uniqueness (its records are keyed by the scope's code). The core checks the rest at
+    # load time (schema._check_key_from, CatalogMixin._key_from_problems); this only asserts, lightly, that ``from``
+    # names a reference field of the type whose target type has a key_code field of the code's name.
+    for p, doc in scoped:
+        ref, _, code = str(doc["key"].get("from", "")).partition(".")
+        fields = {f["name"]: f for f in doc.get("field", [])}
+        assert ref in fields and fields[ref].get("type") == "reference", f"{p}: key.from {ref!r} is no reference field"
+        for target in fields[ref].get("target", []):
+            ttoml = glob.glob(str(ROOT / f"packs/*/types/{target}.toml")) + glob.glob(str(ROOT / f"modules/*/types/{target}.toml"))
+            assert ttoml, f"{p}: key.from target {target} is no shipped type"
+            tfields = tomllib.loads(Path(ttoml[0]).read_text()).get("field", [])
+            assert any(f["name"] == code and f.get("key_code") for f in tfields), \
+                f"{p}: {target} has no key_code field {code!r}"
 
 
 def test_two_types_with_one_key_are_refused(hub):
