@@ -139,6 +139,7 @@ class Live:
             return f"you may read {rt.plural.lower()} but not change them"
         st = self._locked_state(rt, rec)
         if st:
+            rt = self.hub.type_for(rt, rec)  # what reopens it is the workflow it follows's
             return f"a {rt.label.lower()} that is {st} is not edited. {schema.reopened_words(rt, st)}"
         return None
 

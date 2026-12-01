@@ -308,6 +308,22 @@ entry, before the workflow version that uses them is approved. Remove from the w
 a value goes once no state of the workflow in force is it. A label, a tone or a `by = "workflow"` row that the
 workflow is about to say itself comes off the type first.
 
+### Which workflow walks a record
+
+A record type names its workflow (`workflow = "<id>"`). The workflow may be about the type or one above it: one whose
+`record` is an abstract type walks the records of every type under it, and starts on each as it is made.
+
+A type may leave the choice to a **scope record**: `workflow = { id = "<default>", from = "<reference field>.<choice
+field>" }`. The reference field names the scope; its choice field lists the workflows its records may follow. Each is
+written as states and edges, uses only values of the type's state field, starts where the type starts, and fits the
+type (`catalog.lifecycle_fit`); a state two of them share has the same label and tone in both. A record is given the
+one its scope holds when it is made (else the default) and keeps it (`records.workflow`): its moves, its run and its
+page are that workflow's (`Hub.type_for`). When its scope chooses another, or it moves to a scope that does, it is
+**handed over**: the old run stops (`run.stopped`, with the reason), and the new workflow starts where the record is,
+in its state, with that state's work (`Engine.start(..., at_state=...)`: what leads into the state is not run). A new
+workflow with no state for where the record is refuses the change, naming the state. A workflow a scope lists, or a
+record follows, is not retired. See [packs.md](packs.md#a-workflow-chosen-by-a-scope-record).
+
 ### How it runs
 
 The workflow is compiled to ordinary steps (`nova/states.py`): each piece of work is a step with its id; each

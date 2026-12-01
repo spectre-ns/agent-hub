@@ -283,7 +283,9 @@ required = true
 
 A reference that names a type above a record's own (`Party/7f3a` for a person) finds it. A record is stored, and its
 page is, as its own type. An abstract type has no `create_` tool, and a workflow whose `record` is abstract works only
-on records that exist (`new_record` is refused).
+on records that exist (`new_record` is refused). A type that names a workflow about an abstract type above it
+(`workflow = "<id>"`, the workflow's `record` the abstract type) walks its own records with it: the workflow starts
+on each record of each type under that one, and gives each its moves.
 
 **A family shares what makes a record one of a kind.**
 
@@ -299,6 +301,46 @@ on records that exist (`new_record` is refused).
 as the person it is) keeps its id, its key (when the new type has the same) and its number. Into a type of the family
 with a key of its own, it is given that key, and its old key still finds it. Into another family, it is given its new
 type's key, and a numbered record is not moved.
+
+### A workflow chosen by a scope record
+
+A type's workflow need not be one for all its records. `workflow = { id = "<default>", from = "<reference field>.<choice
+field>" }` leaves the choice to the record the reference names, its **scope** (a client, a team, a ledger): that
+record's choice field lists the workflows its records may follow, and the one it holds is theirs.
+
+```toml
+# types/Engagement.toml (abstract: the types under it share the rule)
+workflow = { id = "engagement-simple", from = "client.workflow" }   # the id is the default
+[[field]]
+name = "client"
+type = "reference"
+target = ["Client"]
+
+# types/Client.toml
+[[field]]
+name = "workflow"
+type = "choice"
+choices = ["engagement-simple", "engagement-review"]   # each an approved workflow, with its own version
+```
+
+- **What each choice must be.** The default and every choice is an approved workflow about the type (or one above
+  it), written as states and edges, using only values of the type's state field, starting where the type starts and
+  fitting it (`catalog.lifecycle_fit`, as for a type's own workflow). A state two of them share has the same label
+  and tone in both, so labels, lists and history stay the type's. A scope type's change, or a workflow's, that breaks
+  any of this is refused in words, as is a type's own.
+- **A record keeps the workflow it was given** (`records.workflow`, also in its `meta.workflow`): its scope's choice
+  when it was made, else the default. `Hub.type_for(type, record)` is the type as that record has it, with the moves of
+  its workflow; every page, tool and check that has the record at hand reads it so. A type with no `from` is its own
+  `type_for`, and nothing about it changes. A record made before its type had `from` follows the default until its
+  scope's choice is applied when its type's workflows are next walked.
+- **A hand-over** happens when a scope's choice changes (each record pointing at it that follows another workflow),
+  or a record's reference moves it to a scope that chooses another. The old workflow's open run stops, saying why
+  (`run.stopped`); the record follows the new workflow (no new version, `record.handed_over` on the track); and the
+  new workflow starts where the record is, with the work of the state it is in. A record in a final state keeps its
+  workflow. A new workflow with no state for where a record is refuses the change, naming the state: move the record
+  to a state both have first.
+- **A workflow a scope lists, or a record follows, is not retired.**
+- It is for the hub's own store; a FHIR server keeps no scope's choice.
 
 ### Sign-off that holds
 

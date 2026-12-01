@@ -578,7 +578,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self.db.records.delete({"_id": ref})  # first: what the new record keeps (its id, key, number) is free
             if not into:
                 self._check_id_free(rt, new_id)
-            rec = self.records.update(rtype, new_id, body) if into else self.records.create(rtype, body, key=kept)
+            follows = self._chosen_workflow(rt, {"resourceType": rtype, **body})
+            pin = {"workflow": follows} if follows else {}
+            rec = self.records.update(rtype, new_id, body, **pin) if into else \
+                self.records.create(rtype, body, key=kept, **pin)
             self._write_version(rt, rec, actor, None)
 
             def swap(v):
@@ -1760,12 +1763,16 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             for tid, src in p.type_sources.items():
                 self._install_put(installer, module, root, "type", tid, src, tid)
         self._defs_reset()
-        for p, _ in parts:
-            for tid in p.type_sources:
-                try:
-                    schema.parse(self._def_row("type", tid)["source"], self)
-                except wfmod.DefinitionError as exc:
-                    raise Invalid(f"the record type {tid} in {p.id} has problems", exc.problems) from None
+        self._installing = True  # a type's scope lists workflows that go in after it: checked once they are in
+        try:
+            for p, _ in parts:
+                for tid in p.type_sources:
+                    try:
+                        schema.parse(self._def_row("type", tid)["source"], self)
+                    except wfmod.DefinitionError as exc:
+                        raise Invalid(f"the record type {tid} in {p.id} has problems", exc.problems) from None
+        finally:
+            self._installing = False
 
     def _install_definitions(self, installer: dict, p: packmod.Pack, module: str, root: int, *,
                              types: bool = True) -> None:
@@ -1809,6 +1816,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             rt = self._def_get("type", tid)
             wf = self._own_workflow(rt) if rt is not None else None
             problems = lifecycle_fit(rt, wf) if wf is not None else []
+            problems += self._from_problems(rt) if rt is not None else []
             if problems:
                 raise Invalid(f"the record type {tid} in {p.id} has problems", problems)
 
@@ -4573,7 +4581,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         except NotFound:
             return None
         event = wf.event or ""
-        if wf.record != rt.id or (event.startswith("record.") and event.endswith(f":{rt.id}")):
+        # about the type or one above it (a workflow about an abstract type walks each type under it), and not one
+        # that starts itself on the record events of the type or of one above it
+        if not (wf.record and rt.is_a(wf.record)) \
+                or (event.startswith("record.") and rt.is_a(event.rpartition(":")[2])):
             return None
         return wid
 
@@ -4725,7 +4736,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             owner = (rt.workflow or {}).get("id")
             if not owner or not rt.lifecycle or self.record_workflow(rt) != owner:
                 continue
-            mark = f"{owner}@{self.workflow(owner)[1]['version']}"
+            chosen = [owner, *(self._scope_choices(rt, {})[0] if schema.scope_of(rt) else [])]  # the scope's too
+            mark = ";".join(f"{w}@{self.workflow(w)[1]['version']}" for w in dict.fromkeys(chosen)
+                            if self._active_workflow(w) is not None)
             if (self.db.get_setting(self.WALKED) or {}).get(rt.id) == mark:
                 continue
             recs = self.records.search(rt.id, limit=None)
@@ -4733,7 +4746,18 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 def batch(chunk=recs[i:i + self.UPGRADE_BATCH]):
                     n = 0
                     for rec in chunk:
-                        n += self._pick_up(rt, f"{rt.id}/{rec['id']}", rec, member, None)
+                        if schema.scope_of(rt) and not (rec.get("meta") or {}).get("workflow"):
+                            # filed before its type's workflow was chosen by a scope: it follows that choice now, if
+                            # its workflow has a state for where the record is, else the default it has been walked by
+                            new = self._chosen_workflow(rt, rec)
+                            state = schema.first(rec, rt.lifecycle["path"])
+                            if new != owner and not schema.sealed(rt, state) \
+                                    and not self._hand_over_refusal(rt, rec, new):
+                                self._hand_over(member, rt, f"{rt.id}/{rec['id']}", rec, owner, new, None)
+                            else:
+                                self.records.pin(rt.id, rec["id"], owner)
+                            rec = self.records.read(rt.id, rec["id"])
+                        n += self._pick_up(self.type_for(rt, rec), f"{rt.id}/{rec['id']}", rec, member, None)
                     return n
                 got = self.db.atomic(batch)
                 if got:
@@ -4876,7 +4900,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if data.get("id"):
                 self._check_id_free(rt, str(data["id"]))
             clashes = self._check_clashes(rt, {"resourceType": rtype, **data}, member, over)
-            rec = self.records.create(rtype, data)
+            follows = self._chosen_workflow(rt, {"resourceType": rtype, **data})  # its scope's choice, kept with it
+            rec = self.records.create(rtype, data, **({"workflow": follows} if follows else {}))
             for blob in named:
                 self.db.note_file(blob, records=f"{rtype}/{rec['id']}")
             self._write_version(rt, rec, member, run_id)
@@ -4898,6 +4923,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                parent: str | None = None, origin: dict | None = None) -> None:
         """The workflow a new record's type names starts about it. Creating the record was the permission (no starter
         role is asked again); a workflow that is not installed yet (a pack still installing) is noted, not fatal."""
+        rt = self.type_for(rt, rec)  # the workflow its scope chose, when its type's is chosen by one
         wid = schema.starts_workflow(rt, rec)
         if not wid:
             return
@@ -4913,6 +4939,110 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             {"id": f"type:{rt.id}", "kind": "automation", "name": rt.label, "status": "active"}
         self.engine.start(starter, wid, record=f"{rt.id}/{rec['id']}", inputs=inputs or {}, cause=cause,
                           via_automation=True, on_create=True, parent=parent, origin=origin)
+
+    # ------------------------------------------------------------------ a record's workflow chosen by its scope record
+    def _chosen_workflow(self, rt, rec: dict) -> str | None:
+        """The workflow the scope record of ``rec`` chooses for it (``workflow.from``): the one its choice field holds,
+        else the type's default, when the record names no scope, the scope has no choice or holds one it no longer
+        lists. None for a type whose workflow is not chosen by a scope."""
+        scope = schema.scope_of(rt)
+        if not scope:
+            return None
+        default = rt.workflow.get("default") or rt.workflow["id"]
+        ref = self.resolve_ref(schema.ref_of(schema.first(rec, rt.field(scope[0])["path"])))
+        srt = self.record_type(ref.split("/", 1)[0]) if ref else None
+        field = srt.field(scope[1]) if srt else None
+        if not field:
+            return default
+        value = schema.first(self.records.read(*ref.split("/", 1)), field["path"])
+        return value if isinstance(value, str) and value in (field.get("choices") or []) else default
+
+    def _handing_over(self, rt, before: dict, after: dict) -> tuple[str, str] | None:
+        """(the workflow ``before`` follows, the one its scope chooses for ``after``) for a record whose type's
+        workflow is chosen by a scope record, else None; the two differ when the scope chose another or the record
+        moves to a scope that has. Refused, in words, when the new workflow has no state for where the record is
+        then (``_hand_over_refusal``). A record kept before it was given a workflow follows the type's default."""
+        new = self._chosen_workflow(rt, after)
+        if new is None:
+            return None
+        old = (before.get("meta") or {}).get("workflow") or rt.workflow.get("default") or rt.workflow["id"]
+        if new != old:
+            why = self._hand_over_refusal(rt, after, new)
+            if why:
+                raise Invalid(why)
+        return old, new
+
+    def _hand_over_refusal(self, rt, rec: dict, wid: str, whose: str | None = None) -> str | None:
+        """Why a record cannot be handed to the workflow ``wid``: it has no state for where the record is, in words;
+        None when it has, or the record is final (no work is started on it, and it keeps the workflow it has)."""
+        wf = self._active_workflow(wid)
+        lc = rt.lifecycle
+        state = schema.first(rec, lc["path"]) if lc else None
+        if wf is None or not state or schema.sealed(rt, state) \
+                or state in {st["id"] for st in (wf.shape or {}).get("states", [])}:
+            return None
+        said = f"{whose} is" if whose else f"this {rt.label.lower()} is"
+        return (f"{wf.title} has no “{rt.state_label(state)}” state, where {said} now: move it to a state "
+                f"{wf.title} has first")
+
+    def _hand_over(self, member: dict, rt, ref: str, rec: dict, old: str, new: str, cause: int | None, *,
+                   pinned: bool = False) -> int | None:
+        """A record's scope chose another workflow, or it moved to a scope that did: its open run of the old one is
+        stopped, with the reason, it follows the new one (``records.workflow``: ``pinned``, when the write that did
+        this already gave it), and the new one starts where the record is, in the state it is in, with its work
+        there. Returns the event that says so."""
+        rtype, rid = ref.split("/", 1)
+        if not pinned:
+            self.records.pin(rtype, rid, new)
+        rec = self.records.read(rtype, rid) or rec
+        ev = self.track.append(member, "record.handed_over", ref, cause=cause, data={"from": old, "to": new})
+        trt = self.type_for(rt, rec)
+        wf = self._active_workflow(new)
+        for r in self.db.runs.find({"workflow_id": old, "record": ref, "status": "running"}, fields=["id"]):
+            self.engine.stop(member, r["id"], f"this {rt.label.lower()} now follows {wf.title if wf else new}", ev)
+        if getattr(self, "_upgrading", False) or self.record_workflow(trt) != new \
+                or schema.starts_workflow(trt, rec) != new:
+            return ev
+        starter = member if member.get("kind") in ("person", "agent", "service") else \
+            {"id": f"type:{rt.id}", "kind": "automation", "name": rt.label, "status": "active"}
+        try:
+            with self.db:  # a savepoint: a record its workflow cannot start on is still handed over
+                self.engine.start(starter, new, record=ref, cause=ev, via_automation=True, on_create=True,
+                                  at_state=schema.first(rec, rt.lifecycle["path"]))
+        except Exception as exc:  # noqa: BLE001
+            self.track.append(starter, "trigger.failed", ref, cause=ev,
+                              data={"workflow": new, "error": f"handing it over: {exc}"})
+        return ev
+
+    def _scope_followed(self, member: dict, rt, ref: str, before: dict, rec: dict, cause: int | None) -> None:
+        """A record some types name as their scope (``workflow.from``) changed the field that lists the workflow its
+        records follow: each of those records that follows another now is handed over (``_hand_over``), all or none:
+        one the new workflow has no state for refuses the change."""
+        for u in self.from_types():
+            ref_name, choice = schema.scope_of(u)
+            f, cf = u.field(ref_name), rt.field(choice)
+            if cf is None or not any(t != "*" and rt.is_a(t) for t in f["target"]) \
+                    or schema.first(before, cf["path"]) == schema.first(rec, cf["path"]):
+                continue
+            names = [f"{t}/{rec['id']}" for t in dict.fromkeys([rt.id, *rt.ancestors])]
+            todo = []
+            for row in self.db.records.find({"type": {"$in": self.family(u.id)}, f"data.{f['path']}": {"$in": names}}):
+                crt = self.record_type(row["type"])
+                if crt is None or not crt.lifecycle:
+                    continue
+                if not schema.scope_of(crt):
+                    continue
+                crt = self.type_for(crt, row["data"])
+                new = self._chosen_workflow(crt, row["data"])
+                old = (row["data"].get("meta") or {}).get("workflow") or crt.workflow.get("default") \
+                    or crt.workflow["id"]
+                if new != old and not schema.sealed(crt, schema.first(row["data"], crt.lifecycle["path"])):
+                    why = self._hand_over_refusal(crt, row["data"], new, whose=self.title(row["data"]))
+                    if why:
+                        raise Invalid(f"{why}, then change {self.title(rec)}'s {cf['label'].lower()}")
+                    todo.append((crt, row["_id"], row["data"], old, new))
+            for crt, rref, data, old, new in todo:
+                self._hand_over(member, crt, rref, data, old, new, cause)
 
     def update_record(self, member: dict, ref: str, data: dict, *, cause: int | None = None,
                       run_id: str | None = None, _signature: int | None = None,
@@ -4948,6 +5078,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             before = self.records.read(rtype, rid)
             if not before:
                 raise NotFound(f"there is no {ref}")
+            rt = self.type_for(rt, before)  # the moves of the workflow this record follows
             now = str((before.get("meta") or {}).get("versionId", ""))
             if expected_version is not None and str(expected_version) != now:
                 last = self.db.record_versions.find_one({"type": rtype, "id": rid}, sort=[("version", DESC)])
@@ -5033,6 +5164,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     now_held = self._held_time(rt, after)
             after = self._take_number(rt, before, after)
             after = self._pinned(rt, before, after, _repin)
+            handed = self._handing_over(rt, before, after)  # (the workflow it follows, the one its scope chooses)
             self._check_refs_readable(member, rt, after, before)
             self._check_people_named(member, rt, after, before, run_id)
             self._check_record(rt, after, before)
@@ -5053,7 +5185,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 # a workflow's write that changes nothing writes nothing; nor does a person's to a locked record (a
                 # new version there would only leave the signatures on it not covering it), a note with it or not
                 return self.redact(member, before)
-            rec = self.records.update(rtype, rid, after)  # a store replaces the record: store what was validated
+            # a store replaces the record: store what was validated
+            rec = self.records.update(rtype, rid, after, **({"workflow": handed[1]} if handed else {}))
             for blob in named:
                 self.db.note_file(blob, records=ref)
             note = comment.strip()[:500] if comment and comment.strip() else None
@@ -5070,11 +5203,15 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 ev = self._note_overbook(member, rt, ref, clashes, over, cause=ev, run_id=run_id)
             if moved and (rt.workflow or {}).get("id"):
                 self._owner_follows_move(rt, ref, rec, member, run_id, rt.transition(*moved), ev)
-            elif (rt.workflow or {}).get("id"):
+            elif (rt.workflow or {}).get("id") and not (handed and handed[0] != handed[1]):
                 self._owner_picks_up(rt, ref, rec, member, ev, before=before)
+            if handed and handed[0] != handed[1]:  # its scope chose another workflow, or it moved to a scope that did
+                ev = self._hand_over(member, rt, ref, rec, *handed, ev, pinned=True)
+                rt = self.type_for(rt, rec)
             if moved:
                 self._others_follow_move(rt, ref, member, run_id, moved[1], ev)
             self.engine.on_record("transitioned" if moved else "updated", rt, rec, before, member, ev)
+            self._scope_followed(member, rt, ref, before, rec, ev)
         if rt.is_a("Restriction"):
             self.restrictions.reset()
             self.credentials_within_reach(member, "a directive changed")
@@ -5521,6 +5658,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         moves = bool(kind and kind.get("moves_to") and rt.lifecycle)
         with self.db:  # read, check and write as one step, so a change in between cannot slip under the signature
             rec = self.read_record(member, ref, raw=True)
+            rt = self.type_for(rt, rec)
             if seen is not None and seen != self._record_digest(rec):
                 raise Invalid("the record changed since you read it: read it again, then sign what it says now")
             if moves:
@@ -6058,6 +6196,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             f"new_record: {rt.label} is abstract: a run makes a record of a type under it, named as the workflow's record"]
         written = self._def_get("type", wf.record)  # the type as written, without its workflow's moves
         fit = lifecycle_fit(written, wf) if written and (written.workflow or {}).get("id") == wf.id else []
+        if written is not None and schema.scope_of(written) and wf.id in self._scope_choices(written, {})[0]:
+            fit = lifecycle_fit(written, wf)  # one its scope lists: it fits the type as its own does
         if not states:
             # written as states and edges, the run keeps where it is (``run["at"]``, Engine._move_record)
             return made_here + [f"step {s.id}: state: a {wf.record} has no lifecycle to move" for s in wf.steps

@@ -474,6 +474,7 @@ class WorkPanel:
             raise Invalid(f"{rtype} records have no lifecycle")
         ref = f"{rtype}/{rid}"
         rec = hub.read_record(me, ref)
+        rt = hub.type_for(rt, rec)  # the moves of the workflow this record follows
         st = schema.first(rec, rt.lifecycle["path"])
         url = f"/records/{e(rtype)}/{e(rid)}"
         journey = hub.record_journey(me, ref)

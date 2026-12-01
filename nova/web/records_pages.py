@@ -474,10 +474,10 @@ class RecordPages:
         the rest (the Work tab's, so the record's page offers each once). ``kind``: the buttons' look (``secondary``)."""
         hub = self.hub
         rt = hub.record_type(rtype)
-        own = (rt.workflow or {}).get("id") if rt else None
+        own = hub.own_workflows(rt) if rt else set()  # its moves, not work about it: each one its scope may choose
 
         def walking(wf) -> bool:
-            return bool(wf.record) and not wf.new_record and wf.id != own
+            return bool(wf.record) and not wf.new_record and wf.id not in own
 
         return "".join(
             f'<a class="btn{" " + e(kind) if kind else ""}" href="/start/{e(wf.id)}?record='
@@ -2252,6 +2252,7 @@ class RecordPages:
             if got and got != ref:
                 raise self._redirect(self.record_href(got))
         rec = hub.read_record(me, ref)
+        rt = hub.type_for(rt, rec)  # the moves of the workflow this record follows
         lc = rt.lifecycle
         st = schema.first(rec, lc["path"]) if lc else None
         may_write = hub.may_write(me, rtype)
@@ -2843,6 +2844,7 @@ class RecordPages:
         signed with a confirmation. A move the member may not make says why, and has no form."""
         me, hub = req["me"], self.hub
         ref = f"{rt.id}/{rec['id']}"
+        rt = hub.type_for(rt, rec)  # the moves of the workflow this record follows
         url = f"/records/{e(rt.id)}/{e(rec['id'])}"
         screen = hub.transition_screen(me, ref)
         m = next((x for x in screen["may"] if x["to"] == to), None)
@@ -2952,6 +2954,7 @@ class RecordPages:
         if not rt.lifecycle:
             raise Invalid(f"{a_an(rt.label.lower())} has no lifecycle")
         rec = hub.read_record(me, ref)
+        rt = hub.type_for(rt, rec)  # the moves of the workflow this record follows
         st, to = schema.first(rec, rt.lifecycle["path"]), f.get("to", "")
         t = rt.transition(st, to)
         asked = t["asks"] if t else []
@@ -3228,7 +3231,7 @@ class RecordPages:
         fields or a comment opens its transition screen."""
         raw = self.hub.records.read(rt.id, rec["id"]) or rec
         out = {}
-        for o in self.hub.move_options(me, rt, f"{rt.id}/{rec['id']}", raw):
+        for o in self.hub.move_options(me, self.hub.type_for(rt, raw), f"{rt.id}/{rec['id']}", raw):
             t = o["t"]
             if o["why"] or t["by"] == "workflow" or t["to"] in out:
                 continue

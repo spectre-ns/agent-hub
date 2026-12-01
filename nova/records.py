@@ -138,12 +138,15 @@ class LocalRecordStore:
             n += 1
         return n
 
-    def create(self, rtype, data, *, key=None):
+    def create(self, rtype, data, *, key=None, workflow=None):
         """A new record. It is given its key here (T1-12: its type's key and the next number in that type, never
         reused), in the transaction of the write that makes it: a write undone gives its number back. ``key``: the
-        key it keeps instead (a record moved to another type of its family, which shares its key and counter)."""
+        key it keeps instead (a record moved to another type of its family, which shares its key and counter).
+        ``workflow``: the workflow it follows, when its type's is chosen by a scope record (``Hub.type_for``)."""
         rec = {**data, "resourceType": rtype, "id": data.get("id") or new_id()}
         rec["meta"] = {"versionId": "1", "lastUpdated": utcnow()}
+        if workflow:
+            rec["meta"]["workflow"] = workflow
         code, kn = self.key_fn(rtype), None
         if key:
             kn = int(key.rsplit("-", 1)[1])
@@ -152,10 +155,16 @@ class LocalRecordStore:
             kn = self.db.next_seq(f"key:{code}")
             rec["meta"]["key"] = f"{code}-{kn}"
         self.db.records.insert({"_id": f"{rtype}/{rec['id']}", "type": rtype, "id": rec["id"],
-                                "key": rec["meta"].get("key"), "kn": kn, **self._numbered(rtype, rec),
+                                "key": rec["meta"].get("key"), "kn": kn, **({"workflow": workflow} if workflow else {}),
+                                **self._numbered(rtype, rec),
                                 "subject": self.subject_fn(rec), "data": rec, "version": 1,
                                 "updated_at": rec["meta"]["lastUpdated"], **self._indexed(rec)})
         return rec
+
+    def pin(self, rtype: str, rid: str, workflow: str) -> None:
+        """The workflow a record follows from now on, with no new version: the record says nothing different."""
+        self.db.records.update({"_id": f"{rtype}/{rid}"},
+                               {"$set": {"workflow": workflow, "data.meta.workflow": workflow}})
 
     def _numbered(self, rtype: str, rec: dict) -> dict:
         number, of = self.number_fn(rtype, rec) or (None, None)
@@ -204,15 +213,19 @@ class LocalRecordStore:
                 out[row["_id"]] = row["data"]
         return out
 
-    def update(self, rtype, rid, data):
+    def update(self, rtype, rid, data, *, workflow=None):
+        """``workflow``: the workflow the record follows from now on (``Hub._hand_over``); else it keeps its own."""
         with self.db:
             row = self.db.records.get(f"{rtype}/{rid}")
             if not row:
                 raise KeyError(f"{rtype}/{rid}")
             version = row["version"] + 1
+            follows = workflow or row.get("workflow")
             rec = {**data, "resourceType": rtype, "id": rid, "meta": {"versionId": str(version), "lastUpdated": utcnow(),
-                                                                      **({"key": row["key"]} if row.get("key") else {})}}
+                                                                      **({"key": row["key"]} if row.get("key") else {}),
+                                                                      **({"workflow": follows} if follows else {})}}
             self.db.records.set(row["_id"], {"data": rec, "subject": self.subject_fn(rec), "version": version,
+                                             **({"workflow": follows} if follows else {}),
                                              **self._numbered(rtype, rec),
                                              "updated_at": rec["meta"]["lastUpdated"], **self._indexed(rec)})
             return rec
