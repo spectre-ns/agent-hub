@@ -19,7 +19,7 @@ The same in every collection:
   record's key, ``records.key`` (T1-12: its type's key and ``records.kn``, its number within that key, counted as
   "key:<type key>" and never reset; a type under another without a key of its own shares its parent's; a type keyed
   from a record, ``key = { from = ... }``, counts "key:<the code that record holds>", claimed, at 0, when the code is
-  written, and the key a record was given by one scope it loses on moving to another is named by a
+  written (``holder``: the record that holds the code, inserted with the claim, which is what refuses a second), and the key a record was given by one scope it loses on moving to another is named by a
   ``record.rekeyed`` event, ``data.from_key``), and a
   record's own number (``records.number``, for a type with ``[number]``), counted per series as
   "number:<type>:<series>" (``schema.number_series``), the type being the one that numbers (``records.number_of``:
@@ -71,7 +71,7 @@ from .store import Store, utcnow  # noqa: F401  (utcnow is imported from here ac
 # collection: (how its _id is built, its fields)
 SHAPES = {
     "settings": ("the key", "value"),
-    "counters": ("the sequence's name", "n"),
+    "counters": ("the sequence's name", "n holder"),
     "locks": ('"writer": the lease of the one writer (store.py)', "owner until host pid"),
     # members, roles and what they may do
     "members": ("id", "id kind name title email sponsor status profile prefs created_at"),

@@ -321,7 +321,10 @@ one its scope holds when it is made (else the default) and keeps it (`records.wo
 page are that workflow's (`Hub.type_for`). When its scope chooses another, or it moves to a scope that does, it is
 **handed over**: the old run stops (`run.stopped`, with the reason), and the new workflow starts where the record is,
 in its state, with that state's work (`Engine.start(..., at_state=...)`: what leads into the state is not run). A new
-workflow with no state for where the record is refuses the change, naming the state. A workflow a scope lists, or a
+workflow with no state for where the record is refuses the change, naming the state. A write that does both, moves the
+record and changes its scope, is one transaction: the move is judged on the workflow the record follows when the write
+begins (the old run is stopped by the hand-over, not walked on by the move), and the new workflow starts in the state
+the move left it in. A workflow a scope lists, or a
 record follows, is not retired. See [packs.md](packs.md#a-workflow-chosen-by-a-scope-record).
 
 ### How it runs

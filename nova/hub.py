@@ -36,7 +36,7 @@ from .moves import MovesMixin
 from .activity import ActivityMixin
 from .journey import JourneyMixin
 from .models import default_model
-from .records import LocalRecordStore, RecordStore
+from .records import LocalRecordStore, RecordStore, new_id
 from .track import Track, hub_secret
 from . import decimals
 from . import expr
@@ -4325,9 +4325,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if not isinstance(code, str) or not code:
             return
         old = schema.first(before, f["path"]) if before else None
+        ref = f"{rt.id}/{rec['id']}" if rec.get("id") else None
         if code == old:
-            if not self.db.counters.exists({"_id": f"key:{code}"}):  # a field made a code later: claimed at its next write
-                self.db.counters.update({"_id": f"key:{code}"}, {"$setOnInsert": {"n": 0}}, upsert=True)
+            self._claim_code(rt, f, code, ref, refuse=False)  # a field made a code later: claimed at its next write
             return
         if not getattr(self, "_upgrading", False):
             problems, label = [], f["label"]
@@ -4341,7 +4341,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 problems.append(f"{label}: {code} is the practice's code, which begins the key of work on no record "
                                 f"({code}-12); choose another")
             else:
-                other = self.code_holder(code, skip=f"{rt.id}/{rec['id']}" if rec.get("id") else None)
+                other = self.code_holder(code, skip=ref)
                 typed = next((o for o in self.record_types().values() if o.key == code), None)
                 used = self.db.counters.get(f"key:{code}")
                 if other:
@@ -4353,9 +4353,35 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                     f"choose another")
             if problems:
                 raise Invalid(f"the {rt.label.lower()} cannot have that code", problems)
-        self.db.counters.update({"_id": f"key:{code}"}, {"$setOnInsert": {"n": 0}}, upsert=True)
+        self._claim_code(rt, f, code, ref, refuse=not getattr(self, "_upgrading", False))
         if old:
             self.db.counters.delete({"_id": f"key:{old}", "n": 0})
+
+    def _claim_code(self, rt: schema.RecordType, f: dict, code: str, ref: str | None, *, refuse: bool) -> None:
+        """Take the code for the record ``ref``: the counter ``key:<code>`` is inserted naming its holder, in one
+        operation, so the claim itself is the guard (not the read before it): a second record claiming the same code
+        finds the first's, in this transaction or, were the two concurrent, as a write conflict that runs the write
+        again, and is refused in words. A claim whose holder no longer holds the code is taken over; one with no holder
+        (made before claims named one) is given it. ``refuse`` false: records carried over as they were, and one
+        that already held its code, are not refused."""
+        key = f"key:{code}"
+        if ref and (self.db.counters.get(key) or {}).get("holder") == ref:
+            return  # already its own: a write that keeps its code writes nothing to the claim
+        got = self.db.counters.find_one_and_update(
+            {"_id": key}, {"$setOnInsert": {"n": 0, **({"holder": ref} if ref else {})}}, upsert=True)
+        holder = got.get("holder")
+        if not ref or holder == ref:
+            return
+        if holder:
+            row = self.db.records.get(holder)
+            crt = self.record_type(holder.split("/", 1)[0]) if row else None
+            cf = crt.code_field if crt else None
+            if row and cf and schema.first(row["data"], cf["path"]) == code:  # its holder still holds it
+                if refuse:
+                    raise Invalid(f"the {rt.label.lower()} cannot have that code", [
+                        f"{f['label']}: the {crt.label.lower()} {self.title(row['data'])} already has the code {code}"])
+                return
+        self.db.counters.update({"_id": key}, {"$set": {"holder": ref}})
 
     def _unique_home(self, rt, key) -> str:
         """The type that names the unique key ``key`` first (the top of the chain that has it)."""
@@ -5004,6 +5030,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self._check_part_lock(rt, None, data, member, run_id)
             self._check_period(rt, None, {"resourceType": rtype, **data})
             self._check_unique(rt, {"resourceType": rtype, **data})
+            if rt.code_field and not data.get("id") and schema.first(data, rt.code_field["path"]):
+                data = {**data, "id": new_id()}  # the claim on its code names the record that will hold it
             self._check_key_code(rt, {"resourceType": rtype, **data})
             self._scoped_key(rt, data)
             if data.get("id"):
@@ -5071,10 +5099,14 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         workflow is chosen by a scope record, else None; the two differ when the scope chose another or the record
         moves to a scope that has. Refused, in words, when the new workflow has no state for where the record is
         then (``_hand_over_refusal``). A record kept before it was given a workflow follows the type's default."""
-        new = self._chosen_workflow(rt, after)
-        if new is None:
-            return None
+        scope = schema.scope_of(rt)
+        if not scope:
+            return None  # its workflow is no scope's choice: nothing to read
         old = (before.get("meta") or {}).get("workflow") or rt.workflow.get("default") or rt.workflow["id"]
+        path = rt.field(scope[0])["path"]
+        if schema.ref_of(schema.first(before, path)) == schema.ref_of(schema.first(after, path)):
+            return old, old  # the same scope: what it chose changes only when it is written (``_scope_followed``)
+        new = self._chosen_workflow(rt, after)
         if new != old:
             why = self._hand_over_refusal(rt, after, new)
             if why:
@@ -5126,7 +5158,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def _scope_followed(self, member: dict, rt, ref: str, before: dict, rec: dict, cause: int | None) -> None:
         """A record some types name as their scope (``workflow.from``) changed the field that lists the workflow its
         records follow: each of those records that follows another now is handed over (``_hand_over``), all or none:
-        one the new workflow has no state for refuses the change."""
+        one the new workflow has no state for refuses the change. Nothing is read (no query) unless the field that
+        lists them changed, and none is for a record no type names as its scope."""
         for u in self.from_types():
             ref_name, choice = schema.scope_of(u)
             f, cf = u.field(ref_name), rt.field(choice)
@@ -5324,11 +5357,17 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                              **({"comment": comment.strip()} if comment and comment.strip() else {})})
             if clashes:
                 ev = self._note_overbook(member, rt, ref, clashes, over, cause=ev, run_id=run_id)
-            if moved and (rt.workflow or {}).get("id"):
+            handing = bool(handed and handed[0] != handed[1])
+            # a move and a change of scope in one write: the move was judged on the workflow the record followed when
+            # the write began (above), its run is not walked on by it, but stopped by the hand-over just below, and the
+            # new workflow starts where the move left the record
+            if handing:
+                pass
+            elif moved and (rt.workflow or {}).get("id"):
                 self._owner_follows_move(rt, ref, rec, member, run_id, rt.transition(*moved), ev)
-            elif (rt.workflow or {}).get("id") and not (handed and handed[0] != handed[1]):
+            elif (rt.workflow or {}).get("id"):
                 self._owner_picks_up(rt, ref, rec, member, ev, before=before)
-            if handed and handed[0] != handed[1]:  # its scope chose another workflow, or it moved to a scope that did
+            if handing:  # its scope chose another workflow, or it moved to a scope that did
                 ev = self._hand_over(member, rt, ref, rec, *handed, ev, pinned=True)
                 rt = self.type_for(rt, rec)
             if moved:
