@@ -20,6 +20,7 @@ title = "Issues by status"
 type = "Issue"
 via = "project"
 group_by = "status"
+order = "rank"
 columns = ["title", "priority", "assignee", "due"]
 grid = { x = 0, y = 2, w = 12, h = 9 }
 

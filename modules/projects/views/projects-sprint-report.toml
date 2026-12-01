@@ -1,0 +1,35 @@
+id = "projects-sprint-report"
+title = "Sprint report"
+summary = "How the sprint went: the points left each day against a straight line to zero, and the summary."
+of = "Sprint"
+
+# the days are the sprint's own, from its start to its end; a sprint with no dates says it needs them
+[[widget]]
+kind = "history"
+title = "Burndown: points left"
+type = "Issue"
+via = "sprint"
+where = "record.status != 'done' and record.status != 'wont-do'"
+measure = "sum(points)"
+window = { from = "of.starts", to = "of.ends" }
+guide = true
+grid = { x = 0, y = 0, w = 12, h = 6 }
+
+[[widget]]
+kind = "history"
+title = "Issues by status, each day"
+type = "Issue"
+via = "sprint"
+group_by = "status"
+stack = true
+window = { from = "of.starts", to = "of.ends" }
+grid = { x = 0, y = 6, w = 12, h = 6 }
+
+[[widget]]
+kind = "chart"
+title = "Points by status"
+type = "Issue"
+via = "sprint"
+group_by = "status"
+measure = "sum(points)"
+grid = { x = 0, y = 12, w = 6, h = 4 }

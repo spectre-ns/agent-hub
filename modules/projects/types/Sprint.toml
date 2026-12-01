@@ -1,0 +1,94 @@
+# A sprint: a stretch of a project's work with a goal, a start and an end, that its issues are put in. It is planned,
+# started by its project's lead (a project has one active sprint at a time: starting a second is refused) and
+# completed, which asks where the issues it did not finish go and moves them, then asks an agent, if there is one, to
+# draft a summary for the lead to read and keep. A completed sprint is archived by hand once it is read.
+id = "Sprint"
+key = "SPR"
+label = "Sprint"
+plural = "Sprints"
+data_class = "projects"
+date = "starts"
+flag = "status"
+order = 25
+title = "{name}"
+summary = "A sprint of a project: its goal and dates, started and completed by the project lead."
+workflow = { id = "projects-sprint", when = "record.status in ['planned', 'active']" }
+
+[[field]]
+name = "project"
+label = "Project"
+type = "reference"
+target = ["Project"]
+required = true
+rel = "project"
+
+[[field]]
+name = "name"
+label = "Sprint"
+required = true
+help = "its name or number (Sprint 4)"
+
+[[field]]
+name = "goal"
+label = "Goal"
+type = "text"
+help = "what the sprint is to get done"
+
+[[field]]
+name = "starts"
+label = "Starts"
+type = "date"
+
+[[field]]
+name = "ends"
+label = "Ends"
+type = "date"
+
+# written by projects-sprint-summary once the lead has read and changed what the agent drafted
+[[field]]
+name = "summary"
+label = "Summary"
+type = "markdown"
+by = "workflow"
+
+# the issues completing it moved on, so its summary can say what was carried over
+[[field]]
+name = "carried"
+label = "Carried over"
+type = "reference"
+target = ["Issue"]
+list = true
+rel = "carried"
+by = "workflow"
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["planned", "active", "closed", "archived"]
+
+[[check]]
+when = "record.starts != null and record.ends != null"
+must = "record.ends >= record.starts"
+message = "a sprint ends on or after the day it starts"
+
+[lifecycle]
+field = "status"
+initial = "planned"
+final = ["archived"]
+abandoned = { "planned" = "planned", "active" = "active" }
+labels = { archived = "Archived" }   # the others are its workflow's states: they say their own words
+tones = { archived = "ended" }
+
+# starting is the workflow's edge; what the type adds is that a project has one active sprint at a time
+[[lifecycle.transition]]
+from = ["planned"]
+to = "active"
+by = "workflow"
+[[lifecycle.transition.check]]
+code = "projects.one-active-sprint"
+
+[[lifecycle.transition]]
+from = ["closed"]
+to = "archived"
+label = "Archive"

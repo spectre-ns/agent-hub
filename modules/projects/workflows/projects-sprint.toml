@@ -1,0 +1,96 @@
+id = "projects-sprint"
+title = "Run a sprint"
+summary = """A sprint is planned, started by its project's lead and completed by them. A project has one active sprint at
+a time: starting another is refused. Completing it asks where the issues it did not finish go (a planned sprint of the
+project, or the backlog) and moves them there; the issues done stay with the sprint. Then, if the practice has an
+agent for it, a summary is drafted for the lead to read."""
+record = "Sprint"
+
+# The Sprint type names this workflow: its status is this work's position. Written as the sprint's states and the edges
+# between them (nova/states.py). Starting checks that no other sprint of the project is active (projects.one-active-sprint,
+# a check of the type's move); completing moves the open issues (projects.close-sprint) and asks for the summary
+# (projects-sprint-summary) when an agent can draft it.
+
+[start]
+to = "planned"
+label = "Planned"
+
+[[state]]
+id = "planned"
+label = "Planned"
+tone = "waiting"
+
+[[state.work]]
+id = "start"
+title = "Start the sprint"
+kind = "task"
+role = "project-lead"
+persons_only = true
+instructions = """Start the sprint when its issues are chosen: from now it is the project's active sprint, and no other
+may start until it is completed."""
+[[state.work.fields]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[edge]]
+id = "started"
+label = "Start the sprint"
+from = "planned"
+to = "active"
+
+[[state]]
+id = "active"
+label = "Active"
+tone = "active"
+
+[[state.work]]
+id = "complete"
+title = "Complete the sprint"
+kind = "task"
+role = "project-lead"
+persons_only = true
+context = ["provider:projects-sprints"]
+instructions = """Complete the sprint. The issues in it that are not done or won't do go to the sprint you choose below, or
+back to the backlog when you choose none; the ones that are done stay with this sprint."""
+[[state.work.fields]]
+name = "carry_to"
+label = "Where the unfinished issues go"
+type = "choice"
+choices_from = "provider_projects-sprints"
+help = "a planned sprint of this project; none: the backlog"
+
+[[edge]]
+id = "completed"
+label = "Complete the sprint"
+from = "active"
+to = "closed"
+
+[[edge.do]]
+id = "carry"
+title = "Move the unfinished issues"
+action = "projects.close-sprint"
+[edge.do.params]
+carry_to = "{{complete.carry_to}}"
+
+[[edge.do]]
+id = "can-summarise"
+title = "See whether an agent can draft its summary"
+action = "projects.assistant-can"
+[edge.do.params]
+skill = "projects-sprint-summary"
+
+[[edge.do]]
+id = "summarise"
+title = "Ask for its summary"
+when = "can-summarise.can"
+action = "workflow.start"
+after = ["carry"]
+[edge.do.params]
+workflow = "projects-sprint-summary"
+record = "{{run.record}}"
+
+[[state]]
+id = "closed"
+label = "Completed"
+tone = "done"

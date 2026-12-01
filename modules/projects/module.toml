@@ -22,16 +22,24 @@
 #  into stories (projects-breakdown: the agent drafts rows on the epic, the lead keeps, changes or drops them, and each
 #  becomes a story) and for a release's notes (projects-release-notes). An agent may be an issue's assignee: it does
 #  the In progress work with the projects-work skill, or gives it back to a person; In review is always a person's.
+# 3: Sprints. A sprint (SPR) of a project is planned, started and completed by the project lead; a project has one active
+#  sprint at a time, and completing one asks where its unfinished issues go and moves them (to a planned sprint, or back
+#  to the backlog). An agent, when there is one, drafts the sprint's summary for the lead to keep. An issue has a Sprint
+#  and a place (Place, by dragging): the backlog is a project's open issues in that order, in a section for each sprint
+#  and the backlog last; the sprint board has a row for each assignee; the sprint report draws the sprint's burndown from
+#  its own dates; the reports are the velocity of each sprint and a cumulative flow. A project's board is in the same
+#  order.
 [module]
 requires_core = "1.3"
 id = "projects"
 name = "Projects"
-version = "2"
-changes = """Agents: triage of new issues, an epic broken into stories, a release's notes drafted, and an agent as an issue's
-assignee (it does the work in progress, never the review). A person approves what an agent drafts."""
-summary = "Projects and their issues: keys per project, a workflow each project picks, components, releases and work logs."
+version = "3"
+changes = """Sprints: each project plans, starts and completes them, one active at a time, and completing one moves its
+unfinished issues on. The backlog, a sprint board with a row for each assignee, the sprint report (burndown) and the
+reports (velocity, cumulative flow) are views of them. Versions approved before keep running as they were."""
+summary = "Projects and their issues: keys per project, a workflow each project picks, sprints, releases, work logs and agents that triage and draft."
 requires = []
-shortcuts = ["Project", "Story", "Bug", "ProjectTask", "Release"]
+shortcuts = ["Project", "Sprint", "Story", "Bug", "ProjectTask", "Release"]
 
 [[roles]]
 id = "project-lead"

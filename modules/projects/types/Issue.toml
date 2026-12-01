@@ -98,6 +98,22 @@ rel = "parent"
 help = "the epic, story or task it is part of"
 
 [[field]]
+name = "sprint"
+label = "Sprint"
+type = "reference"
+target = ["Sprint"]
+rel = "sprint"
+help = "the sprint it is planned for; left empty it is in the backlog"
+
+# its place among the project's issues, in the order people drag them (the backlog, a board's column)
+[[field]]
+name = "rank"
+label = "Place"
+type = "string"
+rank = true
+show = false
+
+[[field]]
 name = "due"
 label = "Due"
 type = "date"

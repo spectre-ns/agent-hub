@@ -86,17 +86,92 @@ def provide_release_issues(engine, run, step, member):
     return out[:200]
 
 
+def provide_sprints(engine, run, step, member):
+    """The planned sprints of the run's sprint's project, other than itself: where its unfinished issues may go."""
+    hub = engine.hub
+    me, rec = _issue(hub, run)
+    proj = schema.ref_of((rec or {}).get("project"))
+    return [{"value": f"Sprint/{r['id']}", "label": r.get("name") or r["id"]}
+            for r in hub.records.search("Sprint", limit=None)
+            if proj and schema.ref_of(r.get("project")) == proj and r.get("status") == "planned"
+            and f"Sprint/{r['id']}" != me]
+
+
+def provide_sprint_issues(engine, run, step, member):
+    """The issues that name the run's sprint, each by its key, kind, title and status, for its summary."""
+    hub = engine.hub
+    ref, sprint = _issue(hub, run)
+    carried = {schema.ref_of(v) for v in (sprint or {}).get("carried") or []}
+    out = []
+    for t in hub.concrete(["Issue"]):
+        for r in hub.records.search(t, limit=None):
+            here = f"{t}/{r['id']}"
+            if schema.ref_of(r.get("sprint")) == ref or here in carried:
+                key = (r.get("meta") or {}).get("key", "")
+                status = "carried" if here in carried else r.get("status", "")  # carried over: not done in this sprint
+                out.append({"value": here, "key": key, "kind": t, "title": r.get("title", ""), "status": status,
+                            "label": f"{key} {r.get('title', '')} ({status})"})
+    return out[:300]
+
+
 PROVIDERS = {"projects-components": provide_components, "projects-open-issues": provide_open_issues,
-             "projects-release-issues": provide_release_issues}
+             "projects-release-issues": provide_release_issues, "projects-sprints": provide_sprints,
+             "projects-sprint-issues": provide_sprint_issues}
 
 
 # --------------------------------------------------------------------------------------------------------- actions
+def _agent_can(hub, skill: str) -> bool:
+    """Whether an active agent that holds project-assistant, with an active sponsor, has ``skill``."""
+    for m in hub.active_holders("project-assistant"):
+        sponsor = hub.db.members.get(m["sponsor"]) if m.get("sponsor") else None
+        if m["kind"] == "agent" and sponsor and sponsor.get("status") == "active" \
+                and skill in (m.get("profile") or {}).get("skills", []):
+            return True
+    return False
+
+
 def triage_wanted(engine, run, step, params, actor):
-    """Whether the new issue's project turned triage on (Project.triage)."""
+    """Whether the new issue is to be triaged: its project turned triage on (Project.triage), and an agent could read it."""
     hub = engine.hub
     _, rec = _issue(hub, run)
     proj = _project_of(hub, rec)
-    return {"wanted": bool(proj and proj.get("triage") is True)}
+    return {"wanted": bool(proj and proj.get("triage") is True and _agent_can(hub, "projects-triage"))}
+
+
+def assistant_can(engine, run, step, params, actor):
+    """Whether an agent could do the work of a skill (``skill``): a sprint's summary is asked for only then."""
+    return {"can": _agent_can(engine.hub, str(params.get("skill") or ""))}
+
+
+def close_sprint(engine, run, step, params, actor):
+    """The sprint's unfinished issues go to the sprint chosen (``carry_to``: a planned sprint of the project), or back to
+    the backlog; the issues done or won't do stay with the sprint, which is what its summary and its velocity count."""
+    hub = engine.hub
+    ref = run["record"]
+    to = str(params.get("carry_to") or "").strip() or None
+    if to and "/" not in to:
+        raise ValueError(f"where the issues go is a sprint, not {to!r}")
+    moved = []
+    for t in hub.concrete(["Issue"]):
+        for r in hub.records.search(t, limit=None):
+            if schema.ref_of(r.get("sprint")) == ref and r.get("status") in OPEN:
+                hub.update_record(actor, f"{t}/{r['id']}", {"sprint": {"reference": to} if to else None},
+                                  run_id=run["id"])
+                moved.append(f"{t}/{r['id']}")
+    if moved:
+        hub.update_record(actor, ref, {"carried": [{"reference": m} for m in moved]}, run_id=run["id"])
+    return {"moved": moved, "count": len(moved), "to": to or "backlog"}
+
+
+def check_one_active_sprint(record: dict, hub, record_type) -> list[str]:
+    """projects.one-active-sprint, a check on the move that starts a sprint: no other sprint of its project is active."""
+    proj = schema.ref_of(record.get("project"))
+    me = record.get("id")
+    for r in hub.records.search("Sprint", limit=None):
+        if r.get("status") == "active" and r["id"] != me and schema.ref_of(r.get("project")) == proj:
+            return [f"the project's sprint {r.get('name') or r['id']} is still active: complete it before starting "
+                    f"another"]
+    return []
 
 
 def _story_line(line) -> dict | None:
@@ -130,7 +205,9 @@ def draft_breakdown(engine, run, step, params, actor):
     return {"rows": len(rows), "reference": ref}
 
 
-ACTIONS = {"projects.triage-wanted": triage_wanted, "projects.draft-breakdown": draft_breakdown}
+ACTIONS = {"projects.triage-wanted": triage_wanted, "projects.draft-breakdown": draft_breakdown,
+           "projects.assistant-can": assistant_can, "projects.close-sprint": close_sprint}
+CHECKS = {"projects.one-active-sprint": check_one_active_sprint}
 
 
 # ------------------------------------------------------------------------------------------------------ stand-ins
@@ -318,7 +395,7 @@ def demo(hub) -> None:
                   release=ref(second), due=later(10), estimate="12.00", assignee=who(1),
                   description="A visitor can pay without making an account.")
     step(guest, "started", assignee=who(1))
-    issue("Story", web, "Saved carts", parent=ref(epic), points=3, component=ref(checkout), release=ref(second),
+    saved_carts = issue("Story", web, "Saved carts", parent=ref(epic), points=3, component=ref(checkout), release=ref(second),
           description="A cart is kept for a returning visitor.")  # raised, nobody to do it yet
     tests = issue("Subtask", web, "Write the checkout tests", parent=ref(guest), assignee=who(1), priority="medium")
     step(tests, "started", assignee=who(1))
@@ -363,6 +440,32 @@ def demo(hub) -> None:
         step(switch, "finished", review_by=reviewer, note="New account opened and the standing order moved.")
         step(switch, "approved", comment="Checked the first delivery against the order.")
     issue("ProjectTask", ops, "Draft the move checklist", priority="medium", due=later(20), assignee=who(2))
+
+    # sprints: WEB's first is completed (what it did not finish went to the second, which is active) and a third is
+    # planned; OPS has one active. The issues are in order: the backlog is what is in no sprint
+    def sprint_step(r, outcome, **answer):
+        item = _open_item(hub, r)
+        hub.engine.complete(hub.member(boss), item["id"], {"outcome": outcome, **answer})
+
+    def in_sprint(sprint_ref, *issues):
+        for i in issues:
+            hub.update_record(hub.member(boss), i, {"sprint": ref(sprint_ref)})
+
+    sprint1 = make("Sprint", {"project": ref(web), "name": "Sprint 1", "goal": "Tidy the content and fix the footer.",
+                              "starts": earlier(21), "ends": earlier(8)})
+    sprint2 = make("Sprint", {"project": ref(web), "name": "Sprint 2", "goal": "Guest checkout, with its tests.",
+                              "starts": earlier(7), "ends": later(6)})
+    make("Sprint", {"project": ref(web), "name": "Sprint 3", "goal": "Saved carts and the coupon fix.",
+                    "starts": later(7), "ends": later(20)})
+    in_sprint(sprint1, done, dropped, saved_carts)
+    sprint_step(sprint1, "started")
+    sprint_step(sprint1, "completed", carry_to=sprint2)  # the saved carts were not finished: they go on to Sprint 2
+    in_sprint(sprint2, guest, tests, bug, agent_task)
+    sprint_step(sprint2, "started")
+    ops_sprint = make("Sprint", {"project": ref(ops), "name": "Sprint 1", "goal": "Order the shelving and fix the sensor.",
+                                 "starts": earlier(5), "ends": later(9)})
+    in_sprint(ops_sprint, shelving, sensor, switch)
+    sprint_step(ops_sprint, "started")
 
     # a lead asks for an epic to be broken down and a release's notes to be drafted: the agent drafts, the lead decides
     hub.engine.start(hub.member(boss), "projects-breakdown", record=ops_epic)

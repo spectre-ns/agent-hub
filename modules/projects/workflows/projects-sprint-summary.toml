@@ -1,0 +1,88 @@
+id = "projects-sprint-summary"
+title = "Summarise a sprint"
+summary = """When a sprint is completed, an agent drafts a short summary of it from its issues; the project lead reads it,
+changes it and keeps it on the sprint. The agent decides nothing."""
+record = "Sprint"
+
+# Started by the sprint's completion (projects-sprint) when an agent can draft it, or by hand by a project lead. A
+# companion of the sprint's own workflow: it moves nothing, and only writes the sprint's Summary.
+
+[trigger]
+starters = ["project-lead"]
+
+[start]
+to = "drafting"
+label = "Asked for"
+
+[[state]]
+id = "drafting"
+label = "Being drafted"
+tone = "waiting"
+
+[[state.work]]
+id = "draft"
+title = "Draft the sprint's summary"
+kind = "task"
+role = "project-assistant"
+skill = "projects-sprint-summary"
+risk = "low"
+due = "1d"
+escalate_to = "project-lead"
+people_role = "project-lead"
+own_record_only = true
+context = ["record:projects", "provider:projects-sprint-issues"]
+instructions = """Draft a short summary of the sprint from its issues: what was planned, what was done, what was carried
+over. You only draft: the project lead reads it and keeps it."""
+
+[[edge]]
+id = "drafted"
+label = "Drafted"
+from = "drafting"
+to = "to-read"
+
+[[state]]
+id = "to-read"
+label = "To read"
+tone = "attention"
+
+[[state.work]]
+id = "keep"
+title = "Read and keep the sprint's summary"
+kind = "task"
+role = "project-lead"
+persons_only = true
+review_of = "draft"
+due = "3d"
+context = ["record:projects", "draft", "provider:projects-sprint-issues"]
+instructions = """Read the draft, change what needs changing and keep it: it is written in the sprint's Summary."""
+[[state.work.fields]]
+name = "summary"
+label = "Summary"
+type = "text"
+default = "{{draft.summary}}"
+
+[[edge]]
+id = "kept"
+label = "Keep the summary"
+from = "to-read"
+to = "kept"
+
+[[edge.do]]
+id = "write"
+title = "Write the summary on the sprint"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+summary = "{{keep.summary}}"
+
+[[edge]]
+id = "dropped"
+label = "Drop the draft"
+from = "to-read"
+to = "kept"
+
+[[state]]
+id = "kept"
+label = "Done"
+tone = "done"

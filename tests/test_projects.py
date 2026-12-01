@@ -26,7 +26,10 @@ def firm(monkeypatch):
 
     def build(h):
         h.install(PACK)
-        h.install_module(INSTALLER, "projects")
+        try:
+            h.install_module(INSTALLER, "projects")
+        except Invalid as exc:  # say what is wrong with the module, not only that something is
+            raise AssertionError(f"{exc}: {exc.problems}") from None
         lee = h.member("lee")
         for mid, name in (("ana", "Ana Roy"), ("pat", "Pat Doyle")):
             h._create_member(lee, {"id": mid, "kind": "person", "name": name, "roles": []})
@@ -628,3 +631,147 @@ def test_in_review_is_never_an_agents_work(firm):
                                                 {"outcome": "approved"}), Denied)
     do(firm, kim, a, "review", "approved", comment="Read it")
     assert state(firm, a) == "done"
+
+
+# ----------------------------------------------------------------------------------------------------------- sprints
+def sprint(h, who, proj, name="Sprint 1", **more):
+    return f"Sprint/{h.create_record(who, 'Sprint', {'project': {'reference': proj}, 'name': name, **more})['id']}"
+
+
+def sprint_work(h, who, ref, step, outcome, **answer):
+    run = next(r for r in h.engine.runs(record=ref) if r["workflow_id"] == "projects-sprint" and r["status"] == "running")
+    return h.engine.complete(who, item_for(h, run, step), {"outcome": outcome, **answer})
+
+
+def test_a_project_has_one_active_sprint_and_completing_it_moves_the_unfinished_issues(firm):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web, ops = project(firm, lee, "WEB"), project(firm, lee, "OPS")
+    one, two = sprint(firm, lee, web, "Sprint 1"), sprint(firm, lee, web, "Sprint 2")
+    other = sprint(firm, lee, ops, "Sprint 1")
+    assert firm.read_record(lee, one)["status"] == "planned" and firm.key_of(one) == "SPR-1"
+    a = issue(firm, lee, web, "Done one", sprint={"reference": one}, assignee="kim", points=3)
+    b = issue(firm, lee, web, "Half done", sprint={"reference": one}, points=2)
+    c = issue(firm, lee, web, "Dropped", sprint={"reference": one})
+    do(firm, kim, a, "begin", "started")
+    do(firm, kim, a, "work", "finished", note="Done")
+    do(firm, lee, c, "begin", "dropped", reason="Not needed")
+    sprint_work(firm, lee, one, "start", "started")
+    assert firm.read_record(lee, one)["status"] == "active"
+    # a second sprint of the project is not started while one is active; another project's is its own
+    assert refused(lambda: sprint_work(firm, lee, two, "start", "started")) == [
+        "Start the sprint is not done yet: to move a sprint to active: the project's sprint Sprint 1 is still active: "
+        "complete it before starting another"]
+    assert firm.read_record(lee, two)["status"] == "planned"
+    sprint_work(firm, lee, other, "start", "started")
+    assert firm.read_record(lee, other)["status"] == "active"
+    # completing asks where the unfinished go: a planned sprint of this project (never the one itself, nor another's)
+    run = next(r for r in firm.engine.runs(record=one) if r["workflow_id"] == "projects-sprint" and r["status"] == "running")
+    sprint_work(firm, lee, one, "complete", "completed", carry_to=two)
+    assert firm.read_record(lee, one)["status"] == "closed"
+    assert schema_ref(firm.read_record(lee, b)["sprint"]) == two  # moved on
+    assert schema_ref(firm.read_record(lee, a)["sprint"]) == one and schema_ref(firm.read_record(lee, c)["sprint"]) == one
+    assert firm.read_record(lee, b)["status"] == "todo"  # moved, not changed
+    sprint_work(firm, lee, two, "start", "started")  # now it may start
+    assert firm.read_record(lee, two)["status"] == "active"
+    # completing with none chosen sends them back to the backlog
+    d = issue(firm, lee, web, "Left", sprint={"reference": two})
+    sprint_work(firm, lee, two, "complete", "completed")
+    assert not firm.read_record(lee, d).get("sprint") and not firm.read_record(lee, b).get("sprint")
+    firm.move_record(lee, one, "archived")
+    with pytest.raises(Invalid):
+        firm.update_record(lee, one, {"goal": "changed"})  # an archived sprint is final
+    assert firm.track.verify()["ok"]
+
+
+def schema_ref(v):
+    from nova import schema
+    return schema.ref_of(v)
+
+
+def test_a_sprint_ends_on_or_after_the_day_it_starts(firm):
+    lee = firm.member("lee")
+    web = project(firm, lee, "WEB")
+    assert refused(lambda: sprint(firm, lee, web, "Backwards", starts="2026-03-10", ends="2026-03-01")) == [
+        "Sprint: a sprint ends on or after the day it starts"]
+
+
+def test_an_issues_place_and_sprint_are_set_by_dragging_it_in_the_backlog(firm):
+    lee = firm.member("lee")
+    web = project(firm, lee, "WEB")
+    one = sprint(firm, lee, web, "Sprint 1")
+    a, b, c = (issue(firm, lee, web, t) for t in ("Alpha", "Beta", "Gamma"))
+    ranks = lambda: [r["title"] for r in sorted(firm.search_records(lee, "Issue", limit=None), key=lambda r: r["rank"])]  # noqa: E731
+    assert ranks() == ["Alpha", "Beta", "Gamma"]  # a new issue comes last
+    firm.place_record(lee, c, before=a.split("/")[1])  # Gamma to the top
+    assert ranks() == ["Gamma", "Alpha", "Beta"]
+    v = firm.view("projects-backlog")
+    widget = next(w for w in viewmod.compute(firm, lee, v, viewmod.context(firm, lee, v, web)) if w["kind"] == "list")
+    assert [r["title"] for r in widget["split"]["unsectioned"]] == ["Gamma", "Alpha", "Beta"]
+    assert [s["ref"] for s in widget["split"]["sections"]] == [one] and widget["split"]["label"] == "Backlog"
+    # dropped in the sprint's section: its place and its sprint are written together, and only it changes
+    before = {r["title"]: r["meta"]["versionId"] for r in firm.search_records(lee, "Issue", limit=None)}
+    firm.place_record(lee, b, after=None, before=None, sections="sprint", section=one)
+    now = {r["title"]: r["meta"]["versionId"] for r in firm.search_records(lee, "Issue", limit=None)}
+    assert [t for t in now if now[t] != before[t]] == ["Beta"]
+    assert schema_ref(firm.read_record(lee, b)["sprint"]) == one
+    widget = next(w for w in viewmod.compute(firm, lee, v, viewmod.context(firm, lee, v, web)) if w["kind"] == "list")
+    assert [r["title"] for r in widget["split"]["sections"][0]["rows"]] == ["Beta"]
+    assert [r["title"] for r in widget["split"]["unsectioned"]] == ["Gamma", "Alpha"]
+    with pytest.raises(Denied):  # a person who may not edit issues does not place them
+        firm.place_record(firm.member("pat"), a, before=c.split("/")[1])
+
+
+def test_the_sprint_board_has_a_row_for_each_assignee_and_the_report_draws_its_burndown(firm):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web = project(firm, lee, "WEB")
+    day = today(firm)
+    one = sprint(firm, lee, web, "Sprint 1", starts=day, ends=day)
+    a = issue(firm, lee, web, "Alpha", sprint={"reference": one}, assignee="kim", points=3)
+    issue(firm, lee, web, "Beta", sprint={"reference": one}, assignee="lee", points=2)
+    issue(firm, lee, web, "Gamma", sprint={"reference": one}, points=5)
+    issue(firm, lee, web, "Elsewhere", points=8)
+    do(firm, kim, a, "begin", "started")
+    v = firm.view("projects-sprint")
+    ctx = viewmod.context(firm, lee, v, one)
+    board = next(w for w in viewmod.compute(firm, lee, v, ctx) if w["kind"] == "board")
+    assert board["lanes"] == "assignee" and board["counts"] == {"todo": 2, "in-progress": 1}
+    left = next(w for w in viewmod.compute(firm, lee, v, ctx) if w["title"] == "Points left")
+    assert left["number"] == 10  # the points of the three issues not done: Alpha 3, Beta 2, Gamma 5
+    r = firm.view("projects-sprint-report")
+    ctx = viewmod.context(firm, lee, r, one)
+    burn = next(w for w in viewmod.compute(firm, lee, r, ctx) if w["title"].startswith("Burndown"))
+    assert burn["kind"] == "history" and burn["note"] is None
+    assert burn["history"]["days"] == [day] and burn["history"]["series"][0]["values"] == [10]
+    assert burn["history"]["guide"]["values"] == [0.0]
+    # a sprint with no dates says it needs them
+    undated = sprint(firm, lee, web, "Undated")
+    burn = next(w for w in viewmod.compute(firm, lee, r, viewmod.context(firm, lee, r, undated))
+                if w["title"].startswith("Burndown"))
+    assert "needs" in (burn["note"] or "")
+    reports = viewmod.compute(firm, lee, firm.view("projects-reports"))
+    assert [w["title"] for w in reports] == ["Velocity: points done, by sprint",
+                                             "Cumulative flow: issues by status, the last 30 days"]
+
+
+def test_a_sprint_that_is_completed_is_summarised_by_an_agent_when_there_is_one(firm):
+    lee = firm.member("lee")
+    web = project(firm, lee, "WEB")
+    plain = sprint(firm, lee, web, "Sprint 1")
+    sprint_work(firm, lee, plain, "start", "started")
+    sprint_work(firm, lee, plain, "complete", "completed")
+    assert not [r for r in firm.engine.runs(record=plain) if r["workflow_id"] == "projects-sprint-summary"]  # no agent
+    assistant(firm)
+    two = sprint(firm, lee, web, "Sprint 2")
+    done = issue(firm, lee, web, "Alpha", sprint={"reference": two}, assignee="kim")
+    do(firm, firm.member("kim"), done, "begin", "started")
+    do(firm, firm.member("kim"), done, "work", "finished", note="Done")
+    issue(firm, lee, web, "Beta", sprint={"reference": two})
+    sprint_work(firm, lee, two, "start", "started")
+    sprint_work(firm, lee, two, "complete", "completed")
+    (run,) = [r for r in firm.engine.runs(record=two) if r["workflow_id"] == "projects-sprint-summary"]
+    run_all_local(firm, log=quiet)
+    assert "1 of 2 issues were done" in firm.engine.run(run["id"])["ctx"]["draft"]["summary"]
+    assert not firm.read_record(lee, two).get("summary")
+    firm.engine.complete(lee, item_for(firm, firm.engine.run(run["id"]), "keep"),
+                         {"outcome": "kept", "summary": "Alpha shipped; Beta waits."})
+    assert firm.read_record(lee, two)["summary"] == "Alpha shipped; Beta waits."
