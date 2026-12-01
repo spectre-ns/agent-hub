@@ -3152,7 +3152,9 @@ class RecordPages:
         try:
             hub.place_record(me, ref, after=f.get("after") or None, before=f.get("before") or None,
                              rank=f.get("rank") or None, sections=f.get("sections") if "sections" in f else None,
-                             section=f.get("section") or "", expected_version=f.get("_version") or None)
+                             section=f.get("section") or "", expected_version=f.get("_version") or None,
+                             list_of=(f.get("view"), int(f.get("widget") or 0), f.get("of") or "")
+                             if f.get("view") else None)
         except (Denied, Invalid) as exc:
             code = 409 if isinstance(exc, Conflict) else 403 if isinstance(exc, Denied) else 422
             if back:  # from a list or board: why, in the dialog, the row back where it was
@@ -3457,14 +3459,16 @@ class RecordPages:
             body = (f'<section class="rank-sec" data-slot><ul class="dash-list rank-items" data-items>{items}</ul>'
                     f'</section>' if (items or may) else "<p class='muted'>Nothing yet.</p>")
         else:
-            def sec(ref, title: str, rows: list) -> str:
+            def sec(ref, title: str, rows: list, offered: bool = True) -> str:
                 label = f'<a href="{e(self.record_href(ref))}">{e(title)}</a>' if ref else e(title)
-                return (f'<section class="rank-sec" data-slot data-section="{e(ref or "")}" aria-label="{e(title)}">'
+                slot = " data-slot" if offered else ""  # a section the list does not offer takes no drop
+                return (f'<section class="rank-sec"{slot} data-section="{e(ref or "")}" aria-label="{e(title)}">'
                         f'<h3 class="rank-h">{label} <span class="badge">{len(rows)}</span></h3>'
                         f'<ul class="dash-list rank-items" data-items>{"".join(row(r) for r in rows)}</ul></section>')
-            body = "".join(sec(x["ref"], x["title"], x["rows"]) for x in split["sections"]) \
+            body = "".join(sec(x["ref"], x["title"], x["rows"], x.get("offered", True)) for x in split["sections"]) \
                 + sec(None, split["label"], split["unsectioned"])
-        cfg = {"kind": "list", "rank": w["rank"], **({"sections": split["field"]} if split else {})}
+        cfg = {"kind": "list", "rank": w["rank"], **({"sections": split["field"]} if split else {}),
+               **({"offers": w["offers"]} if split and w.get("offers") else {})}
         hint = ("<p class='muted small'>Drag a row to a place"
                 + (" or into another section" if split else "") + ", or press Alt with the up or down arrow on one."
                 "</p>") if may else ""

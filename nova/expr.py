@@ -232,13 +232,16 @@ def gather(ctx: dict, path: str) -> list:
 
 
 def _comparable(v):
-    """A number as its exact value (a float through its text), so 0.10 == 0.1; a reference as the record it names;
-    anything else as it is."""
+    """A number as its exact value (a float through its text), so 0.10 == 0.1; a reference as the record it names, and
+    a record (a view's ``of``) as the reference to it (``Type/id``), so ``record.client == of`` says the record is
+    of the one the view is of; anything else as it is."""
     n = decimals.number(v)
     if n is not None:
         return n
     if isinstance(v, dict) and isinstance(v.get("reference"), str):  # a reference is the record it names, however
         return v["reference"]                                          # it is written (plainly, or with its display)
+    if isinstance(v, dict) and isinstance(v.get("resourceType"), str) and isinstance(v.get("id"), str):
+        return f"{v['resourceType']}/{v['id']}"
     if isinstance(v, list):
         return [_comparable(x) for x in v]
     return v

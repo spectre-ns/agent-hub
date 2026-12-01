@@ -28,7 +28,8 @@
 #  and a place (Place, by dragging): the backlog is a project's open issues in that order, in a section for each sprint
 #  and the backlog last; the sprint board has a row for each assignee; the sprint report draws the sprint's burndown from
 #  its own dates; the reports are the velocity of each sprint and a cumulative flow. A project's board is in the same
-#  order.
+#  order. The backlog's sections are the viewed project's planned and active sprints, and an issue's sprint must be one
+#  of its own project's, refused in words otherwise (an issue moved to another project leaves its sprint first).
 # 4: Finding and following. The reporter and the assignee follow an issue without asking (an agent never does), and are
 #  told once when someone else moves, comments on or changes it. The boards (a project's, a sprint's) have quick
 #  filters: Mine, Unassigned, Bugs, Overdue.

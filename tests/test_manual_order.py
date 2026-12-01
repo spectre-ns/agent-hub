@@ -444,3 +444,203 @@ order = "rank"
     assert page.index(f'data-place="{c}"') < page.index(f'data-place="{a}"') < page.index(f'data-place="{b}"')
     reader = _reader(hub)
     assert "data-place" not in call(server, "GET", "/views/crates", token(hub, reader["id"]))[1]
+
+
+# ------------------------------------------------------------------------------------------------ limited sections
+DEPOT = '''id = "Depot"
+title = "{name}"
+data_class = "visits"
+[[field]]
+name = "name"
+required = true
+'''
+
+BIN = '''id = "Bin"
+title = "{name}"
+data_class = "visits"
+[[field]]
+name = "name"
+required = true
+[[field]]
+name = "depot"
+type = "reference"
+target = ["Depot"]
+required = true
+rel = "depot"
+[[field]]
+name = "status"
+type = "choice"
+choices = ["open", "sealed"]
+[lifecycle]
+field = "status"
+initial = "open"
+[[lifecycle.transition]]
+from = ["open"]
+to = "sealed"
+label = "Seal"
+'''
+
+CARTON = '''id = "Carton"
+title = "{name}"
+data_class = "visits"
+[[field]]
+name = "name"
+required = true
+[[field]]
+name = "place"
+rank = true
+show = false
+[[field]]
+name = "depot"
+type = "reference"
+target = ["Depot"]
+rel = "depot"
+[[field]]
+name = "bin"
+type = "reference"
+target = ["Bin"]
+same = "depot"
+'''
+
+BINS_VIEW = '''id = "depot-cartons"
+title = "Cartons"
+of = "Depot"
+[[widget]]
+kind = "list"
+type = "Carton"
+via = "depot"
+columns = ["name"]
+order = "rank"
+sections = { field = "bin", where = "record.depot == of and record.status == 'open'" }
+unsectioned = "Loose"
+limit = 50
+'''
+
+
+def _depots(hub):
+    """Two depots; each has an open bin (north, south) and a sealed one (old-north); a carton of the first."""
+    _types(hub, DEPOT, BIN, CARTON)
+    hub.approve(M(hub, "dr-amara"), "view", "depot-cartons", hub.propose("view", M(hub, "rana"), BINS_VIEW)["version"])
+    amara = M(hub, "dr-amara")
+    one, two = (f"Depot/{hub.create_record(amara, 'Depot', {'name': n})['id']}" for n in ("one", "two"))
+    bins = {}
+    for name, depot in (("north", one), ("south", two), ("old-north", one)):
+        bins[name] = f"Bin/{hub.create_record(amara, 'Bin', {'name': name, 'depot': {'reference': depot}})['id']}"
+    hub.update_record(amara, bins["old-north"], {"status": "sealed"})
+    carton = f"Carton/{hub.create_record(amara, 'Carton', {'name': 'a', 'depot': {'reference': one}})['id']}"
+    return amara, one, two, bins, carton
+
+
+def test_a_list_given_a_where_for_its_sections_has_only_the_records_that_hold_it(hub):
+    amara, one, two, bins, carton = _depots(hub)
+    view = hub.view("depot-cartons")
+    assert hub.check_view(view) == []
+    w = viewmod.compute(hub, amara, view, viewmod.context(hub, amara, view, one))[0]
+    assert [s["title"] for s in w["split"]["sections"]] == ["north"]  # not south (the other depot's), not the sealed bin
+    assert w["offers"] == {"view": "depot-cartons", "widget": 1, "of": one}
+    # a carton that already names a bin the list does not offer still shows it, with its rows, as no place to drop into
+    hub.update_record(amara, carton, {"bin": {"reference": bins["old-north"]}})
+    w = viewmod.compute(hub, amara, view, viewmod.context(hub, amara, view, one))[0]
+    assert {s["title"]: len(s["rows"]) for s in w["split"]["sections"]} == {"north": 0, "old-north": 1}
+    offered = {s["title"]: s.get("offered", True) for s in w["split"]["sections"]}
+    assert offered == {"north": True, "old-north": False}
+    # the plain form keeps listing every record the field may point at
+    plain = _show(hub, kind="list", type="Carton", order="rank", sections="bin", limit=50)
+    assert {s["title"] for s in plain["split"]["sections"]} == {"north", "south", "old-north"}
+
+
+def test_a_views_sections_where_is_checked_against_the_type_and_what_it_reads(hub):
+    _types(hub, DEPOT, BIN, CARTON)
+
+    def problems(src):
+        w, wrong = viewmod.widget({"source": "records", "type": "Carton", "kind": "list", "order": "rank",
+                                   "via": "depot", "sections": src}, 0)
+        return wrong or hub.check_view(viewmod.View(id="t", title="T", of="Depot", widgets=[w]))
+    assert problems({"field": "bin", "where": "record.depot == of"}) == []
+    assert any("sections has no key 'when'" in p for p in problems({"field": "bin", "when": "x"}))
+    assert any("sections: where is a condition" in p for p in problems({"field": "bin", "where": ""}))
+    assert any("sections: where:" in p for p in problems({"field": "bin", "where": "record.depot =="}))
+    assert any("Bin has no field 'colour'" in p for p in problems({"field": "bin", "where": "record.colour == 'red'"}))
+    for cond, said in (("me.name == 'x'", "sections: where: me is the member looking at the view"),
+                       ("record.depot == of", "sections: where: of is the record a view is of, and this view is of none"),
+                       ("record.name == period.from", "sections: where: period is the view's period")):
+        w, wrong = viewmod.widget({"source": "records", "type": "Carton", "kind": "list", "order": "rank",
+                                   "sections": {"field": "bin", "where": cond}}, 0)
+        assert not wrong and any(said in p for p in viewmod._scope_problems([w], None, False)), cond
+
+
+def test_a_row_is_not_dropped_into_a_section_the_list_does_not_offer(hub):
+    amara, one, two, bins, carton = _depots(hub)
+    saw = _versions(hub, carton)
+    here = ("depot-cartons", 1, one)
+    for name, why in (("south", "south is not one of the sections this list offers, so a row is not dropped into it"),
+                      ("old-north", "old-north is not one of the sections this list offers, so a row is not dropped "
+                                    "into it")):
+        with pytest.raises(Invalid, match=why):
+            hub.place_record(amara, carton, sections="bin", section=bins[name], list_of=here)
+    assert _versions(hub, carton) == saw
+    hub.place_record(amara, carton, sections="bin", section=bins["north"], list_of=here)  # one it offers
+    assert hub.records.read(*carton.split("/"))["bin"] == {"reference": bins["north"]}
+    hub.place_record(amara, carton, sections="bin", section="", list_of=here)  # the last section is always there
+    assert not hub.records.read(*carton.split("/")).get("bin")
+
+
+def test_a_reference_that_must_share_a_scope_names_a_record_of_the_same_scope(hub):
+    amara, one, two, bins, carton = _depots(hub)
+    saw = _versions(hub, carton)
+    with pytest.raises(Invalid) as no:  # whatever says so: the field's own rule, with no list named
+        hub.place_record(amara, carton, sections="bin", section=bins["south"])
+    assert "Bin: south is not of the same depot as this carton: choose a bin of its own depot" in str(no.value.problems)
+    with pytest.raises(Invalid) as no:
+        hub.update_record(amara, carton, {"bin": {"reference": bins["south"]}})
+    assert "Bin: south is not of the same depot as this carton" in str(no.value.problems)
+    with pytest.raises(Invalid) as no:
+        hub.create_record(amara, "Carton", {"name": "b", "depot": {"reference": two}, "bin": {"reference": bins["north"]}})
+    assert "Bin: north is not of the same depot as this carton" in str(no.value.problems)
+    assert _versions(hub, carton) == saw
+    hub.update_record(amara, carton, {"bin": {"reference": bins["north"]}})  # its own depot's
+    # the depot it names changes while the bin stays: the bin is no longer of its depot
+    with pytest.raises(Invalid) as no:
+        hub.update_record(amara, carton, {"depot": {"reference": two}})
+    assert "Bin: north is not of the same depot as this carton" in str(no.value.problems)
+    hub.update_record(amara, carton, {"depot": {"reference": two}, "bin": {"reference": bins["south"]}})  # both together
+    hub.update_record(amara, carton, {"name": "a2"})  # something else changes: nothing to say
+    assert hub.records.read(*carton.split("/"))["name"] == "a2"
+
+
+def test_a_field_that_must_share_a_scope_names_one_the_type_and_its_targets_have(hub):
+    _types(hub, DEPOT, BIN)
+    amara, rana = M(hub, "dr-amara"), M(hub, "rana")
+
+    def refused(src):
+        try:
+            hub.approve(amara, "type", "Carton", hub.propose("type", rana, src)["version"])
+        except (DefinitionError, Invalid) as exc:
+            return str(exc) + " ".join(getattr(exc, "problems", []) or [])
+        return ""
+    assert "no field 'zone'" in refused(CARTON.replace('same = "depot"', 'same = "zone"'))
+    assert "cannot share a scope with itself" in refused(CARTON.replace('same = "depot"', 'same = "bin"'))
+    assert "same is for a reference to one record" in refused(CARTON.replace('name = "place"\nrank = true',
+                                                                             'name = "place"\nrank = true\nsame = "name"'))
+    assert "Bin has no string field 'place' to share it by" in refused(CARTON.replace('same = "depot"', 'same = "place"'))
+    assert refused(CARTON) == ""
+
+
+def test_the_page_sends_the_list_a_row_was_dragged_on_and_refuses_a_drop_into_a_section_it_does_not_offer(hub, server):
+    amara, one, two, bins, carton = _depots(hub)
+    tok = token(hub, "dr-amara")
+    code, page = call(server, "GET", f"/views/depot-cartons?of={one}", tok)
+    assert code == 200
+    cfg = html.unescape(re.search(r"data-ranked='([^']*)'", page).group(1))
+    assert '"offers": {"view": "depot-cartons", "widget": 1, "of": "%s"}' % one in cfg
+    assert f'data-section="{bins["north"]}"' in page and bins["south"] not in page
+    saw = _versions(hub, carton)
+    code, page = call(server, "POST", f"/records/{carton}/place", tok,
+                      form={"rank": "place", "sections": "bin", "section": bins["south"], "view": "depot-cartons",
+                            "widget": "1", "of": one, "_back": f"/views/depot-cartons?of={one}"})
+    assert code == 422 and "It was not placed: south is not one of the sections this list offers" in html.unescape(page)
+    assert _versions(hub, carton) == saw
+    code, _ = call(server, "POST", f"/records/{carton}/place", tok,
+                   form={"rank": "place", "sections": "bin", "section": bins["north"], "view": "depot-cartons",
+                         "widget": "1", "of": one, "_back": f"/views/depot-cartons?of={one}"})
+    assert code == 303 and hub.records.read(*carton.split("/"))["bin"] == {"reference": bins["north"]}

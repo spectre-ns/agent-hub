@@ -3184,6 +3184,7 @@ function ranked(modal) {
     if (w.next) data.set("before", w.next.dataset.place);
     data.set("rank", cfg.rank || "");
     if (cfg.sections) { data.set("sections", cfg.sections); data.set("section", w.slot.dataset.section || ""); }
+    if (cfg.sections && cfg.offers) { data.set("view", cfg.offers.view); data.set("widget", cfg.offers.widget); data.set("of", cfg.offers.of); }
     data.set("_version", card.dataset.version || "");
     data.set("_back", location.pathname + location.search);
     let res = null, text = "";
@@ -3298,7 +3299,9 @@ function ranked(modal) {
     if (!ev.altKey || (ev.key !== "ArrowUp" && ev.key !== "ArrowDown")) return;
     const card = ev.target.closest && ev.target.closest("[data-ranked] [data-place][draggable=true]");
     if (!card) return;
-    const slot = card.closest("[data-slot]"), all = itemsOf(slot), i = all.indexOf(card);
+    const slot = card.closest("[data-slot]");
+    if (!slot) return;  // a section the list does not offer takes no drop, nor a row moved within it
+    const all = itemsOf(slot), i = all.indexOf(card);
     const next = ev.key === "ArrowUp" ? all[i - 1] : all[i + 2];
     if ((ev.key === "ArrowUp" && i === 0) || (ev.key === "ArrowDown" && i === all.length - 1)) return;
     ev.preventDefault();

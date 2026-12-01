@@ -741,6 +741,49 @@ def test_an_issues_place_and_sprint_are_set_by_dragging_it_in_the_backlog(firm):
         firm.place_record(firm.member("pat"), a, before=c.split("/")[1])
 
 
+def test_the_backlog_offers_only_the_viewed_projects_planned_and_active_sprints(firm):
+    lee = firm.member("lee")
+    web, ops = project(firm, lee, "WEB"), project(firm, lee, "OPS")
+    one, two, three = (sprint(firm, lee, web, n) for n in ("Sprint 1", "Sprint 2", "Sprint 3"))
+    theirs = sprint(firm, lee, ops, "Sprint 1")
+    sprint_work(firm, lee, three, "start", "started")
+    sprint_work(firm, lee, three, "complete", "completed")  # closed, then archived: not offered
+    firm.move_record(lee, three, "archived")
+    sprint_work(firm, lee, one, "start", "started")  # active: still offered
+    v = firm.view("projects-backlog")
+    assert firm.check_view(v) == []
+
+    def sections(of):
+        w = next(w for w in viewmod.compute(firm, lee, v, viewmod.context(firm, lee, v, of)) if w["kind"] == "list")
+        return {s["ref"] for s in w["split"]["sections"]}
+    assert sections(web) == {one, two}  # not Sprint 3 (done with), not the other project's Sprint 1
+    assert sections(ops) == {theirs}
+
+
+def test_an_issue_is_refused_another_projects_sprint_and_the_backlog_does_not_drop_it_there(firm):
+    lee = firm.member("lee")
+    web, ops = project(firm, lee, "WEB"), project(firm, lee, "OPS")
+    mine, theirs = sprint(firm, lee, web, "Sprint 1"), sprint(firm, lee, ops, "Sprint 9")
+    a = issue(firm, lee, web, "Alpha", sprint={"reference": mine})  # its own project's: fine
+    wrong = "Sprint: Sprint 9 is not of the same project as this story: choose a sprint of its own project"
+    assert refused(lambda: issue(firm, lee, web, "Beta", sprint={"reference": theirs})) == [wrong]
+    assert refused(lambda: firm.update_record(lee, a, {"sprint": {"reference": theirs}})) == [wrong]
+    assert schema_ref(firm.read_record(lee, a)["sprint"]) == mine
+    # an issue moved to another project does not keep the sprint it had there; leaving it first, it moves
+    assert refused(lambda: firm.update_record(lee, a, {"project": {"reference": ops}})) == [
+        "Sprint: Sprint 1 is not of the same project as this story: choose a sprint of its own project"]
+    firm.update_record(lee, a, {"project": {"reference": ops}, "sprint": {"reference": theirs}})
+    # dragged in the backlog of its project: the list does not offer another project's sprint, and says so
+    b = issue(firm, lee, web, "Gamma")
+    here = ("projects-backlog", 1, web)
+    assert refused(lambda: firm.place_record(lee, b, sections="sprint", section=theirs, list_of=here)) == [
+        "Sprint 9 is not one of the sections this list offers, so a row is not dropped into it"]
+    # and a drop that names no list is still refused by the field's own rule
+    assert refused(lambda: firm.place_record(lee, b, sections="sprint", section=theirs)) == [wrong]
+    firm.place_record(lee, b, sections="sprint", section=mine, list_of=here)
+    assert schema_ref(firm.read_record(lee, b)["sprint"]) == mine
+
+
 def test_the_sprint_board_has_a_row_for_each_assignee_and_the_report_draws_its_burndown(firm):
     lee, kim = firm.member("lee"), firm.member("kim")
     web = project(firm, lee, "WEB")

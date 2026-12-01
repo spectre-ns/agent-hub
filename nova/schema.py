@@ -146,6 +146,10 @@ answer that becomes a record, an engine calling the API.
                                   #   signature does not cover it: writing it leaves the signature on this version.
                                   #   One field, not a pin, a stamp or a path through a list; a table's column only a
                                   #   workflow writes (its by or its table's) may be one too, left out of each row
+    # same = "site"               # a reference to one record whose target must share a scope with this record: the
+                                  #   record it names has the same ``site`` (a field of both types, a reference or
+                                  #   a plain value) as this one. Checked by every write that adds the reference or
+                                  #   changes the scope, whoever writes; one kept from before is taken as it was
     # empty = "As its level sets" # what leaving it empty means, where that is not "nothing": a form's empty choice
                                   #   says it (an optional choice's blank card, a yes or no left unset, a number's
                                   #   placeholder). A value something else fills in later says so here
@@ -587,7 +591,7 @@ KEYS = {
               "tones", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
               "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph",
-              "identifier", "agents", "people", "empty", "note", "key_code", "rank"},
+              "identifier", "agents", "people", "empty", "note", "key_code", "rank", "same"},
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
@@ -693,7 +697,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     if table is not None:
         problems += [f"{where}: {k} is said of the table, not of a column" for k in
                      ("path", "list", "data_class", "pin", "column", "min_rows", "max_rows", "live", "fact",
-                      "match", "advanced", "required_unless", "with", "from_file", "identifier", "key_code", "rank")
+                      "match", "advanced", "required_unless", "with", "from_file", "identifier", "key_code", "rank", "same")
                      if k in raw]
     scale = raw.get("scale")
     if typ == "decimal":
@@ -839,6 +843,12 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     elif raw.get("rank") is True and (raw.get("required") is True or raw.get("by", "anyone") != "anyone"):
         problems.append(f"{where}: a rank is not required, and no workflow or move writes it: a person's drag does "
                         f"(a record not yet placed comes last)")
+    if "same" in raw and (typ != "reference" or raw.get("list") or "*" in str(raw.get("path") or "")):
+        problems.append(f"{where}: same is for a reference to one record: the field of this record that the record "
+                        f"it names must share")
+    elif "same" in raw and (not isinstance(raw["same"], str) or not raw["same"].strip()):
+        problems.append(f"{where}: same names a field of this record whose value the record it points at must "
+                        f"share, e.g. same = \"site\"")
     if raw.get("pin") is True and typ != "reference":
         problems.append(f"{where}: pin is for a reference field (it keeps the version of the record it points at)")
     elif raw.get("pin") is True and "*" in str(raw.get("path") or ""):
@@ -908,6 +918,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
          "graph": dict(graph) if graph else None, "identifier": raw.get("identifier") is True,
          "key_code": raw.get("key_code") is True,
          "agents": raw.get("agents") is True, "people": raw.get("people") is True, "rank": raw.get("rank") is True,
+         "same": raw["same"].strip() if isinstance(raw.get("same"), str) and raw["same"].strip() else None,
          "empty": str(raw.get("empty") or "").strip() or None, "note": raw.get("note") is True}
     if typ == "decimal":  # its bounds, exactly
         f["min"], f["max"], f["above"] = (None if v is None else decimals.to_decimal(v)
@@ -1432,6 +1443,13 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
         problems += _check_booking(rt, doc["booking"])
     if doc.get("workflow") is not None:
         problems += _check_workflow(rt, doc["workflow"])
+    for f in rt.fields:
+        if f.get("same"):
+            other, why = _one_field(rt, f["same"], "a field of one value", tuple(FIELD_TYPES - {"table"}), f"field {f['name']}: same")
+            if why is None and other["name"] == f["name"]:
+                why = f"field {f['name']}: same: a field cannot share a scope with itself"
+            if why:
+                problems.append(why)
     if sum(1 for f in rt.fields if f.get("rank")) > 1:
         problems.append("rank: a type keeps one manual order: only one of its fields has rank = true")
     if doc.get("unique") is not None:
@@ -2451,7 +2469,7 @@ NEVER_INHERITED = ("id", "label", "plural", "slug", "abstract")
 ADDED_KEYS = ("field", "check", "signature", "link", "unique", "screen")  # the parent's, then its own
 # A field it narrows keeps these as its parent's field has them.
 FIELD_STAYS = ("type", "path", "list", "data_class", "by", "pin", "note", "rel", "with", "live", "scale", "unit",
-               "required_unless", "columns", "from_file", "graph", "identifier", "people", "key_code", "rank")
+               "required_unless", "columns", "from_file", "graph", "identifier", "people", "key_code", "rank", "same")
 
 
 def parse_all(sources: dict[str, str]) -> dict[str, RecordType]:
