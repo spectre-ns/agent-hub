@@ -8183,7 +8183,7 @@ def test_a_message_to_an_outside_party_goes_to_its_address_and_carries_its_files
         send(to="Lender/nobody", channel="fax")
     with pytest.raises(ValueError, match="^there is no one to send it to$"):
         send(to="")
-    with pytest.raises(ValueError, match="files: .* is not a file the hub keeps"):
+    with pytest.raises(ValueError, match="files: .* is not a file Nova keeps"):
         send(to=bank, channel="fax", files=[{"blob": "0" * 64, "name": "x.pdf"}])
     sent = send(to=bank, channel="fax", files=letter)  # one attachment, as a record's field holds it
     assert sent["address"] == "+1 902 555 0100"
@@ -8457,7 +8457,7 @@ def test_a_demo_hub_sets_its_peoples_passphrases_from_the_command_line_hashed_an
         hub.reauthenticate(M(hub, "dr-amara"), "")
     track = hub.track.list(limit=5000)
     set_ = {e["subject"]: e for e in track if e["action"] == "credential.passphrase_set"}
-    assert all(set_[f"member:{mid}"]["data"]["how"] == "set from the command line on a demo hub" for mid in people)
+    assert all(set_[f"member:{mid}"]["data"]["how"] == "set from the command line on a demo practice" for mid in people)
     assert all(set_[f"member:{mid}"]["actor"] == "cli:rana" for mid in people)
     assert words not in json.dumps(track, default=str)
     from nova.web import server
@@ -8473,7 +8473,7 @@ def test_a_hub_set_up_for_use_never_sets_a_passphrase_from_the_command_line(tmp_
     Hub(state, pack="general-practice").install("general-practice")
     hub = Hub(state)
     assert not hub.is_demo()
-    with pytest.raises(Denied, match="only a demo hub"):
+    with pytest.raises(Denied, match="only a demo practice"):
         hub.set_demo_passphrases(M(hub, "rana"), ["dr-amara"], "kettle orchard lantern")
     assert not hub.has_passphrase("dr-amara")
     first = hub.track.trusted({"action": "practice.installed"}, limit=1)[0]
@@ -11452,7 +11452,7 @@ def test_a_number_is_given_once_by_the_write_that_numbers_it_and_never_changes(h
     ref = f"Letter/{d['id']}"
     assert "ref_no" not in d  # a draft has none
     for who in (amara, HUB_ITSELF):
-        with pytest.raises(Invalid, match="the hub gives a letter its number, and nobody writes it"):
+        with pytest.raises(Invalid, match="Nova gives a letter its number, and nobody writes it"):
             hub.create_record(who, "Letter", {"body": "x", "ref_no": "L-2026-001"})
         with pytest.raises(Invalid, match="nobody writes it"):
             hub.update_record(who, ref, {"ref_no": "L-2026-001"})
@@ -14680,7 +14680,7 @@ def test_an_import_with_a_failing_row_writes_nothing(hub, monkeypatch, tmp_path,
     spec = IMP_VOUCHERS.replace("{book}", bakery)
 
     # a mapping is checked before the file is read
-    for bad, says in (('no = "No"', "Number is the voucher's own number, which the hub gives"),
+    for bad, says in (('no = "No"', "Number is the voucher's own number, which Nova gives"),
                       ('lines = "Lines"', "Lines is a table: map its columns (lines.*.<column>)"),
                       ('on = { column = "Date", by = "code" }', "by and scope are for a reference"),
                       ('nope = "X"', "'nope' is not a field of Voucher"),

@@ -219,7 +219,7 @@ class Track:
             if row["seq"] in wanted:
                 wanted[row["seq"]] = row["hash"]
             if require_seal and not (row.get("mac") and hmac.compare_digest(row["mac"], self.seal(row["hash"]))):
-                problems.append(f"event {row['seq']}: its seal does not verify (written without the hub's secret)")
+                problems.append(f"event {row['seq']}: its seal does not verify (written without this server's secret)")
             n += 1
             body = {"at": row["at"], "actor": row["actor"], "actor_kind": row["actor_kind"], "action": row["action"],
                     "subject": row["subject"], "run_id": row["run_id"], "cause": row["cause"],
@@ -251,19 +251,19 @@ class Track:
         keep: list[dict] = []
         for i, a in enumerate(lines):
             if "bad" in a:
-                problems.append("an anchor line is damaged or was not written by this hub")
+                problems.append("an anchor line is damaged or was not written by this server")
             elif "restored" in a:
                 ev = self.get(a.get("restored"))
                 if not (hmac.compare_digest(str(a.get("mac", "")), self.seal(
                         f"restored:{a.get('lost_after')}:{a.get('restored')}:{a.get('event_hash')}"))
                         and ev and ev["hash"] == a.get("event_hash") and self.authentic(ev)
                         and ev["action"] == "track.restored"):
-                    problems.append("a restore marker in the anchors is damaged, was not written by this hub, or "
+                    problems.append("a restore marker in the anchors is damaged, was not written by this server, or "
                                     "its track.restored event is missing")
                     continue
                 keep = [k for k in keep if k["seq"] <= int(a["lost_after"])]
             elif not hmac.compare_digest(str(a.get("mac", "")), self.seal(f"anchor:{a.get('seq')}:{a.get('hash')}")):
-                problems.append("an anchor line is damaged or was not written by this hub")
+                problems.append("an anchor line is damaged or was not written by this server")
             else:
                 keep.append(a)
         return keep, {a["seq"]: None for a in keep}

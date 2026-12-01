@@ -848,7 +848,7 @@ def test_the_reviewer_sees_each_line_and_signs_the_export_the_partner_keys_in(fi
     pdf, meta = firm.read_file(rob, ref, ret["export_pdf"]["blob"])
     text = "\n".join(filetext.pdf_pages(pdf))
     assert meta["contentType"] == "application/pdf" and "T1 2025 · Sarah MacNeil" in text
-    assert "the hub sends\nnothing to the CRA" in text or "the hub sends nothing to the CRA" in text
+    assert "Nova sends nothing to the CRA" in " ".join(text.split())
     assert "42000  Net federal tax" in text and "$6,511.74" in text
     assert "after-credits Nova Scotia tax after credits" in text  # a named line widens its column
     app = App(firm, dev=False)
@@ -1205,9 +1205,9 @@ def test_a_client_is_given_the_next_client_number_and_none_is_written_by_hand(fi
     two = firm.create_record(IMPORTER, "Individual", {"name": "Noah Gallant", "email": "n@example.ca"})
     assert (one["client_number"], two["client_number"]) == ("TW-0001", "TW-0002")
     assert firm.find_key(sophie, "tw-0002")["number"] == "TW-0002"
-    with pytest.raises(Invalid, match="the hub gives"):
+    with pytest.raises(Invalid, match="Nova gives"):
         firm.create_record(sophie, "Individual", {"name": "Ava Pike", "client_number": "TW-0900"})
-    with pytest.raises(Invalid, match="the hub gives"):
+    with pytest.raises(Invalid, match="Nova gives"):
         firm.update_record(sophie, f"Individual/{one['id']}", {"client_number": "TW-0007"})
     assert firm.records.read("Individual", one["id"])["client_number"] == "TW-0001"
 

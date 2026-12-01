@@ -113,7 +113,7 @@ by = "move"
 name = "regulator_reference"
 label = "Regulator's acknowledgement"
 max_length = 80
-help = "the acknowledgement or report number the regulator gave, copied from its reply: the hub never makes one up"
+help = "the acknowledgement or report number the regulator gave, copied from its reply: Nova never makes one up"
 by = "move"
 
 [[field]]
@@ -176,7 +176,7 @@ sign = "Filed with the regulator"
 asks = ["submitted_on", "regulator_reference", "late_because"]
 requires = ["submitted_on", "regulator_reference"]
 stamp = ["submitted_by"]
-confirm = "The hub sends nothing to a regulator. Sign only once the report was filed (eMDR, or Health Canada's form) and acknowledged: you are recording the date it was filed and the regulator's acknowledgement."
+confirm = "Nova sends nothing to a regulator. Sign only once the report was filed (eMDR, or Health Canada's form) and acknowledged: you are recording the date it was filed and the regulator's acknowledgement."
 [[lifecycle.transition.check]]
 must = "record.submitted_on <= today"
 message = "a report is recorded once it was filed: the date it was filed is not in the future"

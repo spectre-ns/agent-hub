@@ -39,7 +39,8 @@
 # 5.2: the agents name no model, so a practice that installs the pack gets the hub's default (a local Ollama model).
 # 5.3: fees are exact: a charge's amount and the fee steps are decimals kept to the cent, and the fee guard compares
 #  them exactly (no tolerance of a cent).
-version = "5.3"
+# 5.4: the product is called Nova: the claim block's summary says Nova stays the system of record, not "the hub".
+version = "5.4"
 
 [practice]
 requires_core = "1.1"

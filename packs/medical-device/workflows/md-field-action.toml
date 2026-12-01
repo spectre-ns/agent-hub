@@ -4,7 +4,7 @@ record = "FieldAction"
 summary = """A correction or removal from its assessment to its close. Regulatory affairs assesses the health hazard,
 the lots and who has them, and how to reach them. Management decides, signed, whether to act. Regulatory affairs
 reports it (to the FDA within ten working days under 806.10 when it is done to reduce a risk to health; to Health
-Canada on or before the day it starts) and tells the consignees, outside the hub, and records what was told to whom.
+Canada on or before the day it starts) and tells the consignees, outside Nova, and records what was told to whom.
 Quality judges whether it was effective (every consignee reached, every device accounted for) and closes it, or sends
 it back for more."""
 
@@ -126,7 +126,7 @@ priority = "urgent"
 due = "10d"
 escalate_to = "management"
 context = ["record:complaints", "record:devices", "record:production"]
-instructions = """The hub sends nothing. Report the action to the regulators (the FDA within ten working days under
+instructions = """Nova sends nothing. Report the action to the regulators (the FDA within ten working days under
 806.10 when it is done to reduce a risk to health; Health Canada on or before the day it starts) and tell each consignee,
 as the strategy says. Record the regulators' references, and who was told what and when."""
 [[state.work.fields]]

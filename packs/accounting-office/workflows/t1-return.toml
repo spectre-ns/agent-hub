@@ -7,12 +7,12 @@ record and its status is where the work is.
 
 The documents agent sends the organizer (what came last year, what to send this year) and chases what is still
 missing. Slips that arrive (on the portal, by email, uploaded) are read by the documents agent, and the return counts
-them. Once they are in, the hub compares this year with last year; the tax agent drafts the return. A draft over the
+them. Once they are in, Nova compares this year with last year; the tax agent drafts the return. A draft over the
 risk line (a large change in the refund, a new kind of income, a slip from last year missing) is held for its sponsor
 before it goes on. A manager or partner reviews it and signs; the agent writes the client a summary; the client
 authorises filing (T183) on the portal, or on paper. A partner files it from the firm's certified tax software and
-records that here, by signing, with the CRA's confirmation number and the date: the hub transmits nothing to the CRA.
-The client is invoiced once the filing is recorded. When the notice of assessment comes, the hub compares it with the
+records that here, by signing, with the CRA's confirmation number and the date: Nova transmits nothing to the CRA.
+The client is invoiced once the filing is recorded. When the notice of assessment comes, Nova compares it with the
 return, and a difference goes to a manager.
 
 What was reviewed is what the client authorises and what is filed. Once the review is signed nobody edits the return;
@@ -416,7 +416,7 @@ when = "record.status == 'client-signed'"   # reopened for changes: there is not
 moves = ["comparing"]
 due = "3d"
 context = ["record:tax", "compare"]
-instructions = """The return is reviewed and the client has authorised it. The hub sends nothing to the CRA: file the
+instructions = """The return is reviewed and the client has authorised it. Nova sends nothing to the CRA: file the
 return from the firm's tax software (EFILE), exactly as it was reviewed and authorised. Once the CRA has accepted it,
 record that on the return's page: the CRA's confirmation number and the date it was filed, with your signature. If
 anything must change first, reopen the return for changes instead: it is then reviewed and authorised again."""

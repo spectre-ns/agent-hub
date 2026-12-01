@@ -172,7 +172,9 @@
 #  services ([practice.crm] services), and a won enquiry opens its client (a Business when it named one, else an
 #  Individual) and, for one of the firm's services, that service's engagement for the year, for a partner to accept
 #  ([practice.crm] won). Without crm, nothing changes.
-version = "1.21"
+# 1.22: the product is called Nova: the practice's notes, the types' help and confirmations, the workflows, the tax
+#  agent's skill and the T1 and T2 files say Nova, not "the hub" (Nova sends nothing to the CRA).
+version = "1.22"
 
 # The models off the premises the firm has decided its data may be sent to, and the agents that may use them: a
 # profile naming one for any other agent is refused, and nothing is sent unless the hub's server allows it too.
@@ -199,7 +201,7 @@ message_class = "correspondence"
 free_text_class = "correspondence"
 notes = """Agents here do the preparation: they sort and read slips, chase what is missing, compare with last year,
 draft returns and client messages, and flag what changed. People review every return and approve anything over the
-risk line. Only a partner files, from the firm's tax software, and records it here by signing: the hub sends nothing
+risk line. Only a partner files, from the firm's tax software, and records it here by signing: Nova sends nothing
 to the CRA. No agent ever signs, files, or tells a client what they owe as final."""
 agent_rules = [
   "You never sign, file, or tell a client a return is final: a person reviews and a partner files.",

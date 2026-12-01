@@ -258,7 +258,7 @@ the file in ``field`` it is about, when it is about a file rather than the field
                                 "why": "text not available"} if hidden
                                else self.file_text(member, ref, row["field"], mention["file"], rec=rec))
             out["suggest_how"] = ("A suggestion on a file is words to replace (find, quoted from its text) and what "
-                                  "to put instead (text). The hub never changes the file: a person makes the change.")
+                                  "to put instead (text). Nova never changes the file: a person makes the change.")
         return out
 
     def reply(self, member: dict, mid: str, body: str = "", *, suggest: dict | None = None) -> dict:

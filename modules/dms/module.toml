@@ -45,7 +45,7 @@ date, so Your work and the Urgent band say when; an overdue reading's notices, t
 owner, are done once it is read or withdrawn. The morning's asking says whom it asked to read what ("Asked Ken
 Boudreau to read 1 document in force"), and an approval says what it withdrew. A periodic review still open when its
 document is made obsolete ends, and leaves its owner's work. A record that pins a document names it by its revision
-("revision 4 (now 5)"), not by the hub's count of its writes. Review by, and the review and the revision a workflow
+("revision 4 (now 5)"), not by Nova's count of its writes. Review by, and the review and the revision a workflow
 asked for, are notes: writing them no longer takes a document's approval off its version. Versions approved before
 keep running as they were."""
 summary = "Controlled documents (policies, SOPs, forms) written in OpenDocument, approved, reviewed yearly, read and signed by those who must."

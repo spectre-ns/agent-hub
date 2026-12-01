@@ -672,8 +672,8 @@ class CatalogMixin:
         problems += self._key_problems(rt)
         problems += self._part_problems(rt, known)
         if rt.number and not hasattr(self.records, "number_fn"):
-            problems.append("number: this hub keeps its records in a store of their own (a FHIR server), which numbers "
-                            "nothing: a type numbers its records ([number]) only in the hub's own store")
+            problems.append("number: this practice keeps its records in a store of their own (a FHIR server), which "
+                            "numbers nothing: a type numbers its records ([number]) only in Nova's own store")
         if rt.extends and rt.extends not in schema.bases():
             problems += self._chain_problems(rt)
         problems += self._descendant_problems(rt)
@@ -688,8 +688,9 @@ class CatalogMixin:
         a family's records at once."""
         out = []
         if not hasattr(self.records, "number_fn"):
-            out.append(f"extends: this hub keeps its records in a store of their own (a FHIR server), where a type "
-                       f"extends only the core's base types ({', '.join(sorted(schema.bases()))}), not {rt.extends}")
+            out.append(f"extends: this practice keeps its records in a store of their own (a FHIR server), where a "
+                       f"type extends only the core's base types ({', '.join(sorted(schema.bases()))}), "
+                       f"not {rt.extends}")
         mine, theirs = self._owner_of("type", rt.id), self._owner_of("type", rt.extends)
         if mine and theirs != mine:
             reach, todo = set(), [mine]

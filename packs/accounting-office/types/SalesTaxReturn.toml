@@ -165,4 +165,4 @@ label = "Record the filing"
 asks = ["confirmation", "filed_on"]
 requires = ["confirmation", "filed_on"]
 stamp = ["filed_by"]
-confirm = "The hub sends nothing to the CRA. Record it only once the return was filed and accepted."
+confirm = "Nova sends nothing to the CRA. Record it only once the return was filed and accepted."

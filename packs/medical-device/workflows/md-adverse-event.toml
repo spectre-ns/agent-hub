@@ -4,7 +4,7 @@ record = "AdverseEventReport"
 summary = """A report a person decided to make, from its draft to its filing. The complaint agent drafts it from the
 complaint, the device and the investigation so far, saying what is not yet known rather than guessing. A person in
 regulatory affairs reviews the draft and sends it back or approves it for filing; then files it with the regulator,
-outside the hub, and records the date and the regulator's acknowledgement on the report's page with their signature.
+outside Nova, and records the date and the regulator's acknowledgement on the report's page with their signature.
 Every step is urgent: the regulator's clock runs from the day the complaint was received. The review is due two days
 before the report's due date and the filing by it, so the work says the date the report does."""
 
@@ -121,7 +121,7 @@ priority = "urgent"
 due = "{{record.due}}"  # filed by the report's due date, the regulator's
 escalate_to = "management"
 context = ["record:complaints", "record:devices"]
-instructions = """The hub sends nothing to a regulator. File the report as it was reviewed: to the FDA through eMDR, to
+instructions = """Nova sends nothing to a regulator. File the report as it was reviewed: to the FDA through eMDR, to
 Health Canada on its mandatory problem report form. Once the regulator acknowledges it, record that on the report's
 page: the date it was filed and the regulator's acknowledgement, with your signature. A report filed after its due
 date says why."""

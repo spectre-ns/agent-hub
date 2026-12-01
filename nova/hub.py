@@ -775,9 +775,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             return {"state": "running", "installed": True, "running": True, "why": "", "next": ""}
         if installed:
             return {"state": "not_running", "installed": True, "running": False,
-                    "why": problem or "its code is not loaded in this hub",
-                    "next": ("review and upgrade it on its modules page, or restart the hub after fixing the files"
-                             if problem else "restart the hub to load it")}
+                    "why": problem or "its code is not loaded in this server",
+                    "next": ("review and upgrade it on its modules page, or restart Nova after fixing the files"
+                             if problem else "restart Nova to load it")}
         return {"state": "available", "installed": False, "running": False, "why": "", "next": ""}
 
     def module_version(self, mid: str) -> str | None:
@@ -1118,7 +1118,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         """Install a practice pack into an empty hub: roles, data classes, grants, members, and the first version of
         every definition (record types, views, skills, blocks, workflows), its own and its modules'."""
         if self.db.get_setting("pack"):
-            raise HubError("this hub already has a practice installed")
+            raise HubError("this database already has a practice installed")
         self.pack = packmod.load(pack_name)
         self._defs_reset()
         self._subjects()
@@ -4049,7 +4049,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     if isinstance(x, str) and x:
                         out.append(x.removeprefix("member:"))
             return out
-        problems, kinds = [], {"agent": "an agent", "service": "a service", "automation": "the hub's own automation"}
+        problems, kinds = [], {"agent": "an agent", "service": "a service", "automation": "Nova's own automation"}
         for f in rt.fields:
             if f.get("by") == "workflow":
                 continue
@@ -4073,7 +4073,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             else []
         for a in _files_in(rec):  # a file is added first (``add_file``); a record names only one the hub has
             if self.db.file_meta(a["blob"]) is None:
-                problems.append(f"{rt.label}: no file {a['blob'][:12]}… was added to this hub")
+                problems.append(f"{rt.label}: no file {a['blob'][:12]}… was added to this practice")
         had = {to for _, to in schema.links(rt, before)} if before else set()
         members = self.member_types()
         for rel, to in schema.links(rt, rec) if not problems else []:  # a reference points at a record that exists
@@ -4425,7 +4425,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             return
         had = schema.first(before, n["path"]) if before else None
         if schema.first(after, n["path"]) != had:
-            raise Invalid(f"{rt.field(n['field'])['label']}: the hub gives a {rt.label.lower()} its number"
+            raise Invalid(f"{rt.field(n['field'])['label']}: Nova gives a {rt.label.lower()} its number"
                           + (f" ({had}), and it is not changed" if had else ", and nobody writes it"))
         df = rt.field(n["date"]) if n["date"] else None
         if had and df and schema.number_reads_date(n["pattern"]) \

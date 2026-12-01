@@ -143,7 +143,7 @@ class OutboxMixin:
             blob = f.get("blob") if isinstance(f, dict) else None
             meta = self.db.file_meta(blob) if isinstance(blob, str) and SHA256.fullmatch(blob) else None
             if meta is None:
-                raise ValueError(f"files: {str(f)[:80]!r} is not a file the hub keeps (an attachment field's value)")
+                raise ValueError(f"files: {str(f)[:80]!r} is not a file Nova keeps (an attachment field's value)")
             out.append({"blob": blob, "name": str(f.get("name") or blob[:12])[:200],
                         "contentType": meta.get("contentType") or "application/octet-stream",
                         "size": meta.get("size"), "data_class": meta.get("data_class")})

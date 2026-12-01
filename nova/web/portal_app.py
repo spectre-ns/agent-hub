@@ -111,7 +111,7 @@ class HubSaid(Exception):
     """The hub answered with an error: its status and what it said (``says``, ``problems``, ``slots``)."""
 
     def __init__(self, status: int, data: dict):
-        super().__init__(data.get("says") or data.get("error") or f"the hub answered {status}")
+        super().__init__(data.get("says") or data.get("error") or f"Nova answered {status}")
         self.status, self.data = status, data
 
 
@@ -141,7 +141,7 @@ class HubClient:
         except urllib.error.HTTPError as exc:
             return _answer(exc.code, exc.read())
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise HubSaid(503, {"error": "unreachable", "says": f"the hub did not answer ({exc})"}) from None
+            raise HubSaid(503, {"error": "unreachable", "says": f"Nova did not answer ({exc})"}) from None
 
 
 class LocalClient:
@@ -276,7 +276,7 @@ class PortalApp:
             if exc.status in (503, 401) or exc.status >= 500:
                 closed = exc.data.get("error") == "closed"
                 if not closed:
-                    print(f"portal: the hub answered {exc.status}: {exc}")
+                    print(f"portal: Nova answered {exc.status}: {exc}")
                 words = exc.data.get("says") if closed else "Online booking is not working just now. Call the practice."
                 return 503, {"Content-Type": "text/html; charset=utf-8", "Retry-After": "60", **sec}, \
                     self.bare("Closed for now", f'<p class="warn">{e(words or "")}</p>').encode()
@@ -1051,13 +1051,13 @@ def serve(hub_url: str, token: str, host: str = "127.0.0.1", port: int = 8210, *
     try:
         cfg = client.call("config")
     except HubSaid as exc:
-        raise SystemExit(f"the hub at {hub_url} refused the portal: {exc}") from None
+        raise SystemExit(f"Nova at {hub_url} refused the portal: {exc}") from None
     if cfg.get("dev") != dev:
-        raise SystemExit("the portal and the hub disagree about dev: run both with --dev, or neither")
+        raise SystemExit("the portal and Nova disagree about dev: run both with --dev, or neither")
     app = PortalApp(client, dev=dev, public_origin=public_origin)
     httpd = ThreadingHTTPServer((host, port), make_handler(app, max_body=app.body_limit, timeout=TIMEOUT,
                                                            client=client_address))
-    print(f"Practice portal on http://{host}:{port}/, using the hub at {hub_url}"
+    print(f"Practice portal on http://{host}:{port}/, using Nova at {hub_url}"
           + (" (dev: codes are shown on screen)" if dev else ""))
     try:
         httpd.serve_forever()

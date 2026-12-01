@@ -95,7 +95,7 @@ class StructurePages:
                        f'<a href="/define/types/{e(t)}#v{e(ver)}">{e(rts[t].label if t in rts else t)}</a>. It takes '
                        f'effect once a policy owner who did not propose it approves and signs it.</p></div>')
         if problems:
-            out.append('<div class="flash error" role="alert"><p>The hub refused the change:</p><ul>'
+            out.append('<div class="flash error" role="alert"><p>Nova refused the change:</p><ul>'
                        + "".join(f"<li>{e(p)}</li>" for p in problems) + "</ul></div>")
         out.append('<p class="muted">What the practice keeps records of: each type under the one its records are part '
                    'of, and the links people make between records. Drag a type onto another to make it a part of '

@@ -898,7 +898,7 @@ def test_an_agent_s_refused_answer_from_a_remote_runner_is_in_the_record_s_histo
     page = call(web, "GET", f"/records/{ref}?tab=history", token(hub, "ines"))[1]
     journey = html.unescape(page.split('<section id="journey"', 1)[1].split("</section>", 1)[0])
     said = journey.split('class="jr-refused', 1)[1].split("</span>", 1)[0]
-    assert "The hub refused Complaint agent’s first answer" in said
+    assert "Nova refused Complaint agent’s first answer" in said
     assert "the complaint says someone was hurt: harm is not none" in said
 
 

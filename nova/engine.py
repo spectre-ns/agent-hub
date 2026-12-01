@@ -111,7 +111,7 @@ def act_message_send(engine, run, step, params, actor):
 
 
 NEUTRAL_BODY = ("A message for you about someone whose file is restricted at their request. It is not sent here: "
-                "open it on the hub.")
+                "open it in Nova.")
 
 
 def _split_for_directive(hub, run, to: str):

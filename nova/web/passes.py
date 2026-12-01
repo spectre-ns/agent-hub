@@ -364,7 +364,7 @@ class PassPages:
             if run:
                 wf = wf_of(run)
                 return f"the {e(wf.title if wf else run['workflow_id'])} workflow"
-            return e(m["name"]) if m else "the hub"
+            return e(m["name"]) if m else "Nova"
 
         def short(t):
             """Its words, each line cut at 160 characters, a dozen lines at most (a table's rows, a list's values)."""
