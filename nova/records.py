@@ -218,11 +218,13 @@ class LocalRecordStore:
             return rec
 
     def search(self, rtype=None, *, subject=None, limit=200, text=None, field=None, since=None, until=None,
-               offset=0, visible=None, plain=None):
+               offset=0, visible=None, plain=None, match=None, order=None):
         """``visible`` (with ``plain``): the reader may not read some fields' data classes. Each word must then be
         in a part of the record they may read: one with a data class in ``visible``, or a record of a type in
         ``plain`` (whose fields have no classes of their own). A hidden field's value never matches. ``offset``:
-        skip that many (a page further on), counted in the database."""
+        skip that many (a page further on), counted in the database. ``match``: a database condition (an aggregation
+        expression over the stored document, ``nova/listing.py``) every record must meet; ``order``: ``{"_k": the
+        sort key's expression, "dir": 1 or -1}``, in place of newest first (records with no key last either way)."""
         flt: dict = {}
         if rtype:  # a type, or several (a type and those under it)
             flt["type"] = rtype if isinstance(rtype, str) else rtype[0] if len(rtype) == 1 else {"$in": list(rtype)}
@@ -247,6 +249,16 @@ class LocalRecordStore:
             if until:
                 rng["$lt"] = until
             flt[f"data.{field}"] = rng
+        if match is not None:
+            flt["$expr"] = match
+        if order is not None:
+            stages = [{"$match": flt}, {"$set": {"_k": order["_k"]}}, {"$set": {"_n": {"$cond": [{"$eq": ["$_k", None]}, 1, 0]}}},
+                      {"$sort": {"_n": 1, "_k": order["dir"], "updated_at": -1, "_id": 1}}]
+            if offset:
+                stages.append({"$skip": offset})
+            if limit:
+                stages.append({"$limit": limit})
+            return [r["data"] for r in self.db.records.aggregate(stages + [{"$project": {"data": 1}}])]
         return [r["data"] for r in self.db.records.find(flt, sort=[("updated_at", -1)], limit=limit,
                                                          skip=offset or 0, fields=["data"])]
 

@@ -1,0 +1,388 @@
+"""A list's filters and sort, taken from its address and run in the database (``nova/listing.py``), and a member's
+saved filters (``members.prefs.filters``): shown on the list page as chips each cleared alone, never over a field the
+reader may not read, kept at most twenty, and offered in the sidebar."""
+
+import re
+import urllib.parse
+from decimal import Decimal
+
+import pytest
+
+from conftest import M
+from nova import listing
+from nova.hub import Denied, Invalid, NotFound
+from test_view_numbers import _lockbox, _patients
+from test_web import call, server, token  # noqa: F401 - server is a fixture
+
+CHORE = """id = "Chore"
+data_class = "visits"
+title = "{title}"
+[[field]]
+name = "title"
+required = true
+[[field]]
+name = "status"
+type = "choice"
+choices = ["open", "review", "done"]
+[[field]]
+name = "priority"
+type = "choice"
+choices = ["low", "medium", "high", "urgent"]
+[[field]]
+name = "assignee"
+type = "member"
+[[field]]
+name = "due"
+type = "date"
+[[field]]
+name = "seen"
+type = "datetime"
+[[field]]
+name = "points"
+type = "number"
+[[field]]
+name = "flag"
+type = "boolean"
+[[field]]
+name = "labels"
+type = "string"
+list = true
+[[field]]
+name = "cost"
+type = "decimal"
+scale = 2
+data_class = "clinical"
+[[field]]
+name = "patient"
+type = "reference"
+target = ["Patient"]
+rel = "subject"
+[[field]]
+name = "memo"
+type = "string"
+"""
+
+DOSSIER = """id = "Dossier"
+data_class = "clinical"
+[[field]]
+name = "title"
+required = true
+"""
+
+
+def _in_force(hub, src, tid):
+    hub.approve(M(hub, "dr-amara"), "type", tid, hub.propose("type", M(hub, "rana"), src)["version"])
+
+
+@pytest.fixture
+def chores(hub):
+    """Six chores, written by a physician (who reads every class here), the newest last."""
+    _in_force(hub, CHORE, "Chore")
+    _in_force(hub, DOSSIER, "Dossier")
+    amara = M(hub, "dr-amara")
+    rows = [
+        {"title": "A", "status": "open", "priority": "low", "assignee": "member:sam", "due": "2026-01-10", "points": 3,
+         "flag": True, "labels": ["red", "blue"], "cost": "10.00", "seen": "2026-01-10T09:30:00Z"},
+        {"title": "B", "status": "review", "priority": "urgent", "assignee": "member:jo", "due": "2026-02-01",
+         "points": 8, "flag": False, "labels": ["blue"], "cost": "250.50", "seen": "2026-02-01T23:00:00Z"},
+        {"title": "C", "status": "done", "priority": "high", "assignee": "member:sam", "due": "2026-03-15",
+         "points": 5, "cost": "99.99"},
+        {"title": "D", "status": "open", "priority": "medium", "due": "2026-01-31", "points": 1, "flag": True},
+        {"title": "E", "status": "review", "priority": "high", "assignee": "member:jo", "memo": "later"},
+        {"title": "F", "status": "open"},
+    ]
+    for r in rows:
+        hub.create_record(amara, "Chore", r)
+    return hub
+
+
+def titles(hub, who, query, rtype="Chore"):
+    lst = listing.parse(hub, M(hub, who), hub.record_type(rtype), query)
+    recs = hub.search_records(M(hub, who), rtype, limit=None, match=lst.match, order=lst.order)
+    return [r["title"] for r in recs], lst
+
+
+def found(hub, query, who="dr-amara"):
+    return sorted(titles(hub, who, query)[0])
+
+
+# ------------------------------------------------------------------------------------------------- each operator
+def test_a_filter_with_values_keeps_the_records_holding_any_of_them(chores):
+    assert found(chores, {"f.status": "open"}) == ["A", "D", "F"]
+    assert found(chores, {"f.status": "open,review"}) == ["A", "B", "D", "E", "F"]
+    assert found(chores, {"f.status": "OPEN, Done"}) == ["A", "C", "D", "F"]  # no case, spaces ignored
+
+
+def test_a_filter_led_by_a_bang_keeps_the_records_holding_none_of_the_values(chores):
+    assert found(chores, {"f.status": "!open,review"}) == ["C"]
+    assert found(chores, {"f.assignee": "!sam"}) == ["B", "D", "E", "F"]  # one with no value holds none of them
+
+
+def test_none_keeps_the_records_without_a_value_and_bang_none_those_with_one(chores):
+    assert found(chores, {"f.assignee": "none"}) == ["D", "F"]
+    assert found(chores, {"f.assignee": "!none"}) == ["A", "B", "C", "E"]
+    assert found(chores, {"f.labels": "none"}) == ["C", "D", "E", "F"]  # a list: no items
+    assert found(chores, {"f.due": "none"}) == ["E", "F"]
+    assert found(chores, {"f.memo": "none"}) == ["A", "B", "C", "D", "F"]
+
+
+def test_a_range_has_both_ends_in_and_either_may_be_open(chores):
+    assert found(chores, {"f.due": "2026-01-01..2026-02-01"}) == ["A", "B", "D"]  # the end day is in
+    assert found(chores, {"f.due": "2026-02-01.."}) == ["B", "C"]
+    assert found(chores, {"f.due": "..2026-01-31"}) == ["A", "D"]
+    assert found(chores, {"f.points": "3..5"}) == ["A", "C"]
+    assert found(chores, {"f.points": "6.."}) == ["B"]
+    assert found(chores, {"f.cost": "10..100"}) == ["A", "C"]  # a decimal, by value
+    assert found(chores, {"f.due": "!2026-01-01..2026-02-01"}) == ["C", "E", "F"]  # outside it, or none
+
+
+def test_a_date_for_a_time_field_is_the_whole_of_that_day(chores):
+    assert found(chores, {"f.seen": "2026-02-01"}) == ["B"]  # 23:00 that day
+    assert found(chores, {"f.seen": "..2026-02-01"}) == ["A", "B"]
+    assert found(chores, {"f.seen": "2026-02-02.."}) == []
+
+
+def test_today_is_the_practice_s_date_and_me_is_the_reader(chores):
+    today = chores.engine.now().date().isoformat()
+    chores.create_record(M(chores, "dr-amara"), "Chore", {"title": "G", "due": today, "assignee": "member:dr-liam"})
+    assert found(chores, {"f.due": f"{today}..{today}"}) == ["G"]
+    assert found(chores, {"f.due": "today"}) == ["G"]
+    assert found(chores, {"f.assignee": "me"}, who="dr-liam") == ["G"]
+    assert found(chores, {"f.assignee": "me"}, who="sam") == ["A", "C"]
+    lst = titles(chores, "sam", {"f.assignee": "me"})[1]
+    assert [c.words for c in lst.chips] == ["me"]
+
+
+def test_a_number_boolean_and_list_field_are_filtered_as_their_type(chores):
+    assert found(chores, {"f.points": "3,8"}) == ["A", "B"]
+    assert found(chores, {"f.flag": "yes"}) == ["A", "D"]
+    assert found(chores, {"f.flag": "false"}) == ["B"]
+    assert found(chores, {"f.labels": "blue"}) == ["A", "B"]  # any item
+    assert found(chores, {"f.labels": "red,green"}) == ["A"]
+    assert found(chores, {"f.labels": "!blue"}) == ["C", "D", "E", "F"]
+
+
+def test_filters_on_different_fields_must_all_hold(chores):
+    assert found(chores, {"f.status": "open,review", "f.assignee": "sam", "f.due": "..2026-01-15"}) == ["A"]
+    assert found(chores, {"f.status": "done", "f.assignee": "jo"}) == []
+
+
+def test_a_sort_runs_in_the_database_with_records_lacking_a_value_last_either_way(chores):
+    assert titles(chores, "dr-amara", {"sort": "due"})[0][:4] == ["A", "D", "B", "C"]
+    assert titles(chores, "dr-amara", {"sort": "-due"})[0][:4] == ["C", "B", "D", "A"]
+    assert sorted(titles(chores, "dr-amara", {"sort": "-due"})[0][-2:]) == ["E", "F"]  # none: last either way
+    assert titles(chores, "dr-amara", {"sort": "points"})[0][:4] == ["D", "A", "C", "B"]
+
+
+def test_a_choice_sorts_in_the_order_its_choices_are_listed_not_by_the_alphabet(chores):
+    order = titles(chores, "dr-amara", {"sort": "-priority", "f.priority": "!none"})[0]
+    assert order[0] == "B" and set(order[1:3]) == {"C", "E"} and order[3:] == ["D", "A"]  # urgent, high, medium, low
+    low_first = titles(chores, "dr-amara", {"sort": "priority", "f.priority": "!none"})[0]
+    assert low_first[0] == "A" and low_first[-1] == "B"
+
+
+def test_a_filter_and_a_sort_go_together_and_with_a_search_by_words(chores):
+    assert titles(chores, "dr-amara", {"f.status": "open,review", "sort": "-points"})[0][:3] == ["B", "A", "D"]
+    lst = listing.parse(chores, M(chores, "dr-amara"), chores.record_type("Chore"), {"f.status": "review"})
+    recs = chores.search_records(M(chores, "dr-amara"), "Chore", text="later", match=lst.match, order=lst.order,
+                                 limit=None)
+    assert [r["title"] for r in recs] == ["E"]
+
+
+# ------------------------------------------------------------------------------------------------- what is refused
+def test_a_value_a_field_does_not_take_is_left_out_and_said_in_words(chores):
+    rt, amara = chores.record_type("Chore"), M(chores, "dr-amara")
+    for query, words in (
+            ({"f.status": "finished"}, "Status: 'finished' is not one of its choices (open, review, done)"),
+            ({"f.due": "next week"}, "Due: 'next week' is not a date (write it 2026-01-31)"),
+            ({"f.points": "lots"}, "Points: 'lots' is not a number"),
+            ({"f.flag": "maybe"}, "Flag: 'maybe' is not yes or no"),
+            ({"f.assignee": "nobody-here"}, "Assignee: there is no member 'nobody-here'"),
+            ({"f.labels": "1..2"}, "Labels: only a number, date or time is filtered by a range"),
+            ({"f.due": "2026-02-01..2026-01-01"}, "Due: 2026-02-01 is after 2026-01-01"),
+            ({"f.status": ""}, "Status: a value is missing"),
+            ({"f.colour": "red"}, "Chores have no field 'colour' to filter by (its fields:"),
+            ({"sort": "colour"}, "Chores cannot be sorted by 'colour'"),
+            ({"sort": "labels"}, "Chores cannot be sorted by 'labels'")):
+        lst = listing.parse(chores, amara, rt, query)
+        assert not lst.chips and lst.match is None, query
+        assert any(p.startswith(words) for p in lst.problems), (query, lst.problems)
+
+
+def test_a_reader_never_filters_or_sorts_on_a_field_they_may_not_read(chores):
+    """Jo reads visits and not clinical: the cost is clinical. Filtering by it would show which records have a high
+    cost whatever is hidden of them, and sorting would show their order."""
+    jo = M(chores, "jo")
+    rt = chores.record_type("Chore")
+    assert "cost" not in [f["name"] for f in listing.filterable(chores, jo, rt)]
+    assert "cost" in [f["name"] for f in listing.filterable(chores, M(chores, "noor"), rt)]
+    lst = listing.parse(chores, jo, rt, {"f.cost": "200..", "sort": "-cost"})
+    assert lst.chips == [] and lst.sort is None and lst.match is None and lst.order is None
+    assert lst.problems == ["You may not read Cost, so the list is not filtered by it.",
+                            "You may not read Cost, so the list is not sorted by it."]
+    names, _ = titles(chores, "jo", {"f.cost": "200..", "sort": "-cost"})
+    assert sorted(names) == ["A", "B", "C", "D", "E", "F"]  # nothing was learned: every one is listed
+    assert found(chores, {"f.cost": "200.."}, who="noor") == ["B"]
+
+
+def test_a_value_a_restriction_withholds_from_the_reader_is_not_matched(chores):
+    """A patient's directive withholds the records about them from everyone but one doctor: a filter reads what is
+    withheld as nothing there, as a view does, so it cannot be used to find what they hold."""
+    amara = M(chores, "dr-amara")
+    p1, p2 = _patients(chores)
+    chores.create_record(amara, "Chore", {"title": "P1", "memo": "hers", "patient": {"reference": p1}})
+    chores.create_record(amara, "Chore", {"title": "P2", "memo": "his", "patient": {"reference": p2}})
+    _lockbox(chores, p1, withhold_classes=["visits"], allow_members=[{"reference": "Practitioner/dr-amara"}])
+    assert found(chores, {"f.memo": "hers"}, who="dr-amara") == ["P1"]
+    assert found(chores, {"f.memo": "hers"}, who="dr-liam") == []
+    assert found(chores, {"f.memo": "his"}, who="dr-liam") == ["P2"]
+    assert titles(chores, "dr-liam", {"sort": "memo", "f.memo": "!none"})[0] == ["P2", "E"]  # P1 is not there to sort
+
+
+# ------------------------------------------------------------------------------------------------- the page
+def _page(server, hub, who, query):
+    return call(server, "GET", f"/records/Chore?{urllib.parse.urlencode(query, safe=',:!.')}", token(hub, who))
+
+
+def _rows(page):
+    return re.findall(r'<td><a href="/records/Chore/[^"]+">([^<]+)</a></td>', page)
+
+
+def test_the_list_page_filters_from_the_address_and_shows_each_filter_as_a_chip_cleared_alone(chores, server):
+    code, page = _page(server, chores, "sam", {"f.status": "open,review", "f.assignee": "me", "sort": "-points"})
+    assert code == 200
+    assert sorted(_rows(page)) == ["A"] and 'aria-label="Filters on this list"' in page
+    assert "Status: open, review" in page and "Assignee: me" in page and "Sorted by Points (high to low)" in page
+    # each chip clears alone: its link keeps the others
+    clear = re.findall(r'<a class="chip on" href="([^"]+)" title="Clear this filter" aria-label="Clear the filter ([^"]+)"', page)
+    by = {label: href for href, label in clear}
+    gone = by["Status: open, review"]
+    assert "f.status" not in gone and "f.assignee=me" in gone and "sort=-points" in gone
+    assert "f.assignee" not in by["Assignee: me"] and "f.status=open" in by["Assignee: me"] and "sort=-points" in by["Assignee: me"]
+    # the address reproduces the list: opening it again lists the same
+    again = call(server, "GET", gone.replace("&amp;", "&"), token(chores, "sam"))[1]
+    assert "Status:" not in again.split('aria-label="Filters on this list"', 1)[1].split("</nav>", 1)[0]
+    assert "Assignee: me" in again
+
+
+def test_the_list_page_says_what_it_left_out_and_lists_all_when_a_field_may_not_be_read(chores, server):
+    code, page = _page(server, chores, "jo", {"f.cost": "200.."})
+    assert code == 200 and "You may not read Cost, so the list is not filtered by it." in page
+    assert sorted(_rows(page)) == ["A", "B", "C", "D", "E", "F"]
+    assert 'value="cost"' not in page and '<option value="cost">' not in page  # not offered either
+    code, page = _page(server, chores, "noor", {"f.cost": "200.."})
+    assert _rows(page) == ["B"] and "Cost: 200.." not in page and "Cost: from 200" in page
+
+
+def test_the_filter_form_adds_a_filter_to_the_address(chores, server):
+    import http.client
+    tok = token(chores, "dr-amara")
+    host = server.removeprefix("http://")
+    conn = http.client.HTTPConnection(host)
+    conn.request("GET", "/records/Chore?add=status&value=done&sort=due", headers={"Authorization": f"Bearer {tok}"})
+    resp = conn.getresponse()
+    assert resp.status == 303 and resp.getheader("Location") == "/records/Chore?sort=due&f.status=done"
+    page = call(server, "GET", resp.getheader("Location"), tok)[1]
+    assert _rows(page) == ["C"] and "Status: done" in page
+
+
+def test_a_list_with_no_match_says_so(chores, server):
+    page = _page(server, chores, "dr-amara", {"f.status": "done", "f.assignee": "jo"})[1]
+    assert "No chores match." in page
+
+
+# ------------------------------------------------------------------------------------------------- saved filters
+def test_a_member_saves_renames_and_deletes_a_filter_kept_in_their_prefs(chores):
+    sam = M(chores, "sam")
+    row = chores.save_filter(sam, "  Mine,  open ", "Chore", {"f.status": "open,review", "f.assignee": "me",
+                                                               "sort": "-priority", "q": "ignored"})
+    assert row["name"] == "Mine, open" and row["type"] == "Chore"
+    assert row["query"] == "f.status=open,review&f.assignee=me&sort=-priority"
+    kept = chores.db.members.get("sam")["prefs"]["filters"]
+    assert kept == [row] == chores.saved_filters("sam") and chores.preferences("sam")["theme"] == "system"
+    assert chores.rename_filter(sam, row["id"], "Mine")["name"] == "Mine"
+    assert [s["name"] for s in chores.saved_filters("sam")] == ["Mine"]
+    assert chores.saved_filters("jo") == []  # their own: nobody else has it
+    chores.delete_filter(sam, row["id"])
+    assert chores.saved_filters("sam") == []
+    actions = [ev["action"] for ev in chores.track.list(actor="sam")]
+    assert {"member.filter_saved", "member.filter_renamed", "member.filter_deleted"} <= set(actions)
+    saved = next(ev for ev in chores.track.list(actor="sam") if ev["action"] == "member.filter_saved")
+    assert "open" not in str(saved["data"]) and saved["data"]["type"] == "Chore"  # which, never its values
+
+
+def test_a_member_keeps_at_most_twenty_saved_filters_and_is_told_so_in_words(chores):
+    sam = M(chores, "sam")
+    for i in range(20):
+        chores.save_filter(sam, f"List {i}", "Chore", {"f.points": str(i)})
+    with pytest.raises(Invalid, match="^You already have 20 saved filters, the most there can be: delete one to "
+                                      "save another.$"):
+        chores.save_filter(sam, "One too many", "Chore", {"f.status": "open"})
+    assert len(chores.saved_filters("sam")) == 20
+    chores.delete_filter(sam, chores.saved_filters("sam")[0]["id"])
+    chores.save_filter(sam, "One too many", "Chore", {"f.status": "open"})  # room again
+    assert len(chores.saved_filters("sam")) == 20
+
+
+def test_a_saved_filter_is_refused_for_a_type_the_member_may_not_read_and_for_nothing_to_keep(chores):
+    jo = M(chores, "jo")  # reads visits, not clinical
+    with pytest.raises(Denied, match="^Jo .* may not read dossiers, so cannot keep a filter of them$"):
+        chores.save_filter(jo, "Dossiers", "Dossier", {"sort": "title"})
+    with pytest.raises(Invalid, match="^there is no record type Nothing$"):
+        chores.save_filter(jo, "x", "Nothing", {"f.a": "b"})
+    with pytest.raises(Invalid, match="^There is nothing to save: filter or sort the list first.$"):
+        chores.save_filter(jo, "Empty", "Chore", {"q": "x"})
+    with pytest.raises(Invalid, match="^Status: 'finished' is not one of its choices"):
+        chores.save_filter(jo, "Bad", "Chore", {"f.status": "finished"})
+    with pytest.raises(Invalid, match="^You may not read Cost, so the list is not filtered by it.$"):
+        chores.save_filter(jo, "Cost", "Chore", {"f.cost": "1.."})
+    with pytest.raises(Invalid, match="^Give the saved filter a name.$"):
+        chores.save_filter(jo, "  ", "Chore", {"f.status": "open"})
+    with pytest.raises(Invalid, match="^A saved filter's name is at most 60 characters.$"):
+        chores.save_filter(jo, "x" * 61, "Chore", {"f.status": "open"})
+    chores.save_filter(jo, "Open", "Chore", {"f.status": "open"})
+    with pytest.raises(Invalid, match="^You already have a saved filter named 'open': choose another name.$"):
+        chores.save_filter(jo, "open", "Chore", {"f.status": "done"})
+    assert [s["name"] for s in chores.saved_filters("jo")] == ["Open"]
+    with pytest.raises(NotFound, match="^you have no such saved filter$"):
+        chores.delete_filter(jo, "flt-nope")
+    with pytest.raises(NotFound):
+        chores.rename_filter(M(chores, "sam"), chores.saved_filters("jo")[0]["id"], "Mine now")  # not theirs
+
+
+def test_the_sidebar_shows_the_saved_filters_a_member_may_still_read_each_opening_as_saved(chores, server):
+    sam, tok = M(chores, "sam"), token(chores, "sam")
+    assert "Saved filters" not in call(server, "GET", "/", tok)[1].split('<aside class="side"', 1)[1].split("</aside>", 1)[0]
+    chores.save_filter(sam, "My open work", "Chore", {"f.status": "open", "f.assignee": "me"})
+    chores.db.members.update({"_id": "sam"}, {"$push": {"prefs.filters": {
+        "id": "flt-old", "name": "Old dossiers", "type": "Dossier", "query": "sort=title"}}})  # sam may not read them
+    page = call(server, "GET", "/", tok)[1]
+    side = page.split('<aside class="side"', 1)[1].split("</aside>", 1)[0]
+    assert '<div class="sec">Saved filters</div>' in side
+    assert 'href="/records/Chore?f.status=open&amp;f.assignee=me">' in side and "My open work" in side
+    assert not chores.may_read(sam, "Dossier") and "Old dossiers" not in side  # kept, but not offered
+    link = re.search(r'href="(/records/Chore\?f\.status[^"]+)"', side).group(1).replace("&amp;", "&")
+    assert sorted(_rows(call(server, "GET", link, tok)[1])) == ["A"]  # it opens the list as it was saved
+
+
+def test_the_saved_filters_page_saves_renames_and_deletes_and_says_why_it_refuses(chores, server):
+    tok = token(chores, "sam")
+    code, _ = call(server, "POST", "/me/filters", tok, form={"type": "Chore", "name": "Open ones",
+                                                             "query": "f.status=open&sort=due"})
+    assert code == 200 or code == 303
+    rows = chores.saved_filters("sam")
+    assert [s["name"] for s in rows] == ["Open ones"]
+    page = call(server, "GET", "/me/filters", tok)[1]
+    assert "Open ones" in page and f'/me/filters/{rows[0]["id"]}/rename' in page and "You have 1." in page
+    code, page = call(server, "POST", f"/me/filters/{rows[0]['id']}/rename", tok, form={"name": "Open"})
+    assert code == 200 and "Renamed." in page and chores.saved_filters("sam")[0]["name"] == "Open"
+    code, page = call(server, "POST", "/me/filters", tok, form={"type": "Chore", "name": "x", "query": "f.status=zzz"})
+    assert code == 422 and "is not one of its choices" in page
+    code, page = call(server, "POST", f"/me/filters/{rows[0]['id']}/delete", tok, form={})
+    assert code == 200 and "Deleted." in page and chores.saved_filters("sam") == []
+    code, page = call(server, "POST", "/me/filters/flt-nope/delete", tok, form={})
+    assert code == 422 and "you have no such saved filter" in page
+    for i in range(20):
+        chores.save_filter(M(chores, "sam"), f"L{i}", "Chore", {"f.points": str(i)})
+    code, page = call(server, "POST", "/me/filters", tok, form={"type": "Chore", "name": "More", "query": "f.status=open"})
+    assert code == 422 and "You already have 20 saved filters, the most there can be" in page

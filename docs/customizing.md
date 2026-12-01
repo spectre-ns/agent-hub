@@ -428,6 +428,33 @@ columns = ["name", "host"]
 
 Widget kinds are `count`, `table`, `list`, `board`, `chart`, `tree` and `links`.
 
+### Filtering and sorting a list
+
+A type's list takes its filters and sort from the address, so a link reproduces the list. Nothing is written in a
+pack: the filters are built from the type's fields.
+
+```
+/records/Task?f.status=open,review&f.assignee=me&f.due=2026-01-01..2026-02-01&sort=-priority
+```
+
+| Written | Keeps |
+|---|---|
+| `f.status=open,review` | records holding any of the values (a list field: any item) |
+| `f.status=!done` | records holding none of them (those with no value too) |
+| `f.due=2026-01-01..2026-02-01` | from the first to the second, both in; `2026-01-01..` and `..2026-02-01` leave one end open (a number, decimal, date or time) |
+| `f.assignee=none` / `!none` | no value / a value |
+| `me`, `today` | the reader (a member field), the practice's date (a date field) |
+
+Filters on different fields must all hold. `sort=field` runs low to high and `sort=-field` high to low (a choice sorts in
+the order its choices are listed); records with no value come last. The list page shows each filter as a chip that clears
+alone, and a form to add one. A field the reader may not read (its data class) is never filtered or sorted on: the list
+leaves it out and says so, and a value a patient's directive withholds is read as nothing there. Filters and sort run in
+the database (`nova/listing.py`, over `views_query.Where`); this is not a query language.
+
+A member keeps up to 20 of these lists as **saved filters** (their own, kept in `members.prefs.filters`): **Save filter**
+on a filtered list, then **Your saved filters** (`/me/filters`) to rename or delete one. Each is shown under *Saved
+filters* in the sidebar while they may read its type; one on a type they may not read is refused when saved.
+
 ## 5. A capability any practice can install: a module
 
 A module adds record types, views, workflows, skills and roles to whatever practice installs it. Document control,
