@@ -173,7 +173,7 @@ class _Reader:
             who = self.member["id"] if text.lower() == ME else text.removeprefix("member:")
             if self.hub.db.members.get(who) is None:
                 raise _Bad(f"there is no member {text!r}")
-            return f"member:{who}"
+            return who  # as a member field keeps it: the id (a view's ``me`` is the same)
         if t == "reference":
             if not schema.REF_TEXT.fullmatch(text):
                 raise _Bad(f"{text!r} is not a record (write it Type/id)")
@@ -240,7 +240,7 @@ class _Reader:
             return "yes" if v else "no"
         if self.t == "member":
             try:
-                return self.hub.member(v.removeprefix("member:"))["name"]
+                return self.hub.member(v)["name"]
             except Exception:  # noqa: BLE001 - a member no longer there: the id will do
                 return v
         if self.t == "choice" and self.rt.lifecycle and f"{self.f['path']}" == self.rt.lifecycle.get("path"):

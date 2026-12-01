@@ -18,7 +18,8 @@ The window is the last ``days`` days, or from ``window.from`` to ``window.to`` (
 most 366 days, and the chart reads at most 5000 records and 50000 changes of them; past either it says so in words and
 draws nothing. A day after today is left empty (a line stops there, a guide goes on). The records are those the reader
 may read; a record withheld from them as a whole is not counted (the widget says how many), and a value withheld is
-not added up. In a view of one record, a record counts on the days it is about that one.
+not added up. In a view of one record, a record counts on the days it is about that one, or, with ``via``, on the
+days its field of that name named it (a record that moves from one to another counts for each in its own days).
 
 What it reads of the database is bounded: each record's latest version before the window (one per record, found by the
 ``record_versions`` index on ``type`` and ``at``), then the versions written in the window; the days are worked out in
@@ -33,8 +34,8 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from . import clock, decimals, expr, schema
-from .views_query import (MAX_SERIES, MONTHS, NUMERIC, OTHER, DATES, Col, Labels, _WORDS, _exact, _rights, empty,
-                          measure_paths, order, parse_measure, resolve, text_of)
+from .views_query import (MAX_SERIES, MONTHS, NUMERIC, OTHER, DATES, Col, Labels, _WORDS, _exact, _names, _rights, empty,
+                          measure_paths, order, parse_measure, resolve, text_of, via_field)
 
 MAX_DAYS = 366
 MAX_RECORDS = 5000
@@ -294,6 +295,15 @@ def history_numbers(hub, member, w: dict, ctx: dict | None = None) -> tuple[dict
     except ValueError as exc:
         return empty(str(exc)), []
     about_set = set(about or [])
+    named_by = None
+    if w.get("via") and about_set:  # the records whose field named the viewed record, as each version had it
+        try:
+            named_by = via_field(rt, w["via"])
+        except ValueError as exc:
+            return empty(f"it cannot be worked out: {exc}"), []
+        hidden = visibility.hides_path(hub, member, rt.id, named_by["path"])
+        if hidden:
+            return empty(f"needs access to {hidden.get('data_class')} records"), []
     fixed = {"today": today.isoformat(), **scope(ctx)}
     fn, mc, gc = cols["fn"], cols["m"], cols["g"]
     dn: dict = {}      # per group: the change in how many stood, at each day (a record stands from its version's day)
@@ -303,7 +313,8 @@ def history_numbers(hub, member, w: dict, ctx: dict | None = None) -> tuple[dict
         steps = []     # (day index, standing as that version left the record: (group, amount) or None)
         for r in rows:
             data = r["data"]
-            if about_set and hub.subject_of(data) not in about_set:
+            if about_set and (not _names(data, named_by, about_set) if named_by else
+                              hub.subject_of(data) not in about_set):
                 steps.append((r["at"], None))
                 continue
             seen = hub.redact(member, data)

@@ -732,7 +732,10 @@ The window is `days = N` (1 to 366, ending today) or `window = { from, to }`, ea
 `of.<field>` (`record.<field>` says the same): a date or time field of the record a view is of, so a view of a
 Shipment draws the days from its `starts` to its `ends`. A day after today is left empty: a line stops, a guide goes on.
 The guide starts at the total that stood as the window opened. In a view of one record, a record counts on the days it
-is about that one (it leaves the chart on the day it is moved to another). The reader sees what they may read: a field
+is about that one (it leaves the chart on the day it is moved to another). With `via = "<field>"` (a reference of the
+records' type that points at the viewed type: a record of any type, not only a subject) it counts on the days that field,
+as that version of the record had it, named the viewed record; a record moved from one to another counts for each on
+its own days. A reader who may not read that field is told what they need. The reader sees what they may read: a field
 or a type they may not read says "needs access to …" in place of a chart, a value withheld is not added up, and a
 record withheld as a whole is left out, the widget saying how many.
 

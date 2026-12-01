@@ -142,3 +142,40 @@ def test_lanes_are_written_and_read_back_with_the_widget(jobs):
     src = ('id = "t"\ntitle = "T"\n\n[[widget]]\nkind = "board"\ntype = "Job"\ngroup_by = "status"\nlanes = "owner"\n')
     assert viewmod.to_toml(viewmod.doc_of(src)) == src
     assert "lanes" in viewmod.KINDS["board"]["options"] and "lanes" not in viewmod.KINDS["chart"]["options"]
+
+
+COLUMNS = [{"label": "To do", "states": ["todo"], "wip": 2}, {"label": "Under way", "states": ["doing", "done"]}]
+
+
+def test_a_boards_own_columns_are_in_every_lane(jobs):
+    hub, made = jobs
+    w, page = _page(hub, M(hub, "dr-amara"), lanes="owner", column=COLUMNS)
+    lanes = {}
+    for lane in page.split("<section class='lane'")[1:]:
+        name = re.search(r"<h3 class='lane-name'>([^<]*) <span", lane).group(1)
+        lanes[name] = {re.search(r'aria-label="([^"]*)"', c).group(1): re.findall(r'<div class="t">([^<]*)</div>', c)
+                       for c in lane.split('<section class="col')[1:]}
+    assert list(lanes) == ["Ada Lovelace", "Bo Peep", "None"]
+    assert all(list(cols) == ["To do", "Under way"] for cols in lanes.values())  # the same columns in each row
+    assert lanes["Ada Lovelace"] == {"To do": ["five"], "Under way": ["two"]}
+    assert lanes["Bo Peep"] == {"To do": ["one"], "Under way": ["three"]}
+    assert lanes["None"] == {"To do": ["four"], "Under way": []}
+
+
+def test_a_columns_limit_counts_it_over_all_the_lanes_and_is_said_once(jobs):
+    hub, made = jobs
+    w, page = _page(hub, M(hub, "dr-amara"), lanes="owner", column=COLUMNS)
+    assert page.count('data-wip="2"') == 1 and page.count("3 of 2") == 1  # one, one, one in the three rows
+    assert page.count("Over the limit") == 1 and page.count('class="over-note"') == 1
+    head = page.split("class='board lane-head'")[1].split("<section class='lane'")[0]
+    assert 'data-n="3">3 of 2' in head and 'class="over-note">Over the limit' in head
+    assert "Under way" in head and "data-wip" not in head.split("Under way")[1]  # a column with no limit says none
+    for lane in page.split("<section class='lane'")[1:]:  # a lane says only how many it holds
+        assert "data-wip" not in lane and " of 2" not in lane and 'class="over-note"' not in lane
+    # within the limit: no mark anywhere
+    _, page = _page(hub, M(hub, "dr-amara"), lanes="owner", column=[{**COLUMNS[0], "wip": 3}, COLUMNS[1]])
+    assert "3 of 3" in page and 'class="over-note" hidden' in page and "Over the limit</span>" in page
+    assert 'class="col over"' not in page
+    # no limit named: no head, the board as before
+    _, page = _page(hub, M(hub, "dr-amara"), lanes="owner", column=[{**COLUMNS[0], "wip": None}, COLUMNS[1]])
+    assert "lane-head" not in page and "data-wip" not in page

@@ -362,3 +362,76 @@ days = 4
     code, page = call(server, "GET", f"/views/shipment-flow?of={s2}", amara)
     assert code == 200 and "Not shown: the window needs this shipment&#x27;s ends, and it has none." in page
     assert page.count('<svg class="line-chart"') == 1  # the other widget still draws
+
+
+# ---------------------------------------------------------------------------------------------------- via
+WAVE = '''id = "Wave"
+key = "WVX"
+data_class = "clinical"
+[[field]]
+name = "name"
+[[field]]
+name = "starts"
+type = "date"
+[[field]]
+name = "ends"
+type = "date"
+'''
+
+
+def _waves(hub):
+    """Parcels that name a wave, which is no subject: they move between two waves on known days."""
+    hub.engine._now = TODAY
+    _type(hub, SHIPMENT, "Shipment")
+    _type(hub, WAVE, "Wave")
+    _type(hub, PARCEL.replace('[[field]]\nname = "weight"', '[[field]]\nname = "wave"\ntype = "reference"\n'
+                              'target = ["Wave"]\n[[field]]\nname = "weight"'), "Parcel")
+    amara = M(hub, "dr-amara")
+    w1 = f"Wave/{hub.create_record(amara, 'Wave', {'name': 'W1', 'starts': '2026-03-02', 'ends': '2026-03-04'})['id']}"
+    w2 = f"Wave/{hub.create_record(amara, 'Wave', {'name': 'W2', 'starts': '2026-03-02', 'ends': '2026-03-04'})['id']}"
+
+    def new(day, name, weight, wave):
+        ref = f"Parcel/{hub.create_record(amara, 'Parcel', {'name': name, 'weight': weight, 'wave': {'reference': wave}})['id']}"
+        _on(hub, ref, day)
+        return ref
+    a = new(1, "A", 3, w1)
+    b = new(2, "B", 5, w1)
+    c = new(2, "C", 7, w2)
+    hub.update_record(amara, a, {"wave": {"reference": w2}})  # A leaves the first wave on the 3rd, for the second
+    _on(hub, a, 3)
+    hub.update_record(amara, b, {"wave": None})  # B is in none from the 4th
+    _on(hub, b, 4)
+    return w1, w2
+
+
+def _flow(hub, who, wave, **kw):
+    src = ('id = "wave-flow"\ntitle = "Flow"\nof = "Wave"\n\n[[widget]]\nkind = "history"\ntype = "Parcel"\nvia = "wave"\n'
+           'window = { from = "of.starts", to = "of.ends" }\n' + "".join(f"{k} = {v}\n" for k, v in kw.items()))
+    v = viewmod.parse(src, hub)
+    assert hub.check_view(v) == []
+    return viewmod.compute(hub, M(hub, who), v, viewmod.context(hub, M(hub, who), v, wave))[0]
+
+
+def test_a_history_chart_with_via_counts_a_record_on_the_days_its_field_named_the_viewed_record(hub):
+    w1, w2 = _waves(hub)
+    one, two = _flow(hub, "dr-amara", w1), _flow(hub, "dr-amara", w2)
+    assert one["history"]["days"] == ["2026-03-02", "2026-03-03", "2026-03-04"]
+    # A is in the first wave on the 2nd only (it left on the 3rd), B on the 2nd and 3rd (in none from the 4th)
+    assert one["history"]["series"][0]["values"] == [2, 1, 0] and one["total"] == 0
+    # C is in the second from the 2nd, and A joins it on the 3rd
+    assert two["history"]["series"][0]["values"] == [1, 2, 2] and two["total"] == 2
+    weight = _flow(hub, "dr-amara", w1, measure='"sum(weight)"')
+    assert weight["history"]["series"][0]["values"] == [8, 5, 0]  # 3 + 5, then B's 5, then none
+
+
+def test_a_history_chart_with_via_is_refused_for_a_field_that_is_no_reference_to_the_viewed_type(hub):
+    _waves(hub)
+    src = ('id = "wave-flow"\ntitle = "Flow"\nof = "Wave"\n\n[[widget]]\nkind = "history"\ntype = "Parcel"\n'
+           'window = { from = "of.starts", to = "of.ends" }\nvia = ')
+    with pytest.raises(DefinitionError) as exc:
+        viewmod.parse(src + '"weight"\n', hub)
+    assert exc.value.problems == ["widget 1: via: Parcel's weight is a number field, not a reference to a record "
+                                  "(its references: shipment, wave)"]
+    with pytest.raises(DefinitionError) as exc:
+        viewmod.parse(src + '"shipment"\n', hub)
+    assert any("points at Shipment, not at a wave" in p for p in exc.value.problems), exc.value.problems

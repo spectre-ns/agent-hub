@@ -10,6 +10,7 @@ import pytest
 
 from conftest import M
 from nova import listing
+from nova import views as viewmod
 from nova.hub import Denied, Invalid, NotFound
 from test_view_numbers import _lockbox, _patients
 from test_web import call, server, token  # noqa: F401 - server is a fixture
@@ -81,14 +82,14 @@ def chores(hub):
     _in_force(hub, DOSSIER, "Dossier")
     amara = M(hub, "dr-amara")
     rows = [
-        {"title": "A", "status": "open", "priority": "low", "assignee": "member:sam", "due": "2026-01-10", "points": 3,
+        {"title": "A", "status": "open", "priority": "low", "assignee": "sam", "due": "2026-01-10", "points": 3,
          "flag": True, "labels": ["red", "blue"], "cost": "10.00", "seen": "2026-01-10T09:30:00Z"},
-        {"title": "B", "status": "review", "priority": "urgent", "assignee": "member:jo", "due": "2026-02-01",
+        {"title": "B", "status": "review", "priority": "urgent", "assignee": "jo", "due": "2026-02-01",
          "points": 8, "flag": False, "labels": ["blue"], "cost": "250.50", "seen": "2026-02-01T23:00:00Z"},
-        {"title": "C", "status": "done", "priority": "high", "assignee": "member:sam", "due": "2026-03-15",
+        {"title": "C", "status": "done", "priority": "high", "assignee": "sam", "due": "2026-03-15",
          "points": 5, "cost": "99.99"},
         {"title": "D", "status": "open", "priority": "medium", "due": "2026-01-31", "points": 1, "flag": True},
-        {"title": "E", "status": "review", "priority": "high", "assignee": "member:jo", "memo": "later"},
+        {"title": "E", "status": "review", "priority": "high", "assignee": "jo", "memo": "later"},
         {"title": "F", "status": "open"},
     ]
     for r in rows:
@@ -144,13 +145,28 @@ def test_a_date_for_a_time_field_is_the_whole_of_that_day(chores):
 
 def test_today_is_the_practice_s_date_and_me_is_the_reader(chores):
     today = chores.engine.now().date().isoformat()
-    chores.create_record(M(chores, "dr-amara"), "Chore", {"title": "G", "due": today, "assignee": "member:dr-liam"})
+    chores.create_record(M(chores, "dr-amara"), "Chore", {"title": "G", "due": today, "assignee": "dr-liam"})
     assert found(chores, {"f.due": f"{today}..{today}"}) == ["G"]
     assert found(chores, {"f.due": "today"}) == ["G"]
     assert found(chores, {"f.assignee": "me"}, who="dr-liam") == ["G"]
     assert found(chores, {"f.assignee": "me"}, who="sam") == ["A", "C"]
     lst = titles(chores, "sam", {"f.assignee": "me"})[1]
     assert [c.words for c in lst.chips] == ["me"]
+
+
+def test_me_is_the_same_member_in_a_view_and_in_a_list_filter(chores):
+    """A member field keeps the member's id (a form, a stamp and an import all write it so), and ``me`` is that id in
+    both: the records a view's ``record.assignee == me`` keeps are those ``f.assignee=me`` keeps."""
+    src = ('id = "mine"\ntitle = "Mine"\n\n[[widget]]\nkind = "table"\ntitle = "Mine"\ntype = "Chore"\n'
+           'where = "record.assignee == me"\ncolumns = ["title"]\nlimit = 100\n')
+    chores.approve(M(chores, "dr-amara"), "view", "mine", chores.propose("view", M(chores, "rana"), src)["version"])
+    chores.create_record(M(chores, "dr-amara"), "Chore", {"title": "G", "assignee": "dr-liam"})
+    for who, mine in (("sam", ["A", "C"]), ("jo", ["B", "E"]), ("dr-liam", ["G"])):
+        in_view = viewmod.compute(chores, M(chores, who), chores.view("mine"))[0]
+        assert sorted(r["title"] for r in in_view["rows"]) == mine
+        assert found(chores, {"f.assignee": "me"}, who=who) == mine
+        assert found(chores, {"f.assignee": who}, who="dr-amara") == mine  # naming them is the same as me
+        assert found(chores, {"f.assignee": f"member:{who}"}, who="dr-amara") == mine  # and so is the old way of writing it
 
 
 def test_a_number_boolean_and_list_field_are_filtered_as_their_type(chores):
