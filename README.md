@@ -499,10 +499,18 @@ policy owner reviews a module's code and another installs it (`nova module revie
     waits for anyone who holds the role. A project that switches workflow moves the issues it holds on to the new
     one, from where each is.
   - **Releases:** one is released only when every issue that names it is done or won't do, and the project lead signs
-    it. **Work logs** are part of an issue and add their hours to it (waiting on the core's decimal `increment`; see
-    the doc). **A daily sweep** marks an open issue past its due date.
+    it. **Work logs** are part of an issue and add their hours to it. **A daily sweep** marks an open issue past its
+    due date.
+  - **Sprints and the backlog:** a sprint is started and completed by the project lead (one active at a time);
+    completing it moves the unfinished issues on. The backlog is a project's open issues in the order people give them
+    by dragging, in a section for each sprint; a sprint has a board with a row for each assignee and a burndown.
+  - **Agents:** triage a new issue, break an epic into stories, draft a release's notes and a sprint's summary: each
+    for a person to accept. An agent may be an issue's assignee and do the work in progress; In review is always a
+    person's.
+  - **Finding and following:** boards have quick filters; the reporter and the assignee follow an issue; a roadmap
+    draws epics, sprints and releases over time.
   - **Who:** everyone reads; a project member raises and works issues and logs hours; a project lead also keeps
-    projects, components and releases.
+    projects, sprints, components and releases.
 
 - **inventory** (after InvenTree): parts and their bills of materials, the lots that hold them (stock items, with
   lot, serial and expiry), the storage locations they are kept in (a tree: site, room, cupboard or fridge), and the

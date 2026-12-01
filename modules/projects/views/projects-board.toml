@@ -24,6 +24,22 @@ order = "rank"
 columns = ["title", "priority", "assignee", "due"]
 grid = { x = 0, y = 2, w = 12, h = 9 }
 
+[[widget.quick]]
+label = "Mine"
+where = "record.assignee == me"
+
+[[widget.quick]]
+label = "Unassigned"
+where = "record.assignee == null"
+
+[[widget.quick]]
+label = "Bugs"
+where = "record.resourceType == 'Bug'"
+
+[[widget.quick]]
+label = "Overdue"
+where = "record.due != null and record.due < today"
+
 [[widget.column]]
 label = "To do"
 states = ["todo"]

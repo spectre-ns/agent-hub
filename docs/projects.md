@@ -12,6 +12,7 @@ and a workshop run the same module. This page says what it holds, how an issue i
 | Project | `PRJ` | A name, a **code** (`WEB`), a lead, the **workflow** its issues walk, dates, active or archived |
 | Issue | the project's code | Abstract: it is never made, an epic, story, bug, task or subtask is |
 | Epic, Story, Bug, Task, Subtask | (the issue's) | Under Issue. A story is part of an epic; a subtask is always part of a story, a bug or a task |
+| Sprint | `SPR` | A project's sprint: planned, active, completed, archived |
 | Component | `COMP` | A part of a project that issues are sorted by, with a lead |
 | Release | `RLS` | A project's release: unreleased, released, archived |
 | Work log | `WLOG` | Hours on an issue, a day, who, a note. Part of the issue and shown on its page |
@@ -19,8 +20,8 @@ and a workshop run the same module. This page says what it holds, how an issue i
 (Task is called Task on every page; its type is `ProjectTask`, since general practice has a `Task` of its own.)
 
 An issue has a summary, a description (markdown), a project, a priority, an assignee, a reporter, labels, a component,
-a release, a parent, a due date, story points, an estimate in hours and the hours logged (both exact, to the hundredth;
-the log total is written only by a workflow). Its links (`blocks`, `relates-to`, `duplicates`) may name any record, so
+a release, a sprint, a place in the order people give issues (by dragging), a parent, a due date, story points, an
+estimate in hours and the hours logged (both exact, to the hundredth; the logged total is written only by a workflow). Its links (`blocks`, `relates-to`, `duplicates`) may name any record, so
 an issue can point at an enquiry or a controlled document.
 
 ## Keys: WEB-1, OPS-1
@@ -74,44 +75,101 @@ names it is done or won't do first". A released release is locked; it can then b
 ## Work logs and the due sweep
 
 - **A work log adds its hours to its issue** (`projects-log-hours`: making a log increments the issue's Logged by its
-  hours). This needs the core's decimal `increment`, which is not in contract 1.3: `record.update`'s `increment` takes
-  only a float or an integer, so today the step fails ("the amount for logged is not a number"). The workflow is
-  written as intended; `tests/test_projects.py` keeps the test as a strict `xfail`, so it fails loudly once the core can.
-  The demo logs no hours for that reason.
+  hours, exact to the hundredth).
 - **A daily sweep** (`projects-due`, 07:00) marks an open issue whose due date has passed with Overdue since that date
   (`overdue_on`). It only marks: the issue never moves. A due date moved on leaves the mark behind and the issue stops
   showing it; the next date to pass is marked again.
+
+## Sprints, the backlog and the reports
+
+A sprint (`projects-sprint`) is planned, **started** and **completed** by a project lead. A project has one active
+sprint at a time: starting a second is refused, saying which is still active (`projects.one-active-sprint`, a check on
+the move). Completing a sprint asks where the issues it did not finish go (a planned sprint of the project, or the
+backlog) and moves them there in the same step; the issues that are done or won't do stay with the sprint, so its
+velocity and its summary count them. A completed sprint is **archived** by hand once it is read, which takes it out of
+the backlog's sections.
+
+If an agent can draft it (`project-assistant` with `projects-sprint-summary`), completing a sprint also asks for a
+summary (`projects-sprint-summary`): the agent drafts it from the sprint's issues and says what was carried over; the
+lead reads it, changes it and keeps it, and it is written on the sprint. Without such an agent nothing is asked.
+
+An issue's **place** (Place, not shown on its form) is kept by dragging. A new issue comes last.
+
+- `projects-backlog` (a tab on a project): the project's open issues in that order, a section for each sprint and the
+  backlog last. A row dropped in another section sets the issue's Sprint in the same write as its place; only that
+  issue changes. The sections are the sprints you may read, including other projects': archive a sprint to take it out.
+- `projects-sprint` (a tab on a sprint): its issues by status, a row for each assignee, in the same order, with how many
+  are left and how many points.
+- `projects-sprint-report` (a tab on a sprint): the burndown, points left each day from the sprint's own start to its
+  end against a straight line to zero, the issues by status each day, and the points by status. A sprint with no dates
+  says it needs them.
+- `projects-reports`: velocity (points done, by sprint) and a cumulative flow of the last 30 days.
+
+## Finding and following
+
+- **Following.** The reporter and the assignee of an issue follow it without asking (`followers = ["reporter",
+  "assignee"]`), and anyone may follow or stop following it. A move, a comment or a change by someone else tells each
+  follower once ("WEB-12: 3 changes", never what changed); nobody is told of their own change; an agent never follows.
+- **Quick filters** on a project's board and a sprint's board: Mine, Unassigned, Bugs and Overdue, chips switched on
+  and off and combined with AND.
+- **The roadmap** (`projects-roadmap`, in the sidebar): epics (from their start date to their due date), sprints and
+  releases (on the day they are planned for), a band for each project, with a line for today. It only shows.
+
+## Agents
+
+Every agent draft is a person's to accept; an agent decides nothing and signs nothing.
+
+| Work | How it goes |
+|---|---|
+| **Triage** (`projects-triage`) | A project with Triage on: each new issue is read by an agent (`project-assistant`), which suggests its kind, priority, component and the open issues it may repeat. The project lead accepts it, or changes the priority or the component, and an edge writes them on the issue with the agent's note (Triage). The kind is advice: a lead changes an issue's kind by hand. A project that did not turn triage on, or a practice with no such agent, is not triaged. |
+| **Epic breakdown** (`projects-breakdown`) | A lead starts it on an epic. The agent drafts the stories as rows in the epic's Draft stories (one line each: Title \| points \| what it is). The lead keeps, changes or drops rows on the epic's page, then approves: a story is made under the epic, in its project, for each row left. Or drops them all. |
+| **Release notes** (`projects-release-notes`) | A lead starts it on a release that is not released. The agent drafts the notes from the issues that name it (New, Fixed, Still open); the lead reads and keeps them in the release's Notes. Signing the release is a separate move. |
+| **An issue assigned to an agent** | The agent (a `project-member` with the `projects-work` skill) does the In progress work: its answer is that it finished and what it did. If it needs a person (a decision, a conversation), it gives the work back and the lead is asked (`people_role`). To do, Stop progress and Won't do stay with people. |
+| **In review** | Always a person's: the work is `persons_only`, the picker lists people only, and an agent picked for it is refused. |
+
+An agent is picked as an assignee wherever the issue's Assignee is edited (it says `agents = true`) or named in the
+answer that starts the work (the answer is checked as any holder of the role). Today the dialog's own list of people
+does not offer agents (a core gap: a work field's `agents` is not read); so an agent is named on the issue's form first.
+
+The demo makes two agents with no model of their own (the hub's default, a local model), sponsored by a policy owner:
+`projects-assistant` (`project-assistant`) and `projects-agent` (`project-member`), the narrowest roles that do the
+work, `max_risk = "low"`.
 
 ## Who
 
 | Role | Reads | Writes |
 |---|---|---|
 | everyone | projects and issues | |
-| `project-member` | projects and issues | issues, work logs |
-| `project-lead` | projects and issues | also projects, components and releases; signs a release |
+| `project-member` | projects and issues | issues, work logs (an agent may hold it, to work issues assigned to it) |
+| `project-assistant` | projects and issues | nothing: an agent that suggests and drafts |
+| `project-lead` | projects and issues | also projects, sprints, components and releases; signs a release |
 
 An issue's assignee and a component's lead are `project-member`s; a project's lead is a `project-lead`. The assignee
 field also lets an agent be chosen (`agents = true`), for the agents phase.
 
 ## Views
 
-`projects-issues` (in the sidebar): how many issues are open and past due, a board of issues by status (open a card to move
-it on: the move asks the question its work asks, such as who does it) and a table of those past due. `projects-releases`: releases still
-to go out, and the open issues that name one.
+Tabs on a record's page (`of`): `projects-board` (a project's issues by status, a column for each state, In progress
+saying how many of 5, with quick filters), `projects-backlog`, `projects-epic` (what is part of an epic and how far
+along), `projects-release` (the issues that name a release and what is still open), `projects-sprint` and
+`projects-sprint-report` (a sprint). In the sidebar: `projects-issues` (open and past due, a board of all issues by
+status and a table of those past due), `projects-mine` (the issues assigned to you), `projects-releases`,
+`projects-reports` and `projects-roadmap`. A card on a board opens its issue, where the work in its state is done:
+the moves are the work's choices, not a drag between columns.
 
 ## Not here yet
 
-These wait for core that is not merged: a **board for one project** (a view of a record, `via`), **my work** (`me`),
-**board columns and limits** (`wip`), an **epic's tree**, agents taking issues (`assign_to` naming an agent),
-sprints and backlog, filters and following, a roadmap, and access scoped to a project's members. Reopening a done issue
-is not built either (a run ends at Done); a reopened issue is raised again and linked. An issue's `parent` is a plain
-reference, not the type's own tree (`parent = "parent"`): a tree is of one type, and a story's parent narrows to an
-epic.
+Per-project access (everyone with a project role sees every project), a service desk, a timer for logging time, email
+(the outbox's connectors), dragging bars on the roadmap and a Jira import. Reopening a done issue is not built: a run
+ends at Done, and a reopened issue is raised again and linked.
 
 ## Demo
 
 `nova init --pack harbourview --demo` (or `nova module install --demo projects` on a hub that has it not) makes two
-projects: Website refresh (`WEB`, `projects-simple`) and Operations (`OPS`, `projects-review`), with components, an epic
-with stories and a subtask, a bug past its due date, and issues at every state: raised with nobody to do them, in
-progress, in review, done and won't do, and three releases (one released, two to go). Every person is a project member,
+projects: Website refresh (`WEB`, `projects-simple`, triage on) and Operations (`OPS`, `projects-review`), with
+components, an epic with stories and a subtask, a bug past its due date, issues at every state (raised with nobody to do
+them, in progress, in review, done and won't do), hours logged, three releases (one released, two to go), four sprints
+(one completed, whose unfinished issue went on to the next, two active and one planned) and the two agents above. The
+agents have work waiting: a new issue to triage, an epic to break down, a release's notes and a sprint's summary to
+draft, and an issue assigned to the agent. `nova agents run --once` lets them do it. Every person is a project member,
 and the policy owners are project leads.

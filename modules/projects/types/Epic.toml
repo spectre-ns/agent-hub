@@ -9,6 +9,12 @@ summary = "A large piece of work that stories and tasks are part of."
 name = "parent"
 target = ["Epic"]
 
+# the roadmap draws an epic from the day it starts to its due date
+[[field]]
+name = "starts"
+label = "Starts"
+type = "date"
+
 # the stories the epic breaks into, drafted by an agent (projects-breakdown) and kept, changed or dropped, row by row,
 # by the project lead; approving them makes each row a story under this epic
 [[field]]

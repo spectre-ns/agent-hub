@@ -389,14 +389,15 @@ def demo(hub) -> None:
         return make(kind, {"title": title, "project": ref(project), "reporter": who(0), **kw})
 
     # Website refresh (simple): an epic with stories under it, a bug past its due date, work done and work dropped
-    epic = issue("Epic", web, "New checkout", priority="high", due=later(30), release=ref(second), assignee=who(0))
+    epic = issue("Epic", web, "New checkout", priority="high", starts=earlier(30), due=later(30),
+                 release=ref(second), assignee=who(0))
     step(epic, "started", assignee=who(0))
     guest = issue("Story", web, "Guest checkout", parent=ref(epic), priority="high", points=5, component=ref(checkout),
                   release=ref(second), due=later(10), estimate="12.00", assignee=who(1),
                   description="A visitor can pay without making an account.")
     step(guest, "started", assignee=who(1))
-    saved_carts = issue("Story", web, "Saved carts", parent=ref(epic), points=3, component=ref(checkout), release=ref(second),
-          description="A cart is kept for a returning visitor.")  # raised, nobody to do it yet
+    saved_carts = issue("Story", web, "Saved carts", parent=ref(epic), points=3, component=ref(checkout),
+                        release=ref(second), description="A cart is kept for a returning visitor.")  # nobody yet
     tests = issue("Subtask", web, "Write the checkout tests", parent=ref(guest), assignee=who(1), priority="medium")
     step(tests, "started", assignee=who(1))
     bug = issue("Bug", web, "Total is wrong with two coupons", priority="highest", component=ref(checkout),
@@ -423,7 +424,7 @@ def demo(hub) -> None:
           description="The photos on the checkout page take several seconds to appear.")
 
     # Operations (with a review): the work is done by one person and reviewed by another
-    ops_epic = issue("Epic", ops, "Office move", priority="medium", due=later(60),
+    ops_epic = issue("Epic", ops, "Office move", priority="medium", starts=earlier(5), due=later(60),
                      description="Move the office to the new floor. Order and fit the shelving. Update the signs and "
                                  "the address on the website.")
     shelving = issue("ProjectTask", ops, "Order new shelving", component=ref(supplies), release=ref(spring),

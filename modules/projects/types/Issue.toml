@@ -21,6 +21,8 @@ date = "due"
 flag = "priority"
 order = 40
 title = "{title}"
+# the people in these fields follow an issue without asking (an agent never follows); anyone may follow or stop following
+followers = ["reporter", "assignee"]
 summary = "A piece of work in a project: from To do to Done, on its own page."
 # an issue done or closed is over: its project's workflow walks the ones still open
 workflow = { id = "projects-simple", from = "project.workflow", when = "record.status in ['todo', 'in-progress', 'in-review']" }

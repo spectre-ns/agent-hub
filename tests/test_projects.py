@@ -3,13 +3,14 @@ Projects keyed by a code (WEB-1, OPS-1), issues that walk the workflow their pro
 signed by the project lead, work logs, the daily due sweep and the demo. Issues walk a simple workflow or one with a
 review; each project picks."""
 
+import os
 from pathlib import Path
 
 import pytest
 
 from conftest import item_for, quiet, snapshot_hub
 from nova.agents.runner import run_all_local
-from nova import mcp
+from nova import mcp, schema
 from nova import views as viewmod
 from nova.hub import Denied, Invalid, member_ref
 
@@ -429,6 +430,25 @@ def test_the_demo_has_two_projects_on_different_workflows_issues_at_every_state_
     # nothing the demo did is stuck: no step failed and waits for someone to retry it
     assert [i["title"] for i in firm.db.items.find({"status": {"$in": ["open", "claimed"]}})
             if "failed" in (i.get("title") or "")] == []
+    # hours were logged, and add up exactly
+    guest = next(r for r in issues if r["title"] == "Guest checkout")
+    assert str(guest["logged"]) == "5.75" and str(guest["estimate"]) == "12.00"
+    # sprints: one completed (the unfinished went on), one active, one planned; OPS has its own active one
+    sprints = {(r["meta"]["key"], r["name"]): r["status"] for r in firm.records.search("Sprint", limit=None)}
+    assert sorted(sprints.values()) == ["active", "active", "closed", "planned"]
+    carts = next(r for r in issues if r["title"] == "Saved carts")
+    assert schema.ref_of(carts["sprint"]).startswith("Sprint/") and all(r.get("rank") for r in issues)
+    # agents: two, with no model of their own (the hub's default); a new issue waits to be triaged; the epic's
+    # breakdown, the release's notes and the sprint's summary wait for the agent; the agent's own issue is its work
+    agents = {m["id"]: m for m in firm.members("agent") if m["id"].startswith("projects-")}
+    assert set(agents) == {"projects-assistant", "projects-agent"}
+    assert '"model"' not in (ROOT / "modules" / "projects" / "pack.py").read_text()  # it names none: the hub's default
+    assert {m["profile"]["model"] for m in agents.values()} == {os.environ["NOVA_DEFAULT_MODEL"]}
+    waiting = {i["step_id"] for i in firm.db.items.find({"status": {"$in": ["open", "claimed"]}, "role": "project-assistant"})}
+    assert {"suggest", "draft"} <= waiting
+    work = next(r for r in issues if r["title"].startswith("Update the copyright year"))
+    assert open_work(firm, f"{work['resourceType']}/{work['id']}") == ("work", "projects-agent", "project-member")
+    assert firm.read_record(lee, f"Project/{projects['WEB']['id']}")["triage"] is True
     assert firm.track.verify()["ok"]
     assert code.summarize({"resourceType": "Bug", "title": "Alpha", "status": "todo"}) == "Bug: Alpha (todo)"
 
@@ -775,3 +795,99 @@ def test_a_sprint_that_is_completed_is_summarised_by_an_agent_when_there_is_one(
     firm.engine.complete(lee, item_for(firm, firm.engine.run(run["id"]), "keep"),
                          {"outcome": "kept", "summary": "Alpha shipped; Beta waits."})
     assert firm.read_record(lee, two)["summary"] == "Alpha shipped; Beta waits."
+
+
+# --------------------------------------------------------------------------------------------- following, quick filters
+def told(h, who, ref=None):
+    """The notices about followed records in a person's inbox."""
+    return [i for i in h.engine.inbox(h.member(who)) if i["kind"] == "notice"
+            and (i.get("output") or {}).get("follows") and (ref is None or i["output"]["follows"] == ref)]
+
+
+def test_the_reporter_and_the_assignee_follow_an_issue_without_asking_and_an_agent_never_does(firm):
+    lee, kim, ana = firm.member("lee"), firm.member("kim"), firm.member("ana")
+    worker(firm)
+    web = project(firm, lee, "WEB")
+    a = issue(firm, lee, web, "Alpha", reporter="ana", assignee="kim")
+    assert {m["id"] for m in firm.following.followers(a)} == {"ana", "kim"}
+    firm.update_record(lee, a, {"priority": "high"})  # someone else's change tells each, once, and never what it was
+    assert [i["title"] for i in told(firm, "ana", a)] == [f"WEB-1: 1 change"] and len(told(firm, "kim", a)) == 1
+    assert told(firm, "lee", a) == []  # nobody is told of their own change
+    assert "high" not in str(told(firm, "kim", a))
+    firm.update_record(lee, a, {"priority": "low"})
+    assert [i["repeats"] for i in told(firm, "kim", a)] == [2]
+    firm.following.unfollow(ana, a)  # they stop by saying so
+    firm.update_record(lee, a, {"priority": "medium"})
+    assert [i["repeats"] for i in told(firm, "kim", a)] == [3] and [i["repeats"] for i in told(firm, "ana", a)] == [2]
+    # an agent named as the assignee is given work, not a record to follow
+    b = issue(firm, lee, web, "Beta")
+    do(firm, lee, b, "begin", "started", assignee="worker")
+    assert "worker" not in {m["id"] for m in firm.following.followers(b)}
+    # the family follows alike: a story, a bug and an epic are issues
+    e = issue(firm, lee, web, "Roadmap", kind="Epic", reporter="kim")
+    assert {m["id"] for m in firm.following.followers(e)} == {"kim"}
+
+
+def test_the_boards_have_quick_filters_for_mine_unassigned_bugs_and_overdue(firm):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web = project(firm, lee, "WEB")
+    issue(firm, lee, web, "Mine", assignee="kim")
+    issue(firm, lee, web, "Nobody's", kind="Bug")
+    issue(firm, lee, web, "Late bug", kind="Bug", assignee="lee", due="2020-01-01")
+    issue(firm, lee, web, "Late", due="2020-01-01")
+    v = firm.view("projects-board")
+    ctx = viewmod.context(firm, kim, v, web)
+    board_at = next(n for n, w in enumerate(v.widgets, 1) if w["kind"] == "board")
+    assert [q["label"] for q in v.widgets[board_at - 1]["quick"]] == ["Mine", "Unassigned", "Bugs", "Overdue"]
+
+    def shown(who, *chips):
+        ctx = viewmod.context(firm, who, v, web)
+        w = next(w for w in viewmod.compute(firm, who, v, ctx, quick={board_at: list(chips)}) if w["kind"] == "board")
+        return sorted(r["title"] for rows in w["groups"].values() for r in rows)
+    assert shown(kim) == ["Late", "Late bug", "Mine", "Nobody's"]
+    assert shown(kim, 1) == ["Late", "Nobody's"]
+    assert shown(kim, 2) == ["Late bug", "Nobody's"]
+    assert shown(kim, 3) == ["Late", "Late bug"]
+    assert shown(kim, 2, 3) == ["Late bug"] and shown(kim, 1, 2) == ["Nobody's"]  # combined with AND
+    sprint_v = firm.view("projects-sprint")
+    assert [q["label"] for w in sprint_v.widgets for q in w["quick"]] == ["Mine", "Unassigned", "Bugs", "Overdue"]
+
+
+@pytest.mark.xfail(strict=True, reason="a core bug: views.context drops `me` for a view of a record (it replaces the "
+                                       "context with {of, ref, about}), so `record.assignee == me` reads as nobody's")
+def test_the_mine_chip_on_a_project_s_board_is_each_readers_own(firm):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web = project(firm, lee, "WEB")
+    issue(firm, lee, web, "Mine", assignee="kim")
+    issue(firm, lee, web, "Nobody's")
+    issue(firm, lee, web, "Lee's", assignee="lee")
+    v = firm.view("projects-board")
+    board_at = next(n for n, w in enumerate(v.widgets, 1) if w["kind"] == "board")
+
+    def shown(who):
+        ctx = viewmod.context(firm, who, v, web)
+        w = next(w for w in viewmod.compute(firm, who, v, ctx, quick={board_at: [0]}) if w["kind"] == "board")
+        return sorted(r["title"] for rows in w["groups"].values() for r in rows)
+    assert shown(kim) == ["Mine"] and shown(lee) == ["Lee's"]
+
+
+# ---------------------------------------------------------------------------------------------------------- roadmap
+def test_the_roadmap_draws_epics_sprints_and_releases_over_time_a_band_for_each_project(firm):
+    lee = firm.member("lee")
+    web, ops = project(firm, lee, "WEB"), project(firm, lee, "OPS")
+    issue(firm, lee, web, "New checkout", kind="Epic", starts="2026-11-01", due="2026-12-31")
+    issue(firm, lee, web, "Only a due date", kind="Epic", due="2026-12-10")
+    issue(firm, lee, web, "No dates", kind="Epic")
+    issue(firm, lee, ops, "Office move", kind="Epic", starts="2026-12-01", due="2027-02-01")
+    issue(firm, lee, web, "Stories are not epics")
+    sprint(firm, lee, web, "Sprint 1", starts="2026-12-01", ends="2026-12-14")
+    firm.create_record(lee, "Release", {"project": {"reference": web}, "name": "2.0", "on": "2026-12-20"})
+    widgets = {w["title"]: w for w in viewmod.compute(firm, lee, firm.view("projects-roadmap"))}
+    assert list(widgets) == ["Epics", "Sprints", "Releases"] and all(w["kind"] == "timeline" for w in widgets.values())
+    epics = widgets["Epics"]
+    assert sorted(b["title"] for b in epics["bars"]) == ["New checkout", "Office move", "Only a due date"]
+    assert epics["undated"] == 1 and len({b["group"] for b in epics["bars"]}) == 2  # a band for each project
+    bars = {b["title"]: tuple(x and x.isoformat() for x in (b["start"], b["end"])) for b in epics["bars"]}
+    assert bars["New checkout"] == ("2026-11-01", "2026-12-31") and bars["Only a due date"] == (None, "2026-12-10")
+    assert [b["title"] for b in widgets["Sprints"]["bars"]] == ["Sprint 1"]
+    assert [b["title"] for b in widgets["Releases"]["bars"]] == ["2.0"]
