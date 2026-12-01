@@ -3843,15 +3843,20 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def tree_types(self, rtype: str) -> list[str]:
         """The types that share a tree with this one: it, then each type whose parent may be one of this type and
-        which this type may sit under (a wiki's pages and its procedures). One tree, one navigator."""
+        which this type may sit under (a wiki's pages and its procedures), and each other type of its family that
+        has a tree of its own kind (under one abstract type, a child's parent field narrowed to a sibling's type).
+        One tree, one navigator."""
         rt = self.record_type(rtype)
         if not rt or not rt.parent:
             return [rtype] if rt else []
         mine = rt.field(rt.parent)["target"]
+        kin = set(self.family(self.root_of(rt)))
         out = [rtype]
         for tid, other in sorted(self.record_types().items()):
-            if tid != rtype and other.parent and any(other.is_a(m) for m in mine) \
-                    and any(rt.is_a(t) for t in other.field(other.parent)["target"]):
+            if tid == rtype or not other.parent:
+                continue
+            if (any(other.is_a(m) for m in mine) and any(rt.is_a(t) for t in other.field(other.parent)["target"])) \
+                    or (tid in kin and not other.abstract):
                 out.append(tid)
         return out
 
