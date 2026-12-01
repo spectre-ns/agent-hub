@@ -14,7 +14,7 @@ import urllib.parse
 
 from .. import pack as packmod
 from .. import export as exportmod
-from .. import schema, visibility
+from .. import listing, schema, visibility
 from ..hub import Conflict, HubError, Denied, Invalid, NotFound
 from .. import clock, decimals
 
@@ -159,6 +159,9 @@ class RecordPages:
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)", self.post_record_create)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/new", self.page_record_new)
         R("GET", r"/create", self.page_create)
+        R("GET", r"/me/filters", self.page_saved_filters)
+        R("POST", r"/me/filters", self.post_filter_save)
+        R("POST", r"/me/filters/(?P<fid>[\w-]+)/(?P<verb>rename|delete)", self.post_filter_change)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/export", self.page_export_list)  # before a record's own page
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/import", self.page_import)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/import", self.post_import)
@@ -1408,6 +1411,16 @@ class RecordPages:
         q = req["query"].get("q", "").lower()
         from .server import SHOWN
         linked = req["query"].get("linked", "")
+        if "add" in req["query"]:  # the filter form: a filter added to the address, which then says it plainly
+            keep = {k: v for k, v in req["query"].items() if k not in ("add", "value")}
+            if req["query"]["add"] and req["query"].get("value", "").strip():
+                keep[f"f.{req['query']['add']}"] = req["query"]["value"].strip()
+            raise self._redirect(self._list_href(rtype, keep))
+        lst = listing.parse(hub, me, rt, req["query"])
+        if lst.active and not hasattr(hub.records, "reindex"):  # a store that cannot filter in its database
+            lst = listing.Listing(problems=["This practice keeps its records elsewhere, so a list cannot be filtered "
+                                            "or sorted here."])
+        listed = {"match": lst.match, "order": lst.order}
         # a booked thing (a visit): in time order, and Today, the day's in the order they come
         timed = bool(rt.date and "start" in (rt.base_map or {}))
         today = timed and req["query"].get("when") == "today"
@@ -1415,14 +1428,15 @@ class RecordPages:
             recs, more = self._linked_records(me, rtype, rt, linked), False
         elif today:
             day = hub.engine.now().date().isoformat()
-            recs = [r for r in hub.search_records(me, rtype, limit=None, text=q or None)
+            recs = [r for r in hub.search_records(me, rtype, limit=None, text=q or None, **listed)
                     if schema.record_date(rt, r)[:10] == day]
-            recs.sort(key=lambda r: schema.record_date(rt, r))
+            if not lst.order:
+                recs.sort(key=lambda r: schema.record_date(rt, r))
             more = False
         else:
-            recs = hub.search_records(me, rtype, limit=SHOWN + 1, text=q or None)  # without what they may not read
+            recs = hub.search_records(me, rtype, limit=SHOWN + 1, text=q or None, **listed)  # without what they may not read
             more, recs = len(recs) > SHOWN, recs[:SHOWN]
-            if timed:
+            if timed and not lst.order:
                 recs.sort(key=lambda r: schema.record_date(rt, r), reverse=True)
         hub.note_list(me, recs, how="search" if q else "list", what=f"records:{rtype}", text=q or None)
         lc = rt.lifecycle
@@ -1443,7 +1457,7 @@ class RecordPages:
         table = (f'<div class="tablewrap"><table><tr>' + ("<th>Key</th>" if keyed else "") + f'<th>{e(rt.label)}</th>'
                  + ("<th>Type</th>" if kinds else "") + ("<th>Status</th>" if lc else "")
                  + "".join(f"<th>{e(f['label'])}</th>" for f in heads) + f"</tr>{rows}</table></div>") if recs else (
-            f"<p class='muted'>No {e(self._lower(rt.plural))} yet.</p>")
+            f"<p class='muted'>No {e(self._lower(rt.plural))} {'match' if lst.chips else 'yet'}.</p>")
         if req["query"].get("parent"):  # the old way to add under a record: its create form now has its own page
             raise self._redirect(f"/records/{rtype}/new?parent={urllib.parse.quote(req['query']['parent'])}")
         create = (f'<a class="btn primary" href="/records/{e(rtype)}/new" data-modal>Create</a>'
@@ -1454,9 +1468,13 @@ class RecordPages:
                      f'from its {e(ol)}, and add one there.</p></div>' + table)
         search = (f'<form class="inline"><input name="q" value="{e(q)}" placeholder="Search {e(self._lower(rt.plural))}" aria-label="Search {e(self._lower(rt.plural))}">'
                   + (f'<input type="hidden" name="when" value="today">' if today else "")
+                  + "".join(f'<input type="hidden" name="{e(k)}" value="{e(v)}">' for k, v in lst.query().items())
                   + f'<button class="secondary">Search</button></form>')
+        if not linked:
+            search += self._filter_bar(me, rtype, rt, lst, req["query"])
         if timed and not linked:  # all of them, latest first, or today's in the order they come
             qq = f"&q={urllib.parse.quote(q)}" if q else ""
+            qq += "".join(f"&{urllib.parse.quote(k)}={urllib.parse.quote(v)}" for k, v in lst.query().items())
             search += (f'<nav class="filters when" aria-label="Which ones">'
                        f'<a class="btn {"secondary" if today else "selected"}" href="/records/{e(rtype)}{"?q=" + e(urllib.parse.quote(q)) if q else ""}"'
                        f'{"" if today else " aria-current=page"}>All, latest first</a>'
@@ -1482,6 +1500,111 @@ class RecordPages:
         return self.layout(req, rt.plural, search + table + note,
                            crumbs=[("/records", "Records"), (None, rt.plural)], subnav=self.navigator(me, rtype),
                            actions=export + create)
+
+    # ---------------------------------------------------------------- a list's filters and sort, and saved filters
+    @staticmethod
+    def _list_href(rtype: str, query: dict) -> str:
+        return f"/records/{rtype}" + (f"?{listing.encode(query)}" if query else "")
+
+    def _filter_bar(self, me, rtype: str, rt, lst, query: dict) -> str:
+        """The list's filters as chips (each clears alone, the rest staying in the address), what was left out and
+        why, the form that adds a filter or a sort, and the one that keeps them under a name."""
+        hub = self.hub
+        # the address as it is used: what was left out is no longer in it, and the filters and sort are the list's own
+        rest = {**{k: v for k, v in query.items() if k not in ("add", "value") and not listing.is_filter_key(k)},
+                **lst.query()}
+        out = []
+        if lst.problems:
+            out.append('<div class="flash warning" role="status"><ul>' + "".join(f"<li>{e(p)}</li>" for p in lst.problems)
+                       + "</ul></div>")
+        chips = []
+        for c in lst.chips:
+            gone = {k: v for k, v in rest.items() if k != c.key}
+            chips.append(f'<a class="chip on" href="{e(self._list_href(rtype, gone))}" title="Clear this filter" '
+                         f'aria-label="Clear the filter {e(c.field["label"])}: {e(c.words)}">'
+                         f'{e(c.field["label"])}: {e(c.words)} <span aria-hidden="true">×</span></a>')
+        if lst.sort:
+            f, desc = lst.sort
+            gone = {k: v for k, v in rest.items() if k != "sort"}
+            chips.append(f'<a class="chip on" href="{e(self._list_href(rtype, gone))}" title="Clear the sort" '
+                         f'aria-label="Clear the sort by {e(f["label"])}">Sorted by {e(f["label"])}'
+                         f'{" (high to low)" if desc else ""} <span aria-hidden="true">×</span></a>')
+        if chips:
+            out.append('<nav class="filters" aria-label="Filters on this list">' + "".join(chips) + "</nav>")
+        fields = listing.filterable(hub, me, rt)
+        sorts = listing.sortable(hub, me, rt)
+        if fields or sorts:
+            hidden = "".join(f'<input type="hidden" name="{e(k)}" value="{e(v)}">' for k, v in rest.items() if k != "sort")
+            pick = "".join(f'<option value="{e(f["name"])}">{e(f["label"])}</option>' for f in fields)
+            how = ("".join(f'<option value="{e(f["name"])}"{" selected" if lst.sort and lst.sort[0] is f and not lst.sort[1] else ""}>'
+                           f'{e(f["label"])}, low to high</option>'
+                           f'<option value="-{e(f["name"])}"{" selected" if lst.sort and lst.sort[0] is f and lst.sort[1] else ""}>'
+                           f'{e(f["label"])}, high to low</option>' for f in sorts))
+            out.append(
+                f'<details class="addfilter"{" open" if lst.problems else ""}><summary>Filter and sort</summary>'
+                f'<form method="get" action="/records/{e(rtype)}" class="filters">{hidden}'
+                + (f'<label>Filter by <select name="add"><option value="">(none)</option>{pick}</select></label>'
+                   f'<label>is <input name="value" placeholder="open,review  !done  2026-01-01..  me  none" '
+                   f'aria-label="Value to filter by"></label>' if fields else "")
+                + (f'<label>Sort by <select name="sort"><option value="">(newest first)</option>{how}</select></label>'
+                   if sorts else "")
+                + '<button class="secondary">Apply</button></form></details>')
+        if lst.active:
+            out.append(
+                f'<form method="post" action="/me/filters" class="filters"><input type="hidden" name="type" value="{e(rtype)}">'
+                f'<input type="hidden" name="query" value="{e(listing.encode(lst.query()))}">'
+                f'<label>Save this list as <input name="name" maxlength="{listing.MAX_NAME}" required '
+                f'aria-label="Name of the saved filter"></label><button class="secondary">Save filter</button></form>')
+        if listing.saved(hub, me["id"]):
+            out.append('<p class="muted"><a href="/me/filters">Your saved filters</a></p>')
+        return "".join(out)
+
+    def page_saved_filters(self, req, error: str = "", done: str = ""):
+        me, hub = req["me"], self.hub
+        rows = listing.saved(hub, me["id"])
+        err = f'<div class="error" role="alert">{e(error)}</div>' if error else ""
+        ok = f'<div class="ok" role="status">{e(done)}</div>' if done else ""
+        items = []
+        for s in rows:
+            rt = hub.record_type(s["type"])
+            readable = rt is not None and self._may_read(me, rt.id)
+            href = self._list_href(s["type"], dict(urllib.parse.parse_qsl(s["query"])))
+            name = f'<a href="{e(href)}">{e(s["name"])}</a>' if readable else e(s["name"])
+            what = e(rt.plural if rt else s["type"]) + ("" if readable else " (you may not read these now)")
+            items.append(
+                f'<li class="card"><b>{name}</b> <span class="muted">{what}</span>'
+                f'<form method="post" action="/me/filters/{e(s["id"])}/rename" class="inline">'
+                f'<input name="name" value="{e(s["name"])}" maxlength="{listing.MAX_NAME}" aria-label="New name">'
+                f'<button class="secondary">Rename</button></form>'
+                f'<form method="post" action="/me/filters/{e(s["id"])}/delete" class="inline">'
+                f'<button class="secondary">Delete</button></form></li>')
+        body = (f'{ok}{err}<p>Up to {listing.MAX_SAVED} lists you filtered and sorted, kept for you only and shown in the '
+                f'sidebar. You have {len(rows)}. To keep one, filter a list and save it from there.</p>'
+                + (f'<ul class="plain">{"".join(items)}</ul>' if items else '<p class="muted">None saved yet.</p>'))
+        return self.layout(req, "Saved filters", body, crumbs=[("/records", "Records"), (None, "Saved filters")])
+
+    def post_filter_save(self, req):
+        from .server import Rendered
+        f = self.form(req)
+        rtype = str(f.get("type") or "")
+        query = dict(urllib.parse.parse_qsl(str(f.get("query") or "")))
+        try:
+            self.hub.save_filter(req["me"], f.get("name", ""), rtype, query)
+        except (Invalid, Denied, NotFound) as exc:
+            raise Rendered(422 if isinstance(exc, Invalid) else 403, self.page_saved_filters(req, error=str(exc))) from None
+        raise self._redirect(self._list_href(rtype, query))
+
+    def post_filter_change(self, req, fid, verb):
+        from .server import Rendered
+        f = self.form(req)
+        try:
+            if verb == "rename":
+                self.hub.rename_filter(req["me"], fid, f.get("name", ""))
+            else:
+                self.hub.delete_filter(req["me"], fid)
+        except (Invalid, NotFound) as exc:
+            raise Rendered(422, self.page_saved_filters(req, error=str(exc))) from None
+        return self.page_saved_filters(req, done="Renamed." if verb == "rename" else "Deleted.")
 
     def _linked_records(self, me, rtype, rt, ref) -> list[dict]:
         """Every record of ``rtype`` that points at ``ref`` and that the member may read, newest first."""

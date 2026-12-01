@@ -1912,6 +1912,24 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 self.track.append(actor, "member.preferences_set", f"member:{actor['id']}", data=clean)
         return self.preferences(actor["id"])
 
+    # a member's saved filters (``members.prefs.filters``, at most ``listing.MAX_SAVED``): their own, kept as the
+    # address of a list (``nova/listing.py``)
+    def saved_filters(self, mid: str) -> list[dict]:
+        from . import listing
+        return listing.saved(self, mid)
+
+    def save_filter(self, actor: dict, name: str, rtype: str, query: dict) -> dict:
+        from . import listing
+        return listing.save(self, actor, name, rtype, query)
+
+    def rename_filter(self, actor: dict, fid: str, name: str) -> dict:
+        from . import listing
+        return listing.rename(self, actor, fid, name)
+
+    def delete_filter(self, actor: dict, fid: str) -> None:
+        from . import listing
+        listing.delete(self, actor, fid)
+
     def members(self, kind: str | None = None) -> list[dict]:
         rows = self.db.members.find({"kind": kind} if kind else {}, sort=[("kind", ASC), ("name", ASC)], fields=["id"])
         return [self.member(r["id"]) for r in rows]
@@ -3249,12 +3267,14 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def search_records(self, member: dict, rtype: str | None = None, *, text: str | None = None,
                        limit: int | None = 200, subject: str | None = None, field: str | None = None,
-                       since: str | None = None, until: str | None = None, offset: int = 0) -> list[dict]:
+                       since: str | None = None, until: str | None = None, offset: int = 0,
+                       match: dict | None = None, order: dict | None = None) -> list[dict]:
         """Records as the member may see them (the store's search, then ``redact``), a page of them (``limit`` from
         ``offset``), counted in the database. A search by words matches only what the member may read of each
         record: the database looks for each word in the parts of the record whose data classes they read, so a
         hidden field's value never matches and nothing is read into the hub to be filtered. A range over a field
-        they may not read is refused.
+        they may not read is refused. ``match`` and ``order`` (a list's filters and sort, ``nova.listing.parse``, which
+        leaves out any field they may not read) are run in the database.
 
         The member must read the type's data class, as for :meth:`read_record` (a caller that forgets to check
         does not leak a class); across every type (no ``rtype``), records of types they may not read are left out.
@@ -3269,12 +3289,16 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if field and rtype and visibility.hides_path(self, member, rtype, field):
             raise Denied(f"{member.get('name', '')} may not search {rtype} records by {field}")
         kin = self.family(rtype) if rtype else None
+        listed = {k: v for k, v in (("match", match), ("order", order)) if v is not None}
+        if listed and not hasattr(self.records, "reindex"):
+            raise Invalid("a list is filtered and sorted in Nova's own record store, and this practice keeps its "
+                          "records elsewhere")
         if not text:
             recs = self.redact_all(member, self.records.search(kin, subject=subject, limit=limit, field=field,
-                                                               since=since, until=until, offset=offset))
+                                                               since=since, until=until, offset=offset, **listed))
             return self._readable_only(member, recs) if checked and not rtype else recs
         recs = self._search_words(member, kin, text=text, limit=limit, subject=subject, field=field,
-                                  since=since, until=until, offset=offset)
+                                  since=since, until=until, offset=offset, listed=listed)
         if checked and not rtype:
             recs = self._readable_only(member, recs)
         if not self.restrictions.any():
@@ -3296,7 +3320,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         return [r for r in recs if ok(r)]
 
     def _search_words(self, member: dict, kin: list[str] | None, *, text: str, limit: int | None, subject: str | None,
-                      field: str | None, since: str | None, until: str | None, offset: int) -> list[dict]:
+                      field: str | None, since: str | None, until: str | None, offset: int,
+                      listed: dict | None = None) -> list[dict]:
         types = {t: self.record_type_for_reading(t) for t in kin} if kin else self.record_types()
         guarded = {t for t, rt in types.items() if visibility.hidden_fields(self, member, rt)}
         if guarded and hasattr(self.records, "reindex"):
@@ -3305,7 +3330,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             visible = {dc for dc in classes if member and self.can(member, "reader", f"data_class:{dc}")}
             plain = [t for t, rt in types.items() if rt is None or not rt.classed_fields]
             recs = self.records.search(kin, subject=subject, limit=limit, text=text, field=field, since=since,
-                                       until=until, offset=offset, visible=visible, plain=plain)
+                                       until=until, offset=offset, visible=visible, plain=plain, **(listed or {}))
             return self.redact_all(member, recs)
         if guarded:  # a store that cannot look in parts (a FHIR server): match what the member sees, here
             from .records import search_text, words_of
@@ -3317,7 +3342,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if hasattr(self.records, "reindex"):
             self._search_ready(types)
             return self.redact_all(member, self.records.search(kin, subject=subject, limit=limit, text=text,
-                                                               field=field, since=since, until=until, offset=offset))
+                                                               field=field, since=since, until=until, offset=offset,
+                                                               **(listed or {})))
         return self.redact_all(member, self.records.search(kin, subject=subject, limit=limit, text=text,
                                                            field=field, since=since, until=until))
 
