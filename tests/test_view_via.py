@@ -394,3 +394,106 @@ def test_a_reference_in_a_view_s_condition_is_the_record_it_names_however_it_is_
         assert title in page
     assert "Review the Fraser lease" not in page  # the table, worked out in Python, says the same
     assert id_of in ours
+
+
+# ------------------------------------------------------------------------------------------ a tree by its tree field
+FOLDER = '''id = "Folder"
+key = "FLD"
+data_class = "visits"
+title = "{name}"
+parent = "up"
+[[field]]
+name = "name"
+required = true
+[[field]]
+name = "up"
+type = "reference"
+target = ["Folder", "Sheet"]
+rel = "up"
+'''
+SHEET = FOLDER.replace('"Folder"\nkey = "FLD"\ndata_class = "visits"', '"Sheet"\nkey = "SHT"\ndata_class = "clinical"', 1)
+
+BELOW = '''id = "below"
+title = "Below"
+of = "Folder"
+
+[[widget]]
+kind = "tree"
+title = "All below it"
+type = "Folder"
+via = "up"
+limit = {limit}
+columns = ["name"]
+
+[[widget]]
+kind = "table"
+title = "Directly under it"
+type = "Folder"
+via = "up"
+columns = ["name"]
+'''
+
+
+def _folders(hub):
+    """Folders and sheets that share one tree (a sheet is clinical, a folder is visits: the front desk reads only
+    folders). Root > Alpha > Beta (a sheet) > Gamma > Delta, and Elsewhere > Outside, which are no part of Root's."""
+    _type(hub, FOLDER.replace('["Folder", "Sheet"]', '["Folder"]'), "Folder")  # a sheet is not yet a type to name
+    _type(hub, SHEET, "Sheet")
+    _type(hub, FOLDER, "Folder")  # and now a folder may sit under a sheet
+    amara = M(hub, "dr-amara")
+    made = {}
+    for kind, name, under in (("Folder", "Root", None), ("Folder", "Alpha", "Root"), ("Sheet", "Beta", "Alpha"),
+                              ("Folder", "Gamma", "Beta"), ("Folder", "Delta", "Gamma"),
+                              ("Folder", "Elsewhere", None), ("Folder", "Outside", "Elsewhere")):
+        rec = hub.create_record(amara, kind, {"name": name, **({"up": {"reference": made[under]}} if under else {})})
+        made[name] = f"{kind}/{rec['id']}"
+    return made
+
+
+def _below(hub, limit, who, of):
+    _view(hub, BELOW.format(limit=limit))
+    v = hub.view("below")
+    member = M(hub, who)
+    return viewmod.compute(hub, member, v, viewmod.context(hub, member, v, of))
+
+
+def test_a_trees_via_its_own_tree_field_shows_every_level_below_the_record_it_is_of(hub, server):
+    made = _folders(hub)
+    tree, table = _below(hub, 500, "dr-amara", made["Root"])
+    assert [(d, r["name"]) for d, r in tree["tree"]] == [(0, "Alpha"), (1, "Beta"), (2, "Gamma"), (3, "Delta")]
+    assert not any(r["name"] in ("Root", "Elsewhere", "Outside") for _, r in tree["tree"])  # not outside its subtree
+    assert tree["total"] == 4 and not tree.get("aside")
+    assert [r["name"] for r in table["rows"]] == ["Alpha"]  # via on any other widget still lists one level
+    # opened from a record in the middle: only what is below that one
+    assert [(d, r["name"]) for d, r in _below(hub, 500, "dr-amara", made["Alpha"])[0]["tree"]] == [
+        (0, "Beta"), (1, "Gamma"), (2, "Delta")]
+    assert _below(hub, 500, "dr-amara", made["Delta"])[0]["tree"] == []
+    # and the page shows the levels nested, one under the other
+    page = _page(server, hub, "dr-amara", f"/records/{made['Root']}?tab=view-below")
+    levels = re.findall(r'<li style="--depth:(\d+)"><a href="[^"]*">([^<]+)</a>', page)
+    assert levels == [("0", "Alpha"), ("1", "Beta"), ("2", "Gamma"), ("3", "Delta")], levels
+    assert "Outside" not in page
+
+
+def test_a_record_the_reader_may_not_read_is_left_out_of_the_subtree_and_what_is_below_it_comes_to_the_top(hub, server):
+    """As ``Hub.tree`` does for any record it leaves out: what sat under it is shown at the top, not dropped."""
+    made = _folders(hub)
+    jo = M(hub, "jo")
+    assert hub.may_read(jo, "Folder") and not hub.may_read(jo, "Sheet")
+    tree, table = _below(hub, 500, "jo", made["Root"])
+    assert [(d, r["name"]) for d, r in tree["tree"]] == [(0, "Alpha"), (0, "Gamma"), (1, "Delta")]
+    assert tree["total"] == 3
+    page = _page(server, hub, "jo", f"/records/{made['Root']}?tab=view-below")
+    assert "Gamma" in page and "Delta" in page and "Beta" not in page
+
+
+def test_a_tree_below_a_record_stops_at_its_limit_and_says_so_in_words(hub, server):
+    made = _folders(hub)
+    tree = _below(hub, 3, "dr-amara", made["Root"])[0]
+    assert [(d, r["name"]) for d, r in tree["tree"]] == [(0, "Alpha"), (1, "Beta"), (2, "Gamma")]
+    assert tree["total"] == 3 and tree["aside"] == (
+        "only the first 3 records below it are shown, and there are more (the widget's limit is 3)")
+    page = _page(server, hub, "dr-amara", f"/records/{made['Root']}?tab=view-below")
+    assert "Only the first 3 records below it are shown, and there are more (the widget's limit is 3)." in page
+    exact = _below(hub, 4, "dr-amara", made["Root"])[0]  # as many as the limit is no more than it
+    assert len(exact["tree"]) == 4 and not exact.get("aside")

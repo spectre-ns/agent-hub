@@ -956,6 +956,14 @@ sign-offs to show. It is refused when `via` is on a widget of work items or runs
 type has no such field; when the field is not a reference; and when the field does not point at the type the view is
 of. A field the reader may not read is not listed through: the widget says what it needs.
 
+A tree widget (`kind = "tree"`) whose `via` is its type's own tree field (the type's `parent`, `via = "parent"`) is the
+exception: it shows the viewed record's whole subtree, every level below it, nested as the widget nests a type's tree,
+not only the records directly under it. It follows the type's tree (`Hub.tree_types`, so across the types that share
+it), shows none of the records outside the viewed one's subtree, and stops at its `limit` (500 unless it says
+otherwise), saying in words that there are more. A record the reader may not read is left out, as in any tree, and the
+records below it are shown at the top of the outline. `via` on any other field, or on any other kind of widget, lists
+one level as before.
+
 ### `me` in a view's condition
 
 In a view's `where`, `me` is the member looking at it, as their id, so one view is each reader's own:

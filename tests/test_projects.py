@@ -1086,6 +1086,29 @@ def test_subtasks_stories_and_epics_are_one_tree_that_runs_across_the_kinds(firm
     assert code == 200 and f'value="{story}"' in form or story.split("/")[1] in form  # the parent is filled in
 
 
+def test_an_epics_page_shows_every_level_under_it_as_one_outline(firm, web):
+    """The epic's tree widget (``via = "parent"``, its type's tree field) lists the whole subtree: a story, a task
+    under it, and a bug under that; not an issue outside the epic."""
+    lee = firm.member("lee")
+    proj = project(firm, lee, "WEB")
+    epic = issue(firm, lee, proj, "Checkout", kind="Epic")
+    story = issue(firm, lee, proj, "Pay by card", kind="Story", parent={"reference": epic})
+    task = issue(firm, lee, proj, "Tokenise the card", kind="ProjectTask", parent={"reference": story})
+    issue(firm, lee, proj, "Number is cut off", kind="Bug", parent={"reference": task})
+    other = issue(firm, lee, proj, "Search", kind="Epic")
+    issue(firm, lee, proj, "Index the titles", kind="Story", parent={"reference": other})
+    code, page = call(web, "GET", f"/records/{epic}?tab=view-projects-epic", token(firm, "lee"))
+    assert code == 200
+    page = html.unescape(page)
+    levels = re.findall(r'<li style="--depth:(\d+)"><a href="[^"]*">([^<]+)</a>', page)
+    assert levels == [("0", "Pay by card"), ("1", "Tokenise the card"), ("2", "Number is cut off")], levels
+    assert "Index the titles" not in page
+    v = firm.view("projects-epic")
+    its = next(w for w in viewmod.compute(firm, lee, v, viewmod.context(firm, lee, v, epic)) if w["kind"] == "tree")
+    assert [(d, r["title"]) for d, r in its["tree"]] == [
+        (0, "Pay by card"), (1, "Tokenise the card"), (2, "Number is cut off")]
+
+
 def _moves(page, ref):
     got = re.search(rf'data-card="{ref}" data-moves="([^"]*)"', page)
     return json.loads(html.unescape(got.group(1))) if got else None
