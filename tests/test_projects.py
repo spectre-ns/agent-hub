@@ -853,8 +853,6 @@ def test_the_boards_have_quick_filters_for_mine_unassigned_bugs_and_overdue(firm
     assert [q["label"] for w in sprint_v.widgets for q in w["quick"]] == ["Mine", "Unassigned", "Bugs", "Overdue"]
 
 
-@pytest.mark.xfail(strict=True, reason="a core bug: views.context drops `me` for a view of a record (it replaces the "
-                                       "context with {of, ref, about}), so `record.assignee == me` reads as nobody's")
 def test_the_mine_chip_on_a_project_s_board_is_each_readers_own(firm):
     lee, kim = firm.member("lee"), firm.member("kim")
     web = project(firm, lee, "WEB")

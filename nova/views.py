@@ -1316,7 +1316,8 @@ def context(hub, member: dict, view: View, of: str | None = None, start: str | N
     """What a view of one record over a period is computed for (``compute``'s ``ctx``): ``of``, the record as the
     member may read it (named by its own type or one above it: ``ref`` is by its own), and ``about``, its reference
     under its own type and each type above it, what records about it may hold; ``period``: its days ``from`` and
-    ``through`` and the day ``before`` it (left out: the year so far); ``me``, the member's id. A view of one record
+    ``through`` and the day ``before`` it (left out: the year so far); ``me``, the member's id (in a view of one
+    record as in any other: a condition that says ``me`` reads the reader's own). A view of one record
     given none has no ``of``
     (each widget says to choose one). Raises ValueError, in words, for a record it is not of or a day that is no
     date; reading the record may be refused (``Denied``)."""
@@ -1336,7 +1337,7 @@ def context(hub, member: dict, view: View, of: str | None = None, start: str | N
         if gone and gone.get("whole"):
             raise ValueError(f"{of} is withheld from you at its subject's request")
         rt = hub.record_type(t)
-        out = {"of": rec, "ref": own, "about": [f"{x}/{rid}" for x in (t, *(rt.ancestors if rt else ()))]}
+        out |= {"of": rec, "ref": own, "about": [f"{x}/{rid}" for x in (t, *(rt.ancestors if rt else ()))]}
     if view.period:
         today = hub.engine.now().date()
         try:

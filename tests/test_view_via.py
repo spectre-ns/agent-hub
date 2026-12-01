@@ -321,6 +321,60 @@ def test_a_quick_filter_may_say_me_and_is_the_reader_s_own(hub, server):
                for p in exc.value.problems), exc.value.problems
 
 
+CLIENT_MINE = '''id = "client-mine"
+title = "Client mine"
+of = "Client"
+
+[[widget]]
+kind = "table"
+title = "Mine"
+type = "Engagement"
+via = "client"
+where = "record.assignee == me"
+columns = ["title"]
+
+[[widget]]
+kind = "count"
+title = "My hours"
+type = "Engagement"
+via = "client"
+where = "record.assignee == me"
+measure = "sum(hours)"
+
+[[widget]]
+kind = "board"
+title = "By status"
+type = "Engagement"
+via = "client"
+group_by = "status"
+columns = ["title"]
+
+[[widget.quick]]
+label = "Mine"
+where = "record.assignee == me"
+'''
+
+
+def test_on_a_view_of_one_record_a_condition_and_a_quick_filter_that_say_me_give_each_reader_their_own(hub):
+    _types(hub)
+    ours, _ = _work(hub)
+    _view(hub, CLIENT_MINE)
+    v = hub.view("client-mine")
+    titles = lambda w: sorted(r["title"] for rows in w["groups"].values() for r in rows)  # noqa: E731
+    for who, rows, hours, chip in (
+            ("dr-amara", ["Audit the Okafor books", "File the Okafor return"], 8, ["Audit the Okafor books",
+                                                                                   "File the Okafor return"]),
+            ("dr-liam", ["Plan the Okafor year"], 4, ["Plan the Okafor year"])):
+        member = M(hub, who)
+        ctx = viewmod.context(hub, member, v, ours)
+        assert ctx["me"] == member["id"] and ctx["ref"] == ours  # the record is named, and so is the reader
+        table, count, board = viewmod.compute(hub, member, v, ctx, quick={3: [0]})
+        assert sorted(r["title"] for r in table["rows"]) == rows
+        assert count["number"] == hours
+        assert titles(board) == chip and board["quick_on"] == [0]
+        assert len(titles(viewmod.compute(hub, member, v, ctx)[2])) == 3  # no chip on: all three of this client's
+
+
 # ---------------------------------------------------------------------------------------------------------- the fix
 def test_a_reference_in_a_view_s_condition_is_the_record_it_names_however_it_is_written(hub, server):
     _types(hub)
