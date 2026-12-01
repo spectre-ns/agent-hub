@@ -149,7 +149,7 @@ INDEXES = {
     "view_versions": [("view_id", "status"), "status"],
     "skill_versions": [("skill_id", "status"), "status"],
     "agent_profile_versions": [("agent_id", "status")],
-    "record_versions": [("type", "id", "version"), "refs"],
+    "record_versions": [("type", "id", "version"), "refs", ("type", "at")],  # at: a history chart's window
     "links": [("to_ref", "rel"), ("from_ref", "rel")],   # what points at a record, and where it points, by rel
     "titles": [("type", "key")],
     "mention_names": [("type", "key"), "from_ref", "key"],   # key alone: a record's key or identifier, any type

@@ -114,6 +114,19 @@ record's own type or one above it). It works for every kind of records widget, a
 ``me`` in a view's condition is the member looking at it, as their id (``record.assignee == me``), so one view is
 each reader's own. A check or a workflow's condition that says ``me`` is refused: no one is reading there.
 
+A history chart is how many records, or a total, stood under a condition on each day of a window, read from each
+record's versions (``nova/views_history.py``)::
+
+    [[widget]]
+    kind = "history"               # history: how many records, or a total, stood under a condition on each day
+    type = "Parcel"                # of a window, from each record's versions (``nova/views_history.py``)
+    where = "record.status != 'delivered'"
+    measure = "sum(weight)"        # sum of a number or decimal field; none: how many
+    group_by = "status"            # optional: a band or line per value; with stack = true, piled up (cumulative flow)
+    days = 30                      # the last 30 days (1 to 366), or window = { from = "of.starts", to = "of.ends" }:
+                                   # a day, today, or a date of the record a view is of
+    guide = true                   # a dashed line from what stood as the window opened down to zero on its last day
+
 A path (``group_by``, ``x``, ``series``, ``measure``) is a field by its name or path, or one reference followed to a
 field of the record it names (``customer.owner``). A date or time grouped by ``:day``, ``:week`` (Monday to Sunday), ``:month``, ``:quarter`` or ``:year``
 (``group_by = "placed_on:quarter"``), a reference followed, a measure, a series or a line are worked out in the
@@ -145,7 +158,7 @@ from .workflows import DefinitionError
 from . import decimals
 
 ID = re.compile(r"[a-z][a-z0-9\-]*")
-WIDGETS = ("count", "table", "list", "board", "chart", "line", "tree", "links")
+WIDGETS = ("count", "table", "list", "board", "chart", "line", "history", "tree", "links")
 SOURCES = ("items", "runs", "records", "signatures")
 ITEM_STATUS = ("open", "claimed", "held", "done", "cancelled")
 RUN_STATUS = ("running", "completed", "cancelled")
@@ -169,6 +182,11 @@ KINDS = {
               "options": ["filter", "rows", "group_by", "measure"], "size": [6, 4]},
     "line": {"label": "Line chart", "about": "A number by month, quarter or year", "sources": ("records", "signatures"),
              "options": ["filter", "rows", "measure", "x", "series"], "size": [12, 4]},
+    # worked out in nova/views_history.py; its window (days, window) is written in the view's text, so the editor's
+    # palette does not offer it (a view that has one opens in the editor and keeps its keys)
+    "history": {"label": "History chart", "about": "How many records, or a total, stood under a condition on each "
+                "day of a window", "sources": ("records",), "options": ["filter", "measure", "group_by"],
+                "size": [12, 4], "palette": False},
     "tree": {"label": "Tree", "about": "Records of a type with a parent, as an outline", "sources": ("records",),
              "options": ["filter", "columns", "limit"], "size": [6, 5]},
     "links": {"label": "Links", "about": "Places to go: other views, lists, pages", "sources": (),
@@ -328,6 +346,13 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
     problems += _numbers_problems(w, kind, src, where)
     problems += _lanes_problems(w, kind, where)
     order, sections, unsectioned = _order_problems(w, kind, src, where, problems)
+    if kind == "history":
+        from .views_history import window_problems
+        problems += window_problems(w, where)
+    else:
+        for k in ("days", "window", "stack", "guide"):
+            if w.get(k) is not None:
+                problems.append(f"{where}: {k} is for a history chart")
     cols = []
     for c in w.get("columns", []) or []:
         if isinstance(c, str):
@@ -364,7 +389,8 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
              "measure": w.get("measure"), "x": w.get("x"), "series": w.get("series"), "rows_of": rows,
              "lanes": w.get("lanes") if isinstance(w.get("lanes"), str) else None,
              "board_columns": own_columns, "order": order, "sections": sections,
-             "unsectioned": unsectioned}, problems)
+             "unsectioned": unsectioned, "days": w.get("days"), "window": w.get("window"),
+             "stack": bool(w.get("stack")), "guide": bool(w.get("guide"))}, problems)
 
 
 def _board_columns(raw, kind: str, where: str, problems: list[str]) -> list[dict]:
@@ -497,13 +523,15 @@ def _numbers_problems(w: dict, kind: str, src, where: str) -> list[str]:
     if out:
         return out
     if w.get("measure"):
-        if kind not in MEASURE_KINDS:
-            out.append(f"{where}: measure is for a number, a bar chart or a line chart")
+        if kind not in MEASURE_KINDS + ("history",):
+            out.append(f"{where}: measure is for a number, a bar chart or a line chart (or a history chart)")
         elif src != "records":
             out.append(f"{where}: measure reads the fields of records (a sign-off, a work item or a run is counted)")
         else:
             try:
-                parse_measure(w["measure"])
+                fn, body = parse_measure(w["measure"])
+                if kind == "history" and (fn != "sum" or len(views_query.measure_paths(body)) != 1):
+                    out.append(f"{where}: measure: a history chart adds up one field: sum(weight)")
             except ValueError as exc:
                 out.append(f"{where}: {exc}")
     if kind == "line":
@@ -527,7 +555,9 @@ def _numbers_problems(w: dict, kind: str, src, where: str) -> list[str]:
             out.append(f"{where}: x is a date or time by month, quarter or year, or by day or week ({w[k]}:month)")
         if k == "series" and bucket:
             out.append(f"{where}: series is a line per value: a date by {bucket} is the x axis")
-        if k == "group_by" and bucket and (kind == "board" or src not in ("records", "signatures")):
+        if k == "group_by" and bucket and kind == "history":
+            out.append(f"{where}: group_by: a history chart groups by a field's value; a date by {bucket} is not one")
+        elif k == "group_by" and bucket and (kind == "board" or src not in ("records", "signatures")):
             out.append(f"{where}: group_by: a board groups by a field as it is; a date by {bucket} is for a number, "
                        f"a bar chart or a line chart of records or sign-offs")
     return out
@@ -587,6 +617,11 @@ def _scope_problems(widgets: list[dict], of: str | None, period: bool) -> list[s
             read = expr.paths(w["where"]) if w.get("where") else []
         except expr.ExprError:
             continue  # said already
+        if w["kind"] == "history" and not of:
+            from .views_history import reads_of
+            if reads_of(w):
+                out.append(f"{where}: window: of.<field> is a date of the record a view is of, and this view is of "
+                           f"none (say of = the type)")
         roots = {p.split(".")[0] for p in read}
         if any(p.startswith("me.") for p in read):
             out.append(f"{where}: where: me is the member looking at the view, as their id (record.assignee == me): "
@@ -624,8 +659,8 @@ def placed(widgets: list[dict]) -> list[dict]:
 # ============================================================================================ the editor's document
 TOP = ("id", "title", "summary", "of", "period", "nav", "roles")
 WIDGET_KEYS = ("kind", "title", "source", "type", "via", "workflow", "role", "status", "where", "rows", "measure", "x",
-               "series", "columns", "group_by", "lanes", "sort", "descending", "limit", "links", "grid", "column", "order",
-               "sections", "unsectioned")
+               "series", "columns", "group_by", "lanes", "stack", "days", "window", "guide", "sort", "descending", "limit",
+               "links", "grid", "column", "order", "sections", "unsectioned")
 _BARE = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -710,7 +745,7 @@ def to_toml(doc: dict) -> str:
         kind = w.get("kind", "table")
         for k in WIDGET_KEYS + tuple(x for x in w if x not in WIDGET_KEYS):
             v = w.get(k)
-            if v is None or v == "" or v == [] or (k == "descending" and not v):
+            if v is None or v == "" or v == [] or (k in ("descending", "stack", "guide") and not v):
                 continue
             if k == "source" and (v == "records" or kind == "links"):
                 continue
@@ -1282,6 +1317,13 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None) -> list[dict
         recs: dict = {}
         if w["source"] == "signatures":
             rows, note, recs = signature_rows(hub, member, w, ctx)
+        if w["kind"] == "history":  # each day's number, read from the record's versions
+            from .views_history import history_numbers
+            d, seen = history_numbers(hub, member, w, ctx)
+            if seen:
+                hub.note_list(member, seen, how="view", what=f"view:{view.id}")
+            out.append({**w, **d, "value": _value})
+            continue
         if views_query.computed(hub, w):  # its numbers are worked out, not counted from rows it lists
             if w["source"] == "signatures":
                 d, seen = views_query.signature_numbers(hub, member, w, rows, note)

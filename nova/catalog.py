@@ -19,7 +19,7 @@ import tomllib
 
 from . import expr, schema
 from . import views as viewmod
-from . import views_query
+from . import views_history, views_query
 from .pack import parse_skill
 from .store import DESC
 from .workflows import DefinitionError
@@ -830,6 +830,7 @@ class CatalogMixin:
         for i, w in enumerate(v.widgets):
             where = f"widget {w['title'] or i + 1}"
             worked = views_query.computed(self, w)  # its numbers worked out in the database: every path resolved
+            hist = w["kind"] == "history"           # its own: every path resolved by views_history
             if w["source"] in ("records", "signatures") and w["type"] and w["type"] not in types:
                 problems.append(f"{where}: there is no record type {w['type']!r}")
             elif w["source"] == "records" and w["type"]:
@@ -840,7 +841,7 @@ class CatalogMixin:
                         problems.append(f"{where}: {why}")
                 names = {f["name"] for f in rt.fields} | rt.top_keys() if rt else set()
                 plain = [*w["columns"], *([{"path": w["sort"]}] if w.get("sort") else []),
-                         *([{"path": w["group_by"]}] if w["group_by"] and not worked else []),
+                         *([{"path": w["group_by"]}] if w["group_by"] and not worked and not hist else []),
                          *([{"path": w["lanes"]}] if w.get("lanes") else [])]
                 for c in plain:
                     if rt and c["path"].split(".")[0] not in names:
@@ -862,6 +863,14 @@ class CatalogMixin:
                     elif sf["type"] != "reference" or sf.get("list") or "*" in sf["path"]:
                         problems.append(f"{where}: sections: {sf['label']} is not a reference to one record, so "
                                         f"a list cannot be split by it (a section is each record it may point at)")
+                if rt and hist:
+                    try:
+                        views_history.history_columns(self.record_type, rt, w)
+                    except ValueError as exc:
+                        problems.append(f"{where}: {exc}")
+                    ot = self.record_type(v.of) if v.of else None
+                    if ot is not None:
+                        problems += views_history.of_problems(self.record_type, ot, w, where)
                 if rt and w["kind"] == "board" and w["group_by"] and w["group_by"].split(".")[0] in names:
                     try:
                         if views_query.resolve(self.record_type, rt, w["group_by"]).hop:

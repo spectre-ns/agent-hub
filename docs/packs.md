@@ -591,7 +591,7 @@ nav = true                    # in the sidebar
 roles = ["manager"]           # who sees it and may open it, by its address too; none: everyone (a policy owner always)
 
 [[widget]]
-kind = "line"                 # count, table, list, board, chart, line, tree, links
+kind = "line"                 # count, table, list, board, chart, line, history, tree, links
 type = "Order"
 measure = "sum(total)"        # sum, avg, min or max of a number; none: how many
 x = "placed_on:month"         # a date, by day, week, month, quarter or year
@@ -602,7 +602,7 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 
 | Key | Means |
 |---|---|
-| `kind` | `count` a number; `table`, `list`; `board` a column per value; `chart` a bar per value; `line` a number over time; `tree` an outline of a type with a parent; `links` places to go |
+| `kind` | `count` a number; `table`, `list`; `board` a column per value; `chart` a bar per value; `line` a number over time; `history` a count or total on each day of a window; `tree` an outline of a type with a parent; `links` places to go |
 | `source` | `records` (the default), `items`, `runs` or `signatures` |
 | `type` | the record type (for records: required; for sign-offs: those on that type, else on every type the reader may read) |
 | `where` | a condition over `record` (records) or `row` (the rest) |
@@ -614,6 +614,7 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 | `measure` | `sum(path)`, `avg(path)`, `min(path)` or `max(path)` (min and max also of a date); on a number, a chart or a line; `sum(a - b)` a net of two |
 | `rows` | a table of the type (`"lines"`): a number, a chart or a line of records counts each of its rows once |
 | `x`, `series` | a line's date and what it draws a line for |
+| `days`, `window`, `stack`, `guide` | a history chart's days: the last `days` (up to 366), or `window = { from, to }`; `group_by` with `stack = true` piles its values up; `guide = true` draws a line from the total as the window opened to zero |
 | `workflow`, `role`, `status` | for work items and runs (work items are work: a notice, such as the one telling someone their work was moved, is listed only when `where` names `row.kind`) |
 | `links` | `[{ label, href }]` for `links` |
 | `grid` | `{ x, y, w, h }`; no two widgets overlap |
@@ -701,6 +702,45 @@ version was signed and what changed after it, as the record's Signatures tab doe
 Lines changed"; `Hub.signed_covers`). A chart or line of sign-offs counts
 them (`group_by = "by"`, `x = "at:month"`). The newest 5000 are read, and a record withheld from the reader as a
 whole is left out, with a note saying how many.
+
+### A history chart
+
+A `history` widget shows how many records, or the sum of a measure, stood under a condition on each day of a window.
+On a day, a record is as its latest version at or before the end of that day (in Nova's time zone) left it, so a
+record that moved on, or was edited, counts as it was; the `where` is read of each record so (`today` is still now).
+
+```toml
+[[widget]]
+kind = "history"
+title = "Left to deliver"
+type = "Parcel"
+where = "record.status != 'delivered'"
+measure = "sum(weight)"       # sum of a number or decimal field, exact; left out: how many records
+window = { from = "of.starts", to = "of.ends" }   # in a view of a Shipment: the days its own dates give
+guide = true                  # a dashed line from the total as the window opened to zero on its last day
+
+[[widget]]
+kind = "history"
+title = "Where the parcels were"
+type = "Parcel"
+group_by = "status"           # a line per value (8 at most, the rest Other); a lifecycle's in its order
+stack = true                  # piled up, the last state at the bottom: a cumulative flow
+days = 30                     # the last 30 days, ending today
+```
+
+The window is `days = N` (1 to 366, ending today) or `window = { from, to }`, each a day (`2026-03-01`), `today`, or
+`of.<field>` (`record.<field>` says the same): a date or time field of the record a view is of, so a view of a
+Shipment draws the days from its `starts` to its `ends`. A day after today is left empty: a line stops, a guide goes on.
+The guide starts at the total that stood as the window opened. In a view of one record, a record counts on the days it
+is about that one (it leaves the chart on the day it is moved to another). The reader sees what they may read: a field
+or a type they may not read says "needs access to …" in place of a chart, a value withheld is not added up, and a
+record withheld as a whole is left out, the widget saying how many.
+
+It reads at most 5,000 records and 50,000 changes of them, and covers at most 366 days; past any, it draws nothing and
+says so ("a history chart covers at most 366 days; this window is 1402", "a history chart reads at most 5,000 records,
+and 6,200 are about this one"). A view with no `of` refuses a window that reads `of.<field>`; a record with no such date
+says "the window needs this shipment's ends, and it has none". Its measure is `sum(field)` of the record's own
+number or decimal field. The graphical editor does not offer it in its palette: it is written in the view's text.
 
 ### A view of one record, over a period
 
