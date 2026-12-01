@@ -6,7 +6,7 @@
 #   2. Publish the chart (deploy/helm/nova) to a Helm repository Nebari can reach, e.g. as an OCI artifact:
 #        helm package deploy/helm/nova && helm push nova-0.1.0.tgz oci://<registry>/charts
 #      or serve the packaged chart from a static site with `helm repo index`.
-#   3. Create the hub's secret in Nebari's namespace (never put it in this file):
+#   3. Create Nova's secret in Nebari's namespace (never put it in this file):
 #        kubectl -n dev create secret generic nova-secret \
 #          --from-literal=NOVA_SECRET="$(openssl rand -hex 32)"
 #

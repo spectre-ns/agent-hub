@@ -44,7 +44,7 @@ The loader reads the base, then puts the overlay on top (`_overlaid` in `nova/pa
 - **A definition replaces the base's by its id, as a whole file.** `workflows/<id>.toml`, `skills/`, `blocks/`,
   `types/`, `views/` and `extends/` files whose id matches the base's are used in its place, not merged with it; a new
   id is added. Copy the base's file and change it, rather than writing only the lines that differ.
-- **The code is the base's, and so are the pack id and version.** Do not set `version` or `[practice] kind`: the hub
+- **The code is the base's, and so are the pack id and version.** Do not set `version` or `[practice] kind`: Nova
   still calls the practice by its base's pack id, and an upgrade of the base is what ships new versions to it.
 
 The loader refuses, with a message that says why: a `pack.py` in the overlay; a base that is itself an overlay (build
@@ -80,7 +80,7 @@ accounting office's "Tidewater", the clinic's "Harbourview"). The `[portal]` tit
 there, so a practice that wants its own name on the portal copies the whole `[portal]` and its sub-tables (§2) and
 changes the strings. Record numbers are a `pattern` on the base's types (the accounting office's Client `TW-0001`
 and Invoice `TW-2026-0001`). An overlay gives its own by copying the whole type file and changing the pattern (§6),
-and then keeps the copy up with the base. Give a hub its numbers before it makes any records: a number once given
+and then keeps the copy up with the base. Give a Nova install its numbers before it makes any records: a number once given
 is kept. Names in the base's workflows, demo data and `pack.py` (a letter's sign-off) are the shared pack's. Tell the
 user about them rather than changing the shared pack or the core as part of the overlay: that change reaches every
 practice on the pack and takes a version of its own, so it is the user's to decide.
@@ -95,7 +95,7 @@ See what each one needs with:
 grep -H '^requires' modules/*/module.toml     # qms: dms; wiki-sop: dms, wiki; plm: dms, qms, inventory>=7
 ```
 
-On a hub already running from the overlay, adding a module to the list does not install it. The hub reports it as
+On a Nova install already running from the overlay, adding a module to the list does not install it. Nova reports it as
 named but never installed until one policy owner runs `module review` and another runs `module install`.
 
 ## 5. Its own people
@@ -125,7 +125,7 @@ Writing `[[members]]` replaces the base's whole list, so the overlay writes ever
 
   Keep those ids (a member's `name` and `title` can be your own), or set the overlay up without `--demo`.
 
-Agents and profiles change afterwards only through reviewed records, never by editing files on a running hub.
+Agents and profiles change afterwards only through reviewed records, never by editing files on a running Nova install.
 
 ## 6. Its own definitions
 
@@ -161,9 +161,9 @@ is abandoned. A role on work only limits who may be picked; agents never sign (`
   repository of its own, set up with `--pack <path>`; its `base` is still found in `packs/`. Avoid pointing
   `NOVA_PACKS` at the overlay's directory: it replaces `packs/` for the base's lookup too, so the base is not
   found ("no practice pack at accounting-office") unless it is there as well.
-- A hub records the overlay's absolute directory when it is set up and reads it from there on every start. Set it up
+- A Nova install records the overlay's absolute directory when it is set up and reads it from there on every start. Set it up
   from the path where the overlay will stay, not from a worktree or scratch copy you will delete.
-- An overlay's digest covers its base's files too. A change to either one shows in `pack status` on a running hub,
+- An overlay's digest covers its base's files too. A change to either one shows in `pack status` on a running Nova install,
   and takes `pack review` by one policy owner and `pack upgrade` by another.
 
 ## 8. Shipping it in packs/
@@ -189,18 +189,18 @@ is abandoned. A role on work only limits who may be picked; agents never sign (`
 ## 9. Verify before calling it done
 
 Use a branch of its own (a worktree under `.claude/worktrees/<name>-overlay` with `.venv` symlinked to the main
-checkout's). Never bind ports 8080, 9980 or 11434; the hub serves on 8200.
+checkout's). Never bind ports 8080, 9980 or 11434; Nova serves on 8200.
 
 ```sh
 scripts/test-mongo.sh                                              # the test replica set on 127.0.0.1:27118
 .claude/skills/add-overlay/scripts/check-overlay.sh <name or path>    # add --no-demo if the demo cannot run (§5)
 ```
 
-The script reads the overlay as the hub will and says what it adds and replaces. Check that list against what you
-meant: an unexpected "replaces the base's whole 'grants'" is the §2 trap. It then sets up a hub from the overlay in a
+The script reads the overlay as Nova will and says what it adds and replaces. Check that list against what you
+meant: an unexpected "replaces the base's whole 'grants'" is the §2 trap. It then sets up a Nova install from the overlay in a
 fresh database of its own (never `--force`, which drops whatever database `NOVA_DATABASE` names), runs the
 agents once, verifies the track and drops the database. Run it from the checkout whose code you mean to test. The
-agents run on the hub's default model, the local Ollama one, so read what they answered in its output; with
+agents run on Nova's default model, the local Ollama one, so read what they answered in its output; with
 `NOVA_DEFAULT_MODEL=standin` it is a quicker check of the files alone.
 
 If the overlay ships in `packs/`, also run the full suite, since the shipped-files tests read it:

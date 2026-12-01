@@ -1,5 +1,5 @@
 {{- if .Values.mongo.enabled }}
-# MongoDB as a one-node replica set (the hub writes in transactions). Not exposed outside the cluster.
+# MongoDB as a one-node replica set (Nova writes in transactions). Not exposed outside the cluster.
 apiVersion: v1
 kind: Service
 metadata:

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Check a custom overlay end to end, without touching any hub that is already set up.
+# Check a custom overlay end to end, without touching any Nova install that is already set up.
 #
 #   .claude/skills/add-overlay/scripts/check-overlay.sh <overlay name or path> [--no-demo]
 #
-# 1. reads the overlay as the hub would (base + overlay) and says what it adds and replaces;
-# 2. sets up a hub from it in a database of its own (a fresh name, never --force), with the demo unless --no-demo;
+# 1. reads the overlay as Nova would (base + overlay) and says what it adds and replaces;
+# 2. sets up a Nova install from it in a database of its own (a fresh name, never --force), with the demo unless --no-demo;
 # 3. lets the agents work their inboxes once, and verifies the track;
 # 4. drops that database and its state directory, whatever happened.
 #
-# The agents run on the hub's default model: the local Ollama one, unless NOVA_DEFAULT_MODEL names another
+# The agents run on Nova's default model: the local Ollama one, unless NOVA_DEFAULT_MODEL names another
 # (standin for a quick check of the files alone).
 # The database server is $NOVA_DATABASE, else the test replica set scripts/test-mongo.sh starts
 # (127.0.0.1:27118). Run it from anywhere in the repository or a worktree of it (with .venv linked).
@@ -67,7 +67,7 @@ for what, attr in (("type", "type_sources"), ("workflow", "workflow_sources"), (
         print(f"{what}s it replaces by id (the whole file, not merged): {', '.join(replaced)}")
 EOF
 
-echo "== 2. setting up a hub from it in the scratch database $NOVA_DATABASE_NAME"
+echo "== 2. setting up a Nova install from it in the scratch database $NOVA_DATABASE_NAME"
 "$py" -m nova.cli --state "$state" init --pack "$overlay" $demo
 
 echo "== 3. agents work their inboxes once; the track is verified"

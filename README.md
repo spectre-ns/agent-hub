@@ -2,10 +2,10 @@
 
 A platform for running an organization's work, where **AI agents are members of the team**. Agents hold roles, take
 work from the same inbox as people, have an accountable sponsor and a kill switch, and leave the same signed audit
-trail. The organization (the hub calls it a **practice**) writes down how it works as **workflows** and changes them
+trail. The organization (Nova calls it a **practice**) writes down how it works as **workflows** and changes them
 through change control.
 
-The core knows nothing about any one line of work. A **pack** makes a hub a particular kind of practice, and
+The core knows nothing about any one line of work. A **pack** makes a Nova install a particular kind of practice, and
 **modules** add capabilities to any of them. The packs in `packs/` are for unrelated kinds of business and run on the
 same core, and `tests/packs/accounting` is a small one to copy.
 
@@ -28,7 +28,7 @@ You need Python 3.12 or later, and a MongoDB replica set to keep the data in. On
 ```sh
 git clone https://github.com/spectre-ns/nova.git && cd nova
 python3 -m venv .venv && . .venv/bin/activate
-pip install -e .                                # the hub is the standard library, pymongo and pypdf
+pip install -e .                                # Nova is the standard library, pymongo and pypdf
 
 docker run -d --name nova-mongo -p 127.0.0.1:27017:27017 mongo:7.0 --replSet rs0 --bind_ip_all
 docker exec nova-mongo mongosh --quiet --eval \
@@ -42,7 +42,7 @@ nova verify               # check the track's hash chain and signatures
 ```
 
 `NOVA_DATABASE` is the MongoDB URI (by default
-`mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true`), and `deploy/docker-compose.yml` runs the hub and
+`mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true`), and `deploy/docker-compose.yml` runs Nova and
 its MongoDB together. **[docs/getting-started.md](docs/getting-started.md)** walks through each step, the other demo
 practices, giving an agent a real model, and running it for real.
 
@@ -61,7 +61,7 @@ Outside dev mode, people sign in with their member id and a passphrase of their 
 one-time setup code (Team page, or `nova member passphrase-link <member> --as <member admin>`), and the
 person sets their passphrase at `/setup`. Someone already signed in sets or changes theirs under **Your
 passphrase**. The first member admin issues their own code from the command line: `--as` is themselves. On a demo
-hub only (`init --demo`), `nova member set-passphrase --every-person --as <member admin>` gives the demo's
+install only (`init --demo`), `nova member set-passphrase --every-person --as <member admin>` gives the demo's
 people one passphrase, read from `NOVA_PASSPHRASE` or stdin, so they sign as in use (docs/getting-started.md).
 
 A delivery connector, such as an email or SMS gateway, is a `service` member with a token. A member admin grants it
@@ -75,7 +75,7 @@ in Docker).
 
 ## Customizing
 
-The core knows nothing about any one business. What makes a hub your practice and not another
+The core knows nothing about any one business. What makes a Nova install your practice and not another
 is a set of definitions in TOML: record types, workflows, views, skills, roles and grants. There are four ways to
 change them, from least effort to most:
 
@@ -125,7 +125,7 @@ These rules are enforced in code and each one has a test (`tests/test_rules.py`)
   must check its work are all checked on the work it is given, and the workflow writes what it answers. Its roles'
   write grants alone do not let it create, change, move or attach to records by the API or an MCP tool: that takes
   `direct_writes` in its profile, off unless a second policy owner approved it (taking it away applies at once).
-- **Two policy owners.** Changes are approved by a second policy owner, so the hub refuses whatever leaves fewer than
+- **Two policy owners.** Changes are approved by a second policy owner, so Nova refuses whatever leaves fewer than
   two active ones: switching one off, or taking away their role. If the practice is already down to one (someone
   left in a hurry), whoever holds the server and its secret adds one: `nova owners recover --grant <member>`.
   The track records that the server holder did it.
@@ -173,15 +173,15 @@ These rules are enforced in code and each one has a test (`tests/test_rules.py`)
   is a policy owner approves it, never an agent. Before approving, the approver sees the diff and what agents may now
   do.
   - A definition runs only as the track sealed it: its text must hash to what a sealed approval recorded, and the
-    version marked active must be the one the track put in force. An approval written into the database without the
-    hub's secret is ignored.
+    version marked active must be the one the track put in force. An approval written into the database without
+    Nova's secret is ignored.
   - Retiring a workflow, block, skill or record type is a proposal too: a second policy owner approves it.
   - An event that no workflow takes is not dropped: the track records it (`event.unhandled`) and the escalation role
     gets an urgent notice. The same holds when the workflow that listens refuses to start on what the event carried
     (a payload its start form does not accept): the sender gets the refusal and the escalation role is told.
 - **Verifying the track.** `nova verify` checks every event. The Track page (policy owners only, like
   `GET /api/track/verify`) checks the events since the last verify and builds on that kept, sealed result; the
-  rows are read in chunks so a long track does not hold up the hub.
+  rows are read in chunks so a long track does not hold up Nova.
 - **Model output is data.**
   - An agent's answer is validated against the step's fields and the pack's guards, exactly like a person's form.
   - A guard lives in its pack's or module's code, which runs only as reviewed. While that code waits for review
@@ -207,8 +207,8 @@ These rules are enforced in code and each one has a test (`tests/test_rules.py`)
 
 ## The stack
 
-The hub keeps everything in **MongoDB**: records, the track, runs, work, definitions, members, and files in GridFS. It
-runs as a replica set, even of one node, because the hub writes in transactions (`NOVA_DATABASE`, a MongoDB
+Nova keeps everything in **MongoDB**: records, the track, runs, work, definitions, members, and files in GridFS. It
+runs as a replica set, even of one node, because Nova writes in transactions (`NOVA_DATABASE`, a MongoDB
 URI; `scripts/test-mongo.sh` starts one in docker for the tests). The MongoDB server is under the SSPL, the one
 exception to the permissive-licence rule, chosen for its transactions.
 
@@ -226,31 +226,31 @@ not yet been run against live servers:
 
 | Concern | Built in | In production |
 |---|---|---|
-| Records | MongoDB | An external record server, **Medplum** (`MEDPLUM_URL`); the hub checks data-class permissions before every call |
-| Back office | The practice's own records | **ERPNext/Frappe** through an engine block (a webhook); no flow on the ERPNext side ships yet. The hub stays the system of record for work, not for accounts |
+| Records | MongoDB | An external record server, **Medplum** (`MEDPLUM_URL`); Nova checks data-class permissions before every call |
+| Back office | The practice's own records | **ERPNext/Frappe** through an engine block (a webhook); no flow on the ERPNext side ships yet. Nova stays the system of record for work, not for accounts |
 | Permissions | Local tuples, OpenFGA-shaped | **OpenFGA** (`nova openfga init`). The model has `agent → sponsor`, roles as usersets, data classes |
-| Identity | Passphrases for people (scrypt; sessions and setup codes kept as hashes); API tokens (hashed) for agents, services and API clients | **Keycloak**: `nova keycloak realm` exports every member. Each agent is a confidential client with a service account, and tokens are exchanged (RFC 8693) for the hub's audience |
-| Orchestration | The run engine; Python blocks in a sandbox | **Engine blocks** run on Kestra (`KESTRA_URL`) or any JSON webhook (`NOVA_ENGINE_WEBHOOK_URL`: Activepieces, an in-house service); the Kestra adapter is not yet run against a live server. Engines can also call `POST /api/events` and `POST /api/runs` as a `service` member. Either way the hub keeps the gates, eligibility and the track. Where the hub is served, a block runs as a job outside the request that made it ready (queued, running, done), and the record's History shows it as it happens |
+| Identity | Passphrases for people (scrypt; sessions and setup codes kept as hashes); API tokens (hashed) for agents, services and API clients | **Keycloak**: `nova keycloak realm` exports every member. Each agent is a confidential client with a service account, and tokens are exchanged (RFC 8693) for Nova's audience |
+| Orchestration | The run engine; Python blocks in a sandbox | **Engine blocks** run on Kestra (`KESTRA_URL`) or any JSON webhook (`NOVA_ENGINE_WEBHOOK_URL`: Activepieces, an in-house service); the Kestra adapter is not yet run against a live server. Engines can also call `POST /api/events` and `POST /api/runs` as a `service` member. Either way Nova keeps the gates, eligibility and the track. Where Nova is served, a block runs as a job outside the request that made it ready (queued, running, done), and the record's History shows it as it happens |
 | Agent plumbing | `GET /api/inbox`, `/context`, `/complete` | **agentgateway** in front of the API. A2A Agent Cards per agent are *not built yet* (each agent's profile has what a card needs) |
 | Models | Ollama (a new agent's default, `NOVA_DEFAULT_MODEL`, else `ollama/qwen3.5:4b`); stand-in answers for tests and a demo's past | **LiteLLM** (`litellm/<model>`) in front of Ollama or vLLM, traced in **Langfuse** with the agent, run and item |
 
 Everything else is Apache-2.0 or similarly permissive. Windmill and n8n are deliberately not used.
 
-`deploy/docker-compose.yml` runs the hub with its MongoDB and, by profile, Keycloak, OpenFGA and LiteLLM. Copy `deploy/env.example`
+`deploy/docker-compose.yml` runs Nova with its MongoDB and, by profile, Keycloak, OpenFGA and LiteLLM. Copy `deploy/env.example`
 to `deploy/.env` first. Ports 8080, 9980 and 11434 are never bound. The track's anchors live on their own volume
 (`hub-anchors`), away from the database's, so that replacing the database shows. Only `init --force` replaces it on
-purpose: it sets the dropped track's anchors aside, kept beside them, and the new hub's start afresh.
+purpose: it sets the dropped track's anchors aside, kept beside them, and the new install's start afresh.
 
-The hub's clock is the practice's, not the server's: "now" and "today" (a record's date, a booking's period, the
+Nova's clock is the practice's, not the server's: "now" and "today" (a record's date, a booking's period, the
 calendar's today and free slots, `run.today`, due times) are in the practice's time zone (`[practice] timezone`, changeable on
 the practice settings page), whatever zone the container runs in. Record and calendar times are stored as the
 practice's wall time without an offset; the track and work items keep instants in UTC (`...Z`) and pages show them in
-the practice's zone (`nova/clock.py`). The image installs `tzdata`; a hub with an unknown zone, or on a machine
+the practice's zone (`nova/clock.py`). The image installs `tzdata`; a Nova install with an unknown zone, or on a machine
 without tz data, refuses to open.
 
 ### Kubernetes and Nebari
 
-`deploy/helm/nova` is a Helm chart: the hub (one replica: one hub process per database), MongoDB as a one-node
+`deploy/helm/nova` is a Helm chart: Nova (one replica: one Nova process per database), MongoDB as a one-node
 replica set on a persistent volume, and the state and the track's anchors on volumes of their own. The secret comes
 from an existing Kubernetes Secret. On first start the chart sets the practice up from its pack (`init --if-new`).
 On Nebari, add it as a `helm_extensions` entry: `deploy/nebari/nova.nebari-config.yaml` has the entry and the
@@ -260,7 +260,7 @@ steps before it. Put the cluster in the region the practice's data must stay in.
 
 ```sh
 nova backup /backups/2026-11-21          # every collection (one snapshot) and file, and the anchors; never the secret
-nova restore /backups/2026-11-21 --force # stop the hub first; the current database is backed up beside the state
+nova restore /backups/2026-11-21 --force # stop Nova first; the current database is backed up beside the state
 nova track restored --as rana --note "disk failed"
 nova verify
 ```
@@ -271,29 +271,29 @@ secret, records that loss with `track restored`: the track gets a signed `track.
 sealed marker, and from then on verify holds the track to the anchors again. Nothing is dropped silently.
 
 Searches ignore accents and case: "cote" and "helene" find "Hélène Côté". Records are stored as written, with a folded copy for searching. On
-Medplum the hub matches every page of results itself.
+Medplum, Nova matches every page of results itself.
 
 ### Office documents
 
 Nova can open office documents (ODF: .odt, .ods, .odp, .odg; and .docx, .xlsx, .pptx, plus .csv and .txt
 where Collabora offers them) in **Collabora Online**, so several people edit one document at the same time. It is
-optional and off until you point the hub at a Collabora server; nothing about it is bundled.
+optional and off until you point Nova at a Collabora server; nothing about it is bundled.
 
-- Set `NOVA_COLLABORA_URL` (Collabora as browsers reach it), `NOVA_WOPI_BASE` (the hub as Collabora
-  reaches it) and, if the hub must use another address, `NOVA_COLLABORA_DISCOVERY_URL`. Collabora's
-  `aliasgroup1` names the WOPI base, so it opens files from this hub only. `docker compose --profile office`
+- Set `NOVA_COLLABORA_URL` (Collabora as browsers reach it), `NOVA_WOPI_BASE` (Nova as Collabora
+  reaches it) and, if Nova must use another address, `NOVA_COLLABORA_DISCOVERY_URL`. Collabora's
+  `aliasgroup1` names the WOPI base, so it opens files from this Nova install only. `docker compose --profile office`
   runs one; for local work, `nova serve --wopi-host 172.17.0.1` also listens on the docker bridge, for
   `/wopi/` calls only.
 - An office attachment gets **Open** and **Edit together**; a record with a free attachment field gets **New
   document** (a blank text document, spreadsheet or presentation). The editor is a full page with the record's
   title, a way back, and who has it open.
-- The hub is the WOPI host: files stay in its database, and Collabora holds a copy only while it is open. Every call
-  carries a 10-hour access token bound to the member, record, field and file, and is checked against the hub's own
+- Nova is the WOPI host: files stay in its database, and Collabora holds a copy only while it is open. Every call
+  carries a 10-hour access token bound to the member, record, field and file, and is checked against Nova's own
   rules; WOPI proof keys are verified (RSA-SHA256, standard library) whenever Collabora's discovery publishes them.
 - Autosaves are a working copy, not a version. Closing the document, or saving it, makes a new version of the record
   whose history names everyone who edited. A working copy left an hour (Collabora gone without a final save) becomes a
   version as its last editor. Collabora saves with the token of whoever changed the document last, so the names are
-  the people whose changes were saved; someone who typed but whose change reached the hub in another person's save
+  the people whose changes were saved; someone who typed but whose change reached Nova in another person's save
   is not named.
 - A released document (a locked lifecycle state) opens read-only; Revise it first. A signed file saved again is a new
   version, which is not signed, and the page says so.
@@ -311,7 +311,7 @@ diagram:
 - select a step to set its role, risk, agent skill, signer, fields and what it reads;
 - or switch to the TOML tab and edit the text directly.
 
-The hub checks the workflow as you edit it and lists every problem, in words. Saving is a proposal: another policy
+Nova checks the workflow as you edit it and lists every problem, in words. Saving is a proposal: another policy
 owner approves it, after seeing the diff and what agents may now do. Runs that have already started finish on the
 version they started with.
 
@@ -377,7 +377,7 @@ most 20,000 runs of the period and says so when there were more.
   is refused rather than guessed at: the refusal lists its tasks by lane, to help you write the workflow by hand
   ("States and edges" in `docs/workflows.md`). An import is never installed: you review it and propose it, and a
   policy owner who did not write it approves it. Files with a DOCTYPE or entities, or over 2 MB, are refused.
-- **Blocks** in the sidebar lists the blocks and the engines under the hub; create or change one there.
+- **Blocks** in the sidebar lists the blocks and the engines under Nova; create or change one there.
 - `docs/workflows.md` is the reference.
 - `docs/packs.md` explains how to set up another kind of practice: its roles, data classes, subject (whoever or
   whatever its work is about), skills and starting workflows.
@@ -509,7 +509,7 @@ policy owner reviews a module's code and another installs it (`nova module revie
   - **Check, sign, post:** submitting a move checks it first. One that is refused (more than is there, expired
     stock, a location that only groups others) goes back to its author with the reason. A signature covers only the
     stock it was checked against: if the lot changed in the meantime, the move goes back too.
-  - **Control levels:** a signed inventory policy sets how much is signed. With none signed, the hub runs at basic.
+  - **Control levels:** a signed inventory policy sets how much is signed. With none signed, Nova runs at basic.
     - **basic**: nothing is signed.
     - **tracked**: adjustments, write-offs, returns, releases and counts beyond tolerance are
       signed by an inventory manager other than the writer, or by the writer when the policy says so.
@@ -580,13 +580,13 @@ Assemblies brought these, for any module. A bill of materials, a build's lots an
   as a bill of materials quantity must. `min` is that number or more; a field takes one of the two.
 - **Addresses typed by hand** (a reference to any record, `target = ["*"]`): a person or an agent adds only a record
   they may read. A record they may not read is refused in the same words whether or not it exists. An integration
-  (a lab feed filing results) files the records it was given. A reference to a member must name a member the hub
-  has, or one of the hub's own actors (a workflow that asked for a follow-up).
+  (a lab feed filing results) files the records it was given. A reference to a member must name a member Nova
+  has, or one of Nova's own actors (a workflow that asked for a follow-up).
 
 The wiki rests on three core features that any module can use:
 
 - **Formatted text** (`type = "markdown"`): a safe subset of Markdown. Raw HTML is shown as text, and only http(s),
-  mailto and in-hub links are followed.
+  mailto and links within Nova are followed.
   - **Editor:** it is edited as formatted text, what you see is what you get, with a toolbar, a page-link picker and
     Markdown shortcuts as you type. A Markdown view is one click away, and each member chooses which opens first.
   - **Paste:** a paste keeps only what Markdown can say.
@@ -655,7 +655,7 @@ there (the Ironbound overlay's wiki agent holds it and nothing else). The track 
 `mention.answered` and `suggestion.proposed`/`accepted`/`rejected`. An agent never releases a SOP (the release is a
 person's signature) and never signs.
 
-The hub's own agents (`serve --agents`, `nova agent`) answer a mention the same way: from what they were given
+Nova's own agents (`serve --agents`, `nova agent`) answer a mention the same way: from what they were given
 there, with the profile's model, in the thread (`AgentRunner.answer_mention`). An agent that cannot answer (its model
 escalates, fails, or its reply is refused twice) says so in the thread, and why, so a person takes it up there. Only a
 person brings an agent into a thread: an `@` an agent writes tells the people it names but never another agent, so two
@@ -715,9 +715,9 @@ definition change, proposed and then approved by a second person, is the only th
 the change through `notifications/tools/list_changed`. `resources/list` gives the record types as JSON Schema and the
 controlled documents in force that the member may read.
 
-Authority stays in the hub. A call uses the same methods as the pages and the API: data classes, grants, lifecycle
+Authority stays in Nova. A call uses the same methods as the pages and the API: data classes, grants, lifecycle
 `by`, required fields and eligibility. It is recorded on the track as `mcp.called` (how `mcp`, the server and the
-tool), and it is the cause of whatever it changed. A refusal is a tool result with `isError` and the hub's reason.
+tool), and it is the cause of whatever it changed. A refusal is a tool result with `isError` and Nova's reason.
 Nothing signs: there is no signature tool, and an agent's `propose_decision` waits for its sponsor to approve and sign
 it (the engine also refuses a signature from any agent, on any path). Moves that put a record into force are not offered to agents and are refused if called. Arguments are data,
 checked against the schema and never evaluated.

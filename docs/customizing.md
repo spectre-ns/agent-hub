@@ -1,6 +1,6 @@
 # Customizing Nova
 
-The core knows nothing about any one business. What makes a hub a clinic, an accounting office or your own practice
+The core knows nothing about any one business. What makes a Nova install a clinic, an accounting office or your own practice
 is a set of **definitions**: TOML that says what you keep records of, how work moves, who may do what, and what
 agents know how to do. You customize Nova by changing definitions, not by changing the core.
 
@@ -52,7 +52,7 @@ reference for what a workflow can say.
 
 ## 2. Your own practice on a shipped pack: an overlay
 
-A **pack** makes a hub a kind of practice. Five ship in `packs/`:
+A **pack** makes a Nova install a kind of practice. Five ship in `packs/`:
 
 | Pack | What it is |
 |---|---|
@@ -168,11 +168,11 @@ nova member profile filing-agent --model ollama/qwen3.5:4b --max-risk low --skil
 nova member approve-profile filing-agent 2 --as dr-amara
 ```
 
-On the agent's page under **Team**, the model is picked from the models the hub can reach now (Ollama's installed
+On the agent's page under **Team**, the model is picked from the models Nova can reach now (Ollama's installed
 models, LiteLLM's when its proxy is configured, the models off the premises the pack lists for that agent when the
 server allows them, and `standin`).
 
-The hub holds you to these while you do it:
+Nova holds you to these while you do it:
 
 - The sponsor is someone other than whoever adds the agent, and must themselves reach whatever the agent's roles
   reach.
@@ -299,7 +299,7 @@ label, and a value kept from before (a service since dropped) still saves. A typ
 beside each of its records in a list (a test's result, a lot's status): a choice there reads in its words, in the tone
 its field's `tones` give it (`tones = { pass = "done", fail = "attention" }`, one of waiting, active, attention, done
 and ended, as a lifecycle's `tones`), else as a state of that word reads (available is done, quarantined wants
-attention, a word the hub does not know is quiet), so a good value is never drawn as an alarm. A result's own words
+attention, a word Nova does not know is quiet), so a good value is never drawn as an alarm. A result's own words
 (critical, high; normal, low) keep the flag's alarm and its quiet, and so does free text written in a field that is
 not a choice (why a person must look). A lifecycle field takes its tones from `lifecycle.tones`, not here. A list of
 roles and people by id (who must read a document) says `people = true`: each reads as the role's or the person's
@@ -312,7 +312,7 @@ core's pages and every module work with it.
 
 ### A kind of another type
 
-`extends` can also name a type of the hub: a module's, the pack's or your own. The type is then a kind of that one:
+`extends` can also name a type of the Nova install: a module's, the pack's or your own. The type is then a kind of that one:
 
 ```toml
 # types/Farmer.toml, in an overlay on the accounting office
@@ -481,7 +481,7 @@ nova module review --as rana visitors
 nova module install --as dr-amara visitors
 ```
 
-A running hub picks it up on its next request. To have a practice start with it, name it in the pack or overlay:
+A running Nova install picks it up on its next request. To have a practice start with it, name it in the pack or overlay:
 `modules = ["visitors"]`.
 
 Modules are looked up in `modules/`, or in the directory `NOVA_MODULES` names.
@@ -533,11 +533,11 @@ needs something the core cannot do, add it to the core as something any practice
 | To | Use |
 |---|---|
 | Start work from another system | `POST /api/events` or `POST /api/runs`, as a `service` member with a token; a workflow's `[trigger] event` listens |
-| Run a step on an automation engine | an **engine block**, on Kestra (`KESTRA_URL`) or any JSON webhook (`NOVA_ENGINE_WEBHOOK_URL`); the hub keeps the gates and the track |
+| Run a step on an automation engine | an **engine block**, on Kestra (`KESTRA_URL`) or any JSON webhook (`NOVA_ENGINE_WEBHOOK_URL`); Nova keeps the gates and the track |
 | Try an engine block on one machine | `scripts/dev-engine.py`, a small webhook engine that answers with a local Ollama model |
 | Deliver messages (email, fax, a pager) | a connector: a `service` member granted a channel, working the outbox through `/api/outbox` |
-| Let an agent or a tool use the hub | MCP: every module and the practice's own definitions are MCP servers at `/mcp/<server>`, generated from the definitions in force |
-| Run an agent as its own process | `nova agents run --agent <id> --url <hub> --token-file <file>`, with a token its sponsor issued |
+| Let an agent or a tool use Nova | MCP: every module and the practice's own definitions are MCP servers at `/mcp/<server>`, generated from the definitions in force |
+| Run an agent as its own process | `nova agents run --agent <id> --url <nova-url> --token-file <file>`, with a token its sponsor issued |
 | Let the public book online | the booking portal: `[portal]` in the pack, and [The booking portal](portal.md) |
 | Bring records in from a file (a spreadsheet, another system's export) | **Import** on a type's list, `nova import`, or `POST /api/records/<Type>/$import`, with a mapping ([Importing records](#importing-records)) |
 | Let people send you documents | `[portal.uploads.<id>]`: each file a record of a type whose workflow takes it in ([Sending documents](portal.md#sending-documents-portaluploadsid)) |
@@ -574,7 +574,7 @@ What holds, whichever way you import:
 - Each record is written as a person's change through a form is, by the person or service importing: the type's
   checks, unique keys, closed periods, starting states and numbers all apply, and a new record starts its type's
   workflow. An agent does not import.
-- A mapping that names what the hub sets (a type's own number, a stamped field, a field the workflow sets, a file,
+- A mapping that names what Nova sets (a type's own number, a stamped field, a field the workflow sets, a file,
   a whole table) is refused before the file is read.
 - If any row has a problem, nothing is written, and every row's problem is listed (`rows 4 and 5: Account: no
   account has number '9999' within its client`). Put them right and import the file again. A dry run is the same
@@ -589,7 +589,7 @@ What holds, whichever way you import:
 ## 8. Change what is already installed
 
 Once a pack or module is installed, the practice owns its definitions. The files on disk are first versions, and the
-practice's own later versions win. To ship a newer pack or module to a hub that is running:
+practice's own later versions win. To ship a newer pack or module to a Nova install that is running:
 
 ```sh
 nova pack status                            # is the pack on disk the one in force?

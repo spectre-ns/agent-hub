@@ -8,14 +8,14 @@ image:
 
 pack: general-practice    # the practice pack, set up by the init job on first install
 
-# The hub's secret (it seals the track and signs sessions): an existing Secret, never a value in this file.
+# Nova's secret (it seals the track and signs sessions): an existing Secret, never a value in this file.
 #   kubectl create secret generic nova-secret --from-literal=NOVA_SECRET="$(openssl rand -hex 32)"
 secret:
   existingSecret: nova-secret
   key: NOVA_SECRET
 
 hub:
-  # one hub process per database: it serializes its own writes
+  # one Nova process per database: it serializes its own writes
   port: 8200
   resources: {}
   env: {}                 # more NOVA_* settings (MEDPLUM_URL, KESTRA_URL...); secrets via envFrom below
@@ -26,7 +26,7 @@ hub:
   storageClass: ""
 
 agents:
-  enabled: false          # every agent works its inbox in the hub's cluster
+  enabled: false          # every agent works its inbox in Nova's cluster
   interval: 10
 
 mongo:
@@ -49,8 +49,8 @@ ingress:
 
 # Office documents (optional): run Collabora Online yourself (its own chart, e.g. collabora/collabora-online, pinned
 # to a tested version; CODE is a development edition, so production wants a supported build or subscription), set
-# its aliasgroup1 to this hub's in-cluster URL, and give the hub, in hub.env or hub.envFrom:
+# its aliasgroup1 to this Nova install's in-cluster URL, and give Nova, in hub.env or hub.envFrom:
 #   NOVA_COLLABORA_URL            Collabora's URL as browsers reach it (through your ingress)
-#   NOVA_WOPI_BASE                this hub's URL as Collabora reaches it (http://<release>-nova:8200)
-#   NOVA_COLLABORA_DISCOVERY_URL  Collabora's in-cluster URL, if the hub cannot use the browser URL
-# Unset, the hub shows no office buttons. Files never leave the hub's database: Collabora holds them only while open.
+#   NOVA_WOPI_BASE                this Nova install's URL as Collabora reaches it (http://<release>-nova:8200)
+#   NOVA_COLLABORA_DISCOVERY_URL  Collabora's in-cluster URL, if Nova cannot use the browser URL
+# Unset, Nova shows no office buttons. Files never leave Nova's database: Collabora holds them only while open.

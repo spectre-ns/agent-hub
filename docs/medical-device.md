@@ -8,15 +8,15 @@ Canada's Medical Devices Regulations (SOR/98-282). `packs/ironbound` is the same
 also runs the company wiki, with a wiki agent that answers a person who mentions it in a comment on a wiki page (it
 holds Wiki reader alone: it reads no record of the quality system, and never edits, files or signs a page).
 
-This page maps each requirement to what does it in the hub. **It is not regulatory advice.** A company that uses the
-hub for its quality system still validates it for that use (ISO 13485 4.1.6), writes its own procedures, and answers
+This page maps each requirement to what does it in Nova. **It is not regulatory advice.** A company that uses
+Nova for its quality system still validates it for that use (ISO 13485 4.1.6), writes its own procedures, and answers
 for its own records.
 
 ```sh
 NOVA_DATABASE_NAME=devices nova --state state-devices init --pack medical-device --demo
 ```
 
-The demo's agent reads its two complaints and drafts the reports decided on with the hub's own model (the default,
+The demo's agent reads its two complaints and drafts the reports decided on with Nova's own model (the default,
 `NOVA_DEFAULT_MODEL` or else `ollama/qwen3.5:4b`), as `nova agents run` does: what the demo shows the
 agent wrote is what the model wrote. An answer the guards refuse is asked once more, then left with a person; a model
 that fails or is unsure leaves the work with a person too, and the demo goes on around it (a complaint whose triage is
@@ -56,7 +56,7 @@ whatever the agent read, goes to a person for the reportability decision. A pers
 | An internal audit's report | its lead auditor, never its auditee | I report the findings of this audit |
 | A management review's outputs | top management | I approve the outputs of this management review |
 
-The hub sends nothing to a regulator. A person files each report (eMDR, or Health Canada's form) and records the
+Nova sends nothing to a regulator. A person files each report (eMDR, or Health Canada's form) and records the
 date and the regulator's reference.
 
 ## The company's records
@@ -93,9 +93,9 @@ a quality notice Production had 30 days to read (Ines is told it is overdue, and
 
 ## ISO 13485:2016 and 21 CFR 820
 
-| Clause | Requirement | In the hub |
+| Clause | Requirement | In Nova |
 |---|---|---|
-| 4.1.6 | Validation of software used in the quality system | The company's to do. The tests (`tests/test_medical_device.py`, `tests/test_rules.py`) state what the hub enforces, as a starting point |
+| 4.1.6 | Validation of software used in the quality system | The company's to do. The tests (`tests/test_medical_device.py`, `tests/test_rules.py`) state what Nova enforces, as a starting point |
 | 4.2.3 | Medical device file | Device: its classes, intended use, and its master record's documents (`dmr`) |
 | 4.2.4 | Control of documents | dms: review, approval, revisions, periodic review, obsolescence |
 | 4.2.5; 820.35 | Control of records | The track: every write and signature in one hash chain (`nova verify`). Records in a final state are never changed; one is corrected by a record that reverses it |
@@ -125,7 +125,7 @@ a quality notice Production had 30 days to read (Ines is told it is overdue, and
 
 ## Post-market reporting
 
-| Rule | In the hub |
+| Rule | In Nova |
 |---|---|
 | 21 CFR 803.50: 30-day report (death, serious injury, a malfunction that would be likely to cause one) | Decided on the complaint; due 30 days from the day it was received |
 | 21 CFR 803.53: 5-day report (remedial action to prevent an unreasonable risk; the FDA asked) | Due 5 *calendar* days from receipt: the rule's are work days, so this is never later |
@@ -146,7 +146,7 @@ What the pack does not do yet:
   its components' stock or name the inventory build that made it, so the genealogy from a device lot to its
   mouthpiece lot is told in the nonconformance's words, not linked.
 - **Process validation** (ISO 13485 7.5.6) and **servicing** (7.5.4): no records of their own.
-- **Retention periods** (4.2.5): the hub keeps everything; it does not yet say how long a record must be kept.
+- **Retention periods** (4.2.5): Nova keeps everything; it does not yet say how long a record must be kept.
 - **A management review's complaint figures** count the complaints received in its period, by the state each is in
   now, and the adverse event reports filed in it, by regulator (`[[practice.qms.review_figures]]` in the pack). A
   report still open at the period's end, or one filed late, is not yet counted apart.

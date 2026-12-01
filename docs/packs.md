@@ -1,6 +1,6 @@
 # Packs: setting up another kind of practice
 
-A pack is a directory that makes a hub a particular kind of practice: a family clinic, a dental office, a law firm,
+A pack is a directory that makes a Nova install a particular kind of practice: a family clinic, a dental office, a law firm,
 an accountancy. `packs/general-practice` is the full example. `tests/packs/accounting` is a minimal one, about 300
 lines in all.
 
@@ -76,7 +76,7 @@ roles = ["preparer"]
 profile = { model = "litellm/firm-local", max_risk = "medium", skills = ["return-prep"] }
 ```
 
-An agent that names no `model` is given the hub's default when it is installed: `NOVA_DEFAULT_MODEL`, else
+An agent that names no `model` is given Nova's default when it is installed: `NOVA_DEFAULT_MODEL`, else
 `ollama/qwen3.5:4b`, a local model through Ollama (`OLLAMA_URL`). It is written into the agent's profile, so a
 later change of the default moves no agent. `model = "standin"` answers from the pack's `STANDINS`, with no model.
 `vision_model` names the model a picture is shown to, and `reading_model` the one a picture is read with first
@@ -88,12 +88,12 @@ Some models send what they are given off the premises:
 
 - Claude, through the Anthropic API (`anthropic/<model>`);
 - an Ollama model whose name ends in `cloud`, or an Ollama server that is not on the premises;
-- a LiteLLM route that does not go to a server on the premises. The hub asks the proxy's `/model/info` where each
+- a LiteLLM route that does not go to a server on the premises. Nova asks the proxy's `/model/info` where each
   route goes; a route it cannot place counts as off the premises.
 
 An agent uses one only when both of these hold:
 
-1. The hub's server allows it: `NOVA_ALLOW_EXTERNAL_MODELS=1`.
+1. Nova's server allows it: `NOVA_ALLOW_EXTERNAL_MODELS=1`.
 2. The practice's pack lists it for that agent:
 
 ```toml
@@ -126,7 +126,7 @@ changes it.
 - a profile naming a model off the premises for an agent the pack does not list;
 - a pack whose own agents name an unlisted model.
 
-A new agent added on a model off the premises starts on the hub's local default. The model it asked for is proposed,
+A new agent added on a model off the premises starts on Nova's local default. The model it asked for is proposed,
 for a second policy owner to approve, like the skills and risk it asked for.
 
 **On the pages.** The agent's page under **Team** offers a listed model with where it goes ("leaves the premises:
@@ -180,7 +180,7 @@ A type whose records need a number of their own, in a series with no gaps (a doc
 
 ```toml
 [number]
-field = "number"                # a string field, not required: the hub writes it, and nobody else does
+field = "number"                # a string field, not required: Nova writes it, and nobody else does
 pattern = "INV-{year}-{seq:04}" # {seq} once ({seq:04}: at least four digits); {year}, {month}; letters, digits, - / . _
 date = "issued_on"              # the date it reads (default: the type's date); needed when the pattern names one
 when = ["sent"]                 # given by the move into one of these states (default: when the record is made)
@@ -191,7 +191,7 @@ The number is the next in its series (each year or month the pattern names start
 that numbers the record, so a write that fails gives it back. It never changes, a record numbered by its date keeps
 that date, and a numbered record is never converted into another type: no number is skipped or given twice. A series
 goes on after the highest number its records already carry. Numbers are unique within the type, and find the record
-as its key does (not in the address). Only the hub's own record store numbers records.
+as its key does (not in the address). Only Nova's own record store numbers records.
 
 With `scope`, each record the scope names has a series of its own: an account's entries are numbered E-2026-0001
 on, and so are another account's. A numbered record keeps its scope. A number is then unique only within its scope,
@@ -199,7 +199,7 @@ so it does not find a record alone; the record's key does.
 
 ### Words read from a file
 
-A text field may hold the words of an attachment field's file, read by the hub when the file is attached:
+A text field may hold the words of an attachment field's file, read by Nova when the file is attached:
 
 ```toml
 [[field]]
@@ -267,7 +267,7 @@ required = true
 - **A parent's change holds for its family.** A new version is checked with every type under it read again under it,
   and refused if one would no longer hold ("Person would no longer hold: ..."). A type with types under it is not
   retired. A chain has no loops.
-- A module's type extends only the core's types, its own and those of the modules it `requires`. A hub on the Medplum
+- A module's type extends only the core's types, its own and those of the modules it `requires`. A Nova install on the Medplum
   store reads a type under a core base only.
 
 **Naming a type takes in its family**, the type and every type under it, wherever it is named:
@@ -331,7 +331,7 @@ pin = true                      # one field (list = true for several), not a pat
 
 The page names the version a pin keeps as its readers know it: where the pinned type names the field it numbers its
 versions by (`version = "revision"`, a document's revision), by that field as the version held it ("revision 4");
-else by the hub's count of the record's writes ("version 1"). A later write keeps the pin whatever it says; only
+else by Nova's count of the record's writes ("version 1"). A later write keeps the pin whatever it says; only
 "Use revision 5" ("Use version M"; "Use it as it is now" where the number is the same) on the record page
 (`Hub.repin`) moves it on. A signature on the record covers what it pins, and the parts its type **covers**
 (`covers = ["Line"]`, part types whose `part_of` points here): a change to either leaves the signature not current. A
@@ -442,7 +442,7 @@ workflow writes").
 ### Checks
 
 A type's `[[check]]` is a rule every write of its records keeps, whoever writes (a person, the API, MCP, a workflow,
-the hub); a pack upgrade does not run it, as it does not run `unique`:
+Nova itself); a pack upgrade does not run it, as it does not run `unique`:
 
 ```toml
 [[check]]
@@ -486,7 +486,7 @@ must = "count(linked.Verification.requirement.*, 'I confirm this verification pa
 message = "a verification of it has passed and been reviewed"
 ```
 
-The field must be a reference that can point at this type. Both are read for the hub, whatever the mover may see;
+The field must be a reference that can point at this type. Both are read for Nova, whatever the mover may see;
 the mover is told only the message. A record's own `[[check]]` reads neither: a part, or a record pointing at it, is
 written apart from it. A workflow's edge into the state keeps the same checks.
 
@@ -619,7 +619,7 @@ An unknown key is refused, with the nearest key it may mean.
 
 A path is a field's name or path. A computed widget may follow one reference to a field of the record it names
 (`customer.owner`, when `customer` is one reference to one type), and may group a date by `:month`, `:quarter` or
-`:year` (in the hub's time zone). A board groups by its records' own fields, unbucketed.
+`:year` (in Nova's time zone). A board groups by its records' own fields, unbucketed.
 
 A number or a chart with a measure, a chart grouped by a date's month, quarter or year or by a field a reference
 reaches, every line, and every chart of sign-offs are worked out in the database, not counted from the rows a table
@@ -627,7 +627,7 @@ would list: the numbers cover every record the reader may read, not the first th
 field's places. A table's column (`lines.*.amount`) is summed in each record, then over the records; its average is
 refused (of the lines, or of the totals?). A line fills a month with nothing in it with 0 for a count or a sum, and
 leaves it empty for the others. A value its subject withheld from the reader is not added up, and a path the reader
-may not see (a hidden field, a type they may not read) shows "needs access to …" in place of a number. A hub whose
+may not see (a hidden field, a type they may not read) shows "needs access to …" in place of a number. A Nova install whose
 records are kept in another store shows a note in place of these widgets.
 
 A widget with `rows = "lines"` counts each row of that table once, not each record; each row carries its record's
@@ -722,7 +722,7 @@ boxes = { "16" = "box_16_cpp", "22" = "box_22_income_tax_deducted" }   # a text 
 ```
 
 The reading model is asked for each field by its key, so a key says what it holds; it reads best the fields it is
-asked first. A key that names the box's printed number (`box_14_...`) lets the hub check where a value was read
+asked first. A key that names the box's printed number (`box_14_...`) lets Nova check where a value was read
 from: the number written before a value is dropped, and a value that starts with another box's number is not taken
 ([workflows.md](workflows.md#context-what-work-reads)). A picture whose words are no form's is answered from its words
 alone. What the form's `answer` names goes
@@ -742,17 +742,17 @@ Everything is optional. These module-level names are picked up:
 | `facts(rec) -> dict` | the headline facts on a subject's page; a value `"member:<id>"` shows that member's name |
 | `ACTIONS = {"name": fn(engine, run, step, params, actor)}` | deterministic actions for automation steps. What one returns is its output: `summary`, a sentence saying what it did ("Asked 2 people to read it."), is what the record's page says of it, and each record it made and names there (as a reference or a list of them, under any key) is listed under it, linked |
 | `PROVIDERS = {"name": fn(engine, run, step, member)}` | computed context (`provider:<name>`) |
-| `GUARDS = {"skill-id": fn(values, ctxview) -> [problems]}` | extra checks on any answer for that skill, from a person or an agent. `ctxview` is what the answerer was shown (`context`, `run`, `step`, `item`), and `by`: who answers (`id`, and `kind`, `person` or `agent`), for a rule that holds an agent only. A guard that takes `hub` is given the hub, to check against what the practice has on file (its rates, its settings); it reads, never writes. A prompt block is guarded by `"block:<id>"`, or by its `extends` skill's guard |
-| `CHECKS = {"id": fn(record) -> [problems]}` | a move's check that is code (`[[lifecycle.transition.check]] code = "<id>"`): given the record as it would be once moved (its fields, by name), it says in words what does not hold. One that takes `hub` is given the hub, to read the practice's settings and what it has on file (it reads, never writes); `today`, the practice's date; `record_type`, the record's type. One not loaded refuses the move |
+| `GUARDS = {"skill-id": fn(values, ctxview) -> [problems]}` | extra checks on any answer for that skill, from a person or an agent. `ctxview` is what the answerer was shown (`context`, `run`, `step`, `item`), and `by`: who answers (`id`, and `kind`, `person` or `agent`), for a rule that holds an agent only. A guard that takes `hub` is given the `Hub`, to check against what the practice has on file (its rates, its settings); it reads, never writes. A prompt block is guarded by `"block:<id>"`, or by its `extends` skill's guard |
+| `CHECKS = {"id": fn(record) -> [problems]}` | a move's check that is code (`[[lifecycle.transition.check]] code = "<id>"`): given the record as it would be once moved (its fields, by name), it says in words what does not hold. One that takes `hub` is given the `Hub`, to read the practice's settings and what it has on file (it reads, never writes); `today`, the practice's date; `record_type`, the record's type. One not loaded refuses the move |
 | `STANDINS = {"skill-id": fn(ctx) -> {answer, escalate, reason}}` | deterministic answers, so tests and a demo's past need no model (`ModelGateway(hub, scripted=True)`). `"block:<id>"` answers a prompt block, `"mention"` an agent's reply where it is mentioned (`fn(ctx) -> {body}`; `ctx` is what it was given there: `mention`, `record`, `thread`), and `"chat"` an agent's next move in a chat (`fn(ctx) -> {text, calls: [{name, args}]}`; `ctx` has the chat's `messages`, the `tools` by name and the `system` prompt) |
 | `demo(hub)` | demo records and runs, for `init --demo` |
 | `DEMO_REPLACES = ["inventory", ...]` | modules whose own demos (written for any practice) are not run beside the practice's: its `demo` makes their records itself, as that practice keeps them |
-| `UPGRADES = {"id": fn(hub, actor) -> dict \| None}` | what a new version does to what an older one left, each once, in batches (`Hub.run_pack_upgrades`). It runs as the hub, and may also propose a change to an agent's profile (`hub.propose_agent_profile`): a policy owner approves it as any other, so a pack never puts more in an agent's hands by itself |
+| `UPGRADES = {"id": fn(hub, actor) -> dict \| None}` | what a new version does to what an older one left, each once, in batches (`Hub.run_pack_upgrades`). It runs as Nova (the `hub` actor), and may also propose a change to an agent's profile (`hub.propose_agent_profile`): a policy owner approves it as any other, so a pack never puts more in an agent's hands by itself |
 
 `summarize`, `facts` and a stand-in may take more arguments by name, and are given those they name:
 
 - `today`: the practice's date (`facts` only).
-- `is_a`: the hub's `is_a(type, base)`. With it, the code treats a record by its type's family and not its exact type,
+- `is_a`: Nova's `is_a(type, base)`. With it, the code treats a record by its type's family and not its exact type,
   so a type under one of the pack's types counts as its parent. In the accounting office, `facts(rec, is_a=None)`
   gives an age to any `Individual`, an overlay's `Farmer` under it included. Without it, the code sees only
   `rec["resourceType"]`.
@@ -764,11 +764,11 @@ runs last and reaches them as `lib.<name>`, so its `ACTIONS`, `GUARDS` and `CHEC
 run, and a change to any of them is reviewed as a change to pack.py is. A custom overlay brings neither.
 
 Guards are where a practice's hard rules live. A guard is code, and a pack's code runs only as reviewed: while a
-changed `pack.py` (or a `lib/` file) waits for its review and upgrade, the hub runs none of it, and every step whose skill or block came
+changed `pack.py` (or a `lib/` file) waits for its review and upgrade, Nova runs none of it, and every step whose skill or block came
 with that pack or module takes no answer until it does (its guard cannot run, so the answer is not taken unchecked).
 An agent's answer a guard (or the step's fields, or a check) refuses is on the track as `item.answer_refused`, with
-the step, which answer it was and the hub's reasons, never the answer itself; the hub writes it, so an agent on a
-remote runner has it too, and the record's History says "The hub refused … first answer: …" above the answer taken.
+the step, which answer it was and Nova's reasons, never the answer itself; Nova writes it, so an agent on a
+remote runner has it too, and the record's History says "Nova refused … first answer: …" above the answer taken.
 In the general-practice pack:
 
 - a claim's amount must match the fee schedule;

@@ -20,7 +20,7 @@ nova = "nova.cli:main"
 [tool.setuptools.packages.find]
 include = ["nova*"]
 
-# the core's base types are read from beside the code (nova/schema.py BASE_DIR): an installed hub needs them
+# the core's base types are read from beside the code (nova/schema.py BASE_DIR): a Nova install needs them
 [tool.setuptools.package-data]
 "nova.base" = ["*.toml"]
 

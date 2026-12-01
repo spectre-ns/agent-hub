@@ -9,7 +9,7 @@ answers. The README's inventory section describes the ledger itself.
 
 ## How much is asked: the policy
 
-A signed inventory policy (`InventoryPolicy`) sets the level. With none signed the hub runs at **basic**.
+A signed inventory policy (`InventoryPolicy`) sets the level. With none signed Nova runs at **basic**.
 
 | | basic | tracked | regulated |
 |---|---|---|---|
@@ -18,7 +18,7 @@ A signed inventory policy (`InventoryPolicy`) sets the level. With none signed t
 | Purchase orders | placed as written | placed as written | checked, then approved by someone other than the author before they are placed |
 | Receiving | a receipt brings its lot straight into use; a move can still receive | the same, with the over-receipt tolerance | only on a goods receipt against a placed order line, never over it, from a supplier approved in date |
 | Inspection | none | none | the lot waits in inspection until its required tests pass and quality releases or rejects it |
-| Nonconformance | none opened by the hub; one opened by hand still works | the same | held stock leaves quarantine only by a nonconformance's disposition; a rejected receipt or expired stock opens one |
+| Nonconformance | none opened by Nova; one opened by hand still works | the same | held stock leaves quarantine only by a nonconformance's disposition; a rejected receipt or expired stock opens one |
 | Issue order | as named | as named; the first to expire is suggested | the first to expire is issued first |
 
 Each switch can be set on its own, stricter than its level but never looser: `approved_suppliers_only`,
@@ -161,7 +161,7 @@ The module keeps the records and enforces the sequence. These things are the pra
 module covers:
 
 - **The quality system around it (4.1.6, 4.2, 6.2).** The practice writes its own procedures, trains its people on
-  them, and validates the hub for its intended use: its policy, its roles and its workflows as configured. The tests
+  them, and validates Nova for its intended use: its policy, its roles and its workflows as configured. The tests
   here are evidence for that validation, not a substitute for it.
 - **Signing over the API (11.200).** A signature made over the API is authenticated by the call's bearer token. The
   passphrase is not typed again. A practice that signs through an API client needs its own controls over those
@@ -174,7 +174,7 @@ module covers:
   status. Calibrating it, judging what it measured once it is found out of tolerance, and keeping the equipment
   records belong to the practice (the medical-device pack keeps `Equipment` and asks for each calibration when it
   falls due). A result that names only an identifier is not checked.
-- **Retention.** Records are never deleted, but the hub sets no retention period and never disposes of anything when
+- **Retention.** Records are never deleted, but Nova sets no retention period and never disposes of anything when
   one ends. The practice sets its own and keeps the database and its backups for that long.
 - **Builds and inspection.** A build is signed before what it made is used when the policy inspects. It is not routed
   through receiving inspection, and no test results are recorded against a built lot.

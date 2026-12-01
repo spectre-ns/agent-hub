@@ -5,7 +5,7 @@ description: Add a practice pack to Nova (packs/<kind>), a kind of business no s
 
 # Adding a pack to Nova
 
-A pack makes a hub one kind of practice. The core knows nothing about any one practice, so a new domain goes into
+A pack makes a Nova install one kind of practice. The core knows nothing about any one practice, so a new domain goes into
 its pack, never into `nova/`. This skill is the order of work. The reference is the docs, which change
 often, so read them each time instead of trusting a summary here:
 
@@ -81,7 +81,7 @@ Copy `tests/packs/accounting` to `packs/<kind>/`, delete its `__pycache__`, and 
    first, then give each role the narrowest grants that let it do its job. Give two people `policy_owner = true`,
    because every change needs one policy owner to propose it and a second to approve it.
 4. **Members.** One person has `owner = true`. Every agent has a `sponsor` who is an active person, a `roles` list
-   and a `profile` with `max_risk` and `skills`. Leave out `model`: the agent then gets the hub's default (a local
+   and a `profile` with `max_risk` and `skills`. Leave out `model`: the agent then gets Nova's default (a local
    Ollama model). Do not ship `model = "standin"`; the tests set stand-ins themselves.
 5. **`types/*.toml`**: extend a core base type where one fits (`Subject`, `Booking` and the rest in
    `nova/base/`) so the core's pages and every module work with it. Set `key` and `data_class`. Use
@@ -116,7 +116,7 @@ Load it first. This shows the first problem quickly, by file and key:
 
 Then install it with its demo into a **scratch database**. `init --force` drops the database that
 `NOVA_DATABASE` and `NOVA_DATABASE_NAME` name, whatever `--state` says. Never point it at a dev
-hub's database:
+install's database:
 
 ```sh
 scripts/test-mongo.sh   # the one-node replica set on 127.0.0.1:27118
@@ -141,7 +141,7 @@ Then run the agents on a real local model before calling the pack verified. Run
 
 ## 5. Test it
 
-A full pack gets `tests/test_<kind>.py`. It builds its hub once with `snapshot_hub`, as
+A full pack gets `tests/test_<kind>.py`. It builds its practice once with `snapshot_hub`, as
 `tests/test_other_practice.py` and `tests/test_accounting_office.py` do:
 
 ```python
@@ -181,7 +181,7 @@ NOVA_TEST_MONGO_TMPFS=1 NOVA_TEST_SLOTS=1 scripts/test-parallel.sh   # the whole
 - `docs/getting-started.md`, "Try another practice": a line to install it, if people should try its demo.
 - The `pack.toml` header: what the pack is and how its work is split between agents and people. After the
   first release, raise `version` with each change and add a line saying what changed (as `accounting-office` does).
-  A running hub takes a new version through `pack review` and `pack upgrade` by two policy owners.
+  A running Nova install takes a new version through `pack review` and `pack upgrade` by two policy owners.
 
 ## 7. Finish
 

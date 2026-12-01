@@ -8,7 +8,7 @@ depends on who holds the role and on the rules below.
 
 > A list of `[[steps]]` with `after` is not a way to write a workflow, and is refused wherever one is read. Write states
 > and edges.
-> The hub still compiles a workflow to steps internally (`nova/states.py`, `compile_states`), so runs, their
+> Nova still compiles a workflow to steps internally (`nova/states.py`, `compile_states`), so runs, their
 > history, analytics and the BPMN export read as before.
 
 ```toml
@@ -259,7 +259,7 @@ A workflow is about a record (`record = "<Type>"`). The states form moves that r
 - **A type with no lifecycle** (no `[lifecycle]`, a patient, say) may still be walked: the run keeps where the
   record is (`run["at"]`) instead of moving it. So does a state the record's field has no value for (a stop only the
   run knows, such as a final sign-off that moves nothing): the field stays where it was. Prefer a value: then the
-  record itself says where it is. Every pack and module the hub ships lists each of its workflows' states on the
+  record itself says where it is. Every pack and module Nova ships lists each of its workflows' states on the
   type.
 - **A workflow about no record cannot be written as states and edges**: the moves along its edges need a record
   ("state moves the run's record; the workflow is about none"). A scheduled workflow names its records with
@@ -268,7 +268,7 @@ A workflow is about a record (`record = "<Type>"`). The states form moves that r
 ### What the type says, and what its workflow says
 
 A record type that names its own workflow (`workflow = "<id>"` in the type) and that workflow each say their part
-once. The hub checks the pair (`catalog.lifecycle_fit`) when either is proposed or approved, against the other as
+once. Nova checks the pair (`catalog.lifecycle_fit`) when either is proposed or approved, against the other as
 it is in force, and when a pack or module installs both.
 
 | The type says | The workflow says |
@@ -368,7 +368,7 @@ physicians", "Ask a nurse to call the patient"):
   on from it by themselves, each as "Then, “<edge label>”"): every automation on the edge that was taken, with its
   outcome (what it did in its own words, else done; did not go through; waiting on the one that did not; or a
   message's status: waiting to be sent, sent, not delivered), and each record it started or made with its state and
-  who holds its work now. A move the hub made by itself when a wait ended later (another record moved, the record
+  who holds its work now. A move Nova made by itself when a wait ended later (another record moved, the record
   itself changed, the wait's time came or ran out) heads a block of its own, credited to automation, "Moved on by
   itself", with what set it off in one sentence ("“Wait until every affected document is approved” was over when
   SOP-110 Complaint handling moved to Approved."; "... when it was changed by the work on <the goods receipt>"), shown
@@ -383,8 +383,8 @@ physicians", "Ask a nurse to call the patient"):
 - **History** tells the record's whole journey, nested (`Hub.record_journey`, `nova/journey.py`). Across
   the top are the stages it has been in, in order: a stop its own workflow keeps is one, but another workflow's
   stop is where that run is, not the record (a record another workflow has filed elsewhere is still where it was),
-  so that move is told in the stage the record stayed in, without where the run went. The first stage names whoever made the record (no one, when the
-  hub did), or the move it was started from when a run made it; work begun on it later is not its making. Under
+  so that move is told in the stage the record stayed in, without where the run went. The first stage names whoever made the record (no one, when
+  Nova did), or the move it was started from when a run made it; work begun on it later is not its making. Under
   that is one block per stage: when it got there and how
   long it stayed; the work done there, each line marked by who did it (a person, an agent, a service, or
   automation: the legend's marks); and each move out of it (the edge's label, or the type's own words for a move
@@ -803,7 +803,7 @@ tone = "warm"
 |---|---|---|
 | `python` | `def run(input) -> dict`, run in a sandbox: its own process, an empty environment, 5 s wall clock, 2 s CPU, 512 MB, no files, network or processes, a short list of standard modules. Its SHA-256 is in every `action.ran` event | people only |
 | `prompt` | an injected prompt that becomes the agent's instructions; the answer is checked against the block's outputs. An agent takes it only if its profile lists the block (or the skill the block `extends`) | anyone, agents included |
-| `external` | runs on an automation engine under the hub (`engine = "webhook"` or `"kestra"`, `target` = what to run there). The engine sees the inputs only | people only |
+| `external` | runs on an automation engine under Nova (`engine = "webhook"` or `"kestra"`, `target` = what to run there). The engine sees the inputs only | people only |
 
 - **Plain params in a prompt block are written into the prompt; params read from the run are not.** The prompt says
   `[question: see block-input.question in the context]` and the value travels as data (`block-input.question`), so a
@@ -813,17 +813,17 @@ tone = "warm"
 - A run keeps the block versions that were active when it started (`run.blocks`).
 - Work that uses a block takes no `action`, `skill` or `fields`: those come from the block. A failing block fails the
   work and sends a notice to the practice's escalation role, like any automation.
-- **A python or external block is a job where the hub is served.** `nova serve` runs workers
+- **A python or external block is a job where Nova is served.** `nova serve` runs workers
   (`--job-workers`, 3 by default; the first takes only python blocks, so a quick screen never waits behind a slow
   engine). There a block automation is not run in the request that makes it ready: it is queued, a worker takes it
   (running), calls its engine with no transaction open, and writes the answer (done or failed) before the run goes
   on. The record's page shows it in the queue, under way and done as it happens. What reads its output waits for
   it; everything else goes on. A command or a test has no worker, and runs a block where it becomes ready
-  (`--job-workers 0` does the same in a served hub). The portal always runs a block in place, since it answers the
+  (`--job-workers 0` does the same where Nova is served). The portal always runs a block in place, since it answers the
   patient from what the screen found (`Engine.jobs_inline`).
 - **To try an engine block on one machine**, `scripts/dev-engine.py` is a real engine for the webhook path: a small
   HTTP service that does a block's work with a local model through Ollama (`--model`, default `qwen3.5:4b`).
-  Start it, then serve the hub with `NOVA_ENGINE_WEBHOOK_URL=http://127.0.0.1:8215/hook`. A block's
+  Start it, then serve Nova with `NOVA_ENGINE_WEBHOOK_URL=http://127.0.0.1:8215/hook`. A block's
   `target` names a flow there (what the model is asked, and the shape of its answer); the pack's
   `post-claim-to-erp` has one built in, and `--flows` adds more. It posts nothing anywhere: it is for seeing an
   engine block queued, under way and done with a call that really takes time, not a back office.
@@ -973,7 +973,7 @@ people only.
 
 1. Propose a change: **Workflows → (workflow) → Edit workflow**, or `POST /api/workflows` with `{source, note}`.
    `POST /api/workflows/check` with `{source}` reports problems without proposing anything.
-   The hub checks it against the pack's roles, skills, actions and data classes, and lists every problem.
+   Nova checks it against the pack's roles, skills, actions and data classes, and lists every problem.
 2. A *different* person who is a policy owner approves it. The approver sees the diff and the **agent impact**: work
    agents may now do that they could not before.
 3. New runs use the new version. Runs already started finish on their own version.

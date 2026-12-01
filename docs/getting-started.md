@@ -13,14 +13,14 @@ git clone https://github.com/spectre-ns/nova.git
 cd nova
 python3 -m venv .venv
 . .venv/bin/activate
-pip install -e .            # the hub is the standard library, pymongo and pypdf
+pip install -e .            # Nova is the standard library, pymongo and pypdf
 ```
 
 That puts the `nova` command on your path. `python -m nova.cli` is the same command.
 
 ## 2. Start MongoDB
 
-The hub keeps everything in MongoDB, and writes in transactions, so the server must be a replica set. One node will
+Nova keeps everything in MongoDB, and writes in transactions, so the server must be a replica set. One node will
 do:
 
 ```sh
@@ -31,7 +31,7 @@ docker exec nova-mongo mongosh --quiet --eval \
 
 If the second command says the connection was refused, the server is still starting: run it again.
 
-The hub looks for `mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true` by default. To use another
+Nova looks for `mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true` by default. To use another
 server, set `NOVA_DATABASE` to its URI. The database is named `nova` unless the URI names one or
 `NOVA_DATABASE_NAME` does.
 
@@ -43,13 +43,13 @@ nova agents run --once      # the agents take what is theirs in the inbox, then 
 nova verify                 # check the track: its hash chain, seals and signatures
 ```
 
-`init` prints what it set up (13 members, 9 workflows). Each agent is given the hub's default model, a local model
+`init` prints what it set up (13 members, 9 workflows). Each agent is given Nova's default model, a local model
 through Ollama (`ollama/qwen3.5:4b`), written into its profile. If Ollama is not running, the agents pass their
 work to people, saying the model could not be reached. To try the demo with no model at all, set
 `NOVA_DEFAULT_MODEL=standin` before `init`: the agents then answer with **stand-ins**, fixed, deterministic
 answers that ship with the pack. `verify` should end with "chain, seals and signatures intact".
 
-The hub also writes a `state/` directory beside you. It holds the key that signs the track (`state/.secret`) and
+Nova also writes a `state/` directory beside you. It holds the key that signs the track (`state/.secret`) and
 the track's anchors. It is gitignored; do not commit it.
 
 ## 4. Open it
@@ -63,8 +63,8 @@ the signer's passphrase, as it does in use: someone who has set none (under Your
 someone who has set one gives it. `--agents` runs the
 agents in the same process, so they take new work as it appears.
 
-To sign as the demo's people the way a hub in use does (for a walkthrough or a recording), give them all one
-passphrase first. A member admin or policy owner sets it on the hub's computer; it is read from
+To sign as the demo's people the way a Nova install in use does (for a walkthrough or a recording), give them all one
+passphrase first. A member admin or policy owner sets it on the computer Nova runs on; it is read from
 `NOVA_PASSPHRASE`, or from stdin, never from the command's arguments:
 
 ```sh
@@ -73,7 +73,7 @@ nova member set-passphrase --every-person --as rana          # or name the peopl
 ```
 
 It is stored as any passphrase is (a salted scrypt hash), and the track says it was set, by whom, for each person,
-never what it is. Only a demo hub takes it: one `init` set up without `--demo` refuses it, and there each person sets
+never what it is. Only a demo install takes it: one `init` set up without `--demo` refuses it, and there each person sets
 their own (below). No page or API call sets one.
 
 Sign in as:
@@ -95,7 +95,7 @@ Things to try:
 
 ## 5. Try another practice
 
-The same core runs other kinds of practice. Each hub has its own database and its own state directory, so give a
+The same core runs other kinds of practice. Each Nova install has its own database and its own state directory, so give a
 second one both:
 
 ```sh
@@ -112,7 +112,7 @@ NOVA_DATABASE_NAME=devices nova --state state-devices init --pack medical-device
 At the device maker, an agent reads each complaint as it comes in (what happened, whether anyone was hurt, whether it
 may have to be reported) and drafts the adverse event reports a person decided to make, each due as its regulator's
 rule says. People make every decision the regulations put on a person, each signed: whether a complaint is reportable,
-each design review, the acceptance of residual risk, a lot's release, a recall. The hub sends nothing to a regulator.
+each design review, the acceptance of residual risk, a lot's release, a recall. Nova sends nothing to a regulator.
 [medical-device.md](medical-device.md) maps each clause to what does it.
 
 In the accounting office, a client's T1 is worked out line by line in code (the pack's `t1_calculate`, with the year's
@@ -125,10 +125,10 @@ cent, within a week, on the same card), so it counts once, on that line; one no 
 bookkeeping agent from what was read of it, never as money in and only on the client's own schedules. Each line on the
 return's page says how it was worked out and links the slip it came from; the agent writes the summary for the reviewer,
 never a figure. A return the calculation does not cover (another province, a property sold, foreign income) says what it
-left out and goes to a person. The CSV and PDF on the return are for keying into certified tax software: the hub files
+left out and goes to a person. The CSV and PDF on the return are for keying into certified tax software: Nova files
 nothing.
 
-A client the firm keeps books for has them in the hub: a chart of accounts copied from the firm's standard one when
+A client the firm keeps books for has them in Nova: a chart of accounts copied from the firm's standard one when
 their bookkeeping engagement is signed, and journal entries in their own series, posted final (a wrong one is
 reversed, never changed). A statement's lines, once placed, are the month's entries. Each month is closed on the first
 of the next: its statements gathered (the client asked on the portal for one still to come), its entries posted, each
@@ -168,11 +168,11 @@ Serve one by passing the same two settings to `serve`:
 NOVA_DATABASE_NAME=accounting nova --state state-accounting serve --dev --agents --port 8201
 ```
 
-`init --force` replaces the hub in the database it is pointed at. It **drops that database**. `--state` does not
+`init --force` replaces the Nova install in the database it is pointed at. It **drops that database**. `--state` does not
 choose the database; `NOVA_DATABASE` and `NOVA_DATABASE_NAME` do. The anchors of the track it drops are
-set aside in the state folder (`track.anchors.replaced-<time>`, kept, never deleted), and the new hub's start afresh.
+set aside in the state folder (`track.anchors.replaced-<time>`, kept, never deleted), and the new install's start afresh.
 Anchors that name nothing that database held (another database's, or one lost or replaced before) stay in force,
-`init` warns, and the new hub's Track page says the track does not verify until the file is moved aside.
+`init` warns, and the new install's Track page says the track does not verify until the file is moved aside.
 
 ## 6. Change an agent's model
 
@@ -180,7 +180,7 @@ An agent's profile names its model as `<backend>/<model>`:
 
 | Model | What answers |
 |---|---|
-| `ollama/<model>` | a local model through Ollama (`OLLAMA_URL`, default `http://localhost:11434`). A new agent is given `NOVA_DEFAULT_MODEL`, else `ollama/qwen3.5:4b`. Every call asks Ollama for a 32k-token window (`OLLAMA_NUM_CTX`), and asks it to refuse a prompt the window does not hold rather than cut it: that work goes to a person. The hub sets no temperature or other sampling, so each model answers with the settings it ships with: greedy decoding (temperature 0) makes a model that thinks repeat itself. A model thinks before it answers only with `OLLAMA_THINK=1`; its thinking is shown as it comes, folded under the agent's work in the record's History and under each answer in the chat, and a call whose thinking goes round in a loop is stopped |
+| `ollama/<model>` | a local model through Ollama (`OLLAMA_URL`, default `http://localhost:11434`). A new agent is given `NOVA_DEFAULT_MODEL`, else `ollama/qwen3.5:4b`. Every call asks Ollama for a 32k-token window (`OLLAMA_NUM_CTX`), and asks it to refuse a prompt the window does not hold rather than cut it: that work goes to a person. Nova sets no temperature or other sampling, so each model answers with the settings it ships with: greedy decoding (temperature 0) makes a model that thinks repeat itself. A model thinks before it answers only with `OLLAMA_THINK=1`; its thinking is shown as it comes, folded under the agent's work in the record's History and under each answer in the chat, and a call whose thinking goes round in a loop is stopped |
 | `standin` | the pack's fixed answers, with no model |
 | `litellm/<model>` | a model behind your LiteLLM proxy (`LITELLM_URL`, `LITELLM_API_KEY`) |
 | `anthropic/<model>` | Claude through the Anthropic API (`ANTHROPIC_API_KEY`). It sends data off the premises, so it is refused unless the server sets `NOVA_ALLOW_EXTERNAL_MODELS=1` and the practice's pack lists it for that agent ([packs.md](packs.md#models-off-the-premises-modelshosted)). It is sent words alone: a file stays on the premises, read here, and Claude is given the values read from it |
@@ -198,16 +198,16 @@ nova member approve-profile scribe-agent 2 --as dr-amara    # 2: the version the
 ```
 
 The agent's page under **Team** does the same in the browser. There the model is picked from a list of the models
-the hub can reach now: what Ollama has installed, what your LiteLLM proxy serves (when `LITELLM_URL` is set), Claude's
+Nova can reach now: what Ollama has installed, what your LiteLLM proxy serves (when `LITELLM_URL` is set), Claude's
 models (when models off the premises are allowed), and `standin`. The model for pictures, and the model that reads
 pictures, list only those that can see. A server that does not answer is named under the list.
 
 ## 7. Run it for real
 
-Outside `--dev`, people sign in with their member id and a passphrase, and the hub should get its signing key from
+Outside `--dev`, people sign in with their member id and a passphrase, and Nova should get its signing key from
 the environment (`NOVA_SECRET`), not from `state/.secret`.
 
-`deploy/docker-compose.yml` runs the hub with its MongoDB:
+`deploy/docker-compose.yml` runs Nova with its MongoDB:
 
 ```sh
 cp deploy/env.example deploy/.env      # then set NOVA_SECRET in it

@@ -30,7 +30,7 @@ metadata:
   labels: {{- include "ph.labels" . | nindent 4 }}
     app.kubernetes.io/component: hub
 spec:
-  replicas: 1             # one hub process per database
+  replicas: 1             # one Nova process per database
   strategy: { type: Recreate }
   selector:
     matchLabels: {{- include "ph.labels" . | nindent 6 }}
