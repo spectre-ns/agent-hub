@@ -118,8 +118,9 @@ class LocalRecordStore:
         # each reader sees it (``[("_", without any of them), (class, with only that class's)]``) and a stamp of the
         # type's classes; a search by someone who may not read a class looks only in the parts they may read
         self.parts_fn = lambda rec: ([], "")
-        # and this: the key of a type's records (T1), or None for a type whose records have none
-        self.key_fn = lambda rtype: None
+        # and this: the key of a type's records (T1), or None for a type whose records have none; the record too, for a
+        # type keyed from the record it points at (WEB, the code of its client)
+        self.key_fn = lambda rtype, rec=None: None
         # and this: a record's own number, for a type that numbers its records ([number]), and the type whose series
         # it is in (the one that numbers them: a type under it numbers in its series), kept beside it, unique there
         self.number_fn = lambda rtype, rec: None
@@ -144,7 +145,7 @@ class LocalRecordStore:
         key it keeps instead (a record moved to another type of its family, which shares its key and counter)."""
         rec = {**data, "resourceType": rtype, "id": data.get("id") or new_id()}
         rec["meta"] = {"versionId": "1", "lastUpdated": utcnow()}
-        code, kn = self.key_fn(rtype), None
+        code, kn = self.key_fn(rtype, rec), None
         if key:
             kn = int(key.rsplit("-", 1)[1])
             rec["meta"]["key"] = key
@@ -180,8 +181,8 @@ class LocalRecordStore:
         """Give a key to every record that has none (made before records had keys), in the order they were made (their
         first versions' times). Returns how many were keyed."""
         todo = []
-        for row in self.db.records.find({"key": None}, fields=["type", "id"]):
-            code = self.key_fn(row["type"])
+        for row in self.db.records.find({"key": None}, fields=["type", "id", "data"]):
+            code = self.key_fn(row["type"], row["data"])
             if code:
                 first = self.db.record_versions.find_one({"type": row["type"], "id": row["id"]}, sort="version",
                                                          fields=["at"])
@@ -204,15 +205,19 @@ class LocalRecordStore:
                 out[row["_id"]] = row["data"]
         return out
 
-    def update(self, rtype, rid, data):
+    def update(self, rtype, rid, data, *, key=None):
+        """Replace a record. It keeps its key, unless ``key`` gives it another (a record moved to the scope that
+        keys it otherwise), which is then its key from this version on."""
         with self.db:
             row = self.db.records.get(f"{rtype}/{rid}")
             if not row:
                 raise KeyError(f"{rtype}/{rid}")
             version = row["version"] + 1
+            kept = key or row.get("key")
             rec = {**data, "resourceType": rtype, "id": rid, "meta": {"versionId": str(version), "lastUpdated": utcnow(),
-                                                                      **({"key": row["key"]} if row.get("key") else {})}}
+                                                                      **({"key": kept} if kept else {})}}
             self.db.records.set(row["_id"], {"data": rec, "subject": self.subject_fn(rec), "version": version,
+                                             **({"key": key, "kn": int(key.rsplit("-", 1)[1])} if key else {}),
                                              **self._numbered(rtype, rec),
                                              "updated_at": rec["meta"]["lastUpdated"], **self._indexed(rec)})
             return rec

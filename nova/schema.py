@@ -12,6 +12,12 @@ answer that becomes a record, an engine calling the API.
                                   #   and digits, starting with a letter). Given when a record is made and never
                                   #   changed; work on the record shows it. None set: taken from the label (Result:
                                   #   RES). Once records carry it, the type keeps it, and no other type may take it.
+    # key = { from = "client.code" }   # or: a key taken from a record it points at, as a Client's code starts its
+                                  #   engagements' keys: WEB-1, WEB-2 (a client coded WEB), OPS-1 (one coded OPS). "from"
+                                  #   is a required reference field of the type, a dot, and the field of the record it
+                                  #   points at that holds the code (marked ``key_code = true`` there). A record that points at
+                                  #   another client is keyed anew in that write (WEB-2 becomes OPS-2), and its old key
+                                  #   still finds it. The types under it share the key
     [number]                      # optional: a number of its own the hub gives each record once, in a series with no
     field = "number"              #   gaps (a document number). A string field, not required: the hub writes it, and
                                   #   nobody else (no person, workflow or import) does
@@ -110,6 +116,11 @@ answer that becomes a record, an engine calling the API.
     # identifier = true           # what people name a record by (a string of one value: a document's number,
                                   #   SOP-014): [[SOP-014]] in a page's text links the record, the search box opens it.
                                   #   Not unique: of several, the one changed last that the reader may find
+    # key_code = true             # a required string of one value: the code that starts the keys of the records a type
+                                  #   keys ``from`` this one (WEB for WEB-12). One to eight capital letters and digits,
+                                  #   starting with a letter; no two records share one, and it is never a type's key or
+                                  #   the practice's code. Writing it claims it at once. It changes only while no record
+                                  #   is keyed by it
     # data_class = "clinical"     # a field of its own data class: only who may read that class sees it (on every
                                   #   page, list, export and history), only who may write it sets it. The type's class
                                   #   still says who sees the record exists, lists it and creates it.
@@ -403,7 +414,8 @@ class RecordType:
     base_map: dict = field(default_factory=dict)   # base field -> {"fields": [own field names]} or {"when": expr}
     title: str | None = None  # how a record of it is named: "{name}", "{start}[ {reason}]"
     short_title: str | None = None  # how it is named in navigation (tab title, crumbs, headings, tooltips); else title
-    key: str = ""  # the start of its records' keys (T1-12): set, or default_key(label)
+    key: str = ""  # the start of its records' keys (T1-12): set, or default_key(label); none when keyed ``key_from``
+    key_from: dict | None = None  # key = { from = "client.code" }: {field, path, code, target}: _check_key_from
     screens: dict = field(default_factory=dict)  # id -> {"id", "on": [ops], "tabs": [{"label", "fields": [names]}]}
     parent: str | None = None  # the path of a reference to its own type: its records form a tree
     part_of: dict | None = None  # {"field", "path", "target"}: the reference to the one record that owns it
@@ -471,6 +483,11 @@ class RecordType:
     def classed_fields(self) -> list[dict]:
         """The fields whose own data class differs from the type's: those some readers of the record do not see."""
         return [f for f in self.fields if f.get("data_class") and f["data_class"] != self.data_class]
+
+    @property
+    def code_field(self) -> dict | None:
+        """The field marked ``key_code``: the code that starts the keys of the records keyed from this one's."""
+        return next((f for f in self.fields if f.get("key_code")), None)
 
     @property
     def references(self) -> list[dict]:
@@ -545,7 +562,7 @@ KEYS = {
               "tones", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
               "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph",
-              "identifier", "agents", "people", "empty", "note"},
+              "identifier", "agents", "people", "empty", "note", "key_code"},
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
@@ -558,13 +575,14 @@ KEYS = {
     "navigator": {"tops", "hide"},
     "consent": {"kind", "date", "source", "withdrawn", "lasts"},
     "number": {"field", "pattern", "date", "when", "scope"},
+    "key": {"from"},
     "period": {"closed_by", "date", "scope"},
     "closing": {"through", "states", "scope"},
     "booking": {"marked", "overbook", "overbook_label", "overbook_reason", "overbook_priority", "request",
                 "request_inputs"},
 }
 FIELD_BOOLS = ("required", "list", "show", "advanced", "fact", "match", "live", "pin", "identifier", "agents",
-               "people", "note")
+               "people", "note", "key_code")
 # A key that is another table's word for what this one calls something else, and is nowhere near it in spelling: a
 # screen lists its ``fields``; a move ``asks`` for them.
 OTHER_WORD = {"transition": {"fields": "asks"}}
@@ -650,7 +668,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     if table is not None:
         problems += [f"{where}: {k} is said of the table, not of a column" for k in
                      ("path", "list", "data_class", "pin", "column", "min_rows", "max_rows", "live", "fact",
-                      "match", "advanced", "required_unless", "with", "from_file", "identifier")
+                      "match", "advanced", "required_unless", "with", "from_file", "identifier", "key_code")
                      if k in raw]
     scale = raw.get("scale")
     if typ == "decimal":
@@ -786,6 +804,10 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     if raw.get("identifier") is True and (typ != "string" or raw.get("list") or "*" in str(raw.get("path") or "")):
         problems.append(f"{where}: identifier is for a string field of one value: what people name a record by "
                         f"(a document's number, SOP-014)")
+    if raw.get("key_code") is True and (typ != "string" or raw.get("list") or "*" in str(raw.get("path") or "")
+                                        or raw.get("required") is not True):
+        problems.append(f"{where}: key_code is for a required string field of one value: the code that starts the "
+                        f"keys of the records a type keys from this one (WEB for WEB-12)")
     if raw.get("pin") is True and typ != "reference":
         problems.append(f"{where}: pin is for a reference field (it keeps the version of the record it points at)")
     elif raw.get("pin") is True and "*" in str(raw.get("path") or ""):
@@ -853,6 +875,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
          "roles": list(raw.get("roles") or []), "required_unless": unless or None, "pin": raw.get("pin") is True,
          "scale": scale if typ == "decimal" else None, "unit": unit or None, "from_file": raw.get("from_file") or None,
          "graph": dict(graph) if graph else None, "identifier": raw.get("identifier") is True,
+         "key_code": raw.get("key_code") is True,
          "agents": raw.get("agents") is True, "people": raw.get("people") is True,
          "empty": str(raw.get("empty") or "").strip() or None, "note": raw.get("note") is True}
     if typ == "decimal":  # its bounds, exactly
@@ -1290,13 +1313,21 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
                     ancestors=(parent.id, *parent.ancestors) if parent else (base.id,) if base else (),
                     base=base.id if base else None, doc=doc)
     if "key" in doc:
-        if isinstance(doc["key"], str) and TYPE_KEY.fullmatch(doc["key"]):
+        if isinstance(doc["key"], dict):
+            problems += _check_key_from(rt, doc["key"])
+        elif isinstance(doc["key"], str) and TYPE_KEY.fullmatch(doc["key"]):
             rt.key = doc["key"]
         else:
             problems.append(f"key: one to eight capital letters and digits, starting with a letter (T1, ENG), not "
-                            f"{doc['key']!r}")
-    if not rt.key:
+                            f"{doc['key']!r}; or a table saying where it comes from: key = {{ from = \"client.code\" }}")
+    if parent is not None and parent.key_from and "key" in doc and doc["key"] != parent.doc.get("key"):
+        problems.append(f"key: {parent.id} is keyed from {parent.doc['key']['from']}; a type under it shares that key "
+                        f"and sets none of its own")
+    if not rt.key and not rt.key_from:
         rt.key = default_key(label)
+    codes = [f["name"] for f in fields if f.get("key_code")]
+    if len(codes) > 1:
+        problems.append(f"field {codes[1]}: key_code: {codes[0]} is the code already; a type has one")
     if base is not None:
         rt.date = rt.date or base.date
         rt.subject = doc.get("subject", base.id == "Subject") is True
@@ -1401,6 +1432,32 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
     if problems:
         raise DefinitionError(problems)
     return rt
+
+
+def _check_key_from(rt: RecordType, raw: dict) -> list[str]:
+    """``key = { from = "client.code" }``: a record's key starts with the code of the record it points at, as a
+    client's code starts its engagements' keys (WEB-1, WEB-2; OPS-1). ``from`` is a required reference field of the
+    type, a dot, and the field of the record it points at that holds the code (``key_code = true`` there, which the
+    catalog checks: ``CatalogMixin._key_problems``). A record that points at another client is keyed anew in that
+    write and its old key still finds it. Sets ``rt.key_from`` when sound."""
+    out = _unknown("key", raw, "key")
+    said = raw.get("from")
+    name, _, code = said.partition(".") if isinstance(said, str) else ("", "", "")
+    word = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+    if not (word.fullmatch(name) and word.fullmatch(code)):
+        return out + ['key.from: name a reference field of this type and, after a dot, the field of the record it '
+                      'points at that holds the code, e.g. key = { from = "client.code" }']
+    f, why = _one_field(rt, name, "a reference to one record", ("reference",), "key.from")
+    if why:
+        return out + [why]
+    if not f.get("required"):
+        out.append(f"key.from: {name} is not required: a record with none could not be keyed")
+    if len(f["target"]) != 1 or f["target"][0] == "*":
+        out.append(f"key.from: {name} points at {' or '.join(f['target']) or 'nothing'}; it must point at one type, "
+                   f"whose {code} field holds the code")
+    if not out:
+        rt.key_from = {"field": f["name"], "path": f["path"], "code": code, "target": f["target"][0]}
+    return out
 
 
 def _check_workflow(rt: RecordType, w) -> list[str]:
@@ -2311,7 +2368,7 @@ NEVER_INHERITED = ("id", "label", "plural", "slug", "abstract")
 ADDED_KEYS = ("field", "check", "signature", "link", "unique", "screen")  # the parent's, then its own
 # A field it narrows keeps these as its parent's field has them.
 FIELD_STAYS = ("type", "path", "list", "data_class", "by", "pin", "note", "rel", "with", "live", "scale", "unit",
-               "required_unless", "columns", "from_file", "graph", "identifier", "people")
+               "required_unless", "columns", "from_file", "graph", "identifier", "people", "key_code")
 
 
 def parse_all(sources: dict[str, str]) -> dict[str, RecordType]:
@@ -2348,7 +2405,7 @@ def _merge(parent: RecordType, own: dict) -> tuple[dict, list[str]]:
     any, which ``_inherit`` reads the base fields of."""
     pdoc, problems = parent.doc, []
     out = {k: v for k, v in pdoc.items() if k not in NEVER_INHERITED and k not in ADDED_KEYS}
-    out["key"] = parent.key  # shared, unless it sets its own
+    out["key"] = pdoc["key"] if parent.key_from else parent.key  # shared, unless it sets its own
     for k, v in own.items():
         if k in FIXED_KEYS:
             if v != pdoc.get(k) and not (k in ("subject", "strict") and v == getattr(parent, k)):

@@ -176,6 +176,30 @@ that sets no key takes one from its label (`Engagement`: `ENG`). Once records ca
 change, another type taking it (even after this one is retired), or the practice's code as a key is refused. The
 key opens the record (`/T1-12`, the search box, `GET /api/keys/T1-12`, the MCP tool `find_by_key`).
 
+A record may be keyed by the record it belongs to instead. The type names a required reference to one type and the
+field of that type that holds the code:
+
+```toml
+# Engagement.toml                      # Client.toml
+key = { from = "client.code" }         [[field]]
+[[field]]                              name = "code"
+name = "client"                        required = true
+type = "reference"                     key_code = true
+target = "Client"
+required = true
+```
+
+A client coded `WEB` then has engagements keyed `WEB-1`, `WEB-2`, and one coded `OPS` has `OPS-1`: counted for each
+code, never reused. Every use of a key works as before (`/WEB-2`, the search box, `[[WEB-2]]`, `find_by_key`, lists,
+exports, the track). A code is one to eight capital letters and digits, starting with a letter. No two records share
+one, and it is never a key a type has (or had) or the practice's code; writing one claims it at once, so no type is
+given it later. A code may change only while no record is keyed by it (`WEB-1`); then it stays. A record that is
+moved to another client is keyed anew in that write (`OPS-2`; `record.rekeyed` on the track names both), and its old
+key still finds it. The types under such a type share its key (they set none of their own), so an audit and a review of
+one client are `WEB-1` and `WEB-2`; a record converted within the family keeps its key unless it also moves to another
+client. A type with no `from` is keyed exactly as above. A store of its own (a FHIR
+server) keys nothing from a record.
+
 A type whose records need a number of their own, in a series with no gaps (a document number), says so:
 
 ```toml
@@ -287,7 +311,8 @@ on records that exist (`new_record` is refused).
 
 **A family shares what makes a record one of a kind.**
 
-- **Its key and counter**, for the types that set no key of their own.
+- **Its key and counter**, for the types that set no key of their own (one keyed `from` a record shares that, and
+  keeps each code's counter, whichever type of the family a record is).
 - **Its number.** `[number]` is the top type's, so its series is too: a person and an organisation under `Party` take
   `P-001`, `P-002` from one count, and no two records of the family have the same number.
 - **Each unique key**, across the family of the type that set it: `unique = ["code"]` on `Party` holds between a

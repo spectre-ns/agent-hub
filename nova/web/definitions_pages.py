@@ -479,8 +479,8 @@ def doc_from_form(f: dict) -> dict:
         doc["order"] = int(s("t.order")) if re.fullmatch(r"-?\d{1,9}", s("t.order")) else s("t.order")
     keep = _json(_one(f, "t.keep"))
     for k, v in keep.items():
-        if not (isinstance(v, dict) or _aot(v)) and k not in TOP_FORM:
-            doc.setdefault(k, v)
+        if not (isinstance(v, dict) or _aot(v)) and k not in TOP_FORM or k == "key" and isinstance(v, dict):
+            doc.setdefault(k, v)  # a key taken from a record (key = { from = ... }) rides along: the box shows it
     fields = []
     for i in range(_count(f, "f.n")):
         p = f"f.{i}."
@@ -698,7 +698,7 @@ def locate(problem: str, doc: dict) -> str | None:
                   or repr(str(sc.get("id"))) in problem), None)
         return f"b-s{i}" if i is not None else None
     for k in ("id", "extends", "abstract", "label", "plural", "key", "summary", "data_class", "order"):
-        if problem.startswith(f"{k}:"):
+        if problem.startswith(f"{k}:") or k == "key" and problem.startswith("key.from:"):
             return f"b-{k}"
     if problem.startswith("part_of:"):
         return "b-owner"
@@ -722,7 +722,9 @@ def render_builder(doc: dict, *, did, types, classes, module_fields, problems, n
     if pofd is not None:
         tg = pofd.get("target")
         owner = tg if isinstance(tg, str) else (tg or [""])[0]
-    keep = {k: v for k, v in doc.items() if k not in TOP_FORM and not (k == "part_of" and pofd is not None)}
+    from_record = isinstance(doc.get("key"), dict)  # keyed from a record: its code starts each key
+    keep = {k: v for k, v in doc.items() if (k not in TOP_FORM or k == "key" and from_record)
+            and not (k == "part_of" and pofd is not None)}
     errs: dict = {}
     loose = []
     for p in problems:
@@ -801,11 +803,15 @@ def render_builder(doc: dict, *, did, types, classes, module_fields, problems, n
     form.append('<div class="fb-grid">' + idf
                 + text("b-label", "t.label", "Label", doc.get("label", ""), help_="What one record is called, e.g. Visit.")
                 + text("b-plural", "t.plural", "Plural", doc.get("plural", ""), help_="What several are called, e.g. Visits.")
-                + text("b-key", "t.key", "Key", doc.get("key", ""),
-                       extra=f' placeholder="{e(schema.default_key(str(doc.get("label") or "")))}" maxlength="8" '
-                             'pattern="[A-Za-z][A-Za-z0-9]{0,7}" autocapitalize="characters"',
-                       help_="Starts each of its records&#39; keys, as T1 starts T1-12: one to eight letters and digits. "
-                             "Left blank, it is taken from the label. Once records have it, it stays.")
+                + (text("b-key", "t.key_from", "Key", f"from {(doc['key'] or {}).get('from', '')}", extra=" readonly",
+                        help_="Each record is keyed by the code of the record it points at (WEB-12 for one whose "
+                              "client is coded WEB). Change it in the type&#39;s TOML.")
+                   if from_record else
+                   text("b-key", "t.key", "Key", doc.get("key", ""),
+                        extra=f' placeholder="{e(schema.default_key(str(doc.get("label") or "")))}" maxlength="8" '
+                              'pattern="[A-Za-z][A-Za-z0-9]{0,7}" autocapitalize="characters"',
+                        help_="Starts each of its records&#39; keys, as T1 starts T1-12: one to eight letters and "
+                              "digits. Left blank, it is taken from the label. Once records have it, it stays."))
                 + select("b-data_class", "t.data_class", "Data class", classes, doc.get("data_class", ""),
                          blank="Choose…", help_="Who may read and write its records.")
                 + text("b-order", "t.order", "Order", doc.get("order", ""), extra=' inputmode="numeric"',

@@ -574,7 +574,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 self._check_number_kept(rt, before, body)
             self._check_record(rt, {"resourceType": rtype, **body})
             key = (before.get("meta") or {}).get("key")
-            kept = key if kin and key and rt.key and key.rsplit("-", 1)[0] == rt.key else None
+            code = self.scope_code(rt, body) if rt.key_from else rt.key
+            kept = key if kin and key and code and key.rsplit("-", 1)[0] == code else None
+            if rt.key_from and not into and not kept:  # keyed anew, by the record it now points at
+                self._scoped_key(rt, body)
             self.db.records.delete({"_id": ref})  # first: what the new record keeps (its id, key, number) is free
             if not into:
                 self._check_id_free(rt, new_id)
@@ -870,12 +873,33 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if hasattr(self.records, "number_fn"):
             self.records.number_fn = self._numbered
         self._indexed_types: dict[str, str] = {}
-        self._keys: dict[str, str] = {}  # record ref -> its key: a key never changes, so it is kept once read
+        self._keys: dict[str, str] = {}  # record ref -> its key, once read: only a type's own, which never changes
 
-    def _type_key(self, rtype: str) -> str | None:
-        """The key of a type's records (T1), for the record store to number them by."""
+    def _type_key(self, rtype: str, rec: dict | None = None) -> str | None:
+        """The key of a type's records (T1), for the record store to number them by: the type's own, or for a type
+        keyed from a record (``key = { from = ... }``) the code of the record ``rec`` points at (WEB). None: the type
+        keys none, or ``rec`` points at no record that has a code."""
         rt = self.record_type_for_reading(rtype)
-        return rt.key if rt is not None else None
+        if rt is None:
+            return None
+        return (self.scope_code(rt, rec) if rec else None) if rt.key_from else rt.key
+
+    def scope_code(self, rt: schema.RecordType, rec: dict) -> str | None:
+        """The code of the record a type keyed from one (``key = { from = "client.code" }``) points at, as ``rec``
+        names it: what starts its key. None: it points at no record, or the record holds no code."""
+        ref = self.resolve_ref(schema.ref_of(schema.first(rec, rt.key_from["path"])))
+        scope = self.records.read(*ref.split("/", 1)) if ref else None
+        srt = self.record_type_for_reading(ref.split("/", 1)[0]) if ref else None
+        field = srt.code_field if srt is not None else None
+        code = schema.first(scope, field["path"]) if scope and field else None
+        return code if isinstance(code, str) and code else None
+
+    def _scoped_key(self, rt: schema.RecordType, rec: dict) -> None:
+        """A record of a type keyed from a record is refused when the one it points at holds no code to key it by."""
+        if rt.key_from and not self.scope_code(rt, rec):
+            f = rt.field(rt.key_from["field"])
+            raise Invalid(f"{f['label']} has no code yet, so a {rt.label.lower()} cannot be keyed by it: give it one "
+                          f"first", [f"{f['label']}: it has no code to key a {rt.label.lower()} by"])
 
     def _number_of(self, rtype: str, rec: dict) -> str | None:
         """A record's own number ([number]: INV-2026-0012), or None: its type numbers none, or it has none yet."""
@@ -935,7 +959,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if key is None:
             row = self.db.records.find_one({"_id": ref}, fields=["key"])
             key = (row or {}).get("key")
-            if key:
+            rt = self.record_type_for_reading(ref.split("/", 1)[0]) if key else None
+            if key and rt is not None and not rt.key_from:  # a key from a record changes when it moves to another
                 if len(self._keys) > 50000:
                     self._keys.clear()
                 self._keys[ref] = key
@@ -961,26 +986,30 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         for good, even once the type is retired."""
         out = {k: "" for k in (str(i)[4:] for i in self.db.counters.distinct("_id") if str(i).startswith("key:"))}
         for rt in self.record_types().values():
-            out[rt.key] = rt.label
+            if rt.key:  # none: its keys are its scope records' codes, which are claimed with them
+                out[rt.key] = rt.label
         return out
 
     def find_key(self, member: dict | None, text: str) -> dict | None:
         """What a key names, for a member who may see it: ``{"key", "ref"}`` for a record (T1-12, in any case, with
-        or without spaces around it; the key a record had before it was converted into another type finds the record
-        it became), ``{"key", "ref", "number"}`` for a record by its own number (``[number]``: INV-2026-0012),
+        or without spaces around it; the key a record had before it was converted into another type, or moved to
+        another scope that keys it otherwise, finds the record it became), ``{"key", "ref", "number"}`` for a record by its own number (``[number]``: INV-2026-0012),
         ``{"key", "item"}`` for work on no record by the practice's code and its number (HFM-40). None: the text names
         nothing, or the member may not see what it names (told no more than that nothing has it). ``member`` None: the
         hub's own lookup, unchecked."""
         m = KEY_TEXT.fullmatch(text or "")
         if m:
             asked = key = f"{m.group(1).upper()}-{int(m.group(2))}"
-            for _ in range(8):  # converted, and converted again: each conversion names the key it gave
+            seen = set()
+            while key not in seen and len(seen) < 64:  # converted or moved, and again: each names the key it gave
+                seen.add(key)
                 row = self.db.records.find_one({"key": key}, fields=["_id"])
                 if row:
                     if not self._may_find(member, row["_id"].split("/", 1)[0]):
                         return None
                     return {"key": key, "ref": row["_id"], **({"was": asked} if key != asked else {})}
-                ev = self.db.events.find_one({"action": "record.converted", "data.from_key": key}, sort=[("seq", -1)])
+                ev = self.db.events.find_one({"action": {"$in": ["record.converted", "record.rekeyed"]},
+                                              "data.from_key": key}, sort=[("seq", -1)])
                 if not ev or not (ev.get("data") or {}).get("key"):
                     break
                 key = ev["data"]["key"]
@@ -4243,6 +4272,50 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if problems:
             raise Invalid(f"the {rt.label.lower()} is not unique", problems)
 
+    def _check_key_code(self, rt: schema.RecordType, rec: dict, before: dict | None = None) -> None:
+        """The code a record holds in a field marked ``key_code`` (``WEB``: it starts the keys of the records keyed
+        from it) is one to eight capital letters and digits, starting with a letter; no two records share one, and it
+        is never a type's key (one a type has or had) nor the practice's code. Writing one claims it at once (the
+        counter ``key:WEB``, at 0, which ``type_keys`` lists), in the write's own transaction, and gives up the code it
+        replaces. It changes only while no record is keyed by it: once one is (``WEB-1``), it stays. Records carried
+        over by a pack upgrade are taken as they were."""
+        f = rt.code_field
+        code = schema.first(rec, f["path"]) if f else None
+        if not isinstance(code, str) or not code:
+            return
+        old = schema.first(before, f["path"]) if before else None
+        if code == old:
+            if not self.db.counters.exists({"_id": f"key:{code}"}):  # a field made a code later: claimed at its next write
+                self.db.counters.update({"_id": f"key:{code}"}, {"$setOnInsert": {"n": 0}}, upsert=True)
+            return
+        if not getattr(self, "_upgrading", False):
+            problems, label = [], f["label"]
+            held = self.db.counters.get(f"key:{old}") if old else None
+            if held and held.get("n"):
+                problems.append(f"{label}: records are keyed {old} ({old}-1, {old}-2...), so it stays {old}")
+            elif not schema.TYPE_KEY.fullmatch(code):
+                problems.append(f"{label}: one to eight capital letters and digits, starting with a letter "
+                                f"(WEB, OPS2), not {code!r}")
+            elif code == self.practice_code():
+                problems.append(f"{label}: {code} is the practice's code, which begins the key of work on no record "
+                                f"({code}-12); choose another")
+            else:
+                other = self.code_holder(code, skip=f"{rt.id}/{rec['id']}" if rec.get("id") else None)
+                typed = next((o for o in self.record_types().values() if o.key == code), None)
+                used = self.db.counters.get(f"key:{code}")
+                if other:
+                    problems.append(f"{label}: {other[0]} already has the code {code}")
+                elif typed:
+                    problems.append(f"{label}: {code} is the key of {typed.label} records ({code}-12); choose another")
+                elif used and used.get("n"):
+                    problems.append(f"{label}: {code} already starts the keys of other records ({code}-1...); "
+                                    f"choose another")
+            if problems:
+                raise Invalid(f"the {rt.label.lower()} cannot have that code", problems)
+        self.db.counters.update({"_id": f"key:{code}"}, {"$setOnInsert": {"n": 0}}, upsert=True)
+        if old:
+            self.db.counters.delete({"_id": f"key:{old}", "n": 0})
+
     def _unique_home(self, rt, key) -> str:
         """The type that names the unique key ``key`` first (the top of the chain that has it)."""
         return next((t for t in (*reversed(rt.ancestors), rt.id)
@@ -4774,7 +4847,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         ref = f"{rt.id}/{rec['id']}"
         names = set(self.names_of(rt, rec))
         if version > 1:
-            if not rt.number and not any(f.get("identifier") for f in rt.fields):
+            if not rt.number and not rt.key_from and not any(f.get("identifier") for f in rt.fields):
                 return  # its key stays what it was given
             prev = self.db.record_versions.get(f"{ref}@{version - 1}")
             before = set(self.names_of(rt, (prev or {}).get("data") or {}))
@@ -4873,6 +4946,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self._check_part_lock(rt, None, data, member, run_id)
             self._check_period(rt, None, {"resourceType": rtype, **data})
             self._check_unique(rt, {"resourceType": rtype, **data})
+            self._check_key_code(rt, {"resourceType": rtype, **data})
+            self._scoped_key(rt, data)
             if data.get("id"):
                 self._check_id_free(rt, str(data["id"]))
             clashes = self._check_clashes(rt, {"resourceType": rtype, **data}, member, over)
@@ -5041,6 +5116,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self._check_part_lock(rt, before, after, member, run_id)
             self._check_period(rt, before, after)
             self._check_unique(rt, after, before)
+            self._check_key_code(rt, after, before)
+            rekey = self._rekeyed(rt, before, after)
             if rt.is_a("Booking") and held != now_held:  # only a change of time, members or state can make a clash
                 clashes = self._check_clashes(rt, after, member, over)
             if authors:
@@ -5053,7 +5130,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 # a workflow's write that changes nothing writes nothing; nor does a person's to a locked record (a
                 # new version there would only leave the signatures on it not covering it), a note with it or not
                 return self.redact(member, before)
-            rec = self.records.update(rtype, rid, after)  # a store replaces the record: store what was validated
+            # a store replaces the record: store what was validated
+            rec = self.records.update(rtype, rid, after, **({"key": rekey[1]} if rekey else {}))
+            if rekey:  # before its version is written: [[WEB-12]] in other records' text then finds it by its old key
+                self.track.append(member, "record.rekeyed", ref, cause=cause, run_id=run_id,
+                                  data={"from_key": rekey[0], "key": rekey[1],
+                                        "from_scope": rekey[2], "scope": rekey[3]})
             for blob in named:
                 self.db.note_file(blob, records=ref)
             note = comment.strip()[:500] if comment and comment.strip() else None
@@ -5079,6 +5161,25 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self.restrictions.reset()
             self.credentials_within_reach(member, "a directive changed")
         return self.redact(member, rec)
+
+    def _rekeyed(self, rt: schema.RecordType, before: dict, after: dict) -> tuple[str, str, str | None, str] | None:
+        """A record of a type keyed from a record (``key = { from = ... }``) that now points at another one is keyed
+        anew by that one's code, the next number of its counter, taken in this write's transaction (a write undone
+        gives it back): ``(its key, its new key, the scope it left, the scope it is in)``. None: it keeps its key. The
+        old key still finds it (``find_key``, by the ``record.rekeyed`` event this write puts on the track)."""
+        if not rt.key_from or getattr(self, "_upgrading", False):
+            return None
+        path = rt.key_from["path"]
+        was = self.resolve_ref(schema.ref_of(schema.first(before, path)))
+        now = self.resolve_ref(schema.ref_of(schema.first(after, path)))
+        key = (before.get("meta") or {}).get("key")
+        if was == now or not key:
+            return None
+        self._scoped_key(rt, after)
+        code = self.scope_code(rt, after)
+        if key.rsplit("-", 1)[0] == code:
+            return None
+        return key, f"{code}-{self.db.next_seq(f'key:{code}')}", was, now
 
     def stamped(self, rt, t: dict, rec: dict, mover: dict, at: datetime | None = None) -> dict:
         """The record as the move ``t`` stamps it (``stamp``): a member field set to who made the move (none, when no

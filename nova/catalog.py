@@ -600,8 +600,12 @@ class CatalogMixin:
     def _key_problems(self, rt: schema.RecordType) -> list[str]:
         """A type's key is its own for good: no other type has it or ever gave it to its records, its own records keep
         the one they were given (a type that sets none takes one from its label, and a new label would change it),
-        and it is not the practice's code (which begins the key of work on no record)."""
+        and it is not the practice's code (which begins the key of work on no record), nor a code a record gave
+        (``key_code``). A type keyed from a record (``key = { from = ... }``) has no key of its own: the record it
+        points at must hold a code, and what its records were keyed by stays what they are keyed by."""
         rts = self.record_types()
+        if rt.key_from:
+            return self._key_from_problems(rt)
         mine_up = {rt.id, *rt.ancestors}
 
         def kin(o):  # a type under one with this key, as rt is: the two share it, and its counter
@@ -624,7 +628,50 @@ class CatalogMixin:
         if rt.key == self.practice_code():
             return [f"key: {rt.key} is the practice's code, which begins the key of work on no record "
                     f"({rt.key}-12); give this type another key (key = \"...\")"]
+        holder = self.code_holder(rt.key)
+        if holder:
+            return [f"key: {rt.key} is the code of {holder[0]}, which starts the keys of the records it scopes "
+                    f"({rt.key}-1); give this type another key (key = \"...\")"]
         return []
+
+    def code_holder(self, code: str, skip: str | None = None) -> tuple[str, str] | None:
+        """The record that holds ``code`` in a field marked ``key_code``: ``("the client Acme", "Client/7f3a")``, or
+        None. ``skip``: a record's own ref, which is never its own holder."""
+        for t, o in self.record_types().items():
+            f = o.code_field
+            if f is None:
+                continue
+            for row in self.db.records.find({"type": t, f"data.{f['path']}": code}, limit=2, fields=["data"]):
+                ref = f"{t}/{row['data']['id']}"
+                if ref != skip:
+                    return f"the {o.label.lower()} {self.title(row['data'])}", ref
+        return None
+
+    def _key_from_problems(self, rt: schema.RecordType) -> list[str]:
+        """What a type keyed from a record (``key = { from = "client.code" }``) needs of the type it points at: the
+        field that holds the code, marked ``key_code``. Records it keyed before stay keyed as they were: a type is
+        not switched from a key of its own (or the reverse) once its records carry one."""
+        kf, out = rt.key_from, []
+        target = rt if kf["target"] == rt.id else self.record_type(kf["target"])
+        if target is None:
+            return out  # check_type says there is no such type
+        code = target.field(kf["code"])
+        if code is None:
+            near = [x["name"] for x in target.fields if x.get("key_code")]
+            out.append(f"key.from: {target.label} has no field {kf['code']!r}, the one that holds the code"
+                       + (f' (did you mean "{near[0]}"?)' if near else ""))
+        elif not code.get("key_code"):
+            out.append(f"key.from: {target.label}'s {kf['code']} is not marked key_code = true: say which field holds "
+                       f"the code that starts a key")
+        mine = self.db.records.find_one({"type": rt.id, "key": {"$type": "string"}}, fields=["key", "data"])
+        if mine and not out:
+            ref = self.resolve_ref(schema.ref_of(schema.first(mine["data"], kf["path"])))
+            scope = self.records.read(*ref.split("/", 1)) if ref else None
+            now = schema.first(scope, target.field(kf["code"])["path"]) if scope else None
+            if now and mine["key"].rsplit("-", 1)[0] != now:
+                out.append(f"key.from: its records are keyed {mine['key'].rsplit('-', 1)[0]} ({mine['key']}), not by "
+                           f"the code of the {target.label.lower()} they point at: a type keeps how its records are keyed")
+        return out
 
     def check_type(self, rt: schema.RecordType) -> list[str]:
         problems = []
@@ -674,6 +721,10 @@ class CatalogMixin:
         if rt.number and not hasattr(self.records, "number_fn"):
             problems.append("number: this practice keeps its records in a store of their own (a FHIR server), which "
                             "numbers nothing: a type numbers its records ([number]) only in Nova's own store")
+        if rt.key_from and not hasattr(self.records, "key_fn"):
+            problems.append("key: this practice keeps its records in a store of their own (a FHIR server), which keys "
+                            "nothing from another record: a type is keyed from one (key = { from = ... }) only in "
+                            "Nova's own store")
         if rt.extends and rt.extends not in schema.bases():
             problems += self._chain_problems(rt)
         problems += self._descendant_problems(rt)

@@ -17,7 +17,10 @@ The same in every collection:
 * Numbers in order come from ``store.next_seq(name)``: ``outbox.id`` ("outbox"), ``items.n`` ("items"), an
   import's number (``importer.run``, "imports"; named by its ``records.imported`` event) and a
   record's key, ``records.key`` (T1-12: its type's key and ``records.kn``, its number within that key, counted as
-  "key:<type key>" and never reset; a type under another without a key of its own shares its parent's), and a
+  "key:<type key>" and never reset; a type under another without a key of its own shares its parent's; a type keyed
+  from a record, ``key = { from = ... }``, counts "key:<the code that record holds>", claimed, at 0, when the code is
+  written, and the key a record was given by one scope it loses on moving to another is named by a
+  ``record.rekeyed`` event, ``data.from_key``), and a
   record's own number (``records.number``, for a type with ``[number]``), counted per series as
   "number:<type>:<series>" (``schema.number_series``), the type being the one that numbers (``records.number_of``:
   the types under it number in its series).
@@ -163,7 +166,8 @@ INDEXES = {
     "items": ["status", "run_id", ("assignee", "status"), "n"],
     "thoughts": [("run_id", "step_id")],
     "events": [{"fields": ["hash"], "unique": True}, "run_id", ("subject", "action"), ("action", "seq"), "actor",
-               ("action", "data.refs"), ("data.refs_sha256", "actor"), ("data.subject", "actor")],
+               ("action", "data.refs"), ("data.refs_sha256", "actor"), ("data.subject", "actor"),
+               ("action", "data.from_key")],   # the key a record had before it was converted or moved: find_key
     "outbox": ["status", "channel"],
     "sessions": ["member"],
     "setup_codes": ["member"],

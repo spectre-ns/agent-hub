@@ -14950,3 +14950,299 @@ def test_a_message_goes_to_the_address_a_field_in_a_list_holds(hub):
         {"system": "phone", "value": "+1 902 555 0111"}]})
     with pytest.raises(ValueError, match="Cove Trust has no email address on record"):
         hub.message_address(f"Lender/{none['id']}", "email")
+
+
+# ------------------------------------------------------------------------- a key from a scope record (A1)
+CLIENT_CODED = '''id = "Client"
+label = "Client"
+data_class = "clinical"
+title = "{name}"
+[[field]]
+name = "name"
+required = true
+[[field]]
+name = "code"
+label = "Code"
+required = true
+key_code = true
+'''
+ENGAGEMENT = '''id = "Engagement"
+label = "Engagement"
+abstract = true
+data_class = "clinical"
+key = { from = "client.code" }
+title = "{name}"
+[[field]]
+name = "name"
+required = true
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = "Client"
+required = true
+[[field]]
+name = "notes"
+type = "markdown"
+'''
+AUDIT = 'id = "Audit"\nextends = "Engagement"\n'
+REVIEW = 'id = "Review"\nextends = "Engagement"\n'
+
+
+def _keyed(hub):
+    """Clients coded WEB and OPS, and the engagement types keyed from their client's code."""
+    for src in (CLIENT_CODED, ENGAGEMENT, AUDIT, REVIEW):
+        _in_force(hub, src)
+    amara = M(hub, "dr-amara")
+    web = hub.create_record(amara, "Client", {"name": "Acme", "code": "WEB"})
+    ops = hub.create_record(amara, "Client", {"name": "Bolt", "code": "OPS"})
+    return amara, f"Client/{web['id']}", f"Client/{ops['id']}"
+
+
+def _engage(hub, who, kind, client, name="Year end"):
+    return hub.create_record(who, kind, {"name": name, "client": {"reference": client}})
+
+
+def test_a_record_is_keyed_by_the_code_of_the_record_it_points_at(hub):
+    """Rule: a type that says ``key = { from = "client.code" }`` keys each record with the code the record its
+    reference points at holds (WEB-1, WEB-2; OPS-1), counted for each code and never reused. Every way a key is
+    used finds it as one of a type's own: its address, ``find_key``, the lists and the search, the track. A type with
+    a key of its own is keyed as before."""
+    from nova import mcp
+    from nova.web.server import App, Redirect
+    amara, web, ops = _keyed(hub)
+    one, two, three = (_engage(hub, amara, "Audit", c) for c in (web, web, ops))
+    assert [r["meta"]["key"] for r in (one, two, three)] == ["WEB-1", "WEB-2", "OPS-1"]
+    assert hub.record_type("Audit").key == "" and hub.record_type("Audit").key_from["field"] == "client"
+    assert hub.key_of(f"Audit/{two['id']}") == "WEB-2" and hub.db.records.get(f"Audit/{two['id']}")["key"] == "WEB-2"
+    assert hub.find_key(amara, " web-2 ") == {"key": "WEB-2", "ref": f"Audit/{two['id']}"}
+    with pytest.raises(Redirect) as e:  # its own address, /WEB-2
+        App(hub, dev=False).page_key({"me": amara}, "WEB-2")
+    assert e.value.to.endswith(two["id"])
+    assert mcp.call_tool(hub, "core", amara, "find_by_key", {"key": "OPS-1"})["structuredContent"]["ref"] == \
+        f"Audit/{three['id']}"
+    assert {r["meta"]["key"] for r in hub.search_records(amara, "Engagement", limit=None)} == \
+        {"WEB-1", "WEB-2", "OPS-1"}
+    (made,) = [e for e in hub.db.events.find({"action": "record.created", "subject": f"Audit/{three['id']}"})]
+    assert made["data"]["key"] == "OPS-1"
+    assert hub.db.counters.get("key:WEB")["n"] == 2 and hub.db.counters.get("key:OPS")["n"] == 1
+    patient = hub.db.records.find_one({"type": "Patient"})  # a type with a key of its own keeps it
+    assert patient["key"].startswith(hub.record_type("Patient").key + "-")
+
+
+def test_a_code_is_one_to_eight_capital_letters_and_digits_starting_with_a_letter(hub):
+    """Rule: a code (a field marked ``key_code``) is one to eight capital letters and digits, starting with a letter,
+    as a key can be written and found; anything else is refused with the reason, and nothing is written."""
+    _keyed(hub)
+    amara = M(hub, "dr-amara")
+    for bad in ("web", "Web", "1AB", "WEB-1", "TOOLONG123", "W B"):
+        with pytest.raises(Invalid, match="the client cannot have that code") as e:
+            hub.create_record(amara, "Client", {"name": "Bad", "code": bad})
+        assert e.value.problems == [f"Code: one to eight capital letters and digits, starting with a letter "
+                                    f"(WEB, OPS2), not {bad!r}"]
+    assert hub.db.records.count({"type": "Client"}) == 2 and not hub.db.counters.exists({"_id": "key:web"})
+
+
+def test_no_two_records_share_a_code_and_it_is_never_a_key_a_type_has_or_the_practices(hub):
+    """Rule: a code is unique across records; it is never a key a type has (or had: a key once given to records stays
+    its type's) nor the practice's code, which begins the key of work on no record. Each is refused in words."""
+    amara, web, ops = _keyed(hub)
+    with pytest.raises(Invalid) as e:
+        hub.create_record(amara, "Client", {"name": "Acme again", "code": "WEB"})
+    assert e.value.problems == ["Code: the client Acme already has the code WEB"]
+    patients = hub.record_type("Patient").key
+    with pytest.raises(Invalid) as e:
+        hub.create_record(amara, "Client", {"name": "Care", "code": patients})
+    assert e.value.problems == [f"Code: {patients} is the key of Patient records ({patients}-12); choose another"]
+    with pytest.raises(Invalid) as e:
+        hub.update_record(amara, ops, {"code": hub.practice_code()})
+    code = hub.practice_code()
+    assert e.value.problems == [f"Code: {code} is the practice's code, which begins the key of work on no record "
+                                f"({code}-12); choose another"]
+    hub.update_record(amara, ops, {"name": "Bolt Ltd"})  # a write that leaves the code alone is no change of it
+    assert hub.records.read("Client", ops.split("/")[1])["code"] == "OPS"
+
+
+def test_writing_a_code_claims_it_at_once_so_no_type_takes_it_and_a_changed_one_is_given_up(hub):
+    """Rule: writing a code claims the counter ``key:<code>`` in the same transaction, so ``type_keys`` lists it at
+    once (no type is then given it, nor the practice as its code); a code replaced while no record is keyed by it is
+    given up, and a write that fails claims nothing."""
+    amara, web, ops = _keyed(hub)
+    assert hub.type_keys()["WEB"] == "" and hub.db.counters.get("key:WEB")["n"] == 0
+    with pytest.raises(Invalid) as e:
+        _in_force(hub, 'id = "Webpage"\nlabel = "Webpage"\nkey = "WEB"\ndata_class = "clinical"\n'
+                       '[[field]]\nname = "title"\n')
+    assert any("key: WEB is the code of the client Acme, which starts the keys of the records it scopes (WEB-1)" in p
+               for p in e.value.problems), e.value.problems
+    with pytest.raises(Invalid, match="code: WEB is the key of"):
+        hub.set_practice(M(hub, "rana"), {"code": "WEB"})
+    hub.update_record(amara, web, {"code": "WEB2"})
+    assert "WEB2" in hub.type_keys() and "WEB" not in hub.type_keys() and not hub.db.counters.exists({"_id": "key:WEB"})
+    with pytest.raises(Invalid):
+        hub.create_record(amara, "Client", {"name": "Failed", "code": "NEW1", "id": hub.records.read(
+            "Client", ops.split("/")[1])["id"]})
+    assert "NEW1" not in hub.type_keys()
+
+
+def test_a_code_changes_only_while_no_record_is_keyed_by_it(hub):
+    """Rule: a code may change until a record is keyed by it (WEB-1); from then on it stays, as a type's key stays
+    with its records. The client's other fields change as ever."""
+    amara, web, ops = _keyed(hub)
+    hub.update_record(amara, web, {"code": "SITE"})  # nothing keyed yet
+    _engage(hub, amara, "Audit", web)
+    with pytest.raises(Invalid) as e:
+        hub.update_record(amara, web, {"code": "WEB"})
+    assert e.value.problems == ["Code: records are keyed SITE (SITE-1, SITE-2...), so it stays SITE"]
+    hub.update_record(amara, web, {"name": "Acme Ltd", "code": "SITE"})
+    assert hub.records.read("Client", web.split("/")[1])["name"] == "Acme Ltd"
+    assert hub.type_keys()["SITE"] == ""
+
+
+def test_a_record_moved_to_another_scope_is_keyed_anew_and_its_old_key_still_finds_it(hub):
+    """Rule: a record that points at another scope record is given a new key, by that one's code, in the same write
+    (``record.rekeyed`` on the track names both); its old key finds it still, through every key it had, and a
+    ``[[...]]`` naming the old key links it. A write that leaves its scope alone keeps its key, and a key is read fresh."""
+    amara, web, ops = _keyed(hub)
+    one = _engage(hub, amara, "Audit", web)
+    ref = f"Audit/{one['id']}"
+    note = hub.create_record(amara, "Review", {"name": "Notes", "client": {"reference": ops},
+                                               "notes": "Follows [[WEB-1]]"})
+    assert hub.key_of(ref) == "WEB-1" and ("mentions", ref) in hub.mention_links(hub.record_type("Review"), note)
+    hub.update_record(amara, ref, {"name": "Year end 2026"})
+    assert hub.key_of(ref) == "WEB-1"
+    moved = hub.update_record(amara, ref, {"client": {"reference": ops}})
+    assert moved["meta"]["key"] == "OPS-2" and hub.key_of(ref) == "OPS-2"  # OPS-1 is the review's
+    assert hub.db.records.get(ref)["key"] == "OPS-2" and hub.db.records.get(ref)["kn"] == 2
+    (ev,) = hub.db.events.find({"action": "record.rekeyed"})
+    assert (ev["subject"], ev["actor"]) == (ref, "dr-amara")
+    assert (ev["data"]["from_key"], ev["data"]["key"], ev["data"]["from_scope"], ev["data"]["scope"]) == \
+        ("WEB-1", "OPS-2", web, ops)
+    assert hub.find_key(amara, "WEB-1") == {"key": "OPS-2", "ref": ref, "was": "WEB-1"}
+    assert hub.find_key(None, "ops-2")["ref"] == ref
+    assert [v["data"]["meta"]["key"] for v in hub.db.record_versions.find({"type": "Audit"}, sort="version")] == \
+        ["WEB-1", "WEB-1", "OPS-2"]
+    assert ("mentions", ref) in hub.mention_links(hub.record_type("Review"), hub.records.read("Review", note["id"]))
+    hub.update_record(amara, ref, {"client": {"reference": web}})  # and back: a new key, never the old one again
+    assert hub.key_of(ref) == "WEB-2"
+    assert hub.find_key(amara, "WEB-1") == {"key": "WEB-2", "ref": ref, "was": "WEB-1"}
+    assert hub.find_key(amara, "OPS-2")["key"] == "WEB-2"
+    assert hub.db.events.count({"action": "record.rekeyed"}) == 2 and hub.track.verify()["ok"]
+    hub.add_member(M(hub, "rana"), {"id": "kim", "kind": "person", "name": "Kim Lee", "roles": []})
+    assert hub.find_key(M(hub, "kim"), "WEB-1") is None, "a member who may not read it is told no more than that"
+
+
+def test_a_move_that_fails_gives_back_the_key_it_would_have_taken(hub, monkeypatch):
+    """Rule: the key a move to another scope takes is counted in that write's transaction: a write that fails after it
+    leaves the counter, the record and its key as they were, and nothing on the track."""
+    amara, web, ops = _keyed(hub)
+    one = _engage(hub, amara, "Audit", web)
+    ref = f"Audit/{one['id']}"
+    with pytest.raises(Invalid):  # the other client is not a record: nothing is written, no key is counted
+        hub.update_record(amara, ref, {"client": {"reference": "Client/nobody"}})
+    real = hub._write_version
+
+    def fails(*a, **k):
+        raise Invalid("a write that fails after its key was taken")
+    monkeypatch.setattr(hub, "_write_version", fails)
+    with pytest.raises(Invalid, match="after its key was taken"):
+        hub.update_record(amara, ref, {"client": {"reference": ops}})
+    monkeypatch.setattr(hub, "_write_version", real)
+    assert hub.key_of(ref) == "WEB-1" and hub.db.records.get(ref)["key"] == "WEB-1"
+    assert hub.db.counters.get("key:OPS")["n"] == 0 and not hub.db.events.exists({"action": "record.rekeyed"})
+    hub.update_record(amara, ref, {"client": {"reference": ops}})
+    assert hub.key_of(ref) == "OPS-1", "the first number of that code: the failed write took none"
+
+
+def test_a_family_shares_the_scoped_key_and_a_record_converted_within_it_keeps_its_key(hub):
+    """Rule: the types under one keyed from a record share that key and each code's counter (an audit and a review of
+    one client are WEB-1 and WEB-2); a record converted into another type of its family keeps its key, and is given
+    the new one when it also points at another client, its old key finding it."""
+    amara, web, ops = _keyed(hub)
+    audit, review = _engage(hub, amara, "Audit", web), _engage(hub, amara, "Review", web)
+    assert (audit["meta"]["key"], review["meta"]["key"]) == ("WEB-1", "WEB-2")
+    body = {k: v for k, v in audit.items() if k not in ("resourceType", "id", "meta")}
+    made = hub.convert_record(amara, f"Audit/{audit['id']}", "Review", body)
+    assert (made["resourceType"], made["id"], made["meta"]["key"]) == ("Review", audit["id"], "WEB-1")
+    ev = hub.db.events.find_one({"action": "record.converted"})
+    assert ev["data"]["key"] == "WEB-1" and "from_key" not in ev["data"]
+    assert hub.find_key(amara, "WEB-1")["ref"] == f"Review/{audit['id']}"
+    other = hub.convert_record(amara, f"Review/{audit['id']}", "Audit", {**body, "client": {"reference": ops}})
+    assert other["meta"]["key"] == "OPS-1"
+    assert hub.find_key(amara, "WEB-1") == {"key": "OPS-1", "ref": f"Audit/{audit['id']}", "was": "WEB-1"}
+    assert hub.db.events.find_one({"action": "record.converted"}, sort=[("seq", -1)])["data"]["from_key"] == "WEB-1"
+
+
+def test_a_type_is_keyed_from_a_reference_it_requires_and_a_field_marked_as_the_code(hub):
+    """Rule: ``key = { from = "<reference field>.<code field>" }`` names a required reference to one type and the field
+    of that type marked ``key_code``; a type that does not say so, a key it has twice or one under a type keyed so is
+    refused in words, as is a code field that is not a required string of one value."""
+    from nova.workflows import DefinitionError
+    from nova import schema
+    _in_force(hub, CLIENT_CODED)
+    head = 'id = "Job"\ndata_class = "clinical"\n'
+    ref = '[[field]]\nname = "client"\ntype = "reference"\ntarget = "Client"\nrequired = true\n'
+    cases = [
+        (head + 'key = { from = "client" }\n' + ref, "key.from: name a reference field of this type and, after a dot, "
+                                                     "the field of the record it points at that holds the code"),
+        (head + 'key = { from = "nope.code" }\n' + ref, "key.from: there is no field 'nope'"),
+        (head + 'key = { from = "client.code", by = "x" }\n' + ref, 'key: unknown key "by"'),
+        (head + 'key = { from = "name.code" }\n[[field]]\nname = "name"\n' + ref,
+         "key.from: name is string; it is a reference to one record"),
+        (head + 'key = { from = "client.code" }\n' + ref.replace("required = true", ""),
+         "key.from: client is not required: a record with none could not be keyed"),
+        (head + 'key = { from = "client.code" }\n' + ref.replace('"Client"', '["Client", "Job"]'),
+         "key.from: client points at Client or Job; it must point at one type, whose code field holds the code"),
+        (head + 'key = { from = "client.name" }\n' + ref, "key.from: Client's name is not marked key_code = true: say "
+                                                           "which field holds the code that starts a key"),
+        (head + 'key = { from = "client.nope" }\n' + ref, "key.from: Client has no field 'nope', the one that holds "
+                                                           "the code"),
+    ]
+    for src, why in cases:
+        with pytest.raises(DefinitionError) as e:
+            schema.parse(src, hub)
+        assert any(why in p for p in e.value.problems), (why, e.value.problems)
+    _in_force(hub, 'id = "Plain"\ndata_class = "clinical"\n[[field]]\nname = "code"\nrequired = true\n')
+    with pytest.raises(Invalid) as e:
+        _in_force(hub, head.replace("Job", "Task2") + 'key = { from = "client.title" }\n' + ref.replace("Client", "Plain"))
+    assert any("has no field 'title'" in p for p in e.value.problems), e.value.problems
+    with pytest.raises(Invalid) as e:  # a field that is there but is not marked as the code
+        _in_force(hub, head.replace("Job", "Task3") + 'key = { from = "client.code" }\n' + ref.replace("Client", "Plain"))
+    assert any("Plain's code is not marked key_code = true" in p for p in e.value.problems), e.value.problems
+    for bad in ('type = "number"\nrequired = true\n', 'required = false\n', 'list = true\nrequired = true\n'):
+        src = 'id = "X"\ndata_class = "x"\n[[field]]\nname = "c"\nkey_code = true\n' + bad
+        with pytest.raises(DefinitionError, match="key_code is for a required string field of one value"):
+            schema.parse(src)
+    with pytest.raises(DefinitionError, match="field d: key_code: c is the code already; a type has one"):
+        schema.parse('id = "X"\ndata_class = "x"\n[[field]]\nname = "c"\nrequired = true\nkey_code = true\n'
+                     '[[field]]\nname = "d"\nrequired = true\nkey_code = true\n')
+
+
+def test_a_type_under_one_keyed_from_a_record_sets_no_key_of_its_own(hub):
+    """Rule: a family shares its key, so a type under one keyed from a record sets none of its own; one that has
+    records keyed so keeps being keyed by its scope, and a key it was given is not swapped for another way."""
+    amara, web, ops = _keyed(hub)
+    with pytest.raises(Invalid) as e:
+        _in_force(hub, 'id = "Survey"\nextends = "Engagement"\nkey = "SRV"\n')
+    assert any(p == 'key: Engagement is keyed from client.code; a type under it shares that key and sets none of its '
+                    'own' for p in e.value.problems), e.value.problems
+    _engage(hub, amara, "Audit", web)
+    with pytest.raises(Invalid) as e:
+        _in_force(hub, AUDIT + 'key = "AUD"\n')
+    assert any("key: Engagement is keyed from client.code" in p for p in e.value.problems), e.value.problems
+
+
+def test_the_key_box_of_a_type_keyed_from_a_record_shows_where_it_comes_from_and_keeps_it(hub):
+    """The type editor's key box says where a key comes from (``from client.code``) and cannot be typed over; the
+    form read back is the same document, its ``key`` table kept."""
+    import tomllib
+    from nova.web import definitions_pages as pages
+    doc = tomllib.loads(ENGAGEMENT)
+    html = pages.render_builder(doc, did="Engagement", types=[], classes=[("clinical", "clinical")], module_fields=[], problems=[],
+                                note="", notice="", ok=False, focus="")
+    assert re.search(r'<input name="t.key_from" value="from client.code"[^>]* readonly>', html) \
+        and 'name="t.key"' not in html
+    again = pages.doc_from_form({"t.id": ["Engagement"], "t.abstract": ["1"], "t.keep": [__import__("json").dumps(
+        {"key": doc["key"]})], "f.n": ["0"]})
+    assert again["key"] == {"from": "client.code"}
+    assert "[key]\nfrom = \"client.code\"" in pages.toml_dumps(again)
+    assert tomllib.loads(pages.toml_dumps(again))["key"] == {"from": "client.code"}
