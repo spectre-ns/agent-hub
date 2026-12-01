@@ -194,9 +194,8 @@ def test_a_limit_is_never_enforced_a_card_may_still_be_dragged_into_a_full_colum
     assert '4 of 3' in _page(hub, column=columns) and 'Over the limit</span>' in _page(hub, column=columns)
 
 
-def test_the_script_keeps_a_limit_in_step_while_a_card_moves_and_drops_on_a_column_of_several_states(hub):
-    """In a browser: a card moved into a column at its limit makes it "4 of 3" and over, and out again, "3 of 3"; a
-    card dropped on a column of several states goes to the first of them it may move to."""
+def _in_chrome(page, script):
+    """Run ``script`` against ``page`` and the page's script in headless Chrome; what it puts in ``out`` (a list)."""
     import html as htmllib
     import os
     import subprocess
@@ -206,35 +205,6 @@ def test_the_script_keeps_a_limit_in_step_while_a_card_moves_and_drops_on_a_colu
     exe = _chrome()
     if not exe:
         pytest.skip("no headless Chrome here")
-    _jobs(hub)
-    jobs = _jobs_in(hub, doing=3, open=2)
-    page = _page(hub, column=[{"label": "Doing", "states": ["doing"], "wip": 3}, {"label": "Rest", "states": ["done", "cancelled"]},
-                              {"states": ["open"]}])
-    script = """
-    const out = [], hdr = (s) => document.querySelector('.col[data-col="' + s + '"] header .n').textContent;
-    const posted = [];
-    window.fetch = (url, opts) => { posted.push(String(opts.body)); return new Promise(() => {}); };  // never answered
-    const card = document.querySelector('[data-card="%s"]');
-    out.push(hdr("doing"), document.querySelector(".col[data-col=doing]").classList.contains("over"));
-    const form = card.querySelector("form.move-to");
-    form.elements.to.value = "doing";
-    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    const col = document.querySelector(".col[data-col=doing]");
-    out.push(hdr("doing"), col.classList.contains("over"), col.querySelector(".over-note").hidden,
-             col.contains(card));
-    // dragged onto the column of two states: it goes to the first of them it may move to
-    const rest = document.querySelector(".col[data-col=done]");
-    out.push(JSON.stringify(JSON.parse(rest.dataset.states)));
-    const other = document.querySelector('[data-card="%s"]');   // a card in "open": it may go to cancelled, not to done
-    const dt = new DataTransfer();
-    other.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }));
-    setTimeout(() => {
-      out.push(rest.classList.contains("drop-ok"));
-      rest.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
-      out.push(posted.map((b) => new URLSearchParams(b).get("to")));
-      document.getElementById("out").textContent = JSON.stringify(out);
-    }, 200);
-    """ % (jobs["open"][0], jobs["open"][1])
     doc = ("<!doctype html><meta charset=utf-8><body><main>" + page + "<pre id=out></pre></main><script>"
            + assets.JS.replace("</script", "<\\/script") + "</script><script>window.addEventListener('load', () => {" + script
            + "});</script></body>")
@@ -252,8 +222,82 @@ def test_the_script_keeps_a_limit_in_step_while_a_card_moves_and_drops_on_a_colu
             pytest.skip(f"Chrome did not run: {exc}")
     if ran.returncode != 0 or '<pre id="out">' not in ran.stdout:
         pytest.skip("Chrome did not run: " + ran.stderr[-300:])
-    got = json.loads(htmllib.unescape(ran.stdout.split('<pre id="out">', 1)[1].split("</pre>", 1)[0]))
-    assert got == ["3 of 3", False, "4 of 3", True, False, True, '["done","cancelled"]', True, ["doing", "cancelled"]], got
+    return json.loads(htmllib.unescape(ran.stdout.split('<pre id="out">', 1)[1].split("</pre>", 1)[0]))
+
+
+# a fetch that is never answered, noting each call: [method, url, the "to" it posts]
+_FETCHES = """
+    const fetched = [];
+    window.fetch = (url, opts) => {
+      fetched.push([(opts && opts.method) || "GET", String(url), opts && opts.body ? new URLSearchParams(String(opts.body)).get("to") : null]);
+      return new Promise(() => {});
+    };
+"""
+
+
+def test_the_script_keeps_a_limit_in_step_while_a_card_moves_and_drops_on_a_column_of_several_states(hub):
+    """In a browser: a card moved into a column at its limit makes it "4 of 3" and over, and out again, "3 of 3"; a
+    card dropped on a column of several states posts the move to the first of them it may move to by hand."""
+    _jobs(hub)
+    jobs = _jobs_in(hub, doing=3, open=2)
+    # "approved" is not a place a card in "open" may go; "cancelled" is (by hand): the drop posts that
+    page = _page(hub, column=[{"label": "Doing", "states": ["doing"], "wip": 3}, {"label": "Gone", "states": ["approved", "cancelled"]},
+                              {"states": ["open"]}])
+    script = _FETCHES + """
+    const out = [], hdr = (s) => document.querySelector('.col[data-col="' + s + '"] header .n').textContent;
+    const card = document.querySelector('[data-card="%s"]');
+    out.push(hdr("doing"), document.querySelector(".col[data-col=doing]").classList.contains("over"));
+    const form = card.querySelector("form.move-to");
+    form.elements.to.value = "doing";
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    const col = document.querySelector(".col[data-col=doing]");
+    out.push(hdr("doing"), col.classList.contains("over"), col.querySelector(".over-note").hidden,
+             col.contains(card));
+    // dragged onto the column of two states: it goes to the first of them it may move to
+    const gone = document.querySelector(".col[data-col=approved]");
+    out.push(JSON.stringify(JSON.parse(gone.dataset.states)));
+    const other = document.querySelector('[data-card="%s"]');   // a card in "open": it may go to cancelled, not to approved
+    const dt = new DataTransfer();
+    other.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }));
+    setTimeout(() => {
+      out.push(gone.classList.contains("drop-ok"));
+      gone.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+      out.push(fetched.filter((f) => f[0] === "POST").map((f) => f[2]));
+      document.getElementById("out").textContent = JSON.stringify(out);
+    }, 200);
+    """ % (jobs["open"][0], jobs["open"][1])
+    got = _in_chrome(page, script)
+    assert got == ["3 of 3", False, "4 of 3", True, False, True, '["approved","cancelled"]', True, ["doing", "cancelled"]], got
+
+
+@pytest.mark.parametrize("states, opens_a_dialog", [(["done", "cancelled"], True), (["cancelled", "done"], False)])
+def test_a_drop_on_a_column_of_several_states_goes_to_the_first_it_may_reach_an_edge_opening_its_dialog(hub, states, opens_a_dialog):
+    """A card in "open" may reach "done" by an edge of its workflow's open step (dropping there opens that edge's
+    dialog and posts no move) and "cancelled" by hand (dropping there posts the move). A column of both goes by its
+    own order: the first state the card may reach decides which."""
+    _jobs(hub)
+    jobs = _jobs_in(hub, open=1)
+    page = _page(hub, column=[{"label": "Rest", "states": states}, {"states": ["open"]}])
+    script = _FETCHES + """
+    const out = [], rest = document.querySelector(".col[data-col=%s]");
+    const dt = new DataTransfer();
+    document.querySelector('[data-card="%s"]').dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }));
+    setTimeout(() => {
+      out.push(rest.classList.contains("drop-ok"));
+      rest.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+      setTimeout(() => {
+        out.push(fetched);
+        document.getElementById("out").textContent = JSON.stringify(out);
+      }, 100);
+    }, 200);
+    """ % (states[0], jobs["open"][0])
+    drop_ok, fetched = _in_chrome(page, script)
+    assert drop_ok is True
+    posted = [f for f in fetched if f[0] == "POST"]
+    if opens_a_dialog:
+        assert posted == [] and len(fetched) == 1 and re.fullmatch(r"/items/[^/?]+/answer(\?.*)?", fetched[0][1]), fetched
+    else:
+        assert [f[2] for f in posted] == ["cancelled"] and not any("/items/" in f[1] for f in fetched), fetched
 
 
 # ------------------------------------------------------------------------------------------ increment by a decimal
