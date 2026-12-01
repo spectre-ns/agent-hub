@@ -123,6 +123,11 @@ answer that becomes a record, an engine calling the API.
                                   #   on the create or edit form, refused in a plain edit, and what a signed move
                                   #   decided stays as it was signed. Neither is required
     # note = true                 # with by = "workflow": the workflow's note on the record, not what the record says
+    # rank = true                 # a string field that keeps the record's place in a manual order (``nova/ranks.py``):
+                                  #   written by dragging (``Hub.place_record``, POST /records/<T>/<id>/place), one
+                                  #   record at a time, and read by a view's list or board with ``order = "rank"``.
+                                  #   One a type; not required (a record not yet placed comes last); with show = false
+                                  #   it is on no page
                                   #   (the record whose work traces itself on it, how that ended, a running total). A
                                   #   signature does not cover it: writing it leaves the signature on this version.
                                   #   One field, not a pin, a stamp or a path through a list; a table's column only a
@@ -298,7 +303,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
-from . import decimals, expr
+from . import decimals, expr, ranks
 from .workflows import NAMED_EDITORS, NAMED_MEMBERS, DefinitionError
 
 TYPE_ID = re.compile(r"[A-Za-z][A-Za-z0-9\-]*")
@@ -545,7 +550,7 @@ KEYS = {
               "tones", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
               "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph",
-              "identifier", "agents", "people", "empty", "note"},
+              "identifier", "agents", "people", "empty", "note", "rank"},
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
@@ -564,7 +569,7 @@ KEYS = {
                 "request_inputs"},
 }
 FIELD_BOOLS = ("required", "list", "show", "advanced", "fact", "match", "live", "pin", "identifier", "agents",
-               "people", "note")
+               "people", "note", "rank")
 # A key that is another table's word for what this one calls something else, and is nowhere near it in spelling: a
 # screen lists its ``fields``; a move ``asks`` for them.
 OTHER_WORD = {"transition": {"fields": "asks"}}
@@ -650,7 +655,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     if table is not None:
         problems += [f"{where}: {k} is said of the table, not of a column" for k in
                      ("path", "list", "data_class", "pin", "column", "min_rows", "max_rows", "live", "fact",
-                      "match", "advanced", "required_unless", "with", "from_file", "identifier")
+                      "match", "advanced", "required_unless", "with", "from_file", "identifier", "rank")
                      if k in raw]
     scale = raw.get("scale")
     if typ == "decimal":
@@ -786,6 +791,12 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     if raw.get("identifier") is True and (typ != "string" or raw.get("list") or "*" in str(raw.get("path") or "")):
         problems.append(f"{where}: identifier is for a string field of one value: what people name a record by "
                         f"(a document's number, SOP-014)")
+    if raw.get("rank") is True and (typ != "string" or raw.get("list") or "*" in str(raw.get("path") or "")):
+        problems.append(f"{where}: rank is for a string field of one value: the record's place in a manual order, "
+                        f"which dragging writes")
+    elif raw.get("rank") is True and (raw.get("required") is True or raw.get("by", "anyone") != "anyone"):
+        problems.append(f"{where}: a rank is not required, and no workflow or move writes it: a person's drag does "
+                        f"(a record not yet placed comes last)")
     if raw.get("pin") is True and typ != "reference":
         problems.append(f"{where}: pin is for a reference field (it keeps the version of the record it points at)")
     elif raw.get("pin") is True and "*" in str(raw.get("path") or ""):
@@ -853,7 +864,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
          "roles": list(raw.get("roles") or []), "required_unless": unless or None, "pin": raw.get("pin") is True,
          "scale": scale if typ == "decimal" else None, "unit": unit or None, "from_file": raw.get("from_file") or None,
          "graph": dict(graph) if graph else None, "identifier": raw.get("identifier") is True,
-         "agents": raw.get("agents") is True, "people": raw.get("people") is True,
+         "agents": raw.get("agents") is True, "people": raw.get("people") is True, "rank": raw.get("rank") is True,
          "empty": str(raw.get("empty") or "").strip() or None, "note": raw.get("note") is True}
     if typ == "decimal":  # its bounds, exactly
         f["min"], f["max"], f["above"] = (None if v is None else decimals.to_decimal(v)
@@ -1368,6 +1379,8 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
         problems += _check_booking(rt, doc["booking"])
     if doc.get("workflow") is not None:
         problems += _check_workflow(rt, doc["workflow"])
+    if sum(1 for f in rt.fields if f.get("rank")) > 1:
+        problems.append("rank: a type keeps one manual order: only one of its fields has rank = true")
     if doc.get("unique") is not None:
         problems += _check_unique(rt, doc["unique"])
     if doc.get("number") is not None:
@@ -2311,7 +2324,7 @@ NEVER_INHERITED = ("id", "label", "plural", "slug", "abstract")
 ADDED_KEYS = ("field", "check", "signature", "link", "unique", "screen")  # the parent's, then its own
 # A field it narrows keeps these as its parent's field has them.
 FIELD_STAYS = ("type", "path", "list", "data_class", "by", "pin", "note", "rel", "with", "live", "scale", "unit",
-               "required_unless", "columns", "from_file", "graph", "identifier", "people")
+               "required_unless", "columns", "from_file", "graph", "identifier", "people", "rank")
 
 
 def parse_all(sources: dict[str, str]) -> dict[str, RecordType]:
@@ -2778,6 +2791,9 @@ def _check_value(f: dict, v, members=None, is_a=None) -> str | None:
             return f"{label} is longer than {limit} characters"
         if t == "member" and members is not None and v.removeprefix("member:") not in members:
             return f"{label}: there is no member {v!r}"
+        if f.get("rank") and not ranks.valid(v):
+            return (f"{label} is a place in a manual order, which dragging writes (digits and letters, not ending "
+                    f"in 0), not {v[:30]!r}")
     elif t == "number":
         if isinstance(v, bool) or not isinstance(v, (int, float)):
             return f"{label}: expected a number"
@@ -3160,6 +3176,11 @@ def list_columns(rt: RecordType) -> list[dict]:
     if owner:
         heads = [owner] + [f for f in heads if f is not owner][:2]
     return heads
+
+
+def rank_field(rt: RecordType | None) -> dict | None:
+    """The field that keeps the type's manual order (``rank = true``), or None."""
+    return next((f for f in rt.fields if f.get("rank")), None) if rt is not None else None
 
 
 def shows(rt: RecordType | None, f: dict, rec: dict) -> bool:

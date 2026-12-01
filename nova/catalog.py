@@ -833,6 +833,17 @@ class CatalogMixin:
                         views_query.columns_of(self.record_type, rt, w)
                     except ValueError as exc:
                         problems.append(f"{where}: {exc}")
+                if rt and w.get("order") and not schema.rank_field(rt):
+                    problems.append(f"{where}: order = \"rank\" keeps the order people drag records to, and "
+                                    f"{rt.label} has no field that holds it (a string field with rank = true)")
+                if rt and w.get("sections"):
+                    sf = rt.field(w["sections"])
+                    if sf is None:
+                        problems.append(f"{where}: sections: {rt.label} has no field {w['sections']!r} (its fields: "
+                                        f"{', '.join(f['name'] for f in rt.fields)})")
+                    elif sf["type"] != "reference" or sf.get("list") or "*" in sf["path"]:
+                        problems.append(f"{where}: sections: {sf['label']} is not a reference to one record, so "
+                                        f"a list cannot be split by it (a section is each record it may point at)")
                 if rt and w["kind"] == "board" and w["group_by"] and w["group_by"].split(".")[0] in names:
                     try:
                         if views_query.resolve(self.record_type, rt, w["group_by"]).hop:

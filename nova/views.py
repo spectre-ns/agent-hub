@@ -33,6 +33,14 @@
     group_by = "status"            # board and chart: one column or bar per value
     sort = "valueQuantity.value"   # table and list: the field the rows are ordered by (else newest first)
     descending = true              # with sort: largest or latest first
+    order = "rank"                 # list and board of records: in the order people gave them by dragging (the type's
+                                   # field with rank = true; a record not yet placed comes last); a row is dragged to
+                                   # a place, by those who may edit it (``POST /records/<Type>/<id>/place``). A board
+                                   # keeps its cards in order within each column
+    sections = "sprint"            # a list with order: split by a reference field, a section for each record it may
+                                   # point at (those not in a final state, or with rows), and a last one for rows
+                                   # that point at none; dropping a row into another sets the field with its place
+    unsectioned = "Backlog"        # with sections: what that last section is called
     limit = 25
     grid = { x = 0, y = 2, w = 8, h = 4 }  # where it sits on a 12-column grid (x, w: columns; y, h: rows)
 
@@ -281,6 +289,7 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
     if kind in ("board", "chart") and not w.get("group_by"):
         problems.append(f"{where}: a {kind} needs group_by: the path whose values make its columns")
     problems += _numbers_problems(w, kind, src, where)
+    order, sections, unsectioned = _order_problems(w, kind, src, where, problems)
     cols = []
     for c in w.get("columns", []) or []:
         if isinstance(c, str):
@@ -313,7 +322,41 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
              "workflow": w.get("workflow"), "status": status, "role": w.get("role"), "where": w.get("where"),
              "columns": cols, "group_by": w.get("group_by"), "sort": sort, "descending": bool(w.get("descending")),
              "limit": limit, "links": links, "grid": grid, "measure": w.get("measure"), "x": w.get("x"),
-             "series": w.get("series"), "rows_of": rows}, problems)
+             "series": w.get("series"), "rows_of": rows, "order": order, "sections": sections,
+             "unsectioned": unsectioned}, problems)
+
+
+def _order_problems(w: dict, kind: str, src, where: str, problems: list[str]) -> tuple:
+    """A widget's manual order and sections, as written: ``order = "rank"`` for a list or board of records,
+    ``sections = "<field>"`` and ``unsectioned = "<label>"`` for a list in that order (``catalog.check_view``
+    resolves the fields against the type). Returns (order, sections, unsectioned), each None when not given or
+    wrong."""
+    order, sections, unsectioned = w.get("order"), w.get("sections"), w.get("unsectioned")
+    if order is not None and order != "rank":
+        problems.append(f"{where}: order is \"rank\": the order people gave the records by dragging them")
+        order = None
+    elif order is not None and (kind not in ("list", "board") or src != "records"):
+        problems.append(f"{where}: order is for a list or a board of records")
+        order = None
+    if order and w.get("sort"):
+        problems.append(f"{where}: a widget in manual order (order) is not also sorted (sort): give one")
+    if sections is not None and (not isinstance(sections, str) or not sections):
+        problems.append(f"{where}: sections is the name of a reference field: a section for each record it points at")
+        sections = None
+    elif sections is not None and (kind != "list" or src != "records"):
+        problems.append(f"{where}: sections is for a list of records")
+        sections = None
+    elif sections is not None and not order:
+        problems.append(f"{where}: sections are for a list in manual order: say order = \"rank\" too")
+    if unsectioned is not None and (not isinstance(unsectioned, str) or not unsectioned.strip()
+                                    or len(unsectioned) > 60):
+        problems.append(f"{where}: unsectioned is the words for the section of rows that point at none, "
+                        f"e.g. \"Backlog\" (at most 60 characters)")
+        unsectioned = None
+    elif unsectioned is not None and not sections:
+        problems.append(f"{where}: unsectioned names the last section of a list split by sections: say sections too")
+        unsectioned = None
+    return order, sections, unsectioned.strip() if unsectioned else None
 
 
 def _numbers_problems(w: dict, kind: str, src, where: str) -> list[str]:
@@ -448,7 +491,8 @@ def placed(widgets: list[dict]) -> list[dict]:
 # ============================================================================================ the editor's document
 TOP = ("id", "title", "summary", "of", "period", "nav", "roles")
 WIDGET_KEYS = ("kind", "title", "source", "type", "workflow", "role", "status", "where", "rows", "measure", "x",
-               "series", "columns", "group_by", "sort", "descending", "limit", "links", "grid")
+               "series", "columns", "group_by", "sort", "descending", "limit", "links", "grid", "order", "sections",
+               "unsectioned")
 _BARE = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -1017,6 +1061,48 @@ def context(hub, member: dict, view: View, of: str | None = None, start: str | N
     return out
 
 
+def _rank_of(hub, w: dict) -> dict | None:
+    """The field that keeps a widget's manual order (``order = "rank"``): its records' type's rank field."""
+    if not w.get("order") or w.get("source") != "records" or not w.get("type"):
+        return None
+    return schema.rank_field(hub.record_type(w["type"]))
+
+
+def _sections(hub, member: dict, w: dict, rows: list[dict]) -> dict | None:
+    """A list split by a reference field: ``{"field", "sections": [{"ref", "title", "rows"}], "unsectioned"}``. A
+    section is each record the field may point at that the member reads (one in a final state only when it has
+    rows), then each one the rows name that is not among them; the rows that point at none are the last section,
+    ``unsectioned`` in the words of the widget. None when the field is not a reference (``check_view`` says so)."""
+    rt = hub.record_type(w["type"])
+    f = rt.field(w["sections"]) if rt else None
+    if f is None or f["type"] != "reference" or f.get("list") or "*" in f["path"]:
+        return None
+    by: dict[str | None, list[dict]] = {}
+    for r in rows:
+        by.setdefault(schema.ref_of(schema.first(r, f["path"])), []).append(r)
+    out, seen = [], set()
+    for t in f["target"]:
+        if not hub.may_read(member, t):
+            continue
+        kin = hub.record_type(t)
+        for rec in hub.search_records(member, t, limit=200):
+            ref = f"{rec['resourceType']}/{rec['id']}"
+            rtype = hub.record_type(rec["resourceType"]) or kin
+            final = bool(rtype and rtype.lifecycle and schema.sealed(rtype, schema.first(rec, rtype.lifecycle["path"])))
+            if ref in seen or (final and not by.get(ref)):
+                continue
+            seen.add(ref)
+            out.append({"ref": ref, "title": hub.title(rec), "rows": by.get(ref, []), "final": final})
+    for ref in sorted(k for k in by if k and k not in seen):  # one it names that the member does not read
+        try:
+            name = hub.title(hub.read_record(member, ref))
+        except Exception:  # noqa: BLE001 - not theirs to read: said so, never shown
+            name = "A record you may not read"
+        out.append({"ref": ref, "title": name, "rows": by[ref], "final": False})
+    return {"field": f["name"], "sections": out, "unsectioned": by.get(None, []),
+            "label": w.get("unsectioned") or "Not in " + (f["label"] or f["name"]).lower()}
+
+
 def scope(ctx: dict | None) -> dict:
     """What a view's condition reads besides its records and today: ``of`` and ``period``, when it has them."""
     return {k: ctx[k] for k in ("of", "period") if k in (ctx or {})}
@@ -1054,6 +1140,11 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None) -> list[dict
         value = (_words_value(hub, member, w["type"]) if w["source"] == "records"
                  else _signature_value(hub) if w["source"] == "signatures"
                  else _item_value(hub, member) if w["source"] == "items" else _value)
+        rank = _rank_of(hub, w)
+        if rank:  # in the order people dragged them to: those not yet placed last, as they were
+            placed = [r for r in rows if schema.first(r, rank["path"]) not in (None, "")]
+            rows = sorted(placed, key=lambda r: schema.first(r, rank["path"])) + \
+                [r for r in rows if schema.first(r, rank["path"]) in (None, "")]
         if w.get("sort"):
             filled = [r for r in rows if value(r, w["sort"]) not in (None, "")]
             empty = [r for r in rows if value(r, w["sort"]) in (None, "")]
@@ -1072,7 +1163,11 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None) -> list[dict
             d["counts"] = {k: len(v) for k, v in sorted(groups.items())}
         else:
             d["rows"] = rows[: w["limit"]]
+            if w.get("sections") and rank:
+                d["split"] = _sections(hub, member, w, d["rows"])
         d["value"] = value
+        if rank:
+            d["rank"] = rank["name"]
         if w["source"] == "records" and w["kind"] != "chart":  # a chart shows counts; the rest show the records
             shown = d.get("rows") if "rows" in d else [r for v in d.get("groups", {}).values() for r in v]
             hub.note_list(member, shown, how="view", what=f"view:{view.id}")
