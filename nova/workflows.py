@@ -95,7 +95,8 @@ a member field, keeps everyone off the step until the workflow is mended.
 With ``escalate_to = "<role>"``, a notice goes to that role. When an agent's work on a task goes back to people
 (its sponsor rejected it, or the agent gave it up), it goes to ``people_role`` (to whoever started the run, if they
 hold it); with no ``people_role`` and no person holding the step's role, to whoever started the run. ``assign_to = "{{run.record.generalPractitioner}}"``
-offers the item first to that member (still only if eligibility allows). A task with ``assign_to`` and no ``role`` is
+offers the item first to that member (still only if eligibility allows): an agent too, when it holds the step's role and
+could take the work, and the step is not ``persons_only`` or signed by a person. A task with ``assign_to`` and no ``role`` is
 that one person's own work (reading a document they must follow, and signing that they did): it goes to them if they
 are an active person, nobody else takes it or is given it, and it has no ``escalate_to`` (with nobody to do it, the
 practice's escalation role is told).

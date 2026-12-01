@@ -576,7 +576,10 @@ with a button per edge (unsigned).
 - `people_role`: when an agent's work here goes back to people (its sponsor rejected it, or the agent gave it up),
   it goes to this role.
 - `assign_to = "{{run.record.generalPractitioner}}"`: offered first to that member (still only if eligibility
-  allows).
+  allows). It may name an agent: the work goes to it when it holds the step's role and could take the work (its
+  risk, its skill, an active sponsor), and the agent's runner finds it in its inbox. An agent that could not, or any
+  agent on a `persons_only` step or a decision a person signs, is not given it: the work waits for the role. Agents
+  never sign.
 - `assign_to` and no `role`: the work is that one person's own (reading a document they must follow, and signing
   that they understood it). It goes to them when they are an active person. Nobody else takes it, does it or is
   given it, an agent never does, and it has no `escalate_to` or `people_role`. When there is nobody to do it (the
