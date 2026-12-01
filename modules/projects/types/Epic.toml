@@ -1,0 +1,10 @@
+# An epic: a large piece of work that stories, bugs and tasks are part of. Its own page lists what is under it.
+id = "Epic"
+extends = "Issue"
+label = "Epic"
+plural = "Epics"
+summary = "A large piece of work that stories and tasks are part of."
+
+[[field]]
+name = "parent"
+target = ["Epic"]

@@ -1,0 +1,176 @@
+# An issue: one piece of work in a project, from To do to Done. Abstract: an epic, a story, a bug, a task or a subtask
+# is what a record is, and the types under this one share everything here (they add or narrow, and set no key of their
+# own).
+#
+# Its key is its project's code and a count of its own (WEB-12), and its workflow is the one its project chooses
+# (projects-simple, or projects-review with a review done by someone other than whoever did the work). An issue moved to
+# another project is keyed anew by that project's code and walks that project's workflow from where it is; its old key
+# still finds it. Whoever works an issue is its Assignee, named in the answer that starts the work (a role only limits
+# who can be picked), so it is in their inbox; a review is picked in the move that sends it, from the other project
+# members.
+#
+# It names its parent (a story's epic, a subtask's story) by a plain reference, not the type's tree (``parent =
+# "parent"``): a type's tree is of one type, and the parent of a story narrows to an epic.
+id = "Issue"
+abstract = true
+label = "Issue"
+plural = "Issues"
+key = { from = "project.code" }
+data_class = "project-work"
+date = "due"
+flag = "priority"
+order = 40
+title = "{title}"
+summary = "A piece of work in a project: from To do to Done, on its own page."
+# an issue done or closed is over: its project's workflow walks the ones still open
+workflow = { id = "projects-simple", from = "project.workflow", when = "record.status in ['todo', 'in-progress', 'in-review']" }
+
+[[field]]
+name = "title"
+label = "Summary"
+required = true
+help = "what it is, in a few words"
+
+[[field]]
+name = "description"
+label = "Description"
+type = "markdown"
+
+[[field]]
+name = "project"
+label = "Project"
+type = "reference"
+target = ["Project"]
+required = true
+rel = "project"
+help = "moving it to another project gives it that project's key and workflow"
+
+[[field]]
+name = "priority"
+label = "Priority"
+type = "choice"
+choices = ["lowest", "low", "medium", "high", "highest"]
+labels = { lowest = "Lowest", low = "Low", medium = "Medium", high = "High", highest = "Highest" }
+tones = { highest = "attention", high = "attention" }
+
+[[field]]
+name = "assignee"
+label = "Assignee"
+type = "member"
+roles = ["project-member"]
+agents = true
+help = "who works it: picked when it is moved on, so it is in their inbox"
+
+[[field]]
+name = "reporter"
+label = "Reporter"
+type = "member"
+help = "who raised it"
+
+[[field]]
+name = "labels"
+label = "Labels"
+list = true
+help = "words to find it by"
+
+[[field]]
+name = "component"
+label = "Component"
+type = "reference"
+target = ["Component"]
+rel = "component"
+help = "the part of the project it belongs to"
+
+[[field]]
+name = "release"
+label = "Release"
+type = "reference"
+target = ["Release"]
+rel = "release"
+help = "the release it goes out in: that release is signed only when it is done"
+
+[[field]]
+name = "parent"
+label = "Parent"
+type = "reference"
+target = ["Issue"]
+rel = "parent"
+help = "the epic, story or task it is part of"
+
+[[field]]
+name = "due"
+label = "Due"
+type = "date"
+
+[[field]]
+name = "points"
+label = "Story points"
+type = "number"
+min = 0
+
+[[field]]
+name = "estimate"
+label = "Estimate (hours)"
+type = "decimal"
+scale = 2
+min = 0
+unit = "h"
+
+# the hours logged against it: each work log adds its hours, in its own workflow (projects-log-hours)
+[[field]]
+name = "logged"
+label = "Logged (hours)"
+type = "decimal"
+scale = 2
+min = 0
+unit = "h"
+by = "workflow"
+
+# the due date a daily sweep (projects-due) found past with the issue still open
+[[field]]
+name = "overdue_on"
+label = "Overdue since"
+type = "date"
+by = "workflow"
+show = "record.overdue_on != null and record.overdue_on == record.due"
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["todo", "in-progress", "in-review", "done", "wont-do"]
+required = true
+
+[[link]]
+rel = "blocks"
+label = "Blocks"
+to = ["*"]
+help = "work that cannot go on until this is done"
+back = "Blocked by"
+
+[[link]]
+rel = "relates-to"
+label = "Relates to"
+to = ["*"]
+help = "work or a record it has to do with"
+back = "Relates to"
+
+[[link]]
+rel = "duplicates"
+label = "Duplicates"
+to = ["*"]
+help = "the issue this one repeats"
+back = "Duplicated by"
+
+# The moves are the project's workflow's edges (projects-simple, projects-review). What the type adds: starting the work
+# needs an assignee (the edge writes it from the answer that starts the work).
+[lifecycle]
+field = "status"
+initial = "todo"
+abandoned = { "todo" = "todo", "in-progress" = "in-progress", "in-review" = "in-review" }
+
+[[lifecycle.transition]]
+from = ["todo"]
+to = "in-progress"
+by = "workflow"
+requires = ["assignee"]

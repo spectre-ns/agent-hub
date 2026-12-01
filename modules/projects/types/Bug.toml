@@ -1,0 +1,6 @@
+# A bug: something that does not work as it should.
+id = "Bug"
+extends = "Issue"
+label = "Bug"
+plural = "Bugs"
+summary = "Something that does not work as it should."

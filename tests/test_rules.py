@@ -2768,7 +2768,7 @@ def test_a_custom_overlay_is_its_base_with_its_own_modules_and_changes(tmp_path,
     gp = packmod.load("general-practice", run_modules=False)
     hv = packmod.load("harbourview", run_modules=False)
     assert [m.id for m in gp.modules] == [] and [m.id for m in hv.modules] == ["dms", "qms", "wiki", "wiki-sop",
-                                                                         "inventory"]
+                                                                         "inventory", "projects"]
     assert hv.id == gp.id == "general-practice" and hv.version == gp.version and hv.subject_type == "Patient"
     assert set(gp.type_sources) <= set(hv.type_sources) and set(gp.workflow_sources) <= set(hv.workflow_sources)
 
@@ -6552,7 +6552,9 @@ def test_every_shipped_type_fits_its_workflow_and_lists_only_values_a_record_can
             continue
         wf_id = (rt.workflow or {}).get("id")
         own = beside.get(wf_id) or flows.get(wf_id)
-        assert not rt.workflow or (own is not None and own.record == tid), f"{tid} names a workflow that is not its own"
+        # its own: about the type, or about an abstract type above it (a workflow walks the types under it)
+        assert not rt.workflow or (own is not None and own.record in (tid, *rt.ancestors)), \
+            f"{tid} names a workflow that is not its own"
         reached = {lc["initial"], *lc["starts"], *lc["abandoned"].values(), *(t["to"] for t in lc["transition"]),
                    *(g["moves_to"] for g in rt.signatures if g.get("moves_to"))}
         if own is not None:

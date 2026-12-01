@@ -3,5 +3,5 @@
 # overlay like this one, with its own name and its own choice of modules.
 base = "general-practice"
 
-# document control, quality (CAPA, SOPs), the practice wiki and stock: installed with the practice
-modules = ["dms", "qms", "wiki", "wiki-sop", "inventory"]
+# document control, quality (CAPA, SOPs), the practice wiki, stock and projects: installed with the practice
+modules = ["dms", "qms", "wiki", "wiki-sop", "inventory", "projects"]

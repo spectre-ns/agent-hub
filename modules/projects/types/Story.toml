@@ -1,0 +1,11 @@
+# A story: something a user of the project's product gets, part of an epic.
+id = "Story"
+extends = "Issue"
+label = "Story"
+plural = "Stories"
+summary = "Something a user gets, part of an epic."
+
+[[field]]
+name = "parent"
+target = ["Epic"]
+help = "the epic it is part of"
