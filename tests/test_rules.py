@@ -10202,6 +10202,115 @@ def test_a_task_with_one_way_on_says_what_follows_it_and_asks_who_does_that(hub)
     assert hub.engine.item(item_for(hub, run, "check"))["assignee"] == "dr-liam"
 
 
+PICK_BILLER = '''id = "pick-biller"
+title = "Pick a biller"
+record = "Patient"
+[trigger]
+starters = ["front-desk"]
+[start]
+to = "choose"
+[[state]]
+id = "choose"
+[[state.work]]
+id = "pick"
+kind = "task"
+title = "Pick who bills it"
+role = "front-desk"
+[[state.work.fields]]
+name = "biller"
+label = "Who bills it"
+type = "member"
+roles = ["billing"]
+AGENTS
+required = true
+[[edge]]
+id = "picked"
+from = "choose"
+to = "bill"
+[[state]]
+id = "bill"
+[[state.work]]
+id = "send"
+kind = "task"
+title = "Send the claim"
+role = "billing"
+skill = "claim-submit"
+PEOPLE
+assign_to = "{{pick.biller}}"
+[[state.work.fields]]
+name = "sent"
+type = "boolean"
+[[edge]]
+id = "sent"
+from = "bill"
+to = "paid"
+[[state]]
+id = "paid"
+'''
+
+
+def _biller_dialog(hub, flow: str, wid: str) -> tuple[str, str, dict]:
+    """The dialog that asks who bills it, as the member who picks sees it: (its page, the item, the run)."""
+    from nova.web.server import App
+    jo, rana = M(hub, "jo"), M(hub, "rana")
+    hub.approve_workflow(rana, wid, hub.propose_workflow(jo, flow, wid)["version"])
+    pat = "Patient/" + hub.records.search("Patient", limit=1)[0]["id"]
+    run = hub.engine.run(hub.engine.start(jo, wid, record=pat)["id"])
+    iid = item_for(hub, run, "pick")
+    tok = hub.issue_token(jo, "jo", "test")
+    code, _, page = App(hub, dev=False).handle("GET", f"/items/{iid}/answer", {"authorization": f"Bearer {tok}"}, b"")
+    assert code == 200
+    return page.decode(), iid, run
+
+
+def test_a_member_answer_field_with_agents_offers_the_agents_that_could_take_the_work_it_names(hub):
+    """Rule: a step's answer field of type ``member`` keeps ``agents = true`` (``fields.normalize``): its picker in the
+    answer dialog offers the active agents who hold its ``roles`` beside the people, limited, where a later step's
+    ``assign_to`` reads the field, to the agents that could take that work (``Engine.answer_agents``: their role,
+    risk, skill and an active sponsor, as ``Engine._agent_fits``). Picked, the agent is given the work."""
+    from nova import fields as fieldmod
+    assert fieldmod.normalize({"name": "biller", "type": "member", "agents": True})["agents"] is True
+    page, iid, run = _biller_dialog(hub, PICK_BILLER.replace("AGENTS", "agents = true").replace("PEOPLE\n", ""),
+                                    "pick-biller")
+    assert "Sam Comeau" in page and "Billing agent" in page  # the people who bill, and the agent that could
+    assert "Scribe agent" not in page and "Intake agent" not in page  # holding no billing role
+    jo = M(hub, "jo")
+    hub.engine.complete(jo, iid, {"biller": "billing-agent"})
+    run = hub.engine.run(run["id"])
+    assert run["at"] == "bill" and hub.engine.item(item_for(hub, run, "send"))["assignee"] == "billing-agent"
+    # an agent without the skill that work needs is not offered: no agent could take it
+    row = hub.db.members.get("billing-agent")
+    hub.db.members.set("billing-agent", {"profile": {**row["profile"], "skills": ["visit-coding"]}})
+    pat = "Patient/" + hub.records.search("Patient", limit=2)[1]["id"]
+    again = hub.engine.run(hub.engine.start(jo, "pick-biller", record=pat)["id"])
+    from nova.web.server import App
+    tok = hub.issue_token(jo, "jo", "test")
+    _, _, page = App(hub, dev=False).handle("GET", f"/items/{item_for(hub, again, 'pick')}/answer",
+                                            {"authorization": f"Bearer {tok}"}, b"")
+    assert "Sam Comeau" in page.decode() and "Billing agent" not in page.decode()
+
+
+def test_the_same_dialog_without_agents_offers_no_agent(hub):
+    """Rule: a member answer field that does not say ``agents = true`` lists people only."""
+    page, _, _ = _biller_dialog(hub, PICK_BILLER.replace("AGENTS\n", "").replace("PEOPLE\n", ""), "pick-biller")
+    assert "Sam Comeau" in page and "Billing agent" not in page
+
+
+def test_a_member_answer_field_with_agents_offers_none_for_work_that_is_for_people_only(hub):
+    """Rule: where the step that reads the field is ``persons_only`` (or a decision a person signs), no agent is
+    offered however the field is written."""
+    page, _, _ = _biller_dialog(hub, PICK_BILLER.replace("AGENTS", "agents = true").replace(
+        "PEOPLE", "persons_only = true"), "pick-biller")
+    assert "Sam Comeau" in page and "Billing agent" not in page
+
+
+def test_agents_is_for_a_member_field_only():
+    from nova import fields as fieldmod
+    assert fieldmod.check_spec({"name": "note", "type": "text", "agents": True}) == [
+        "field 'note': agents = true is for a member field (an agent may be chosen for it, not only a person)"]
+    assert fieldmod.check_spec({"name": "who", "type": "member", "agents": True}) == []
+
+
 # A workflow about a job that is not the one its type names: sending the sheet ends at a stop of its own run's (the
 # job is still open, as a wiki page filed in document control is still published).
 JOB_SHEET = """id = "job-sheet"

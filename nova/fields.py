@@ -32,9 +32,10 @@ def normalize(spec: dict) -> dict:
          "help": spec.get("help", "")}
     # ``hidden``: a workflow input another page fills (not asked on the start form); ``labels``: a choice's words
     # (``{ soon = "This week" }``); ``roles``: a member field's who may be picked (only someone holding one of them);
-    # ``outcomes``: on a task with outcomes, the ones it is asked for (``asked``)
+    # ``agents``: a member field that may name an agent too (a step's answer offers the agents who could take the work
+    # it names: ``Engine.answer_agents``); ``outcomes``: on a task with outcomes, the ones it is asked for (``asked``)
     for k in ("choices", "choices_from", "labels", "default", "max_length", "min", "max", "target", "of_record",
-              "active", "hidden", "scale", "unit", "roles", "outcomes"):
+              "active", "hidden", "scale", "unit", "roles", "agents", "outcomes"):
         if k in spec:
             f[k] = spec[k]
     return f
@@ -57,6 +58,10 @@ def check_spec(spec: dict) -> list[str]:
                                   and spec.get("type") == "member"):
         problems.append(f"field {spec.get('name')!r}: roles is for a member field: a list of role ids, e.g. "
                         f"[\"lead\"] (only someone holding one of them may be picked)")
+    agents = spec.get("agents")
+    if agents is not None and not (isinstance(agents, bool) and spec.get("type") == "member"):
+        problems.append(f"field {spec.get('name')!r}: agents = true is for a member field (an agent may be chosen "
+                        f"for it, not only a person)")
     outs = spec.get("outcomes")
     if outs is not None and not (isinstance(outs, list) and outs and all(isinstance(o, str) and o for o in outs)):
         problems.append(f"field {spec.get('name')!r}: outcomes lists the ways its task ends that ask it, e.g. "

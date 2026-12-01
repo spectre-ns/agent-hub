@@ -39,6 +39,7 @@ name = "assignee"
 label = "Who does it"
 type = "member"
 roles = ["project-member"]
+agents = true
 required = true
 outcomes = ["started"]
 default = "{{record.assignee}}"

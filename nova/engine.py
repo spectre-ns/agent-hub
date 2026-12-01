@@ -3067,6 +3067,25 @@ class Engine:
         return bool(capability) and any(self._agent_fits(m, step, capability)
                                         for m in self.hub.active_holders(step.role))
 
+    def answer_agents(self, run: dict, step, f: dict) -> set[str] | None:
+        """The agents a member field of ``step``'s answer with ``agents = true`` may offer: those that could take the
+        work the answer names. That is each other step of the workflow whose ``assign_to`` reads the field by its
+        name (``{{pick.biller}}``, ``{{record.biller}}``): an agent is offered only when it fits every one of them
+        (``_agent_fits``: its role, risk, skill, sponsor and what it reads), so a step for people only, a decision a
+        person signs or one with no skill for agents offers none. None when no step reads it: the field's own limits
+        (its roles) are all there are. A picker that is not a field's (the work a move sets going, asked by
+        ``assignable``) never offers an agent."""
+        wf = self.hub.workflow(run["workflow_id"], run["version"])[0]
+        reading = [s for s in wf.steps if s.id != step.id and s.assign_to and any(
+            p.split(".")[-1] == f["name"] for p in re.findall(r"\{\{\s*([\w.]+)\s*\}\}", s.assign_to))]
+        if not reading:
+            return None
+        caps = [(s, self._agent_capability(s)) for s in reading]
+        if not all(c for _, c in caps):
+            return set()
+        return {m["id"] for m in self.hub.members("agent")
+                if all(self._agent_fits(m, s, c) for s, c in caps)}
+
     def _agent_capability(self, step) -> str | None:
         """What an agent's profile must list to take this step's work (its skill, or its prompt block's capability),
         or None when no agent may take the step whoever it is: not a task or decision, for people only, signed by a

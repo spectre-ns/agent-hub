@@ -2309,7 +2309,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         ctx = eng.context(me, iid)
         prefill = dict(ctx.get("draft") or {})
         prefill.update(self._form_output(kept, {f["name"] for f in ctx["fields"] if f["type"] == "list"}))
-        fields = "".join(self._field(f, ctx["choices"].get(f["name"]), prefill.get(f["name"]))
+        fields = "".join(self._field(self._with_agents(eng, run, step, f), ctx["choices"].get(f["name"]),
+                                     prefill.get(f["name"]))
                          for f in ctx["fields"] if (f["name"] != "outcome" or not step.outcomes)
                          and fieldmod.asked(f, outcome))  # only what this way of ending it asks
         label = self.outcome_word(step, outcome) if outcome else "Done"
@@ -2330,6 +2331,15 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 f'<div class="filters"><button class="primary">{e(label)}{": done" if outcome else ""}</button>'
                 f'<a class="btn secondary" href="{e(cancel)}" data-modal-close>Cancel</a></div></form></div>')
         return self.layout(req, label, body, crumbs=[(cancel, about), (None, label)])
+
+    @staticmethod
+    def _with_agents(eng, run: dict, step, f: dict) -> dict:
+        """A member field that says ``agents = true``, with the agents that could take the work it names
+        (``Engine.answer_agents``) as the picker offers them; any other field as it is."""
+        if f.get("agents") and f.get("type") == "member":
+            fit = eng.answer_agents(run, step, f)
+            return {**f, "_agents": fit} if fit is not None else f
+        return f
 
     def _signed_badge(self, ev) -> str:
         """A person's signature, or an agent's attested decision, which is never a signature."""
