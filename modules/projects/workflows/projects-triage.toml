@@ -1,0 +1,129 @@
+id = "projects-triage"
+title = "Triage a new issue"
+summary = """A new issue in a project that turned triage on is read by an agent, which suggests its kind, priority, component
+and the open issues it may repeat. The project lead accepts the suggestion or changes it, and what they accept is
+written on the issue. The agent decides nothing."""
+record = "Issue"
+
+# A companion of the issue's own workflow: it starts on each new issue (its project's triage switch is read by
+# projects.triage-wanted) and moves nothing, so its stops are its own and the issue stays where it is. The agent only
+# suggests; the lead accepts, and an edge writes the priority and the component. The kind is advice: the lead changes an
+# issue's kind by hand.
+
+[trigger]
+event = "record.created:Issue"
+
+[start]
+to = "suggesting"
+label = "Raised"
+
+[[start.do]]
+id = "wanted"
+title = "See whether the project asks for triage"
+action = "projects.triage-wanted"
+
+[[start.do]]
+id = "not-wanted"
+title = "Not asked for: nothing to do"
+when = "not wanted.wanted"
+to = "over"
+
+[[state]]
+id = "suggesting"
+label = "Being read"
+tone = "waiting"
+
+[[state.work]]
+id = "suggest"
+title = "Read the issue and suggest how to file it"
+kind = "task"
+role = "project-assistant"
+skill = "projects-triage"
+risk = "low"
+due = "1d"
+escalate_to = "project-lead"
+people_role = "project-lead"
+own_record_only = true
+context = ["record:project-work", "provider:projects-components", "provider:projects-open-issues"]
+instructions = """Read the issue and suggest its kind, its priority, the component it belongs to and the open issues it
+may repeat, saying why. You only suggest: the project lead accepts or changes it."""
+
+[[edge]]
+id = "suggested"
+label = "Suggested"
+from = "suggesting"
+to = "to-accept"
+
+[[state]]
+id = "to-accept"
+label = "To accept"
+tone = "attention"
+
+[[state.work]]
+id = "accept"
+title = "Accept or change the triage"
+kind = "task"
+role = "project-lead"
+persons_only = true
+review_of = "suggest"
+due = "2d"
+context = ["record:project-work", "suggest", "provider:projects-components"]
+instructions = """Read what the agent suggested and why. Change the priority or the component if you would file it
+another way, then accept it: both are written on the issue, with the agent's note. Or leave the issue as it was raised."""
+[[state.work.fields]]
+name = "priority"
+label = "Priority"
+type = "choice"
+choices = ["lowest", "low", "medium", "high", "highest"]
+default = "{{suggest.priority}}"
+outcomes = ["accepted"]
+[[state.work.fields]]
+name = "component"
+label = "Component"
+type = "choice"
+choices_from = "provider_projects-components"
+default = "{{suggest.component}}"
+outcomes = ["accepted"]
+
+[[edge]]
+id = "accepted"
+label = "Accept"
+from = "to-accept"
+to = "triaged"
+
+[[edge.do]]
+id = "write"
+title = "Write the priority and the note on the issue"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+priority = "{{accept.priority}}"
+triage_note = "Suggested a {{suggest.kind}}: {{suggest.why}}"
+
+[[edge.do]]
+id = "write-component"
+title = "Write the component on the issue"
+when = "accept.component"
+action = "record.update"
+after = ["write"]
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+"component.reference" = "{{accept.component}}"
+
+[[edge]]
+id = "left"
+label = "Leave it as it was"
+from = "to-accept"
+to = "triaged"
+
+[[state]]
+id = "triaged"
+label = "Triaged"
+tone = "done"
+
+[[state]]
+id = "over"
+label = "Not asked for"
+tone = "ended"

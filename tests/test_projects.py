@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from conftest import item_for, snapshot_hub
+from conftest import item_for, quiet, snapshot_hub
+from nova.agents.runner import run_all_local
 from nova import mcp
 from nova import views as viewmod
 from nova.hub import Denied, Invalid, member_ref
@@ -41,7 +42,8 @@ def today(h):
 
 
 def project(h, who, code, flow="projects-simple", **more):
-    return f"Project/{h.create_record(who, 'Project', {'name': f'Project {code}', 'code': code, 'workflow': flow, **more})['id']}"
+    data = {"name": f"Project {code}", "code": code, "workflow": flow, **more}
+    return f"Project/{h.create_record(who, 'Project', data)['id']}"
 
 
 def issue(h, who, proj, title="Checkout", kind="Story", **more):
@@ -49,7 +51,9 @@ def issue(h, who, proj, title="Checkout", kind="Story", **more):
 
 
 def run_of(h, ref):
-    return next(r for r in h.engine.runs(record=ref) if r["status"] == "running")
+    """The run of the issue's own workflow that is going now (not a companion's: its triage, its breakdown)."""
+    return next(r for r in h.engine.runs(record=ref)
+                if r["status"] == "running" and r["workflow_id"] in ("projects-simple", "projects-review"))
 
 
 def do(h, who, ref, step, outcome, **answer):
@@ -121,7 +125,7 @@ def test_two_projects_are_keyed_by_their_own_code_and_walk_their_own_workflow(fi
     do(firm, kim, a, "work", "finished", note="Built it")
     assert state(firm, a) == "done"
     do(firm, kim, c, "begin", "started", assignee="kim")
-    do(firm, kim, c, "work", "sent-for-review", assign={"projects-review/review": "lee"})
+    do(firm, kim, c, "work", "finished", assign={"projects-review/review": "lee"})
     assert state(firm, c) == "in-review"
     do(firm, lee, c, "review", "approved", comment="Read it")
     assert state(firm, c) == "done"
@@ -175,21 +179,21 @@ def test_the_review_workflow_is_done_by_someone_other_than_whoever_did_the_work(
     do(firm, kim, a, "begin", "started")
     # In review is picked where it is sent: required, and never the one who did the work
     assert refused(lambda: firm.engine.complete(kim, item_for(firm, run_of(firm, a), "work"),
-                                                {"outcome": "sent-for-review"}, assign_required=True)) == [
+                                                {"outcome": "finished"}, assign_required=True)) == [
         "choose who does “Review the work”"]
     need = firm.engine.assignments_needed(run_of(firm, a), firm.engine.step_of(
-        firm.engine.item(item_for(firm, run_of(firm, a), "work")))[2], "sent-for-review", kim)
+        firm.engine.item(item_for(firm, run_of(firm, a), "work")))[2], "finished", kim)
     assert [p["id"] for p in need[0]["people"]] == ["ana", "lee"]
     assert need[0]["barred"] == [{"id": "kim", "name": "Kim Doucette",
                                   "why": "whoever did 'Do the work' does not also do this"}]
-    do(firm, kim, a, "work", "sent-for-review", note="Ordered", assign={"projects-review/review": "ana"})
+    do(firm, kim, a, "work", "finished", note="Ordered", assign={"projects-review/review": "ana"})
     assert state(firm, a) == "in-review" and open_work(firm, a) == ("review", "ana", "project-member")
     with pytest.raises(Denied, match="may not take 'Review the work': it is assigned to someone else"):
         do(firm, kim, a, "review", "approved")
     # sent back, it is its assignee's again; reviewed again by someone else, it is done
     do(firm, ana, a, "review", "sent-back", comment="The second shelf is missing")
     assert state(firm, a) == "in-progress" and open_work(firm, a) == ("work", "kim", "project-member")
-    do(firm, kim, a, "work", "sent-for-review", assign={"projects-review/review": "lee"}, note="Both shelves")
+    do(firm, kim, a, "work", "finished", assign={"projects-review/review": "lee"}, note="Both shelves")
     do(firm, lee, a, "review", "approved", comment="Both are there")
     assert state(firm, a) == "done" and not [r for r in firm.engine.runs(record=a) if r["status"] == "running"]
     # and it ends as Won't do from To do or In progress too
@@ -219,7 +223,7 @@ def test_an_issue_moved_to_another_project_is_rekeyed_handed_over_and_found_by_i
     assert runs == {"projects-simple": "cancelled", "projects-review": "running"}  # the old run stopped, a new one runs
     assert open_work(firm, a) == ("work", "kim", "project-member")  # in progress, where it was, for its assignee
     # it now walks the review workflow
-    do(firm, kim, a, "work", "sent-for-review", assign={"projects-review/review": "lee"})
+    do(firm, kim, a, "work", "finished", assign={"projects-review/review": "lee"})
     assert state(firm, a) == "in-review"
     with pytest.raises(Invalid, match="has no “In review” state, where this story is now"):
         firm.update_record(lee, a, {"project": {"reference": web}})  # the simple workflow has no review: refused
@@ -318,16 +322,14 @@ def test_a_release_is_refused_while_an_issue_naming_it_is_open_and_signed_by_the
     assert state(firm, other) == "todo"
 
 
-@pytest.mark.xfail(strict=True, reason="needs the core's decimal increment: record.update's increment takes a float "
-                                       "or an int, so the step fails ('the amount for logged is not a number')")
 def test_a_work_log_adds_its_hours_to_its_issue(firm):
-    """Written as the plan intends (projects-log-hours increments the issue's Logged by the log's hours, exact to the
-    hundredth). It fails until the core's increment takes a decimal: then this test passes, and the xfail goes."""
+    """projects-log-hours increments the issue's Logged by the log's hours, exact to the hundredth."""
     lee = firm.member("lee")
     a = issue(firm, lee, project(firm, lee, "WEB"), "Alpha")
     for hours in ("1.50", "2.25"):
         firm.create_record(lee, "WorkLog", {"issue": {"reference": a}, "hours": hours, "on": today(firm), "who": "lee"})
     assert str(firm.read_record(lee, a)["logged"]) == "3.75"
+    assert all(r["status"] == "completed" for r in firm.engine.runs() if r["workflow_id"] == "projects-log-hours")
 
 
 def test_a_work_log_is_part_of_its_issue_and_keeps_its_hours_exactly(firm):
@@ -439,3 +441,190 @@ def test_it_names_no_practice_and_no_shared_pack_installs_it_by_default():
     for p in (ROOT / "packs").rglob("pack.toml"):
         doc = tomllib.loads(p.read_text())
         assert doc.get("base") or "projects" not in doc.get("modules", []), p
+
+
+def test_its_record_views_list_what_names_the_project_the_epic_and_the_release(firm):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web, ops = project(firm, lee, "WEB"), project(firm, lee, "OPS", "projects-review")
+    epic = issue(firm, lee, web, "Roadmap", kind="Epic")
+    rel = f"Release/{firm.create_record(lee, 'Release', {'project': {'reference': web}, 'name': '2.0'})['id']}"
+    a = issue(firm, lee, web, "Alpha", parent={"reference": epic}, release={"reference": rel}, assignee="kim")
+    issue(firm, lee, web, "Beta", kind="Bug", release={"reference": rel})
+    issue(firm, lee, ops, "Elsewhere")
+    do(firm, kim, a, "begin", "started")
+
+    def widgets(view, of):
+        v = firm.view(view)
+        return viewmod.compute(firm, lee, v, viewmod.context(firm, lee, v, of))
+    board = next(w for w in widgets("projects-board", web) if w["kind"] == "board")
+    cols = viewmod.board_columns(board["board_columns"], board["groups"], board["counts"])
+    assert [(c["label"], c["n"]) for c in cols] == [
+        ("To do", 2), ("In progress", 1), ("In review", 0), ("Done", 0), ("Won't do", 0)]
+    assert next(c for c in cols if c["label"] == "In progress")["wip"] == 5
+    assert next(w for w in widgets("projects-board", ops) if w["title"] == "Open")["total"] == 1
+    assert next(w for w in widgets("projects-epic", epic) if w["title"] == "Part of it")["total"] == 1
+    assert [r["title"] for r in next(w for w in widgets("projects-epic", epic) if w["title"] == "Its issues")["rows"]] == [
+        "Alpha"]
+    assert next(w for w in widgets("projects-release", rel) if w["title"] == "In it")["total"] == 2
+    assert next(w for w in widgets("projects-release", rel) if w["title"] == "Still open")["total"] == 2
+    mine = viewmod.compute(firm, kim, firm.view("projects-mine"))
+    assert [r["title"] for r in next(w for w in mine if w["kind"] == "table")["rows"]] == ["Alpha"]
+    assert viewmod.compute(firm, lee, firm.view("projects-mine"))[0]["total"] == 0  # not Lee's own
+
+
+# ------------------------------------------------------------------------------------------------------------ agents
+def assistant(h, sponsor="lee"):
+    """The agent that triages, drafts stories and notes and summarises sprints: it reads, and a person accepts."""
+    h._create_member(h.member(sponsor), {
+        "id": "assist", "kind": "agent", "name": "Project assistant", "sponsor": sponsor, "roles": ["project-assistant"],
+        "profile": {"model": "standin", "max_risk": "low", "skills": [
+            "projects-triage", "projects-breakdown", "projects-release-notes", "projects-sprint-summary"]}})
+    return h.member("assist")
+
+
+def worker(h, sponsor="lee"):
+    """An agent that is a project member: an issue may be assigned to it, and it does its work in progress."""
+    h._create_member(h.member(sponsor), {
+        "id": "worker", "kind": "agent", "name": "Project agent", "sponsor": sponsor, "roles": ["project-member"],
+        "profile": {"model": "standin", "max_risk": "low", "skills": ["projects-work"]}})
+    return h.member("worker")
+
+
+def start(h, who, wid, ref):
+    return h.engine.start(who, wid, record=ref)
+
+
+def test_triage_suggests_a_new_issues_kind_priority_component_and_the_lead_accepts_it(firm):
+    lee = firm.member("lee")
+    assistant(firm)
+    plain, asked = project(firm, lee, "WEB"), project(firm, lee, "OPS", triage=True)
+    comp = f"Component/{firm.create_record(lee, 'Component', {'project': {'reference': asked}, 'name': 'Checkout'})['id']}"
+    first = issue(firm, lee, asked, "Checkout total is wrong", kind="Bug", description="The total is wrong with two coupons")
+    run = next(r for r in firm.engine.runs(record=first) if r["workflow_id"] == "projects-triage")
+    assert firm.engine.item(item_for(firm, run, "suggest"))["role"] == "project-assistant"
+    # a project that did not turn triage on is not triaged
+    other = issue(firm, lee, plain, "Quiet")
+    quiet_run = next(r for r in firm.engine.runs(record=other) if r["workflow_id"] == "projects-triage")
+    assert quiet_run["status"] == "completed" and quiet_run["at"] == "over"
+    run_all_local(firm, log=quiet)
+    draft = firm.engine.run(run["id"])["ctx"]["suggest"]
+    assert (draft["kind"], draft["priority"], draft["component"]) == ("bug", "medium", comp)
+    # the agent decided nothing: the issue is as it was raised until the lead accepts
+    assert firm.read_record(lee, first).get("priority") is None and firm.read_record(lee, first).get("component") is None
+    item = firm.engine.item(item_for(firm, firm.engine.run(run["id"]), "accept"))
+    assert item["role"] == "project-lead" and item["persons_only"]
+    firm.engine.complete(lee, item["id"], {"outcome": "accepted", "priority": "high"})
+    rec = firm.read_record(lee, first)
+    assert (rec["priority"], rec["component"]["reference"]) == ("high", comp)
+    assert rec["triage_note"].startswith("Suggested a bug:") and rec["status"] == "todo"  # triage moves nothing
+    assert firm.engine.run(run["id"])["status"] == "completed"
+    # or the lead leaves it as it was raised
+    second = issue(firm, lee, asked, "Another")
+    run_all_local(firm, log=quiet)
+    run2 = next(r for r in firm.engine.runs(record=second) if r["workflow_id"] == "projects-triage")
+    firm.engine.complete(lee, item_for(firm, run2, "accept"), {"outcome": "left"})
+    assert firm.read_record(lee, second).get("triage_note") is None and run_of(firm, second)["workflow_id"] == "projects-simple"
+
+
+def test_an_epic_is_broken_into_stories_the_lead_keeps_changes_or_drops(firm):
+    lee = firm.member("lee")
+    assistant(firm)
+    web = project(firm, lee, "WEB")
+    epic = issue(firm, lee, web, "New checkout", kind="Epic",
+                 description="A guest can pay without an account. A saved cart is kept for a week. Coupons apply once.")
+    run = start(firm, lee, "projects-breakdown", epic)
+    run_all_local(firm, log=quiet)
+    rows = firm.read_record(lee, epic)["breakdown"]
+    assert [r["title"] for r in rows] == ["A guest can pay without an account", "A saved cart is kept for a week",
+                                          "Coupons apply once"] and rows[0]["points"] == 5
+    assert not firm.search_records(lee, "Story", limit=None)  # nothing exists until the lead approves
+    firm.update_record(lee, epic, {"breakdown": [{**rows[0], "title": "Guest checkout"}, rows[2]]})  # changed, one dropped
+    firm.engine.complete(lee, item_for(firm, firm.engine.run(run["id"]), "approve"), {"outcome": "approved"})
+    stories = firm.search_records(lee, "Story", limit=None)
+    assert sorted(r["title"] for r in stories) == ["Coupons apply once", "Guest checkout"]
+    assert all(r["parent"]["reference"] == epic and r["project"]["reference"] == web for r in stories)
+    assert sorted(r["meta"]["key"] for r in stories) == ["WEB-2", "WEB-3"]  # keyed in the epic's project, after the epic
+    assert all(run_of(firm, f"Story/{r['id']}")["workflow_id"] == "projects-simple" for r in stories)
+    assert not firm.read_record(lee, epic).get("breakdown")
+    # dropped: nothing is made
+    again = issue(firm, lee, web, "Other epic", kind="Epic", description="One thing to do first.")
+    run2 = start(firm, lee, "projects-breakdown", again)
+    run_all_local(firm, log=quiet)
+    firm.engine.complete(lee, item_for(firm, firm.engine.run(run2["id"]), "approve"), {"outcome": "dropped"})
+    assert len(firm.search_records(lee, "Story", limit=None)) == 2 and not firm.read_record(lee, again).get("breakdown")
+
+
+def test_a_releases_notes_are_drafted_from_its_issues_and_kept_by_the_lead(firm):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    assistant(firm)
+    web = project(firm, lee, "WEB")
+    rel = f"Release/{firm.create_record(lee, 'Release', {'project': {'reference': web}, 'name': '2.0'})['id']}"
+    a = issue(firm, lee, web, "Guest checkout", release={"reference": rel}, assignee="kim")
+    issue(firm, lee, web, "Total is wrong", kind="Bug", release={"reference": rel})
+    do(firm, kim, a, "begin", "started")
+    do(firm, kim, a, "work", "finished", note="Built")
+    run = start(firm, lee, "projects-release-notes", rel)
+    run_all_local(firm, log=quiet)
+    draft = firm.engine.run(run["id"])["ctx"]["draft"]["notes"]
+    assert "- WEB-1 Guest checkout" in draft and "### Still open" in draft and "WEB-2 Total is wrong" in draft
+    assert not firm.read_record(lee, rel).get("notes")  # a draft is not the notes
+    firm.engine.complete(lee, item_for(firm, firm.engine.run(run["id"]), "keep"),
+                         {"outcome": "kept", "notes": "Guest checkout is here."})
+    assert firm.read_record(lee, rel)["notes"] == "Guest checkout is here."
+    assert firm.read_record(lee, rel)["status"] == "unreleased"  # signing it is a separate move
+
+
+def test_an_agent_can_be_picked_as_the_assignee_and_does_the_work_in_progress(firm):
+    lee = firm.member("lee")
+    agent = worker(firm)
+    web = project(firm, lee, "WEB")
+    a = issue(firm, lee, web, "Tidy the footer")
+    # the issue's own form offers the agent beside the people (its Assignee says agents = true); the dialog that
+    # starts the work takes it when it is named (the engine accepts any holder of the role). The dialog's own list of
+    # people does not offer an agent yet: a work field's ``agents`` is a core gap (fields.normalize drops it).
+    from nova.web.server import App
+    offered = {m["id"] for m in App(firm, dev=False).member_choices(firm.record_type("Story").field("assignee"))}
+    assert {"worker", "lee", "kim"} <= offered
+    do(firm, lee, a, "begin", "started", assignee="worker")
+    assert firm.read_record(lee, a)["assignee"] == "worker" and open_work(firm, a) == ("work", "worker", "project-member")
+    run_all_local(firm, log=quiet)
+    assert state(firm, a) == "done"
+    run = next(r for r in firm.engine.runs(record=a) if r["workflow_id"] == "projects-simple")
+    assert run["steps"]["work"]["by"] == "worker"
+    # the To do work was a person's: an agent assigned to an issue does not start it
+    b = issue(firm, lee, web, "Assigned at the start", assignee="worker")
+    run_all_local(firm, log=quiet)
+    assert state(firm, b) == "todo" and open_work(firm, b) == ("begin", None, "project-member")
+    # one that needs a person goes back to a lead
+    c = issue(firm, lee, web, "Decide on the new logo")
+    do(firm, lee, c, "begin", "started", assignee="worker")
+    run_all_local(firm, log=quiet)
+    assert state(firm, c) == "in-progress"
+    step, who, role = open_work(firm, c)
+    assert step == "work" and who != "worker" and role == "project-lead"
+
+
+def test_in_review_is_never_an_agents_work(firm):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    worker(firm)
+    ops = project(firm, lee, "OPS", "projects-review")
+    a = issue(firm, lee, ops, "Order shelving")
+    do(firm, lee, a, "begin", "started", assignee="worker")
+    # an agent may do the work, and sends it for review; it never picks who reviews, and no agent can be picked
+    item = item_for(firm, run_of(firm, a), "work")
+    need = firm.engine.assignments_needed(run_of(firm, a), firm.engine.step_of(firm.engine.item(item))[2],
+                                          "finished", firm.member("worker"))
+    assert [p["kind"] for p in need[0]["people"]] == ["person", "person", "person"]
+    assert refused(lambda: firm.engine.complete(lee, item, {"outcome": "finished"}, assign={
+        "projects-review/review": "worker"}, assign_required=True))  # an agent is not offered the review
+    run_all_local(firm, log=quiet)
+    assert state(firm, a) == "in-review"
+    step, who, role = open_work(firm, a)
+    assert (step, who, role) == ("review", None, "project-member")
+    assert firm.engine.item(item_for(firm, run_of(firm, a), "review"))["persons_only"]
+    run_all_local(firm, log=quiet)  # the agent holds the role but is not given it
+    assert state(firm, a) == "in-review" and open_work(firm, a)[0] == "review"
+    assert refused(lambda: firm.engine.complete(firm.member("worker"), item_for(firm, run_of(firm, a), "review"),
+                                                {"outcome": "approved"}), Denied)
+    do(firm, kim, a, "review", "approved", comment="Read it")
+    assert state(firm, a) == "done"

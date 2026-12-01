@@ -134,6 +134,13 @@ type = "date"
 by = "workflow"
 show = "record.overdue_on != null and record.overdue_on == record.due"
 
+# what the triage agent suggested and the lead accepted or changed (projects-triage), for whoever reads the issue
+[[field]]
+name = "triage_note"
+label = "Triage"
+type = "text"
+by = "workflow"
+
 [[field]]
 name = "status"
 label = "Status"

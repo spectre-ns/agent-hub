@@ -8,3 +8,25 @@ summary = "A large piece of work that stories and tasks are part of."
 [[field]]
 name = "parent"
 target = ["Epic"]
+
+# the stories the epic breaks into, drafted by an agent (projects-breakdown) and kept, changed or dropped, row by row,
+# by the project lead; approving them makes each row a story under this epic
+[[field]]
+name = "breakdown"
+label = "Draft stories"
+type = "table"
+help = "the stories it breaks into: change a row, take a row out, add one; approving them makes each a story"
+[[field.column]]
+name = "title"
+label = "Story"
+type = "string"
+required = true
+[[field.column]]
+name = "points"
+label = "Points"
+type = "number"
+min = 0
+[[field.column]]
+name = "description"
+label = "What it is"
+type = "text"

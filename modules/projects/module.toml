@@ -14,14 +14,21 @@
 #  assignee, named in the answer that moves the issue on; a review is picked where it is sent, never the one who did the
 #  work. A release is refused while an issue that names it is open, and signed by the project lead. The daily
 #  projects-due sweep marks an open issue whose due date has passed. A work log adds its hours to its issue once the
-#  core's increment takes a decimal.
+#  core's increment takes a decimal. The project's board, "my issues", an epic's issues and a release's issues are
+#  views of those records (a view of a record of any type, ``via``), the board with a column for each state and a limit
+#  said on In progress.
+# 2: Agents. A project may turn triage on: an agent suggests each new issue's kind, priority, component and likely
+#  duplicates and the project lead accepts or changes it (projects-triage). A lead may ask for an epic to be broken
+#  into stories (projects-breakdown: the agent drafts rows on the epic, the lead keeps, changes or drops them, and each
+#  becomes a story) and for a release's notes (projects-release-notes). An agent may be an issue's assignee: it does
+#  the In progress work with the projects-work skill, or gives it back to a person; In review is always a person's.
 [module]
 requires_core = "1.3"
 id = "projects"
 name = "Projects"
-version = "1"
-changes = """First version: projects keyed by a code (WEB-12), issues of five kinds that walk their project's workflow
-(simple, or with a review by someone else), components, releases signed by the project lead and work logs."""
+version = "2"
+changes = """Agents: triage of new issues, an epic broken into stories, a release's notes drafted, and an agent as an issue's
+assignee (it does the work in progress, never the review). A person approves what an agent drafts."""
 summary = "Projects and their issues: keys per project, a workflow each project picks, components, releases and work logs."
 requires = []
 shortcuts = ["Project", "Story", "Bug", "ProjectTask", "Release"]
@@ -34,7 +41,12 @@ description = "Keeps projects, components and releases, and signs a release once
 [[roles]]
 id = "project-member"
 name = "Project member"
-description = "Works issues: raises them, takes them up, does the work and logs the hours. Only a project member can be picked as an issue's assignee."
+description = "Works issues: raises them, takes them up, does the work and logs the hours. Only a project member can be picked as an issue's assignee. An agent may hold it, to work issues assigned to it; never to review."
+
+[[roles]]
+id = "project-assistant"
+name = "Project assistant"
+description = "Reads new issues and suggests how to file them, drafts the stories of an epic and the notes of a release, for a project lead to accept. Reads; writes nothing. An agent may hold it."
 
 [[data_classes]]
 id = "projects"
@@ -56,3 +68,6 @@ write = ["project-work"]
 [grants.project-lead]
 read = ["projects", "project-work"]
 write = ["projects", "project-work"]
+
+[grants.project-assistant]   # reads what it suggests from; holds no write, so an agent with it changes no record
+read = ["projects", "project-work"]

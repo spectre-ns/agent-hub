@@ -88,6 +88,10 @@ title = "Do the work"
 kind = "task"
 role = "project-member"
 assign_to = "{{record.assignee}}"
+skill = "projects-work"   # an agent that is the assignee does it; Stop progress and Won't do are a person's
+risk = "low"
+people_role = "project-lead"
+context = ["record:project-work", "record:projects"]
 instructions = """Do the work and say what you did, then send it for review, saying who reviews it: not you. Stop
 progress puts it back in To do; Won't do closes it."""
 [[state.work.fields]]
@@ -102,7 +106,7 @@ required = true
 outcomes = ["abandoned-work"]
 
 [[edge]]
-id = "sent-for-review"
+id = "finished"
 label = "Send for review"
 from = "in-progress"
 to = "in-review"

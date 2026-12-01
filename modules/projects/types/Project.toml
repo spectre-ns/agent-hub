@@ -42,6 +42,12 @@ required = true
 help = "the steps its issues walk; changing it moves each issue on to the new one, from where it is"
 
 [[field]]
+name = "triage"
+label = "Triage new issues"
+type = "boolean"
+help = "an agent suggests each new issue's kind, priority, component and duplicates, and the project lead accepts or changes it"
+
+[[field]]
 name = "description"
 label = "About"
 type = "markdown"
