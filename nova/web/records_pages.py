@@ -177,6 +177,7 @@ class RecordPages:
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/attach", self.post_attach)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/link", self.page_link)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/(?P<verb>link|unlink)", self.post_link)
+        R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/(?P<verb>follow|unfollow)", self.post_follow)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/override", self.post_override)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/repin", self.post_repin)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/files/(?P<blob>[0-9a-f]{64})", self.get_file)
@@ -2333,6 +2334,22 @@ class RecordPages:
         self.hub.repin(req["me"], ref, str(form.get("field") or ""), str(form.get("target") or "") or None)
         raise self._redirect(self.record_href(ref))
 
+    def post_follow(self, req, rtype, rid, verb):
+        """Follow a record, or stop: a person who may read it is told when someone else moves, comments on or changes it
+        (``nova/following.py``). Back to the record."""
+        me, ref = req["me"], f"{rtype}/{rid}"
+        (self.hub.following.follow if verb == "follow" else self.hub.following.unfollow)(me, ref)
+        raise self._redirect(self.safe_back(self.form(req).get("_back")) or self.record_href(ref))
+
+    def follow_button(self, me, ref: str) -> str:
+        """The record page's Follow or Unfollow: a plain form (people only; agents never follow)."""
+        if me.get("kind") != "person":
+            return ""
+        on = self.hub.following.is_following(me, ref)
+        return (f'<form method="post" action="/records/{e(ref)}/{"unfollow" if on else "follow"}" class="inline">'
+                f'<button class="btn secondary" aria-pressed="{"true" if on else "false"}">'
+                f'{"Unfollow" if on else "Follow"}</button></form>')
+
     def post_override(self, req, rtype, rid):
         """Break the glass (``hub.break_glass``), then back to the record, now open, under the banner."""
         reason = str(self.form(req).get("reason") or "")
@@ -2447,7 +2464,8 @@ class RecordPages:
         refused = (f'<div class="flash error" role="alert">{self.refusal_html(error)}</div>'
                    if editing and error else "")
         is_page = rt.layout == "page"
-        edit_btn = (f'<a class="btn secondary" href="{url}/export" data-modal>Export</a>' if not editing else "") + (
+        edit_btn = (self.follow_button(me, ref) + f'<a class="btn secondary" href="{url}/export" data-modal>Export</a>'
+                    if not editing else "") + (
             f'<a class="btn primary" href="{url}?edit=1#edit" accesskey="e" aria-keyshortcuts="Alt+E">Edit</a>'
             if editable and not editing else "")
         if editable and not editing and rt.is_a("Booking") and schema.is_active(rt, rec):  # another time, member
@@ -3252,7 +3270,7 @@ class RecordPages:
         below, in order), else one after another. ``live=False`` (the editor's preview): nothing in it moves records.
         ``ctx``: a view of one record over a period (``views.context``)."""
         from .. import views as viewmod
-        computed = viewmod.compute(self.hub, me, v, ctx)
+        computed = viewmod.compute(self.hub, me, v, ctx, viewmod.quick_chosen(req["query"], v) if live else None)
         if not any(w.get("grid") for w in computed):
             return "".join(self.view_widget(req, me, w, v.title, live=live) for w in computed)
         cells = []
@@ -3315,7 +3333,7 @@ class RecordPages:
             cols = "".join(self._board_column(c, named, w, moving, back, me, placing)
                            for c in viewmod.board_columns(w.get("board_columns") or [], groups, counts))
             ranked = (" data-ranked='" + e(json.dumps({"kind": "board", "rank": w["rank"]})) + "'") if placing else ""
-            return (f"<div class='section'>{head}<div class='board'{ranked}>"
+            return (f"<div class='section'>{head}{self._quick_chips(req, w)}<div class='board'{ranked}>"
                     f"{cols or '<p class=muted>Nothing yet.</p>'}</div></div>")
         from ..views import shown_columns
         cols = shown_columns(w)  # its own, else what names each row (work: the step, its record, who holds it)
@@ -3386,7 +3404,7 @@ class RecordPages:
         for k, cols in w["lanes_of"].items():
             words = self._group_words(srt, {**w, "group_by": w["lanes"]}, k)
             one = {**w, "lanes_of": None, "groups": cols, "counts": {c: len(v) for c, v in cols.items()},
-                   "title": words, "total": w["lane_counts"][k], "board_columns": plain}
+                   "title": words, "total": w["lane_counts"][k], "board_columns": plain, "quick": []}
             html = self.view_widget(req, me, one, fallback, live=live).replace("<h2>", "<h3 class='lane-name'>", 1)
             out.append(f"<section class='lane' aria-label='{e(words)}'>{html.replace('</h2>', '</h3>', 1)}</section>")
         top = ""
@@ -3400,7 +3418,8 @@ class RecordPages:
                             for c in viewmod.board_columns(spec, groups, counts))
             top = f"<div class='board lane-head' aria-label='Column limits, over all rows'>{heads}</div>"
         head = f"<h2>{e(w['title'] or fallback)} <span class='badge'>{w['total']}</span></h2>"
-        return f"<div class='section'>{head}<div class='lanes'>{top}{''.join(out)}</div></div>"
+        return (f"<div class='section'>{head}{self._quick_chips(req, w)}<div class='lanes'>{top}{''.join(out)}</div>"
+                f"</div>")
 
     @staticmethod
     def _placeable(html_: str, w, r) -> str:
@@ -3443,6 +3462,23 @@ class RecordPages:
                 "</p>") if may else ""
         return (f"<div class='section'>{head}{hint}<div class='ranked' data-ranked='{e(json.dumps(cfg))}'>{body}"
                 f"</div></div>")
+
+    def _quick_chips(self, req, w) -> str:
+        """A board's quick filters: a toggle chip each, the ones on kept in the address (``quick<n>=0,2``), so a
+        chip is a link, shared and kept by the page's address. Chips switched on combine with AND."""
+        if not w.get("quick"):
+            return ""
+        key, on, q = f"quick{w['place']}", w.get("quick_on") or [], dict(req["query"])
+        chips = []
+        for i, c in enumerate(w["quick"]):
+            now = sorted((set(on) ^ {i}))
+            q2 = {k: v for k, v in q.items() if k != key}
+            if now:
+                q2[key] = ",".join(str(x) for x in now)
+            href = req.get("shown", req["path"]) + (f"?{urllib.parse.urlencode(q2)}" if q2 else "")
+            chips.append(f'<a class="chip{" on" if i in on else ""}" href="{e(href)}" '
+                         f'aria-pressed="{"true" if i in on else "false"}" role="button">{e(c["label"])}</a>')
+        return f'<div class="filters quick" role="group" aria-label="Quick filters">{"".join(chips)}</div>'
 
     def _view_href(self, w, r) -> str:
         if w["source"] == "records":

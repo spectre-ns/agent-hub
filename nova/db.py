@@ -34,7 +34,8 @@ and ``ctx.input``. ``runs.status`` is running, completed or cancelled. ``runs.re
 ``runs.item`` its one work item (None: its workflow asks nothing of anyone); ``runs.at`` where its record is, for a
 workflow state the record's own field has no value for; ``runs.picks`` the people chosen for work not started yet.
 ``items.status`` is open, claimed, held, waiting, done or cancelled;
-``items.kind`` task, gate, wait, notice or hold. ``items.n`` is the item's number in order of creation: work on a
+``items.kind`` task, gate, wait, notice or hold. A notice to a person who follows a record carries ``output.follows``
+(its reference) and counts the changes it tells of in ``items.repeats``, one open notice for each follower and record. ``items.n`` is the item's number in order of creation: work on a
 record shows its record's key, work on no record the practice's code and ``n`` (HFM-12).
 ``records.key`` is the record's key (T1-12), kept in its data too (``meta.key``); a record of a type in another
 store (Medplum) has none. ``records.number`` is a numbered type's number (INV-2026-0012), the same as in its data,
@@ -97,6 +98,10 @@ SHAPES = {
     "titles": ('"Type/id"', "type key"),                 # the title folded, for types with formatted text
     "mention_names": ('"Type/id|key"', "from_ref type key"),   # a title, key or identifier named by [[...]] in it
     "mentions": ("id", "id ref who member kind by anchor field file quote around at item run answered answered_at"),
+    # a person's own choice about a record (nova/following.py): asked (they chose to follow), commented (following
+    # came with their comment) or off (they stopped, which also stops a type's ``followers`` naming them); a person a
+    # type's ``followers`` names and who never chose has no row
+    "follows": ('"member|Type/id"', "member ref how at"),
     "office_drafts": ("the file's id (signed, opaque)", "ref field origin base working name contentType modified "
                                                         "editors lock joined updated_at"),
     "live_sessions": ('"Type/id#field"', "ref field base_version base_text base_seq text seq members contributors "
@@ -154,6 +159,7 @@ INDEXES = {
     "titles": [("type", "key")],
     "mention_names": [("type", "key"), "from_ref", "key"],   # key alone: a record's key or identifier, any type
     "mentions": [("ref", "member")],
+    "follows": ["ref", "member"],
     "live_sessions": ["ref"],
     "live_ops": [{"fields": ["session", "seq"], "unique": True}, {"fields": ["session", "cid"], "unique": True}],
     "live_comments": [("ref", "at")],

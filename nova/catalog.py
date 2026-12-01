@@ -847,6 +847,17 @@ class CatalogMixin:
                     if rt and c["path"].split(".")[0] not in names:
                         problems.append(f"{where}: {rt.label} has no field {c['path']!r} (its fields: "
                                         f"{', '.join(f['name'] for f in rt.fields)})")
+                for i, q in enumerate(w.get("quick") or [], 1):  # a chip's condition names fields the type has
+                    try:
+                        read = expr.paths(q["where"])
+                    except expr.ExprError:
+                        continue  # said when the view is read
+                    for p in read:
+                        root, _, rest = p.partition(".")
+                        if rt and root in ("record", "row") and rest and rest.split(".")[0] not in names:
+                            problems.append(f"{where}: quick filter {i}: where: {rt.label} has no field "
+                                            f"{rest.split('.')[0]!r} (its fields: "
+                                            f"{', '.join(f['name'] for f in rt.fields)})")
                 if rt and worked:
                     try:
                         views_query.columns_of(self.record_type, rt, w)

@@ -55,6 +55,10 @@
     wip = 3                        #   optional: the most cards it should hold, a positive whole number. Said, never
                                    #   enforced: the header reads "4 of 3" and marks the column over, and a card is
                                    #   still dragged in. A card in a state no column names is under "Other"
+    [[widget.quick]]               # optional: a toggle chip above the board for each; the chips switched on combine
+    label = "Due this week"        #   with AND (and with the widget's own where), and which are on is in the address
+    where = "record.due <= today + 7d"   #   (/views/<id>?quick1=0,2: the widget's place in the view, the chips' places);
+                                   #   a condition as a widget's where reads (at most 8 chips)
 
     [[widget]]
     kind = "links"                 # links: places to go, not records
@@ -382,6 +386,7 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
         limit = 25
     grid = _grid(w.get("grid"), where, problems)
     own_columns = _board_columns(w.get("column"), kind, where, problems)
+    quick = _quick(w.get("quick"), kind, where, problems)
     return ({"kind": kind, "source": src, "title": str(w.get("title", "")), "type": w.get("type"),
              "workflow": w.get("workflow"), "status": status, "role": w.get("role"), "where": w.get("where"),
              "via": via.strip() if via else None, "columns": cols, "group_by": w.get("group_by"), "sort": sort,
@@ -389,7 +394,7 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
              "measure": w.get("measure"), "x": w.get("x"), "series": w.get("series"), "rows_of": rows,
              "lanes": w.get("lanes") if isinstance(w.get("lanes"), str) else None,
              "board_columns": own_columns, "order": order, "sections": sections,
-             "unsectioned": unsectioned, "days": w.get("days"), "window": w.get("window"),
+             "unsectioned": unsectioned, "quick": quick, "days": w.get("days"), "window": w.get("window"),
              "stack": bool(w.get("stack")), "guide": bool(w.get("guide"))}, problems)
 
 
@@ -512,6 +517,48 @@ def _order_problems(w: dict, kind: str, src, where: str, problems: list[str]) ->
     return order, sections, unsectioned.strip() if unsectioned else None
 
 
+MAX_QUICK = 8  # quick filters on one board
+
+
+def _quick(raw, kind: str, where: str, problems: list[str]) -> list[dict]:
+    """A board's quick filters (``[[widget.quick]]``): each a ``label`` and a ``where``, as written, checked as a
+    widget's own ``where`` is (``catalog.check_view`` resolves its paths against the type)."""
+    if raw is None:
+        return []
+    if kind != "board":
+        problems.append(f"{where}: quick filters are for a board ([[widget.quick]] is the chips above it)")
+        return []
+    if not isinstance(raw, list) or not all(isinstance(q, dict) for q in raw):
+        problems.append(f"{where}: quick is a list of tables, each with a label and a where ([[widget.quick]])")
+        return []
+    if len(raw) > MAX_QUICK:
+        problems.append(f"{where}: a board has at most {MAX_QUICK} quick filters")
+    out, seen = [], set()
+    for i, q in enumerate(raw[:MAX_QUICK], 1):
+        label, cond = q.get("label"), q.get("where")
+        say = f"{where}: quick filter {i}"
+        for k in q:
+            if k not in ("label", "where"):
+                problems.append(f"{say}: a quick filter has no key {k!r} (its keys: label, where)")
+        if not isinstance(label, str) or not label.strip():
+            problems.append(f"{say}: give it a label, the words on its chip")
+        elif label.strip() in seen:
+            problems.append(f"{say}: another quick filter is labelled {label.strip()!r}; each chip needs its own words")
+        if not isinstance(cond, str) or not cond.strip():
+            problems.append(f"{say}: give it a where, the condition it keeps as a widget's own where reads")
+            continue
+        try:
+            expr.check(cond, reader=True)  # a chip is read for whoever looks at the board: it may say ``me``
+            if any(p == "it" or p.startswith("it.") for p in expr.paths(cond)):
+                problems.append(f"{say}: where: it is a row of a table, and a board counts no rows")
+        except expr.ExprError as exc:
+            problems.append(f"{say}: where: {exc}")
+        if isinstance(label, str) and label.strip():
+            seen.add(label.strip())
+            out.append({"label": label.strip(), "where": cond.strip()})
+    return out
+
+
 def _numbers_problems(w: dict, kind: str, src, where: str) -> list[str]:
     """What is wrong with a widget's measure, x axis, series and buckets, as written (``catalog.check_view``
     resolves the paths against the type)."""
@@ -614,7 +661,8 @@ def _scope_problems(widgets: list[dict], of: str | None, period: bool) -> list[s
         if of and w["source"] in ("items", "runs"):
             out.append(f"{where}: a view of one {of} shows records and sign-offs about it, not work items or runs")
         try:
-            read = expr.paths(w["where"]) if w.get("where") else []
+            read = [p for c in [w.get("where"), *[q["where"] for q in w.get("quick") or []]] if c
+                    for p in expr.paths(c)]
         except expr.ExprError:
             continue  # said already
         if w["kind"] == "history" and not of:
@@ -660,7 +708,7 @@ def placed(widgets: list[dict]) -> list[dict]:
 TOP = ("id", "title", "summary", "of", "period", "nav", "roles")
 WIDGET_KEYS = ("kind", "title", "source", "type", "via", "workflow", "role", "status", "where", "rows", "measure", "x",
                "series", "columns", "group_by", "lanes", "stack", "days", "window", "guide", "sort", "descending", "limit",
-               "links", "grid", "column", "order", "sections", "unsectioned")
+               "links", "grid", "column", "order", "sections", "unsectioned", "quick")
 _BARE = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -750,7 +798,7 @@ def to_toml(doc: dict) -> str:
             if k == "source" and (v == "records" or kind == "links"):
                 continue
             if kind == "links" and k in ("type", "workflow", "role", "status", "where", "rows", "measure", "x",
-                                         "series", "columns", "group_by", "lanes", "sort", "descending", "limit"):
+                                         "series", "columns", "group_by", "lanes", "sort", "descending", "limit", "quick"):
                 continue
             if k == "columns":  # a column with no label of its own is just its path
                 v = [c["path"] if isinstance(c, dict) and set(c) == {"path"} or
@@ -1299,9 +1347,37 @@ def _lanes(d: dict, rows: list, w: dict) -> None:
     d["groups"] = dict(sorted(shown.items()))
 
 
-def compute(hub, member: dict, view: View, ctx: dict | None = None) -> list[dict]:
+def quick_chosen(query: dict | None, view: View) -> dict[int, list[int]]:
+    """The quick filters switched on in an address: ``quick<n>=0,2`` (the board's place among the view's widgets, from
+    1, and its chips' places, from 0). A place that names no board or chip is nobody's, and ignored."""
+    out: dict[int, list[int]] = {}
+    for n, w in enumerate(view.widgets, 1):
+        got = (query or {}).get(f"quick{n}")
+        got = got[0] if isinstance(got, list) and got else got
+        if not w.get("quick") or not isinstance(got, str):
+            continue
+        on = sorted({int(x) for x in got.split(",") if x.strip().isdigit() and int(x) < len(w["quick"])})
+        if on:
+            out[n] = on
+    return out
+
+
+def _with_quick(w: dict, n: int, chosen: dict[int, list[int]] | None) -> dict:
+    """The widget as the chips switched on read it: the chips' conditions and its own, all of them true. It says which
+    are on (``quick_on``) and where it sits (``place``), which its chips' links are made from."""
+    on = (chosen or {}).get(n, [])
+    if not w.get("quick"):
+        return w
+    parts = [w["where"]] if w.get("where") else []
+    parts += [w["quick"][i]["where"] for i in on]
+    return {**w, "place": n, "quick_on": on, "where": " and ".join(f"({p})" for p in parts) if len(parts) > 1 else
+            parts[0] if parts else w.get("where")}
+
+
+def compute(hub, member: dict, view: View, ctx: dict | None = None, quick: dict[int, list[int]] | None = None) -> list[dict]:
     """Each widget computed for the member. A view of one record over a period is computed for ``ctx``
-    (``context``); without one, for no record (each widget says to choose one) and the year so far."""
+    (``context``); without one, for no record (each widget says to choose one) and the year so far. ``quick``: the
+    quick filters switched on (``quick_chosen``)."""
     ctx = context(hub, member, view) if ctx is None else ctx
     if view.of and not ctx.get("of"):
         vt = hub.record_type(view.of)
@@ -1310,7 +1386,8 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None) -> list[dict
                  "value": _value} if w["kind"] != "links" else
                 {**w, "note": None, "total": len(w["links"]), "rows": [], "value": _value} for w in view.widgets]
     out = []
-    for w in view.widgets:
+    for n, w in enumerate(view.widgets, 1):
+        w = _with_quick(w, n, quick)
         if w["kind"] == "links":
             out.append({**w, "note": None, "total": len(w["links"]), "rows": [], "value": _value})
             continue
