@@ -76,6 +76,9 @@ answer that becomes a record, an engine calling the API.
     contact = "email"             # a message sent to a record of it goes to this field's address (copied onto the
                                   #   message when it is queued); a table names one per channel, { fax = "fax" }. A
                                   #   message on such a channel to a record with no address there is refused
+    followers = ["owner", "reviewer"]   # member fields: the people in them follow its records without asking
+                                  #   (nova/following.py): a move, a comment or a change by someone else sends each
+                                  #   one notice, counting repeats, naming the record by its key and never the values
     layout = "page"               # "record" (the default) or "page": its formatted text is the page, read first, with
                                   #   the other fields and the controls in a bar above it, and edited in place
     alert = false                 # show active records of this type in a banner on the subject's page
@@ -414,6 +417,7 @@ class RecordType:
     standard: str | None = None  # "fhir-r4": its records are FHIR R4 resources (exported as FHIR); None: its own shape
     consent: dict | None = None  # {"kind", "date", "source", "withdrawn": paths, "lasts": {kind: "2y" or ""}}
     contact: dict = field(default_factory=dict)  # {channel or "*": path}: where a message to a record of it goes
+    followers: list[str] = field(default_factory=list)  # paths of the member fields whose people follow its records
     booking: dict = field(default_factory=dict)  # a Booking type's [booking]: see _check_booking
     workflow: dict | None = None  # {"id", "when"}: the workflow a new record of it starts, about it (_check_workflow)
     unique: list[list[str]] = field(default_factory=list)  # keys (field names) no two of its records share (_check_unique)
@@ -540,7 +544,7 @@ KEYS = {
          "field", "lifecycle", "summary", "signature", "abstract", "extends", "base", "title", "short_title", "screen", "parent",
          "part_of", "slug", "link", "key",
          "navigator", "layout", "standard", "consent", "booking", "workflow", "unique", "number", "reverses", "covers",
-         "period", "closing", "check", "contact"},
+         "period", "closing", "check", "contact", "followers"},
     "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "choices_from", "labels",
               "tones", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
@@ -1364,6 +1368,8 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
         problems += _check_consent(rt, doc["consent"])
     if doc.get("contact") is not None:
         problems += _check_contact(rt, doc["contact"])
+    if doc.get("followers") is not None:
+        problems += _check_followers(rt, doc["followers"])
     if doc.get("booking") is not None:
         problems += _check_booking(rt, doc["booking"])
     if doc.get("workflow") is not None:
@@ -1993,6 +1999,27 @@ def _check_contact(rt: RecordType, c) -> list[str]:
             paths[ch] = f["path"]
     if not out:
         rt.contact = paths
+    return out
+
+
+def _check_followers(rt: RecordType, names) -> list[str]:
+    """``followers``: the member fields whose people follow its records without asking (``nova/following.py``).
+    Each entry names a field of type member (one person or a list of them). Sets ``rt.followers`` (their paths)."""
+    if not _strings(names) or not isinstance(names, list):
+        return ['followers: a list of member fields, as in followers = ["owner"]: the people in them follow its '
+                'records without asking']
+    out, paths = [], []
+    for n in names:
+        f = rt.field(n)
+        if f is None:
+            near = difflib.get_close_matches(n, [g["name"] for g in rt.fields if g["type"] == "member"], n=1)
+            out.append(f"followers: {n!r} is not a field of {rt.label}" + (f" (did you mean {near[0]!r}?)" if near else ""))
+        elif f["type"] != "member" or "*" in f["path"]:
+            out.append(f"followers: {n!r} is a {f['type']} field; a follower is named by a member field")
+        elif f["path"] not in paths:
+            paths.append(f["path"])
+    if not out:
+        rt.followers = paths
     return out
 
 

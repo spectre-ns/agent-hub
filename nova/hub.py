@@ -926,6 +926,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 return f"{k}/{rid}"
         return None
 
+    @property
+    def following(self):
+        """Who follows which record, and the notices that tell them (``nova/following.py``)."""
+        from .following import following_of
+        return following_of(self)
+
     def key_of(self, ref: str | None) -> str | None:
         """A record's key (T1-12): its type's key and its number among that type's records. None: there is no such
         record, or its store keeps no keys."""
@@ -5075,6 +5081,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if moved:
                 self._others_follow_move(rt, ref, member, run_id, moved[1], ev)
             self.engine.on_record("transitioned" if moved else "updated", rt, rec, before, member, ev)
+            self.following.changed(member, ref, rec, cause=ev)
         if rt.is_a("Restriction"):
             self.restrictions.reset()
             self.credentials_within_reach(member, "a directive changed")
@@ -5749,10 +5756,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             # proposed
             from .credentials import ACCOUNT_SOURCE, ACCOUNT_WORKFLOW
             from .engine import UNHANDLED_SOURCE, UNHANDLED_WORKFLOW
+            from .following import FOLLOW_SOURCE, FOLLOW_WORKFLOW
             from .mentions import MENTION_SOURCE, MENTION_WORKFLOW
             from .restrictions import OVERRIDE_SOURCE, OVERRIDE_WORKFLOW
             homes = {UNHANDLED_WORKFLOW: UNHANDLED_SOURCE, OVERRIDE_WORKFLOW: OVERRIDE_SOURCE,
-                     ACCOUNT_WORKFLOW: ACCOUNT_SOURCE, APPROVAL_WORKFLOW: APPROVAL_SOURCE, MENTION_WORKFLOW: MENTION_SOURCE}
+                     ACCOUNT_WORKFLOW: ACCOUNT_SOURCE, APPROVAL_WORKFLOW: APPROVAL_SOURCE, MENTION_WORKFLOW: MENTION_SOURCE,
+                     FOLLOW_WORKFLOW: FOLLOW_SOURCE}
             if wid in homes:
                 return wfmod.parse(homes[wid]), {
                     "workflow_id": wid, "version": 0, "status": "active", "source": homes[wid], "author": "hub",

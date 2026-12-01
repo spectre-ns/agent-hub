@@ -197,6 +197,25 @@ With `scope`, each record the scope names has a series of its own: an account's 
 on, and so are another account's. A numbered record keeps its scope. A number is then unique only within its scope,
 so it does not find a record alone; the record's key does.
 
+### Following a record
+
+A person follows a record with the Follow button on its page (and stops with Unfollow), and whoever comments on a
+record follows it, unless they chose already. A type says whose records people follow without asking:
+
+```toml
+followers = ["reporter", "assignee"]   # member fields: the people in them follow its records
+```
+
+Each entry is a member field (one person or a list). A type under another inherits it. Whoever is named follows until
+they press Unfollow; an agent never follows, even when a field names one.
+
+A move, a comment or a change by someone else tells each follower, once: a notice in their inbox, naming the record by
+its key (`REQ-12: 1 change`). A notice not yet acknowledged counts what happened since (`REQ-12: 3 changes`) instead of
+a new one each time; acknowledging it starts afresh. It never says what changed: not the values, the comment or the
+state moved to; whoever opens the record sees what they may read of it. Nobody is told of their own change, and
+whoever may no longer read the record is told nothing more. Nova sends no email for this: a connector that delivers the
+outbox is how email gets out.
+
 ### Words read from a file
 
 A text field may hold the words of an attachment field's file, read by Nova when the file is attached:
@@ -614,6 +633,7 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 | `workflow`, `role`, `status` | for work items and runs (work items are work: a notice, such as the one telling someone their work was moved, is listed only when `where` names `row.kind`) |
 | `links` | `[{ label, href }]` for `links` |
 | `grid` | `{ x, y, w, h }`; no two widgets overlap |
+| `quick` | `[[widget.quick]]`, each a `label` and a `where`: a board's quick filters (see below) |
 
 An unknown key is refused, with the nearest key it may mean.
 
@@ -656,6 +676,32 @@ version was signed and what changed after it, as the record's Signatures tab doe
 Lines changed"; `Hub.signed_covers`). A chart or line of sign-offs counts
 them (`group_by = "by"`, `x = "at:month"`). The newest 5000 are read, and a record withheld from the reader as a
 whole is left out, with a note saying how many.
+
+### Quick filters on a board
+
+A board may offer quick filters: a chip above it for each, switched on and off with a click.
+
+```toml
+[[widget]]
+kind = "board"
+type = "Request"
+group_by = "status"
+
+[[widget.quick]]
+label = "Due this week"
+where = "record.due <= today + 7d"
+
+[[widget.quick]]
+label = "Urgent"
+where = "record.priority == 'urgent'"
+```
+
+A chip's `where` is a condition as a widget's own is (over `record`, `row` and `today`). The chips switched on combine
+with AND, and with the widget's own `where`: the board shows the records every one of them holds for. Which are on is
+in the page's address (`/views/requests?quick1=0,1`: `quick` and the board's place among the view's widgets from 1,
+then the chips' places from 0), so a filtered board can be bookmarked and sent; the chips are plain links. A board has
+at most 8, each with a label of its own, and a condition naming a field its type does not have is refused when the view
+is proposed. What the reader may read does not change with a chip: a chip only keeps some of the records they already see.
 
 ### A view of one record, over a period
 
