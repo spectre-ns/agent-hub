@@ -902,6 +902,8 @@ def _run(hub, sid, member, what, target, a, seq, how) -> dict:
                 d.update({k: w[k] for k in ("stat", "texts", "aside") if w.get(k) not in (None, "", {})})
                 if w.get("line"):
                     d["line"] = w["line"]
+                if w.get("history"):
+                    d["history"] = w["history"]
             out.append(d)
         return {"widgets": out, "_text": f"{v.title}: {len(out)} widget(s)"}
     raise Refused(f"there is nothing called {what}")

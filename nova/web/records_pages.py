@@ -3138,6 +3138,9 @@ class RecordPages:
         if w["kind"] == "line":
             from .charts import line_chart
             return f"<div class='section'>{head}{line_chart(w['line'] or {}, w['title'] or fallback)}{aside}</div>"
+        if w["kind"] == "history":
+            from .charts import history_chart
+            return f"<div class='section'>{head}{history_chart(w.get('history') or {}, w['title'] or fallback)}{aside}</div>"
         if w["kind"] == "chart":
             texts = w.get("texts") or {}
             size = {k: abs(float(decimals.number(n) or 0)) for k, n in w["counts"].items()}

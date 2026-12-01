@@ -647,6 +647,10 @@ table.chart th{width:30%;font-weight:400}.bar{display:inline-block;height:12px;b
 .vl-s5{color:var(--series-5)}.vl-s6{color:var(--series-6)}.vl-s7{color:var(--series-7)}.vl-s8{color:var(--series-8)}
 .vl-legend{display:flex;flex-wrap:wrap;gap:4px 16px;list-style:none;margin:0 0 8px;padding:0;font-size:12px;color:var(--subtle)}
 .vl-key{display:inline-block;width:14px;height:3px;margin-right:6px;vertical-align:middle;border-radius:2px;background:currentColor}
+.vl-area{fill:currentColor;fill-opacity:.88;stroke:var(--surface);stroke-width:1}
+.vl-guide{fill:none;stroke:var(--subtle);stroke-width:2;stroke-dasharray:6 4}
+.vl-key.vl-guide{height:0;border-top:2px dashed var(--subtle);background:none;stroke:none}
+.vl-key.vl-box{height:10px;width:10px;border-radius:2px}
 .vl-data{margin-top:4px}.vl-data summary{cursor:pointer;color:var(--subtle);font-size:12px}
 td.num{text-align:right;font-variant-numeric:tabular-nums}
 .dash-aside{font-size:12px;margin:4px 0 0}
@@ -4890,6 +4894,7 @@ function dashEditor(root) {
   const glyph = { count: "123", table: "▤", list: "☰", board: "▥", chart: "▮▮", line: "∿", tree: "⌥", links: "↗" };
   const pal = $("dz-palette");
   for (const [k, ks] of Object.entries(spec.kinds)) {
+    if (ks.palette === false) continue;  // written in the view's text (a history chart's window)
     const b = el("button", { type: "button", class: "dz-kind", draggable: "true", "data-kind": k,
       "aria-label": `Add ${ks.label.toLowerCase()}: ${ks.about}`,
       onclick: () => add(k),
