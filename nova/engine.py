@@ -1769,7 +1769,7 @@ class Engine:
             return self._end_wait(run, step, cause, {"waited_for": [], "woke_at": timer}, "step.done")
         waited = None
         if step.for_each:
-            items = self._render(step.for_each, live) or []
+            items = self._each_of(step, live) or []
             if not isinstance(items, list):
                 items = [items]
             waited = []
@@ -2160,8 +2160,26 @@ class Engine:
     def _ref_of(item):
         return item.get("reference") if isinstance(item, dict) and "reference" in item else item
 
+    def _each_of(self, step, live):
+        """What a step's ``for_each`` goes through: the list its placeholder names, or, for ``{{linked.<Type>.<field>}}``,
+        the references of the records of that type (its family) whose reference field names the run's record, at most
+        ``workflows.MAX_EACH`` of them (more is refused in words: the step goes through all or none)."""
+        named = wfmod.linked_each(step.for_each)
+        if not named:
+            return self._render(step.for_each, live)
+        tid, fname = named
+        ref = (live.get("run") or {}).get("record")
+        if not ref:
+            raise ValueError(f"for_each: {step.for_each} reads the records that name this run's record, and it has none")
+        found = self.hub._linked_for_check(ref, tid, fname, limit=wfmod.MAX_EACH)
+        if len(found) > wfmod.MAX_EACH:
+            rt = self.hub.record_type(tid)
+            raise ValueError(f"for_each: more than {wfmod.MAX_EACH} {(rt.plural if rt else tid).lower()} name {ref} "
+                             f"in {fname}; a step goes through {wfmod.MAX_EACH} records at most, so narrow them first")
+        return [f"{x['record']['resourceType']}/{x['record']['id']}" for x in found]
+
     def _for_each(self, run, step, fn, actor, live):
-        items = self._render(step.for_each, live)
+        items = self._each_of(step, live)
         if items is None or items == "":
             items = []
         if isinstance(items, (str, dict)) and self._ref_of(items):  # one reference: a list of one

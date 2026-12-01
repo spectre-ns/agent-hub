@@ -3147,6 +3147,8 @@ class RecordPages:
                            f"{e(str(texts.get(k, n)))}</td></tr>" for k, n in w["counts"].items())
             return (f"<div class='section'>{head}" + (f"<table class='chart'><tbody>{bars}</tbody></table>" if bars
                                                       else "<p class='muted'>Nothing yet.</p>") + aside + "</div>")
+        if w["kind"] == "board" and w.get("lanes_of"):  # lanes: one board for each value of a field, none last
+            return self._view_lanes(req, me, w, fallback, live=live)
         if w["kind"] == "board":
             groups, counts = w["groups"], w["counts"]
             moving = self._board_moves(me, w) if live else None
@@ -3184,6 +3186,20 @@ class RecordPages:
         return f"<div class='section'>{head}" + (
             f"<div class='tablewrap'><table><thead><tr>{heads}</tr></thead><tbody>{body}</tbody></table></div>"
             if w["rows"] else "<p class='muted'>Nothing yet.</p>") + "</div>"
+
+    def _view_lanes(self, req, me, w, fallback: str, *, live: bool) -> str:
+        """A board with lanes (``views._lanes``): the widget's own head, then each lane as the board it would be
+        alone, headed by its value. A card moves within the board it is on."""
+        srt = self.hub.record_type(w["type"]) if w["source"] == "records" and w.get("type") else None
+        out = []
+        for k, cols in w["lanes_of"].items():
+            words = self._group_words(srt, {**w, "group_by": w["lanes"]}, k)
+            one = {**w, "lanes_of": None, "groups": cols, "counts": {c: len(v) for c, v in cols.items()},
+                   "title": words, "total": w["lane_counts"][k]}
+            html = self.view_widget(req, me, one, fallback, live=live).replace("<h2>", "<h3 class='lane-name'>", 1)
+            out.append(f"<section class='lane' aria-label='{e(words)}'>{html.replace('</h2>', '</h3>', 1)}</section>")
+        head = f"<h2>{e(w['title'] or fallback)} <span class='badge'>{w['total']}</span></h2>"
+        return f"<div class='section'>{head}<div class='lanes'>{''.join(out)}</div></div>"
 
     def _view_href(self, w, r) -> str:
         if w["source"] == "records":

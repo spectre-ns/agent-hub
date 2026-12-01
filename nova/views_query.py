@@ -1,4 +1,4 @@
-"""A view's numbers, worked out in the database: a measure, dates by month, quarter or year, one reference followed,
+"""A view's numbers, worked out in the database: a measure, dates by day, week, month, quarter or year, one reference followed,
 and a value over time (``views.py`` says what a widget may hold; this is how its numbers are made).
 
     [[widget]]
@@ -12,7 +12,7 @@ and a value over time (``views.py`` says what a widget may hold; this is how its
 
 A path is a field of the type, by its name or its path (a table's column at ``lines.*.amount``), or one reference
 followed to a field of the record it names (``customer.owner``: the reference must be one value naming one type). A
-date or time ends in ``:month``, ``:quarter`` or ``:year`` to group by it; a time with a zone is grouped in the
+date or time ends in ``:day``, ``:week`` (from its Monday), ``:month``, ``:quarter`` or ``:year`` to group by it; a time with a zone is grouped in the
 practice's own time zone.
 
 What it reads is what the member may read. The type, and the type a reference reaches, must be in data classes they
@@ -41,13 +41,14 @@ import math
 import re
 from collections import Counter
 from dataclasses import dataclass
+from datetime import date, timedelta
 from decimal import Decimal
 
 from bson.decimal128 import Decimal128
 
 from . import decimals, expr, schema
 
-BUCKETS = ("month", "quarter", "year")
+BUCKETS = ("day", "week", "month", "quarter", "year")
 MEASURES = ("sum", "avg", "min", "max")
 NUMERIC = ("number", "decimal")
 DATES = ("date", "datetime")
@@ -71,12 +72,12 @@ def parse_path(text) -> tuple[str, str | None]:
     """``placed_on:month`` as ``("placed_on", "month")``. Raises ValueError, in words."""
     if not isinstance(text, str) or not text.strip():
         raise ValueError("a path is a field's name or its path (placed_on, customer.owner); a date or time may end "
-                         "in :month, :quarter or :year")
+                         "in :day, :week, :month, :quarter or :year")
     path, colon, bucket = text.strip().partition(":")
     if not _PATH.fullmatch(path):
         raise ValueError(f"{text!r} is not a path: a field's name, or names joined by dots (customer.owner)")
     if colon and bucket not in BUCKETS:
-        raise ValueError(f"{text!r}: a date or time is grouped by :month, :quarter or :year")
+        raise ValueError(f"{text!r}: a date or time is grouped by :day, :week, :month, :quarter or :year")
     return path, bucket or None
 
 
@@ -301,7 +302,7 @@ def computed(hub, w: dict) -> bool:
 
 # ============================================================================================ dates in buckets
 def bucket_of(v, unit: str, tz=None, aware: bool = False) -> str | None:
-    """The bucket of a date or time (``2025-03``, ``2025-Q1``, ``2025``), as the database works it out: a time with
+    """The bucket of a date or time (``2025-03``, ``2025-Q1``, ``2025``; a day is its date, a week the date of its Monday), as the database works it out: a time with
     a zone (``aware``) on its date in ``tz``; anything that does not begin with a date, None."""
     if not isinstance(v, str):
         return None
@@ -312,6 +313,14 @@ def bucket_of(v, unit: str, tz=None, aware: bool = False) -> str | None:
             d = datetime.fromisoformat(v.replace("Z", "+00:00")).astimezone(tz).date().isoformat()
         except (ValueError, OverflowError):
             return None
+    if unit in ("day", "week"):
+        try:
+            day = date.fromisoformat(d[:10]) if re.match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", d) else None
+        except ValueError:
+            day = None
+        if day is None:
+            return None
+        return (day - timedelta(days=day.weekday()) if unit == "week" else day).isoformat()
     if not re.match(r"[0-9]{4}" if unit == "year" else r"[0-9]{4}-[0-9]{2}", d):
         return None
     if unit == "year":
@@ -329,7 +338,14 @@ def _bucket_expr(v, unit: str, tz: str, aware: bool):
                                                                        "onNull": None}},
                                           "format": "%Y-%m-%d", "timezone": tz, "onNull": None}},
                        "$$b"]}
-    if unit == "year":
+    if unit in ("day", "week"):
+        whole = {"$dateFromString": {"dateString": {"$substrCP": ["$$d", 0, 10]}, "format": "%Y-%m-%d",
+                                     "onError": None, "onNull": None}}
+        if unit == "week":
+            whole = {"$dateTrunc": {"date": whole, "unit": "week", "startOfWeek": "monday"}}
+        cut = {"$dateToString": {"date": whole, "format": "%Y-%m-%d", "onNull": None}}
+        pat = "^[0-9]{4}-[0-9]{2}-[0-9]{2}"
+    elif unit == "year":
         cut, pat = {"$substrCP": ["$$d", 0, 4]}, "^[0-9]{4}"
     elif unit == "month":
         cut, pat = {"$substrCP": ["$$d", 0, 7]}, "^[0-9]{4}-[0-9]{2}"
@@ -343,7 +359,14 @@ def _bucket_expr(v, unit: str, tz: str, aware: bool):
 
 
 def bucket_label(k: str, unit: str) -> str:
-    """``2025-03`` as Mar 2025, ``2025-Q1`` as Q1 2025."""
+    """``2025-03`` as Mar 2025, ``2025-Q1`` as Q1 2025, a day as 14 Mar 2025, a week (its Monday) as Week of 10 Mar 2025."""
+    if unit in ("day", "week") and len(k) == 10:
+        try:
+            d = date.fromisoformat(k)
+        except ValueError:
+            return k
+        words = f"{d.day} {MONTHS[d.month - 1]} {d.year}"
+        return f"Week of {words}" if unit == "week" else words
     if unit == "month" and len(k) == 7 and k[5:].isdigit() and 1 <= int(k[5:]) <= 12:
         return f"{MONTHS[int(k[5:]) - 1]} {k[:4]}"
     if unit == "quarter" and len(k) == 7:
@@ -352,6 +375,8 @@ def bucket_label(k: str, unit: str) -> str:
 
 
 def _next(k: str, unit: str) -> str:
+    if unit in ("day", "week"):
+        return (date.fromisoformat(k) + timedelta(days=1 if unit == "day" else 7)).isoformat()
     if unit == "year":
         return f"{int(k) + 1:04d}"
     y, n = int(k[:4]), int(k[6:] if unit == "quarter" else k[5:7])

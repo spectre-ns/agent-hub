@@ -594,7 +594,7 @@ roles = ["manager"]           # who sees it and may open it, by its address too;
 kind = "line"                 # count, table, list, board, chart, line, tree, links
 type = "Order"
 measure = "sum(total)"        # sum, avg, min or max of a number; none: how many
-x = "placed_on:month"         # a date, by month, quarter or year
+x = "placed_on:month"         # a date, by day, week, month, quarter or year
 series = "customer.owner"     # a line for each (at most 8; the rest are Other)
 where = "record.status != 'void'"
 grid = { x = 0, y = 0, w = 12, h = 4 }
@@ -608,6 +608,7 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 | `where` | a condition over `record` (records) or `row` (the rest) |
 | `columns`, `sort`, `descending`, `limit` | a table's or list's columns, its order, and at most how many rows (25, up to 1000) |
 | `group_by` | a board's columns, a chart's bars |
+| `lanes` | a board only: a row of columns for each value of this field (as it is, not a date by month), the ones with no value last as "None". A card is dragged to the columns of its own row; the field is not the one that makes the columns |
 | `measure` | `sum(path)`, `avg(path)`, `min(path)` or `max(path)` (min and max also of a date); on a number, a chart or a line; `sum(a - b)` a net of two |
 | `rows` | a table of the type (`"lines"`): a number, a chart or a line of records counts each of its rows once |
 | `x`, `series` | a line's date and what it draws a line for |
@@ -618,10 +619,10 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 An unknown key is refused, with the nearest key it may mean.
 
 A path is a field's name or path. A computed widget may follow one reference to a field of the record it names
-(`customer.owner`, when `customer` is one reference to one type), and may group a date by `:month`, `:quarter` or
-`:year` (in Nova's time zone). A board groups by its records' own fields, unbucketed.
+(`customer.owner`, when `customer` is one reference to one type), and may group a date by `:day`, `:week` (from its
+Monday), `:month`, `:quarter` or `:year` (in Nova's time zone). A board groups by its records' own fields, unbucketed.
 
-A number or a chart with a measure, a chart grouped by a date's month, quarter or year or by a field a reference
+A number or a chart with a measure, a chart grouped by a date's day, week, month, quarter or year or by a field a reference
 reaches, every line, and every chart of sign-offs are worked out in the database, not counted from the rows a table
 would list: the numbers cover every record the reader may read, not the first thousand. A sum, minimum or maximum of a decimal is exact (three 0.10s are 0.30); an average is rounded to the
 field's places. A table's column (`lines.*.amount`) is summed in each record, then over the records; its average is

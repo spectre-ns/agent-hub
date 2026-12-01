@@ -40,7 +40,7 @@ HELP = {
              '<code>limit</code>, <code>links</code> and <code>grid</code> (<code>{ x, y, w, h }</code> on 12 '
              'columns).</li><li>A number, a bar chart or a line may add up a field: <code>measure = "sum(amount)"</code> '
              '(or <code>avg</code>, <code>min</code>, <code>max</code>). A line runs along <code>x</code>, a date by '
-             '<code>:month</code>, <code>:quarter</code> or <code>:year</code>, with a line per <code>series</code>. '
+             '<code>:day</code>, <code>:week</code>, <code>:month</code>, <code>:quarter</code> or <code>:year</code>, with a line per <code>series</code>. '
              'A path may follow one reference (<code>customer.owner</code>).</li>'),
     "skill": ('<li><code>instructions</code>: what an agent with this skill does; <code>[[output]]</code>: the shape of '
               'its answer, checked like any answer.</li>'),

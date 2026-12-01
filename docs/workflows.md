@@ -664,6 +664,12 @@ An automation with `for_each = "{{record.documents}}"` runs its action once per 
 nothing; `{{each}}` is the item and `each_record` the record it points at. `where = "each_record.status ==
 'approved'"` keeps only some items. Its output is `each` (one output per item that ran) and `passed_over`.
 
+`for_each = "{{linked.Part.owner}}"` goes through the records of type `Part` (and the types under it) whose reference
+field `owner` names the run's record: `each` is each of them and `each_record` reads it as it stands. It goes through
+500 at most; with more the step fails, saying `more than 500 parts name Owner/x in owner; a step goes through 500
+records at most, so narrow them first`, and nothing is done. A wait may do the same (`until` over each); a task may
+not, as it is done once per person. The type must exist and the field must be a reference, or the workflow is refused.
+
 #### message.send to someone outside the practice
 
 `message.send` puts a message in the outbox, where a delivery connector sends it. `to` is `role:<id>`,

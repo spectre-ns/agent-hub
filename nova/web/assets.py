@@ -651,6 +651,7 @@ table.chart th{width:30%;font-weight:400}.bar{display:inline-block;height:12px;b
 td.num{text-align:right;font-variant-numeric:tabular-nums}
 .dash-aside{font-size:12px;margin:4px 0 0}
 .board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(208px,1fr);gap:8px;overflow-x:auto;padding-bottom:8px;position:relative;min-width:0}
+.lanes{display:grid;gap:16px}.lane>.section{margin:0}.lane-name{margin:0 0 6px;font-size:14px;line-height:20px}.lane .col{min-height:96px}
 .col{background:var(--sunken);border-radius:3px;padding:8px;min-height:200px}
 .col>header{display:flex;align-items:center;gap:8px;padding:4px 4px 12px;font-size:12px;line-height:16px;font-weight:600;
 color:var(--subtle)}.col>header .col-name{font-size:14px;line-height:20px;color:var(--fg)}
@@ -4859,7 +4860,7 @@ function dashEditor(root) {
   const pathOf = (key) => String(key || "").split(":")[0];
   const bucketOf = (key) => String(key || "").split(":")[1] || "";
   const anyField = (w, key) => fieldBy(w, pathOf(key)) || hopsOf(w).find((h) => h.name === pathOf(key));
-  const BUCKET_WORDS = { month: "Each month", quarter: "Each quarter", year: "Each year" };
+  const BUCKET_WORDS = { day: "Each day", week: "Each week", month: "Each month", quarter: "Each quarter", year: "Each year" };
 
   // ---- layout: no two widgets overlap; the moved one keeps its place, the others make room, all float up
   const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -5140,8 +5141,8 @@ function dashEditor(root) {
       w.kind = v;
       const allowed = spec.kinds[v].sources;
       if (allowed.length && !allowed.includes(src(w) || "records")) w.source = allowed[0];
-      if (v === "links") for (const k of ["source", "type", "workflow", "role", "status", "where", "filter", "columns", "group_by", "sort", "descending", "limit", "rows", "measure", "x", "series"]) delete w[k];
-      for (const k of ["group_by", "columns", "sort", "limit", "rows", "measure", "x", "series"]) if (!has(w, k)) delete w[k];
+      if (v === "links") for (const k of ["source", "type", "workflow", "role", "status", "where", "filter", "columns", "group_by", "lanes", "sort", "descending", "limit", "rows", "measure", "x", "series"]) delete w[k];
+      for (const k of ["group_by", "lanes", "columns", "sort", "limit", "rows", "measure", "x", "series"]) if (!has(w, k)) delete w[k];
       if (!has(w, "sort")) delete w.descending;
       if (w.kind === "board" && w.group_by && (bucketOf(w.group_by) || !fieldBy(w, w.group_by))) delete w.group_by;
       defaults(w);
@@ -5150,7 +5151,7 @@ function dashEditor(root) {
     if (w.kind === "links") return linksPanel(w);
     if (ks.sources.length > 1) {
       panel.append(field("Shows", select_(ks.sources.map((k) => [k, spec.sources[k]]), s, (v) => {
-        for (const k of ["type", "workflow", "role", "status", "where", "filter", "columns", "group_by", "sort", "rows", "measure", "x", "series"]) delete w[k];
+        for (const k of ["type", "workflow", "role", "status", "where", "filter", "columns", "group_by", "lanes", "sort", "rows", "measure", "x", "series"]) delete w[k];
         w.source = v === "records" ? undefined : v;
         if (v === "records") delete w.source;
         defaults(w); changed(); drawCanvas(); drawPanel();
@@ -5158,7 +5159,7 @@ function dashEditor(root) {
     }
     if (s === "records") {
       panel.append(field("Record type", select_(cat.types.map((t) => [t.id, t.label]), w.type, (v) => {
-        for (const k of ["where", "filter", "columns", "group_by", "sort", "rows", "measure", "x", "series"]) delete w[k];
+        for (const k of ["where", "filter", "columns", "group_by", "lanes", "sort", "rows", "measure", "x", "series"]) delete w[k];
         w.type = v; defaults(w); changed(); drawCanvas(); drawPanel();
       }, w.type ? undefined : "Choose a type")));
       const tables = (typeOf(w) || {}).tables || [];
@@ -5198,6 +5199,13 @@ function dashEditor(root) {
       if (w.kind === "chart" && isDate(gf)) box.append(select_(spec.buckets.map((b) => [b, BUCKET_WORDS[b] || b]), bucketOf(w.group_by),
         (v) => set(w, "group_by", v ? `${g}:${v}` : g), "Each day"));
       panel.append(el("div", { class: "dz-field" }, el("label", { for: "dz-group" }, w.kind === "board" ? "A column for each" : "A bar for each"), box));
+    }
+    if (has(w, "lanes")) {  // a board's rows: a field as it is, other than the one that makes its columns
+      const lf = fieldsOf(w).filter((f) => f.filter !== false && !isDate(f) && colKey(w, f) !== w.group_by)
+        .map((f) => [colKey(w, f), f.label]);
+      const box = el("div", { class: "dz-row" }, select_(lf, w.lanes, (v) => set(w, "lanes", v || undefined, true), "No rows"));
+      box.firstChild.id = "dz-lanes";
+      panel.append(el("div", { class: "dz-field" }, el("label", { for: "dz-lanes" }, "A row for each"), box));
     }
     if (has(w, "x")) {
       const dates = fieldsOf(w).filter((f) => isDate(f) && f.filter !== false).map((f) => [colKey(w, f), f.label])

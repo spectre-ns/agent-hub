@@ -1,0 +1,137 @@
+"""A step's ``for_each = "{{linked.<Type>.<field>}}"`` goes through the records of that type whose reference field
+names the run's record, at most 500 of them, and refuses past that in words."""
+import pytest
+
+from nova import workflows as wfmod
+from nova.hub import Invalid
+from tests.conftest import M, item_for
+
+CRATE = '''id = "Crate"
+key = "CRT"
+data_class = "clinical"
+[[field]]
+name = "name"
+'''
+PARCEL = '''id = "Parcel"
+key = "PRC"
+data_class = "clinical"
+[[field]]
+name = "name"
+[[field]]
+name = "crate"
+type = "reference"
+target = ["Crate"]
+rel = "packed_in"
+[[field]]
+name = "mark"
+'''
+MARK_ALL = '''id = "mark-parcels"
+title = "Mark the parcels"
+record = "Crate"
+[trigger]
+starters = ["physician"]
+[start]
+to = "packing"
+[[edge]]
+id = "done"
+from = "packing"
+to = "sealed"
+[[edge.do]]
+id = "mark"
+title = "Mark each parcel"
+action = "record.update"
+for_each = "{{linked.Parcel.crate}}"
+where = "each_record.name != 'skip'"
+[edge.do.params]
+ref = "{{each}}"
+[edge.do.params.set]
+mark = "checked"
+[[state]]
+id = "packing"
+[[state.work]]
+id = "pack"
+title = "Pack"
+kind = "task"
+role = "physician"
+[[state.work.fields]]
+name = "ok"
+type = "boolean"
+[[state]]
+id = "sealed"
+'''
+
+
+def _types(hub):
+    for src, tid in ((CRATE, "Crate"), (PARCEL, "Parcel")):
+        hub.approve(M(hub, "dr-amara"), "type", tid, hub.propose("type", M(hub, "rana"), src)["version"])
+
+
+def _crate(hub, parcels, *, other=0):
+    amara = M(hub, "dr-amara")
+    crate = f"Crate/{hub.create_record(amara, 'Crate', {'name': 'C'})['id']}"
+    elsewhere = f"Crate/{hub.create_record(amara, 'Crate', {'name': 'D'})['id']}"
+    made = [f"Parcel/{hub.create_record(amara, 'Parcel', {'name': n, 'crate': {'reference': crate}})['id']}"
+            for n in parcels]
+    stray = [f"Parcel/{hub.create_record(amara, 'Parcel', {'name': 'x', 'crate': {'reference': elsewhere}})['id']}"
+             for _ in range(other)]
+    return crate, made, stray
+
+
+def _walk(hub, crate):
+    hub.approve_workflow(M(hub, "dr-amara"), "mark-parcels",
+                         hub.propose_workflow(M(hub, "rana"), MARK_ALL, "mark")["version"])
+    amara = M(hub, "dr-amara")
+    run = hub.engine.start(amara, "mark-parcels", record=crate)
+    i = item_for(hub, hub.engine.run(run["id"]), "pack")
+    hub.engine.claim(amara, i)
+    hub.engine.complete(amara, i, {"ok": True})
+    return hub.engine.run(run["id"])
+
+
+def test_a_step_goes_through_the_records_that_name_the_run_s_record(hub):
+    _types(hub)
+    crate, made, stray = _crate(hub, ["a", "skip", "b"], other=2)
+    run = _walk(hub, crate)
+    assert run["status"] == "completed"
+    marks = {r: hub.records.read(*r.split("/"))["mark"] if "mark" in hub.records.read(*r.split("/")) else None
+             for r in made + stray}
+    assert [marks[r] for r in made] == ["checked", None, "checked"]  # where leaves one out
+    assert all(marks[r] is None for r in stray)  # another crate's parcels are left alone
+    assert run["ctx"]["mark"]["passed_over"] == [made[1]] and len(run["ctx"]["mark"]["each"]) == 2
+
+
+def test_more_than_the_cap_is_refused_in_words_and_nothing_is_marked(hub, monkeypatch):
+    _types(hub)
+    monkeypatch.setattr(wfmod, "MAX_EACH", 3)
+    crate, made, _ = _crate(hub, ["a", "b", "c", "d"])
+    run = _walk(hub, crate)
+    step = run["steps"]["mark"]
+    assert step["state"] == "failed"
+    assert step["error"] == (f"for_each: more than 3 parcels name {crate} in crate; a step goes through 3 records "
+                             f"at most, so narrow them first")
+    assert all("mark" not in hub.records.read(*r.split("/")) for r in made)
+
+
+def test_exactly_the_cap_is_gone_through(hub, monkeypatch):
+    _types(hub)
+    monkeypatch.setattr(wfmod, "MAX_EACH", 3)
+    crate, made, _ = _crate(hub, ["a", "b", "c"])
+    assert _walk(hub, crate)["status"] == "completed"
+    assert all(hub.records.read(*r.split("/"))["mark"] == "checked" for r in made)
+
+
+def test_a_workflow_names_a_type_and_a_reference_field_it_has(hub):
+    _types(hub)
+    rana = M(hub, "rana")
+    for bad, says in (("{{linked.Nothing.crate}}", "there is no record type 'Nothing'"),
+                      ("{{linked.Parcel.name}}", "Parcel has no reference field 'name' (its references: crate)"),
+                      ("{{linked.Parcel.nope}}", "Parcel has no reference field 'nope'")):
+        with pytest.raises(Invalid) as exc:
+            hub.propose_workflow(rana, MARK_ALL.replace("{{linked.Parcel.crate}}", bad), "bad")
+        assert any(says in p for p in exc.value.problems), (bad, exc.value.problems)
+    task = MARK_ALL.replace('kind = "task"\nrole = "physician"', 'kind = "task"\nrole = "physician"\n'
+                                                                  'for_each = "{{linked.Parcel.crate}}"')
+    with pytest.raises(Invalid) as exc:
+        hub.propose_workflow(rana, task, "bad")
+    assert any("for_each over linked records is for automations and waits" in p for p in exc.value.problems)
+

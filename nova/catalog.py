@@ -823,7 +823,8 @@ class CatalogMixin:
                 rt = self.record_type(w["type"])
                 names = {f["name"] for f in rt.fields} | rt.top_keys() if rt else set()
                 plain = [*w["columns"], *([{"path": w["sort"]}] if w.get("sort") else []),
-                         *([{"path": w["group_by"]}] if w["group_by"] and not worked else [])]
+                         *([{"path": w["group_by"]}] if w["group_by"] and not worked else []),
+                         *([{"path": w["lanes"]}] if w.get("lanes") else [])]
                 for c in plain:
                     if rt and c["path"].split(".")[0] not in names:
                         problems.append(f"{where}: {rt.label} has no field {c['path']!r} (its fields: "
@@ -838,6 +839,13 @@ class CatalogMixin:
                         if views_query.resolve(self.record_type, rt, w["group_by"]).hop:
                             problems.append(f"{where}: a board groups by a field of its own records, not one a "
                                             f"reference reaches ({w['group_by']})")
+                    except ValueError as exc:
+                        problems.append(f"{where}: {exc}")
+                if rt and w["kind"] == "board" and w.get("lanes") and w["lanes"].split(".")[0] in names:
+                    try:
+                        if views_query.resolve(self.record_type, rt, w["lanes"]).hop:
+                            problems.append(f"{where}: a board has a row for each value of a field of its own "
+                                            f"records, not one a reference reaches ({w['lanes']})")
                     except ValueError as exc:
                         problems.append(f"{where}: {exc}")
             if w["source"] == "signatures" and worked:
