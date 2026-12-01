@@ -1,7 +1,6 @@
 id = "projects-mine"
 title = "My issues"
 summary = "The issues assigned to you that are not done, by what is due first."
-nav = true
 
 [[widget]]
 kind = "count"

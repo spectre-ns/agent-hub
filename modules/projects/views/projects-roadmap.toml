@@ -1,7 +1,6 @@
 id = "projects-roadmap"
 title = "Roadmap"
 summary = "Epics, sprints and releases over time, a band for each project, with a line for today."
-nav = true
 
 # Read-only: nothing here moves anything. An epic is drawn from the day it starts to its due date, a sprint from its start
 # to its end, and a release on the day it is planned for; one with no date is counted under the chart, not drawn.
