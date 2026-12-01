@@ -1,7 +1,6 @@
 id = "projects-reports"
 title = "Reports"
 summary = "Velocity: the points finished in each sprint, and how issues have moved between statuses over the last month."
-nav = true
 roles = ["project-lead", "project-member"]
 
 [[widget]]

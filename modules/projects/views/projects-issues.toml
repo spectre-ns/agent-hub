@@ -1,7 +1,6 @@
 id = "projects-issues"
 title = "Issues"
 summary = "Open issues across projects, by status: open one to move it on (the move asks who does the work)."
-nav = true
 
 [[widget]]
 kind = "count"
