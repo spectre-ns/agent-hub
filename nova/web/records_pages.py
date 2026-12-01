@@ -3185,6 +3185,7 @@ class RecordPages:
         """A board of a lifecycle has a column for each state its cards can be in, in the lifecycle's order."""
         if not moving:
             return groups, counts
+        from .. import views as viewmod
         order = viewmod.card_states(self.hub, moving, [r for rows in groups.values() for r in rows])
         groups = {k: groups.get(k, []) for k in order + [k for k in groups if k not in order]}
         return groups, {k: counts.get(k, 0) for k in groups}
@@ -3212,6 +3213,7 @@ class RecordPages:
         alone, headed by its value. A card moves within the board it is on. The columns the widget names are in every
         lane; a column's limit counts it across all the lanes and is said once, in a head above the lanes, not in
         each."""
+        from .. import views as viewmod
         srt = self.hub.record_type(w["type"]) if w["source"] == "records" and w.get("type") else None
         spec = w.get("board_columns") or []
         plain = [{**c, "wip": None} for c in spec]  # the limit is the head's: a lane shows only how many it holds

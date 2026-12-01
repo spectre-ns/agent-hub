@@ -858,7 +858,6 @@ class CatalogMixin:
                                             f"reference reaches ({w['group_by']})")
                     except ValueError as exc:
                         problems.append(f"{where}: {exc}")
-            problems += self._board_column_problems(w, where)
                 if rt and w["kind"] == "board" and w.get("lanes") and w["lanes"].split(".")[0] in names:
                     try:
                         if views_query.resolve(self.record_type, rt, w["lanes"]).hop:
@@ -866,6 +865,7 @@ class CatalogMixin:
                                             f"records, not one a reference reaches ({w['lanes']})")
                     except ValueError as exc:
                         problems.append(f"{where}: {exc}")
+            problems += self._board_column_problems(w, where)
             if w["source"] == "signatures" and worked:
                 try:
                     views_query.signature_columns(w)
