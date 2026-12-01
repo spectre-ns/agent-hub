@@ -6,6 +6,13 @@ review; each project picks."""
 import os
 from pathlib import Path
 
+import html
+import json
+import re
+import threading
+import urllib.parse
+from http.server import ThreadingHTTPServer
+
 import pytest
 
 from conftest import item_for, quiet, snapshot_hub
@@ -13,6 +20,8 @@ from nova.agents.runner import run_all_local
 from nova import mcp, schema
 from nova import views as viewmod
 from nova.hub import Denied, Invalid, member_ref
+from nova.web.server import App, make_handler
+from test_web import call, token
 
 ROOT = Path(__file__).parent.parent
 PACK = str(Path(__file__).parent / "packs" / "accounting")
@@ -102,6 +111,8 @@ def test_its_types_family_and_fields(firm):
     for name in ("estimate", "logged"):
         assert rts["Issue"].field(name)["type"] == "decimal" and rts["Issue"].field(name)["scale"] == 2
     assert rts["Issue"].field("logged")["by"] == "workflow"  # only the log-hours workflow writes it
+    assert rts["Issue"].parent == "parent" and all(rts[t].parent == "parent" for t in (
+        "Epic", "Story", "Bug", "ProjectTask", "Subtask"))  # one tree of the family, each kind narrowing its parent field
     assert rts["Story"].field("parent")["target"] == ["Epic"] and not rts["Story"].field("parent").get("required")
     assert rts["Subtask"].field("parent")["required"] and rts["Subtask"].field("parent")["target"] == [
         "Story", "Bug", "ProjectTask"]
@@ -962,3 +973,79 @@ def test_the_roadmap_draws_epics_sprints_and_releases_over_time_a_band_for_each_
     assert bars["New checkout"] == ("2026-11-01", "2026-12-31") and bars["Only a due date"] == (None, "2026-12-10")
     assert [b["title"] for b in widgets["Sprints"]["bars"]] == ["Sprint 1"]
     assert [b["title"] for b in widgets["Releases"]["bars"]] == ["2.0"]
+
+
+@pytest.fixture
+def web(firm):
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(App(firm, dev=False)))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_port}"
+    httpd.shutdown()
+
+
+def test_subtasks_stories_and_epics_are_one_tree_that_runs_across_the_kinds(firm, web):
+    lee = firm.member("lee")
+    proj = project(firm, lee, "WEB")
+    epic = issue(firm, lee, proj, "Checkout", kind="Epic")
+    story = issue(firm, lee, proj, "Pay by card", kind="Story", parent={"reference": epic})
+    step = issue(firm, lee, proj, "Validate the number", kind="Subtask", parent={"reference": story})
+    lone = issue(firm, lee, proj, "Loose task", kind="ProjectTask")
+    assert set(firm.tree_types("Subtask")) == {"Epic", "Story", "Bug", "ProjectTask", "Subtask"}
+    assert [(d, r["title"]) for d, r in firm.tree(lee, "Epic")] == [
+        (0, "Checkout"), (1, "Pay by card"), (2, "Validate the number"), (0, "Loose task")]
+    assert [a["title"] for a in firm.ancestors(lee, step)] == ["Checkout", "Pay by card"]
+    assert [k["title"] for k in firm.children(lee, epic)] == ["Pay by card"]
+    assert [k["title"] for k in firm.children(lee, story)] == ["Validate the number"]
+    assert firm.children(lee, step) == [] and firm.ancestors(lee, lone) == []
+    tok = token(firm, "lee")
+    code, page = call(web, "GET", f"/records/{epic}", tok)  # an epic's page lists what is under it, with its kind
+    assert code == 200 and "Pay by card" in page and 'class="kind-badge">Story' in page
+    assert "/records/Story/new?parent=" + urllib.parse.quote(epic) in page  # a story is added under an epic
+    assert "/records/Subtask/new?parent=" not in page  # a subtask is part of a story, never of an epic
+    code, page = call(web, "GET", f"/records/{story}", tok)
+    assert "/records/Subtask/new?parent=" + urllib.parse.quote(story) in page and "Validate the number" in page
+    crumbs = page.split('class="crumbs"', 1)[1].split("</nav>", 1)[0] if 'class="crumbs"' in page else page
+    assert f"/records/{epic}" in crumbs  # the epic above it, by its own type's address
+    code, page = call(web, "GET", f"/records/{step}", tok)
+    assert f"/records/{epic}" in page and f"/records/{story}" in page  # both above the subtask
+    assert "Pay by card" in page and "Checkout" in page
+    code, form = call(web, "GET", f"/records/Subtask/new?parent={urllib.parse.quote(story)}", tok)
+    assert code == 200 and f'value="{story}"' in form or story.split("/")[1] in form  # the parent is filled in
+
+
+def _moves(page, ref):
+    got = re.search(rf'data-card="{ref}" data-moves="([^"]*)"', page)
+    return json.loads(html.unescape(got.group(1))) if got else None
+
+
+def test_a_board_of_issues_offers_the_workflow_s_edges_as_the_dialogs_the_issue_page_opens(firm, web):
+    """An issue is moved by its project's workflow: its card, dragged to the column an edge reaches, opens that edge's
+    dialog (naming who does the work after, for a review the other members), and the move is made when it is sent."""
+    lee, kim = firm.member("lee"), firm.member("kim")
+    ops = project(firm, lee, "OPS", "projects-review")
+    story = issue(firm, lee, ops, "Pay by card")
+    tok = token(firm, "lee")
+    code, board = call(web, "GET", "/views/projects-issues", tok)
+    assert code == 200
+    moves = _moves(board, story)
+    assert set(moves) == {"in-progress", "wont-do"}  # the edges out of To do; a card is never offered where none leads
+    assert moves["in-progress"]["how"] == "screen" and moves["in-progress"]["label"] == "Start progress…"
+    href = moves["in-progress"]["href"]
+    assert href.startswith(f"/items/{open_item(firm, story)}/answer?outcome=started&_back=")
+    code, dialog = call(web, "GET", href, tok)
+    assert code == 200 and 'name="assignee"' in dialog  # who does it: the person picker the page's dialog has
+    assert state(firm, story) == "todo"
+    code, _ = call(web, "POST", f"/items/{open_item(firm, story)}/complete", tok,
+                   form={"outcome": "started", "assignee": "kim", "_dialog": "1", "_back": "/views/projects-issues"})
+    assert state(firm, story) == "in-progress"
+    assert _moves(call(web, "GET", "/views/projects-issues", tok)[1], story) is None  # Kim holds the work now, not Lee
+    after = _moves(call(web, "GET", "/views/projects-issues", token(firm, "kim"))[1], story)
+    assert "in-review" in after and after["in-review"]["href"].split("?")[0].endswith("/answer")
+    code, send = call(web, "GET", after["in-review"]["href"], token(firm, "kim"))  # sending it on names its reviewer
+    assert code == 200 and 'name="assign:projects-review/review"' in send
+    # whoever the step is not for is offered no edge: Pat holds no project role
+    assert _moves(call(web, "GET", "/views/projects-issues", token(firm, "pat"))[1], story) is None
+
+
+def open_item(h, ref):
+    return h.db.items.find_one({"run_id": run_of(h, ref)["id"], "status": {"$in": ["open", "claimed"]}})["id"]

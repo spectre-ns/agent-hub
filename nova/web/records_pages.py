@@ -1651,7 +1651,7 @@ class RecordPages:
             raise Denied(f"{one[0].upper()}{one[1:]} is made by a workflow, not by hand: {why}")
         under = q.get("parent", "") or (kept or {}).get("_parent", "")
         seed = {k: v for k, v in (kept or {}).items() if k not in ("_parent", "_owner", "_files")} or None
-        if rt.parent and under.startswith(rtype + "/"):
+        if rt.parent and under.split("/", 1)[0] in hub.concrete(rt.field(rt.parent)["target"]):
             seed = {"resourceType": rtype, **(seed or {}), **schema.put({}, rt.parent, {"reference": under})}
         for f in rt.fields:  # a link named in the address (New visit, from a patient's page): filled in
             got = q.get(f["name"]) or q.get(f["path"])
@@ -2077,11 +2077,14 @@ class RecordPages:
                        + '</section>')
             rail.append((f"part-{t}", rt.plural, len(recs)))
         groups: dict[str, dict] = {}
+        tree = hub.tree_types(rtype)  # the types of its tree: their parent links are its tree's, shown above and below
+        tree_rel = lambda r: r.field(r.parent)["rel"] or r.parent
         for x in hub.linked(me, ref):
             t, _, rid = x["ref"].partition("/")
             rt = hub.record_type(t)
-            if (not rt or rt.part_of or t in hub.member_types() or (t == rtype and rt.parent)
-                    or rt.abstract):
+            if (not rt or rt.part_of or t in hub.member_types() or rt.abstract
+                    or (t == rtype and rt.parent and len(tree) == 1)  # a tree of one type: all its links are its tree's
+                    or (rt.parent and t in tree and x["rel"] == tree_rel(rt))):
                 continue  # parts are under their own owner; a tree's children are under it already
             g = groups.setdefault(t, {"rels": set(), "recs": {}})
             g["rels"].add(x["rel"])
@@ -2529,8 +2532,11 @@ class RecordPages:
                 main.append(self.office_comments_html(me, rt, rec))
             if rt.parent and not editing:
                 kids = hub.children(me, ref)
-                add = (f' <a class="btn secondary" href="/records/{e(rtype)}/new?parent={e(urllib.parse.quote(ref))}" data-modal>'
-                       f'Add {e(a_an(self._lower(rt.label)))} under this one</a>' if self._may_create(me, rtype) else "")
+                add = "".join(  # each kind of the tree that may sit under this one (a leaf under a branch)
+                    f' <a class="btn secondary" href="/records/{e(t)}/new?parent={e(urllib.parse.quote(ref))}" data-modal>'
+                    f'Add {e(a_an(self._lower(hub.record_type(t).label)))} under this one</a>'
+                    for t in hub.tree_types(rtype) if not hub.record_type(t).abstract and self._may_create(me, t)
+                    and any(rt.is_a(x) for x in hub.record_type(t).field(hub.record_type(t).parent)["target"]))
                 main.append(f"<section class='children'><h2>Under this {e(self._lower(rt.label))}{add}</h2>" + (
                     "<ul class='plain'>" + "".join(
                         f'<li><a href="{e(self.record_href(f"{k["resourceType"]}/{k["id"]}"))}">{e(hub.title(k))}</a>'
@@ -2633,7 +2639,7 @@ class RecordPages:
         body = ((work if not editing else "")
                 + f'<div class="issue"><div>{"".join(main)}</div><aside class="issue-side">{"".join(side)}'
                 f'</aside></div>')
-        above = [(self.record_href(f"{rtype}/{a['id']}"), hub.short_title(a)) for a in hub.ancestors(me, ref)]
+        above = [(self.record_href(f"{a['resourceType']}/{a['id']}"), hub.short_title(a)) for a in hub.ancestors(me, ref)]
         return self.layout(req, title, body, crumbs=part_crumbs or [("/records", "Records"), (f"/records/{rtype}", rt.plural),
                                                                     *above, (None, title)], subnav=nav,
                            actions=edit_btn, above=banner, status=status if not editing else "")
@@ -3107,6 +3113,10 @@ class RecordPages:
         needed = hub.move_assignments(ref, to, me) if t else []  # who does the work it sets going: chosen on its screen
         screened = bool(t and (asked or t["comment"] or t.get("sign") or t["requires"] or needed))
         back = self.safe_back(f.get("_back"))  # from a board: back to it
+        if f.get("_ask") and t and t["by"] == "workflow":  # a board's Move to… for an edge: the dialog of its step
+            edge = self._edge_moves(rt, hub.records.read(rtype, rid) or rec, me, back).get(to)
+            if edge:
+                raise self._redirect(edge["href"])
         if f.get("_ask") and screened and t["by"] != "workflow":
             # a board's Move to…: a move that asks for something shows its screen first
             q = urllib.parse.urlencode({"to": to, **({"_back": back} if back else {})})
@@ -3533,10 +3543,13 @@ class RecordPages:
             return None
         return rt
 
-    def _record_moves(self, rt, rec, me) -> dict:
+    def _record_moves(self, rt, rec, me, back: str = "") -> dict:
         """Where a record's card may go: the moves its page offers this member now (``Hub.move_options``: the
         record page's reasons; not those only a workflow makes, which its step's form makes); one that asks for
-        fields or a comment opens its transition screen."""
+        fields or a comment opens its transition screen. The record's own type moves it (a board of an abstract
+        type holds records of the types under it). The edges its workflow's open step may take come after
+        (``_edge_moves``)."""
+        rt = self.hub.record_type(rec.get("resourceType") or "") or rt
         raw = self.hub.records.read(rt.id, rec["id"]) or rec
         out = {}
         for o in self.hub.move_options(me, self.hub.type_for(rt, raw), f"{rt.id}/{rec['id']}", raw):
@@ -3549,6 +3562,37 @@ class RecordPages:
                                       else self._state_words(rt, t["to"])) + ("…" if asks else ""),
                             **({"href": f"/records/{rt.id}/{rec['id']}/move?"
                                         + urllib.parse.urlencode({"to": t["to"]})} if asks else {})}
+        for to, m in self._edge_moves(rt, raw, me, back).items():
+            out.setdefault(to, m)
+        return out
+
+    def _edge_moves(self, rt, raw: dict, me, back: str = "") -> dict:
+        """Where a record moved by its workflow's edges may go from here, by the dialog its record page opens for each:
+        the open step's outcome the member may give, one per state it leads to (``to``: ``{"how": "screen", "label",
+        "href"}``). A board's drag to such a column opens that dialog (its required person picker among them); the
+        step is done, and the record moves, when it is submitted."""
+        hub, ref = self.hub, f"{rt.id}/{raw['id']}"
+        rt = hub.type_for(rt, raw)
+        lc = rt.lifecycle
+        opened = hub.open_step(rt, ref) if lc else None
+        if not opened:
+            return {}
+        run, _, step, item = opened
+        cur = schema.first(raw, lc["path"])
+        if step.at_state != cur or not hub.engine.eligibility(me, item)[0]:
+            return {}
+        # a step with outcomes ends by one of them, each an edge; a step with none ends by its one way on
+        edges = set(hub.engine.open_outcomes(run, step)) if step.outcomes else {step.on_edge}
+        verb = "decide" if step.kind == "gate" else "answer"
+        iid = item.get("id") or item.get("_id")
+        out = {}
+        for t in lc["transition"]:
+            if (t["by"] != "workflow" or t.get("edge") not in edges or t["to"] == cur or t["to"] in out
+                    or t.get("abandon") or t.get("entry") or not schema.leaves(lc, t, cur)):
+                continue
+            q = urllib.parse.urlencode({**({"outcome": t["edge"]} if step.outcomes else {}),
+                                        **({"_back": back} if back else {})})
+            out[t["to"]] = {"how": "screen", "label": f"{t['label']}…", "href": f"/items/{iid}/{verb}" + (f"?{q}" if q else "")}
         return out
 
     def _view_tile(self, w, r, moving=None, back: str = "", me=None) -> str:
@@ -3566,8 +3610,9 @@ class RecordPages:
         if not moving:
             return self.board_card(inner, self._view_href(w, r), "", "", "", {}, "", {})
         ver = str((r.get("meta") or {}).get("versionId", ""))
-        return self.board_card(inner, self._view_href(w, r), "", f"{moving.id}/{r['id']}", str(first or r["id"]),
-                               self._record_moves(moving, r, me), f"/records/{moving.id}/{r['id']}/move",
+        own = r.get("resourceType") or moving.id  # a board of an abstract type holds records of the types under it
+        return self.board_card(inner, self._view_href(w, r), "", f"{own}/{r['id']}", str(first or r["id"]),
+                               self._record_moves(moving, r, me, back), f"/records/{own}/{r['id']}/move",
                                {"_version": ver, "_back": back, "_ask": "1"})
 
     # ------------------------------------------------------------------------------------------ modules

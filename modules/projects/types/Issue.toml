@@ -9,8 +9,9 @@
 # who can be picked), so it is in their inbox; a review is picked in the move that sends it, from the other project
 # members.
 #
-# It names its parent (a story's epic, a subtask's story) by a plain reference, not the type's tree (``parent =
-# "parent"``): a type's tree is of one type, and the parent of a story narrows to an epic.
+# It names its parent (a story's epic, a subtask's story) in a field that is the tree of the whole family (``parent =
+# "parent"``): the field refers to an issue, and each kind narrows it to the kinds it may sit under, so the epics,
+# stories and subtasks of a project are one tree.
 id = "Issue"
 abstract = true
 label = "Issue"
@@ -19,6 +20,7 @@ key = { from = "project.code" }
 data_class = "project-work"
 date = "due"
 flag = "priority"
+parent = "parent"
 order = 40
 title = "{title}"
 # the people in these fields follow an issue without asking (an agent never follows); anyone may follow or stop following
