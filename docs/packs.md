@@ -714,8 +714,8 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 
 An unknown key is refused, with the nearest key it may mean.
 
-A board of a lifecycle has a column for each state its cards can be in: the states of the workflow the type follows,
-those a person moves a record to by hand and the ones the cards are in (not every value the type's state field takes).
+A board of a lifecycle has a column for each state its cards can be in: the states of the workflow each card follows
+(a type whose workflow its scope record chooses has several), those a person moves a record to by hand and the ones the cards are in (not every value the type's state field takes).
 `[[widget.column]]` names the columns instead:
 
 ```toml

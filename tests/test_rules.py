@@ -15842,3 +15842,21 @@ def test_a_record_moved_to_a_scope_with_another_code_and_workflow_is_keyed_anew_
     assert hub.find_key(amara, "ACM-1") == {"key": "BIR-3", "ref": ref, "was": "ACM-1"}
     assert hub.db.counters.get("key:BIR")["n"] == 3 and hub.track.verify()["ok"]
     assert hub.key_of(other) == "BIR-1"
+
+
+def test_a_board_shows_the_states_of_the_workflow_each_of_its_cards_follows(hub):
+    """Rule: a board of a type whose workflow its scope record chooses (``workflow.from``) has a column for each state
+    of the workflow each of its cards follows (``views.card_states``, ``Hub.type_for``), not only of the type's default:
+    cards of a client on the reviewed workflow show its review column although the default has none."""
+    from nova import views as viewmod
+    _engagements(hub)
+    simple, reviewed = _client(hub, "Acme", "engagement-simple"), _client(hub, "Bolt", "engagement-review")
+    rt = hub.record_type("Engagement")
+    one = _audit(hub, "Plain", simple)
+    cards = lambda *refs: [hub.records.read(*r.split("/", 1)) for r in refs]  # noqa: E731
+    assert viewmod.card_states(hub, rt, cards(one)) == ["todo", "doing", "done"]
+    two = _audit(hub, "Checked", reviewed)
+    assert hub.records.read(*two.split("/", 1))["status"] == "todo"
+    assert viewmod.card_states(hub, rt, cards(two)) == ["todo", "doing", "review", "done"]
+    assert viewmod.card_states(hub, rt, cards(one, two)) == ["todo", "doing", "review", "done"]
+    assert viewmod.card_states(hub, rt, []) == ["todo", "doing", "done"]  # no card: the type's own workflow

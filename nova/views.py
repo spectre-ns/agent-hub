@@ -448,19 +448,32 @@ def _board_columns(raw, kind: str, where: str, problems: list[str]) -> list[dict
 
 def card_states(hub, rt, cards) -> list[str]:
     """The states a board's ``cards`` (records of ``rt``) can be in or be moved to, in the lifecycle's order: those
-    of the workflow the type follows, those a person moves a record to by hand, and the ones the cards are in; not
-    every value the state field takes (a value only the type lists, which nothing moves a record to). A type with
-    no workflow gives every state of its lifecycle. The one place that says it: when a record follows a workflow of
-    its own (``Hub.type_for``) it is read here, so a board shows the states of the workflows its cards follow."""
+    of the workflow each card follows (``Hub.type_for``: a type whose workflow its scope record chooses has a card
+    on each its own, and a board shows the union), those a person moves a record to by hand, and the ones the cards
+    are in; not every value the state field takes (a value only the type lists, which nothing moves a record to). A
+    type with no workflow gives every state of its lifecycle. The one place that says it."""
     order = rt.states()
-    wf = hub._own_workflow(rt) if getattr(rt, "workflow", None) else None
-    if wf is None:
+    if not getattr(rt, "workflow", None):
         return order
     lc = rt.lifecycle
-    keep = {st["id"] for st in wf.shape["states"]}
-    keep |= {t["to"] for t in lc.get("transition") or [] if t.get("by") != "workflow" and not t.get("abandon")}
-    keep |= {str(v) for v in (_value(r, lc["path"]) for r in cards) if v}
-    return [s for s in order if s in keep]
+    chosen = bool(rt.workflow.get("from"))
+    by_flow: dict = {}  # each workflow the cards follow, with the type as its first card has it
+    for r in cards if chosen else ():
+        trt = hub.type_for(rt, r)
+        by_flow.setdefault((trt.workflow or {}).get("id"), trt)
+    if not by_flow:
+        by_flow[(rt.workflow or {}).get("id")] = rt  # no card (or one workflow for all): the type's own
+    keep = {str(v) for v in (_value(r, lc["path"]) for r in cards) if v}
+    walked = False
+    for trt in by_flow.values():
+        wf = hub._own_workflow(trt)
+        if wf is None:
+            continue
+        walked = True
+        keep |= {st["id"] for st in wf.shape["states"]}
+        keep |= {t["to"] for t in trt.lifecycle.get("transition") or [] if t.get("by") != "workflow"
+                 and not t.get("abandon")}
+    return [s for s in order if s in keep] if walked else order
 
 
 def board_columns(spec: list[dict], groups: dict, counts: dict) -> list[dict]:
