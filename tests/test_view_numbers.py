@@ -350,6 +350,43 @@ def test_a_line_fills_the_months_between_and_says_what_it_did_not_draw(hub):
     assert count["x"] == ["Q1 2026"] and count["series"][0] == {"name": "How many", "values": [3], "texts": ["3"]}
 
 
+def test_a_line_runs_by_the_day_or_the_week_from_its_monday(hub):
+    _types(hub)
+    p1, _ = _patients(hub)
+    # 2026-03-01 is a Sunday, so it is in the week of Monday 23 Feb; the 2nd and the 8th are one week
+    for on, amount in (("2026-03-01", "1.00"), ("2026-03-02", "2.00"), ("2026-03-08", "4.00"), ("2026-03-10", "8.00")):
+        _sale(hub, memo="s", patient=p1, amount=amount, placed_on=on)
+    _sale(hub, memo="s", patient=p1, amount="16.00", placed_on="2026-03-10")
+    week = _show(hub, "dr-amara", kind="line", measure="sum(amount)", x="placed_on:week")["line"]
+    assert week["keys"] == ["2026-02-23", "2026-03-02", "2026-03-09"]
+    assert week["x"] == ["Week of 23 Feb 2026", "Week of 2 Mar 2026", "Week of 9 Mar 2026"]
+    assert week["series"][0]["values"] == [Decimal("1.00"), Decimal("6.00"), Decimal("24.00")]
+    day = _show(hub, "dr-amara", kind="line", measure="sum(amount)", x="placed_on:day")["line"]
+    assert day["x"][:3] == ["1 Mar 2026", "2 Mar 2026", "3 Mar 2026"] and len(day["x"]) == 10  # the empty days too
+    assert day["series"][0]["values"][0] == Decimal("1.00") and day["series"][0]["values"][2] == Decimal("0.00")
+    assert day["series"][0]["values"][-1] == Decimal("24.00")
+    # a chart groups by them too, in time order
+    chart = _show(hub, "dr-amara", kind="chart", group_by="placed_on:week")["counts"]
+    assert chart == {"Week of 23 Feb 2026": 1, "Week of 2 Mar 2026": 2, "Week of 9 Mar 2026": 2}
+    assert not _problems(hub, kind="line", x="placed_on:day") and not _problems(hub, kind="line", x="placed_on:week")
+    assert any("a date or time is grouped by :day, :week, :month, :quarter or :year" in p
+               for p in _problems(hub, kind="line", x="placed_on:fortnight"))
+
+
+@pytest.mark.parametrize("value,day,week", [
+    ("2026-03-01", "2026-03-01", "2026-02-23"), ("2026-03-02", "2026-03-02", "2026-03-02"),
+    ("2026-01-01T09:30", "2026-01-01", "2025-12-29"), ("2026-02-30", None, None), ("March", None, None), (7, None, None)])
+def test_a_day_and_a_week_are_worked_out_in_python_as_in_the_database(value, day, week):
+    assert vq.bucket_of(value, "day") == day and vq.bucket_of(value, "week") == week
+
+
+@pytest.mark.parametrize("unit,keys,labels", [
+    ("day", ["2026-02-27", "2026-03-02"], ["27 Feb 2026", "28 Feb 2026", "1 Mar 2026", "2 Mar 2026"]),
+    ("week", ["2025-12-22", "2026-01-05"], ["Week of 22 Dec 2025", "Week of 29 Dec 2025", "Week of 5 Jan 2026"])])
+def test_days_and_weeks_run_from_the_first_to_the_last(unit, keys, labels):
+    assert [vq.bucket_label(k, unit) for k in vq.fill(keys, unit)] == labels
+
+
 def test_a_line_draws_eight_series_at_most_the_rest_as_other(hub):
     _types(hub)
     p1, _ = _patients(hub)

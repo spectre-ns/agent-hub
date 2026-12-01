@@ -3148,14 +3148,13 @@ class RecordPages:
                            f"{e(str(texts.get(k, n)))}</td></tr>" for k, n in w["counts"].items())
             return (f"<div class='section'>{head}" + (f"<table class='chart'><tbody>{bars}</tbody></table>" if bars
                                                       else "<p class='muted'>Nothing yet.</p>") + aside + "</div>")
+        if w["kind"] == "board" and w.get("lanes_of"):  # lanes: one board for each value of a field, none last
+            return self._view_lanes(req, me, w, fallback, live=live)
         if w["kind"] == "board":
             groups, counts = w["groups"], w["counts"]
             moving = self._board_moves(me, w) if live else None
             srt = hub.record_type(w["type"]) if w["source"] == "records" and w.get("type") else None
-            if moving:  # a board of a lifecycle: a column for each state its cards can be in, in the lifecycle's order
-                order = viewmod.card_states(hub, moving, [r for rows in groups.values() for r in rows])
-                groups = {k: groups.get(k, []) for k in order + [k for k in groups if k not in order]}
-                counts = {k: counts.get(k, 0) for k in groups}
+            groups, counts = self._board_order(groups, counts, moving)
             back = self.here(req)
             lifecycle = bool(srt and srt.lifecycle and w["group_by"] in (srt.lifecycle["path"],
                                                                          srt.lifecycle.get("field")))
@@ -3182,6 +3181,14 @@ class RecordPages:
             f"<div class='tablewrap'><table><thead><tr>{heads}</tr></thead><tbody>{body}</tbody></table></div>"
             if w["rows"] else "<p class='muted'>Nothing yet.</p>") + "</div>"
 
+    def _board_order(self, groups: dict, counts: dict, moving) -> tuple[dict, dict]:
+        """A board of a lifecycle has a column for each state its cards can be in, in the lifecycle's order."""
+        if not moving:
+            return groups, counts
+        order = viewmod.card_states(self.hub, moving, [r for rows in groups.values() for r in rows])
+        groups = {k: groups.get(k, []) for k in order + [k for k in groups if k not in order]}
+        return groups, {k: counts.get(k, 0) for k in groups}
+
     def _board_column(self, c, named, w, moving, back, me) -> str:
         """One column of a board (``views.board_columns``): its name, its count (with a limit: "4 of 3", and said to be
         over it, never held to it: a card is still dragged in), its cards. A column holding several states is dropped
@@ -3199,6 +3206,34 @@ class RecordPages:
         return (f'<section class="col{" over" if over else ""}"{attrs} aria-label="{e(label)}"><header>'
                 f'<span class="col-name">{e(label)}</span>{n}</header>'
                 + "".join(self._view_tile(w, r, moving, back, me) for r in c["rows"]) + "</section>")
+
+    def _view_lanes(self, req, me, w, fallback: str, *, live: bool) -> str:
+        """A board with lanes (``views._lanes``): the widget's own head, then each lane as the board it would be
+        alone, headed by its value. A card moves within the board it is on. The columns the widget names are in every
+        lane; a column's limit counts it across all the lanes and is said once, in a head above the lanes, not in
+        each."""
+        srt = self.hub.record_type(w["type"]) if w["source"] == "records" and w.get("type") else None
+        spec = w.get("board_columns") or []
+        plain = [{**c, "wip": None} for c in spec]  # the limit is the head's: a lane shows only how many it holds
+        out = []
+        for k, cols in w["lanes_of"].items():
+            words = self._group_words(srt, {**w, "group_by": w["lanes"]}, k)
+            one = {**w, "lanes_of": None, "groups": cols, "counts": {c: len(v) for c, v in cols.items()},
+                   "title": words, "total": w["lane_counts"][k], "board_columns": plain}
+            html = self.view_widget(req, me, one, fallback, live=live).replace("<h2>", "<h3 class='lane-name'>", 1)
+            out.append(f"<section class='lane' aria-label='{e(words)}'>{html.replace('</h2>', '</h3>', 1)}</section>")
+        top = ""
+        if any(isinstance(c.get("wip"), int) and not isinstance(c["wip"], bool) and c["wip"] > 0 for c in spec):
+            moving = self._board_moves(me, w) if live else None
+            groups, counts = self._board_order(w["groups"], w["counts"], moving)
+            lifecycle = bool(srt and srt.lifecycle and w["group_by"] in (srt.lifecycle["path"],
+                                                                         srt.lifecycle.get("field")))
+            named = (lambda k: self._state_words(srt, k)) if lifecycle else (lambda k: self._group_words(srt, w, k))
+            heads = "".join(self._board_column({**c, "rows": []}, named, w, None, "", me)
+                            for c in viewmod.board_columns(spec, groups, counts))
+            top = f"<div class='board lane-head' aria-label='Column limits, over all rows'>{heads}</div>"
+        head = f"<h2>{e(w['title'] or fallback)} <span class='badge'>{w['total']}</span></h2>"
+        return f"<div class='section'>{head}<div class='lanes'>{top}{''.join(out)}</div></div>"
 
     def _view_href(self, w, r) -> str:
         if w["source"] == "records":

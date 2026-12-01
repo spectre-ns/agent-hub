@@ -5177,9 +5177,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                         "signed": sorted({s["meaning"] for s in sigs if s["current"] and s["valid"] and s["meaning"]})})
         return out
 
-    def _linked_for_check(self, ref: str, tid: str, fname: str) -> list[dict]:
+    def _linked_for_check(self, ref: str, tid: str, fname: str, limit: int | None = None) -> list[dict]:
         """The records of type ``tid`` (its family) whose reference field ``fname`` names ``ref`` (one reference, or
-        an item of a list), as a move's check reads them: each ``{record, signed}``, as a part is."""
+        an item of a list), as a move's check reads them: each ``{record, signed}``, as a part is. ``limit``: it
+        stops reading after one more than that many, so a caller can tell there are more."""
         lrt = self.record_type(tid)
         f = lrt.field(fname) if lrt else None
         if f is None or f["type"] != "reference":
@@ -5193,6 +5194,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             r = self.records.read(*x["from_ref"].split("/", 1))
             if not r or ref not in {schema.ref_of(v) for v in schema.get(r, f["path"])}:
                 continue
+            if limit is not None and len(out) > limit:
+                break
             rrt = self.record_type(r["resourceType"]) or lrt
             sigs = self._signatures_of(x["from_ref"], r)
             out.append({"record": {**schema._named_values(rrt, r), **r},
@@ -5997,9 +6000,31 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         problems += [p for p in self._block_problems(wf, approving=approving) if p not in problems]
         problems += [p for p in self._state_problems(wf) if p not in problems]
         problems += [p for p in self._link_problems(wf) if p not in problems]
+        problems += [p for p in self._linked_each_problems(wf) if p not in problems]
         if problems:
             raise wfmod.DefinitionError(problems)
         return wf
+
+    def _linked_each_problems(self, wf: wfmod.Workflow) -> list[str]:
+        """A step's ``for_each = "{{linked.<Type>.<field>}}"`` names a record type of this practice and a reference
+        field of it, and the workflow is about a record for it to point at."""
+        problems = []
+        for s in wf.steps:
+            named = wfmod.linked_each(s.for_each)
+            if not named:
+                continue
+            tid, fname = named
+            lrt = self.record_type(tid)
+            f = lrt.field(fname) if lrt else None
+            if not wf.record:
+                problems.append(f"step {s.id}: for_each {s.for_each}: the workflow is about no record for them to name")
+            elif lrt is None:
+                problems.append(f"step {s.id}: for_each {s.for_each}: there is no record type {tid!r}")
+            elif f is None or f["type"] != "reference":
+                refs = [x["name"] for x in lrt.fields if x["type"] == "reference"]
+                problems.append(f"step {s.id}: for_each {s.for_each}: {lrt.label} has no reference field {fname!r}"
+                                + (f" (its references: {', '.join(refs)})" if refs else ""))
+        return problems
 
     def _link_problems(self, wf: wfmod.Workflow) -> list[str]:
         """A step's ``requires_links`` names links its record's type has: one it allows, or (``from``) one the other

@@ -31,6 +31,7 @@
                                            # ``today`` (the practice's date: ``record.due <= today + 7d``)
     columns = [{ label = "Test", path = "code.text" }, { label = "Value", path = "valueQuantity.value" }]
     group_by = "status"            # board and chart: one column or bar per value
+    lanes = "assignee"             # board: a row of columns for each value of this field (none last), as written
     sort = "valueQuantity.value"   # table and list: the field the rows are ordered by (else newest first)
     descending = true              # with sort: largest or latest first
     limit = 25
@@ -106,7 +107,7 @@ record's own type or one above it). It works for every kind of records widget, a
 each reader's own. A check or a workflow's condition that says ``me`` is refused: no one is reading there.
 
 A path (``group_by``, ``x``, ``series``, ``measure``) is a field by its name or path, or one reference followed to a
-field of the record it names (``customer.owner``). A date or time grouped by ``:month``, ``:quarter`` or ``:year``
+field of the record it names (``customer.owner``). A date or time grouped by ``:day``, ``:week`` (Monday to Sunday), ``:month``, ``:quarter`` or ``:year``
 (``group_by = "placed_on:quarter"``), a reference followed, a measure, a series or a line are worked out in the
 database (``nova/views_query.py`` says how, and what they may hold); a board groups by a field of its own
 records as they are.
@@ -155,7 +156,7 @@ KINDS = {
     "list": {"label": "List", "about": "A short list: each row's first column, the others beside it",
              "sources": SOURCES, "options": ["filter", "columns", "sort", "limit"], "size": [6, 4]},
     "board": {"label": "Board", "about": "A column per value, with a card per row", "sources": ("items", "runs", "records"),
-              "options": ["filter", "group_by", "columns", "limit"], "size": [12, 5]},
+              "options": ["filter", "group_by", "lanes", "columns", "limit"], "size": [12, 5]},
     "chart": {"label": "Bar chart", "about": "How many rows have each value, or a total for each", "sources": SOURCES,
               "options": ["filter", "rows", "group_by", "measure"], "size": [6, 4]},
     "line": {"label": "Line chart", "about": "A number by month, quarter or year", "sources": ("records", "signatures"),
@@ -317,6 +318,7 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
     if kind in ("board", "chart") and not w.get("group_by"):
         problems.append(f"{where}: a {kind} needs group_by: the path whose values make its columns")
     problems += _numbers_problems(w, kind, src, where)
+    problems += _lanes_problems(w, kind, where)
     cols = []
     for c in w.get("columns", []) or []:
         if isinstance(c, str):
@@ -351,6 +353,7 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
              "via": via.strip() if via else None, "columns": cols, "group_by": w.get("group_by"), "sort": sort,
              "descending": bool(w.get("descending")), "limit": limit, "links": links, "grid": grid,
              "measure": w.get("measure"), "x": w.get("x"), "series": w.get("series"), "rows_of": rows,
+             "lanes": w.get("lanes") if isinstance(w.get("lanes"), str) else None,
              "board_columns": own_columns}, problems)
 
 
@@ -422,6 +425,24 @@ def board_columns(spec: list[dict], groups: dict, counts: dict) -> list[dict]:
     return cols
 
 
+def _lanes_problems(w: dict, kind: str, where: str) -> list[str]:
+    """What is wrong with a board's ``lanes`` as written: it is the path of a field as it is, other than the one
+    that makes its columns (``catalog.check_view`` resolves it against the type)."""
+    lanes = w.get("lanes")
+    if lanes is None:
+        return []
+    if kind != "board":
+        return [f"{where}: lanes is for a board: a row of columns for each value of a field"]
+    if not isinstance(lanes, str) or not lanes.strip():
+        return [f"{where}: lanes is the path of the field that makes a row of columns for each of its values"]
+    if ":" in lanes:
+        return [f"{where}: lanes: a board has a row for each value of a field as it is, not a date by "
+                f"{lanes.partition(':')[2]}"]
+    if lanes == w.get("group_by"):
+        return [f"{where}: lanes: the rows and the columns are both {lanes!r}; choose another field for the rows"]
+    return []
+
+
 def _numbers_problems(w: dict, kind: str, src, where: str) -> list[str]:
     """What is wrong with a widget's measure, x axis, series and buckets, as written (``catalog.check_view``
     resolves the paths against the type)."""
@@ -444,7 +465,7 @@ def _numbers_problems(w: dict, kind: str, src, where: str) -> list[str]:
                 out.append(f"{where}: {exc}")
     if kind == "line":
         if not w.get("x"):
-            out.append(f"{where}: a line chart needs x: a date or time by month, quarter or year (issued_on:month)")
+            out.append(f"{where}: a line chart needs x: a date or time by month, quarter or year, or by day or week (issued_on:month)")
         if w.get("group_by"):
             out.append(f"{where}: a line chart has no group_by: its x is the date, and series a line per value")
     else:
@@ -460,7 +481,7 @@ def _numbers_problems(w: dict, kind: str, src, where: str) -> list[str]:
             out.append(f"{where}: {k}: {exc}")
             continue
         if k == "x" and not bucket:
-            out.append(f"{where}: x is a date or time by month, quarter or year ({w[k]}:month)")
+            out.append(f"{where}: x is a date or time by month, quarter or year, or by day or week ({w[k]}:month)")
         if k == "series" and bucket:
             out.append(f"{where}: series is a line per value: a date by {bucket} is the x axis")
         if k == "group_by" and bucket and (kind == "board" or src not in ("records", "signatures")):
@@ -560,7 +581,7 @@ def placed(widgets: list[dict]) -> list[dict]:
 # ============================================================================================ the editor's document
 TOP = ("id", "title", "summary", "of", "period", "nav", "roles")
 WIDGET_KEYS = ("kind", "title", "source", "type", "via", "workflow", "role", "status", "where", "rows", "measure", "x",
-               "series", "columns", "group_by", "sort", "descending", "limit", "links", "grid", "column")
+               "series", "columns", "group_by", "lanes", "sort", "descending", "limit", "links", "grid", "column")
 _BARE = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -650,7 +671,7 @@ def to_toml(doc: dict) -> str:
             if k == "source" and (v == "records" or kind == "links"):
                 continue
             if kind == "links" and k in ("type", "workflow", "role", "status", "where", "rows", "measure", "x",
-                                         "series", "columns", "group_by", "sort", "descending", "limit"):
+                                         "series", "columns", "group_by", "lanes", "sort", "descending", "limit"):
                 continue
             if k == "columns":  # a column with no label of its own is just its path
                 v = [c["path"] if isinstance(c, dict) and set(c) == {"path"} or
@@ -1139,6 +1160,24 @@ def scope(ctx: dict | None) -> dict:
     return {k: ctx[k] for k in ("of", "period", "me") if k in (ctx or {})}
 
 
+def _lanes(d: dict, rows: list, w: dict) -> None:
+    """A board's lanes: ``d["lanes_of"]`` is each value of the ``lanes`` field (none last) with its own columns, a
+    column's rows at most ``limit``, and ``d["lane_counts"]`` how many rows each holds; ``d["groups"]`` is then what
+    is shown, a column's rows from every lane, as one column without lanes shows them."""
+    by: dict = {}
+    for r in rows:
+        lane = by.setdefault(str(_value(r, w["lanes"]) or "none"), {})
+        lane.setdefault(str(_value(r, w["group_by"]) or "none"), []).append(r)
+    order = sorted(k for k in by if k != "none") + (["none"] if "none" in by else [])
+    d["lanes_of"] = {k: {c: v[: w["limit"]] for c, v in sorted(by[k].items())} for k in order}
+    d["lane_counts"] = {k: sum(len(v) for v in by[k].values()) for k in order}
+    shown: dict = {}
+    for lane in d["lanes_of"].values():
+        for c, v in lane.items():
+            shown.setdefault(c, []).extend(v)
+    d["groups"] = dict(sorted(shown.items()))
+
+
 def compute(hub, member: dict, view: View, ctx: dict | None = None) -> list[dict]:
     """Each widget computed for the member. A view of one record over a period is computed for ``ctx``
     (``context``); without one, for no record (each widget says to choose one) and the year so far."""
@@ -1187,6 +1226,8 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None) -> list[dict
                 groups.setdefault(str(_value(r, w["group_by"]) or "none"), []).append(r)
             d["groups"] = {k: v[: w["limit"]] for k, v in sorted(groups.items())}
             d["counts"] = {k: len(v) for k, v in sorted(groups.items())}
+            if w["kind"] == "board" and w.get("lanes"):
+                _lanes(d, rows, w)
         else:
             d["rows"] = rows[: w["limit"]]
         d["value"] = value
