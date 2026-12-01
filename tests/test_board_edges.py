@@ -207,8 +207,14 @@ def test_in_a_browser_a_drag_to_an_edge_s_column_opens_its_dialog_cancelling_lea
       out.push(true, where(), calls.map((c) => c[0]), !!dlg.querySelector('select[name^="assign:"]'));
       dlg.querySelector("[data-modal-close]").click();
       out.push(document.querySelector("dialog.form-modal"), where());
-      return new Promise((go) => setTimeout(go, 200));  // the closed dialog's own close event, before another opens
+      // a dialog opened at once after the cancelled one (its own close event has not fired yet) stays open
+      const a = document.createElement("a");
+      a.href = "%s"; a.dataset.modal = ""; a.textContent = "again"; document.body.appendChild(a);
+      a.click();
+      return until(dialog).then(() => new Promise((go) => setTimeout(go, 0)));  // a turn for the stale event
     }).then(() => {
+      out.push(!!dialog());
+      document.querySelector("dialog.form-modal [data-modal-close]").click();
       const form = card.querySelector("form.move-to");  // and from the keyboard: Move to... Working
       form.elements.to.value = "working";
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -222,7 +228,7 @@ def test_in_a_browser_a_drag_to_an_edge_s_column_opens_its_dialog_cancelling_lea
       const post = calls.find((c) => c[1] === "POST");
       out.push(post[0], new URLSearchParams(post[2]).has("_dialog"), where(), "end");
     }).catch((e) => { out.push("ERR " + e); });
-    """ % (json.dumps(dialog).replace("</", "<\\/"), ref)
+    """ % (json.dumps(dialog).replace("</", "<\\/"), ref, href)
     doc = ("<!doctype html><meta charset=utf-8><body><main>" + page + "<pre id=out></pre></main><script>"
            + assets.JS.replace("</script", "<\\/script") + "</script><script>window.addEventListener('load', () => {" + script
            + "});</script></body>")
@@ -246,4 +252,5 @@ def test_in_a_browser_a_drag_to_an_edge_s_column_opens_its_dialog_cancelling_lea
     assert got == [True, False,  # the edge's column may be dropped on, the one no edge reaches may not
                    True, "waiting", [href], True,  # its dialog is open, the person is to be picked, the card has not moved
                    None, "waiting",  # cancelled: the dialog is gone and the card is where it was
+                   True,  # a dialog opened at once after it stays open (its stale close event shuts nothing)
                    f"file:///items/{iid}/complete", True, "waiting", "end"], json.dumps(got)

@@ -63,8 +63,8 @@ needs the class to be read.
 Steps read the run's context: ``run`` (``run.record`` is the reference of the run's record), ``input``, each finished
 step's output by its id, and ``record``, the run's record as it is when the step runs (``record.documents``).
 
-An automation with ``for_each = "{{linked.Issue.sprint}}"`` goes through the records of that type (and the types under
-it) whose reference field ``sprint`` names the run's record, as ``{{record.documents}}`` does through the ones it
+An automation with ``for_each = "{{linked.Parcel.shipment}}"`` goes through the records of that type (and the types under
+it) whose reference field ``shipment`` names the run's record, as ``{{record.documents}}`` does through the ones it
 lists: ``each`` is each of them, ``each_record`` as it stands. It goes through 500 at most: with more it stops, in
 words, and asks a person. A wait may do the same; a task, which is for people, may not.
 
@@ -750,7 +750,7 @@ MAX_EACH = 500  # the records a step's for_each over linked records goes through
 
 
 def linked_each(text) -> tuple[str, str] | None:
-    """``{{linked.Issue.sprint}}`` as ``("Issue", "sprint")``: a ``for_each`` over the records of a type whose
+    """``{{linked.Parcel.shipment}}`` as ``("Parcel", "shipment")``: a ``for_each`` over the records of a type whose
     reference field names the run's record; None for any other placeholder."""
     m = LINKED_EACH.fullmatch(str(text or "").strip())
     return (m.group(1), m.group(2)) if m else None

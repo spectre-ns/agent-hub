@@ -3886,7 +3886,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         kin = set(self.family(self.root_of(rt)))
         out = [rtype]
         for tid, other in sorted(self.record_types().items()):
-            if tid == rtype or not other.parent:
+            if tid == rtype or not other.parent or other.abstract:  # an abstract type holds no records
                 continue
             if (any(other.is_a(m) for m in mine) and any(rt.is_a(t) for t in other.field(other.parent)["target"])) \
                     or (tid in kin and not other.abstract):
@@ -4110,11 +4110,14 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 else schema.first(there, tsf["path"])
             if theirs != mine:
                 name = self.title(there)
-                out.append(f"{f['label']}: {name} is not of the same {sf['label'].lower()} as this "
-                           f"{rt.label.lower()}: choose a {tt.label.lower()} of its own {sf['label'].lower()}"
-                           if mine else
-                           f"{f['label']}: this {rt.label.lower()} has no {sf['label'].lower()}, so it has no "
-                           f"{tt.label.lower()} to choose")
+                label, scope, one = f["label"], sf["label"].lower(), tt.label.lower()
+                if not mine:
+                    out.append(f"{label}: this {rt.label.lower()} has no {scope}, so it has no {one} to choose")
+                    continue
+                # the field it shares changed while the reference stayed: say what to do about the one it kept
+                kept = bool(before) and to == schema.ref_of(schema.first(before, f["path"]))
+                out.append(f"{label}: {name} is not of the same {scope} as this {rt.label.lower()}: "
+                           + (f"clear {label.lower()} or " if kept else "") + f"choose a {one} of its own {scope}")
         return out
 
     def _check_refs_readable(self, member: dict, rt: schema.RecordType, rec: dict, before: dict | None) -> None:
@@ -4197,12 +4200,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 problems.append(f"{rt.label}: {rel} points at {to}, which does not exist")
         up = self.parent_of(rt, rec) if rt.parent and not problems else None
         me, hops = f"{rt.id}/{rec.get('id')}", 0
-        while up and hops < 200:  # a record never sits under itself, however far down
+        while up and hops < 200:  # a record never sits under itself, however far down, whatever types are between
             if up == me:
-                problems.append(f"{rt.label}: it cannot sit under itself or under a {rt.label.lower()} below it")
+                problems.append(f"{rt.label}: it cannot sit under itself or under anything below it")
                 break
             above = self.records.read(*up.split("/", 1))
-            up, hops = (self.parent_of(rt, above) if above else None), hops + 1
+            art = self._rt_of(above) if above else None  # each record above is read by its own type's parent field
+            up, hops = (self.parent_of(art, above) if art else None), hops + 1
         for g in rt.graph_groups if rec.get("id") and not problems else []:  # a new record: nothing points at it yet
             problem = self._graph_problem(rt, g, rec, before)
             if problem:

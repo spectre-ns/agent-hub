@@ -1,6 +1,6 @@
 id = "projects-epic"
 title = "Epic"
-summary = "What is part of an epic: its stories, bugs and tasks, and how far along they are."
+summary = "What is part of an epic: the issues directly under it as an outline (each opens to what is under it), and how far along they are."
 of = "Epic"
 
 [[widget]]
@@ -27,10 +27,10 @@ group_by = "status"
 grid = { x = 6, y = 0, w = 6, h = 4 }
 
 [[widget]]
-kind = "table"
+kind = "tree"
 title = "Its issues"
 type = "Issue"
 via = "parent"
 columns = ["title", "assignee", "status", "priority", "due"]
-sort = "due"
+limit = 200
 grid = { x = 0, y = 4, w = 12, h = 6 }

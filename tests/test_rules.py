@@ -10296,6 +10296,26 @@ def test_the_same_dialog_without_agents_offers_no_agent(hub):
     assert "Sam Comeau" in page and "Billing agent" not in page
 
 
+def test_an_answer_naming_an_agent_in_a_member_field_without_agents_is_refused_in_words(hub):
+    """Rule: the engine agrees with the dialog: a step's member answer field that does not say ``agents = true``
+    names a person, so an answer that names an agent (holding the role or not) is refused, in words
+    (``Engine._pick_problems``), however it came; with ``agents = true`` the same answer is taken."""
+    from nova import fields as fieldmod
+    page, iid, run = _biller_dialog(hub, PICK_BILLER.replace("AGENTS\n", "").replace("PEOPLE\n", ""), "pick-biller")
+    assert "Billing agent" not in page  # the dialog offers none
+    jo = M(hub, "jo")
+    with pytest.raises(Invalid) as exc:
+        hub.engine.complete(jo, iid, {"biller": "billing-agent"})
+    assert exc.value.problems == ["Who bills it is for a person: Billing agent is an agent"], exc.value.problems
+    assert hub.engine.run(run["id"])["at"] == "choose"  # nothing was done
+    hub.engine.complete(jo, iid, {"biller": "sam"})  # a person who bills is taken
+    assert hub.engine.run(run["id"])["at"] == "bill"
+    plain = [fieldmod.normalize({"name": "biller", "label": "Who bills it", "type": "member"})]
+    assert hub.engine._pick_problems(plain, {"biller": "member:billing-agent"}) == [
+        "Who bills it is for a person: Billing agent is an agent"]
+    assert hub.engine._pick_problems([{**plain[0], "agents": True}], {"biller": "billing-agent"}) == []
+
+
 def test_a_member_answer_field_with_agents_offers_none_for_work_that_is_for_people_only(hub):
     """Rule: where the step that reads the field is ``persons_only`` (or a decision a person signs), no agent is
     offered however the field is written."""
@@ -13520,6 +13540,35 @@ def test_a_type_inherits_everything_and_only_adds_or_narrows(hub):
     assert hub.record_type("Patient").screen("create") == resident.screen("create")[:-1]
 
 
+def test_any_record_of_a_family_may_sit_under_any_other_and_none_under_itself_or_below_it(hub):
+    """Under one abstract type whose parent field targets the whole family, every type under it may sit under any other
+    (an Oak under an Oak, a Leaf under a Twig, to any depth), and a write that would put a record under itself or under
+    anything below it, across the types, is refused in words (``Hub._check_record``)."""
+    top = ('id = "Growth"\nabstract = true\ndata_class = "clinical"\ntitle = "{name}"\nparent = "up"\n'
+           '[[field]]\nname = "name"\nrequired = true\n[[field]]\nname = "up"\ntype = "reference"\n'
+           'target = ["Growth"]\nrel = "up"\n')
+    _in_force(hub, top)
+    for tid in ("Branch", "Leaf", "Twig"):
+        _in_force(hub, f'id = "{tid}"\nextends = "Growth"\n')
+    assert set(hub.tree_types("Leaf")) == {"Branch", "Leaf", "Twig"}
+    amara = M(hub, "dr-amara")
+    ref = lambda r: f"{r['resourceType']}/{r['id']}"  # noqa: E731
+    top1 = hub.create_record(amara, "Branch", {"name": "A"})
+    mid = hub.create_record(amara, "Leaf", {"name": "B", "up": {"reference": ref(top1)}})
+    low = hub.create_record(amara, "Twig", {"name": "C", "up": {"reference": ref(mid)}})
+    last = hub.create_record(amara, "Branch", {"name": "D", "up": {"reference": ref(low)}})  # a Branch under a Twig
+    assert [(d, r["name"]) for d, r in hub.tree(amara, "Leaf")] == [(0, "A"), (1, "B"), (2, "C"), (3, "D")]
+    assert [a["name"] for a in hub.ancestors(amara, ref(last))] == ["A", "B", "C"]
+    for who, under in ((top1, top1), (top1, last), (top1, mid), (mid, low)):  # itself, or anything below it
+        with pytest.raises(Invalid) as e:
+            hub.update_record(amara, ref(who), {"up": {"reference": ref(under)}})
+        assert [p for p in e.value.problems if "cannot sit under itself" in p] == [
+            f"{who['resourceType']}: it cannot sit under itself or under anything below it"], e.value.problems
+    assert hub.records.read("Branch", top1["id"]).get("up") is None  # nothing was written
+    hub.update_record(amara, ref(low), {"up": {"reference": ref(top1)}})  # a move that makes no loop is taken
+    assert [(d, r["name"]) for d, r in hub.tree(amara, "Leaf")] == [(0, "A"), (1, "B"), (1, "C"), (2, "D")]
+
+
 def test_a_subtype_never_changes_what_is_its_parent_s(hub):
     """What a type under another says that would change its parent's is refused: a key the parent fixes (its data
     class, lifecycle, number...), a field's type, a requirement dropped, a choice the parent has not, a looser bound,
@@ -13545,7 +13594,7 @@ def test_a_tree_runs_across_the_types_of_one_family_whose_parent_field_is_narrow
     """Under one abstract type with ``parent = "up"``, a type narrows the field to a sibling: a Leaf sits under a
     Branch, a Twig under a Leaf. The tree, the records above a record and the records under it run across the types;
     a type of the family may be its own tree; a parent field that reaches a type outside the family is refused."""
-    top = ('id = "Growth"\nabstract = true\ndata_class = "clinical"\nparent = "up"\n[navigator]\ntops = "Trees"\n'
+    top = ('id = "Growth"\nabstract = true\ndata_class = "clinical"\ntitle = "{name}"\nparent = "up"\n[navigator]\ntops = "Trees"\n'
            '[[field]]\nname = "name"\nrequired = true\n[[field]]\nname = "up"\ntype = "reference"\n'
            'target = ["Growth"]\nrel = "up"\n')
     _in_force(hub, top)
@@ -13560,8 +13609,8 @@ def test_a_tree_runs_across_the_types_of_one_family_whose_parent_field_is_narrow
     leaf = hub.create_record(amara, "Leaf", {"name": "Leaf", "up": {"reference": ref(branch)}})
     twig = hub.create_record(amara, "Twig", {"name": "Twig", "up": {"reference": ref(leaf)}})
     other = hub.create_record(amara, "Branch", {"name": "Other branch"})
-    assert [(d, r["name"]) for d, r in hub.tree(amara, "Leaf")] == [
-        (0, "Other branch"), (0, "Branch"), (1, "Leaf"), (2, "Twig")]
+    assert [(d, r["name"]) for d, r in hub.tree(amara, "Leaf")] == [  # each level by title
+        (0, "Branch"), (1, "Leaf"), (2, "Twig"), (0, "Other branch")]
     assert [a["name"] for a in hub.ancestors(amara, ref(twig))] == ["Branch", "Leaf"]
     assert [k["name"] for k in hub.children(amara, ref(branch))] == ["Leaf"]
     assert [k["name"] for k in hub.children(amara, ref(leaf))] == ["Twig"]

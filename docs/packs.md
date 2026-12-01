@@ -549,7 +549,9 @@ same = "site"             # a Crate of the same site: its own `site` is this rec
 The named field is one value of this type, and each type the reference may point at has a field of that name and kind.
 Every write keeps it, whoever writes it, when it adds the reference or changes the field it shares (a pack upgrade, and a
 record kept as it was, do not run it): "Crate: Crate 3 is not of the same site as this parcel: choose a crate of its own
-site". A `[[check]]` reads only its own record, so it cannot say this.
+site". When the write changed the field they share and kept the reference, it says what to do about it: "Crate: Crate 3
+is not of the same site as this parcel: clear crate or choose a crate of its own site" (the record's form clears the
+reference and changes the field in one save). A `[[check]]` reads only its own record, so it cannot say this.
 
 ### Checks
 

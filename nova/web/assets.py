@@ -2824,14 +2824,17 @@ function formModal() {
   function tryClose() { if (mayLeave()) close(); }
   function frame(title) {
     if (dlg) return;
-    dlg = document.createElement("dialog");
+    const mine = dlg = document.createElement("dialog");
     dlg.className = "form-modal";
     dlg.setAttribute("aria-labelledby", "fm-title");
     dlg.innerHTML = '<div class="fm-head"><h2 id="fm-title"></h2><button type="button" class="fm-close" aria-label="Close" title="Close (Esc)">×</button></div><div class="fm-body"></div>';
     dlg.querySelector(".fm-close").addEventListener("click", tryClose);
     dlg.addEventListener("cancel", (ev) => { if (!mayLeave()) ev.preventDefault(); else dirty = false; });
     dlg.addEventListener("close", () => {  // Esc or the backdrop: a reply that stayed still reloads the page
-      if (dlg) { dlg.remove(); dlg = null; } dirty = false; back = "";
+      // the event is asynchronous: close() has already put this dialog away, and another may be open by now (opened
+      // right after one was cancelled): it is not that one's to close
+      if (dlg !== mine) return;
+      dlg.remove(); dlg = null; dirty = false; back = "";
       if (stayed) { stayed = false; location.reload(); }
     });
     // the backdrop closes it only when the press began there too (not a text selection that ended outside)

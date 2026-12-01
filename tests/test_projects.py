@@ -235,7 +235,8 @@ def test_an_issue_moved_to_another_project_is_rekeyed_handed_over_and_found_by_i
     (handed,) = firm.db.events.find({"action": "record.handed_over", "subject": a})
     assert (handed["data"]["from"], handed["data"]["to"]) == ("projects-simple", "projects-review")
     runs = {r["workflow_id"]: r["status"] for r in firm.engine.runs(record=a)}
-    assert runs == {"projects-simple": "cancelled", "projects-review": "running"}  # the old run stopped, a new one runs
+    assert runs == {"projects-simple": "cancelled", "projects-review": "running",  # the old run stopped, a new one runs
+                    "follow-notice": "completed", "projects-triage": "completed"}  # the companions' runs are done
     assert open_work(firm, a) == ("work", "kim", "project-member")  # in progress, where it was, for its assignee
     # it now walks the review workflow
     do(firm, kim, a, "work", "finished", assign={"projects-review/review": "lee"})
@@ -274,16 +275,53 @@ def test_what_each_kind_of_issue_may_be_part_of_and_who_may_be_picked(firm):
     story = issue(firm, lee, web, "Story", kind="Story", parent={"reference": epic})
     bug = issue(firm, lee, web, "Bug", kind="Bug")
     assert refused(lambda: issue(firm, lee, web, "Step", kind="Subtask")) == ["Subtask: Parent is required"]
-    assert refused(lambda: issue(firm, lee, web, "Step", kind="Subtask", parent={"reference": epic})) == [
-        f"Subtask: Parent: {epic} is not a Story or Bug or ProjectTask"]  # never part of an epic
+    issue(firm, lee, web, "Step", kind="Subtask", parent={"reference": epic})  # any issue: an epic too
     issue(firm, lee, web, "Step", kind="Subtask", parent={"reference": bug})
-    assert refused(lambda: issue(firm, lee, web, "Other", kind="Story", parent={"reference": bug})) == [
-        f"Story: Parent: {bug} is not a Epic"]  # a story is part of an epic
+    issue(firm, lee, web, "Other", kind="Story", parent={"reference": bug})  # a story need not be under an epic
+    assert refused(lambda: issue(firm, lee, web, "Odd", kind="Story", parent={"reference": web})) == [
+        f"Story: Parent: {web} is not a Issue"]  # but only an issue
     assert firm.read_record(lee, story)["parent"]["reference"] == epic
     assert refused(lambda: issue(firm, lee, web, "Pat's", assignee="pat")) == [  # Pat holds no project role
         "Assignee: only someone who is a project member may be chosen"]
     assert refused(lambda: issue(firm, lee, web, "Urgent", priority="now")) == [
         "Story: Priority: 'now' is not one of lowest, low, medium, high, highest"]
+
+
+def test_issues_nest_at_any_depth_and_none_sits_under_itself_or_below_it(firm, web):
+    """An arbitrary hierarchy, by the core's own tree (``parent = "parent"``, as a wiki's pages): a bug under a story
+    under a task under an epic, an epic under an epic, the whole one tree with its ancestors, children and Add under."""
+    lee = firm.member("lee")
+    proj = project(firm, lee, "WEB")
+    top = issue(firm, lee, proj, "Platform", kind="Epic")
+    task = issue(firm, lee, proj, "Set up payments", kind="ProjectTask", parent={"reference": top})
+    story = issue(firm, lee, proj, "Pay by card", kind="Story", parent={"reference": task})
+    bug = issue(firm, lee, proj, "Card number is cut off", kind="Bug", parent={"reference": story})  # four levels
+    inner = issue(firm, lee, proj, "Checkout", kind="Epic", parent={"reference": top})  # an epic under an epic
+    assert [(d, r["title"]) for d, r in firm.tree(lee, "Epic")] == [
+        (0, "Platform"), (1, "Checkout"), (1, "Set up payments"), (2, "Pay by card"), (3, "Card number is cut off")]
+    assert [a["title"] for a in firm.ancestors(lee, bug)] == ["Platform", "Set up payments", "Pay by card"]
+    assert [k["title"] for k in firm.children(lee, top)] == ["Checkout", "Set up payments"]
+    assert [k["title"] for k in firm.children(lee, story)] == ["Card number is cut off"]
+    assert "Issue" not in firm.tree_types("Bug") and set(firm.tree_types("Bug")) == {
+        "Epic", "Story", "Bug", "ProjectTask", "Subtask"}
+    # never under itself, nor under anything below it (a child, a grandchild, a great-grandchild)
+    again = "Issue: it cannot sit under itself or under anything below it"
+    for who, under in ((top, top), (top, inner), (top, story), (top, bug), (task, bug), (story, bug)):
+        label = firm.record_type(who.split("/")[0]).label  # Task, not ProjectTask
+        assert refused(lambda: firm.update_record(lee, who, {"parent": {"reference": under}})) == [
+            again.replace("Issue", label)], (who, under)
+    assert not firm.read_record(lee, top).get("parent")  # none of those writes was made
+    firm.update_record(lee, bug, {"parent": {"reference": inner}})  # moved to another branch: taken
+    assert [(d, r["title"]) for d, r in firm.tree(lee, "Epic")] == [
+        (0, "Platform"), (1, "Checkout"), (2, "Card number is cut off"), (1, "Set up payments"), (2, "Pay by card")]
+    firm.update_record(lee, bug, {"parent": {"reference": story}})  # and back, for the pages below
+    tok = token(firm, "lee")
+    code, page = call(web, "GET", f"/records/{story}", tok)  # the page: both above it, and every kind to add under it
+    assert code == 200 and f"/records/{top}" in page and f"/records/{task}" in page
+    for kind in ("Epic", "Story", "Bug", "ProjectTask", "Subtask"):
+        assert f"/records/{kind}/new?parent=" + urllib.parse.quote(story) in page, kind
+    code, page = call(web, "GET", f"/records/{bug}", tok)
+    assert code == 200 and all(f"/records/{x}" in page for x in (top, task, story))  # all three above it
 
 
 def test_grants_everyone_reads_a_member_works_issues_and_a_lead_keeps_projects(firm):
@@ -528,8 +566,9 @@ def test_its_record_views_list_what_names_the_project_the_epic_and_the_release(f
     assert next(c for c in cols if c["label"] == "In progress")["wip"] == 5
     assert next(w for w in widgets("projects-board", ops) if w["title"] == "Open")["total"] == 1
     assert next(w for w in widgets("projects-epic", epic) if w["title"] == "Part of it")["total"] == 1
-    assert [r["title"] for r in next(w for w in widgets("projects-epic", epic) if w["title"] == "Its issues")["rows"]] == [
-        "Alpha"]
+    its = next(w for w in widgets("projects-epic", epic) if w["title"] == "Its issues")
+    assert its["kind"] == "tree" and [r["title"] for r in its["rows"]] == ["Alpha"]  # the core's own tree widget
+    assert [(d, r["title"]) for d, r in its["tree"]] == [(0, "Alpha")]
     assert next(w for w in widgets("projects-release", rel) if w["title"] == "In it")["total"] == 2
     assert next(w for w in widgets("projects-release", rel) if w["title"] == "Still open")["total"] == 2
     mine = viewmod.compute(firm, kim, firm.view("projects-mine"))
@@ -812,7 +851,8 @@ def test_an_issue_is_refused_another_projects_sprint_and_the_backlog_does_not_dr
     assert schema_ref(firm.read_record(lee, a)["sprint"]) == mine
     # an issue moved to another project does not keep the sprint it had there; leaving it first, it moves
     assert refused(lambda: firm.update_record(lee, a, {"project": {"reference": ops}})) == [
-        "Sprint: Sprint 1 is not of the same project as this story: choose a sprint of its own project"]
+        "Sprint: Sprint 1 is not of the same project as this story: clear sprint or choose a sprint of its own "
+        "project"]  # it says what to do about the sprint it kept
     firm.update_record(lee, a, {"project": {"reference": ops}, "sprint": {"reference": theirs}})
     # dragged in the backlog of its project: the list does not offer another project's sprint, and says so
     b = issue(firm, lee, web, "Gamma")
@@ -823,6 +863,38 @@ def test_an_issue_is_refused_another_projects_sprint_and_the_backlog_does_not_dr
     assert refused(lambda: firm.place_record(lee, b, sections="sprint", section=theirs)) == [wrong]
     firm.place_record(lee, b, sections="sprint", section=mine, list_of=here)
     assert schema_ref(firm.read_record(lee, b)["sprint"]) == mine
+
+
+def test_the_record_form_moves_an_issue_to_another_project_and_clears_its_sprint_in_one_save(firm, web):
+    """The move to another project is made on the record's edit form: refused while it keeps a sprint of the old
+    project (saying to clear it or pick one of the new project's), and saved in one version when the same save clears
+    the sprint or names one of the new project's."""
+    lee = firm.member("lee")
+    web_p, ops = project(firm, lee, "WEB"), project(firm, lee, "OPS")
+    old, new = sprint(firm, lee, web_p, "Sprint 1"), sprint(firm, lee, ops, "Sprint 9")
+    a = issue(firm, lee, web_p, "Alpha", sprint={"reference": old})
+    tok = token(firm, "lee")
+    url = f"/records/{a}"
+    edit = call(web, "GET", f"{url}?edit=1", tok)[1]
+    assert 'name="sprint"' in edit and 'name="project"' in edit
+
+    def save(**form):
+        ver = str(firm.records.read(*a.split("/"))["meta"]["versionId"])
+        return call(web, "POST", f"{url}/edit", tok, form={"_version": ver, **form})
+    code, page = save(project=ops, sprint=old)  # the sprint it kept is another project's: refused, in words
+    assert code == 422 and "clear sprint or choose a sprint of its own project" in html.unescape(page), page
+    assert schema_ref(firm.read_record(lee, a)["project"]) == web_p
+    code, page = save(project=ops, sprint="")  # cleared in the same save: it moves
+    assert code == 303, page
+    rec = firm.read_record(lee, a)
+    assert schema_ref(rec["project"]) == ops and not rec.get("sprint") and rec["meta"]["key"].startswith("OPS-")
+    code, _ = save(sprint=new)  # and one of the new project's is taken
+    assert code == 303 and schema_ref(firm.read_record(lee, a)["sprint"]) == new
+    b = issue(firm, lee, ops, "Beta", sprint={"reference": new})
+    ver = str(firm.records.read(*b.split("/"))["meta"]["versionId"])
+    code, _ = call(web, "POST", f"/records/{b}/edit", tok, form={"_version": ver, "project": web_p, "sprint": old})
+    assert code == 303  # a sprint of the project it moves to is taken in the same save
+    assert schema_ref(firm.read_record(lee, b)["project"]) == web_p and schema_ref(firm.read_record(lee, b)["sprint"]) == old
 
 
 def test_the_sprint_board_has_a_row_for_each_assignee_and_the_report_draws_its_burndown(firm):
@@ -1001,7 +1073,7 @@ def test_subtasks_stories_and_epics_are_one_tree_that_runs_across_the_kinds(firm
     code, page = call(web, "GET", f"/records/{epic}", tok)  # an epic's page lists what is under it, with its kind
     assert code == 200 and "Pay by card" in page and 'class="kind-badge">Story' in page
     assert "/records/Story/new?parent=" + urllib.parse.quote(epic) in page  # a story is added under an epic
-    assert "/records/Subtask/new?parent=" not in page  # a subtask is part of a story, never of an epic
+    assert "/records/Subtask/new?parent=" + urllib.parse.quote(epic) in page  # any kind may be added under an epic
     code, page = call(web, "GET", f"/records/{story}", tok)
     assert "/records/Subtask/new?parent=" + urllib.parse.quote(story) in page and "Validate the number" in page
     crumbs = page.split('class="crumbs"', 1)[1].split("</nav>", 1)[0] if 'class="crumbs"' in page else page

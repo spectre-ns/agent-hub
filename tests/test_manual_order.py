@@ -602,7 +602,8 @@ def test_a_reference_that_must_share_a_scope_names_a_record_of_the_same_scope(hu
     # the depot it names changes while the bin stays: the bin is no longer of its depot
     with pytest.raises(Invalid) as no:
         hub.update_record(amara, carton, {"depot": {"reference": two}})
-    assert "Bin: north is not of the same depot as this carton" in str(no.value.problems)
+    assert "Bin: north is not of the same depot as this carton: clear bin or choose a bin of its own depot" in str(
+        no.value.problems)  # the depot changed under the bin it kept: it says what to do about it
     hub.update_record(amara, carton, {"depot": {"reference": two}, "bin": {"reference": bins["south"]}})  # both together
     hub.update_record(amara, carton, {"name": "a2"})  # something else changes: nothing to say
     assert hub.records.read(*carton.split("/"))["name"] == "a2"

@@ -3872,10 +3872,18 @@ class Engine:
 
     def _pick_problems(self, fields: list[dict], values: dict) -> list[str]:
         """A member field with ``roles`` names only someone switched on who holds one of them (a job's lead, a
-        team lead): what its form offers (``member_choices``), checked here for an answer however it
-        came. The record's own field says the same when the answer is written onto it (``Hub._role_problems``)."""
+        team lead), and one that does not say ``agents = true`` names a person, never an agent, a service or Nova's
+        automation: what its form offers (``member_choices``), checked here for an answer however it came. The
+        record's own field says the same when the answer is written onto it (``Hub._role_problems``,
+        ``Hub._check_people_named``)."""
         hub, out = self.hub, []
         for f in fields:
+            named = values.get(f["name"]) if f["type"] == "member" and not f.get("agents") else None
+            m = hub.db.members.get(str(named).removeprefix("member:")) if named else None
+            if m and m.get("kind", "person") != "person":
+                kind = {"agent": "an agent", "service": "a service", "automation": "Nova's own automation"}
+                out.append(f"{f['label']} is for a person: {m.get('name') or m['id']} is {kind.get(m['kind'], m['kind'])}")
+                continue
             picked = values.get(f["name"]) if f["type"] == "member" and f.get("roles") else None
             if not picked:
                 continue

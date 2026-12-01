@@ -33,7 +33,9 @@
 # 4: Finding and following. The reporter and the assignee follow an issue without asking (an agent never does), and are
 #  told once when someone else moves, comments on or changes it. The boards (a project's, a sprint's) have quick
 #  filters: Mine, Unassigned, Bugs, Overdue.
-# 5: The roadmap: epics (now with a start date), sprints and releases drawn over time, a band for each project.
+# 5: The roadmap: epics (now with a start date), sprints and releases drawn over time, a band for each project. An issue
+#  may be part of any other issue, at any depth (the one tree of its family, as a wiki's pages are): a bug under a story
+#  under a task under an epic, an epic under an epic; never under itself or under one below it. A subtask still has one.
 [module]
 requires_core = "1.3"
 id = "projects"
@@ -41,7 +43,7 @@ name = "Projects"
 version = "5"
 changes = """Finding and following: the reporter and the assignee follow an issue, and the boards have quick filters (mine,
 unassigned, bugs, overdue). The roadmap draws epics, sprints and releases over time, a band for each project. An epic
-has a start date. Versions approved before keep running as they were."""
+has a start date. Any issue may be part of any other, at any depth. Versions approved before keep running as they were."""
 summary = "Projects and their issues: keys per project, a workflow each project picks, sprints, releases, work logs and agents that triage and draft."
 requires = []
 shortcuts = ["Project", "Sprint", "Story", "Bug", "ProjectTask", "Release"]

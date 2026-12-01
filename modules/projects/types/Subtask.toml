@@ -1,12 +1,11 @@
-# A subtask: a step of a story, a bug or a task, always part of one.
+# A subtask: a step of another issue (of any kind), always part of one.
 id = "Subtask"
 extends = "Issue"
 label = "Subtask"
 plural = "Subtasks"
-summary = "A step of a story, a bug or a task."
+summary = "A step of another issue."
 
 [[field]]
 name = "parent"
-target = ["Story", "Bug", "ProjectTask"]
 required = true
-help = "the story, bug or task it is a step of"
+help = "the issue it is a step of"

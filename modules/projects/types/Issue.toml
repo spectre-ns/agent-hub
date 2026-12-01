@@ -9,9 +9,9 @@
 # who can be picked), so it is in their inbox; a review is picked in the move that sends it, from the other project
 # members.
 #
-# It names its parent (a story's epic, a subtask's story) in a field that is the tree of the whole family (``parent =
-# "parent"``): the field refers to an issue, and each kind narrows it to the kinds it may sit under, so the epics,
-# stories and subtasks of a project are one tree.
+# It names its parent in a field that is the tree of the whole family (``parent = "parent"``, as a wiki's pages are):
+# any issue may sit under any other, at any depth (a bug under a story under a task under an epic), never under itself
+# or under one below it; only a subtask must have one.
 id = "Issue"
 abstract = true
 label = "Issue"
@@ -99,7 +99,7 @@ label = "Parent"
 type = "reference"
 target = ["Issue"]
 rel = "parent"
-help = "the epic, story or task it is part of"
+help = "the issue it is part of: any kind, at any depth"
 
 [[field]]
 name = "sprint"

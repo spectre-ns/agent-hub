@@ -11,7 +11,7 @@ and a workshop run the same module. This page says what it holds, how an issue i
 |---|---|---|
 | Project | `PRJ` | A name, a **code** (`WEB`), a lead, the **workflow** its issues walk, dates, active or archived |
 | Issue | the project's code | Abstract: it is never made, an epic, story, bug, task or subtask is |
-| Epic, Story, Bug, Task, Subtask | (the issue's) | Under Issue. A story is part of an epic; a subtask is always part of a story, a bug or a task |
+| Epic, Story, Bug, Task, Subtask | (the issue's) | Under Issue. Any issue may be part of any other, at any depth (a bug under a story under a task under an epic; an epic under an epic), never under itself or under one below it; a subtask is always part of one |
 | Sprint | `SPR` | A project's sprint: planned, active, completed, archived |
 | Component | `COMP` | A part of a project that issues are sorted by, with a lead |
 | Release | `RLS` | A project's release: unreleased, released, archived |
@@ -153,7 +153,7 @@ field also lets an agent be chosen (`agents = true`), for the agents phase.
 ## Views
 
 Tabs on a record's page (`of`): `projects-board` (a project's issues by status, a column for each state, In progress
-saying how many of 5, with quick filters), `projects-backlog`, `projects-epic` (what is part of an epic and how far
+saying how many of 5, with quick filters), `projects-backlog`, `projects-epic` (what is part of an epic, its stories, bugs and tasks and the ones under them, and how far
 along), `projects-release` (the issues that name a release and what is still open), `projects-sprint` and
 `projects-sprint-report` (a sprint). In the sidebar: `projects-issues` (open and past due, a board of all issues by
 status and a table of those past due), `projects-mine` (the issues assigned to you), `projects-releases`,
