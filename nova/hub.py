@@ -22,6 +22,7 @@ from . import blocks as blockmod
 from . import filetext
 from . import markup
 from . import schema
+from . import ranks
 from . import visibility
 from . import pack as packmod
 from . import workflows as wfmod
@@ -952,6 +953,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if self.records.read(k, rid) is not None:
                 return f"{k}/{rid}"
         return None
+
+    @property
+    def following(self):
+        """Who follows which record, and the notices that tell them (``nova/following.py``)."""
+        from .following import following_of
+        return following_of(self)
 
     def key_of(self, ref: str | None) -> str | None:
         """A record's key (T1-12): its type's key and its number among that type's records. None: there is no such
@@ -1948,6 +1955,24 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 self.db.members.update({"_id": actor["id"]}, {"$set": {f"prefs.{k}": v for k, v in clean.items()}})
                 self.track.append(actor, "member.preferences_set", f"member:{actor['id']}", data=clean)
         return self.preferences(actor["id"])
+
+    # a member's saved filters (``members.prefs.filters``, at most ``listing.MAX_SAVED``): their own, kept as the
+    # address of a list (``nova/listing.py``)
+    def saved_filters(self, mid: str) -> list[dict]:
+        from . import listing
+        return listing.saved(self, mid)
+
+    def save_filter(self, actor: dict, name: str, rtype: str, query: dict) -> dict:
+        from . import listing
+        return listing.save(self, actor, name, rtype, query)
+
+    def rename_filter(self, actor: dict, fid: str, name: str) -> dict:
+        from . import listing
+        return listing.rename(self, actor, fid, name)
+
+    def delete_filter(self, actor: dict, fid: str) -> None:
+        from . import listing
+        listing.delete(self, actor, fid)
 
     def members(self, kind: str | None = None) -> list[dict]:
         rows = self.db.members.find({"kind": kind} if kind else {}, sort=[("kind", ASC), ("name", ASC)], fields=["id"])
@@ -3286,12 +3311,14 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def search_records(self, member: dict, rtype: str | None = None, *, text: str | None = None,
                        limit: int | None = 200, subject: str | None = None, field: str | None = None,
-                       since: str | None = None, until: str | None = None, offset: int = 0) -> list[dict]:
+                       since: str | None = None, until: str | None = None, offset: int = 0,
+                       match: dict | None = None, order: dict | None = None) -> list[dict]:
         """Records as the member may see them (the store's search, then ``redact``), a page of them (``limit`` from
         ``offset``), counted in the database. A search by words matches only what the member may read of each
         record: the database looks for each word in the parts of the record whose data classes they read, so a
         hidden field's value never matches and nothing is read into the hub to be filtered. A range over a field
-        they may not read is refused.
+        they may not read is refused. ``match`` and ``order`` (a list's filters and sort, ``nova.listing.parse``, which
+        leaves out any field they may not read) are run in the database.
 
         The member must read the type's data class, as for :meth:`read_record` (a caller that forgets to check
         does not leak a class); across every type (no ``rtype``), records of types they may not read are left out.
@@ -3306,12 +3333,16 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if field and rtype and visibility.hides_path(self, member, rtype, field):
             raise Denied(f"{member.get('name', '')} may not search {rtype} records by {field}")
         kin = self.family(rtype) if rtype else None
+        listed = {k: v for k, v in (("match", match), ("order", order)) if v is not None}
+        if listed and not hasattr(self.records, "reindex"):
+            raise Invalid("a list is filtered and sorted in Nova's own record store, and this practice keeps its "
+                          "records elsewhere")
         if not text:
             recs = self.redact_all(member, self.records.search(kin, subject=subject, limit=limit, field=field,
-                                                               since=since, until=until, offset=offset))
+                                                               since=since, until=until, offset=offset, **listed))
             return self._readable_only(member, recs) if checked and not rtype else recs
         recs = self._search_words(member, kin, text=text, limit=limit, subject=subject, field=field,
-                                  since=since, until=until, offset=offset)
+                                  since=since, until=until, offset=offset, listed=listed)
         if checked and not rtype:
             recs = self._readable_only(member, recs)
         if not self.restrictions.any():
@@ -3333,7 +3364,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         return [r for r in recs if ok(r)]
 
     def _search_words(self, member: dict, kin: list[str] | None, *, text: str, limit: int | None, subject: str | None,
-                      field: str | None, since: str | None, until: str | None, offset: int) -> list[dict]:
+                      field: str | None, since: str | None, until: str | None, offset: int,
+                      listed: dict | None = None) -> list[dict]:
         types = {t: self.record_type_for_reading(t) for t in kin} if kin else self.record_types()
         guarded = {t for t, rt in types.items() if visibility.hidden_fields(self, member, rt)}
         if guarded and hasattr(self.records, "reindex"):
@@ -3342,7 +3374,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             visible = {dc for dc in classes if member and self.can(member, "reader", f"data_class:{dc}")}
             plain = [t for t, rt in types.items() if rt is None or not rt.classed_fields]
             recs = self.records.search(kin, subject=subject, limit=limit, text=text, field=field, since=since,
-                                       until=until, offset=offset, visible=visible, plain=plain)
+                                       until=until, offset=offset, visible=visible, plain=plain, **(listed or {}))
             return self.redact_all(member, recs)
         if guarded:  # a store that cannot look in parts (a FHIR server): match what the member sees, here
             from .records import search_text, words_of
@@ -3354,7 +3386,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if hasattr(self.records, "reindex"):
             self._search_ready(types)
             return self.redact_all(member, self.records.search(kin, subject=subject, limit=limit, text=text,
-                                                               field=field, since=since, until=until, offset=offset))
+                                                               field=field, since=since, until=until, offset=offset,
+                                                               **(listed or {})))
         return self.redact_all(member, self.records.search(kin, subject=subject, limit=limit, text=text,
                                                            field=field, since=since, until=until))
 
@@ -4965,6 +4998,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         named = self._check_files_named(member, data, None)
         with self.db:  # the clash check and the write are one step: two people booking one time are never both told yes
             data = self._take_number(rt, None, data)
+            data = self._ranked_last(rt, data)
             data = self._pinned(rt, None, data)
             self._check_reversal(rt, None, {"resourceType": rtype, **data})
             self._check_part_lock(rt, None, data, member, run_id)
@@ -5128,7 +5162,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                       expected_version: str | None = None, comment: str | None = None,
                       authors: list[str] | None = None, overbook: str | None = None,
                       _files: tuple = (), _repin: dict | None = None, _mover: dict | None = None,
-                      _stamp_at: datetime | None = None, imported: dict | None = None) -> dict:
+                      _stamp_at: datetime | None = None, imported: dict | None = None,
+                      placed: bool = False) -> dict:
         """``comment``: why, kept on the version (and on the move, if the record moves). ``authors``: who wrote the
         change, when several people did (each must be a member who may write the record). ``_files``: files the hub
         itself vouches for in this change (``_check_files_named``).
@@ -5140,7 +5175,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         move to their records' versions now (``repin``), {field: [refs] or None for all of it}. ``_mover``: who made
         a workflow's move (whoever did its step), for its ``stamp``; ``_stamp_at``: the time a signed move's stamp
         reads, the one its signature covers. ``imported`` (``{import, row}``): an import changed it, from that row of
-        its file; its event says so.
+        its file; its event says so. ``placed``: the write is a drag to a place in a manual order (``place_record``);
+        its event says so, and the History folds and words it as "placed".
 
         A record in a final state changes for no one: a write that would change it is refused, one that changes
         nothing writes nothing (``schema.sealed``). A record in a locked state is changed by a person only by a move:
@@ -5280,7 +5316,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             changed = sorted(k for k in set(before) | set(rec) if k != "meta" and before.get(k) != rec.get(k))
             ev = self.track.append(member, "record.updated", ref, cause=cause, run_id=run_id,
                                    data={"changed": changed, **({"comment": note} if note and not moved else {}),
-                                         **({"import": imported} if imported else {})})
+                                         **({"import": imported} if imported else {}),
+                                         **({"placed": True} if placed else {})})
             if moved:
                 ev = self.track.append(member, "record.transitioned", ref, cause=ev, run_id=run_id,
                                        data={"from": moved[0], "to": moved[1],
@@ -5298,6 +5335,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 self._others_follow_move(rt, ref, member, run_id, moved[1], ev)
             self.engine.on_record("transitioned" if moved else "updated", rt, rec, before, member, ev)
             self._scope_followed(member, rt, ref, before, rec, ev)
+            self.following.changed(member, ref, rec, cause=ev)
         if rt.is_a("Restriction"):
             self.restrictions.reset()
             self.credentials_within_reach(member, "a directive changed")
@@ -5321,6 +5359,94 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if key.rsplit("-", 1)[0] == code:
             return None
         return key, f"{code}-{self.db.next_seq(f'key:{code}')}", was, now
+
+    # ------------------------------------------------------------------ manual order (nova/ranks.py)
+    def _ranked_last(self, rt, data: dict) -> dict:
+        """A new record of a type with a manual order (a field with ``rank = true``) that is given no place comes
+        last, so a list in that order has a place to drop a row beside each of them."""
+        rf = schema.rank_field(rt)
+        if rf is None or schema.first(data, rf["path"]) not in (None, "") or not isinstance(self.records, LocalRecordStore):
+            return data
+        top = self.db.records.find({"type": {"$in": self.family(rt.id)}, f"data.{rf['path']}": {"$type": "string"}},
+                                   sort=[(f"data.{rf['path']}", DESC)], limit=1, fields=["data"])
+        try:
+            last = schema.first(top[0]["data"], rf["path"]) if top else ""
+            return schema.put(data, rf["path"], ranks.between(last if ranks.valid(last) else "", None))
+        except ValueError:
+            return data  # a rank that cannot be split further: left unplaced, to be dragged
+
+    def place_record(self, member: dict, ref: str, *, after: str | None = None, before: str | None = None,
+                     rank: str | None = None, sections: str | None = None, section: str | None = None,
+                     expected_version: str | None = None) -> dict:
+        """Put a record in a place in its type's manual order: between the records it was dropped between, ``after``
+        (the one above it) and ``before`` (the one below it), each a record's id (or ``Type/id`` of its family), either
+        None at an end of the list. It is given a rank halfway between theirs (``nova/ranks.py``), so it alone changes,
+        in one version that its History words as "placed". ``rank``: the field that keeps the order, when the type's
+        is not the only way to say it (None: the type's own). ``sections`` (a reference field) with ``section`` (the
+        record it points at, "" for none): the row was dropped in another section, and the field is set in the same
+        write. Refused, in words, to someone who may not edit the record, for a type with no field that keeps an
+        order, for a ``sections`` field that is not a reference, and for neighbours that do not hold an order."""
+        rtype, _, rid = ref.partition("/")
+        rt = self._type(rtype)
+        if not self.may_write(member, rtype):
+            raise Denied(f"{member['name']} may not edit {rt.label.lower()} records, and putting one in a place is "
+                         f"editing it")
+        rf = rt.field(rank) if rank else schema.rank_field(rt)
+        if rank and (rf is None or not rf.get("rank")):
+            raise Invalid(f"{(rf or {}).get('label') or rank} is not a field that keeps an order (rank = true), so "
+                          f"{rt.label.lower()} records are not placed by it")
+        if rf is None:
+            raise Invalid(f"{rt.label} has no field that keeps an order (a string field with rank = true), so its "
+                          f"records are not placed by hand")
+        sf, to = None, None
+        if sections is not None:
+            sf = rt.field(sections)
+            if sf is None:
+                raise Invalid(f"{rt.label} has no field {sections!r} to split a list by")
+            if sf["type"] != "reference" or sf.get("list") or "*" in sf["path"]:
+                raise Invalid(f"{sf['label']} is not a reference to one record, so a list cannot be split into "
+                              f"sections by it and a row is not dropped into one")
+            to = (section or "").strip() or None
+            if to and "/" not in to:
+                raise Invalid(f"a section is a record ({'/'.join(sf['target'][:1] or ['Type'])}/id), not {to!r}")
+        rec = self.read_record(member, ref, raw=True)
+        mine = [n for n in (after, before) if n]
+        if len(set(mine)) != len(mine) or any(n in (rid, ref) for n in mine):
+            raise Invalid(f"a {rt.label.lower()} is put between two other records, not beside itself")
+
+        def neighbour(n: str | None) -> str | None:  # its rank: None when it has none (not yet placed)
+            if not n:
+                return None
+            nref = n if "/" in n else f"{rtype}/{n}"
+            if nref.split("/", 1)[0] not in self.family(rtype):
+                raise Invalid(f"{nref} is not a {rt.label.lower()}, so a {rt.label.lower()} is not placed beside it")
+            got = self.read_record(member, nref)  # as they may read it: a rank they may not read is none
+            v = schema.first(got, rf["path"])
+            return v if isinstance(v, str) and v else None
+        low, high = neighbour(after), neighbour(before)
+        if after and low is None:
+            raise Invalid(f"the {rt.label.lower()} it was dropped under has no place in the order yet, so there is "
+                          f"nowhere to put it after that one: drop it at the top, or reload the list")
+        if low is not None and high is not None and low >= high:
+            raise Invalid(f"the two {rt.plural.lower()} it was dropped between are no longer in that order (someone "
+                          f"placed them since this list was drawn): reload the list and drop it again")
+        here = schema.first(rec, rf["path"])
+        between_them = isinstance(here, str) and ranks.valid(here) and (low is None or here > low) \
+            and (high is None or here < high)
+        after_rec = rec
+        if not between_them:  # one already between them keeps its rank: only its section may change
+            try:
+                after_rec = schema.put(after_rec, rf["path"], ranks.between(low or "", high))
+            except ValueError:
+                raise Invalid(f"there is no room left in the order between those two {rt.plural.lower()} (their "
+                              f"places were split too many times): move one of them first") from None
+        if sf is not None and to != schema.ref_of(schema.first(rec, sf["path"])):
+            after_rec = schema.put(after_rec, sf["path"], {"reference": to} if to else None)
+        change = {k: after_rec.get(k) for k in {p["path"].split(".")[0] for p in (rf, sf) if p}
+                  if after_rec.get(k) != rec.get(k)}
+        if not change:
+            return self.redact(member, rec)  # already there: nothing to write
+        return self.update_record(member, ref, change, expected_version=expected_version, placed=True)
 
     def stamped(self, rt, t: dict, rec: dict, mover: dict, at: datetime | None = None) -> dict:
         """The record as the move ``t`` stamps it (``stamp``): a member field set to who made the move (none, when no
@@ -5419,9 +5545,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                         "signed": sorted({s["meaning"] for s in sigs if s["current"] and s["valid"] and s["meaning"]})})
         return out
 
-    def _linked_for_check(self, ref: str, tid: str, fname: str) -> list[dict]:
+    def _linked_for_check(self, ref: str, tid: str, fname: str, limit: int | None = None) -> list[dict]:
         """The records of type ``tid`` (its family) whose reference field ``fname`` names ``ref`` (one reference, or
-        an item of a list), as a move's check reads them: each ``{record, signed}``, as a part is."""
+        an item of a list), as a move's check reads them: each ``{record, signed}``, as a part is. ``limit``: it
+        stops reading after one more than that many, so a caller can tell there are more."""
         lrt = self.record_type(tid)
         f = lrt.field(fname) if lrt else None
         if f is None or f["type"] != "reference":
@@ -5435,6 +5562,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             r = self.records.read(*x["from_ref"].split("/", 1))
             if not r or ref not in {schema.ref_of(v) for v in schema.get(r, f["path"])}:
                 continue
+            if limit is not None and len(out) > limit:
+                break
             rrt = self.record_type(r["resourceType"]) or lrt
             sigs = self._signatures_of(x["from_ref"], r)
             out.append({"record": {**schema._named_values(rrt, r), **r},
@@ -5992,10 +6121,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             # proposed
             from .credentials import ACCOUNT_SOURCE, ACCOUNT_WORKFLOW
             from .engine import UNHANDLED_SOURCE, UNHANDLED_WORKFLOW
+            from .following import FOLLOW_SOURCE, FOLLOW_WORKFLOW
             from .mentions import MENTION_SOURCE, MENTION_WORKFLOW
             from .restrictions import OVERRIDE_SOURCE, OVERRIDE_WORKFLOW
             homes = {UNHANDLED_WORKFLOW: UNHANDLED_SOURCE, OVERRIDE_WORKFLOW: OVERRIDE_SOURCE,
-                     ACCOUNT_WORKFLOW: ACCOUNT_SOURCE, APPROVAL_WORKFLOW: APPROVAL_SOURCE, MENTION_WORKFLOW: MENTION_SOURCE}
+                     ACCOUNT_WORKFLOW: ACCOUNT_SOURCE, APPROVAL_WORKFLOW: APPROVAL_SOURCE, MENTION_WORKFLOW: MENTION_SOURCE,
+                     FOLLOW_WORKFLOW: FOLLOW_SOURCE}
             if wid in homes:
                 return wfmod.parse(homes[wid]), {
                     "workflow_id": wid, "version": 0, "status": "active", "source": homes[wid], "author": "hub",
@@ -6240,9 +6371,31 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         problems += [p for p in self._block_problems(wf, approving=approving) if p not in problems]
         problems += [p for p in self._state_problems(wf) if p not in problems]
         problems += [p for p in self._link_problems(wf) if p not in problems]
+        problems += [p for p in self._linked_each_problems(wf) if p not in problems]
         if problems:
             raise wfmod.DefinitionError(problems)
         return wf
+
+    def _linked_each_problems(self, wf: wfmod.Workflow) -> list[str]:
+        """A step's ``for_each = "{{linked.<Type>.<field>}}"`` names a record type of this practice and a reference
+        field of it, and the workflow is about a record for it to point at."""
+        problems = []
+        for s in wf.steps:
+            named = wfmod.linked_each(s.for_each)
+            if not named:
+                continue
+            tid, fname = named
+            lrt = self.record_type(tid)
+            f = lrt.field(fname) if lrt else None
+            if not wf.record:
+                problems.append(f"step {s.id}: for_each {s.for_each}: the workflow is about no record for them to name")
+            elif lrt is None:
+                problems.append(f"step {s.id}: for_each {s.for_each}: there is no record type {tid!r}")
+            elif f is None or f["type"] != "reference":
+                refs = [x["name"] for x in lrt.fields if x["type"] == "reference"]
+                problems.append(f"step {s.id}: for_each {s.for_each}: {lrt.label} has no reference field {fname!r}"
+                                + (f" (its references: {', '.join(refs)})" if refs else ""))
+        return problems
 
     def _link_problems(self, wf: wfmod.Workflow) -> list[str]:
         """A step's ``requires_links`` names links its record's type has: one it allows, or (``from``) one the other

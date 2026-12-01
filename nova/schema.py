@@ -82,6 +82,9 @@ answer that becomes a record, an engine calling the API.
     contact = "email"             # a message sent to a record of it goes to this field's address (copied onto the
                                   #   message when it is queued); a table names one per channel, { fax = "fax" }. A
                                   #   message on such a channel to a record with no address there is refused
+    followers = ["owner", "reviewer"]   # member fields: the people in them follow its records without asking
+                                  #   (nova/following.py): a move, a comment or a change by someone else sends each
+                                  #   one notice, counting repeats, naming the record by its key and never the values
     layout = "page"               # "record" (the default) or "page": its formatted text is the page, read first, with
                                   #   the other fields and the controls in a bar above it, and edited in place
     alert = false                 # show active records of this type in a banner on the subject's page
@@ -134,6 +137,11 @@ answer that becomes a record, an engine calling the API.
                                   #   on the create or edit form, refused in a plain edit, and what a signed move
                                   #   decided stays as it was signed. Neither is required
     # note = true                 # with by = "workflow": the workflow's note on the record, not what the record says
+    # rank = true                 # a string field that keeps the record's place in a manual order (``nova/ranks.py``):
+                                  #   written by dragging (``Hub.place_record``, POST /records/<T>/<id>/place), one
+                                  #   record at a time, and read by a view's list or board with ``order = "rank"``.
+                                  #   One a type; not required (a record not yet placed comes last); with show = false
+                                  #   it is on no page
                                   #   (the record whose work traces itself on it, how that ended, a running total). A
                                   #   signature does not cover it: writing it leaves the signature on this version.
                                   #   One field, not a pin, a stamp or a path through a list; a table's column only a
@@ -322,7 +330,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
-from . import decimals, expr
+from . import decimals, expr, ranks
 from .workflows import NAMED_EDITORS, NAMED_MEMBERS, DefinitionError
 
 TYPE_ID = re.compile(r"[A-Za-z][A-Za-z0-9\-]*")
@@ -439,6 +447,7 @@ class RecordType:
     standard: str | None = None  # "fhir-r4": its records are FHIR R4 resources (exported as FHIR); None: its own shape
     consent: dict | None = None  # {"kind", "date", "source", "withdrawn": paths, "lasts": {kind: "2y" or ""}}
     contact: dict = field(default_factory=dict)  # {channel or "*": path}: where a message to a record of it goes
+    followers: list[str] = field(default_factory=list)  # paths of the member fields whose people follow its records
     booking: dict = field(default_factory=dict)  # a Booking type's [booking]: see _check_booking
     workflow: dict | None = None  # {"id", "when", "again", "from"}: the workflow a new record of it starts, about it
     #   (_check_workflow); with "from" ("<reference field>.<choice field>") "id" is the default, and each record
@@ -573,12 +582,12 @@ KEYS = {
          "field", "lifecycle", "summary", "signature", "abstract", "extends", "base", "title", "short_title", "screen", "parent",
          "part_of", "slug", "link", "key",
          "navigator", "layout", "standard", "consent", "booking", "workflow", "unique", "number", "reverses", "covers",
-         "period", "closing", "check", "contact"},
+         "period", "closing", "check", "contact", "followers"},
     "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "choices_from", "labels",
               "tones", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
               "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph",
-              "identifier", "agents", "people", "empty", "note", "key_code"},
+              "identifier", "agents", "people", "empty", "note", "key_code", "rank"},
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
@@ -598,7 +607,7 @@ KEYS = {
                 "request_inputs"},
 }
 FIELD_BOOLS = ("required", "list", "show", "advanced", "fact", "match", "live", "pin", "identifier", "agents",
-               "people", "note", "key_code")
+               "people", "note", "key_code", "rank")
 # A key that is another table's word for what this one calls something else, and is nowhere near it in spelling: a
 # screen lists its ``fields``; a move ``asks`` for them.
 OTHER_WORD = {"transition": {"fields": "asks"}}
@@ -684,7 +693,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     if table is not None:
         problems += [f"{where}: {k} is said of the table, not of a column" for k in
                      ("path", "list", "data_class", "pin", "column", "min_rows", "max_rows", "live", "fact",
-                      "match", "advanced", "required_unless", "with", "from_file", "identifier", "key_code")
+                      "match", "advanced", "required_unless", "with", "from_file", "identifier", "key_code", "rank")
                      if k in raw]
     scale = raw.get("scale")
     if typ == "decimal":
@@ -824,6 +833,12 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
                                         or raw.get("required") is not True):
         problems.append(f"{where}: key_code is for a required string field of one value: the code that starts the "
                         f"keys of the records a type keys from this one (WEB for WEB-12)")
+    if raw.get("rank") is True and (typ != "string" or raw.get("list") or "*" in str(raw.get("path") or "")):
+        problems.append(f"{where}: rank is for a string field of one value: the record's place in a manual order, "
+                        f"which dragging writes")
+    elif raw.get("rank") is True and (raw.get("required") is True or raw.get("by", "anyone") != "anyone"):
+        problems.append(f"{where}: a rank is not required, and no workflow or move writes it: a person's drag does "
+                        f"(a record not yet placed comes last)")
     if raw.get("pin") is True and typ != "reference":
         problems.append(f"{where}: pin is for a reference field (it keeps the version of the record it points at)")
     elif raw.get("pin") is True and "*" in str(raw.get("path") or ""):
@@ -892,7 +907,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
          "scale": scale if typ == "decimal" else None, "unit": unit or None, "from_file": raw.get("from_file") or None,
          "graph": dict(graph) if graph else None, "identifier": raw.get("identifier") is True,
          "key_code": raw.get("key_code") is True,
-         "agents": raw.get("agents") is True, "people": raw.get("people") is True,
+         "agents": raw.get("agents") is True, "people": raw.get("people") is True, "rank": raw.get("rank") is True,
          "empty": str(raw.get("empty") or "").strip() or None, "note": raw.get("note") is True}
     if typ == "decimal":  # its bounds, exactly
         f["min"], f["max"], f["above"] = (None if v is None else decimals.to_decimal(v)
@@ -1411,10 +1426,14 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
         problems += _check_consent(rt, doc["consent"])
     if doc.get("contact") is not None:
         problems += _check_contact(rt, doc["contact"])
+    if doc.get("followers") is not None:
+        problems += _check_followers(rt, doc["followers"])
     if doc.get("booking") is not None:
         problems += _check_booking(rt, doc["booking"])
     if doc.get("workflow") is not None:
         problems += _check_workflow(rt, doc["workflow"])
+    if sum(1 for f in rt.fields if f.get("rank")) > 1:
+        problems.append("rank: a type keeps one manual order: only one of its fields has rank = true")
     if doc.get("unique") is not None:
         problems += _check_unique(rt, doc["unique"])
     if doc.get("number") is not None:
@@ -1909,6 +1928,9 @@ def _check_rule_paths(rt: RecordType, paths: list[str], parts: bool, read: set,
             elif linked is not None:
                 linked.add(f"{bits[1]}.{bits[2]}")
             continue
+        if p == "me":
+            out.append(f"me: {expr.NO_READER}")
+            continue
         more = ", and parts.<part type>" if parts else ""
         out.append(f"{p}: a check reads record.<field> and today{more}")
     return out
@@ -2090,6 +2112,27 @@ def _check_contact(rt: RecordType, c) -> list[str]:
             paths[ch] = f["path"]
     if not out:
         rt.contact = paths
+    return out
+
+
+def _check_followers(rt: RecordType, names) -> list[str]:
+    """``followers``: the member fields whose people follow its records without asking (``nova/following.py``).
+    Each entry names a field of type member (one person or a list of them). Sets ``rt.followers`` (their paths)."""
+    if not _strings(names) or not isinstance(names, list):
+        return ['followers: a list of member fields, as in followers = ["owner"]: the people in them follow its '
+                'records without asking']
+    out, paths = [], []
+    for n in names:
+        f = rt.field(n)
+        if f is None:
+            near = difflib.get_close_matches(n, [g["name"] for g in rt.fields if g["type"] == "member"], n=1)
+            out.append(f"followers: {n!r} is not a field of {rt.label}" + (f" (did you mean {near[0]!r}?)" if near else ""))
+        elif f["type"] != "member" or "*" in f["path"]:
+            out.append(f"followers: {n!r} is a {f['type']} field; a follower is named by a member field")
+        elif f["path"] not in paths:
+            paths.append(f["path"])
+    if not out:
+        rt.followers = paths
     return out
 
 
@@ -2408,7 +2451,7 @@ NEVER_INHERITED = ("id", "label", "plural", "slug", "abstract")
 ADDED_KEYS = ("field", "check", "signature", "link", "unique", "screen")  # the parent's, then its own
 # A field it narrows keeps these as its parent's field has them.
 FIELD_STAYS = ("type", "path", "list", "data_class", "by", "pin", "note", "rel", "with", "live", "scale", "unit",
-               "required_unless", "columns", "from_file", "graph", "identifier", "people", "key_code")
+               "required_unless", "columns", "from_file", "graph", "identifier", "people", "key_code", "rank")
 
 
 def parse_all(sources: dict[str, str]) -> dict[str, RecordType]:
@@ -2875,6 +2918,9 @@ def _check_value(f: dict, v, members=None, is_a=None) -> str | None:
             return f"{label} is longer than {limit} characters"
         if t == "member" and members is not None and v.removeprefix("member:") not in members:
             return f"{label}: there is no member {v!r}"
+        if f.get("rank") and not ranks.valid(v):
+            return (f"{label} is a place in a manual order, which dragging writes (digits and letters, not ending "
+                    f"in 0), not {v[:30]!r}")
     elif t == "number":
         if isinstance(v, bool) or not isinstance(v, (int, float)):
             return f"{label}: expected a number"
@@ -3257,6 +3303,11 @@ def list_columns(rt: RecordType) -> list[dict]:
     if owner:
         heads = [owner] + [f for f in heads if f is not owner][:2]
     return heads
+
+
+def rank_field(rt: RecordType | None) -> dict | None:
+    """The field that keeps the type's manual order (``rank = true``), or None."""
+    return next((f for f in rt.fields if f.get("rank")), None) if rt is not None else None
 
 
 def shows(rt: RecordType | None, f: dict, rec: dict) -> bool:

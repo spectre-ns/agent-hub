@@ -63,6 +63,11 @@ needs the class to be read.
 Steps read the run's context: ``run`` (``run.record`` is the reference of the run's record), ``input``, each finished
 step's output by its id, and ``record``, the run's record as it is when the step runs (``record.documents``).
 
+An automation with ``for_each = "{{linked.Issue.sprint}}"`` goes through the records of that type (and the types under
+it) whose reference field ``sprint`` names the run's record, as ``{{record.documents}}`` does through the ones it
+lists: ``each`` is each of them, ``each_record`` as it stands. It goes through 500 at most: with more it stops, in
+words, and asks a person. A wait may do the same; a task, which is for people, may not.
+
 An automation with ``for_each = "{{record.documents}}"`` runs its action once per item of that list, in order, all or
 nothing; ``{{each}}`` is the item (a reference stays a reference) and ``each_record`` the record it points at.
 ``where = "each_record.status == 'approved'"`` keeps only some items. Its output is ``each`` (one output per item
@@ -95,7 +100,8 @@ a member field, keeps everyone off the step until the workflow is mended.
 With ``escalate_to = "<role>"``, a notice goes to that role. When an agent's work on a task goes back to people
 (its sponsor rejected it, or the agent gave it up), it goes to ``people_role`` (to whoever started the run, if they
 hold it); with no ``people_role`` and no person holding the step's role, to whoever started the run. ``assign_to = "{{run.record.generalPractitioner}}"``
-offers the item first to that member (still only if eligibility allows). A task with ``assign_to`` and no ``role`` is
+offers the item first to that member (still only if eligibility allows): an agent too, when it holds the step's role and
+could take the work, and the step is not ``persons_only`` or signed by a person. A task with ``assign_to`` and no ``role`` is
 that one person's own work (reading a document they must follow, and signing that they did): it goes to them if they
 are an active person, nobody else takes it or is given it, and it has no ``escalate_to`` (with nobody to do it, the
 practice's escalation role is told).
@@ -520,6 +526,9 @@ def parse(source: str, catalog=None) -> Workflow:
                             f"or at, for_each, and a role to tell what it waits for")
         if step.for_each and not TEMPLATE.fullmatch(str(step.for_each).strip()):
             problems.append(f"{where}: for_each is one placeholder naming a list, e.g. '{{{{record.documents}}}}'")
+        if step.for_each and linked_each(step.for_each) and kind == "task":
+            problems.append(f"{where}: for_each over linked records is for automations and waits; a task is done "
+                            f"once per person")
         if step.where and not step.for_each:
             problems.append(f"{where}: where filters the items of for_each; add for_each")
         for op in ("increment", "decrement"):
@@ -627,6 +636,8 @@ def parse(source: str, catalog=None) -> Workflow:
                 try:
                     for p in expr.paths(cond):
                         head = p.split(".")[0]
+                        if p == "me":  # said already, by check
+                            continue
                         if head not in ids and head not in ("run", "input", "record"):
                             problems.append(f"step {s.id}: the condition reads {p!r}, but there is no step {head!r}")
                 except expr.ExprError:
@@ -732,6 +743,17 @@ def _on_cancel(raw, ids: set, problems: list) -> list[Step]:
 
 
 TEMPLATE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_\-\.]*)\s*(?:([+-])\s*(\d{1,4})\s*([dwmy]))?\s*\}\}")
+
+
+LINKED_EACH = re.compile(r"\{\{\s*linked\.([A-Za-z][A-Za-z0-9_\-]*)\.([A-Za-z_][A-Za-z0-9_\-]*)\s*\}\}")
+MAX_EACH = 500  # the records a step's for_each over linked records goes through at most
+
+
+def linked_each(text) -> tuple[str, str] | None:
+    """``{{linked.Issue.sprint}}`` as ``("Issue", "sprint")``: a ``for_each`` over the records of a type whose
+    reference field names the run's record; None for any other placeholder."""
+    m = LINKED_EACH.fullmatch(str(text or "").strip())
+    return (m.group(1), m.group(2)) if m else None
 
 
 def _fill(m, ctx: dict):

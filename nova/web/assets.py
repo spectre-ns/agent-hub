@@ -398,6 +398,16 @@ margin:0;padding:8px 12px;background:var(--raised);border-radius:3px;box-shadow:
 .drag-ghost{position:fixed;z-index:100;pointer-events:none;margin:0;opacity:.9;box-shadow:var(--shadow-overlay);transform:rotate(2deg)}
 .touch-dragging,.touch-dragging *{user-select:none;-webkit-user-select:none}
 @media (prefers-reduced-motion:reduce){.board .col{transition:none}.drag-ghost{transform:none}}
+/* a list or board in manual order: a row is dragged to a place (a section of a list, or the column of a card) */
+[data-ranked] [data-place][draggable=true]{cursor:grab}
+.rank-sec{margin:0 0 16px}.rank-h{font-size:14px;margin:12px 0 4px}
+.rank-items:empty{min-height:34px;border:1px dashed var(--border);border-radius:3px}
+.rank-items:empty::before{content:"Drop a row here";display:block;padding:6px 8px;color:var(--subtle);font-size:12px}
+[data-ranked] .rank-row.dragging{opacity:.5}
+[data-ranked] .rank-row.pending{opacity:.6;pointer-events:none}
+[data-ranked] .place-before{box-shadow:0 -2px 0 0 var(--brand)}
+[data-ranked] .place-after{box-shadow:0 2px 0 0 var(--brand)}
+[data-ranked] [data-slot].drop-over{background:var(--selected-bg)}
 /* a form in a dialog over the page (Create, and a move that asks for fields) */
 dialog.form-modal{width:min(720px,calc(100vw - 32px));max-height:calc(100vh - 64px);padding:0;border:0;border-radius:3px;
 background:var(--raised);color:var(--fg);box-shadow:var(--shadow-overlay,var(--shadow-raised))}
@@ -645,16 +655,33 @@ table.chart th{width:30%;font-weight:400}.bar{display:inline-block;height:12px;b
 .vl-hit{fill:transparent}.vl-hit:hover{fill:var(--neutral)}
 .vl-s1{color:var(--series-1)}.vl-s2{color:var(--series-2)}.vl-s3{color:var(--series-3)}.vl-s4{color:var(--series-4)}
 .vl-s5{color:var(--series-5)}.vl-s6{color:var(--series-6)}.vl-s7{color:var(--series-7)}.vl-s8{color:var(--series-8)}
+.tl-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:3px;background:var(--sunken);padding:8px 8px 4px}
+.tl-svg{display:block;width:100%;min-width:720px;height:auto}
+.tl-grid{stroke:var(--grid);stroke-width:1}.tl-sep{stroke:var(--border);stroke-width:1}
+.tl-tick{fill:var(--subtlest);font-size:12px}.tl-band{fill:var(--fg);font-size:12px;font-weight:600}
+.tl-today{stroke:var(--danger-fg);stroke-width:2;stroke-dasharray:5 3}.tl-todaylabel{fill:var(--danger-fg);font-size:11px;font-weight:700}
+.tl-mark{fill:currentColor;stroke:var(--sunken);stroke-width:1}
+.tl-name{fill:var(--fg);font-size:12px;paint-order:stroke;stroke:var(--sunken);stroke-width:3px;stroke-linejoin:round}
+.tl-bar:hover .tl-mark,.tl-bar:focus .tl-mark{stroke:var(--fg);stroke-width:2}.tl-bar:focus{outline:none}
+.tl-bar:hover .tl-name{text-decoration:underline}
+.tl-undated{font-size:12px;margin:8px 0 0}
 .vl-legend{display:flex;flex-wrap:wrap;gap:4px 16px;list-style:none;margin:0 0 8px;padding:0;font-size:12px;color:var(--subtle)}
 .vl-key{display:inline-block;width:14px;height:3px;margin-right:6px;vertical-align:middle;border-radius:2px;background:currentColor}
+.vl-area{fill:currentColor;fill-opacity:.88;stroke:var(--surface);stroke-width:1}
+.vl-guide{fill:none;stroke:var(--subtle);stroke-width:2;stroke-dasharray:6 4}
+.vl-key.vl-guide{height:0;border-top:2px dashed var(--subtle);background:none;stroke:none}
+.vl-key.vl-box{height:10px;width:10px;border-radius:2px}
 .vl-data{margin-top:4px}.vl-data summary{cursor:pointer;color:var(--subtle);font-size:12px}
 td.num{text-align:right;font-variant-numeric:tabular-nums}
 .dash-aside{font-size:12px;margin:4px 0 0}
 .board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(208px,1fr);gap:8px;overflow-x:auto;padding-bottom:8px;position:relative;min-width:0}
+.lanes{display:grid;gap:16px}.lane-head .col{min-height:0}.lane-head .col>header{margin:0}.lane>.section{margin:0}.lane-name{margin:0 0 6px;font-size:14px;line-height:20px}.lane .col{min-height:96px}
 .col{background:var(--sunken);border-radius:3px;padding:8px;min-height:200px}
 .col>header{display:flex;align-items:center;gap:8px;padding:4px 4px 12px;font-size:12px;line-height:16px;font-weight:600;
 color:var(--subtle)}.col>header .col-name{font-size:14px;line-height:20px;color:var(--fg)}
 .col>header .n{font-weight:600;min-width:20px;padding:0 6px;border-radius:10px;background:var(--neutral);text-align:center}
+.col.over{background:var(--danger-bg)}.col>header .n.over{background:var(--danger);color:var(--danger-on)}
+.col>header .over-note{font-weight:600;color:var(--danger-fg)}.col>header .over-note[hidden]{display:none}
 .lane{margin:16px 0 8px;font-weight:600;display:flex;align-items:center;gap:8px}
 .tile{display:block;background:var(--raised);border-radius:3px;box-shadow:var(--shadow-raised);padding:12px;margin-bottom:8px;color:var(--fg)}
 .tile:hover{background:var(--raised-hover);color:var(--fg);text-decoration:none}
@@ -2921,11 +2948,14 @@ function boards(modal) {
   let drag = null;  // the card being dragged
   const movesOf = (card) => { try { return JSON.parse(card.dataset.moves || "{}"); } catch (e) { return {}; } };
   const colsOf = (card) => [...card.closest(".board").querySelectorAll(".col[data-col]")];
-  const colOf = (card, to) => colsOf(card).find((c) => c.dataset.col === to);
+  // a column holds one state (data-col) or several (data-states); a card dropped on it goes to the first of them it may
+  const statesOf = (c) => { try { return c.dataset.states ? JSON.parse(c.dataset.states) : [c.dataset.col]; } catch (e) { return [c.dataset.col]; } };
+  const mayGo = (card, c) => statesOf(c).find((s) => Object.prototype.hasOwnProperty.call(movesOf(card), s));
+  const colOf = (card, to) => colsOf(card).find((c) => statesOf(c).includes(to));
   function mark(card, on) {
     const m = movesOf(card);
     colsOf(card).forEach((c) => {
-      const home = c.contains(card), ok = !home && Object.prototype.hasOwnProperty.call(m, c.dataset.col);
+      const home = c.contains(card), ok = !home && mayGo(card, c) !== undefined;
       c.classList.toggle("drop-ok", on && ok);
       c.classList.toggle("drop-no", on && !ok && !home);
       c.classList.remove("drop-over");
@@ -2939,7 +2969,23 @@ function boards(modal) {
     mine.forEach((b, i) => b.replaceWith(document.adoptNode(fresh[i])));
     return true;
   }
-  function count(col, by) { const n = col && col.querySelector("header .n"); if (n) n.textContent = String((parseInt(n.textContent, 10) || 0) + by); }
+  function count(col, by, inHead) {  // a column with a limit says "4 of 3" and that it is over, as the server does; a card still goes in
+    const key = col && col.dataset.col, lanes = col && col.closest(".lanes");
+    if (!inHead && key && lanes) {  // with lanes the limit is the head's, over every lane
+      const top = lanes.querySelector('.lane-head .col[data-col="' + CSS.escape(key) + '"]');
+      if (top) count(top, by, true);
+    }
+    const n = col && col.querySelector("header .n");
+    if (!n) return;
+    const k = (parseInt(n.dataset.n || n.textContent, 10) || 0) + by, wip = parseInt(col.dataset.wip, 10) || 0;
+    n.textContent = wip ? k + " of " + wip : String(k);
+    if (wip) {
+      n.dataset.n = String(k);
+      const over = k > wip, note = col.querySelector("header .over-note");
+      col.classList.toggle("over", over); n.classList.toggle("over", over);
+      if (note) note.hidden = !over;
+    }
+  }
   async function move(card, to, viaKeys) {
     const m = movesOf(card)[to], form = card.querySelector("form.move-to");
     if (!m || !form) return;
@@ -3018,7 +3064,7 @@ function boards(modal) {
     ev.preventDefault();
     const card = drag;
     mark(card, false); drag = null;
-    move(card, c.dataset.col, false);
+    move(card, mayGo(card, c), false);
   });
   // ---- touch and pen: press and hold, then drag a copy of the card; lifting over a column it may go to moves it
   let press = null;
@@ -3076,11 +3122,188 @@ function boards(modal) {
       document.addEventListener("click", stop, { capture: true, once: true });
       setTimeout(() => document.removeEventListener("click", stop, { capture: true }), 400);
     }
-    if (c) move(card, c.dataset.col, false);
+    if (c) move(card, mayGo(card, c), false);
   });
   document.addEventListener("pointercancel", endPress);
   document.addEventListener("contextmenu", (ev) => { if (press && press.on) ev.preventDefault(); });
   document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && press) endPress(); });
+}
+
+// A list or board in manual order (``order = "rank"``): a row or card is dragged to a place, and the server writes
+// its place beside the two it was dropped between (POST /records/<Type>/<id>/place: only the dragged record
+// changes; a list split into sections also sets the section's field in the same write). The row waits in its new
+// place, marked as moving, until the server accepts it, and the area is then redrawn from the server. A refusal
+// puts it back and says why in the dialog. A board's card is placed only within its own column (to another column
+// it is moved, which ``boards`` does). Mouse: native drag and drop; touch and pen: press and hold, then drag a
+// list's row; keyboard: Alt with the up or down arrow on a row.
+function ranked(modal) {
+  const live = el("div", { class: "visually-hidden", role: "status", "aria-live": "polite" });
+  document.body.appendChild(live);
+  let drag = null;
+  const area = (n) => n && n.closest && n.closest("[data-ranked]");
+  const cfgOf = (a) => { try { return JSON.parse(a.dataset.ranked || "{}"); } catch (e) { return {}; } };
+  const itemsOf = (slot, but) => [...slot.querySelectorAll("[data-place]")].filter((x) => x !== but);
+  function where(card, y, node) {  // the slot and the row it would go before (null: last), under a point
+    const a = area(card), slot = node && node.closest && node.closest("[data-slot]");
+    if (!a || !slot || area(slot) !== a) return null;
+    if (cfgOf(a).kind === "board" && !slot.contains(card)) return null;
+    const items = itemsOf(slot, card);
+    const next = items.find((it) => { const r = it.getBoundingClientRect(); return y < r.top + r.height / 2; }) || null;
+    return { slot, next, items };
+  }
+  function clear(a) {
+    a.querySelectorAll(".place-before,.place-after,.drop-over").forEach((x) => x.classList.remove("place-before", "place-after", "drop-over"));
+  }
+  function show(card, w) {
+    const a = area(card);
+    clear(a);
+    if (!w) return;
+    w.slot.classList.add("drop-over");
+    if (w.next) w.next.classList.add("place-before");
+    else if (w.items.length) w.items[w.items.length - 1].classList.add("place-after");
+  }
+  function redraw(text) {
+    const doc = new DOMParser().parseFromString(text, "text/html");
+    const fresh = doc.querySelectorAll("main [data-ranked]"), mine = document.querySelectorAll("main [data-ranked]");
+    if (fresh.length !== mine.length) return false;
+    mine.forEach((b, i) => b.replaceWith(document.adoptNode(fresh[i])));
+    return true;
+  }
+  async function place(card, w, viaKeys) {
+    const a = area(card), cfg = cfgOf(a);
+    const at = w.next ? w.items.indexOf(w.next) : w.items.length;
+    const prev = w.items[at - 1], all = itemsOf(w.slot);
+    if (w.slot.contains(card) && all[all.indexOf(card) + 1] === (w.next || undefined)) return;  // where it is
+    const from = card.parentNode, next = card.nextSibling;
+    const host = w.slot.querySelector("[data-items]") || w.slot;
+    host.insertBefore(card, w.next);
+    card.classList.add("pending"); card.setAttribute("aria-busy", "true");
+    live.textContent = "Placing…";
+    const data = new URLSearchParams();
+    if (prev) data.set("after", prev.dataset.place);
+    if (w.next) data.set("before", w.next.dataset.place);
+    data.set("rank", cfg.rank || "");
+    if (cfg.sections) { data.set("sections", cfg.sections); data.set("section", w.slot.dataset.section || ""); }
+    data.set("_version", card.dataset.version || "");
+    data.set("_back", location.pathname + location.search);
+    let res = null, text = "";
+    try {
+      res = await fetch("/records/" + card.dataset.place + "/place", { method: "POST", body: data, credentials: "same-origin" });
+      text = await res.text();
+    } catch (e) { res = null; }
+    if (res && res.ok) {
+      const url = new URL(res.url, location.href);
+      if (url.pathname !== location.pathname) { location.href = res.url; return; }
+      if (!redraw(text)) { location.reload(); return; }
+      live.textContent = "Placed.";
+      const again = document.querySelector('[data-place="' + CSS.escape(card.dataset.place) + '"]');
+      if (again && viaKeys) (again.querySelector("a") || again).focus();
+      return;
+    }
+    from.insertBefore(card, next);  // refused, or no answer: back where it was, and why
+    card.classList.remove("pending"); card.removeAttribute("aria-busy");
+    live.textContent = "Not placed.";
+    if (!res) { location.reload(); return; }
+    const got = modal.extract(text);
+    modal.show(got.html || "<p>That did not work.</p>", "Not placed", true, true);
+    try {
+      const now = await fetch(location.href, { credentials: "same-origin" });
+      if (now.ok) redraw(await now.text());
+    } catch (e) { /* the page stays as it was drawn */ }
+  }
+  // ---- mouse
+  document.addEventListener("dragstart", (ev) => {
+    const card = ev.target.closest && ev.target.closest("[data-ranked] [data-place][draggable=true]");
+    if (!card) return;
+    drag = card;
+    ev.dataTransfer.effectAllowed = "move";
+    ev.dataTransfer.setData("text/plain", card.dataset.place);
+    requestAnimationFrame(() => card.classList.add("dragging"));
+  });
+  const card_off = (c) => c.classList.remove("dragging");
+  document.addEventListener("dragend", () => { if (drag) { card_off(drag); show(drag, null); } drag = null; });
+  document.addEventListener("dragover", (ev) => {
+    const w = drag && where(drag, ev.clientY, ev.target);
+    if (!w) { if (drag) show(drag, null); return; }
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = "move";
+    show(drag, w);
+  });
+  document.addEventListener("drop", (ev) => {
+    const w = drag && where(drag, ev.clientY, ev.target);
+    if (!w) return;
+    ev.preventDefault();
+    const card = drag;
+    card_off(card); show(card, null); drag = null;
+    place(card, w, false);
+  });
+  // ---- touch and pen: press and hold a list's row, then drag a copy of it
+  let press = null;
+  function endPress() {
+    if (!press) return;
+    clearTimeout(press.timer);
+    if (press.ghost) press.ghost.remove();
+    if (press.on) { press.card.classList.remove("dragging"); show(press.card, null); document.documentElement.classList.remove("touch-dragging"); }
+    press = null;
+  }
+  document.addEventListener("pointerdown", (ev) => {
+    if (ev.pointerType === "mouse" || press) return;
+    const card = ev.target.closest && ev.target.closest("[data-ranked] [data-place]");
+    if (!card || card.dataset.moves || ev.target.closest("a,button,select,input")) return;
+    press = { card, x: ev.clientX, y: ev.clientY, on: false, ghost: null, id: ev.pointerId };
+    press.timer = setTimeout(() => {
+      if (!press) return;
+      press.on = true;
+      const r = card.getBoundingClientRect();
+      press.dx = press.x - r.left; press.dy = press.y - r.top;
+      press.ghost = card.cloneNode(true);
+      press.ghost.classList.add("drag-ghost");
+      press.ghost.removeAttribute("data-place");
+      press.ghost.setAttribute("aria-hidden", "true");
+      Object.assign(press.ghost.style, { width: r.width + "px", left: r.left + "px", top: r.top + "px" });
+      document.body.appendChild(press.ghost);
+      document.documentElement.classList.add("touch-dragging");
+      card.classList.add("dragging");
+      if (navigator.vibrate) navigator.vibrate(10);
+    }, 350);
+  });
+  const under = (x, y) => where(press.card, y, document.elementFromPoint(x, y));
+  document.addEventListener("pointermove", (ev) => {
+    if (!press || ev.pointerId !== press.id) return;
+    if (!press.on) {
+      if (Math.abs(ev.clientX - press.x) > 8 || Math.abs(ev.clientY - press.y) > 8) endPress();
+      return;
+    }
+    press.ghost.style.left = ev.clientX - press.dx + "px";
+    press.ghost.style.top = ev.clientY - press.dy + "px";
+    show(press.card, under(ev.clientX, ev.clientY));
+  });
+  document.addEventListener("touchmove", (ev) => { if (press && press.on) ev.preventDefault(); }, { passive: false });
+  document.addEventListener("pointerup", (ev) => {
+    if (!press || ev.pointerId !== press.id) return;
+    const was = press.on, card = press.card, w = was ? under(ev.clientX, ev.clientY) : null;
+    endPress();
+    if (was) {
+      const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+      document.addEventListener("click", stop, { capture: true, once: true });
+      setTimeout(() => document.removeEventListener("click", stop, { capture: true }), 400);
+    }
+    if (w) place(card, w, false);
+  });
+  document.addEventListener("pointercancel", endPress);
+  document.addEventListener("contextmenu", (ev) => { if (press && press.on) ev.preventDefault(); });
+  // ---- keyboard: Alt and the up or down arrow on a row puts it one place up or down in its section
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && press) { endPress(); return; }
+    if (!ev.altKey || (ev.key !== "ArrowUp" && ev.key !== "ArrowDown")) return;
+    const card = ev.target.closest && ev.target.closest("[data-ranked] [data-place][draggable=true]");
+    if (!card) return;
+    const slot = card.closest("[data-slot]"), all = itemsOf(slot), i = all.indexOf(card);
+    const next = ev.key === "ArrowUp" ? all[i - 1] : all[i + 2];
+    if ((ev.key === "ArrowUp" && i === 0) || (ev.key === "ArrowDown" && i === all.length - 1)) return;
+    ev.preventDefault();
+    place(card, { slot, next: next || null, items: itemsOf(slot, card) }, true);
+  });
 }
 
 // The parts of a record's page that keep themselves current while something is going on that no one here is doing:
@@ -3178,6 +3401,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll(".avatar-menu").forEach(avatarMenu);
   const modal = formModal();
   if (document.querySelector(".board [data-moves]")) boards(modal);
+  if (document.querySelector("[data-ranked] [data-place]")) ranked(modal);
   liveSections();
   document.querySelectorAll("textarea.markdown[id]").forEach(mdEditor);
   formTabs(document);
@@ -4859,7 +5083,7 @@ function dashEditor(root) {
   const pathOf = (key) => String(key || "").split(":")[0];
   const bucketOf = (key) => String(key || "").split(":")[1] || "";
   const anyField = (w, key) => fieldBy(w, pathOf(key)) || hopsOf(w).find((h) => h.name === pathOf(key));
-  const BUCKET_WORDS = { month: "Each month", quarter: "Each quarter", year: "Each year" };
+  const BUCKET_WORDS = { day: "Each day", week: "Each week", month: "Each month", quarter: "Each quarter", year: "Each year" };
 
   // ---- layout: no two widgets overlap; the moved one keeps its place, the others make room, all float up
   const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -4890,6 +5114,7 @@ function dashEditor(root) {
   const glyph = { count: "123", table: "▤", list: "☰", board: "▥", chart: "▮▮", line: "∿", tree: "⌥", links: "↗" };
   const pal = $("dz-palette");
   for (const [k, ks] of Object.entries(spec.kinds)) {
+    if (ks.palette === false) continue;  // written in the view's text (a history chart's window)
     const b = el("button", { type: "button", class: "dz-kind", draggable: "true", "data-kind": k,
       "aria-label": `Add ${ks.label.toLowerCase()}: ${ks.about}`,
       onclick: () => add(k),
@@ -4921,6 +5146,10 @@ function dashEditor(root) {
     if (w.kind === "line" && !w.x) {  // a line runs over a date: the type's first, by month
       const f = fieldsOf(w).find((x) => isDate(x) && x.filter !== false);
       if (f) w.x = colKey(w, f) + ":month";
+    }
+    if (w.kind === "timeline" && !(w.start && w.end)) {  // a timeline runs from one date to another: the type's first two
+      const ds = fieldsOf(w).filter((x) => isDate(x) && x.filter !== false);
+      if (ds[0]) { w.start = w.start || colKey(w, ds[0]); w.end = w.end || colKey(w, ds[1] || ds[0]); }
     }
     if (w.kind === "links" && !(w.links || []).length) w.links = cat.pages.length ? [{ ...cat.pages[0] }] : [{ label: "Inbox", href: "/" }];
   }
@@ -5140,9 +5369,10 @@ function dashEditor(root) {
       w.kind = v;
       const allowed = spec.kinds[v].sources;
       if (allowed.length && !allowed.includes(src(w) || "records")) w.source = allowed[0];
-      if (v === "links") for (const k of ["source", "type", "workflow", "role", "status", "where", "filter", "columns", "group_by", "sort", "descending", "limit", "rows", "measure", "x", "series"]) delete w[k];
-      for (const k of ["group_by", "columns", "sort", "limit", "rows", "measure", "x", "series"]) if (!has(w, k)) delete w[k];
+      if (v === "links") for (const k of ["source", "type", "workflow", "role", "status", "where", "filter", "columns", "group_by", "lanes", "sort", "descending", "limit", "rows", "measure", "x", "series", "start", "end"]) delete w[k];
+      for (const k of ["group_by", "lanes", "columns", "sort", "limit", "rows", "measure", "x", "series", "start", "end"]) if (!has(w, k)) delete w[k];
       if (!has(w, "sort")) delete w.descending;
+      if (w.kind !== "board") delete w.column;  // a board's own columns (written in the text) go with it
       if (w.kind === "board" && w.group_by && (bucketOf(w.group_by) || !fieldBy(w, w.group_by))) delete w.group_by;
       defaults(w);
       changed(); drawCanvas(); drawPanel();
@@ -5150,7 +5380,7 @@ function dashEditor(root) {
     if (w.kind === "links") return linksPanel(w);
     if (ks.sources.length > 1) {
       panel.append(field("Shows", select_(ks.sources.map((k) => [k, spec.sources[k]]), s, (v) => {
-        for (const k of ["type", "workflow", "role", "status", "where", "filter", "columns", "group_by", "sort", "rows", "measure", "x", "series"]) delete w[k];
+        for (const k of ["type", "workflow", "role", "status", "where", "filter", "columns", "group_by", "lanes", "sort", "rows", "measure", "x", "series", "column", "start", "end"]) delete w[k];
         w.source = v === "records" ? undefined : v;
         if (v === "records") delete w.source;
         defaults(w); changed(); drawCanvas(); drawPanel();
@@ -5158,7 +5388,7 @@ function dashEditor(root) {
     }
     if (s === "records") {
       panel.append(field("Record type", select_(cat.types.map((t) => [t.id, t.label]), w.type, (v) => {
-        for (const k of ["where", "filter", "columns", "group_by", "sort", "rows", "measure", "x", "series"]) delete w[k];
+        for (const k of ["where", "filter", "columns", "group_by", "lanes", "sort", "rows", "measure", "x", "series", "column", "start", "end"]) delete w[k];
         w.type = v; defaults(w); changed(); drawCanvas(); drawPanel();
       }, w.type ? undefined : "Choose a type")));
       const tables = (typeOf(w) || {}).tables || [];
@@ -5192,12 +5422,29 @@ function dashEditor(root) {
       const g = pathOf(w.group_by), gf = anyField(w, w.group_by);
       const box = el("div", { class: "dz-row" }, select_(opts, g, (v) => {
         const f = anyField(w, v), b = bucketOf(w.group_by);
+        if (v !== w.group_by) delete w.column;  // the columns named states of the old grouping
         set(w, "group_by", v && b && isDate(f) ? `${v}:${b}` : v, true);
       }, "Choose a field"));
       box.firstChild.id = "dz-group";
       if (w.kind === "chart" && isDate(gf)) box.append(select_(spec.buckets.map((b) => [b, BUCKET_WORDS[b] || b]), bucketOf(w.group_by),
         (v) => set(w, "group_by", v ? `${g}:${v}` : g), "Each day"));
-      panel.append(el("div", { class: "dz-field" }, el("label", { for: "dz-group" }, w.kind === "board" ? "A column for each" : "A bar for each"), box));
+      panel.append(el("div", { class: "dz-field" }, el("label", { for: "dz-group" }, w.kind === "board" ? "A column for each" : w.kind === "timeline" ? "A band for each" : "A bar for each"), box));
+    }
+    if (has(w, "start")) {
+      const dates = fieldsOf(w).filter((f) => isDate(f) && f.filter !== false).map((f) => [colKey(w, f), f.label]);
+      for (const [k, label, id] of [["start", "Each bar begins at", "dz-start"], ["end", "and ends at", "dz-end"]]) {
+        const box = el("div", { class: "dz-row" }, select_(dates, w[k], (v) => set(w, k, v, true), "Choose a date"));
+        box.firstChild.id = id;
+        panel.append(el("div", { class: "dz-field" }, el("label", { for: id }, label), box));
+      }
+      if (!dates.length) panel.append(el("small", { class: "help muted" }, "This type has no date for a timeline."));
+    }
+    if (has(w, "lanes")) {  // a board's rows: a field as it is, other than the one that makes its columns
+      const lf = fieldsOf(w).filter((f) => f.filter !== false && !isDate(f) && colKey(w, f) !== w.group_by)
+        .map((f) => [colKey(w, f), f.label]);
+      const box = el("div", { class: "dz-row" }, select_(lf, w.lanes, (v) => set(w, "lanes", v || undefined, true), "No rows"));
+      box.firstChild.id = "dz-lanes";
+      panel.append(el("div", { class: "dz-field" }, el("label", { for: "dz-lanes" }, "A row for each"), box));
     }
     if (has(w, "x")) {
       const dates = fieldsOf(w).filter((f) => isDate(f) && f.filter !== false).map((f) => [colKey(w, f), f.label])

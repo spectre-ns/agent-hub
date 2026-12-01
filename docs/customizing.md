@@ -288,7 +288,8 @@ begun offers first the records whose key, number or identifier starts with it (S
 `Hub.names_starting`), then the records with those words in them. A string field
 people name a record by (a document's number, SOP-014) can say `identifier = true`: `[[SOP-014]]` then links that
 record, and the search box opens it. It need not be unique: of several, the one changed last that the reader may
-find. A `member` field names a person: its picker offers only active people, and a write that puts an agent or a
+find. A string field with `rank = true` keeps a record's place in a list people arrange by dragging (see Manual order
+in [packs](packs.md)). A `member` field names a person: its picker offers only active people, and a write that puts an agent or a
 service there is refused. Add `agents = true` to a field an agent may be chosen for too (a drafter, say), and
 `roles = ["relationship-manager"]` to one only holders of a role may be named in (an enquiry's owner): its picker
 offers only them, and a create, an edit or a step's answer naming anyone else is refused (someone kept from before,
@@ -425,7 +426,34 @@ group_by = "status"
 columns = ["name", "host"]
 ```
 
-Widget kinds are `count`, `table`, `list`, `board`, `chart`, `tree` and `links`.
+Widget kinds are `count`, `table`, `list`, `board`, `chart`, `line`, `tree`, `timeline` and `links`.
+
+### Filtering and sorting a list
+
+A type's list takes its filters and sort from the address, so a link reproduces the list. Nothing is written in a
+pack: the filters are built from the type's fields.
+
+```
+/records/Task?f.status=open,review&f.assignee=me&f.due=2026-01-01..2026-02-01&sort=-priority
+```
+
+| Written | Keeps |
+|---|---|
+| `f.status=open,review` | records holding any of the values (a list field: any item) |
+| `f.status=!done` | records holding none of them (those with no value too) |
+| `f.due=2026-01-01..2026-02-01` | from the first to the second, both in; `2026-01-01..` and `..2026-02-01` leave one end open (a number, decimal, date or time) |
+| `f.assignee=none` / `!none` | no value / a value |
+| `me`, `today` | the reader (a member field), the practice's date (a date field) |
+
+Filters on different fields must all hold. `sort=field` runs low to high and `sort=-field` high to low (a choice sorts in
+the order its choices are listed); records with no value come last. The list page shows each filter as a chip that clears
+alone, and a form to add one. A field the reader may not read (its data class) is never filtered or sorted on: the list
+leaves it out and says so, and a value a patient's directive withholds is read as nothing there. Filters and sort run in
+the database (`nova/listing.py`, over `views_query.Where`); this is not a query language.
+
+A member keeps up to 20 of these lists as **saved filters** (their own, kept in `members.prefs.filters`): **Save filter**
+on a filtered list, then **Your saved filters** (`/me/filters`) to rename or delete one. Each is shown under *Saved
+filters* in the sidebar while they may read its type; one on a type they may not read is refused when saved.
 
 ## 5. A capability any practice can install: a module
 

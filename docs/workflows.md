@@ -592,7 +592,10 @@ with a button per edge (unsigned).
 - `people_role`: when an agent's work here goes back to people (its sponsor rejected it, or the agent gave it up),
   it goes to this role.
 - `assign_to = "{{run.record.generalPractitioner}}"`: offered first to that member (still only if eligibility
-  allows).
+  allows). It may name an agent: the work goes to it when it holds the step's role and could take the work (its
+  risk, its skill, an active sponsor), and the agent's runner finds it in its inbox. An agent that could not, or any
+  agent on a `persons_only` step or a decision a person signs, is not given it: the work waits for the role. Agents
+  never sign.
 - `assign_to` and no `role`: the work is that one person's own (reading a document they must follow, and signing
   that they understood it). It goes to them when they are an active person. Nobody else takes it, does it or is
   given it, an agent never does, and it has no `escalate_to` or `people_role`. When there is nobody to do it (the
@@ -671,6 +674,12 @@ and never evaluated. `{{<work>.by}}` inside a sentence (`"{{run.today}}, {{revie
 name, as a reader knows them; where it is the whole value, sits only beside other placeholders, or is part of a
 reference (`Practitioner/{{sign.by}}`), it is the member's id, as a member field or a reference needs.
 
+A `record.update` may add to a number: `increment = ["revision"]` (each up by one), or a table `increment = { hours =
+1.5 }`, `decrement = { on_hand = "{{record.quantity}}" }` (the amount a number or one placeholder). A decimal is added
+exactly, never as a float: a decimal field's value and its exact text (`"0.30"`) are added as the decimals they are
+(2.25 and 1.5 make 3.75; the field then rounds half up to its places), and whole numbers add as whole numbers. An
+amount that is not a number fails the step.
+
 A `record.update` whose `set` only clears values the record does not hold (a reason it was sent back, on a record
 never sent back) changes nothing: it makes no new version, the move that ran it does not list it, and the decision's
 dialog does not list it under "What follows". One whose value is a placeholder (`"{{approve.comment}}"`) is listed:
@@ -679,6 +688,12 @@ it may fill.
 An automation with `for_each = "{{record.documents}}"` runs its action once per item of the list, in order, all or
 nothing; `{{each}}` is the item and `each_record` the record it points at. `where = "each_record.status ==
 'approved'"` keeps only some items. Its output is `each` (one output per item that ran) and `passed_over`.
+
+`for_each = "{{linked.Part.owner}}"` goes through the records of type `Part` (and the types under it) whose reference
+field `owner` names the run's record: `each` is each of them and `each_record` reads it as it stands. It goes through
+500 at most; with more the step fails, saying `more than 500 parts name Owner/x in owner; a step goes through 500
+records at most, so narrow them first`, and nothing is done. A wait may do the same (`until` over each); a task may
+not, as it is done once per person. The type must exist and the field must be a reference, or the workflow is refused.
 
 #### message.send to someone outside the practice
 
@@ -938,6 +953,11 @@ not sign.outcome == 'decline'
 
 Paths look up values in the run, and a missing path is `null`. The operators are `== != < <= > >= in and or not` and
 parentheses.
+
+`me`, the member looking at a view (`record.assignee == me`), is for a view's condition only (`docs/packs.md`). A
+workflow's condition, like a type's check, is the same for whoever writes the record or whatever starts the run, so one
+that says `me` is refused. A reference compares as the record it names (`record.client == 'Client/7f3a'`), however it is
+written.
 
 ## Fields
 

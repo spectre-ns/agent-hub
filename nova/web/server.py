@@ -23,6 +23,7 @@ import tomllib
 
 from .. import blocks as blockmod
 from .. import expr
+from .. import listing
 from .. import export as exportmod
 from .. import fields as fieldmod
 from .. import pack as packmod
@@ -970,6 +971,11 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if views:
             parts.append('<div class="sec">Views</div>')
             parts += [nav(f"/views/{v.id}", v.title, "board") for v in views]
+        kept = listing.links(self.hub, me) if me else []
+        if kept:  # lists they filtered and sorted and kept: each opens as it was saved
+            parts.append('<div class="sec">Saved filters</div>')
+            parts += [f'<a class="nav" href="{e(k["href"])}"><svg viewBox="0 0 24 24" aria-hidden="true">'
+                      f'{ICONS["records"]}</svg>{e(k["name"])}</a>' for k in kept]
         parts += ['</nav>',  # set up and audit live in the practice menu, top left (and /settings)
                   f'<p class="legal">{e(p.get("privacy_law", ""))}{" · " if p.get("privacy_law") else ""}'
                   f'{e(self._residency_line(p))}</p></aside>']

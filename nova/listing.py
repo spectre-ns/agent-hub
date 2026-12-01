@@ -1,0 +1,412 @@
+"""A list's filters and sort, taken from its address, and the filters a member saves.
+
+    /records/Task?f.status=open,review&f.assignee=me&f.due=2026-01-01..2026-02-01&sort=-priority
+
+``f.<field>`` is a field of the type, by its name; what follows ``=`` is one of:
+
+    a,b          any of these (a list field: holds any of them)
+    !a,b         none of these
+    lo..hi       from lo to hi, both ends in (a number, decimal, date or time); ``lo..`` and ``..hi`` leave one end open
+    none         the field is empty            !none   the field is filled
+
+``me`` is the reader (a member field), ``today`` is the practice's date (a date field). A date given for a time
+field is the whole of that day. Several ``f.`` filters must all hold; ``sort=field`` is ascending and ``sort=-field``
+descending (a choice sorts in the order its choices are listed), records with no value for it last.
+
+Each filter is a condition ``views_query.Where`` turns into a database expression (``expr.py``'s own nodes, with the
+values as data, never text to parse): the database finds the records, nothing is filtered in Python. A reader never
+filters or sorts on a field they may not read (its data class), and a value a restriction withholds from them is null
+to the filter as it is to a view; a filter on such a field is left out, and the list says so. This is not a query
+language: one filter is one field, one test.
+
+A member keeps at most ``MAX_SAVED`` saved filters (``members.prefs.filters``): a name, a record type they may read,
+and the address's filters and sort. Nothing else of the list is kept, and the track says which filter, never its
+values.
+"""
+
+from __future__ import annotations
+
+import urllib.parse
+import uuid
+from dataclasses import dataclass, field as dfield
+from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
+
+from . import schema, visibility
+from . import views_query as vq
+
+PREFIX = "f."
+MAX_SAVED = 20
+MAX_VALUES = 20
+MAX_NAME = 60
+FILTER_TYPES = ("string", "choice", "boolean", "number", "decimal", "date", "datetime", "member", "reference")
+RANGE_TYPES = ("number", "decimal", "date", "datetime")
+SORT_TYPES = ("string", "choice", "boolean", "number", "decimal", "date", "datetime")
+ME = "me"
+TODAY = "today"
+
+
+@dataclass
+class Chip:
+    """One filter: the address's key (``f.status``), what was typed, and what it says in words."""
+    key: str
+    text: str
+    field: dict
+    words: str
+
+
+@dataclass
+class Listing:
+    chips: list[Chip] = dfield(default_factory=list)
+    sort: tuple[dict, bool] | None = None  # the field, and whether it runs high to low
+    problems: list[str] = dfield(default_factory=list)  # what was left out, and why
+    match: dict | None = None  # the database condition (the filters, all of them)
+    order: dict | None = None  # the database sort: ``{"_k": the key's expression, "dir": 1 | -1}``
+
+    @property
+    def active(self) -> bool:
+        return bool(self.chips or self.sort)
+
+    def query(self) -> dict:
+        """The address's own parts that make this list, in order."""
+        out = {c.key: c.text for c in self.chips}
+        if self.sort:
+            out["sort"] = ("-" if self.sort[1] else "") + self.sort[0]["name"]
+        return out
+
+
+def encode(query: dict) -> str:
+    return urllib.parse.urlencode(query, safe=",:!.~")
+
+
+def is_filter_key(k: str) -> bool:
+    return k.startswith(PREFIX) or k == "sort"
+
+
+# ------------------------------------------------------------------------------------------------ what may be used
+def _kin(hub, rt) -> list[str]:
+    return list(hub.family(rt.id)) or [rt.id]
+
+
+def filterable(hub, member, rt) -> list[dict]:
+    """The fields of ``rt`` a reader may filter by: a plain field they may read, in the type and any type under it."""
+    return [f for f in rt.fields if f["type"] in FILTER_TYPES and "*" not in f["path"] and f.get("show", True) is not False
+            and not _hidden(hub, member, rt, f)]
+
+
+def sortable(hub, member, rt) -> list[dict]:
+    return [f for f in filterable(hub, member, rt) if f["type"] in SORT_TYPES and not f.get("list")]
+
+
+def _hidden(hub, member, rt, f: dict) -> bool:
+    return any(visibility.hides_path(hub, member, t, f["path"]) for t in _kin(hub, rt))
+
+
+def _find(rt, name: str) -> dict | None:
+    return next((f for f in rt.fields if name in (f["name"], f["path"])), None)
+
+
+# ------------------------------------------------------------------------------------------------ values
+class _Bad(ValueError):
+    pass
+
+
+def _day(text: str) -> str:
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError:
+        raise _Bad(f"{text!r} is not a date (write it 2026-01-31)") from None
+
+
+def _next_day(day: str) -> str:
+    return (date.fromisoformat(day) + timedelta(days=1)).isoformat()
+
+
+class _Reader:
+    """What one field's values mean: the typed text as the value to compare with."""
+
+    def __init__(self, hub, member, rt, f: dict, today: str):
+        self.hub, self.member, self.rt, self.f, self.today = hub, member, rt, f, today
+        self.t = f["type"]
+
+    def value(self, text: str):
+        text, t, f = text.strip(), self.t, self.f
+        if not text:
+            raise _Bad("a value is missing")
+        if len(text) > 200:
+            raise _Bad("a value is longer than 200 characters")
+        if t in ("string",):
+            return text
+        if t == "choice":
+            choices = f.get("choices") or []
+            if not choices:
+                return text
+            hit = next((c for c in choices if c == text or str(c).lower() == text.lower()), None)
+            if hit is None:
+                raise _Bad(f"{text!r} is not one of its choices ({', '.join(map(str, choices))})")
+            return hit
+        if t == "boolean":
+            low = text.lower()
+            if low in ("true", "yes", "1"):
+                return True
+            if low in ("false", "no", "0"):
+                return False
+            raise _Bad(f"{text!r} is not yes or no")
+        if t in ("number", "decimal"):
+            try:
+                n = Decimal(text)
+            except InvalidOperation:
+                raise _Bad(f"{text!r} is not a number") from None
+            if not n.is_finite():
+                raise _Bad(f"{text!r} is not a number")
+            return n
+        if t in ("date", "datetime"):
+            if text.lower() == TODAY:
+                return self.today
+            if len(text) == 10:
+                return _day(text)
+            if t == "datetime" and len(text) > 10 and text[10] == "T":
+                _day(text[:10])
+                return text
+            raise _Bad(f"{text!r} is not a " + ("date or a time" if t == "datetime" else "date") + " (write it 2026-01-31)")
+        if t == "member":
+            who = self.member["id"] if text.lower() == ME else text.removeprefix("member:")
+            if self.hub.db.members.get(who) is None:
+                raise _Bad(f"there is no member {text!r}")
+            return who  # as a member field keeps it: the id (a view's ``me`` is the same)
+        if t == "reference":
+            if not schema.REF_TEXT.fullmatch(text):
+                raise _Bad(f"{text!r} is not a record (write it Type/id)")
+            return text
+        raise _Bad("it cannot be filtered")  # not reached: FILTER_TYPES
+
+    def node(self, text: str):
+        """The condition of ``text`` over the field, and its words."""
+        f, t = self.f, self.t
+        path = ("path", "record." + f["path"])
+        many = bool(f.get("list"))
+        neg = text.startswith("!")
+        body = text[1:].strip() if neg else text.strip()
+        if not body:
+            raise _Bad("a value is missing")
+        if body.lower() == "none":
+            empty = ("or", ("cmp", "==", path, ("lit", None)),
+                     ("cmp", "==", path, ("list", []) if many else ("lit", "")))
+            return (("not", empty) if neg else empty), ("filled" if neg else "empty")
+        if ".." in body and t in RANGE_TYPES and "," not in body:
+            if many:
+                raise _Bad("a list is not filtered by a range")
+            lo, _, hi = (x.strip() for x in body.partition(".."))
+            if not lo and not hi:
+                raise _Bad("a range needs a start or an end")
+            lo_v = self.value(lo) if lo else None
+            hi_v = self.value(hi) if hi else None
+            if lo_v is not None and hi_v is not None and lo_v > hi_v:
+                raise _Bad(f"{lo} is after {hi}")
+            parts = []
+            if lo_v is not None:
+                parts.append(("cmp", ">=", path, ("lit", lo_v)))
+            if hi_v is not None:
+                whole = t == "datetime" and len(hi_v) == 10  # a day: up to the end of it
+                parts.append(("cmp", "<", path, ("lit", _next_day(hi_v))) if whole
+                             else ("cmp", "<=", path, ("lit", hi_v)))
+            node = parts[0] if len(parts) == 1 else ("and", parts[0], parts[1])
+            words = f"{lo} to {hi}" if lo and hi else (f"from {lo}" if lo else f"up to {hi}")
+            return (("not", node) if neg else node), ("not " if neg else "") + words
+        if ".." in body and t not in RANGE_TYPES:
+            raise _Bad("only a number, date or time is filtered by a range")
+        raw = [v.strip() for v in body.split(",") if v.strip()]
+        if not raw:
+            raise _Bad("a value is missing")
+        if len(raw) > MAX_VALUES:
+            raise _Bad(f"at most {MAX_VALUES} values")
+        nodes, shown = [], []
+        for r in raw:
+            v = self.value(r)
+            shown.append(ME if t == "member" and r.lower() == ME else self._words(v))
+            if t == "datetime" and isinstance(v, str) and len(v) == 10:  # a day: any time in it
+                nodes.append(("and", ("cmp", ">=", path, ("lit", v)), ("cmp", "<", path, ("lit", _next_day(v)))))
+            elif many:
+                nodes.append(("cmp", "in", ("lit", v), path))
+            else:
+                nodes.append(("cmp", "==", path, ("lit", v)))
+        node = nodes[0]
+        for n in nodes[1:]:
+            node = ("or", node, n)
+        return (("not", node) if neg else node), ("not " if neg else "") + ", ".join(shown)
+
+    def _words(self, v) -> str:
+        if self.t == "boolean":
+            return "yes" if v else "no"
+        if self.t == "member":
+            try:
+                return self.hub.member(v)["name"]
+            except Exception:  # noqa: BLE001 - a member no longer there: the id will do
+                return v
+        if self.t == "choice" and self.rt.lifecycle and f"{self.f['path']}" == self.rt.lifecycle.get("path"):
+            return self.rt.state_label(v)
+        if isinstance(v, Decimal):
+            return format(v.normalize(), "f")
+        return str(v)
+
+
+# ------------------------------------------------------------------------------------------------ the address
+def parse(hub, member, rt, query: dict, *, strict: bool = False) -> Listing:
+    """The filters and sort of ``query`` (an address's parameters) over ``rt``'s records, for ``member``. What cannot
+    be used is left out and said in ``problems``; ``strict`` (a filter being saved): the first is refused, in words
+    (``hub.Invalid``)."""
+    from .hub import Invalid
+    out = Listing()
+    pipe = vq.Pipeline(hub, member, rt, today="")
+    today = hub.engine.now().date().isoformat()
+    conds = []
+
+    def skip(why: str):
+        if strict:
+            raise Invalid(why)
+        out.problems.append(why)
+
+    def column(f: dict):
+        def col(path: str):
+            v = pipe.masked(vq._walk("$data", path, index=False), rt, path, "$subject", "$_id")
+            return vq._ref(v) if f["type"] == "reference" else v
+        return col
+
+    for key, text in query.items():
+        if not key.startswith(PREFIX):
+            continue
+        name = key[len(PREFIX):]
+        f = _find(rt, name)
+        if f is None or f["type"] not in FILTER_TYPES or "*" in f["path"]:
+            near = ", ".join(x["name"] for x in rt.fields if x["type"] in FILTER_TYPES and "*" not in x["path"])
+            skip(f"{rt.plural} have no field {name!r} to filter by" + (f" (its fields: {near})" if near else ""))
+            continue
+        if _hidden(hub, member, rt, f):
+            skip(f"You may not read {f['label']}, so the list is not filtered by it.")
+            continue
+        try:
+            node, words = _Reader(hub, member, rt, f, today).node(str(text))
+        except _Bad as exc:
+            skip(f"{f['label']}: {exc}")
+            continue
+        out.chips.append(Chip(key=key, text=str(text), field=f, words=words))
+        conds.append((f, node))
+    if conds:
+        parts = [Where_cond(today, column(f), node) for f, node in conds]
+        out.match = parts[0] if len(parts) == 1 else {"$and": parts}
+    raw = str(query.get("sort") or "").strip()
+    if raw:
+        desc = raw.startswith("-")
+        f = _find(rt, raw.lstrip("-+ "))
+        if f is None or f["type"] not in SORT_TYPES or f.get("list") or "*" in f["path"]:
+            skip(f"{rt.plural} cannot be sorted by {raw.lstrip('-+ ')!r}")
+        elif _hidden(hub, member, rt, f):
+            skip(f"You may not read {f['label']}, so the list is not sorted by it.")
+        else:
+            out.sort = (f, desc)
+            out.order = _order(pipe, rt, f, desc)
+    return out
+
+
+def Where_cond(today: str, column, node):
+    return vq.Where(today, column).cond(node)
+
+
+def _order(pipe, rt, f: dict, desc: bool) -> dict:
+    v = pipe.masked(vq._walk("$data", f["path"], index=False), rt, f["path"], "$subject", "$_id")
+    if f["type"] == "choice" and f.get("choices"):  # in the order its choices are listed
+        k = {"$let": {"vars": {"i": {"$indexOfArray": [{"$literal": list(f["choices"])}, v]}},
+                      "in": {"$cond": [{"$lt": ["$$i", 0]}, None, "$$i"]}}}
+    elif f["type"] == "string":  # not by case
+        k = {"$cond": [{"$eq": [{"$type": v}, "string"]}, {"$toLower": v}, None]}
+    else:
+        k = v
+    return {"_k": k, "dir": -1 if desc else 1}
+
+
+# ------------------------------------------------------------------------------------------------ saved filters
+def saved(hub, mid: str) -> list[dict]:
+    """A member's saved filters, in the order they were saved: ``{id, name, type, query}``."""
+    row = hub.db.members.get(mid) or {}
+    return [dict(s) for s in ((row.get("prefs") or {}).get("filters") or [])]
+
+
+def links(hub, member) -> list[dict]:
+    """The member's saved filters over types they may still read, each with its address (the sidebar)."""
+    out = []
+    for s in saved(hub, member["id"]):
+        rt = hub.record_type(s["type"])
+        try:
+            ok = rt is not None and hub.may_read(member, rt.id)
+        except Exception:  # noqa: BLE001 - not readable: not offered
+            ok = False
+        if ok:
+            out.append({**s, "href": f"/records/{s['type']}" + (f"?{s['query']}" if s["query"] else "")})
+    return out
+
+
+def _clean_name(name) -> str:
+    from .hub import Invalid
+    name = " ".join(str(name or "").split())
+    if not name:
+        raise Invalid("Give the saved filter a name.")
+    if len(name) > MAX_NAME:
+        raise Invalid(f"A saved filter's name is at most {MAX_NAME} characters.")
+    return name
+
+
+def _write(hub, actor: dict, rows: list[dict], action: str, row: dict) -> None:
+    with hub.db:
+        hub.db.members.update({"_id": actor["id"]}, {"$set": {"prefs.filters": rows}})
+        hub.track.append(actor, action, f"member:{actor['id']}", data={"filter": row["id"], "type": row["type"]})
+
+
+def _taken(rows: list[dict], name: str, but: str | None = None):
+    from .hub import Invalid
+    if any(r["name"].lower() == name.lower() and r["id"] != but for r in rows):
+        raise Invalid(f"You already have a saved filter named {name!r}: choose another name.")
+
+
+def save(hub, actor: dict, name: str, rtype: str, query: dict) -> dict:
+    """Keep the filters and sort of ``query`` over ``rtype``'s records as the actor's saved filter ``name``. Refused
+    (``hub.Invalid`` or ``hub.Denied``, in words): past ``MAX_SAVED``, a type they may not read, a filter that cannot be
+    used, nothing to keep, a name another of theirs has."""
+    from .hub import Denied, Invalid
+    name = _clean_name(name)
+    rt = hub.record_type(rtype)
+    if rt is None:
+        raise Invalid(f"there is no record type {rtype}")
+    if not hub.may_read(actor, rt.id):
+        raise Denied(f"{actor['name']} may not read {rt.plural.lower()}, so cannot keep a filter of them")
+    rows = saved(hub, actor["id"])
+    if len(rows) >= MAX_SAVED:
+        raise Invalid(f"You already have {MAX_SAVED} saved filters, the most there can be: delete one to save another.")
+    _taken(rows, name)
+    lst = parse(hub, actor, rt, {k: v for k, v in query.items() if is_filter_key(k)}, strict=True)
+    if not lst.active:
+        raise Invalid("There is nothing to save: filter or sort the list first.")
+    row = {"id": "flt-" + uuid.uuid4().hex[:8], "name": name, "type": rt.id, "query": encode(lst.query())}
+    _write(hub, actor, rows + [row], "member.filter_saved", row)
+    return row
+
+
+def rename(hub, actor: dict, fid: str, name: str) -> dict:
+    from .hub import NotFound
+    name = _clean_name(name)
+    rows = saved(hub, actor["id"])
+    row = next((r for r in rows if r["id"] == fid), None)
+    if row is None:
+        raise NotFound("you have no such saved filter")
+    _taken(rows, name, but=fid)
+    row["name"] = name
+    _write(hub, actor, rows, "member.filter_renamed", row)
+    return row
+
+
+def delete(hub, actor: dict, fid: str) -> None:
+    from .hub import NotFound
+    rows = saved(hub, actor["id"])
+    row = next((r for r in rows if r["id"] == fid), None)
+    if row is None:
+        raise NotFound("you have no such saved filter")
+    _write(hub, actor, [r for r in rows if r["id"] != fid], "member.filter_deleted", row)

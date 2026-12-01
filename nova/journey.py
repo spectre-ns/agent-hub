@@ -78,7 +78,7 @@ class JourneyMixin:
             line  = {"kind": "work", "what": "task" | "decision" | "wait" | "automatic", "title", "status", "by",
                      "for", "at", "done_at", "seconds", "since", "chose", "signed", "approved_by", "via_move",
                      "error", "thoughts"}
-                  | {"kind": "edit", "at", "by", "changed", "unread", "comment"}
+                  | {"kind": "edit", "at", "by", "changed", "unread", "comment", "placed" (drags in a row: how many)}
                   | {"kind": "signature", "at", "by", "meaning"}
                   | {"kind": "note", "what": "began" | "finished" | "cancelled" | "stopped", "title", "by", "why",
                      "at", "again"}
@@ -528,7 +528,8 @@ class _Journey:
             else:
                 st["_lines"].append((c["seq"], {"kind": "edit", "at": c["at"], "by": self.who(c["actor"]),
                                                 "changed": c.get("changed") or [], "unread": c["unread"],
-                                                "comment": c.get("comment")}))
+                                                "comment": c.get("comment"),
+                                                **({"placed": 1} if c.get("placed") else {})}))
         seen_wf: dict = {}
         for run in self.runs:
             wf = self.wfs.get(run["id"])
@@ -706,11 +707,18 @@ class _Journey:
 
     @staticmethod
     def fold(lines: list[dict]) -> list[dict]:
-        """One line per stretch of what the viewer may not read, and per stretch of work that was not needed."""
+        """One line per stretch of what the viewer may not read, and per stretch of work that was not needed, and per
+        stretch of drags to a place that one person made one after another and that changed nothing else."""
         out: list[dict] = []
         for line in lines:
             prev = out[-1] if out else None
-            if line["kind"] == "fold" and prev is not None and prev["kind"] == "fold" \
+            if line["kind"] == "edit" and line.get("placed") and not line["changed"] and not line["unread"] \
+                    and not line.get("comment") and prev is not None and prev["kind"] == "edit" \
+                    and prev.get("placed") and not prev["changed"] and not prev["unread"] \
+                    and not prev.get("comment") and prev["by"] == line["by"]:
+                prev["placed"] += 1
+                prev["at"] = line["at"]
+            elif line["kind"] == "fold" and prev is not None and prev["kind"] == "fold" \
                     and (prev["what"], prev["classes"]) == (line["what"], line["classes"]):
                 prev["count"] += line["count"]
                 prev["titles"] += line["titles"]

@@ -389,7 +389,8 @@ class MovesMixin:
         the write; ``said``: the values it wrote, ``[label, words]``; ``signed``: ``{"meaning", "actor"}`` of the
         signature that made the move, never one given over the version it wrote afterwards), ``edit``
         (``changed``: the labels of the fields changed), ``same`` (saved with no change) and ``signature`` (one that
-        moved nothing: ``meaning``). ``unread``: it also changed fields the viewer may not read; ``hide``: it changed
+        moved nothing: ``meaning``). ``placed``: a drag to a place in a manual order (the order's own field is not said changed); ``unread``: it
+        also changed fields the viewer may not read; ``hide``: it changed
         only such fields (the data classes they are of, and nothing else is told); ``comment``. The one reading of a
         record's versions against its events, for the history in words and for its journey."""
         from .export import _item_words
@@ -457,6 +458,9 @@ class MovesMixin:
                            else None)
             elif changed and not seen_:
                 row.update(kind="edit", changed=[], hide=self._classes_of(rt, changed), comment=None)
+            elif (e.get("data") or {}).get("placed"):  # a drag to a place: the order's own field is not "changed"
+                row.update(kind="edit", placed=True,
+                           changed=[f["label"] for f in seen_ if not f.get("rank")])
             elif changed:
                 row.update(kind="edit", changed=[f["label"] for f in seen_])
             elif e.get("run_id") and not row["comment"]:  # a workflow's write of nothing new says nothing
@@ -501,6 +505,10 @@ class MovesMixin:
                     text += " (and fields you may not read)"
                 if c["signed"]:
                     text += f"; signed {c['signed']['meaning']!r} by {who(c['signed']['actor'])}"
+            elif kind == "edit" and c.get("placed"):
+                text = "Placed" + (", changing " + ", ".join(c["changed"]) if c["changed"] else "")
+                if c["unread"]:
+                    text += " and fields you may not read"
             elif kind == "edit":
                 text = "Changed " + ", ".join(c["changed"])
                 if c["unread"]:
@@ -515,6 +523,8 @@ class MovesMixin:
             if c.get("comment"):
                 text += f": {c['comment']}"
             row = {"at": c["at"], "who": who(c["actor"]), "text": text}
+            if kind == "edit" and c.get("placed") and not c["changed"] and not c["unread"] and not c.get("comment"):
+                row["_placed"] = 1  # a drag that changed nothing else: a stretch of them is one line (``_fold``)
             if kind == "move":  # a move a run made merges with the run's own account of it (``_move_rows``)
                 row["_move"] = (c["run"], c["to"])
             rows.append((c["seq"], row))
@@ -658,6 +668,11 @@ def _fold(rows: list[dict]) -> list[dict]:
     out: list[dict] = []
     for r in rows:
         fold = r.pop("fold", None)
+        if r.get("_placed") and out and out[-1].get("_placed") and out[-1]["who"] == r["who"]:
+            out[-1]["_placed"] += 1  # the same one placed it again, straight after: one line
+            out[-1]["at"] = r["at"]
+            out[-1]["text"] = f"Placed {out[-1]['_placed']} times"
+            continue
         if not fold:
             out.append(r)
             continue
@@ -673,4 +688,5 @@ def _fold(rows: list[dict]) -> list[dict]:
                         else f"{n} change{'s' if n != 1 else ''} to {cls} fields")
     for r in out:
         r.pop("_fold", None)
+        r.pop("_placed", None)
     return out

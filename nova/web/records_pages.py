@@ -14,7 +14,7 @@ import urllib.parse
 
 from .. import pack as packmod
 from .. import export as exportmod
-from .. import schema, visibility
+from .. import listing, schema, visibility
 from ..hub import Conflict, HubError, Denied, Invalid, NotFound
 from .. import clock, decimals
 
@@ -159,6 +159,9 @@ class RecordPages:
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)", self.post_record_create)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/new", self.page_record_new)
         R("GET", r"/create", self.page_create)
+        R("GET", r"/me/filters", self.page_saved_filters)
+        R("POST", r"/me/filters", self.post_filter_save)
+        R("POST", r"/me/filters/(?P<fid>[\w-]+)/(?P<verb>rename|delete)", self.post_filter_change)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/export", self.page_export_list)  # before a record's own page
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/import", self.page_import)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/import", self.post_import)
@@ -170,9 +173,11 @@ class RecordPages:
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/journey", self.page_record_journey)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/(?P<verb>edit|move|sign)", self.post_record)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/move", self.page_move)
+        R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/place", self.post_place)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/attach", self.post_attach)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/link", self.page_link)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/(?P<verb>link|unlink)", self.post_link)
+        R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/(?P<verb>follow|unfollow)", self.post_follow)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/override", self.post_override)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/repin", self.post_repin)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/files/(?P<blob>[0-9a-f]{64})", self.get_file)
@@ -1408,6 +1413,16 @@ class RecordPages:
         q = req["query"].get("q", "").lower()
         from .server import SHOWN
         linked = req["query"].get("linked", "")
+        if "add" in req["query"]:  # the filter form: a filter added to the address, which then says it plainly
+            keep = {k: v for k, v in req["query"].items() if k not in ("add", "value")}
+            if req["query"]["add"] and req["query"].get("value", "").strip():
+                keep[f"f.{req['query']['add']}"] = req["query"]["value"].strip()
+            raise self._redirect(self._list_href(rtype, keep))
+        lst = listing.parse(hub, me, rt, req["query"])
+        if lst.active and not hasattr(hub.records, "reindex"):  # a store that cannot filter in its database
+            lst = listing.Listing(problems=["This practice keeps its records elsewhere, so a list cannot be filtered "
+                                            "or sorted here."])
+        listed = {"match": lst.match, "order": lst.order}
         # a booked thing (a visit): in time order, and Today, the day's in the order they come
         timed = bool(rt.date and "start" in (rt.base_map or {}))
         today = timed and req["query"].get("when") == "today"
@@ -1415,14 +1430,15 @@ class RecordPages:
             recs, more = self._linked_records(me, rtype, rt, linked), False
         elif today:
             day = hub.engine.now().date().isoformat()
-            recs = [r for r in hub.search_records(me, rtype, limit=None, text=q or None)
+            recs = [r for r in hub.search_records(me, rtype, limit=None, text=q or None, **listed)
                     if schema.record_date(rt, r)[:10] == day]
-            recs.sort(key=lambda r: schema.record_date(rt, r))
+            if not lst.order:
+                recs.sort(key=lambda r: schema.record_date(rt, r))
             more = False
         else:
-            recs = hub.search_records(me, rtype, limit=SHOWN + 1, text=q or None)  # without what they may not read
+            recs = hub.search_records(me, rtype, limit=SHOWN + 1, text=q or None, **listed)  # without what they may not read
             more, recs = len(recs) > SHOWN, recs[:SHOWN]
-            if timed:
+            if timed and not lst.order:
                 recs.sort(key=lambda r: schema.record_date(rt, r), reverse=True)
         hub.note_list(me, recs, how="search" if q else "list", what=f"records:{rtype}", text=q or None)
         lc = rt.lifecycle
@@ -1443,7 +1459,7 @@ class RecordPages:
         table = (f'<div class="tablewrap"><table><tr>' + ("<th>Key</th>" if keyed else "") + f'<th>{e(rt.label)}</th>'
                  + ("<th>Type</th>" if kinds else "") + ("<th>Status</th>" if lc else "")
                  + "".join(f"<th>{e(f['label'])}</th>" for f in heads) + f"</tr>{rows}</table></div>") if recs else (
-            f"<p class='muted'>No {e(self._lower(rt.plural))} yet.</p>")
+            f"<p class='muted'>No {e(self._lower(rt.plural))} {'match' if lst.chips else 'yet'}.</p>")
         if req["query"].get("parent"):  # the old way to add under a record: its create form now has its own page
             raise self._redirect(f"/records/{rtype}/new?parent={urllib.parse.quote(req['query']['parent'])}")
         create = (f'<a class="btn primary" href="/records/{e(rtype)}/new" data-modal>Create</a>'
@@ -1454,9 +1470,13 @@ class RecordPages:
                      f'from its {e(ol)}, and add one there.</p></div>' + table)
         search = (f'<form class="inline"><input name="q" value="{e(q)}" placeholder="Search {e(self._lower(rt.plural))}" aria-label="Search {e(self._lower(rt.plural))}">'
                   + (f'<input type="hidden" name="when" value="today">' if today else "")
+                  + "".join(f'<input type="hidden" name="{e(k)}" value="{e(v)}">' for k, v in lst.query().items())
                   + f'<button class="secondary">Search</button></form>')
+        if not linked:
+            search += self._filter_bar(me, rtype, rt, lst, req["query"])
         if timed and not linked:  # all of them, latest first, or today's in the order they come
             qq = f"&q={urllib.parse.quote(q)}" if q else ""
+            qq += "".join(f"&{urllib.parse.quote(k)}={urllib.parse.quote(v)}" for k, v in lst.query().items())
             search += (f'<nav class="filters when" aria-label="Which ones">'
                        f'<a class="btn {"secondary" if today else "selected"}" href="/records/{e(rtype)}{"?q=" + e(urllib.parse.quote(q)) if q else ""}"'
                        f'{"" if today else " aria-current=page"}>All, latest first</a>'
@@ -1482,6 +1502,111 @@ class RecordPages:
         return self.layout(req, rt.plural, search + table + note,
                            crumbs=[("/records", "Records"), (None, rt.plural)], subnav=self.navigator(me, rtype),
                            actions=export + create)
+
+    # ---------------------------------------------------------------- a list's filters and sort, and saved filters
+    @staticmethod
+    def _list_href(rtype: str, query: dict) -> str:
+        return f"/records/{rtype}" + (f"?{listing.encode(query)}" if query else "")
+
+    def _filter_bar(self, me, rtype: str, rt, lst, query: dict) -> str:
+        """The list's filters as chips (each clears alone, the rest staying in the address), what was left out and
+        why, the form that adds a filter or a sort, and the one that keeps them under a name."""
+        hub = self.hub
+        # the address as it is used: what was left out is no longer in it, and the filters and sort are the list's own
+        rest = {**{k: v for k, v in query.items() if k not in ("add", "value") and not listing.is_filter_key(k)},
+                **lst.query()}
+        out = []
+        if lst.problems:
+            out.append('<div class="flash warning" role="status"><ul>' + "".join(f"<li>{e(p)}</li>" for p in lst.problems)
+                       + "</ul></div>")
+        chips = []
+        for c in lst.chips:
+            gone = {k: v for k, v in rest.items() if k != c.key}
+            chips.append(f'<a class="chip on" href="{e(self._list_href(rtype, gone))}" title="Clear this filter" '
+                         f'aria-label="Clear the filter {e(c.field["label"])}: {e(c.words)}">'
+                         f'{e(c.field["label"])}: {e(c.words)} <span aria-hidden="true">×</span></a>')
+        if lst.sort:
+            f, desc = lst.sort
+            gone = {k: v for k, v in rest.items() if k != "sort"}
+            chips.append(f'<a class="chip on" href="{e(self._list_href(rtype, gone))}" title="Clear the sort" '
+                         f'aria-label="Clear the sort by {e(f["label"])}">Sorted by {e(f["label"])}'
+                         f'{" (high to low)" if desc else ""} <span aria-hidden="true">×</span></a>')
+        if chips:
+            out.append('<nav class="filters" aria-label="Filters on this list">' + "".join(chips) + "</nav>")
+        fields = listing.filterable(hub, me, rt)
+        sorts = listing.sortable(hub, me, rt)
+        if fields or sorts:
+            hidden = "".join(f'<input type="hidden" name="{e(k)}" value="{e(v)}">' for k, v in rest.items() if k != "sort")
+            pick = "".join(f'<option value="{e(f["name"])}">{e(f["label"])}</option>' for f in fields)
+            how = ("".join(f'<option value="{e(f["name"])}"{" selected" if lst.sort and lst.sort[0] is f and not lst.sort[1] else ""}>'
+                           f'{e(f["label"])}, low to high</option>'
+                           f'<option value="-{e(f["name"])}"{" selected" if lst.sort and lst.sort[0] is f and lst.sort[1] else ""}>'
+                           f'{e(f["label"])}, high to low</option>' for f in sorts))
+            out.append(
+                f'<details class="addfilter"{" open" if lst.problems else ""}><summary>Filter and sort</summary>'
+                f'<form method="get" action="/records/{e(rtype)}" class="filters">{hidden}'
+                + (f'<label>Filter by <select name="add"><option value="">(none)</option>{pick}</select></label>'
+                   f'<label>is <input name="value" placeholder="open,review  !done  2026-01-01..  me  none" '
+                   f'aria-label="Value to filter by"></label>' if fields else "")
+                + (f'<label>Sort by <select name="sort"><option value="">(newest first)</option>{how}</select></label>'
+                   if sorts else "")
+                + '<button class="secondary">Apply</button></form></details>')
+        if lst.active:
+            out.append(
+                f'<form method="post" action="/me/filters" class="filters"><input type="hidden" name="type" value="{e(rtype)}">'
+                f'<input type="hidden" name="query" value="{e(listing.encode(lst.query()))}">'
+                f'<label>Save this list as <input name="name" maxlength="{listing.MAX_NAME}" required '
+                f'aria-label="Name of the saved filter"></label><button class="secondary">Save filter</button></form>')
+        if listing.saved(hub, me["id"]):
+            out.append('<p class="muted"><a href="/me/filters">Your saved filters</a></p>')
+        return "".join(out)
+
+    def page_saved_filters(self, req, error: str = "", done: str = ""):
+        me, hub = req["me"], self.hub
+        rows = listing.saved(hub, me["id"])
+        err = f'<div class="error" role="alert">{e(error)}</div>' if error else ""
+        ok = f'<div class="ok" role="status">{e(done)}</div>' if done else ""
+        items = []
+        for s in rows:
+            rt = hub.record_type(s["type"])
+            readable = rt is not None and self._may_read(me, rt.id)
+            href = self._list_href(s["type"], dict(urllib.parse.parse_qsl(s["query"])))
+            name = f'<a href="{e(href)}">{e(s["name"])}</a>' if readable else e(s["name"])
+            what = e(rt.plural if rt else s["type"]) + ("" if readable else " (you may not read these now)")
+            items.append(
+                f'<li class="card"><b>{name}</b> <span class="muted">{what}</span>'
+                f'<form method="post" action="/me/filters/{e(s["id"])}/rename" class="inline">'
+                f'<input name="name" value="{e(s["name"])}" maxlength="{listing.MAX_NAME}" aria-label="New name">'
+                f'<button class="secondary">Rename</button></form>'
+                f'<form method="post" action="/me/filters/{e(s["id"])}/delete" class="inline">'
+                f'<button class="secondary">Delete</button></form></li>')
+        body = (f'{ok}{err}<p>Up to {listing.MAX_SAVED} lists you filtered and sorted, kept for you only and shown in the '
+                f'sidebar. You have {len(rows)}. To keep one, filter a list and save it from there.</p>'
+                + (f'<ul class="plain">{"".join(items)}</ul>' if items else '<p class="muted">None saved yet.</p>'))
+        return self.layout(req, "Saved filters", body, crumbs=[("/records", "Records"), (None, "Saved filters")])
+
+    def post_filter_save(self, req):
+        from .server import Rendered
+        f = self.form(req)
+        rtype = str(f.get("type") or "")
+        query = dict(urllib.parse.parse_qsl(str(f.get("query") or "")))
+        try:
+            self.hub.save_filter(req["me"], f.get("name", ""), rtype, query)
+        except (Invalid, Denied, NotFound) as exc:
+            raise Rendered(422 if isinstance(exc, Invalid) else 403, self.page_saved_filters(req, error=str(exc))) from None
+        raise self._redirect(self._list_href(rtype, query))
+
+    def post_filter_change(self, req, fid, verb):
+        from .server import Rendered
+        f = self.form(req)
+        try:
+            if verb == "rename":
+                self.hub.rename_filter(req["me"], fid, f.get("name", ""))
+            else:
+                self.hub.delete_filter(req["me"], fid)
+        except (Invalid, NotFound) as exc:
+            raise Rendered(422, self.page_saved_filters(req, error=str(exc))) from None
+        return self.page_saved_filters(req, done="Renamed." if verb == "rename" else "Deleted.")
 
     def _linked_records(self, me, rtype, rt, ref) -> list[dict]:
         """Every record of ``rtype`` that points at ``ref`` and that the member may read, newest first."""
@@ -2209,6 +2334,22 @@ class RecordPages:
         self.hub.repin(req["me"], ref, str(form.get("field") or ""), str(form.get("target") or "") or None)
         raise self._redirect(self.record_href(ref))
 
+    def post_follow(self, req, rtype, rid, verb):
+        """Follow a record, or stop: a person who may read it is told when someone else moves, comments on or changes it
+        (``nova/following.py``). Back to the record."""
+        me, ref = req["me"], f"{rtype}/{rid}"
+        (self.hub.following.follow if verb == "follow" else self.hub.following.unfollow)(me, ref)
+        raise self._redirect(self.safe_back(self.form(req).get("_back")) or self.record_href(ref))
+
+    def follow_button(self, me, ref: str) -> str:
+        """The record page's Follow or Unfollow: a plain form (people only; agents never follow)."""
+        if me.get("kind") != "person":
+            return ""
+        on = self.hub.following.is_following(me, ref)
+        return (f'<form method="post" action="/records/{e(ref)}/{"unfollow" if on else "follow"}" class="inline">'
+                f'<button class="btn secondary" aria-pressed="{"true" if on else "false"}">'
+                f'{"Unfollow" if on else "Follow"}</button></form>')
+
     def post_override(self, req, rtype, rid):
         """Break the glass (``hub.break_glass``), then back to the record, now open, under the banner."""
         reason = str(self.form(req).get("reason") or "")
@@ -2324,7 +2465,8 @@ class RecordPages:
         refused = (f'<div class="flash error" role="alert">{self.refusal_html(error)}</div>'
                    if editing and error else "")
         is_page = rt.layout == "page"
-        edit_btn = (f'<a class="btn secondary" href="{url}/export" data-modal>Export</a>' if not editing else "") + (
+        edit_btn = (self.follow_button(me, ref) + f'<a class="btn secondary" href="{url}/export" data-modal>Export</a>'
+                    if not editing else "") + (
             f'<a class="btn primary" href="{url}?edit=1#edit" accesskey="e" aria-keyshortcuts="Alt+E">Edit</a>'
             if editable and not editing else "")
         if editable and not editing and rt.is_a("Booking") and schema.is_active(rt, rec):  # another time, member
@@ -2996,6 +3138,31 @@ class RecordPages:
             raise Rendered(code, page) from None
         raise self._redirect(back or f"{self.record_href(ref)}")
 
+    def post_place(self, req, rtype, rid):
+        """A row dragged to a place in a manual order (``Hub.place_record``): beside the records it was dropped
+        between (``after``, ``before``), in the section it was dropped in (``sections`` and ``section``). Refused,
+        it says why in the dialog over the page it was dragged on (``_back``), or at the top of the record's page."""
+        from .server import Rendered
+        me, hub = req["me"], self.hub
+        ref = f"{rtype}/{rid}"
+        if not hub.record_type(rtype):
+            raise Invalid(f"there is no record type {rtype}")
+        f = self.form(req)
+        back = self.safe_back(f.get("_back"))
+        try:
+            hub.place_record(me, ref, after=f.get("after") or None, before=f.get("before") or None,
+                             rank=f.get("rank") or None, sections=f.get("sections") if "sections" in f else None,
+                             section=f.get("section") or "", expected_version=f.get("_version") or None)
+        except (Denied, Invalid) as exc:
+            code = 409 if isinstance(exc, Conflict) else 403 if isinstance(exc, Denied) else 422
+            if back:  # from a list or board: why, in the dialog, the row back where it was
+                body = (f'<div data-modal-body><div class="flash error" role="alert">'
+                        f'{self.refusal_html(exc, "It was not placed: ")}</div><p><a class="btn secondary" '
+                        f'href="{e(back)}" data-modal-close>Back</a></p></div>')
+                raise Rendered(code, self.layout(req, "Not placed", body)) from None
+            raise Rendered(code, self.page_record({**req, "query": {}, "_work": {"error": exc}}, rtype, rid)) from None
+        raise self._redirect(back or self.record_href(ref))
+
     def post_attach(self, req, rtype, rid):
         """A file from the record page: kept in the hub, then put in the record's attachment field (a list field
         gets one more)."""
@@ -3106,7 +3273,7 @@ class RecordPages:
         below, in order), else one after another. ``live=False`` (the editor's preview): nothing in it moves records.
         ``ctx``: a view of one record over a period (``views.context``)."""
         from .. import views as viewmod
-        computed = viewmod.compute(self.hub, me, v, ctx)
+        computed = viewmod.compute(self.hub, me, v, ctx, viewmod.quick_chosen(req["query"], v) if live else None)
         if not any(w.get("grid") for w in computed):
             return "".join(self.view_widget(req, me, w, v.title, live=live) for w in computed)
         cells = []
@@ -3117,6 +3284,7 @@ class RecordPages:
 
     def view_widget(self, req, me, w, fallback: str = "", *, live: bool = True) -> str:
         """One computed widget (``views.compute``) as HTML."""
+        from .. import views as viewmod
         hub = self.hub
         head = f"<h2>{e(w['title'] or fallback)} <span class='badge'>{w['total']}</span></h2>"
         if w["note"]:
@@ -3134,6 +3302,11 @@ class RecordPages:
                 + "</li>" for d, r in w["tree"])
             return f"<div class='section'>{head}" + (f"<ul class='tree'>{items}</ul>" if items else
                                                      "<p class='muted'>Nothing yet.</p>") + "</div>"
+        if w["kind"] == "timeline":
+            from .timeline import draw
+            return (f"<div class='section'>{head}" + draw(
+                w["bars"], hub.engine.now().date(), title=w["title"] or fallback, href=self.record_href,
+                grouped=bool(w.get("group_by")), undated=w["undated"], cut=w["cut"], limit=w["limit"]) + "</div>")
         aside = f"<p class='muted dash-aside'>{e(w['aside'][0].upper() + w['aside'][1:])}.</p>" if w.get("aside") else ""
         if w["kind"] == "count":
             stat = w["stat"] if w.get("computed") else w["total"]
@@ -3141,6 +3314,9 @@ class RecordPages:
         if w["kind"] == "line":
             from .charts import line_chart
             return f"<div class='section'>{head}{line_chart(w['line'] or {}, w['title'] or fallback)}{aside}</div>"
+        if w["kind"] == "history":
+            from .charts import history_chart
+            return f"<div class='section'>{head}{history_chart(w.get('history') or {}, w['title'] or fallback)}{aside}</div>"
         if w["kind"] == "chart":
             texts = w.get("texts") or {}
             size = {k: abs(float(decimals.number(n) or 0)) for k, n in w["counts"].items()}
@@ -3150,28 +3326,27 @@ class RecordPages:
                            f"{e(str(texts.get(k, n)))}</td></tr>" for k, n in w["counts"].items())
             return (f"<div class='section'>{head}" + (f"<table class='chart'><tbody>{bars}</tbody></table>" if bars
                                                       else "<p class='muted'>Nothing yet.</p>") + aside + "</div>")
+        if w["kind"] == "board" and w.get("lanes_of"):  # lanes: one board for each value of a field, none last
+            return self._view_lanes(req, me, w, fallback, live=live)
         if w["kind"] == "board":
             groups, counts = w["groups"], w["counts"]
             moving = self._board_moves(me, w) if live else None
-            if moving:  # a board of a lifecycle: every state is a column, in the lifecycle's order
-                order = moving.states()
-                groups = {k: groups.get(k, []) for k in order + [k for k in groups if k not in order]}
-                counts = {k: counts.get(k, 0) for k in groups}
-            back = self.here(req)
             srt = hub.record_type(w["type"]) if w["source"] == "records" and w.get("type") else None
+            groups, counts = self._board_order(groups, counts, moving)
+            back = self.here(req)
             lifecycle = bool(srt and srt.lifecycle and w["group_by"] in (srt.lifecycle["path"],
                                                                          srt.lifecycle.get("field")))
             named = (lambda k: self._state_words(srt, k)) if lifecycle else (lambda k: self._group_words(srt, w, k))
-            cols = "".join(
-                f'<section class="col" data-col="{e(k)}" aria-label="{e(named(k))}"><header>'
-                f'<span class="col-name">{e(named(k))}</span>'
-                f'<span class="n">{counts[k]}</span></header>'
-                + "".join(self._view_tile(w, r, moving, back, me) for r in rows) + "</section>"
-                for k, rows in groups.items())
-            return (f"<div class='section'>{head}<div class='board'>{cols or '<p class=muted>Nothing yet.</p>'}"
-                    f"</div></div>")
+            placing = bool(live and w.get("rank") and srt and self._may_write(me, srt.id))  # in manual order
+            cols = "".join(self._board_column(c, named, w, moving, back, me, placing)
+                           for c in viewmod.board_columns(w.get("board_columns") or [], groups, counts))
+            ranked = (" data-ranked='" + e(json.dumps({"kind": "board", "rank": w["rank"]})) + "'") if placing else ""
+            return (f"<div class='section'>{head}{self._quick_chips(req, w)}<div class='board'{ranked}>"
+                    f"{cols or '<p class=muted>Nothing yet.</p>'}</div></div>")
         from ..views import shown_columns
         cols = shown_columns(w)  # its own, else what names each row (work: the step, its record, who holds it)
+        if w["kind"] == "list" and w.get("rank"):
+            return self._ranked_list(me, w, head, cols, live)
         if w["kind"] == "list":
             items = "".join(
                 f'<li>{self._view_cell(w, r, cols[0], True)}'
@@ -3187,6 +3362,131 @@ class RecordPages:
         return f"<div class='section'>{head}" + (
             f"<div class='tablewrap'><table><thead><tr>{heads}</tr></thead><tbody>{body}</tbody></table></div>"
             if w["rows"] else "<p class='muted'>Nothing yet.</p>") + "</div>"
+
+    def _board_order(self, groups: dict, counts: dict, moving) -> tuple[dict, dict]:
+        """A board of a lifecycle has a column for each state its cards can be in, in the lifecycle's order."""
+        if not moving:
+            return groups, counts
+        from .. import views as viewmod
+        order = viewmod.card_states(self.hub, moving, [r for rows in groups.values() for r in rows])
+        groups = {k: groups.get(k, []) for k in order + [k for k in groups if k not in order]}
+        return groups, {k: counts.get(k, 0) for k in groups}
+
+    def _board_column(self, c, named, w, moving, back, me, placing: bool = False) -> str:
+        """One column of a board (``views.board_columns``): its name, its count (with a limit: "4 of 3", and said to be
+        over it, never held to it: a card is still dragged in), its cards. A column holding several states is dropped
+        on as its first state the card may move to (``data-states``); "Other" is no place to drop. In manual order
+        (``placing``) the column is a place cards are dropped in, and its cards are in that order, whatever states
+        they are in."""
+        label = c["label"] or " / ".join(named(k) for k in c["states"])
+        wip, over = c["wip"], bool(c["wip"]) and c["n"] > c["wip"]
+        attrs = "" if c["other"] else f' data-col="{e(c["states"][0])}"'
+        if len(c["states"]) > 1 and not c["other"]:
+            attrs += f' data-states="{e(json.dumps(c["states"]))}"'
+        if wip:
+            attrs += f' data-wip="{wip}"'
+        n = (f'<span class="n{" over" if over else ""}" data-n="{c["n"]}">{c["n"]} of {wip}</span>'
+             f'<span class="over-note"{"" if over else " hidden"}>Over the limit</span>' if wip
+             else f'<span class="n">{c["n"]}</span>')
+        rows = c["rows"]
+        if placing:
+            attrs += " data-slot"
+            if len(c["states"]) > 1:  # one order over the states it holds (a rank is no one state's)
+                path = self.hub.record_type(w["type"]).field(w["rank"])["path"]
+                rows = sorted(rows, key=lambda r: (not (v := schema.first(r, path)), v or ""))
+        return (f'<section class="col{" over" if over else ""}"{attrs} aria-label="{e(label)}"><header>'
+                f'<span class="col-name">{e(label)}</span>{n}</header>'
+                + "".join(self._placeable(self._view_tile(w, r, moving, back, me), w, r) if placing
+                          else self._view_tile(w, r, moving, back, me) for r in rows) + "</section>")
+
+    def _view_lanes(self, req, me, w, fallback: str, *, live: bool) -> str:
+        """A board with lanes (``views._lanes``): the widget's own head, then each lane as the board it would be
+        alone, headed by its value. A card moves within the board it is on. The columns the widget names are in every
+        lane; a column's limit counts it across all the lanes and is said once, in a head above the lanes, not in
+        each."""
+        from .. import views as viewmod
+        srt = self.hub.record_type(w["type"]) if w["source"] == "records" and w.get("type") else None
+        spec = w.get("board_columns") or []
+        plain = [{**c, "wip": None} for c in spec]  # the limit is the head's: a lane shows only how many it holds
+        out = []
+        for k, cols in w["lanes_of"].items():
+            words = self._group_words(srt, {**w, "group_by": w["lanes"]}, k)
+            one = {**w, "lanes_of": None, "groups": cols, "counts": {c: len(v) for c, v in cols.items()},
+                   "title": words, "total": w["lane_counts"][k], "board_columns": plain, "quick": []}
+            html = self.view_widget(req, me, one, fallback, live=live).replace("<h2>", "<h3 class='lane-name'>", 1)
+            out.append(f"<section class='lane' aria-label='{e(words)}'>{html.replace('</h2>', '</h3>', 1)}</section>")
+        top = ""
+        if any(isinstance(c.get("wip"), int) and not isinstance(c["wip"], bool) and c["wip"] > 0 for c in spec):
+            moving = self._board_moves(me, w) if live else None
+            groups, counts = self._board_order(w["groups"], w["counts"], moving)
+            lifecycle = bool(srt and srt.lifecycle and w["group_by"] in (srt.lifecycle["path"],
+                                                                         srt.lifecycle.get("field")))
+            named = (lambda k: self._state_words(srt, k)) if lifecycle else (lambda k: self._group_words(srt, w, k))
+            heads = "".join(self._board_column({**c, "rows": []}, named, w, None, "", me)
+                            for c in viewmod.board_columns(spec, groups, counts))
+            top = f"<div class='board lane-head' aria-label='Column limits, over all rows'>{heads}</div>"
+        head = f"<h2>{e(w['title'] or fallback)} <span class='badge'>{w['total']}</span></h2>"
+        return (f"<div class='section'>{head}{self._quick_chips(req, w)}<div class='lanes'>{top}{''.join(out)}</div>"
+                f"</div>")
+
+    @staticmethod
+    def _placeable(html_: str, w, r) -> str:
+        """A row or card of a widget in manual order that its reader may place: dragged to a place (``assets.py``,
+        ``ranked``), by the record it is and the version the page drew."""
+        ref = f"{w['type']}/{r['id']}"
+        ver = str((r.get("meta") or {}).get("versionId", ""))
+        return re.sub(r"^<(a|div|li) ", lambda m: f'<{m.group(1)} data-place="{e(ref)}" data-version="{e(ver)}" '
+                                                  f'draggable="true" ', html_, count=1)
+
+    def _ranked_list(self, me, w, head: str, cols: list, live: bool) -> str:
+        """A list in manual order (``order = "rank"``), as it is split into sections when it says (``sections``): a
+        section for each record the field may point at, then one for the rows that point at none. Whoever may edit
+        the type drags a row to a place, and to another section, which sets the field with its place."""
+        rt = self.hub.record_type(w["type"])
+        may = bool(live and rt and self._may_write(me, rt.id))
+
+        def row(r) -> str:
+            li = (f'<li class="rank-row">{self._view_cell(w, r, cols[0], True)}'
+                  + "".join(f' <span class="muted">{keep_dates(self._cell_words(x))}</span>' for x in
+                            (w["value"](r, c["path"]) for c in cols[1:]) if x not in (None, ""))
+                  + "</li>")
+            return self._placeable(li, w, r) if may else li
+        split = w.get("split")
+        if split is None:
+            items = "".join(row(r) for r in w["rows"])
+            body = (f'<section class="rank-sec" data-slot><ul class="dash-list rank-items" data-items>{items}</ul>'
+                    f'</section>' if (items or may) else "<p class='muted'>Nothing yet.</p>")
+        else:
+            def sec(ref, title: str, rows: list) -> str:
+                label = f'<a href="{e(self.record_href(ref))}">{e(title)}</a>' if ref else e(title)
+                return (f'<section class="rank-sec" data-slot data-section="{e(ref or "")}" aria-label="{e(title)}">'
+                        f'<h3 class="rank-h">{label} <span class="badge">{len(rows)}</span></h3>'
+                        f'<ul class="dash-list rank-items" data-items>{"".join(row(r) for r in rows)}</ul></section>')
+            body = "".join(sec(x["ref"], x["title"], x["rows"]) for x in split["sections"]) \
+                + sec(None, split["label"], split["unsectioned"])
+        cfg = {"kind": "list", "rank": w["rank"], **({"sections": split["field"]} if split else {})}
+        hint = ("<p class='muted small'>Drag a row to a place"
+                + (" or into another section" if split else "") + ", or press Alt with the up or down arrow on one."
+                "</p>") if may else ""
+        return (f"<div class='section'>{head}{hint}<div class='ranked' data-ranked='{e(json.dumps(cfg))}'>{body}"
+                f"</div></div>")
+
+    def _quick_chips(self, req, w) -> str:
+        """A board's quick filters: a toggle chip each, the ones on kept in the address (``quick<n>=0,2``), so a
+        chip is a link, shared and kept by the page's address. Chips switched on combine with AND."""
+        if not w.get("quick"):
+            return ""
+        key, on, q = f"quick{w['place']}", w.get("quick_on") or [], dict(req["query"])
+        chips = []
+        for i, c in enumerate(w["quick"]):
+            now = sorted((set(on) ^ {i}))
+            q2 = {k: v for k, v in q.items() if k != key}
+            if now:
+                q2[key] = ",".join(str(x) for x in now)
+            href = req.get("shown", req["path"]) + (f"?{urllib.parse.urlencode(q2)}" if q2 else "")
+            chips.append(f'<a class="chip{" on" if i in on else ""}" href="{e(href)}" '
+                         f'aria-pressed="{"true" if i in on else "false"}" role="button">{e(c["label"])}</a>')
+        return f'<div class="filters quick" role="group" aria-label="Quick filters">{"".join(chips)}</div>'
 
     def _view_href(self, w, r) -> str:
         if w["source"] == "records":

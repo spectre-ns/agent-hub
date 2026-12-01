@@ -221,6 +221,25 @@ With `scope`, each record the scope names has a series of its own: an account's 
 on, and so are another account's. A numbered record keeps its scope. A number is then unique only within its scope,
 so it does not find a record alone; the record's key does.
 
+### Following a record
+
+A person follows a record with the Follow button on its page (and stops with Unfollow), and whoever comments on a
+record follows it, unless they chose already. A type says whose records people follow without asking:
+
+```toml
+followers = ["reporter", "assignee"]   # member fields: the people in them follow its records
+```
+
+Each entry is a member field (one person or a list). A type under another inherits it. Whoever is named follows until
+they press Unfollow; an agent never follows, even when a field names one.
+
+A move, a comment or a change by someone else tells each follower, once: a notice in their inbox, naming the record by
+its key (`REQ-12: 1 change`). A notice not yet acknowledged counts what happened since (`REQ-12: 3 changes`) instead of
+a new one each time; acknowledging it starts afresh. It never says what changed: not the values, the comment or the
+state moved to; whoever opens the record sees what they may read of it. Nobody is told of their own change, and
+whoever may no longer read the record is told nothing more. Nova sends no email for this: a connector that delivers the
+outbox is how email gets out.
+
 ### Words read from a file
 
 A text field may hold the words of an attachment field's file, read by Nova when the file is attached:
@@ -662,10 +681,10 @@ nav = true                    # in the sidebar
 roles = ["manager"]           # who sees it and may open it, by its address too; none: everyone (a policy owner always)
 
 [[widget]]
-kind = "line"                 # count, table, list, board, chart, line, tree, links
+kind = "line"                 # count, table, list, board, chart, line, history, tree, timeline, links
 type = "Order"
 measure = "sum(total)"        # sum, avg, min or max of a number; none: how many
-x = "placed_on:month"         # a date, by month, quarter or year
+x = "placed_on:month"         # a date, by day, week, month, quarter or year
 series = "customer.owner"     # a line for each (at most 8; the rest are Other)
 where = "record.status != 'void'"
 grid = { x = 0, y = 0, w = 12, h = 4 }
@@ -673,26 +692,82 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 
 | Key | Means |
 |---|---|
-| `kind` | `count` a number; `table`, `list`; `board` a column per value; `chart` a bar per value; `line` a number over time; `tree` an outline of a type with a parent; `links` places to go |
+| `kind` | `count` a number; `table`, `list`; `board` a column per value; `chart` a bar per value; `line` a number over time; `history` a count or total on each day of a window; `tree` an outline of a type with a parent; `timeline` records as bars over time; `links` places to go |
 | `source` | `records` (the default), `items`, `runs` or `signatures` |
 | `type` | the record type (for records: required; for sign-offs: those on that type, else on every type the reader may read) |
 | `where` | a condition over `record` (records) or `row` (the rest) |
 | `columns`, `sort`, `descending`, `limit` | a table's or list's columns, its order, and at most how many rows (25, up to 1000) |
-| `group_by` | a board's columns, a chart's bars |
+| `group_by` | a board's columns, a chart's bars, a timeline's bands |
+| `lanes` | a board only: a row of columns for each value of this field (as it is, not a date by month), the ones with no value last as "None". A card is dragged to the columns of its own row; the field is not the one that makes the columns |
+| `order` | `"rank"`, for a list or board of records: the order people gave them by dragging (see Manual order, below) |
+| `sections`, `unsectioned` | a list in manual order, split by a reference field, and the words for the last section (the rows that point at none) |
+| `start`, `end` | a timeline's two date fields (dates or times of the type): a bar runs from one to the other, both days included |
 | `measure` | `sum(path)`, `avg(path)`, `min(path)` or `max(path)` (min and max also of a date); on a number, a chart or a line; `sum(a - b)` a net of two |
 | `rows` | a table of the type (`"lines"`): a number, a chart or a line of records counts each of its rows once |
 | `x`, `series` | a line's date and what it draws a line for |
+| `days`, `window`, `stack`, `guide` | a history chart's days: the last `days` (up to 366), or `window = { from, to }`; `group_by` with `stack = true` piles its values up; `guide = true` draws a line from the total as the window opened to zero |
 | `workflow`, `role`, `status` | for work items and runs (work items are work: a notice, such as the one telling someone their work was moved, is listed only when `where` names `row.kind`) |
 | `links` | `[{ label, href }]` for `links` |
 | `grid` | `{ x, y, w, h }`; no two widgets overlap |
+| `column` | a board's own columns, `[[widget.column]]` with `label`, `states` (a list) and `wip` (see below) |
+| `quick` | `[[widget.quick]]`, each a `label` and a `where`: a board's quick filters (see below) |
 
 An unknown key is refused, with the nearest key it may mean.
 
-A path is a field's name or path. A computed widget may follow one reference to a field of the record it names
-(`customer.owner`, when `customer` is one reference to one type), and may group a date by `:month`, `:quarter` or
-`:year` (in Nova's time zone). A board groups by its records' own fields, unbucketed.
+A board of a lifecycle has a column for each state its cards can be in: the states of the workflow the type follows,
+those a person moves a record to by hand and the ones the cards are in (not every value the type's state field takes).
+`[[widget.column]]` names the columns instead:
 
-A number or a chart with a measure, a chart grouped by a date's month, quarter or year or by a field a reference
+```toml
+[[widget]]
+kind = "board"
+type = "Order"
+group_by = "status"
+[[widget.column]]
+label = "To do"
+states = ["new"]
+[[widget.column]]
+label = "Doing"
+states = ["packing", "shipping"]   # a column may hold several states; a card dropped on it goes to the first it may move to
+wip = 3                            # the most cards it should hold: a positive whole number
+```
+
+A card in a state no column names is under a last column, "Other" (not a place to drop a card on). A state is in one
+column, and a board grouped by a lifecycle or a choice names only states or values it has; any other board's columns
+are whatever its records hold. With `wip`, a column's header says how many of how many ("2 of 3"); over the limit it
+says "4 of 3" and "Over the limit", and the column is marked. The limit is said, never enforced: a card is still
+dragged into a full column. On a board with `lanes`, the columns are the same in every row, and a column's limit counts
+its cards over all the rows: it is said once, in a head above the rows ("5 of 3"), and each row says only how many it holds.
+
+**Manual order.** A string field with `rank = true` keeps a record's place in an order people arrange by dragging (a
+type has one; it is not required, and a record made without a place comes last; `show = false` keeps it off the
+pages). A list or board of records with `order = "rank"` shows its records in that order (those with no place last;
+`order` and `sort` are not both given), and whoever may edit the type drags a row, or a board's card within its
+column, to a place, or presses Alt with the up or down arrow on it. The drag posts to
+`POST /records/<Type>/<id>/place` (`after` and `before`: the records it was dropped between, by id; `rank`: the field;
+`_version`), which gives it a rank halfway between theirs, so only the dragged record changes, in one version that its
+History folds and words as "Placed". It is refused, in words, to someone who may not edit the type, for a type with no
+rank field, for neighbours that are no longer in that order, and when the version drawn is no longer the record's.
+
+`sections = "<field>"` (with `order = "rank"`, on a list) splits the list by a reference field: a section for each
+record the field may point at that the reader may read (one in a final state only while it has rows), then a last
+section for the rows that point at none, called what `unsectioned` says (the module's word: `"Backlog"`). Dropping a
+row in another section sends `sections` (the field) and `section` (the record, or empty for the last section) with its
+place, and the field is set in the same write. A view whose `order` names a type with no rank field, or whose
+`sections` field is not a reference to one record, is refused when it is saved, naming the type and the field.
+
+A path is a field's name or path. A computed widget may follow one reference to a field of the record it names
+(`customer.owner`, when `customer` is one reference to one type), and may group a date by `:day`, `:week` (from its
+Monday), `:month`, `:quarter` or `:year` (in Nova's time zone). A board groups by its records' own fields, unbucketed.
+
+A timeline (`kind = "timeline"`, `type`, `start`, `end`, optionally `group_by`, `where`, `limit` up to 500 by default) draws
+each record as a bar from its `start` date to its `end` date, in a band for each value of `group_by` (none: one band), with a
+line across for today, and each bar opens its record. A record with only one of the two dates is drawn as a point; a record
+with neither is not drawn, and a line under the chart counts them. It only shows: nothing on it moves a record. `start` and
+`end` must be date or time fields of the type, and `group_by` a field of its own records (not a date by month, nor one a
+reference reaches). In a view `of` a type it draws that record's related records, as every widget does.
+
+A number or a chart with a measure, a chart grouped by a date's day, week, month, quarter or year or by a field a reference
 reaches, every line, and every chart of sign-offs are worked out in the database, not counted from the rows a table
 would list: the numbers cover every record the reader may read, not the first thousand. A sum, minimum or maximum of a decimal is exact (three 0.10s are 0.30); an average is rounded to the
 field's places. A table's column (`lines.*.amount`) is summed in each record, then over the records; its average is
@@ -728,6 +803,74 @@ Lines changed"; `Hub.signed_covers`). A chart or line of sign-offs counts
 them (`group_by = "by"`, `x = "at:month"`). The newest 5000 are read, and a record withheld from the reader as a
 whole is left out, with a note saying how many.
 
+### A history chart
+
+A `history` widget shows how many records, or the sum of a measure, stood under a condition on each day of a window.
+On a day, a record is as its latest version at or before the end of that day (in Nova's time zone) left it, so a
+record that moved on, or was edited, counts as it was; the `where` is read of each record so (`today` is still now).
+
+```toml
+[[widget]]
+kind = "history"
+title = "Left to deliver"
+type = "Parcel"
+where = "record.status != 'delivered'"
+measure = "sum(weight)"       # sum of a number or decimal field, exact; left out: how many records
+window = { from = "of.starts", to = "of.ends" }   # in a view of a Shipment: the days its own dates give
+guide = true                  # a dashed line from the total as the window opened to zero on its last day
+
+[[widget]]
+kind = "history"
+title = "Where the parcels were"
+type = "Parcel"
+group_by = "status"           # a line per value (8 at most, the rest Other); a lifecycle's in its order
+stack = true                  # piled up, the last state at the bottom: a cumulative flow
+days = 30                     # the last 30 days, ending today
+```
+
+The window is `days = N` (1 to 366, ending today) or `window = { from, to }`, each a day (`2026-03-01`), `today`, or
+`of.<field>` (`record.<field>` says the same): a date or time field of the record a view is of, so a view of a
+Shipment draws the days from its `starts` to its `ends`. A day after today is left empty: a line stops, a guide goes on.
+The guide starts at the total that stood as the window opened. In a view of one record, a record counts on the days it
+is about that one (it leaves the chart on the day it is moved to another). With `via = "<field>"` (a reference of the
+records' type that points at the viewed type: a record of any type, not only a subject) it counts on the days that field,
+as that version of the record had it, named the viewed record; a record moved from one to another counts for each on
+its own days. A reader who may not read that field is told what they need. The reader sees what they may read: a field
+or a type they may not read says "needs access to …" in place of a chart, a value withheld is not added up, and a
+record withheld as a whole is left out, the widget saying how many.
+
+It reads at most 5,000 records and 50,000 changes of them, and covers at most 366 days; past any, it draws nothing and
+says so ("a history chart covers at most 366 days; this window is 1402", "a history chart reads at most 5,000 records,
+and 6,200 are about this one"). A view with no `of` refuses a window that reads `of.<field>`; a record with no such date
+says "the window needs this shipment's ends, and it has none". Its measure is `sum(field)` of the record's own
+number or decimal field. The graphical editor does not offer it in its palette: it is written in the view's text.
+### Quick filters on a board
+
+A board may offer quick filters: a chip above it for each, switched on and off with a click.
+
+```toml
+[[widget]]
+kind = "board"
+type = "Request"
+group_by = "status"
+
+[[widget.quick]]
+label = "Due this week"
+where = "record.due <= today + 7d"
+
+[[widget.quick]]
+label = "Urgent"
+where = "record.priority == 'urgent'"
+```
+
+A chip's `where` is a condition as a widget's own is (over `record`, `row` and `today`, and `me`: the reader's own id, so
+`record.assignee == me` is a "Mine" chip that is each reader's own). The chips switched on combine
+with AND, and with the widget's own `where`: the board shows the records every one of them holds for. Which are on is
+in the page's address (`/views/requests?quick1=0,1`: `quick` and the board's place among the view's widgets from 1,
+then the chips' places from 0), so a filtered board can be bookmarked and sent; the chips are plain links. A board has
+at most 8, each with a label of its own, and a condition naming a field its type does not have is refused when the view
+is proposed. What the reader may read does not change with a chip: a chip only keeps some of the records they already see.
+
 ### A view of one record, over a period
 
 A view may be of one record (`of`), a type work is about (a subject type), and may ask for a period (`period`):
@@ -755,6 +898,40 @@ its sign-offs are those on such records. In a `where`, `of` is the record as the
 date field. A view of one record shows records and sign-offs, not work items or runs, and it is in no sidebar
 (`nav = true` is refused). Opened for no record, each widget says to open it from one. Its tool (MCP) takes the
 record (`of`) and the days (`from`, `through`).
+
+### A view of a record of any type: `via`
+
+A view may be of a record of any type, not only one work is about. A widget of records says which field of them points
+at the viewed record (`via`), and lists the records whose reference field names it, read from the links index (by the
+record's own type or one above it):
+
+```toml
+id = "client-work"
+title = "Client work"
+of = "Client"                 # any type: a tab on each client's page
+
+[[widget]]
+kind = "board"                # every kind of records widget may say via: a board, a table, a count, a chart
+type = "Engagement"
+via = "client"                # a reference field of Engagement that points at a Client
+group_by = "status"
+```
+
+A widget without `via` still counts records about the viewed one (their `rel = "subject"` reference), so a view of a
+type work is about may mix the two; a view of any other type says `via` in every widget of records, and has no
+sign-offs to show. It is refused when `via` is on a widget of work items or runs, or in a view of no record; when the
+type has no such field; when the field is not a reference; and when the field does not point at the type the view is
+of. A field the reader may not read is not listed through: the widget says what it needs.
+
+### `me` in a view's condition
+
+In a view's `where`, `me` is the member looking at it, as their id, so one view is each reader's own:
+`where = "record.assignee == me"` (a view with `nav = true` is in each reader's sidebar). A member field holds that
+id. `me` has no fields (`me.name` is refused). A type's `[[check]]` and a workflow's conditions are refused if they
+say `me`: they are the same for whoever writes the record or whatever starts the run, so no one is reading.
+
+A reference in a condition (`record.client == 'Client/7f3a'`) is the record it names, however it is written: plainly,
+or with its display, in a list widget and in a number worked out in the database alike.
 
 ## Skills
 

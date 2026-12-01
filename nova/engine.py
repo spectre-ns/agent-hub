@@ -222,27 +222,36 @@ def act_record_update(engine, run, step, params, actor):
     if params.get("by_signature"):
         return _move_by_signature(engine, run, ref, rec, params)
     # increment: a list of fields, each up by one (a document's revision), or a table of field = amount (stock on hand
-    # up by what was received); decrement: a table, down by the amount. The amount is checked to be a number here,
-    # after its placeholder is filled: a move of "two boxes" fails the step rather than writing nonsense.
-    deltas: list[tuple[str, object]] = []
+    # up by what was received, hours logged: 1.5); decrement: a table, down by the amount. The amount is checked to be
+    # a number here, after its placeholder is filled: a move of "two boxes" fails the step rather than writing
+    # nonsense. A decimal (a decimal field's value, or its exact text, "1.50") is added exactly, never as a float;
+    # whole numbers and floats add as they always did.
+    deltas: list[tuple[str, object, int]] = []
     inc = params.get("increment") or []
     if isinstance(inc, list) and all(isinstance(x, str) for x in inc):
-        deltas += [(p, 1) for p in inc]
+        deltas += [(p, 1, 1) for p in inc]
     elif isinstance(inc, dict):
-        deltas += list(inc.items())
+        deltas += [(p, v, 1) for p, v in inc.items()]
     else:
         raise ValueError("record.update: increment is a list of field names or a table of field = amount")
     dec = params.get("decrement") or {}
     if not isinstance(dec, dict):
         raise ValueError("record.update: decrement is a table of field = amount")
-    deltas += [(p, -v if isinstance(v, (int, float)) and not isinstance(v, bool) else v) for p, v in dec.items()]
-    for path, by in deltas:
-        if isinstance(by, bool) or not isinstance(by, (int, float)):
+    deltas += [(p, v, -1) for p, v in dec.items()]
+    for path, by, sign in deltas:
+        if isinstance(by, bool) or not isinstance(by, (int, float, decimals.Decimal, str)):
             raise ValueError(f"record.update: the amount for {path} is not a number ({by!r})")
         cur = expr.lookup(rec, path)
-        if isinstance(cur, bool) or (cur is not None and not isinstance(cur, (int, float))):
+        if isinstance(cur, bool) or (cur is not None and not isinstance(cur, (int, float, decimals.Decimal))):
             raise ValueError(f"record.update: {path} is not a number")
-        params = {**params, "set": {**(params.get("set") or {}), path: (cur or 0) + by}}
+        if isinstance(by, (decimals.Decimal, str)) or isinstance(cur, decimals.Decimal):
+            try:
+                total = decimals.to_decimal(cur or 0) + sign * decimals.to_decimal(by)
+            except ValueError:
+                raise ValueError(f"record.update: the amount for {path} is not a number ({by!r})") from None
+        else:
+            total = (cur or 0) + sign * by
+        params = {**params, "set": {**(params.get("set") or {}), path: total}}
     params = _record_update_append(rec, params)
     sets = params.get("set") or {}
     if sets and all(_blank(v) and _blank(expr.lookup(rec, p)) for p, v in sets.items()):
@@ -1809,7 +1818,7 @@ class Engine:
             return self._end_wait(run, step, cause, {"waited_for": [], "woke_at": timer}, "step.done")
         waited = None
         if step.for_each:
-            items = self._render(step.for_each, live) or []
+            items = self._each_of(step, live) or []
             if not isinstance(items, list):
                 items = [items]
             waited = []
@@ -2200,8 +2209,26 @@ class Engine:
     def _ref_of(item):
         return item.get("reference") if isinstance(item, dict) and "reference" in item else item
 
+    def _each_of(self, step, live):
+        """What a step's ``for_each`` goes through: the list its placeholder names, or, for ``{{linked.<Type>.<field>}}``,
+        the references of the records of that type (its family) whose reference field names the run's record, at most
+        ``workflows.MAX_EACH`` of them (more is refused in words: the step goes through all or none)."""
+        named = wfmod.linked_each(step.for_each)
+        if not named:
+            return self._render(step.for_each, live)
+        tid, fname = named
+        ref = (live.get("run") or {}).get("record")
+        if not ref:
+            raise ValueError(f"for_each: {step.for_each} reads the records that name this run's record, and it has none")
+        found = self.hub._linked_for_check(ref, tid, fname, limit=wfmod.MAX_EACH)
+        if len(found) > wfmod.MAX_EACH:
+            rt = self.hub.record_type(tid)
+            raise ValueError(f"for_each: more than {wfmod.MAX_EACH} {(rt.plural if rt else tid).lower()} name {ref} "
+                             f"in {fname}; a step goes through {wfmod.MAX_EACH} records at most, so narrow them first")
+        return [f"{x['record']['resourceType']}/{x['record']['id']}" for x in found]
+
     def _for_each(self, run, step, fn, actor, live):
-        items = self._render(step.for_each, live)
+        items = self._each_of(step, live)
         if items is None or items == "":
             items = []
         if isinstance(items, (str, dict)) and self._ref_of(items):  # one reference: a list of one
@@ -2524,8 +2551,13 @@ class Engine:
                 m = self.hub.member(who)
             except Exception:  # noqa: BLE001
                 m = None
-            # a step with no role is that one person's own work (assign_to): theirs if they are an active person
-            if m and m["status"] == "active" and (step.role in m["roles"] if step.role else m["kind"] == "person"):
+            # a step with no role is that one person's own work (assign_to): theirs if they are an active person; one
+            # with a role goes to the member it names if they hold it, an agent only if it could take this work (a
+            # step for people only, or a decision a person signs, is never given to one): else it waits for the role
+            if m and m["status"] == "active" and (
+                    m["kind"] == "person" and (not step.role or step.role in m["roles"])
+                    or (step.role and m["kind"] == "agent"
+                        and self._agent_fits(m, step, self._agent_capability(step) or ""))):
                 assignee = m["id"]
         role, persons_only = step.role, bool(step.persons_only) or not step.role
         if run.get("record") and step.role and self.hub.restrictions.of_subject(
@@ -3027,29 +3059,41 @@ class Engine:
         ``eligibility`` that one run does not decide. The step is a task or a decision that is not for people only,
         not signed by a person, and (a decision) gives agents criteria; and an active agent with an active sponsor
         holds its role, may take on its risk, has its skill (or its prompt block's capability) and may read the
-        records the work reads. What a run adds (who did the work before, an earlier step's data, a directive of its
-        subject) may still keep an agent from one item of it. What the workflow's pages mark as work an agent may do."""
-        if step.kind not in ("task", "gate") or not step.agents_may or not step.role or step.assign_to:
-            return False  # no role: one person's own work (assign_to), which nobody takes in their place
+        records the work reads. A step that names its member (``assign_to``) is the same: an agent it names takes
+        the work when it fits so (``_route``); a step with no role is one person's own work, which no agent takes.
+        What a run adds (who did the work before, an earlier step's data, a directive of its subject) may still keep
+        an agent from one item of it. What the workflow's pages mark as work an agent may do."""
+        capability = self._agent_capability(step)
+        return bool(capability) and any(self._agent_fits(m, step, capability)
+                                        for m in self.hub.active_holders(step.role))
+
+    def _agent_capability(self, step) -> str | None:
+        """What an agent's profile must list to take this step's work (its skill, or its prompt block's capability),
+        or None when no agent may take the step whoever it is: not a task or decision, for people only, signed by a
+        person, a decision with no criteria for agents, or with no role (one person's own work, ``assign_to``)."""
+        if step.kind not in ("task", "gate") or not step.agents_may or not step.role:
+            return None
         if step.persons_only or (step.kind == "gate" and (step.signer == "person" or not step.agent_criteria)):
-            return False
-        capability = step.skill
+            return None
         if step.block:
             try:
-                capability = self.hub.block(step.block)[0].capability
+                return self.hub.block(step.block)[0].capability
             except Exception:  # noqa: BLE001 - a block not approved yet: no agent can be given it
-                return False
-        if not capability:
+                return None
+        return step.skill
+
+    def _agent_fits(self, m: dict, step, capability: str) -> bool:
+        """Whether this member is an agent that could take the step's work, as it stands now: it holds the role, its
+        risk is within what it may take on, its sponsor is active, it has the capability, and it may read the
+        records the work reads."""
+        if m["kind"] != "agent" or m.get("status") != "active" or step.role not in m["roles"]:
             return False
-        for m in self.hub.active_holders(step.role):
-            if m["kind"] != "agent" or RISK_ORDER[step.risk] > RISK_ORDER[m["profile"].get("max_risk", "low")]:
-                continue
-            sponsor = self.hub.db.members.get(m["sponsor"]) if m.get("sponsor") else None
-            if (sponsor and sponsor.get("status") == "active" and capability in m["profile"].get("skills", [])
+        if RISK_ORDER[step.risk] > RISK_ORDER[m["profile"].get("max_risk", "low")]:
+            return False
+        sponsor = self.hub.db.members.get(m["sponsor"]) if m.get("sponsor") else None
+        return bool(sponsor and sponsor.get("status") == "active" and capability in m["profile"].get("skills", [])
                     and all(self.hub.can(m, "reader", f"data_class:{c[7:]}") for c in step.context
-                            if c.startswith("record:"))):  # and it may read the records the work reads
-                return True
-        return False
+                            if c.startswith("record:")))  # and it may read the records the work reads
 
     def _holders(self, role: str) -> list[str]:
         return [s.split(":", 1)[1] for (_, _, s) in self.hub.authz.read(obj=f"role:{role}", relation="assignee")]

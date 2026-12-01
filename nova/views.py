@@ -8,7 +8,8 @@
     summary = "What the lab sent today"
 
     [[widget]]
-    kind = "count"                 # count | table | list | board | chart | tree (records of a type with a parent)
+    kind = "count"                 # count | table | list | board | chart | tree (records of a type with a parent) |
+                                   # timeline (records as bars over time)
     title = "Waiting for a physician"
     source = "items"               # items | runs | records
     workflow = "lab-result-review" # items and runs: of this workflow
@@ -31,10 +32,34 @@
                                            # ``today`` (the practice's date: ``record.due <= today + 7d``)
     columns = [{ label = "Test", path = "code.text" }, { label = "Value", path = "valueQuantity.value" }]
     group_by = "status"            # board and chart: one column or bar per value
+    lanes = "assignee"             # board: a row of columns for each value of this field (none last), as written
     sort = "valueQuantity.value"   # table and list: the field the rows are ordered by (else newest first)
     descending = true              # with sort: largest or latest first
+    order = "rank"                 # list and board of records: in the order people gave them by dragging (the type's
+                                   # field with rank = true; a record not yet placed comes last); a row is dragged to
+                                   # a place, by those who may edit it (``POST /records/<Type>/<id>/place``). A board
+                                   # keeps its cards in order within each column
+    sections = "sprint"            # a list with order: split by a reference field, a section for each record it may
+                                   # point at (those not in a final state, or with rows), and a last one for rows
+                                   # that point at none; dropping a row into another sets the field with its place
+    unsectioned = "Backlog"        # with sections: what that last section is called
     limit = 25
     grid = { x = 0, y = 2, w = 8, h = 4 }  # where it sits on a 12-column grid (x, w: columns; y, h: rows)
+
+    [[widget]]
+    kind = "board"
+    type = "Task"
+    group_by = "status"            # a board's columns are the states of the workflows its cards follow (``card_states``)
+    [[widget.column]]              # optional: name the columns yourself (else one for each state, in the lifecycle's order)
+    label = "Doing"                #   what the column is called (else its state, or its states, in words)
+    states = ["in-progress", "in-review"]   # the states whose cards it holds; none in two columns
+    wip = 3                        #   optional: the most cards it should hold, a positive whole number. Said, never
+                                   #   enforced: the header reads "4 of 3" and marks the column over, and a card is
+                                   #   still dragged in. A card in a state no column names is under "Other"
+    [[widget.quick]]               # optional: a toggle chip above the board for each; the chips switched on combine
+    label = "Due this week"        #   with AND (and with the widget's own where), and which are on is in the address
+    where = "record.due <= today + 7d"   #   (/views/<id>?quick1=0,2: the widget's place in the view, the chips' places);
+                                   #   a condition as a widget's where reads (at most 8 chips)
 
     [[widget]]
     kind = "links"                 # links: places to go, not records
@@ -62,6 +87,19 @@
     source = "signatures"          # sign-offs: who signed what, and when (type: of that type; else of every type
     columns = ["at", "by", "meaning", "record", "current"]  # they read); a condition reads ``row``
 
+A timeline draws each record as a bar from one date field to another, in rows grouped by a field, with a line for
+today across it. It only shows: nothing on it moves a record, and each bar opens its record::
+
+    [[widget]]
+    kind = "timeline"
+    type = "Release"
+    start = "starts_on"            # a date or time field of the type: where the bar begins
+    end = "ships_on"               # a date or time field of the type: where it ends
+    group_by = "team"              # a field of its own records, one band of bars for each value (left out: one band)
+    where = "record.status != 'dropped'"   # a record with one of the two dates is drawn as a point; one with neither is
+                                   # not drawn, and is counted in a line under the chart
+    limit = 500                    # the most bars drawn (the rest are counted, not drawn)
+
 A view may be of one record (``of``), over a period: it opens as a tab on that record's page, or at
 ``/views/<id>?of=Client/7f3a&from=2026-01-01&through=2026-03-31``, and is in no sidebar::
 
@@ -78,8 +116,37 @@ A view may be of one record (``of``), over a period: it opens as a tab on that r
 
 A view of one record shows records and sign-offs, never work items or runs.
 
+A view may be of a record of any type, not only one work is about: a widget of records says which field of them points
+at it (``via``), and lists the records whose reference field names the viewed one (read from the links index, by the
+record's own type or one above it). It works for every kind of records widget, a board too::
+
+    id = "client-work"
+    of = "Client"                  # any type: the page of one client has a tab for it
+
+    [[widget]]
+    kind = "board"
+    type = "Engagement"            # the records listed ...
+    via = "client"                 # ... whose client is the one the view is of (a reference field of Engagement
+    group_by = "status"            #   that points at a Client)
+
+``me`` in a view's condition is the member looking at it, as their id (``record.assignee == me``), so one view is
+each reader's own. A check or a workflow's condition that says ``me`` is refused: no one is reading there.
+
+A history chart is how many records, or a total, stood under a condition on each day of a window, read from each
+record's versions (``nova/views_history.py``)::
+
+    [[widget]]
+    kind = "history"               # history: how many records, or a total, stood under a condition on each day
+    type = "Parcel"                # of a window, from each record's versions (``nova/views_history.py``)
+    where = "record.status != 'delivered'"
+    measure = "sum(weight)"        # sum of a number or decimal field; none: how many
+    group_by = "status"            # optional: a band or line per value; with stack = true, piled up (cumulative flow)
+    days = 30                      # the last 30 days (1 to 366), or window = { from = "of.starts", to = "of.ends" }:
+                                   # a day, today, or a date of the record a view is of
+    guide = true                   # a dashed line from what stood as the window opened down to zero on its last day
+
 A path (``group_by``, ``x``, ``series``, ``measure``) is a field by its name or path, or one reference followed to a
-field of the record it names (``customer.owner``). A date or time grouped by ``:month``, ``:quarter`` or ``:year``
+field of the record it names (``customer.owner``). A date or time grouped by ``:day``, ``:week`` (Monday to Sunday), ``:month``, ``:quarter`` or ``:year``
 (``group_by = "placed_on:quarter"``), a reference followed, a measure, a series or a line are worked out in the
 database (``nova/views_query.py`` says how, and what they may hold); a board groups by a field of its own
 records as they are.
@@ -109,7 +176,7 @@ from .workflows import DefinitionError
 from . import decimals
 
 ID = re.compile(r"[a-z][a-z0-9\-]*")
-WIDGETS = ("count", "table", "list", "board", "chart", "line", "tree", "links")
+WIDGETS = ("count", "table", "list", "board", "chart", "line", "history", "tree", "timeline", "links")
 SOURCES = ("items", "runs", "records", "signatures")
 ITEM_STATUS = ("open", "claimed", "held", "done", "cancelled")
 RUN_STATUS = ("running", "completed", "cancelled")
@@ -128,13 +195,20 @@ KINDS = {
     "list": {"label": "List", "about": "A short list: each row's first column, the others beside it",
              "sources": SOURCES, "options": ["filter", "columns", "sort", "limit"], "size": [6, 4]},
     "board": {"label": "Board", "about": "A column per value, with a card per row", "sources": ("items", "runs", "records"),
-              "options": ["filter", "group_by", "columns", "limit"], "size": [12, 5]},
+              "options": ["filter", "group_by", "lanes", "columns", "limit"], "size": [12, 5]},
     "chart": {"label": "Bar chart", "about": "How many rows have each value, or a total for each", "sources": SOURCES,
               "options": ["filter", "rows", "group_by", "measure"], "size": [6, 4]},
     "line": {"label": "Line chart", "about": "A number by month, quarter or year", "sources": ("records", "signatures"),
              "options": ["filter", "rows", "measure", "x", "series"], "size": [12, 4]},
+    # worked out in nova/views_history.py; its window (days, window) is written in the view's text, so the editor's
+    # palette does not offer it (a view that has one opens in the editor and keeps its keys)
+    "history": {"label": "History chart", "about": "How many records, or a total, stood under a condition on each "
+                "day of a window", "sources": ("records",), "options": ["filter", "measure", "group_by"],
+                "size": [12, 4], "palette": False},
     "tree": {"label": "Tree", "about": "Records of a type with a parent, as an outline", "sources": ("records",),
              "options": ["filter", "columns", "limit"], "size": [6, 5]},
+    "timeline": {"label": "Timeline", "about": "Records as bars from one date to another, in bands, with a line for today",
+                 "sources": ("records",), "options": ["filter", "group_by", "start", "end", "limit"], "size": [12, 5]},
     "links": {"label": "Links", "about": "Places to go: other views, lists, pages", "sources": (),
               "options": ["links"], "size": [4, 3]},
 }
@@ -267,11 +341,20 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
                 problems.append(f"{where}: status {s!r} is not one of {', '.join(allowed)}")
     if w.get("where"):
         try:
-            expr.check(w["where"])
+            expr.check(w["where"], reader=True)
             if not w.get("rows") and any(p == "it" or p.startswith("it.") for p in expr.paths(w["where"])):
                 problems.append(f"{where}: where: it is a row of the table rows names, and this widget counts no rows")
         except expr.ExprError as exc:
             problems.append(f"{where}: where: {exc}")
+    via = w.get("via")
+    if via is not None and (not isinstance(via, str) or not via.strip()):
+        problems.append(f"{where}: via is the name of the field of the records that points at the record the view is "
+                        f"of (via = \"client\")")
+        via = None
+    elif via is not None and src != "records":
+        problems.append(f"{where}: via is for a widget of records: it lists the records whose field points at the "
+                        f"record the view is of")
+        via = None
     rows = w.get("rows")
     if rows is not None and (not isinstance(rows, str) or not rows):
         problems.append(f"{where}: rows is the name of one of the type's tables (lines): each row is counted once")
@@ -280,7 +363,17 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
         problems.append(f"{where}: rows is for a number, a bar chart or a line chart of records")
     if kind in ("board", "chart") and not w.get("group_by"):
         problems.append(f"{where}: a {kind} needs group_by: the path whose values make its columns")
+    problems += _timeline_problems(w, kind, where)
     problems += _numbers_problems(w, kind, src, where)
+    problems += _lanes_problems(w, kind, where)
+    order, sections, unsectioned = _order_problems(w, kind, src, where, problems)
+    if kind == "history":
+        from .views_history import window_problems
+        problems += window_problems(w, where)
+    else:
+        for k in ("days", "window", "stack", "guide"):
+            if w.get(k) is not None:
+                problems.append(f"{where}: {k} is for a history chart")
     cols = []
     for c in w.get("columns", []) or []:
         if isinstance(c, str):
@@ -304,16 +397,197 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
         problems.append(f"{where}: sort is the path of the field the rows are ordered by")
         sort = None
     try:
-        limit = int(w.get("limit", 500 if kind == "tree" else 25))
+        limit = int(w.get("limit", 500 if kind in ("tree", "timeline") else 25))
     except (TypeError, ValueError):
         problems.append(f"{where}: limit is a whole number")
         limit = 25
     grid = _grid(w.get("grid"), where, problems)
+    own_columns = _board_columns(w.get("column"), kind, where, problems)
+    quick = _quick(w.get("quick"), kind, where, problems)
     return ({"kind": kind, "source": src, "title": str(w.get("title", "")), "type": w.get("type"),
              "workflow": w.get("workflow"), "status": status, "role": w.get("role"), "where": w.get("where"),
-             "columns": cols, "group_by": w.get("group_by"), "sort": sort, "descending": bool(w.get("descending")),
-             "limit": limit, "links": links, "grid": grid, "measure": w.get("measure"), "x": w.get("x"),
-             "series": w.get("series"), "rows_of": rows}, problems)
+             "via": via.strip() if via else None, "columns": cols, "group_by": w.get("group_by"), "sort": sort,
+             "descending": bool(w.get("descending")), "limit": limit, "links": links, "grid": grid,
+             "measure": w.get("measure"), "x": w.get("x"), "series": w.get("series"), "rows_of": rows,
+             "lanes": w.get("lanes") if isinstance(w.get("lanes"), str) else None,
+             "board_columns": own_columns, "order": order, "sections": sections,
+             "unsectioned": unsectioned, "quick": quick, "days": w.get("days"), "window": w.get("window"),
+             "stack": bool(w.get("stack")), "guide": bool(w.get("guide")),
+             "start": w.get("start"), "end": w.get("end")}, problems)
+
+
+def _board_columns(raw, kind: str, where: str, problems: list[str]) -> list[dict]:
+    """A board's own columns (``[[widget.column]]``) as written: a label, the states it holds and its limit. Which
+    states there are, that none is in two columns and that a limit is a positive whole number are
+    ``catalog.check_view``'s, which knows the type."""
+    if raw is None:
+        return []
+    if kind != "board":
+        problems.append(f"{where}: column is for a board: its columns, each holding some states")
+        return []
+    if not isinstance(raw, list) or not raw or not all(isinstance(c, dict) for c in raw):
+        problems.append(f"{where}: column is a list of tables ([[widget.column]]), each with label, states and wip")
+        return []
+    out = []
+    for i, c in enumerate(raw):
+        named = f"{where}: column {c['label']!r}" if isinstance(c.get("label"), str) and c["label"] else \
+            f"{where}: column {i + 1}"
+        for k in c:
+            if k not in ("label", "states", "wip"):
+                problems.append(f"{named}: a column has no key {k!r} (its keys: label, states, wip)")
+        states = c.get("states")
+        if not isinstance(states, list) or not states or not all(isinstance(x, str) and x for x in states):
+            problems.append(f"{named}: states is a list of the states it holds, like [\"in-progress\"]")
+            states = []
+        if c.get("label") is not None and not isinstance(c["label"], str):
+            problems.append(f"{named}: label is text")
+        out.append({"label": c["label"] if isinstance(c.get("label"), str) else "", "states": list(states),
+                    "wip": c.get("wip")})
+    return out
+
+
+def card_states(hub, rt, cards) -> list[str]:
+    """The states a board's ``cards`` (records of ``rt``) can be in or be moved to, in the lifecycle's order: those
+    of the workflow the type follows, those a person moves a record to by hand, and the ones the cards are in; not
+    every value the state field takes (a value only the type lists, which nothing moves a record to). A type with
+    no workflow gives every state of its lifecycle. The one place that says it: when a record follows a workflow of
+    its own (``Hub.type_for``) it is read here, so a board shows the states of the workflows its cards follow."""
+    order = rt.states()
+    wf = hub._own_workflow(rt) if getattr(rt, "workflow", None) else None
+    if wf is None:
+        return order
+    lc = rt.lifecycle
+    keep = {st["id"] for st in wf.shape["states"]}
+    keep |= {t["to"] for t in lc.get("transition") or [] if t.get("by") != "workflow" and not t.get("abandon")}
+    keep |= {str(v) for v in (_value(r, lc["path"]) for r in cards) if v}
+    return [s for s in order if s in keep]
+
+
+def board_columns(spec: list[dict], groups: dict, counts: dict) -> list[dict]:
+    """The columns of a board: ``{"label", "states", "wip", "rows", "n", "other"}``. Without ``spec`` one for each
+    group, as ``groups`` gives them (label "": named by its state). With it, those the widget names, in its order,
+    each holding the cards of its states (``n``: how many, as ``counts`` has them, which a limit on the cards shown
+    does not cut), and a last "Other" for the cards in a state none names (a column of nothing is left out)."""
+    if not spec:
+        return [{"label": "", "states": [k], "wip": None, "rows": rows, "n": counts.get(k, len(rows)), "other": False}
+                for k, rows in groups.items()]
+    cols = [{"label": c["label"], "states": c["states"],
+             "wip": c["wip"] if isinstance(c.get("wip"), int) and not isinstance(c["wip"], bool) and c["wip"] > 0
+             else None,
+             "rows": [r for s in c["states"] for r in groups.get(s, [])],
+             "n": sum(counts.get(s, len(groups.get(s, []))) for s in c["states"]), "other": False} for c in spec]
+    named = {s for c in spec for s in c["states"]}
+    rest = [k for k, rows in groups.items() if k not in named and (rows or counts.get(k))]
+    if rest:
+        cols.append({"label": "Other", "states": rest, "wip": None, "rows": [r for k in rest for r in groups[k]],
+                     "n": sum(counts.get(k, len(groups[k])) for k in rest), "other": True})
+    return cols
+
+
+def _lanes_problems(w: dict, kind: str, where: str) -> list[str]:
+    """What is wrong with a board's ``lanes`` as written: it is the path of a field as it is, other than the one
+    that makes its columns (``catalog.check_view`` resolves it against the type)."""
+    lanes = w.get("lanes")
+    if lanes is None:
+        return []
+    if kind != "board":
+        return [f"{where}: lanes is for a board: a row of columns for each value of a field"]
+    if not isinstance(lanes, str) or not lanes.strip():
+        return [f"{where}: lanes is the path of the field that makes a row of columns for each of its values"]
+    if ":" in lanes:
+        return [f"{where}: lanes: a board has a row for each value of a field as it is, not a date by "
+                f"{lanes.partition(':')[2]}"]
+    if lanes == w.get("group_by"):
+        return [f"{where}: lanes: the rows and the columns are both {lanes!r}; choose another field for the rows"]
+    return []
+
+
+def _order_problems(w: dict, kind: str, src, where: str, problems: list[str]) -> tuple:
+    """A widget's manual order and sections, as written: ``order = "rank"`` for a list or board of records,
+    ``sections = "<field>"`` and ``unsectioned = "<label>"`` for a list in that order (``catalog.check_view``
+    resolves the fields against the type). Returns (order, sections, unsectioned), each None when not given or
+    wrong."""
+    order, sections, unsectioned = w.get("order"), w.get("sections"), w.get("unsectioned")
+    if order is not None and order != "rank":
+        problems.append(f"{where}: order is \"rank\": the order people gave the records by dragging them")
+        order = None
+    elif order is not None and (kind not in ("list", "board") or src != "records"):
+        problems.append(f"{where}: order is for a list or a board of records")
+        order = None
+    if order and w.get("sort"):
+        problems.append(f"{where}: a widget in manual order (order) is not also sorted (sort): give one")
+    if sections is not None and (not isinstance(sections, str) or not sections):
+        problems.append(f"{where}: sections is the name of a reference field: a section for each record it points at")
+        sections = None
+    elif sections is not None and (kind != "list" or src != "records"):
+        problems.append(f"{where}: sections is for a list of records")
+        sections = None
+    elif sections is not None and not order:
+        problems.append(f"{where}: sections are for a list in manual order: say order = \"rank\" too")
+    if unsectioned is not None and (not isinstance(unsectioned, str) or not unsectioned.strip()
+                                    or len(unsectioned) > 60):
+        problems.append(f"{where}: unsectioned is the words for the section of rows that point at none, "
+                        f"e.g. \"Backlog\" (at most 60 characters)")
+        unsectioned = None
+    elif unsectioned is not None and not sections:
+        problems.append(f"{where}: unsectioned names the last section of a list split by sections: say sections too")
+        unsectioned = None
+    return order, sections, unsectioned.strip() if unsectioned else None
+
+
+MAX_QUICK = 8  # quick filters on one board
+
+
+def _quick(raw, kind: str, where: str, problems: list[str]) -> list[dict]:
+    """A board's quick filters (``[[widget.quick]]``): each a ``label`` and a ``where``, as written, checked as a
+    widget's own ``where`` is (``catalog.check_view`` resolves its paths against the type)."""
+    if raw is None:
+        return []
+    if kind != "board":
+        problems.append(f"{where}: quick filters are for a board ([[widget.quick]] is the chips above it)")
+        return []
+    if not isinstance(raw, list) or not all(isinstance(q, dict) for q in raw):
+        problems.append(f"{where}: quick is a list of tables, each with a label and a where ([[widget.quick]])")
+        return []
+    if len(raw) > MAX_QUICK:
+        problems.append(f"{where}: a board has at most {MAX_QUICK} quick filters")
+    out, seen = [], set()
+    for i, q in enumerate(raw[:MAX_QUICK], 1):
+        label, cond = q.get("label"), q.get("where")
+        say = f"{where}: quick filter {i}"
+        for k in q:
+            if k not in ("label", "where"):
+                problems.append(f"{say}: a quick filter has no key {k!r} (its keys: label, where)")
+        if not isinstance(label, str) or not label.strip():
+            problems.append(f"{say}: give it a label, the words on its chip")
+        elif label.strip() in seen:
+            problems.append(f"{say}: another quick filter is labelled {label.strip()!r}; each chip needs its own words")
+        if not isinstance(cond, str) or not cond.strip():
+            problems.append(f"{say}: give it a where, the condition it keeps as a widget's own where reads")
+            continue
+        try:
+            expr.check(cond, reader=True)  # a chip is read for whoever looks at the board: it may say ``me``
+            if any(p == "it" or p.startswith("it.") for p in expr.paths(cond)):
+                problems.append(f"{say}: where: it is a row of a table, and a board counts no rows")
+        except expr.ExprError as exc:
+            problems.append(f"{say}: where: {exc}")
+        if isinstance(label, str) and label.strip():
+            seen.add(label.strip())
+            out.append({"label": label.strip(), "where": cond.strip()})
+    return out
+
+
+def _timeline_problems(w: dict, kind: str, where: str) -> list[str]:
+    """What is wrong with a timeline's ``start`` and ``end``, as written (``catalog.check_view`` resolves them against
+    the type), and with those keys on any other kind."""
+    out = []
+    for k in ("start", "end"):
+        if kind != "timeline":
+            if w.get(k) is not None:
+                out.append(f"{where}: {k} is for a timeline")
+        elif not isinstance(w.get(k), str) or not w[k]:
+            out.append(f"{where}: a timeline needs {k}: the date field its bars {'begin' if k == 'start' else 'end'} at")
+    return out
 
 
 def _numbers_problems(w: dict, kind: str, src, where: str) -> list[str]:
@@ -327,18 +601,20 @@ def _numbers_problems(w: dict, kind: str, src, where: str) -> list[str]:
     if out:
         return out
     if w.get("measure"):
-        if kind not in MEASURE_KINDS:
-            out.append(f"{where}: measure is for a number, a bar chart or a line chart")
+        if kind not in MEASURE_KINDS + ("history",):
+            out.append(f"{where}: measure is for a number, a bar chart or a line chart (or a history chart)")
         elif src != "records":
             out.append(f"{where}: measure reads the fields of records (a sign-off, a work item or a run is counted)")
         else:
             try:
-                parse_measure(w["measure"])
+                fn, body = parse_measure(w["measure"])
+                if kind == "history" and (fn != "sum" or len(views_query.measure_paths(body)) != 1):
+                    out.append(f"{where}: measure: a history chart adds up one field: sum(weight)")
             except ValueError as exc:
                 out.append(f"{where}: {exc}")
     if kind == "line":
         if not w.get("x"):
-            out.append(f"{where}: a line chart needs x: a date or time by month, quarter or year (issued_on:month)")
+            out.append(f"{where}: a line chart needs x: a date or time by month, quarter or year, or by day or week (issued_on:month)")
         if w.get("group_by"):
             out.append(f"{where}: a line chart has no group_by: its x is the date, and series a line per value")
     else:
@@ -354,11 +630,13 @@ def _numbers_problems(w: dict, kind: str, src, where: str) -> list[str]:
             out.append(f"{where}: {k}: {exc}")
             continue
         if k == "x" and not bucket:
-            out.append(f"{where}: x is a date or time by month, quarter or year ({w[k]}:month)")
+            out.append(f"{where}: x is a date or time by month, quarter or year, or by day or week ({w[k]}:month)")
         if k == "series" and bucket:
             out.append(f"{where}: series is a line per value: a date by {bucket} is the x axis")
-        if k == "group_by" and bucket and (kind == "board" or src not in ("records", "signatures")):
-            out.append(f"{where}: group_by: a board groups by a field as it is; a date by {bucket} is for a number, "
+        if k == "group_by" and bucket and kind == "history":
+            out.append(f"{where}: group_by: a history chart groups by a field's value; a date by {bucket} is not one")
+        elif k == "group_by" and bucket and (kind in ("board", "timeline") or src not in ("records", "signatures")):
+            out.append(f"{where}: group_by: a {'timeline' if kind == 'timeline' else 'board'} groups by a field as it is; a date by {bucket} is for a number, "
                        f"a bar chart or a line chart of records or sign-offs")
     return out
 
@@ -414,10 +692,22 @@ def _scope_problems(widgets: list[dict], of: str | None, period: bool) -> list[s
         if of and w["source"] in ("items", "runs"):
             out.append(f"{where}: a view of one {of} shows records and sign-offs about it, not work items or runs")
         try:
-            read = expr.paths(w["where"]) if w.get("where") else []
+            read = [p for c in [w.get("where"), *[q["where"] for q in w.get("quick") or []]] if c
+                    for p in expr.paths(c)]
         except expr.ExprError:
             continue  # said already
+        if w["kind"] == "history" and not of:
+            from .views_history import reads_of
+            if reads_of(w):
+                out.append(f"{where}: window: of.<field> is a date of the record a view is of, and this view is of "
+                           f"none (say of = the type)")
         roots = {p.split(".")[0] for p in read}
+        if any(p.startswith("me.") for p in read):
+            out.append(f"{where}: where: me is the member looking at the view, as their id (record.assignee == me): "
+                       f"it has no fields")
+        if w.get("via") and not of:
+            out.append(f"{where}: via: this view is of no record, and via names the field that points at the one it "
+                       f"is of (say of = the type)")
         if "of" in roots and not of:
             out.append(f"{where}: where: of is the record a view is of, and this view is of none (say of = the type)")
         if "period" in roots and not period:
@@ -447,8 +737,9 @@ def placed(widgets: list[dict]) -> list[dict]:
 
 # ============================================================================================ the editor's document
 TOP = ("id", "title", "summary", "of", "period", "nav", "roles")
-WIDGET_KEYS = ("kind", "title", "source", "type", "workflow", "role", "status", "where", "rows", "measure", "x",
-               "series", "columns", "group_by", "sort", "descending", "limit", "links", "grid")
+WIDGET_KEYS = ("kind", "title", "source", "type", "via", "workflow", "role", "status", "where", "rows", "measure", "x",
+               "series", "columns", "group_by", "lanes", "stack", "days", "window", "guide", "sort", "descending", "limit",
+               "links", "grid", "column", "order", "sections", "unsectioned", "quick", "start", "end")
 _BARE = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -533,12 +824,12 @@ def to_toml(doc: dict) -> str:
         kind = w.get("kind", "table")
         for k in WIDGET_KEYS + tuple(x for x in w if x not in WIDGET_KEYS):
             v = w.get(k)
-            if v is None or v == "" or v == [] or (k == "descending" and not v):
+            if v is None or v == "" or v == [] or (k in ("descending", "stack", "guide") and not v):
                 continue
             if k == "source" and (v == "records" or kind == "links"):
                 continue
             if kind == "links" and k in ("type", "workflow", "role", "status", "where", "rows", "measure", "x",
-                                         "series", "columns", "group_by", "sort", "descending", "limit"):
+                                         "series", "columns", "group_by", "lanes", "sort", "descending", "limit", "quick", "start", "end"):
                 continue
             if k == "columns":  # a column with no label of its own is just its path
                 v = [c["path"] if isinstance(c, dict) and set(c) == {"path"} or
@@ -893,7 +1184,9 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
     if w["source"] == "records":
         if not hub.may_read(member, w["type"]):
             return [], f"needs access to {hub.class_of(w['type'])} records"
-        if (ctx or {}).get("about"):  # its subject named by its own type or one above it: each a search
+        if w.get("via"):  # the records whose field names the one the view is of
+            rows, note = views_query.via_rows(hub, member, w, ctx)
+        elif (ctx or {}).get("about"):  # its subject named by its own type or one above it: each a search
             rows = [r for ref in ctx["about"] for r in hub.search_records(member, w["type"], limit=None, subject=ref)]
         else:
             rows = hub.search_records(member, w["type"], limit=None)  # a filter sees only what the member sees
@@ -937,7 +1230,8 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
             from .web.holder import holder  # who holds it, as every page says it
             row = {**it, "workflow": run["workflow_id"], "run_title": hub.run_title(member, run), "record": run["record"],
                    "held_by": holder(it)["member"], "work": hub.engine.what(it)}
-            if w["where"] and not expr.holds(w["where"], {"row": row, "today": hub.engine.now().date().isoformat()}):
+            if w["where"] and not expr.holds(w["where"], {"row": row, "today": hub.engine.now().date().isoformat(),
+                                                          **scope(ctx)}):
                 continue
             rows.append(row)
         if hidden:
@@ -949,8 +1243,34 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
     rows = [{**{k: r[k] for k in ("id", "workflow_id", "version", "record", "status", "started_by", "created_at")},
              "title": hub.run_title(member, r)} for r in runs]
     today = hub.engine.now().date().isoformat()
-    rows = [r for r in rows if not w["where"] or expr.holds(w["where"], {"row": r, "today": today})]
+    rows = [r for r in rows if not w["where"] or expr.holds(w["where"], {"row": r, "today": today, **scope(ctx)})]
     return rows, note
+
+
+def _day(v) -> date | None:
+    """The day a date or a time field holds (a time's first ten characters), None for none or what is no date."""
+    try:
+        return date.fromisoformat(str(v)[:10]) if v not in (None, "") else None
+    except ValueError:
+        return None
+
+
+def timeline_of(hub, member: dict, w: dict, rows: list[dict], value) -> dict:
+    """What a timeline widget draws from its rows: ``bars``, each ``{ref, title, start, end, group}`` (``start`` and
+    ``end`` days; one of them None for a record that holds only the other, which is drawn as a point), the most the
+    widget's limit says, ``cut`` (dated records past it), ``undated`` (records holding neither date, counted and not
+    drawn) and ``rows`` (the records drawn, for the member's access trail)."""
+    rt = hub.record_type(w["type"])
+    paths = [(rt.field(w[k]) or {}).get("path") for k in ("start", "end")]  # a field since removed holds no date
+    both = [(r, *(_day(schema.first(r, p)) if p else None for p in paths)) for r in rows]
+    dated = [x for x in both if x[1] or x[2]]
+    bars = []
+    for r, a, b in dated[: w["limit"]]:
+        group = value(r, w["group_by"]) if w.get("group_by") else None
+        bars.append({"ref": f"{r.get('resourceType') or w['type']}/{r['id']}", "title": hub.title(r),
+                     "start": a, "end": b, "group": str(group) if group not in (None, "") else ""})
+    return {"bars": bars, "cut": max(0, len(dated) - len(bars)), "undated": len(both) - len(dated),
+            "rows": [r for r, _, _ in dated[: w["limit"]]]}
 
 
 def _mark_current(hub, rows: list[dict], member: dict) -> None:
@@ -983,11 +1303,12 @@ def context(hub, member: dict, view: View, of: str | None = None, start: str | N
     """What a view of one record over a period is computed for (``compute``'s ``ctx``): ``of``, the record as the
     member may read it (named by its own type or one above it: ``ref`` is by its own), and ``about``, its reference
     under its own type and each type above it, what records about it may hold; ``period``: its days ``from`` and
-    ``through`` and the day ``before`` it (left out: the year so far). A view of one record given none has no ``of``
+    ``through`` and the day ``before`` it (left out: the year so far); ``me``, the member's id. A view of one record
+    given none has no ``of``
     (each widget says to choose one). Raises ValueError, in words, for a record it is not of or a day that is no
     date; reading the record may be refused (``Denied``)."""
     from .visibility import withheld
-    out: dict = {}
+    out: dict = {"me": member.get("id")}
     if view.of and of:
         vt = hub.record_type(view.of)
         label = (vt.label if vt else view.of).lower()
@@ -1017,14 +1338,103 @@ def context(hub, member: dict, view: View, of: str | None = None, start: str | N
     return out
 
 
+def _rank_of(hub, w: dict) -> dict | None:
+    """The field that keeps a widget's manual order (``order = "rank"``): its records' type's rank field."""
+    if not w.get("order") or w.get("source") != "records" or not w.get("type"):
+        return None
+    return schema.rank_field(hub.record_type(w["type"]))
+
+
+def _sections(hub, member: dict, w: dict, rows: list[dict]) -> dict | None:
+    """A list split by a reference field: ``{"field", "sections": [{"ref", "title", "rows"}], "unsectioned"}``. A
+    section is each record the field may point at that the member reads (one in a final state only when it has
+    rows), then each one the rows name that is not among them; the rows that point at none are the last section,
+    ``unsectioned`` in the words of the widget. None when the field is not a reference (``check_view`` says so)."""
+    rt = hub.record_type(w["type"])
+    f = rt.field(w["sections"]) if rt else None
+    if f is None or f["type"] != "reference" or f.get("list") or "*" in f["path"]:
+        return None
+    by: dict[str | None, list[dict]] = {}
+    for r in rows:
+        by.setdefault(schema.ref_of(schema.first(r, f["path"])), []).append(r)
+    out, seen = [], set()
+    for t in f["target"]:
+        if not hub.may_read(member, t):
+            continue
+        kin = hub.record_type(t)
+        for rec in hub.search_records(member, t, limit=200):
+            ref = f"{rec['resourceType']}/{rec['id']}"
+            rtype = hub.record_type(rec["resourceType"]) or kin
+            final = bool(rtype and rtype.lifecycle and schema.sealed(rtype, schema.first(rec, rtype.lifecycle["path"])))
+            if ref in seen or (final and not by.get(ref)):
+                continue
+            seen.add(ref)
+            out.append({"ref": ref, "title": hub.title(rec), "rows": by.get(ref, []), "final": final})
+    for ref in sorted(k for k in by if k and k not in seen):  # one it names that the member does not read
+        try:
+            name = hub.title(hub.read_record(member, ref))
+        except Exception:  # noqa: BLE001 - not theirs to read: said so, never shown
+            name = "A record you may not read"
+        out.append({"ref": ref, "title": name, "rows": by[ref], "final": False})
+    return {"field": f["name"], "sections": out, "unsectioned": by.get(None, []),
+            "label": w.get("unsectioned") or "Not in " + (f["label"] or f["name"]).lower()}
+
+
 def scope(ctx: dict | None) -> dict:
-    """What a view's condition reads besides its records and today: ``of`` and ``period``, when it has them."""
-    return {k: ctx[k] for k in ("of", "period") if k in (ctx or {})}
+    """What a view's condition reads besides its records and today: ``of`` and ``period``, when it has them, and
+    ``me``, the member looking at it (their id)."""
+    return {k: ctx[k] for k in ("of", "period", "me") if k in (ctx or {})}
 
 
-def compute(hub, member: dict, view: View, ctx: dict | None = None) -> list[dict]:
+def _lanes(d: dict, rows: list, w: dict) -> None:
+    """A board's lanes: ``d["lanes_of"]`` is each value of the ``lanes`` field (none last) with its own columns, a
+    column's rows at most ``limit``, and ``d["lane_counts"]`` how many rows each holds; ``d["groups"]`` is then what
+    is shown, a column's rows from every lane, as one column without lanes shows them."""
+    by: dict = {}
+    for r in rows:
+        lane = by.setdefault(str(_value(r, w["lanes"]) or "none"), {})
+        lane.setdefault(str(_value(r, w["group_by"]) or "none"), []).append(r)
+    order = sorted(k for k in by if k != "none") + (["none"] if "none" in by else [])
+    d["lanes_of"] = {k: {c: v[: w["limit"]] for c, v in sorted(by[k].items())} for k in order}
+    d["lane_counts"] = {k: sum(len(v) for v in by[k].values()) for k in order}
+    shown: dict = {}
+    for lane in d["lanes_of"].values():
+        for c, v in lane.items():
+            shown.setdefault(c, []).extend(v)
+    d["groups"] = dict(sorted(shown.items()))
+
+
+def quick_chosen(query: dict | None, view: View) -> dict[int, list[int]]:
+    """The quick filters switched on in an address: ``quick<n>=0,2`` (the board's place among the view's widgets, from
+    1, and its chips' places, from 0). A place that names no board or chip is nobody's, and ignored."""
+    out: dict[int, list[int]] = {}
+    for n, w in enumerate(view.widgets, 1):
+        got = (query or {}).get(f"quick{n}")
+        got = got[0] if isinstance(got, list) and got else got
+        if not w.get("quick") or not isinstance(got, str):
+            continue
+        on = sorted({int(x) for x in got.split(",") if x.strip().isdigit() and int(x) < len(w["quick"])})
+        if on:
+            out[n] = on
+    return out
+
+
+def _with_quick(w: dict, n: int, chosen: dict[int, list[int]] | None) -> dict:
+    """The widget as the chips switched on read it: the chips' conditions and its own, all of them true. It says which
+    are on (``quick_on``) and where it sits (``place``), which its chips' links are made from."""
+    on = (chosen or {}).get(n, [])
+    if not w.get("quick"):
+        return w
+    parts = [w["where"]] if w.get("where") else []
+    parts += [w["quick"][i]["where"] for i in on]
+    return {**w, "place": n, "quick_on": on, "where": " and ".join(f"({p})" for p in parts) if len(parts) > 1 else
+            parts[0] if parts else w.get("where")}
+
+
+def compute(hub, member: dict, view: View, ctx: dict | None = None, quick: dict[int, list[int]] | None = None) -> list[dict]:
     """Each widget computed for the member. A view of one record over a period is computed for ``ctx``
-    (``context``); without one, for no record (each widget says to choose one) and the year so far."""
+    (``context``); without one, for no record (each widget says to choose one) and the year so far. ``quick``: the
+    quick filters switched on (``quick_chosen``)."""
     ctx = context(hub, member, view) if ctx is None else ctx
     if view.of and not ctx.get("of"):
         vt = hub.record_type(view.of)
@@ -1033,13 +1443,21 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None) -> list[dict
                  "value": _value} if w["kind"] != "links" else
                 {**w, "note": None, "total": len(w["links"]), "rows": [], "value": _value} for w in view.widgets]
     out = []
-    for w in view.widgets:
+    for n, w in enumerate(view.widgets, 1):
+        w = _with_quick(w, n, quick)
         if w["kind"] == "links":
             out.append({**w, "note": None, "total": len(w["links"]), "rows": [], "value": _value})
             continue
         recs: dict = {}
         if w["source"] == "signatures":
             rows, note, recs = signature_rows(hub, member, w, ctx)
+        if w["kind"] == "history":  # each day's number, read from the record's versions
+            from .views_history import history_numbers
+            d, seen = history_numbers(hub, member, w, ctx)
+            if seen:
+                hub.note_list(member, seen, how="view", what=f"view:{view.id}")
+            out.append({**w, **d, "value": _value})
+            continue
         if views_query.computed(hub, w):  # its numbers are worked out, not counted from rows it lists
             if w["source"] == "signatures":
                 d, seen = views_query.signature_numbers(hub, member, w, rows, note)
@@ -1054,6 +1472,11 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None) -> list[dict
         value = (_words_value(hub, member, w["type"]) if w["source"] == "records"
                  else _signature_value(hub) if w["source"] == "signatures"
                  else _item_value(hub, member) if w["source"] == "items" else _value)
+        rank = _rank_of(hub, w)
+        if rank:  # in the order people dragged them to: those not yet placed last, as they were
+            placed = [r for r in rows if schema.first(r, rank["path"]) not in (None, "")]
+            rows = sorted(placed, key=lambda r: schema.first(r, rank["path"])) + \
+                [r for r in rows if schema.first(r, rank["path"]) in (None, "")]
         if w.get("sort"):
             filled = [r for r in rows if value(r, w["sort"]) not in (None, "")]
             empty = [r for r in rows if value(r, w["sort"]) in (None, "")]
@@ -1064,15 +1487,23 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None) -> list[dict
             keep = {r["id"] for r in rows}
             d["tree"] = [(dep, r) for dep, r in hub.tree(member, w["type"], where=lambda r: r["id"] in keep)][: w["limit"]]
             d["rows"] = [r for _, r in d["tree"]]
+        elif w["kind"] == "timeline":
+            d.update(timeline_of(hub, member, w, rows, value))
         elif w["kind"] in ("board", "chart"):
             groups: dict = {}
             for r in rows:
                 groups.setdefault(str(_value(r, w["group_by"]) or "none"), []).append(r)
             d["groups"] = {k: v[: w["limit"]] for k, v in sorted(groups.items())}
             d["counts"] = {k: len(v) for k, v in sorted(groups.items())}
+            if w["kind"] == "board" and w.get("lanes"):
+                _lanes(d, rows, w)
         else:
             d["rows"] = rows[: w["limit"]]
+            if w.get("sections") and rank:
+                d["split"] = _sections(hub, member, w, d["rows"])
         d["value"] = value
+        if rank:
+            d["rank"] = rank["name"]
         if w["source"] == "records" and w["kind"] != "chart":  # a chart shows counts; the rest show the records
             shown = d.get("rows") if "rows" in d else [r for v in d.get("groups", {}).values() for r in v]
             hub.note_list(member, shown, how="view", what=f"view:{view.id}")

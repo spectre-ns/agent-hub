@@ -1,4 +1,4 @@
-"""A view's numbers, worked out in the database: a measure, dates by month, quarter or year, one reference followed,
+"""A view's numbers, worked out in the database: a measure, dates by day, week, month, quarter or year, one reference followed,
 and a value over time (``views.py`` says what a widget may hold; this is how its numbers are made).
 
     [[widget]]
@@ -12,7 +12,7 @@ and a value over time (``views.py`` says what a widget may hold; this is how its
 
 A path is a field of the type, by its name or its path (a table's column at ``lines.*.amount``), or one reference
 followed to a field of the record it names (``customer.owner``: the reference must be one value naming one type). A
-date or time ends in ``:month``, ``:quarter`` or ``:year`` to group by it; a time with a zone is grouped in the
+date or time ends in ``:day``, ``:week`` (from its Monday), ``:month``, ``:quarter`` or ``:year`` to group by it; a time with a zone is grouped in the
 practice's own time zone.
 
 What it reads is what the member may read. The type, and the type a reference reaches, must be in data classes they
@@ -25,6 +25,11 @@ places. A number field's are floats, and compare in the database to 15 digits. A
 record, then over the records (its average is not said: of the lines, or of each record's total?). A computed
 widget's ``where`` compares fields with values and ``today``; arithmetic over a record's fields is for a table or a
 list. At most 1000 groups are shown.
+
+A view of one record may list, or work out numbers over, the records whose reference field names it (a widget's
+``via``): the links index says which records, and the field is read to be sure. ``me`` in a ``where`` is the reader's
+member id (``views.scope``), and a reference field in a ``where`` is the record it names, written plainly or with its
+display.
 
 A widget may count a table's rows in place of its records (``rows = "lines"``): each row once, carrying its record's
 fields. Its paths may name the table's columns (``lines.*.account``) and follow one reference from a column
@@ -41,13 +46,14 @@ import math
 import re
 from collections import Counter
 from dataclasses import dataclass
+from datetime import date, timedelta
 from decimal import Decimal
 
 from bson.decimal128 import Decimal128
 
 from . import decimals, expr, schema
 
-BUCKETS = ("month", "quarter", "year")
+BUCKETS = ("day", "week", "month", "quarter", "year")
 MEASURES = ("sum", "avg", "min", "max")
 NUMERIC = ("number", "decimal")
 DATES = ("date", "datetime")
@@ -71,12 +77,12 @@ def parse_path(text) -> tuple[str, str | None]:
     """``placed_on:month`` as ``("placed_on", "month")``. Raises ValueError, in words."""
     if not isinstance(text, str) or not text.strip():
         raise ValueError("a path is a field's name or its path (placed_on, customer.owner); a date or time may end "
-                         "in :month, :quarter or :year")
+                         "in :day, :week, :month, :quarter or :year")
     path, colon, bucket = text.strip().partition(":")
     if not _PATH.fullmatch(path):
         raise ValueError(f"{text!r} is not a path: a field's name, or names joined by dots (customer.owner)")
     if colon and bucket not in BUCKETS:
-        raise ValueError(f"{text!r}: a date or time is grouped by :month, :quarter or :year")
+        raise ValueError(f"{text!r}: a date or time is grouped by :day, :week, :month, :quarter or :year")
     return path, bucket or None
 
 
@@ -301,7 +307,7 @@ def computed(hub, w: dict) -> bool:
 
 # ============================================================================================ dates in buckets
 def bucket_of(v, unit: str, tz=None, aware: bool = False) -> str | None:
-    """The bucket of a date or time (``2025-03``, ``2025-Q1``, ``2025``), as the database works it out: a time with
+    """The bucket of a date or time (``2025-03``, ``2025-Q1``, ``2025``; a day is its date, a week the date of its Monday), as the database works it out: a time with
     a zone (``aware``) on its date in ``tz``; anything that does not begin with a date, None."""
     if not isinstance(v, str):
         return None
@@ -312,6 +318,14 @@ def bucket_of(v, unit: str, tz=None, aware: bool = False) -> str | None:
             d = datetime.fromisoformat(v.replace("Z", "+00:00")).astimezone(tz).date().isoformat()
         except (ValueError, OverflowError):
             return None
+    if unit in ("day", "week"):
+        try:
+            day = date.fromisoformat(d[:10]) if re.match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", d) else None
+        except ValueError:
+            day = None
+        if day is None:
+            return None
+        return (day - timedelta(days=day.weekday()) if unit == "week" else day).isoformat()
     if not re.match(r"[0-9]{4}" if unit == "year" else r"[0-9]{4}-[0-9]{2}", d):
         return None
     if unit == "year":
@@ -329,7 +343,14 @@ def _bucket_expr(v, unit: str, tz: str, aware: bool):
                                                                        "onNull": None}},
                                           "format": "%Y-%m-%d", "timezone": tz, "onNull": None}},
                        "$$b"]}
-    if unit == "year":
+    if unit in ("day", "week"):
+        whole = {"$dateFromString": {"dateString": {"$substrCP": ["$$d", 0, 10]}, "format": "%Y-%m-%d",
+                                     "onError": None, "onNull": None}}
+        if unit == "week":
+            whole = {"$dateTrunc": {"date": whole, "unit": "week", "startOfWeek": "monday"}}
+        cut = {"$dateToString": {"date": whole, "format": "%Y-%m-%d", "onNull": None}}
+        pat = "^[0-9]{4}-[0-9]{2}-[0-9]{2}"
+    elif unit == "year":
         cut, pat = {"$substrCP": ["$$d", 0, 4]}, "^[0-9]{4}"
     elif unit == "month":
         cut, pat = {"$substrCP": ["$$d", 0, 7]}, "^[0-9]{4}-[0-9]{2}"
@@ -343,7 +364,14 @@ def _bucket_expr(v, unit: str, tz: str, aware: bool):
 
 
 def bucket_label(k: str, unit: str) -> str:
-    """``2025-03`` as Mar 2025, ``2025-Q1`` as Q1 2025."""
+    """``2025-03`` as Mar 2025, ``2025-Q1`` as Q1 2025, a day as 14 Mar 2025, a week (its Monday) as Week of 10 Mar 2025."""
+    if unit in ("day", "week") and len(k) == 10:
+        try:
+            d = date.fromisoformat(k)
+        except ValueError:
+            return k
+        words = f"{d.day} {MONTHS[d.month - 1]} {d.year}"
+        return f"Week of {words}" if unit == "week" else words
     if unit == "month" and len(k) == 7 and k[5:].isdigit() and 1 <= int(k[5:]) <= 12:
         return f"{MONTHS[int(k[5:]) - 1]} {k[:4]}"
     if unit == "quarter" and len(k) == 7:
@@ -352,6 +380,8 @@ def bucket_label(k: str, unit: str) -> str:
 
 
 def _next(k: str, unit: str) -> str:
+    if unit in ("day", "week"):
+        return (date.fromisoformat(k) + timedelta(days=1 if unit == "day" else 7)).isoformat()
     if unit == "year":
         return f"{int(k) + 1:04d}"
     y, n = int(k[:4]), int(k[6:] if unit == "quarter" else k[5:7])
@@ -373,6 +403,67 @@ def fill(keys, unit: str) -> list[str]:
     except ValueError:
         return ks
     return out if k > ks[-1] else ks
+
+
+# ============================================================================================ via
+def via_field(rt, name: str) -> dict:
+    """The reference field of ``rt`` a widget's ``via`` names. Raises ValueError, in words (the checks and the
+    page say it as it is)."""
+    f = next((f for f in rt.fields if name in (f["name"], f["path"])), None)
+    refs = [x["name"] for x in rt.fields if x["type"] == "reference"]
+    if f is None:
+        raise ValueError(f"via: {rt.label} has no field {name!r}"
+                         + (f" (its references: {', '.join(refs)})" if refs else " (it has no reference field)"))
+    if f["type"] != "reference":
+        raise ValueError(f"via: {rt.label}'s {f['label'].lower()} is a {f['type']} field, not a reference to a record"
+                         + (f" (its references: {', '.join(refs)})" if refs else ""))
+    return f
+
+
+def via_problem(type_of, rt, name: str, of: str) -> str | None:
+    """Why ``rt``'s ``via`` field cannot name a record of the type ``of`` (a type, by its id), in words, or None."""
+    try:
+        f = via_field(rt, name)
+    except ValueError as exc:
+        return str(exc)
+    vt = type_of(of)
+    if vt is not None and not any(x in ("*", schema.ROOT) or x == vt.id or vt.is_a(x) for x in f["target"]):
+        return (f"via: {rt.label}'s {f['label'].lower()} points at {' or '.join(f['target'])}, not at a "
+                f"{vt.label.lower()} (the view is of one)")
+    return None
+
+
+def via_ids(hub, rt, f: dict, refs: list[str]) -> list[str]:
+    """The records of ``rt`` (and the types under it) whose field ``f`` names one of ``refs`` (the record a view is
+    of, under its own type and each type above it), read from the links index, each once, in order."""
+    kin = set(hub.family(rt.id))
+    found = hub.db.links.find({"to_ref": {"$in": list(refs)}, "rel": f["rel"]}, sort=[("from_ref", 1)])
+    return sorted({x["from_ref"] for x in found if x["from_ref"].partition("/")[0] in kin})
+
+
+def _names(rec: dict, f: dict, refs) -> bool:
+    """Whether the record's field ``f`` names one of ``refs`` (a rel can be shared by two of a type's fields)."""
+    return any(schema.ref_of(x) in refs for v in schema.get(rec, f["path"]) for x in (v if isinstance(v, list) else [v]))
+
+
+def via_rows(hub, member, w: dict, ctx: dict | None) -> tuple[list[dict], str | None]:
+    """A records widget's records for a view of one record (``ctx``: ``views.context``), as the member may see them:
+    those whose field ``w["via"]`` names it. None of them for no record; the widget says what it needs when the
+    member may not read the field."""
+    from .visibility import hides_path
+    rt = hub.record_type(w["type"])
+    refs = (ctx or {}).get("about")
+    if rt is None or not refs:
+        return [], None
+    try:
+        f = via_field(rt, w["via"])
+    except ValueError as exc:
+        return [], f"it cannot be worked out: {exc}"
+    hidden = hides_path(hub, member, rt.id, f["path"])
+    if hidden:
+        return [], f"needs access to {hidden.get('data_class')} records"
+    got = hub.records.read_many(via_ids(hub, rt, f, refs))
+    return hub.redact_all(member, [r for r in got.values() if r and _names(r, f, refs)]), None
 
 
 # ============================================================================================ the pipeline
@@ -431,7 +522,7 @@ class Where:
     """A view's condition as a database expression that holds exactly where ``expr.holds`` would over the
     member's records: ``column(path)`` gives the expression of ``record.<path>``, ``it(path)`` of ``it.<path>`` (a
     column of the row a widget with ``rows`` counts); ``fixed``, what a view of one record over a period reads as
-    values (``of``, ``period``: ``views.scope``). Raises Untranslatable."""
+    values (``of``, ``period``, ``me``: ``views.scope``). Raises Untranslatable."""
 
     def __init__(self, today: str, column, it=None, fixed: dict | None = None):
         self.today, self.column, self.it, self.fixed = today, column, it, fixed or {}
@@ -485,6 +576,8 @@ class Where:
                 return self.it(rest)
             if root == "today":
                 return _lit(None if rest else self.today)
+            if root == "me" and "me" in self.fixed:  # the reader's own id: a value, not a record
+                return _lit(None if rest else self.fixed["me"])
             if root in self.fixed:
                 if not rest:
                     raise Untranslatable(f"a computed widget's where compares {root}'s fields with values, not "
@@ -504,15 +597,24 @@ class Pipeline:
     and every type under it (a widget reads the fields the named type has)."""
 
     def __init__(self, hub, member, rt, *, today: str, tz: str = "UTC", rows: dict | None = None,
-                 about: list[str] | None = None, fixed: dict | None = None):
+                 about: list[str] | None = None, fixed: dict | None = None, via: dict | None = None):
         self.hub, self.member, self.rt, self.today, self.tz, self.rows = hub, member, rt, today, tz, rows
         self.fixed = fixed or {}
         self.coll = hub.db.records.c.name
         kin = hub.family(rt.id)
         first: dict = {"type": kin[0] if len(kin) == 1 else {"$in": kin}}
-        if about:  # a view of one record: the records about it, by its reference under any type it is
+        if via:  # a view of one record: the records whose field ``via`` names it (the links index says which)
+            first["_id"] = {"$in": via_ids(hub, rt, via, about or [])}
+        elif about:  # ... or the records about it, by its reference under any type it is
             first["subject"] = {"$in": list(about)}
         self.stages: list[dict] = [{"$match": first}]
+        if via:  # the field is read, to be sure of what a rel shared by two fields of a type says
+            held = _walk("$data", via["path"].removesuffix(".*"))
+            named = {"$in": [_ref("$$v"), {"$literal": list(about or [])}]}
+            self.stages.append({"$match": {"$expr": {"$let": {"vars": {"v": held}, "in": {"$cond": [
+                {"$isArray": "$$v"},
+                {"$anyElementTrue": [{"$map": {"input": "$$v", "as": "x", "in": {"$in": [
+                    _ref("$$x"), {"$literal": list(about or [])}]}}}]}, named]}}}}})
         self.after: list[dict] = []  # once the rows are unwound: the references followed from a row
         self.hops: dict[str, int] = {}
         self.where_cols: dict[str, tuple[str, dict]] = {}
@@ -630,14 +732,24 @@ class Pipeline:
     def where_col(self, path: str):
         if path not in self.where_cols:
             v = self.masked(_walk("$data", path, index=False), self.rt, path, "$subject", "$_id")
+            if self._is_reference(path):  # the record it names, written plainly or with its display, as Python reads it
+                v = _ref(v)
             self.where_cols[path] = (f"w{len(self.where_cols)}", v)
         return "$" + self.where_cols[path][0]
+
+    def _is_reference(self, path: str) -> bool:
+        """Whether ``record.<path>`` is one reference field of the type (a list of them is read as it is)."""
+        return any(f["type"] == "reference" and not f.get("list") and path in (f["name"], f["path"])
+                   for f in self.rt.fields)
 
     def it_col(self, path: str):
         """``it.<path>`` in a condition: the column of the row counted."""
         if "it." + path not in self.where_cols:
             v = self.masked(_walk("$_rows", path, index=False), self.rt, f"{self.rows['path']}.*.{path}", "$subject",
                             "$_id")
+            if any(c["table"] == self.rows["name"] and c["name"] == path and c["type"] == "reference"
+                   for c in self.rt.cells()):
+                v = _ref(v)
             self.where_cols["it." + path] = (f"w{len(self.where_cols)}", v)
         return "$" + self.where_cols["it." + path][0]
 
@@ -973,8 +1085,19 @@ def records_numbers(hub, member, w: dict, ctx: dict | None = None) -> tuple[dict
             tz = hub.engine.zone().key
         except clock.ZoneError as exc:
             return empty(str(exc)), []
+    via = None
+    if w.get("via"):  # the records whose field names the one the view is of: none, for no record
+        try:
+            via = via_field(rt, w["via"])
+        except ValueError as exc:
+            return empty(f"it cannot be worked out: {exc}"), []
+        hidden = _rights(hub, member, rt, {"m": None, "g": None, "s": None, "x": None}, [via["path"]])
+        if hidden:
+            return empty(hidden), []
+        if not (ctx or {}).get("about"):
+            return empty("it is of one record: open it from that record's page"), []
     p = Pipeline(hub, member, rt, today=hub.engine.now().date().isoformat(), tz=tz, rows=cols["rows"],
-                 about=(ctx or {}).get("about"), fixed=scope(ctx))
+                 about=(ctx or {}).get("about"), fixed=scope(ctx), via=via)
     try:
         stages = p.build(cols, node)
     except Untranslatable as exc:

@@ -98,7 +98,7 @@ def test_the_editor_cannot_write_what_a_view_may_not_say():
     assert any("did you mean 'group_by'" in p for p in problems(kind="chart", group_by="gender", groupby="gender"))
     spec = viewmod.editor_spec()
     assert set(spec["kinds"]) == set(viewmod.WIDGETS)
-    assert spec["measures"] == ["sum", "avg", "min", "max"] and spec["buckets"] == ["month", "quarter", "year"]
+    assert spec["measures"] == ["sum", "avg", "min", "max"] and spec["buckets"] == ["day", "week", "month", "quarter", "year"]
 
 
 def test_a_view_s_numbers_read_back_the_same():

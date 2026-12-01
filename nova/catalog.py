@@ -19,7 +19,7 @@ import tomllib
 
 from . import expr, schema
 from . import views as viewmod
-from . import views_query
+from . import views_history, views_query
 from .pack import parse_skill
 from .store import DESC
 from .workflows import DefinitionError
@@ -981,37 +981,108 @@ class CatalogMixin:
         if v.of and v.of not in types:
             problems.append(f"of: there is no record type {v.of!r}")
         elif v.of and v.of not in self.subject_types():
-            problems.append(f"of: a view is of a record work is about ({', '.join(sorted(self.subject_types()))}); "
-                            f"{v.of} is not one")
-        fixed = {**({"of": {}} if v.of else {}),
+            # a record of any other type: its widgets reach records through a field that points at it (``via``)
+            sees = self.record_type(v.of)
+            label = (sees.label if sees else v.of).lower()
+            if not any(w.get("via") for w in v.widgets):
+                problems.append(f"of: a view is of a record work is about ({', '.join(sorted(self.subject_types()))}); "
+                                f"{v.of} is not one (or say via in a widget: the field of its records that points "
+                                f"at one)")
+            for i, w in enumerate(v.widgets if any(x.get("via") for x in v.widgets) else []):
+                if w["source"] == "signatures":
+                    problems.append(f"widget {w['title'] or i + 1}: a {label} is not a record work is about, so it "
+                                    f"has no sign-offs of its own to show")
+                elif w["source"] == "records" and not w.get("via"):
+                    problems.append(f"widget {w['title'] or i + 1}: a {label} is not a record work is about, so a "
+                                    f"widget of records reaches them through a field that points at it: say via = "
+                                    f"that field")
+        fixed = {"me": "", **({"of": {}} if v.of else {}),
                  **({"period": {"from": "2000-01-01", "through": "2000-01-01", "before": "1999-12-31"}}
                     if v.period else {})}
         for i, w in enumerate(v.widgets):
             where = f"widget {w['title'] or i + 1}"
             worked = views_query.computed(self, w)  # its numbers worked out in the database: every path resolved
+            hist = w["kind"] == "history"           # its own: every path resolved by views_history
             if w["source"] in ("records", "signatures") and w["type"] and w["type"] not in types:
                 problems.append(f"{where}: there is no record type {w['type']!r}")
             elif w["source"] == "records" and w["type"]:
                 rt = self.record_type(w["type"])
+                if w.get("via") and rt is not None and v.of in types:  # the field that points at the viewed record
+                    why = views_query.via_problem(self.record_type, rt, w["via"], v.of)
+                    if why:
+                        problems.append(f"{where}: {why}")
                 names = {f["name"] for f in rt.fields} | rt.top_keys() if rt else set()
                 plain = [*w["columns"], *([{"path": w["sort"]}] if w.get("sort") else []),
-                         *([{"path": w["group_by"]}] if w["group_by"] and not worked else [])]
+                         *([{"path": w["group_by"]}] if w["group_by"] and not worked and not hist else []),
+                         *([{"path": w["lanes"]}] if w.get("lanes") else [])]
                 for c in plain:
                     if rt and c["path"].split(".")[0] not in names:
                         problems.append(f"{where}: {rt.label} has no field {c['path']!r} (its fields: "
                                         f"{', '.join(f['name'] for f in rt.fields)})")
+                for i, q in enumerate(w.get("quick") or [], 1):  # a chip's condition names fields the type has
+                    try:
+                        read = expr.paths(q["where"])
+                    except expr.ExprError:
+                        continue  # said when the view is read
+                    for p in read:
+                        root, _, rest = p.partition(".")
+                        if rt and root in ("record", "row") and rest and rest.split(".")[0] not in names:
+                            problems.append(f"{where}: quick filter {i}: where: {rt.label} has no field "
+                                            f"{rest.split('.')[0]!r} (its fields: "
+                                            f"{', '.join(f['name'] for f in rt.fields)})")
                 if rt and worked:
                     try:
                         views_query.columns_of(self.record_type, rt, w)
                     except ValueError as exc:
                         problems.append(f"{where}: {exc}")
-                if rt and w["kind"] == "board" and w["group_by"] and w["group_by"].split(".")[0] in names:
+                if rt and w.get("order") and not schema.rank_field(rt):
+                    problems.append(f"{where}: order = \"rank\" keeps the order people drag records to, and "
+                                    f"{rt.label} has no field that holds it (a string field with rank = true)")
+                if rt and w.get("sections"):
+                    sf = rt.field(w["sections"])
+                    if sf is None:
+                        problems.append(f"{where}: sections: {rt.label} has no field {w['sections']!r} (its fields: "
+                                        f"{', '.join(f['name'] for f in rt.fields)})")
+                    elif sf["type"] != "reference" or sf.get("list") or "*" in sf["path"]:
+                        problems.append(f"{where}: sections: {sf['label']} is not a reference to one record, so "
+                                        f"a list cannot be split by it (a section is each record it may point at)")
+                if rt and hist:
+                    try:
+                        views_history.history_columns(self.record_type, rt, w)
+                    except ValueError as exc:
+                        problems.append(f"{where}: {exc}")
+                    ot = self.record_type(v.of) if v.of else None
+                    if ot is not None:
+                        problems += views_history.of_problems(self.record_type, ot, w, where)
+                if rt and w["kind"] == "timeline":
+                    dates = [f["name"] for f in rt.fields if f["type"] in ("date", "datetime") and not f.get("list")
+                             and "*" not in f["path"]]
+                    for k in ("start", "end"):
+                        f = rt.field(w[k]) if w.get(k) else None
+                        if not w.get(k):
+                            continue  # said by the widget
+                        if f is None:
+                            problems.append(f"{where}: {k}: {rt.label} has no field {w[k]!r} (its date fields: "
+                                            f"{', '.join(dates) or 'none'})")
+                        elif f["name"] not in dates:
+                            problems.append(f"{where}: {k}: {f['label']} is not a date or a time ({f['type']}): a "
+                                            f"timeline's start and end are date fields (its date fields: "
+                                            f"{', '.join(dates) or 'none'})")
+                if rt and w["kind"] in ("board", "timeline") and w["group_by"] and w["group_by"].split(".")[0] in names:
                     try:
                         if views_query.resolve(self.record_type, rt, w["group_by"]).hop:
-                            problems.append(f"{where}: a board groups by a field of its own records, not one a "
+                            problems.append(f"{where}: a {w['kind']} groups by a field of its own records, not one a "
                                             f"reference reaches ({w['group_by']})")
                     except ValueError as exc:
                         problems.append(f"{where}: {exc}")
+                if rt and w["kind"] == "board" and w.get("lanes") and w["lanes"].split(".")[0] in names:
+                    try:
+                        if views_query.resolve(self.record_type, rt, w["lanes"]).hop:
+                            problems.append(f"{where}: a board has a row for each value of a field of its own "
+                                            f"records, not one a reference reaches ({w['lanes']})")
+                    except ValueError as exc:
+                        problems.append(f"{where}: {exc}")
+            problems += self._board_column_problems(w, where)
             if w["source"] == "signatures" and worked:
                 try:
                     views_query.signature_columns(w)
@@ -1030,6 +1101,34 @@ class CatalogMixin:
             if w["role"] and w["role"] not in roles:
                 problems.append(f"{where}: there is no role {w['role']!r}")
         return problems
+
+    def _board_column_problems(self, w: dict, where: str) -> list[str]:
+        """What is wrong with a board's own columns: a limit that is not a positive whole number, a state in two
+        columns, a state the cards cannot be in (a lifecycle board: the type's states; one grouped by a choice: its
+        choices; any other board's values are whatever the records hold, so none is unknown)."""
+        out, seen, known, what = [], {}, None, "state"
+        rt = self.record_type(w["type"]) if w["source"] == "records" and w.get("type") else None
+        if rt is not None and w["group_by"]:
+            lc = rt.lifecycle
+            f = next((x for x in rt.fields if w["group_by"] in (x["path"], x["name"])), None)
+            if lc and w["group_by"] in (lc["path"], lc.get("field")):
+                known = rt.states()
+            elif f is not None and f["type"] == "choice":
+                known, what = list(f.get("choices") or []), "value"
+        for i, c in enumerate(w.get("board_columns") or []):
+            named = f"{where}: column {c['label']!r}" if c["label"] else f"{where}: column {i + 1}"
+            wip = c.get("wip")
+            if wip is not None and (isinstance(wip, bool) or not isinstance(wip, int) or wip < 1):
+                out.append(f"{named}: wip is a positive whole number: the most cards the column should hold "
+                           f"(it is said, not enforced)")
+            for st in c["states"]:
+                if known is not None and st not in known:
+                    out.append(f"{named}: {rt.label} has no {what} {st!r} (its {what}s: {', '.join(known)})")
+                elif st in seen:
+                    out.append(f"{named}: {st!r} is already in column {seen[st]}: a {what} is in one column")
+                else:
+                    seen[st] = repr(c["label"]) if c["label"] else i + 1
+        return out
 
     def view(self, vid: str, version: int | None = None) -> viewmod.View | None:
         return self._def_get("view", vid, version)

@@ -10883,6 +10883,119 @@ def test_a_task_with_no_role_is_its_one_persons_own_work_and_nobody_else_does_it
     assert hub.db.events.find_one({"action": "item.unstaffed", "subject": f"item:{item['id']}"})   # and it is raised
 
 
+# ---------------------------------------------------- a step with a role and assign_to: a named agent takes the work
+NAMED_WORK = """id = "named-sort"
+title = "Sort what comes in"
+record = "Patient"
+[trigger]
+starters = ["front-desk"]
+[[input]]
+name = "who"
+required = true
+[start]
+to = "asked"
+[[state]]
+id = "asked"
+[[state.work]]
+id = "sort"
+title = "Sort it"
+kind = "task"
+role = "clinical-assistant"
+skill = "lab-triage"
+assign_to = "{{input.who}}"
+context = ["input"]
+[[edge]]
+id = "sorted"
+from = "asked"
+to = "sorted"
+[[state]]
+id = "sorted"
+"""
+
+
+def _named(hub, who, source=NAMED_WORK):
+    """The run of ``source`` (made and approved the first time) started to give its first step to ``who`` by
+    ``assign_to``, and that step's item."""
+    wid = source.split('"')[1]
+    if not hub.db.workflows.find_one({"id": wid}):
+        w = hub.propose_workflow(M(hub, "jo"), source, "named work")
+        hub.approve_workflow(M(hub, "rana"), wid, w["version"])
+    run = hub.engine.start(M(hub, "jo"), wid, record=_patient(hub), inputs={"who": who})
+    return run, hub.engine.item(item_for(hub, hub.engine.run(run["id"]), "sort"))
+
+
+def test_an_agent_named_by_assign_to_takes_the_work_when_it_holds_the_role(hub):
+    """Rule: ``assign_to`` may name an agent, not only a person (``Engine._route``, ``Engine.agents_could``): the work
+    goes to the agent named when it holds the step's role and could take the work (its risk, its skill, an active
+    sponsor); the agent's runner finds it in its inbox and does it, and no other member takes it in its place."""
+    from nova.workflows import parse
+    agent = M(hub, "clinical-admin-agent")
+    run, item = _named(hub, "clinical-admin-agent")
+    assert item["assignee"] == "clinical-admin-agent" and item["role"] == "clinical-assistant"
+    assert not item["persons_only"] and hub.engine.eligibility(agent, item) == (True, "")
+    assert [i["id"] for i in hub.engine.inbox(agent) if i["run_id"] == run["id"]] == [item["id"]]
+    for other in ("intake-agent", "noor", "jo"):
+        assert hub.engine.eligibility(M(hub, other), item) == (False, "it is assigned to someone else")
+    assert hub.engine.agents_could(parse(NAMED_WORK).step("sort"))   # and the work's pages say agents may do it
+    AgentRunner(LocalClient(hub, "clinical-admin-agent"), hub.models, quiet).work_once()
+    done = hub.engine.run(run["id"])
+    assert done["steps"]["sort"]["by"] == "clinical-admin-agent" and done["status"] == "completed"
+    assert done["ctx"]["sort"]["category"] in ("normal", "abnormal", "critical")
+
+
+def test_an_agent_named_by_assign_to_that_could_not_do_the_work_is_refused_in_words(hub):
+    """Rule: an agent named by ``assign_to`` that does not hold the step's role, or holds it but has not the skill, is
+    not given the work: it waits for the role, as work with no one named does, and the agent is told what it lacks."""
+    from nova.workflows import parse
+    run, item = _named(hub, "scribe-agent")
+    assert item["assignee"] is None and item["role"] == "clinical-assistant"
+    assert hub.engine.eligibility(M(hub, "scribe-agent"), item) == (False, "it needs the clinical assistant role")
+    with pytest.raises((Denied, Invalid), match="needs the clinical assistant role"):
+        hub.engine.claim(M(hub, "scribe-agent"), item["id"])
+    assert hub.engine.eligibility(M(hub, "clinical-admin-agent"), item)[0]   # the role's own agent still may
+    agent = M(hub, "clinical-admin-agent")
+    hub.db.members.set(agent["id"], {"profile": {**agent["profile"], "skills": ["renewal-prep"]}})
+    _, item = _named(hub, "clinical-admin-agent")
+    assert item["assignee"] is None
+    assert hub.engine.eligibility(M(hub, "clinical-admin-agent"), item) == (
+        False, "lab-triage is not one of Clinical admin agent's skills")
+    assert hub.engine.agents_could(parse(NAMED_WORK).step("sort")) is False
+
+
+def test_a_persons_only_step_refuses_the_agent_assign_to_names(hub):
+    """Rule: a step for people only (``persons_only``) is not given to an agent ``assign_to`` names, nor is a decision
+    a person signs: it waits for the people who hold its role, and the agent is told it is for people."""
+    from nova.workflows import parse
+    only = NAMED_WORK.replace('id = "named-sort"', 'id = "named-people"').replace(
+        'context = ["input"]', 'context = ["input"]\npersons_only = true')
+    assert not hub.engine.agents_could(parse(only).step("sort"))
+    run, item = _named(hub, "clinical-admin-agent", only)
+    assert item["assignee"] is None and item["persons_only"]
+    assert hub.engine.eligibility(M(hub, "clinical-admin-agent"), item) == (False, "this item is for people")
+    assert not [i for i in hub.engine.inbox(M(hub, "clinical-admin-agent")) if i["run_id"] == run["id"]]
+    assert hub.db.events.find_one({"action": "item.unstaffed", "subject": f"item:{item['id']}"})  # raised: no person
+    signed = NAMED_WORK.replace('id = "named-sort"', 'id = "named-signed"').replace(
+        'kind = "task"\nrole', 'kind = "gate"\nsigner = "person"\nmeaning = "I sorted it"\nrole').replace(
+        'skill = "lab-triage"\n', "").replace('[[state]]\nid = "sorted"', '[[edge]]\nid = "back"\nfrom = "asked"\nto = "asked"\n'
+                                              '[[state]]\nid = "sorted"')
+    assert not hub.engine.agents_could(parse(signed).step("sort"))
+    run, item = _named(hub, "clinical-admin-agent", signed)
+    assert item["assignee"] is None
+    assert hub.engine.eligibility(M(hub, "clinical-admin-agent"), item)[1] == "only a person may sign this"
+
+
+def test_a_person_named_by_assign_to_still_has_the_work(hub):
+    """Rule: ``assign_to`` naming a person who holds the role gives them the work, as before: others who hold the
+    role do not take it in their place."""
+    src = NAMED_WORK.replace('id = "named-sort"', 'id = "named-person"').replace(
+        'role = "clinical-assistant"', 'role = "physician"')
+    run, item = _named(hub, "dr-amara", src)
+    assert item["assignee"] == "dr-amara" and item["role"] == "physician"
+    assert hub.engine.eligibility(M(hub, "dr-amara"), item)[0]
+    assert hub.engine.eligibility(M(hub, "dr-liam"), item) == (False, "it is assigned to someone else")
+    assert not hub.engine.agents_could(__import__('nova.workflows', fromlist=['parse']).parse(src).step('sort'))
+
+
 # ------------------------------------------- a record's signature heard by a workflow, and a move made by that signature
 JOB_SIGNED = """id = "job-signed"
 title = "A job signed as approved"
