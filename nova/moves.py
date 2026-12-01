@@ -24,6 +24,7 @@ class MovesMixin:
     def open_step(self, rt, ref: str):
         """The open person's step (a task or a decision) of the run of the type's own workflow walking ``ref``:
         (run, workflow, step, item), or None."""
+        rt = self.type_at(rt, ref)  # the workflow its scope chose, when its type's is chosen by one
         owner = (rt.workflow or {}).get("id")
         if not owner:
             return None
@@ -58,6 +59,7 @@ class MovesMixin:
         """Why ``actor`` may not make the move ``t`` of the record ``rec`` now, in words, or None. The transition's
         ``by``, a signature only a person gives, writing the record, the open step's role and its holder, and the
         workflow walking the record (``state_move_refusal``)."""
+        rt = self.type_for(rt, rec)  # the moves of the workflow this record follows
         label, to = rt.label.lower(), t["to"]
         where = rt.state_label(to).lower()
         if actor.get("status") != "active":
@@ -128,6 +130,7 @@ class MovesMixin:
         (each of ``Engine.bars``: the role, and what they did themselves), or else a check of the move that refuses
         it as the record is now; when nothing does, the step's own form makes it, and it is left out. Where ``abandoned`` sends it is no step's: cancelling its work
         makes that move. The record page's moves and a board's both read this."""
+        rt = self.type_for(rt, raw)  # the moves of the workflow this record follows
         lc = rt.lifecycle
         cur = schema.first(raw, lc["path"])
         opened = self.open_step(rt, ref) if opened is None else opened
@@ -190,6 +193,7 @@ class MovesMixin:
         rec = self.records.read(rtype, rid)
         if not rt.lifecycle or not rec:
             return []
+        rt = self.type_for(rt, rec)  # the moves of the workflow this record follows
         runs = self.engine.runs(record=ref, limit=20)
         wids = [w for w in [self.record_workflow(rt), *(r["workflow_id"] for r in runs if r["status"] == "running")] if w]
         there = schema.put(dict(rec), rt.lifecycle["path"], to)
@@ -269,6 +273,7 @@ class MovesMixin:
             rec = self.records.read(rtype, rid)
             if not rec:
                 raise NotFound(f"there is no {ref}")
+            rt = self.type_for(rt, rec)  # the moves of the workflow this record follows
             old = schema.first(rec, rt.lifecycle["path"])
             t = rt.transition(old, to)
             if t is None or old == to or t.get("entry"):  # a workflow's entry is where a run puts it, not a person
@@ -342,6 +347,7 @@ class MovesMixin:
         if not rt.lifecycle:
             return {"state": None, "state_label": "", "may": [], "may_not": []}
         raw = self.records.read(rtype, rid)
+        rt = self.type_for(rt, raw)  # the moves of the workflow this record follows
         cur = schema.first(raw, rt.lifecycle["path"])
         opened = self.open_step(rt, ref) or False
         options = self.move_options(actor, rt, ref, raw, opened)

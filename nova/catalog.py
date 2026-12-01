@@ -242,7 +242,12 @@ class CatalogMixin:
         type; else None (the type names none, none is in force, it cannot be read, or it is about another type)."""
         if not rt.workflow:
             return None
-        wrow = self.db.workflow_versions.find_one({"workflow_id": rt.workflow["id"], "status": "active"},
+        wf = self._active_workflow(rt.workflow["id"])
+        return wf if wf is not None and wf.record and rt.is_a(wf.record) else None
+
+    def _active_workflow(self, wid: str):
+        """The workflow ``wid`` as its version in force reads, or None (none is in force, or it cannot be read)."""
+        wrow = self.db.workflow_versions.find_one({"workflow_id": wid, "status": "active"},
                                                   fields=["_id", "version", "source"])
         if not wrow:
             return None
@@ -253,8 +258,47 @@ class CatalogMixin:
                 self._defs[key] = wfmod.parse(wrow["source"])
             except Exception:  # noqa: BLE001 - an unreadable workflow is named on its own page; the type stands
                 self._defs[key] = None
-        wf = self._defs[key]
-        return wf if wf is not None and wf.record and rt.is_a(wf.record) else None
+        return self._defs[key]
+
+    def type_for(self, rt, rec: dict | None):
+        """``rt`` as ``rec`` has it: a type whose workflow is chosen by a scope record (``workflow.from``) has the
+        moves of the workflow this record follows (``meta.workflow``, else the type's default), read as any type's
+        are (``_with_workflow_moves``, cached by workflow). Any other type, or no record, gives ``rt`` itself."""
+        w = rt.workflow
+        if not w or not w.get("from") or not rec:
+            return rt
+        wid = (rec.get("meta") or {}).get("workflow") or w.get("default") or w["id"]
+        if wid == w["id"]:
+            return rt
+        key = ("type for", id(rt), wid)
+        if key not in self._defs:  # the type it was made from is kept beside it: its id is never another's
+            import copy
+            base = copy.copy(rt)
+            base.lifecycle = rt.bare_lifecycle or rt.lifecycle
+            base.workflow = {**w, "id": wid, "default": w.get("default") or w["id"]}
+            self._defs[key] = (rt, self._with_workflow_moves(base, None))
+        return self._defs[key][1]
+
+    def own_workflows(self, rt) -> set[str]:
+        """The workflows that are the type's own: the one it names and, when its scope record chooses, each one that
+        scope lists. What is not one of them is work about the record, not its moves."""
+        w = rt.workflow or {}
+        if not w.get("id"):
+            return set()
+        return {w["id"], w.get("default") or w["id"], *(self._scope_choices(rt, {})[0] if w.get("from") else [])}
+
+    def type_at(self, rt, ref: str):
+        """``type_for`` for the record at ``ref``, read only when its type's workflow is chosen by a scope record."""
+        if not (rt.workflow or {}).get("from") or "/" not in str(ref):
+            return rt
+        return self.type_for(rt, self.records.read(*ref.split("/", 1)))
+
+    def from_types(self) -> list:
+        """The record types whose workflow is chosen by a scope record (``workflow.from``)."""
+        key = ("from types",)
+        if key not in self._defs:
+            self._defs[key] = [rt for rt in self.record_types().values() if (rt.workflow or {}).get("from")]
+        return self._defs[key]
 
     def _with_workflow_moves(self, rt, row: dict):
         """A type whose workflow is written as states and edges (``nova/states.py``) moves as that workflow
@@ -330,6 +374,7 @@ class CatalogMixin:
                   revising=schema.revising_states(states, [t for t in moves if not t.get("entry")], lc.get("in_use"),
                                                   lc.get("final") or []))
         merged.lifecycle = lc
+        merged.bare_lifecycle = rt.lifecycle  # as the type wrote it: a record that follows another workflow starts here
         self._defs[key] = merged
         return merged
 
@@ -731,6 +776,82 @@ class CatalogMixin:
         wf = self._own_workflow(rt)  # its own workflow, as in force: what the two may not both say
         if wf is not None:
             problems += lifecycle_fit(rt, wf)
+        problems += self._from_problems(rt)  # the workflows its scope record chooses between
+        for other in self.from_types():  # and a scope type's own change: the workflows it lists are still sound
+            if other.id != rt.id and any(t != "*" and (rt.id == t or rt.is_a(t)) for t in other.field(
+                    schema.scope_of(other)[0])["target"]):
+                problems += [f"{other.label}: {p}" for p in self._from_problems(other, {rt.id: rt})]
+        return problems
+
+    def _scope_choices(self, rt, scopes: dict) -> tuple[list[str], list[str]]:
+        """The workflows the scope record of a type whose workflow is chosen (``workflow.from``) lists, in the order
+        its scope types list them, and what is wrong with where they are listed. ``scopes``: types to read instead of
+        the ones in force (a scope type being checked)."""
+        ref_name, choice = schema.scope_of(rt)
+        ids, problems = [], []
+        for t in rt.field(ref_name)["target"]:
+            st = scopes.get(t) or (rt if t == rt.id else self.record_type(t))
+            if t == "*":
+                problems.append(f"workflow.from: {ref_name} may point at any record; name the type whose {choice} "
+                                f"lists the workflows")
+            elif st is None:  # there is no such type: its own check says so
+                continue
+            else:
+                f = st.field(choice)
+                if f is None or f["type"] != "choice" or not f.get("choices"):
+                    problems.append(f"workflow.from: a {st.label.lower()} has no choice field {choice!r} that lists "
+                                    f"the workflows its {rt.plural.lower()} follow")
+                else:
+                    ids += [c for c in f["choices"] if c not in ids]
+        return ids, problems
+
+    def _from_problems(self, rt, scopes: dict | None = None) -> list[str]:
+        """What is wrong with the workflows a type's scope record chooses between (``workflow.from``), in words:
+        each one the scope lists, and the type's default, is an approved workflow about the type, written as states
+        and edges, using only values of the type's state field, starting where the type starts and fitting the type
+        (``lifecycle_fit``); a state two of them share has the same label and tone in both, so labels, lists and
+        history stay the type's. Empty for a type that names a workflow of its own."""
+        if not schema.scope_of(rt):
+            return []
+        if not hasattr(self.records, "number_fn"):
+            return ["workflow.from: a scope record chooses the workflow only in Nova's own store, not in a FHIR server"]
+        ids, problems = self._scope_choices(rt, scopes or {})
+        default = rt.workflow["id"]
+        lc = rt.lifecycle or {}
+        seen: dict[str, tuple] = {}  # state -> ((label, tone), the first workflow that says it so)
+        for wid in dict.fromkeys([default, *ids]):
+            wf = self._active_workflow(wid)
+            where = f"workflow.from: the workflow {wid}"
+            if wf is None:
+                if not getattr(self, "_installing", False):  # a module's types go in before its workflows
+                    problems.append(f"{where} is not approved" + ("" if wid == default else
+                                                                  ": a scope lists only workflows in force"))
+                continue
+            shape = getattr(wf, "shape", None) or {}
+            if not wf.record or not rt.is_a(wf.record):
+                problems.append(f"{where} is about {wf.record or 'nothing'}, not {rt.id}")
+                continue
+            if not shape.get("states"):
+                problems.append(f"{where} is not written as states and edges")
+                continue
+            stray = [st["id"] for st in shape["states"] if st["id"] not in rt.states()]
+            if stray:
+                problems.append(f"{where} has states {', '.join(repr(x) for x in stray)}, which the {rt.label} "
+                                f"{lc.get('field')} field does not take (it takes {', '.join(rt.states())})")
+            start = (shape.get("start") or {}).get("to")
+            if start != lc.get("initial"):
+                problems.append(f"{where} starts a record in {start!r}, where a {rt.label.lower()} starts in "
+                                f"{lc.get('initial')!r}")
+            if wid != default:  # the default's fit is checked as the type's own workflow
+                problems += [f"workflow {wid}: {p}" for p in lifecycle_fit(rt, wf)]
+            for st in shape["states"]:
+                words = (st.get("label") or "", st.get("tone") or "")
+                prior = seen.setdefault(st["id"], (words, wid))
+                if prior[0] != words:
+                    problems.append(f"workflow.from: the state {st['id']!r} is {prior[0][0] or 'unlabelled'} "
+                                    f"({prior[0][1] or 'no tone'}) in {prior[1]} and {words[0] or 'unlabelled'} "
+                                    f"({words[1] or 'no tone'}) in {wid}: workflows a scope chooses between say a "
+                                    f"shared state the same way")
         return problems
 
     def _chain_problems(self, rt: schema.RecordType) -> list[str]:
@@ -1199,6 +1320,8 @@ class CatalogMixin:
         if not row:
             raise NotFound(f"there is no active {kind} {did!r}")
         users = []
+        if kind == "workflow":
+            users += self._followed_by(did)
         for w in self.workflows():
             wf = w["workflow"]
             if wf.id == did and kind == "workflow":
@@ -1216,6 +1339,22 @@ class CatalogMixin:
                 raise Invalid(f"record types are under it ({', '.join(under)}): retire those first, or move them "
                               f"under another type")
         return row
+
+    def _followed_by(self, wid: str) -> list[str]:
+        """What keeps a workflow in use that its types do not say: a scope record's choice field that lists it
+        (``workflow.from``), and the records that follow it (``records.workflow``): a workflow they are given is
+        not retired."""
+        out = []
+        for rt in self.from_types():
+            ids, _ = self._scope_choices(rt, {})
+            if wid == rt.workflow["id"] or wid in ids:
+                where = ", ".join(sorted({self.record_type(t).label for t in rt.field(schema.scope_of(rt)[0])["target"]
+                                          if t != "*" and self.record_type(t)}))
+                out.append(f"the {rt.label} record type's scope ({where}) names it")
+        n = self.db.records.count({"workflow": wid})
+        if n:
+            out.append(f"{n} record{'s' if n != 1 else ''} follow{'' if n != 1 else 's'} it")
+        return out
 
     def _retire_now(self, actor: dict, kind: str, did: str, reason: str = "", proposed_by: str | None = None) -> None:
         """Retire at once: after a second policy owner approved it, or when a module that brought it is removed or

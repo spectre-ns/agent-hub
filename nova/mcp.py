@@ -861,6 +861,7 @@ def _run(hub, sid, member, what, target, a, seq, how) -> dict:
             rec = hub.update_record(member, ref, data, cause=seq, expected_version=a["version"],
                                     comment=a.get("comment"))
             return {**_summary(hub, rt, rec), "_text": f"changed {ref}"}
+        rt = hub.type_for(rt, before)  # the moves of the workflow this record follows
         st = schema.first(before, rt.lifecycle["path"])
         t = rt.transition(st, a["to"])
         allowed = moves_for(rt, member)

@@ -107,7 +107,7 @@ class JourneyMixin:
         rtype, _, rid = ref.partition("/")
         rt = self._type(rtype)
         self.require(viewer, "reader", f"data_class:{self.class_of(rtype)}", f"read {rtype} records")
-        return _Journey(self, viewer, rt, ref).build()
+        return _Journey(self, viewer, self.type_at(rt, ref), ref).build()
 
 
 class _Journey:
@@ -340,7 +340,7 @@ class _Journey:
         states, any workflow that walks it). All the changes one edge made are one. Another workflow's stop is where
         its run is, not the record, which stays in the state it was in: its edge is marked ``_kept``, to be told in
         that stage."""
-        own = (self.rt.workflow or {}).get("id")
+        own = self.hub.own_workflows(self.rt)  # a record's history may span the workflows its scope chose
         by_edge = {(i["_run"], i["_edge"]): i for i in insts}
         bounds: list[dict] = []
         for c in self.changes:
@@ -365,7 +365,7 @@ class _Journey:
             landed = [(e["seq"], e, self.step(wf, sid)) for sid in inst["_steps"]
                       for e in self.by_step.get((run_id, sid)) or [] if e["action"] == "action.ran"]
             landed = [(seq, e, s) for seq, e, s in landed if s is not None and s.state and s.state not in self.states]
-            if landed and self.lc and wf.id != own:
+            if landed and self.lc and wf.id not in own:
                 inst["_kept"] = True  # another workflow's stop: its run is there, the record stayed where it was
                 continue
             landed = [x for x in landed if self.view.step_visible(wf, x[2].id)[0]]  # the workflow's to tell

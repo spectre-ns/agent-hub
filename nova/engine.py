@@ -271,6 +271,7 @@ def _move_by_signature(engine, run, ref: str, rec: dict, params: dict) -> dict:
     is all it sets. A run no signature started makes no such move, and a transition signed otherwise is refused."""
     hub = engine.hub
     rt = hub.record_type(ref.split("/", 1)[0])
+    rt = hub.type_for(rt, rec) if rt else rt  # the moves of the workflow the record follows
     lc = (rt.lifecycle if rt else None) or {}
     sets = params.get("set") or {}
     if not lc or set(sets) - {lc["field"], lc["path"]} or len(sets) != 1 or any(
@@ -720,8 +721,10 @@ class Engine:
     def start(self, actor: dict, wid: str, *, record: str | None = None, inputs: dict | None = None,
               cause: int | None = None, via_automation: bool = False, parent: str | None = None,
               allow_duplicate: bool = False, on_create: bool = False, previous: str | None = None,
-              origin: dict | None = None) -> dict:
-        """``allow_duplicate``: the starter confirmed starting another run although one with the same
+              origin: dict | None = None, at_state: str | None = None) -> dict:
+        """``at_state``: the run takes the record up where it is, in that state of its workflow, with the work there
+        (a record handed over from another workflow: ``Hub._hand_over``), not from the start edge.
+        ``allow_duplicate``: the starter confirmed starting another run although one with the same
         ``trigger.one_open_per`` value is open (only where the trigger has ``allow_duplicate = true``).
 
         A workflow about a record type with ``[new_record]`` may be started on what such a record is about (its
@@ -832,8 +835,39 @@ class Engine:
             hub.db.runs.set(run_id, {"root_event": seq, "item": self._run_item(run_id, wf, title, seq)})
             if getattr(wf, "deadline", None):  # [deadline] within: when the run is to be done by
                 hub.db.runs.set(run_id, {"deadline_at": self._deadline_at(wf), "deadline_missed_at": None})
+            if at_state:
+                self._take_up_at(run_id, wf, at_state, actor)
             self.advance(run_id, seq)
         return self.run(run_id)
+
+    def _take_up_at(self, run_id: str, wf, state: str, actor: dict) -> None:
+        """Start a run in ``state``: the record is there already, so what leads into it (the start edge, the edges
+        that land there, the work of the states before it) is not run, and one move into the state is counted as
+        made so its work is set going. What lies ahead (the work of the states it can reach, and the edges out of
+        them) is the run's as in any other."""
+        from .states import ROUTE
+        shape = wf.shape or {}
+        edges = {e["id"]: e for e in [shape.get("start") or {}, *(shape.get("edges") or [])] if e.get("id")}
+        reach, todo = {state}, [state]  # the states a record in ``state`` can still come to
+        while todo:
+            here = todo.pop()
+            for e in edges.values():
+                if e.get("from") == here:
+                    for to in e.get("lands") or []:
+                        if to not in reach:
+                            reach.add(to)
+                            todo.append(to)
+        run = self.run(run_id)
+        for s in wf.steps:
+            behind = (s.at_state not in reach) if s.at_state else \
+                (edges[s.on_edge].get("from") not in reach) if s.on_edge in edges else \
+                s.id.endswith(ROUTE.format(state="")) and s.id[:-len(ROUTE.format(state=""))] not in reach
+            if behind:
+                run["steps"][s.id] = {"state": "skipped"}
+        into = [a for s in wf.steps if s.at_state == state for a in s.after]
+        for i, sid in enumerate(dict.fromkeys(into)):
+            run["steps"][sid] = {"state": "done", "by": actor["id"], "moved": True} if i == 0 else {"state": "skipped"}
+        self._save(run)
 
     def _own_record_input(self, wf, inputs: dict, subject: str) -> str | None:
         """A record of the workflow's own type that the start form names, about ``subject``: started on the subject
@@ -890,6 +924,7 @@ class Engine:
         if not record or "/" not in record:
             return
         rt = self.hub.record_type(record.split("/", 1)[0])
+        rt = self.hub.type_at(rt, record) if rt is not None else None  # the workflow its scope chose
         if rt is None or (rt.workflow or {}).get("id") != wf.id:
             return
         if self.hub.db.runs.find_one({"workflow_id": wf.id, "record": record, "status": "running"}, fields=["id"]):
@@ -907,6 +942,7 @@ class Engine:
         if not record or "/" not in record:
             return None
         rt = self.hub.record_type(record.split("/", 1)[0])
+        rt = self.hub.type_at(rt, record) if rt is not None else None  # the workflow its scope chose
         if rt is None or (rt.workflow or {}).get("id") != wf.id or not rt.lifecycle:
             return None
         rec = self.hub.records.read(*record.split("/", 1))
@@ -971,6 +1007,7 @@ class Engine:
         (``_re_enter``): it moved during the run and is back where its workflow starts."""
         hub = self.hub
         wid = run["workflow_id"]
+        rt = hub.type_for(rt, rec)  # the workflow the record follows now
         if schema.starts_workflow(rt, rec) != wid or hub.record_workflow(rt) != wid:
             return False
         return bool(hub.db.events.find_one({"action": "record.transitioned", "subject": run.get("record"),
@@ -1120,6 +1157,7 @@ class Engine:
                          origin: dict | None = None) -> dict | None:
         """The sub-record's own workflow (its type's), started on it as a child run of ``parent_run``."""
         rec = self.hub.records.read(*ref.split("/", 1))
+        rt = self.hub.type_for(rt, rec)  # the workflow its scope chose
         wid = schema.starts_workflow(rt, rec) if rec else None
         if not wid:
             return None
@@ -1192,7 +1230,7 @@ class Engine:
         record's own transitions (their rules, events and audit), by the workflow."""
         hub = self.hub
         ref = run.get("record") or ""
-        rt = hub.record_type(ref.split("/", 1)[0]) if "/" in ref else None
+        rt = hub.type_at(hub.record_type(ref.split("/", 1)[0]), ref) if "/" in ref else None  # as the record has it
         if rt is not None and step.on_edge and (not rt.lifecycle or step.state not in rt.states()):
             # written as states and edges, a stop the record's state field has no value for (or a record with no
             # state field): the run keeps where it is, and the record stays as it is
@@ -1232,6 +1270,7 @@ class Engine:
         rec = self.hub.records.read(*ref.split("/", 1)) if rt is not None and rt.lifecycle else None
         if rec is None:
             return None
+        rt = self.hub.type_for(rt, rec)
         t = rt.transition(schema.first(rec, rt.lifecycle["path"]), step.state)
         return (rt.label, rt.state_label(step.state).lower(), t["sign"]) if t and t.get("sign") else None
 
@@ -1248,6 +1287,7 @@ class Engine:
         rec = self.hub.records.read(*ref.split("/", 1)) if rt is not None and rt.lifecycle else None
         if rec is None or step.state not in rt.states():
             return None
+        rt = self.hub.type_for(rt, rec)
         now = schema.first(rec, rt.lifecycle["path"])
         t = rt.transition(now, step.state) if now != step.state else None
         if not t:
@@ -2305,6 +2345,8 @@ class Engine:
         rec = hub.records.read(*ref.split("/", 1))
         if rec is None:
             return
+        rt = hub.type_for(rt, rec)
+        lc = rt.lifecycle
         if stranded_only and self._walked_again(run, rt, rec):
             return  # not stranded: its own workflow walks the next pass (``_re_enter``)
         st = schema.first(rec, lc["path"])

@@ -40,8 +40,10 @@ workflow state the record's own field has no value for; ``runs.picks`` the peopl
 ``items.kind`` task, gate, wait, notice or hold. ``items.n`` is the item's number in order of creation: work on a
 record shows its record's key, work on no record the practice's code and ``n`` (HFM-12).
 ``records.key`` is the record's key (T1-12), kept in its data too (``meta.key``); a record of a type in another
-store (Medplum) has none. ``records.number`` is a numbered type's number (INV-2026-0012), the same as in its data,
-unique within its series' types (``records.number_of``, the type that numbers them). ``outbox.status`` is queued,
+store (Medplum) has none. ``records.workflow`` is the workflow a record follows when its type's is chosen by a scope
+record (``workflow.from``), kept in its data too (``meta.workflow``); a record of any other type has none.
+``records.number`` is a numbered type's number (INV-2026-0012), the same as in its data, unique within its series'
+types (``records.number_of``, the type that numbers them). ``outbox.status`` is queued,
 sending, sent, delivered, failed, refused or withdrawn; ``outbox.address`` is where a message to an outside party's
 record went (its type's ``contact`` field, as it was when the message was queued; None otherwise), and
 ``outbox.files`` the files it carries, ``[{blob, name, contentType, size}]``.
@@ -94,7 +96,8 @@ SHAPES = {
     "agent_profile_versions": ('"agent_id@version"', "agent_id version status profile source author note created_at "
                                                      "approved_by approved_at based_on reduction"),
     # records
-    "records": ('"Type/id"', "type id key kn number number_of subject data version updated_at words search_parts ix"),
+    "records": ('"Type/id"', "type id key kn workflow number number_of subject data version updated_at words search_parts "
+                             "ix"),
     "record_versions": ('"Type/id@version"', "type id version data refs actor run_id at comment authors"),
     "links": ('"from_ref|rel|to_ref"', "from_ref rel to_ref hand"),
     "titles": ('"Type/id"', "type key"),                 # the title folded, for types with formatted text

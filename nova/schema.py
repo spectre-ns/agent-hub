@@ -233,6 +233,19 @@ own workflow makes (one made from outside its own run: another workflow's, or a 
 from a value its workflow has no state for, and for a move it attaches ``asks``, ``requires``, ``sign``, ``stamp`` or
 a ``check`` to: an edge making that move keeps what the row says.
 
+A type may leave the choice of that workflow to a scope record: ``workflow = { id = "<default>", from =
+"<reference field>.<choice field>" }``. The reference field names the scope record (a client), and its choice field
+lists the workflows the records pointing at it may follow (``choices = ["engagement-simple", "engagement-review"]``).
+Each choice, and the default, must be an approved workflow about the type, written as states and edges, that uses only
+values of the type's state field, starts where the type starts and fits it (``catalog.lifecycle_fit``); a state two of
+them share has the same label and tone in both. A record keeps the workflow it was given (``records.workflow``, in its
+``meta.workflow`` too). ``Hub.type_for(type, record)`` is the type as that record has it: the moves of the workflow it
+follows. When its scope record chooses another workflow, or the record moves to a scope that does, its open run is
+stopped (with the reason on the track), it is given the new workflow, and that starts where the record is (``Hub._hand_over``);
+a type keyed from the same scope (``key = { from }``) also keys the record anew in that write: both happen, or neither.
+It is refused, in words, when the new workflow has no state for where the record is. A workflow a scope lists, or a
+record follows, is not retired. A type with no ``from`` is as it was.
+
 A path may use ``*`` for every item of a list (``participant.*.actor``).
 
 Inheritance. A type may extend another (``extends = "<Type>"``): one of the core's base types, or any type of the
@@ -427,7 +440,10 @@ class RecordType:
     consent: dict | None = None  # {"kind", "date", "source", "withdrawn": paths, "lasts": {kind: "2y" or ""}}
     contact: dict = field(default_factory=dict)  # {channel or "*": path}: where a message to a record of it goes
     booking: dict = field(default_factory=dict)  # a Booking type's [booking]: see _check_booking
-    workflow: dict | None = None  # {"id", "when"}: the workflow a new record of it starts, about it (_check_workflow)
+    workflow: dict | None = None  # {"id", "when", "again", "from"}: the workflow a new record of it starts, about it
+    #   (_check_workflow); with "from" ("<reference field>.<choice field>") "id" is the default, and each record
+    #   follows the one its scope record chooses (``Hub.type_for``)
+    bare_lifecycle: dict | None = None  # its lifecycle before its workflow's moves were merged in (``_with_workflow_moves``)
     unique: list[list[str]] = field(default_factory=list)  # keys (field names) no two of its records share (_check_unique)
     number: dict | None = None  # [number]: {field, path, pattern, date (a field's name, or None), when, scope,
     #   scope_path}: _check_number
@@ -1472,13 +1488,29 @@ def _check_workflow(rt: RecordType, w) -> list[str]:
     ``again``: a write that does not move the record's state (a lab writing status = "corrected" on a result already
     reviewed) and makes this condition hold, where it did not before, starts the workflow about the record again,
     from where it is, when no run of it is walking it (``starts_again``). ``when`` does not apply to it.
+
+        workflow = { id = "engagement-simple", from = "client.workflow" }   # the id is the default
+
+    ``from``: the workflow is chosen by a scope record: the type's reference field ``client`` names it, and that
+    record's choice field ``workflow`` lists the workflows its records may follow (the catalog checks each one,
+    ``CatalogMixin._from_problems``). A record keeps the workflow it was given (``records.workflow``) until its scope
+    record chooses another, or it moves to a scope that does (``Hub._hand_over``).
     """
     if isinstance(w, str):
         w = {"id": w}
-    if not isinstance(w, dict) or set(w) - {"id", "when", "again"} or not isinstance(w.get("id"), str) \
+    if not isinstance(w, dict) or set(w) - {"id", "when", "again", "from"} or not isinstance(w.get("id"), str) \
             or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", w.get("id") or ""):
         return ["workflow: the id of a workflow, e.g. \"order-handling\", or { id = ..., when = \"<condition over "
-                "record>\" }"]
+                "record>\", from = \"<reference field>.<choice field>\" }"]
+    scope = w.get("from")
+    if scope is not None:
+        said = re.fullmatch(r"([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*)", scope) if isinstance(scope, str) else None
+        if not said:
+            return ["workflow.from: the reference field that names the scope record and the choice field of that "
+                    "record that lists the workflows, e.g. \"client.workflow\""]
+        ref = rt.field(said[1])
+        if ref is None or ref["type"] != "reference" or "*" in ref["path"]:
+            return [f"workflow.from: {said[1]!r} is not a reference field of this type (one record, not a list)"]
     conds = {}
     for key in ("when", "again"):
         cond = w.get(key)
@@ -1493,8 +1525,16 @@ def _check_workflow(rt: RecordType, w) -> list[str]:
         conds[key] = cond
     if not rt.lifecycle:
         return ["workflow: a record moved by a workflow has a lifecycle: its state is where the work is"]
-    rt.workflow = {"id": w["id"], "when": conds.get("when"), **({"again": conds["again"]} if "again" in conds else {})}
+    rt.workflow = {"id": w["id"], "when": conds.get("when"), **({"again": conds["again"]} if "again" in conds else {}),
+                   **({"from": scope} if scope is not None else {})}
     return []
+
+
+def scope_of(rt: RecordType) -> tuple[str, str] | None:
+    """(the reference field, the choice field of the record it names) when the type's workflow is chosen by a scope
+    record (``workflow.from``), else None."""
+    scope = (rt.workflow or {}).get("from")
+    return tuple(scope.split(".", 1)) if scope else None
 
 
 UNIQUE_TYPES = ("string", "number", "decimal", "date", "datetime", "choice", "member", "reference")

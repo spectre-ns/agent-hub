@@ -14952,8 +14952,11 @@ def test_a_message_goes_to_the_address_a_field_in_a_list_holds(hub):
         hub.message_address(f"Lender/{none['id']}", "email")
 
 
-# ------------------------------------------------------------------------- a key from a scope record (A1)
-CLIENT_CODED = '''id = "Client"
+# ------------------------------------------------------------------ a key and a workflow chosen by a scope record
+# One test fixture for both, not a module: a scope type (a client) with a code that starts its engagements' keys
+# (``key = { from = "client.code" }``) and a choice field that lists the workflows they may follow
+# (``workflow = { id, from = "client.workflow" }``), and the abstract engagement type under which audits and reviews sit.
+CLIENT = """id = "Client"
 label = "Client"
 data_class = "clinical"
 title = "{name}"
@@ -14965,15 +14968,20 @@ name = "code"
 label = "Code"
 required = true
 key_code = true
-'''
-ENGAGEMENT = '''id = "Engagement"
+[[field]]
+name = "workflow"
+type = "choice"
+choices = {choices}
+"""
+ENGAGEMENT = """id = "Engagement"
 label = "Engagement"
 abstract = true
 data_class = "clinical"
 key = { from = "client.code" }
-title = "{name}"
+title = "{title}"
+{top}
 [[field]]
-name = "name"
+name = "title"
 required = true
 [[field]]
 name = "client"
@@ -14984,14 +14992,105 @@ required = true
 [[field]]
 name = "notes"
 type = "markdown"
-'''
-AUDIT = 'id = "Audit"\nextends = "Engagement"\n'
-REVIEW = 'id = "Review"\nextends = "Engagement"\n'
+[[field]]
+name = "status"
+type = "choice"
+choices = ["todo", "doing", "review", "done"]
+[lifecycle]
+field = "status"
+initial = "todo"
+final = ["done"]
+abandoned = { "todo" = "todo", "doing" = "doing", "review" = "review" }
+"""
+AUDIT = """id = "Audit"
+extends = "Engagement"
+label = "Audit"
+"""
+REVIEW = 'id = "Review"\nextends = "Engagement"\nlabel = "Review"\n'
+ENGAGEMENT_SIMPLE = """id = "engagement-simple"
+title = "Simple engagement"
+record = "Engagement"
+[trigger]
+starters = ["physician"]
+[start]
+to = "todo"
+
+[[state]]
+id = "todo"
+label = "To do"
+tone = "waiting"
+[[state.work]]
+id = "begin"
+title = "Begin the work"
+kind = "task"
+role = "physician"
+[[state.work.fields]]
+name = "note"
+type = "text"
+[[edge]]
+id = "started"
+from = "todo"
+to = "doing"
+
+[[state]]
+id = "doing"
+label = "Doing"
+tone = "active"
+[[state.work]]
+id = "finish"
+title = "Finish the work"
+kind = "task"
+role = "physician"
+[[state.work.fields]]
+name = "note"
+type = "text"
+[[edge]]
+id = "finished"
+from = "doing"
+to = "done"
+
+[[state]]
+id = "done"
+label = "Done"
+tone = "done"
+"""
+ENGAGEMENT_REVIEW = ENGAGEMENT_SIMPLE.replace('id = "engagement-simple"\ntitle = "Simple engagement"',
+                                              'id = "engagement-review"\ntitle = "Reviewed engagement"').replace(
+    '''[[edge]]
+id = "finished"
+from = "doing"
+to = "done"
+''', '''[[edge]]
+id = "submitted"
+from = "doing"
+to = "review"
+
+[[state]]
+id = "review"
+label = "In review"
+tone = "attention"
+[[state.work]]
+id = "check"
+title = "Review the work"
+kind = "task"
+role = "physician"
+[[state.work.fields]]
+name = "note"
+type = "text"
+[[edge]]
+id = "approved"
+from = "review"
+to = "done"
+''')
+CLIENT_BOTH = '["engagement-simple", "engagement-review"]'
+FROM_CLIENT = 'workflow = { id = "engagement-simple", from = "client.workflow" }'
+CLIENT_CODED = CLIENT.replace("{choices}", CLIENT_BOTH)  # a client that lists its workflows, with none in force yet
+ENGAGEMENT_PLAIN = ENGAGEMENT.replace("{top}", "")  # keyed from its client, its workflow no client's choice
 
 
 def _keyed(hub):
     """Clients coded WEB and OPS, and the engagement types keyed from their client's code."""
-    for src in (CLIENT_CODED, ENGAGEMENT, AUDIT, REVIEW):
+    for src in (CLIENT_CODED, ENGAGEMENT_PLAIN, AUDIT, REVIEW):
         _in_force(hub, src)
     amara = M(hub, "dr-amara")
     web = hub.create_record(amara, "Client", {"name": "Acme", "code": "WEB"})
@@ -14999,8 +15098,8 @@ def _keyed(hub):
     return amara, f"Client/{web['id']}", f"Client/{ops['id']}"
 
 
-def _engage(hub, who, kind, client, name="Year end"):
-    return hub.create_record(who, kind, {"name": name, "client": {"reference": client}})
+def _engage(hub, who, kind, client, title="Year end"):
+    return hub.create_record(who, kind, {"title": title, "client": {"reference": client}})
 
 
 def test_a_record_is_keyed_by_the_code_of_the_record_it_points_at(hub):
@@ -15105,10 +15204,10 @@ def test_a_record_moved_to_another_scope_is_keyed_anew_and_its_old_key_still_fin
     amara, web, ops = _keyed(hub)
     one = _engage(hub, amara, "Audit", web)
     ref = f"Audit/{one['id']}"
-    note = hub.create_record(amara, "Review", {"name": "Notes", "client": {"reference": ops},
+    note = hub.create_record(amara, "Review", {"title": "Notes", "client": {"reference": ops},
                                                "notes": "Follows [[WEB-1]]"})
     assert hub.key_of(ref) == "WEB-1" and ("mentions", ref) in hub.mention_links(hub.record_type("Review"), note)
-    hub.update_record(amara, ref, {"name": "Year end 2026"})
+    hub.update_record(amara, ref, {"title": "Year end 2026"})
     assert hub.key_of(ref) == "WEB-1"
     moved = hub.update_record(amara, ref, {"client": {"reference": ops}})
     assert moved["meta"]["key"] == "OPS-2" and hub.key_of(ref) == "OPS-2"  # OPS-1 is the review's
@@ -15236,7 +15335,7 @@ def test_the_key_box_of_a_type_keyed_from_a_record_shows_where_it_comes_from_and
     form read back is the same document, its ``key`` table kept."""
     import tomllib
     from nova.web import definitions_pages as pages
-    doc = tomllib.loads(ENGAGEMENT)
+    doc = tomllib.loads(ENGAGEMENT_PLAIN)
     html = pages.render_builder(doc, did="Engagement", types=[], classes=[("clinical", "clinical")], module_fields=[], problems=[],
                                 note="", notice="", ok=False, focus="")
     assert re.search(r'<input name="t.key_from" value="from client.code"[^>]* readonly>', html) \
@@ -15246,3 +15345,385 @@ def test_the_key_box_of_a_type_keyed_from_a_record_shows_where_it_comes_from_and
     assert again["key"] == {"from": "client.code"}
     assert "[key]\nfrom = \"client.code\"" in pages.toml_dumps(again)
     assert tomllib.loads(pages.toml_dumps(again))["key"] == {"from": "client.code"}
+
+
+def _put(hub, kind, src, note="engagements"):
+    """Propose a definition and approve it, saying what is wrong with it when it is refused."""
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    try:
+        if kind == "workflow":
+            wid = src.split('"')[1]
+            return hub.approve_workflow(amara, wid, hub.propose_workflow(rana, src, note)["version"])
+        return _in_force(hub, src, note)
+    except Invalid as exc:
+        raise AssertionError(f"{exc}: {exc.problems}") from None
+
+
+def _engagements(hub, *, choices=CLIENT_BOTH, top=FROM_CLIENT):
+    """A test fixture: clients that choose between two workflows, and audits (under the abstract engagement) that
+    follow the one their client chose."""
+    for src in (CLIENT.replace("{choices}", choices), ENGAGEMENT_PLAIN, AUDIT):
+        _put(hub, "type", src)
+    for src in (ENGAGEMENT_SIMPLE, ENGAGEMENT_REVIEW):
+        _put(hub, "workflow", src)
+    _put(hub, "type", ENGAGEMENT.replace("{top}", top), "walked")
+
+
+def _client(hub, name, workflow=None, code=None):
+    """A client (its code the first three letters of its name unless given), choosing ``workflow``."""
+    data = {"name": name, "code": code or name[:3].upper(), **({"workflow": workflow} if workflow else {})}
+    return f"Client/{hub.create_record(M(hub, 'dr-amara'), 'Client', data)['id']}"
+
+
+def _audit(hub, title, client):
+    return f"Audit/{_engage(hub, M(hub, 'dr-amara'), 'Audit', client, title)['id']}"
+
+
+def _do(hub, ref, step, who=None):
+    """The person's work ``step`` of the run walking ``ref``, taken and done."""
+    who = who or M(hub, "dr-amara")
+    run = hub.db.runs.find_one({"record": ref, "status": "running"})
+    item = item_for(hub, run, step)
+    hub.engine.claim(who, item)
+    hub.engine.complete(who, item, {})
+
+
+def _moves_of(hub, ref):
+    """The moves its workflow's edges give the record, as the states they lead to."""
+    rt = hub.type_at(hub.record_type(ref.split("/")[0]), ref)
+    return {t["to"] for t in rt.lifecycle["transition"] if t.get("edge") and not t.get("entry")}
+
+
+def _running(hub, ref):
+    got = [r["workflow_id"] for r in hub.db.runs.find({"record": ref, "status": "running"})]
+    assert len(got) == 1, got
+    return got[0]
+
+
+def test_a_workflow_about_an_abstract_type_walks_the_types_under_it(hub):
+    """Rule: the workflow a type names is about the type or one above it (``Hub.record_workflow`` asks ``is_a``, as
+    ``catalog._own_workflow`` does): one about an abstract type gives each type under it its moves and also starts on
+    each of its records, and a ``record.*:<Type>`` event of that abstract type is a start by itself."""
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    for src in (CLIENT.replace("{choices}", '["engagement-simple"]'), ENGAGEMENT_PLAIN, AUDIT):
+        _put(hub, "type", src)
+    _put(hub, "workflow", ENGAGEMENT_SIMPLE)
+    _put(hub, "type", ENGAGEMENT.replace("{top}", 'workflow = "engagement-simple"'), "walked")
+    audit = hub.record_type("Audit")
+    assert audit.workflow["id"] == "engagement-simple" and hub.record_workflow(audit) == "engagement-simple"
+    ref = _audit(hub, "Year end", _client(hub, "Acme"))
+    assert _running(hub, ref) == "engagement-simple"
+    assert _moves_of(hub, ref) == {"doing", "done"}
+    event = ENGAGEMENT_SIMPLE.replace('[trigger]\nstarters = ["physician"]', '[trigger]\nevent = "record.created:Engagement"')
+    hub.approve_workflow(amara, "engagement-simple", hub.propose_workflow(rana, event, "starts itself")["version"])
+    assert hub.record_workflow(audit) is None  # it starts itself on the records of the abstract type: not the type's
+
+
+def test_two_records_on_different_workflows_have_different_moves(hub):
+    """Rule: ``Hub.type_for(type, record)`` is the type with the moves of the workflow the record follows, so two
+    records of one type whose scopes chose different workflows are walked, and offered moves, differently: the
+    record page's, the transition screen's and the check of a move all read the workflow its record follows."""
+    _engagements(hub)
+    amara = M(hub, "dr-amara")
+    plain, strict = _audit(hub, "Plain", _client(hub, "Acme", "engagement-simple")), \
+        _audit(hub, "Strict", _client(hub, "Birch", "engagement-review"))
+    assert (_running(hub, plain), _running(hub, strict)) == ("engagement-simple", "engagement-review")
+    assert _moves_of(hub, plain) == {"doing", "done"} and _moves_of(hub, strict) == {"doing", "review", "done"}
+    for ref in (plain, strict):
+        _do(hub, ref, "begin")
+    with pytest.raises(Invalid, match="does not move from doing to review"):
+        hub.move_record(amara, plain, "review")
+    with pytest.raises(Invalid, match="does not move from doing to done"):
+        hub.move_record(amara, strict, "done")
+    status = lambda ref: hub.records.read(*ref.split("/"))["status"]  # noqa: E731
+    _do(hub, plain, "finish")
+    _do(hub, strict, "finish")
+    assert (status(plain), status(strict)) == ("done", "review")
+    _do(hub, strict, "check")
+    assert status(strict) == "done"
+
+
+def test_a_record_keeps_the_workflow_it_was_given(hub):
+    """Rule: a record keeps the workflow its scope chose when it was made (``records.workflow``, in its
+    ``meta.workflow`` too) through every later write: its page, its run and its moves stay that workflow's. A record
+    that was given none (made before its type's workflow was chosen by a scope) follows the type's default, and a
+    type whose workflow no scope chooses is its own ``type_for``."""
+    _engagements(hub)
+    amara = M(hub, "dr-amara")
+    rt = hub.record_type("Audit")
+    ref = _audit(hub, "Strict", _client(hub, "Birch", "engagement-review"))
+    row = hub.db.records.get(ref)
+    assert row["workflow"] == "engagement-review" and row["data"]["meta"]["workflow"] == "engagement-review"
+    hub.update_record(amara, ref, {"title": "Strict, renamed"})
+    _do(hub, ref, "begin")
+    row = hub.db.records.get(ref)
+    assert row["workflow"] == "engagement-review" and row["data"]["meta"]["workflow"] == "engagement-review"
+    assert hub.type_for(rt, row["data"]).workflow["id"] == "engagement-review"
+    assert hub.type_for(hub.type_for(rt, row["data"]), {"meta": {}}).workflow["id"] == "engagement-simple"
+    assert hub.type_for(rt, hub.records.read(*_audit(hub, "Plain", _client(hub, "Acme")).split("/"))) is rt  # the default
+    old = hub.records.create("Audit", {"title": "Old", "status": "todo"})  # as an older hub left it
+    assert "workflow" not in hub.db.records.get(f"Audit/{old['id']}") and hub.type_for(rt, old) is rt
+    client = hub.record_type("Client")
+    assert hub.type_for(client, hub.records.read(*_client(hub, "Cedar").split("/"))) is client  # no scope: itself
+
+
+def test_a_scope_that_chooses_another_workflow_hands_its_records_over_where_they_are(hub):
+    """Rule: when a scope record's choice changes, each record that follows the old workflow is handed over: its
+    open run of the old one is stopped, saying why, it follows the new one (no new version of the record), and the
+    new workflow starts where the record is, with its work there. Records of other scopes are not touched."""
+    _engagements(hub)
+    amara = M(hub, "dr-amara")
+    birch, acme = _client(hub, "Birch", "engagement-review"), _client(hub, "Acme", "engagement-review")
+    mine, theirs = _audit(hub, "Birch audit", birch), _audit(hub, "Acme audit", acme)
+    _do(hub, mine, "begin")
+    version = hub.record_version(mine)
+    hub.update_record(amara, birch, {"workflow": "engagement-simple"})
+    assert hub.record_version(mine) == version and hub.records.read(*mine.split("/"))["status"] == "doing"
+    row = hub.db.records.get(mine)
+    assert row["workflow"] == "engagement-simple" and row["data"]["meta"]["workflow"] == "engagement-simple"
+    stopped = hub.db.events.find_one({"action": "run.stopped", "subject": mine})
+    assert "now follows Simple engagement" in stopped["data"]["reason"]
+    assert hub.db.events.find_one({"action": "record.handed_over", "subject": mine})["data"] == {
+        "from": "engagement-review", "to": "engagement-simple"}
+    run = next(r for r in hub.db.runs.find({"record": mine, "status": "running"}))
+    assert run["workflow_id"] == "engagement-simple" and run["steps"]["finish"]["state"] == "active"
+    assert item_for(hub, run, "finish")
+    assert _moves_of(hub, mine) == {"doing", "done"}
+    assert _running(hub, theirs) == "engagement-review" and hub.db.records.get(theirs)["workflow"] == "engagement-review"
+    _do(hub, mine, "finish")
+    assert hub.records.read(*mine.split("/"))["status"] == "done" and hub.engine.run(run["id"])["status"] == "completed"
+
+
+def test_a_record_moved_to_a_scope_with_another_workflow_is_handed_over_too(hub):
+    """Rule: a record whose scope reference is changed to a record that chooses another workflow is handed over in
+    the same write: the old run stops, the record follows the new workflow, and that starts where the record is."""
+    _engagements(hub)
+    amara = M(hub, "dr-amara")
+    plain, strict = _client(hub, "Acme", "engagement-simple"), _client(hub, "Birch", "engagement-review")
+    ref = _audit(hub, "Moving", plain)
+    _do(hub, ref, "begin")
+    hub.update_record(amara, ref, {"client": strict})
+    assert hub.db.records.get(ref)["workflow"] == "engagement-review" and _running(hub, ref) == "engagement-review"
+    assert hub.records.read(*ref.split("/"))["status"] == "doing"
+    assert _moves_of(hub, ref) == {"doing", "review", "done"}
+    _do(hub, ref, "finish")
+    assert hub.records.read(*ref.split("/"))["status"] == "review"
+    hub.update_record(amara, ref, {"title": "Moved, renamed"})  # a write that moves no scope hands nothing over
+    assert len(list(hub.db.events.find({"action": "record.handed_over", "subject": ref}))) == 1
+
+
+def test_a_hand_over_to_a_workflow_with_no_state_for_where_the_record_is_is_refused_in_words(hub):
+    """Rule: a record is not handed to a workflow that has no state for where it is: moving it to such a scope, or
+    the scope choosing such a workflow, is refused in words naming the state and the workflow, and changes nothing."""
+    _engagements(hub)
+    amara = M(hub, "dr-amara")
+    plain, strict = _client(hub, "Acme", "engagement-simple"), _client(hub, "Birch", "engagement-review")
+    ref = _audit(hub, "In review", strict)
+    _do(hub, ref, "begin")
+    _do(hub, ref, "finish")
+    with pytest.raises(Invalid) as exc:
+        hub.update_record(amara, ref, {"client": plain})
+    assert str(exc.value) == ("Simple engagement has no “In review” state, where this audit is now: move it to a state "
+                              "Simple engagement has first")
+    with pytest.raises(Invalid) as exc:
+        hub.update_record(amara, strict, {"workflow": "engagement-simple"})
+    assert str(exc.value) == ("Simple engagement has no “In review” state, where In review is now: move it to a state "
+                              "Simple engagement has first, then change Birch's workflow")
+    assert hub.records.read(*strict.split("/"))["workflow"] == "engagement-review"
+    assert hub.db.records.get(ref)["workflow"] == "engagement-review" and _running(hub, ref) == "engagement-review"
+    assert hub.records.read(*ref.split("/"))["client"] == {"reference": strict}
+
+
+def test_a_workflow_a_scope_lists_or_a_record_follows_is_not_retired(hub):
+    """Rule: a workflow that a scope record's choice field lists, or that a record follows, is not retired: the
+    refusal says which."""
+    _engagements(hub)
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    ref = _audit(hub, "Strict", _client(hub, "Birch", "engagement-review"))
+    with pytest.raises(Invalid) as exc:
+        hub.retire(amara, "workflow", "engagement-review", "no longer used")
+    assert "the Engagement record type's scope (Client) names it" in str(exc.value) and "1 record follows it" in str(exc.value)
+    only_simple = CLIENT.replace("{choices}", '["engagement-simple"]')
+    hub.approve(amara, "type", "Client", hub.propose("type", rana, only_simple, "narrower")["version"])
+    with pytest.raises(Invalid, match="1 record follows it") as exc:  # no scope lists it now, a record still follows it
+        hub.retire(amara, "workflow", "engagement-review", "no longer used")
+    assert "scope" not in str(exc.value)
+    hub.update_record(amara, ref, {"client": _client(hub, "Acme", "engagement-simple")})
+    hub.retire(amara, "workflow", "engagement-review", "no longer used")  # nothing lists it or follows it now
+
+
+def _listed(hub, source, wid, *, scope=CLIENT_BOTH):
+    """The problems of the scope type listing the workflow ``source`` (approved as ``wid``) as a choice."""
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    if source:
+        _put(hub, "workflow", source, "an odd one")
+    listed = scope[:-1] + f', "{wid}"]'
+    with pytest.raises(Invalid) as exc:
+        hub.propose("type", rana, CLIENT.replace("{choices}", listed), "lists it")
+    return exc.value.problems
+
+
+def test_a_scope_lists_only_approved_workflows_about_its_type_written_as_states_and_edges(hub):
+    """Rule: every workflow a scope's choice field lists must be in force, about the records that follow it (the
+    type or one above it), and written as states and edges: the scope type's change is refused in words otherwise,
+    and so is the type's own, so the types, the scope and the workflows are checked together."""
+    _engagements(hub)
+    audit_only = ENGAGEMENT_SIMPLE.replace('id = "engagement-simple"\ntitle = "Simple engagement"',
+                                           'id = "audit-only"\ntitle = "Audit only"').replace(
+        'record = "Engagement"', 'record = "Audit"')
+    acts = 'id = "engagement-sweep"\ntitle = "Sweep"\nrecord = "Engagement"\n\n[start]\nlabel = "Told"\n' \
+           '[[start.do]]\nid = "note"\naction = "context.set"\n'
+    assert any("the workflow engagement-missing is not approved: a scope lists only workflows in force" in p
+               for p in _listed(hub, None, "engagement-missing"))
+    assert any("the workflow audit-only is about Audit, not Engagement" in p for p in _listed(hub, audit_only, "audit-only"))
+    assert any("the workflow engagement-sweep is not written as states and edges" in p
+               for p in _listed(hub, acts, "engagement-sweep"))
+
+
+def test_a_scope_lists_only_workflows_that_use_the_types_states_and_start_where_it_starts(hub):
+    """Rule: a workflow a scope lists uses only values of the type's state field and starts where the type does,
+    and fits the type as its own workflow does (``lifecycle_fit``): a stop the field has no value for, a start
+    elsewhere, and a state the type also names are each refused in words."""
+    _engagements(hub)
+    paused = ENGAGEMENT_SIMPLE.replace('id = "engagement-simple"\ntitle = "Simple engagement"',
+                                       'id = "engagement-paused"\ntitle = "Paused"').replace(
+        '[[state]]\nid = "done"', '[[edge]]\nid = "paused"\nfrom = "doing"\nto = "paused"\n[[state]]\nid = "paused"\n'
+                                  '[[state]]\nid = "done"')
+    late = ENGAGEMENT_SIMPLE.replace('id = "engagement-simple"\ntitle = "Simple engagement"',
+                                     'id = "engagement-late"\ntitle = "Late"').replace('[start]\nto = "todo"',
+                                                                                       '[start]\nto = "doing"')
+    late = late[:late.index('[[state]]\nid = "todo"')] + late[late.index('[[state]]\nid = "doing"'):]
+    probs = _listed(hub, paused, "engagement-paused")
+    assert any("the workflow engagement-paused has states 'paused', which the Engagement status field does not take" in p
+               for p in probs), probs
+    probs = _listed(hub, late, "engagement-late")
+    assert any("the workflow engagement-late starts a record in 'doing', where a engagement starts in 'todo'" in p
+               for p in probs), probs
+
+
+def test_a_state_two_workflows_a_scope_lists_share_is_worded_the_same_in_both(hub):
+    """Rule: a state shared by two workflows a scope lists has the same label and tone in both, so labels, lists and
+    history stay the type's: another word or tone for the same state is refused naming both workflows."""
+    _engagements(hub)
+    odd = ENGAGEMENT_SIMPLE.replace('id = "engagement-simple"\ntitle = "Simple engagement"',
+                                    'id = "engagement-odd"\ntitle = "Odd"').replace('label = "Doing"', 'label = "Underway"')
+    probs = _listed(hub, odd, "engagement-odd")
+    assert any("the state 'doing' is Doing (active) in engagement-simple and Underway (active) in engagement-odd: "
+               "workflows a scope chooses between say a shared state the same way" in p for p in probs), probs
+    toned = ENGAGEMENT_SIMPLE.replace('id = "engagement-simple"\ntitle = "Simple engagement"',
+                                      'id = "engagement-toned"\ntitle = "Toned"').replace('tone = "active"', 'tone = "attention"')
+    probs = _listed(hub, toned, "engagement-toned")
+    assert any("Doing (active) in engagement-simple and Doing (attention) in engagement-toned" in p for p in probs), probs
+
+
+def test_a_type_names_a_reference_field_and_a_choice_field_its_scope_has_for_where_its_workflow_comes_from(hub):
+    """Rule: ``workflow.from`` is ``<reference field>.<choice field>``: the type's own reference to one record, and
+    a choice field of the records that reference points at; anything else is refused in words, and so are a type
+    whose scope has the field but no choices, and a scope type that leaves the field out."""
+    _engagements(hub)
+    rana = M(hub, "rana")
+    for bad, says in ((FROM_CLIENT.replace("client.workflow", "workflow"), "workflow.from: the reference field"),
+                      (FROM_CLIENT.replace("client.workflow", "title.workflow"),
+                       "workflow.from: 'title' is not a reference field of this type"),
+                      (FROM_CLIENT.replace("client.workflow", "client.rank"),
+                       "workflow.from: a client has no choice field 'rank' that lists the workflows its engagements follow")):
+        with pytest.raises(Invalid) as exc:
+            hub.propose("type", rana, ENGAGEMENT.replace("{top}", bad), "bad")
+        assert any(says in p for p in exc.value.problems), (says, exc.value.problems)
+    with pytest.raises(Invalid) as exc:  # the scope type may not leave out the field its types' workflows come from
+        hub.propose("type", rana, CLIENT.replace('[[field]]\nname = "workflow"\ntype = "choice"\nchoices = {choices}\n', "")
+                    .replace("{choices}", "[]"), "no field")
+    assert any("a client has no choice field 'workflow'" in p for p in exc.value.problems), exc.value.problems
+
+
+def test_a_type_whose_workflow_no_scope_chooses_is_its_own_type_for_every_record(hub):
+    """Rule: ``Hub.type_for`` returns the type itself for a type with no ``from``, so its records take exactly the
+    paths they always did (the same moves, the same checks, the same run), and ``records.workflow`` is never
+    written for them."""
+    _engagements(hub)
+    amara = M(hub, "dr-amara")
+    rana = M(hub, "rana")
+    hub.approve(amara, "type", "Engagement", hub.propose(
+        "type", rana, ENGAGEMENT.replace("{top}", 'workflow = "engagement-simple"'), "no scope")["version"])
+    rt = hub.record_type("Audit")
+    ref = _audit(hub, "Plain", _client(hub, "Acme", "engagement-review"))  # its scope says review; the type does not ask
+    row = hub.db.records.get(ref)
+    assert "workflow" not in row and "workflow" not in row["data"]["meta"]
+    assert hub.type_for(rt, row["data"]) is rt and hub.type_at(rt, ref) is rt
+    assert _running(hub, ref) == "engagement-simple"
+    _do(hub, ref, "begin")
+    assert _moves_of(hub, ref) == {"doing", "done"}
+    hub.update_record(amara, _client(hub, "Birch", "engagement-simple"), {"workflow": "engagement-review"})
+    assert hub.db.events.find_one({"action": "record.handed_over"}) is None
+
+
+def test_a_record_filed_before_its_workflow_was_chosen_by_a_scope_is_given_that_choice_when_walked(hub):
+    """Rule: a record of a type whose workflow a scope now chooses, made before that (so it was given none), is given
+    its scope's choice by the sweep over the records no run walks (``Hub.walk_unwalked``): the workflow starts on it
+    where it is, in the state it is in."""
+    _engagements(hub, top=FROM_CLIENT.replace('id = "engagement-simple"', 'id = "engagement-review"'))
+    plain = _client(hub, "Acme", "engagement-simple")
+    old = hub.records.create("Audit", {"title": "Old", "client": plain, "status": "doing"})  # as an older hub left it
+    hub.db.set_setting(hub.WALKED, {})
+    hub.walk_unwalked(M(hub, "dr-liam"))
+    ref = f"Audit/{old['id']}"
+    assert hub.db.records.get(ref)["workflow"] == "engagement-simple" and _running(hub, ref) == "engagement-simple"
+    assert hub.records.read("Audit", old["id"])["status"] == "doing"
+    assert hub.db.runs.find_one({"record": ref, "status": "running"})["steps"]["finish"]["state"] == "active"
+
+
+def test_a_record_moved_to_a_scope_with_another_code_and_workflow_is_keyed_anew_and_handed_over_in_one_write(hub, monkeypatch):
+    """Rule: a record whose scope reference changes to a record with another code and another workflow is, in that one
+    write and its one transaction, given the next key of the new code (``record.rekeyed``), pinned to the new
+    workflow and handed over (``record.handed_over``: the old run stopped, the new one started where it is): the old
+    key still finds it, and a write refused or failed after either leaves neither the key, the counter, the pin nor
+    the run changed."""
+    _engagements(hub)
+    amara = M(hub, "dr-amara")
+    plain, strict = _client(hub, "Acme", "engagement-simple", "ACM"), _client(hub, "Birch", "engagement-review", "BIR")
+    ref = _audit(hub, "Moving", plain)
+    other = _audit(hub, "Already there", strict)  # BIR-1
+    _do(hub, ref, "begin")
+    version = hub.record_version(ref)
+
+    def untouched():
+        assert hub.key_of(ref) == "ACM-1" and hub.db.records.get(ref)["key"] == "ACM-1"
+        assert hub.db.records.get(ref)["workflow"] == "engagement-simple" and _running(hub, ref) == "engagement-simple"
+        assert hub.record_version(ref) == version and hub.records.read(*ref.split("/"))["client"] == {"reference": plain}
+        assert hub.db.counters.get("key:BIR")["n"] == 1
+        assert not hub.db.events.exists({"action": "record.rekeyed"}) \
+            and not hub.db.events.exists({"action": "record.handed_over"})
+
+    real = hub._scope_followed  # the last thing the write does, after it has keyed and handed the record over
+
+    def fails(*a, **k):
+        raise Invalid("a write that fails after its key was taken and its workflow handed over")
+    monkeypatch.setattr(hub, "_scope_followed", fails)
+    with pytest.raises(Invalid, match="after its key was taken and its workflow handed over"):
+        hub.update_record(amara, ref, {"client": strict})
+    monkeypatch.setattr(hub, "_scope_followed", real)
+    untouched()
+
+    held = _audit(hub, "In review", strict)  # BIR-2: one the other workflow has no state for
+    _do(hub, held, "begin")
+    _do(hub, held, "finish")
+    with pytest.raises(Invalid, match="Simple engagement has no “In review” state"):
+        hub.update_record(amara, held, {"client": plain})
+    assert hub.key_of(held) == "BIR-2" and hub.db.counters.get("key:ACM")["n"] == 1
+    assert not hub.db.events.exists({"action": "record.rekeyed"})
+
+    moved = hub.update_record(amara, ref, {"client": strict})
+    assert moved["meta"]["key"] == "BIR-3" and moved["meta"]["workflow"] == "engagement-review"
+    assert hub.record_version(ref) == version + 1  # one write, one version
+    row = hub.db.records.get(ref)
+    assert (row["key"], row["kn"], row["workflow"]) == ("BIR-3", 3, "engagement-review")
+    assert _running(hub, ref) == "engagement-review" and hub.records.read(*ref.split("/"))["status"] == "doing"
+    assert _moves_of(hub, ref) == {"doing", "review", "done"}
+    (rekeyed,) = hub.db.events.find({"action": "record.rekeyed"})
+    (handed,) = hub.db.events.find({"action": "record.handed_over"})
+    assert (rekeyed["subject"], handed["subject"]) == (ref, ref)
+    assert (rekeyed["data"]["from_key"], rekeyed["data"]["key"]) == ("ACM-1", "BIR-3")
+    assert handed["data"] == {"from": "engagement-simple", "to": "engagement-review"}
+    assert hub.find_key(amara, "ACM-1") == {"key": "BIR-3", "ref": ref, "was": "ACM-1"}
+    assert hub.db.counters.get("key:BIR")["n"] == 3 and hub.track.verify()["ok"]
+    assert hub.key_of(other) == "BIR-1"
