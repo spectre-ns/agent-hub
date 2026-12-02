@@ -203,7 +203,7 @@ def test_there_is_no_exemption_for_whom_the_work_is_assigned_to(hub):
     assert hub.engine.eligibility(liam, item) == (False, "you are not a member of this team")
     assert not visibility.may_see_item(hub, liam, item, run)
     assert item["id"] not in [i["id"] for i in hub.engine.inbox(liam)]
-    with pytest.raises(Denied, match="is not a member of this team"):
+    with pytest.raises(Denied, match="you are not a member of this team"):
         hub.engine.context(liam, item["id"])
     # in the scope, the same assignment is theirs
     run_a, item_a = _item(hub, amara, w["a"])
