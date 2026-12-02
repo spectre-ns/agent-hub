@@ -221,8 +221,27 @@ def test_a_value_a_field_does_not_take_is_left_out_and_said_in_words(chores):
             ({"sort": "colour"}, "Chores cannot be sorted by 'colour'"),
             ({"sort": "labels"}, "Chores cannot be sorted by 'labels'")):
         lst = listing.parse(chores, amara, rt, query)
-        assert not lst.chips and lst.match is None, query
         assert any(p.startswith(words) for p in lst.problems), (query, lst.problems)
+        if any(k.startswith("f.") and k[2:] in {f["name"] for f in rt.fields} for k in query):
+            # a value that cannot be applied: kept as a chip, and the list shows none (never every one)
+            assert [c.unresolved for c in lst.chips] == [True] and lst.match == {"$literal": False}, query
+            assert titles(chores, "dr-amara", query)[0] == [], query
+        else:  # a field or a sort that does not exist: left out, said in words
+            assert not lst.chips and lst.match is None, query
+
+
+def test_a_value_that_cannot_be_applied_shows_no_rows_keeps_its_chip_and_stays_in_the_form(chores, server):
+    tok = token(chores, "dr-amara")
+    chip = lambda page: page.split('aria-label="Filters on this list"', 1)[1].split("</nav>", 1)[0]
+    for query, field, words in (("f.status=finished", "status", "'finished' is not one of its choices"),
+                                ("f.due=next+week", "due", "'next week' is not a date"),
+                                ("f.assignee=nobody-here", "assignee", "there is no member 'nobody-here'")):
+        page = call(server, "GET", f"/records/Chore?{query}", tok)[1]
+        assert "No chores match." in page and not re.search(r'<td><a href="/records/Chore/[^"]+">', page), query
+        assert words.replace("'", "&#x27;") in page and 'class="chip on bad"' in chip(page), query
+        assert f'<option value="{field}" selected>' in page and '<details class="addfilter" open>' in page, query
+    page = call(server, "GET", "/records/Chore?f.status=open", tok)[1]  # a good value still filters
+    assert 'class="chip on bad"' not in page and re.search(r'<td><a href="/records/Chore/[^"]+">', page)
 
 
 def test_a_reader_never_filters_or_sorts_on_a_field_they_may_not_read(chores):

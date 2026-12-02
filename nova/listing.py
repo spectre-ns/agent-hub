@@ -59,7 +59,7 @@ class Chip:
     text: str
     field: dict
     words: str
-    unresolved: bool = False  # a value that names no record, or several: the list shows none until it is corrected
+    unresolved: bool = False  # a value that cannot be applied: the list shows none until it is corrected
 
 
 @dataclass
@@ -116,10 +116,6 @@ def _find(rt, name: str) -> dict | None:
 # ------------------------------------------------------------------------------------------------ values
 class _Bad(ValueError):
     pass
-
-
-class _Unresolved(_Bad):
-    """A name or address that points at no record, or at several: the filter was asked for, so the list shows none."""
 
 
 def _day(text: str) -> str:
@@ -215,8 +211,8 @@ class _Reader:
                 if self._exists(t, rid, members):
                     return text
                 kind = hub.record_type(t)
-                raise _Unresolved(f"no {kind.label.lower() if kind else 'record'} has the address {text!r}: write its "
-                                  f"name, its key or its code, or pick one from the list")
+                raise _Bad(f"no {kind.label.lower() if kind else 'record'} has the address {text!r}: write its "
+                           f"name, its key or its code, or pick one from the list")
         targets = hub.concrete(f["target"])
         anywhere = "*" in targets
         kin = {k for t in targets if t != "*" for k in (hub.family(t) if hub.record_type(t) else [t])}
@@ -249,10 +245,10 @@ class _Reader:
         what = one.label.lower() if one is not None else "record"
         many = one.plural.lower() if one is not None else "records"
         if not hits:
-            raise _Unresolved(f"no {what} is called {text!r}: write its name, its key or its code, or pick one from the list")
+            raise _Bad(f"no {what} is called {text!r}: write its name, its key or its code, or pick one from the list")
         if len(hits) > 1:
             named = ", ".join(self._words(h) for h in hits[:5]) + (f" and {len(hits) - 5} more" if len(hits) > 5 else "")
-            raise _Unresolved(f"{len(hits)} {many} match {text!r} ({named}): write its key, or pick one from the list")
+            raise _Bad(f"{len(hits)} {many} match {text!r} ({named}): write its key, or pick one from the list")
         return hits[0]
 
     def node(self, text: str):
@@ -394,14 +390,12 @@ def parse(hub, member, rt, query: dict, *, strict: bool = False) -> Listing:
         rd = _Reader(hub, member, rt, f, today)
         try:
             node, words = rd.node(str(text))
-        except _Unresolved as exc:
+        except _Bad as exc:  # asked for and cannot be applied: kept, and the list shows none (never every one, as if unfiltered)
             skip(f"{f['label']}: {exc}")
-            if not strict:  # asked for and not found: kept, and the list shows none (never every one, as if unfiltered)
-                out.chips.append(Chip(key=key, text=str(text), field=f, words=str(text).lstrip("!").strip(), unresolved=True))
+            if not strict:
+                out.chips.append(Chip(key=key, text=str(text), field=f, words=str(text).lstrip("!").strip() or "(no value)",
+                                      unresolved=True))
                 conds.append((f, None))
-            continue
-        except _Bad as exc:
-            skip(f"{f['label']}: {exc}")
             continue
         out.chips.append(Chip(key=key, text=rd.canon if rd.canon is not None else str(text), field=f, words=words))
         conds.append((f, node))
