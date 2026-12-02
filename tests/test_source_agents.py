@@ -190,11 +190,11 @@ def test_changing_its_instructions_or_sources_is_a_new_proposal_and_the_old_stay
                                                     "talk_roles": ["everyone"]}, "add the second page", agent_id=aid)
     assert row["version"] == 2 and row["based_on"] == 1
     assert [x["sources"] for x in [sources.active_version(h, aid)]] == [[{"kind": "record", "ref": a}]]  # still v1
-    assert finds(h, aid, CHLOE, "second page words") == []
+    assert finds(h, aid, CHLOE, "second") == []
     with pytest.raises(Denied):
         h.approve_custom_agent(h.member(DANIEL), aid, 2)  # the proposer
     h.approve_custom_agent(h.member(SOPHIE), aid, 2)
-    assert finds(h, aid, CHLOE, "second page words")[0]["ref"] == b
+    assert finds(h, aid, CHLOE, "second")[0]["ref"] == b
     assert [v["status"] for v in h.custom_agent_versions(aid)] == ["active", "retired"]
     # a proposal can be withdrawn by its author or declined by a policy owner, and then cannot be approved
     r3 = h.propose_custom_agent(h.member(DANIEL), {"name": "Handbook helper", "instructions": PURPOSE + " Be formal.",
