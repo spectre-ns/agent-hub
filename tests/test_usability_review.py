@@ -191,6 +191,30 @@ def test_run_and_track_pages_speak_plainly(worked, server):  # noqa: F811
     assert not re.search(r"\b(run|item)-[0-9a-f]{6,}", _text(lines))
 
 
+def test_a_conversation_s_track_rows_have_no_id_stumps(hub, server):  # noqa: F811
+    """A conversation's ids (ch-…, cm-…) are internal ids, left off a track row like any other (Details has them),
+    never cut to their prefix: on the track and on the agent's page under Recent actions."""
+    from nova.chat import chat_of
+    from nova.models import ModelGateway
+    chat = chat_of(hub, ModelGateway(hub, standins={**hub.pack.standins, "chat": lambda ctx: {"text": "Hello."}}))
+    amara = M(hub, "dr-amara")
+    cid = chat.start(amara, "clinical-admin-agent")["id"]
+    _, seq = chat.ask(amara, cid, "Anything for me today?")
+    chat.answer(amara["id"], cid, seq)
+    mid = hub.db.chat_messages.find_one({"chat": cid, "role": "person"})["_id"]
+    rana = token(hub, "rana")
+    agent_page = "/team/clinical-admin-agent"  # its Recent actions
+    for path, actions in (("/track", ("chat started", "chat asked")), (agent_page, ("chat answered",))):
+        _, page = call(server, "GET", path, rana)
+        rows = [r.split("</tr>", 1)[0] for r in page.split("<tr>") if cid in r]
+        assert rows and all(any(a in _text(r).lower() for r in rows) for a in actions), path
+        for r in rows:
+            lines = _text(" ".join(re.findall(r'<ul class="plain ev-lines">(.*?)</ul>', r, re.S)))
+            assert not re.search(r"\b(ch|cm)-", lines) and "Chat:" not in lines and "Message:" not in lines, lines
+            assert cid in r.split("<details>", 1)[1]  # the whole id, under Details
+        assert path != "/track" or mid in page
+
+
 def test_start_work_has_no_implementation_language(hub, server):  # noqa: F811
     _, page = call(server, "GET", "/start", token(hub, "jo"))
     assert "Python" not in _text(page) and "block" not in _text(page).lower().split()

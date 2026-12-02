@@ -75,11 +75,47 @@ def test_a_chat_turn_is_posted_and_its_answer_waited_for(hub):
     assert not got["chat"]["busy"]
     tool, answer = [m for m in seen if m["role"] == "tool"], seen[-1]
     assert answer["role"] == "agent" and answer["body"] == "Her result is in."
-    assert tool[0]["line"] == f"Read {oref}" and tool[0]["links"][0]["ref"] == oref
     used = got["chat"]["resources"]
     assert [(r["ref"], r["how"]) for r in used] == [(oref, "read")] and used[0]["href"].endswith(oref.split("/")[1])
+    assert tool[0]["line"] == f"Read {used[0]['label']}" and tool[0]["links"][0]["ref"] == oref
     st, got = _api(app, "GET", "/api/chats", amara)
     assert got["chats"][0]["id"] == cid and got["chats"][0]["title"] == "What came back for Ellen?"
+
+
+def test_a_tool_line_names_its_record_as_the_records_used_do(hub):
+    """A tool line names the record its call took (read, search ``about``, update, move, start ``record``) by its key
+    and title as the person may see them, as the fold of records the conversation used does, never by its id; a
+    reference the model got wrong, which names no record, is shown as it wrote it."""
+    pref, oref = _ellen_and_her_result(hub)
+    wrong = "Observation/000000000000"
+    _scripted(hub, {"calls": [{"name": "read", "args": {"ref": oref}},
+                              {"name": "search", "args": {"type": "Observation", "about": pref}},
+                              {"name": "update", "args": {"ref": oref, "data": {}}},
+                              {"name": "move", "args": {"ref": oref, "to": "amended"}},
+                              {"name": "start", "args": {"workflow": "no-such-workflow", "record": pref}},
+                              {"name": "read", "args": {"ref": wrong}}]})
+    app = App(hub)
+    amara = token(hub, "dr-amara")
+    cid = _api(app, "POST", "/api/chats", amara, {"agent": "clinical-admin-agent"})[1]["chat"]["id"]
+    _api(app, "POST", f"/api/chats/{cid}/messages", amara, {"body": "Ellen's result?"})
+    deadline = time.monotonic() + 30
+    while True:
+        st, got = _api(app, "GET", f"/api/chats/{cid}?since=0", amara)
+        if not got["chat"]["busy"] or time.monotonic() > deadline:
+            break
+        time.sleep(0.05)
+    lines = [m["line"] for m in got["messages"] if m["role"] == "tool"]
+    me = hub.member("dr-amara")
+    name = {r: app._chat_ref(me, r)["label"] for r in (pref, oref)}
+    assert hub.key_of(oref) in name[oref] and hub.key_of(pref) in name[pref]
+    assert name[oref] in {r["label"] for r in got["chat"]["resources"]}  # as the fold names it
+    assert lines[0] == f"Read {name[oref]}"
+    assert lines[1] == f"Searched lab results about {name[pref]}"
+    assert lines[2].startswith(f"Changed {name[oref]}")
+    assert lines[3].startswith(f"Moved {name[oref]} to amended")
+    assert lines[4].startswith(f"Started no-such-workflow on {name[pref]}")
+    assert lines[5].startswith(f"Read {wrong}")
+    assert not any(r.split("/")[1] in line for line in lines[:5] for r in (pref, oref))
 
 
 def test_another_person_s_chat_is_not_found_and_an_agent_has_none(hub):

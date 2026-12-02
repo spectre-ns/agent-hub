@@ -3223,6 +3223,9 @@ class Engine:
 
     def inbox(self, member: dict, *, include_ineligible: bool = False) -> list[dict]:
         """Open items this member may take or is working on (and, optionally, role items it may not take, with why).
+        Work is listed to a member only in a role they hold or in their own hands (``holder``): someone else's work in
+        a role they do not hold (one person's own work, ``assign_to`` with no role, above all) is not theirs to see
+        here, taken or not. Escalated work reaches whom it was escalated to by its notice.
         Work about a record out of their reach is not listed (a list says nothing of what it hides), unless it is
         theirs, assigned or claimed: that is listed, with the reason they may not take it."""
         rows = self._open_items()
@@ -3230,7 +3233,7 @@ class Engine:
         reach = self.hub.reach(member)  # one for the whole list: what it reads of the scopes is read once
         for r in rows:
             item = self.item(r["id"])
-            if item["kind"] != "notice" and not item["assignee"] and item["role"] not in member["roles"]:
+            if item["kind"] != "notice" and self.holder(item) != member["id"] and item["role"] not in member["roles"]:
                 continue
             run = self.run(item["run_id"])
             if run["record"] and kept_by_reach(self.hub, member, run["record"], reach) and not (

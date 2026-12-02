@@ -66,7 +66,7 @@ class ChatPages:
         c = (self.chat.wait(me, cid, since, q.get("busy") == "1", wait, tick) if wait > 0
              else self.chat.get(me, cid))
         return {"chat": self._chat_out(me, c),
-                "messages": [self._chat_msg(m) for m in self.chat.messages(me, cid, since)]}
+                "messages": [self._chat_msg(me, m) for m in self.chat.messages(me, cid, since)]}
 
     def api_chat_say(self, req, cid):
         """The person's message, stored; the agent answers on a thread of its own, and the page waits for it."""
@@ -74,7 +74,7 @@ class ChatPages:
         msg, seq = self.chat.ask(me, cid, self.body_json(req).get("body"))
         threading.Thread(target=self.chat.answer, args=(me["id"], cid, seq), name=f"chat-{cid}",
                          daemon=True).start()
-        return {"message": self._chat_msg(msg)}
+        return {"message": self._chat_msg(me, msg)}
 
     # ------------------------------------------------------------------------------------------------ shown
     def _chat_out(self, me: dict, c: dict) -> dict:
@@ -107,28 +107,33 @@ class ChatPages:
         label = " · ".join(x for x in (key, title) if x) or ref
         return {"label": label, "type": rt.label, "href": self.record_href(ref)}
 
-    def _chat_msg(self, m: dict) -> dict:
+    def _chat_msg(self, me: dict, m: dict) -> dict:
         out = {k: v for k, v in m.items() if v not in (None, [], False)}
         if m["role"] == "tool":
-            out["line"] = self._chat_line(m)
+            out["line"] = self._chat_line(me, m)
             out["links"] = [{"ref": r, "href": self.record_href(r)} for r in m.get("refs") or []]
         return out
 
-    def _chat_line(self, m: dict) -> str:
-        """What a tool call did, in a few words."""
+    def _chat_line(self, me: dict, m: dict) -> str:
+        """What a tool call did, in a few words: a record it names, named as the fold of records the conversation
+        used names it (``_chat_ref``); a reference that names no record, as the model wrote it."""
         a = m.get("args") if isinstance(m.get("args"), dict) else {}
         s = lambda k: str(a.get(k) or "").strip()
+
+        def r(k):
+            ref = self.hub.resolve_ref(s(k))
+            return self._chat_ref(me, ref)["label"] if ref else s(k)
         plural = lambda t: ((self.hub.record_type(t) and self.hub.record_type(t).plural) or t or "records").lower()
         one = lambda t: ((self.hub.record_type(t) and self.hub.record_type(t).label) or t or "record").lower()
         line = {"find": lambda: f"Looked up {s('key').upper()}",
-                "search": lambda: (f"Searched {plural(s('type'))}" + (f" about {s('about')}" if s("about") else "")
+                "search": lambda: (f"Searched {plural(s('type'))}" + (f" about {r('about')}" if s("about") else "")
                                    + (f" for “{s('text')}”" if s("text") else "")),
-                "read": lambda: f"Read {s('ref')}",
+                "read": lambda: f"Read {r('ref')}",
                 "describe": lambda: f"Looked at how {plural(s('type'))} are kept",
                 "create": lambda: f"Created a {one(s('type'))}",
-                "update": lambda: f"Changed {s('ref')}",
-                "move": lambda: f"Moved {s('ref')} to {s('to')}",
-                "start": lambda: f"Started {s('workflow')}" + (f" on {s('record')}" if s("record") else "")
+                "update": lambda: f"Changed {r('ref')}",
+                "move": lambda: f"Moved {r('ref')} to {s('to')}",
+                "start": lambda: f"Started {s('workflow')}" + (f" on {r('record')}" if s("record") else "")
                 }.get(m.get("tool") or "")
         text = line() if line else f"Tried {m.get('tool') or 'a tool'}"
         return text + (": refused" if m.get("error") else "")

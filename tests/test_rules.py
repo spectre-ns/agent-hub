@@ -11277,6 +11277,48 @@ def test_a_person_named_by_assign_to_still_has_the_work(hub):
     assert not hub.engine.agents_could(__import__('nova.workflows', fromlist=['parse']).parse(src).step('sort'))
 
 
+def test_one_persons_own_work_is_listed_to_them_alone_and_late_is_in_their_urgent_band_only(hub):
+    """Rule: one person's own work (``assign_to``, no role) is listed to them alone (``Engine.inbox``: work is listed
+    to a member in a role they hold or in their own hands, ``Engine.holder``). Past its time it is in their Urgent
+    band, theirs to do, and in nobody else's band, work list or work they cannot take. Whom its lateness is escalated
+    to is told by the escalation notice, which brings it to their band; the work is still not in their lists."""
+    from datetime import timedelta
+    from nova.web.server import App
+    jo, rana = M(hub, "jo"), M(hub, "rana")
+    w = hub.propose_workflow(jo, OWN_WORK, "own reading")
+    hub.approve_workflow(rana, "own-reading", w["version"])
+    run = hub.engine.start(jo, "own-reading", record=_patient(hub), inputs={"who": "noor"})
+    iid = item_for(hub, hub.engine.run(run["id"]), "read")
+    hub.db.items.set(iid, {"due_at": "2020-01-01T00:00:00Z"})   # past its time
+    app = App(hub, dev=False)
+
+    def your_work(mid):
+        page = app.page_inbox({"me": M(hub, mid), "query": {}, "path": "/"})
+        band = page.split('class="urgent-band"', 1)[1].split("</section>", 1)[0] if 'class="urgent-band"' in page else ""
+        return page, band, [i["id"] for i in hub.engine.inbox(M(hub, mid), include_ineligible=True)]
+
+    page, band, listed = your_work("noor")
+    assert iid in band and "Overdue" in band and "Do it now" in band and iid in listed
+    others = [m["id"] for m in hub.members("person") if m["id"] != "noor" and m["status"] == "active"]
+    assert len(others) >= 3
+    for mid in others:
+        page, band, listed = your_work(mid)
+        assert iid not in listed and iid not in page, mid
+    hub.engine.tick(hub.engine.now() + timedelta(minutes=5))   # late: the practice's escalation role is told
+    assert hub.db.items.find({"kind": "notice", "escalates": iid})
+    escalated_to = []
+    for mid in others:
+        page, band, listed = your_work(mid)
+        assert iid not in listed, mid
+        notices = [n for n in hub.engine.inbox(M(hub, mid)) if n["kind"] == "notice" and n.get("escalates") == iid]
+        assert (iid in page) == (iid in band) == bool(notices), mid   # only by the notice that told them
+        if notices:
+            escalated_to.append(mid)
+            row = next(r for r in band.split('<li class="u-row">') if iid in r)
+            assert "Escalated 1×" in row and "Do it now" not in row and "Take it over" not in row
+    assert escalated_to and iid in your_work("noor")[1]
+
+
 # ------------------------------------------- a record's signature heard by a workflow, and a move made by that signature
 JOB_SIGNED = """id = "job-signed"
 title = "A job signed as approved"
