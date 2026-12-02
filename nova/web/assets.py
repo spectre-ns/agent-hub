@@ -7007,7 +7007,7 @@ main.bleed{padding:0;height:calc(100vh - 56px);height:calc(100dvh - 56px);overfl
 .cp-item:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 .cp-item-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;font-size:13px;line-height:20px}
 .cp-item[aria-current=page] .cp-item-when{color:var(--selected-fg)}
-.cp-rail-foot{padding:8px 12px;border-top:1px solid var(--border)}
+.cp-rail-foot{padding:8px 12px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:2px 16px}
 .cp-rail-foot:empty{display:none}
 .cp-foot-link{font-size:13px;line-height:20px}
 .cp-empty{padding:16px 8px;color:var(--subtle);overflow-wrap:anywhere}

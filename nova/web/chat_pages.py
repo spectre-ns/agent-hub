@@ -250,10 +250,20 @@ class ChatPages:
                 "create": lambda: f"Created a {one(s('type'))}",
                 "update": lambda: f"Changed {r('ref')}",
                 "move": lambda: f"Moved {r('ref')} to {s('to')}",
-                "start": lambda: f"Started {s('workflow')}" + (f" on {r('record')}" if s("record") else "")
+                "start": lambda: f"Started {s('workflow')}" + (f" on {r('record')}" if s("record") else ""),
+                # what other parts of Nova add to a chat (``CHAT_EXTENSIONS``): drafting configuration, reading documents
+                "list_definitions": lambda: f"Listed the {self._defs_noun(s('what'))}s in force",
+                "read_definition": lambda: f"Read the {self._defs_noun(s('what'))} {s('target')}",
+                "draft_change": lambda: f"Drafted a change to the {self._defs_noun(s('what'))} {s('target')}",
+                "sources_search": lambda: f"Searched its documents for “{s('query')}”",
+                "sources_read": lambda: "Read more of a document"
                 }.get(m.get("tool") or "")
         text = line() if line else f"Tried {m.get('tool') or 'a tool'}"
         return text + (": refused" if m.get("error") else "")
+
+    @staticmethod
+    def _defs_noun(what: str) -> str:
+        return {"type": "record type", "agent_profile": "agent profile"}.get(what, what or "definition")
 
     def chat_dock(self, me: dict | None) -> str:
         """The button bottom right and its panel, on a person's pages only (not an agent's or a service's session,
