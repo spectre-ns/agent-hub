@@ -561,7 +561,11 @@ def test_the_dialog_that_starts_work_offers_the_projects_agent_and_in_review_s_n
                 if r["status"] == "todo" and not r.get("assignee") and r["meta"]["workflow"] == "projects-simple")
     page = dialog(firm.member("lee"), f"{todo['resourceType']}/{todo['id']}", "begin", "started")
     assert 'name="assignee"' in page and agent["name"] in page and firm.member("kim")["name"] in page
-    assert f'<option value="{agent["id"]}">' in page
+    assert f'<option value="{agent["id"]}">' in page and " selected" not in page.split('name="assignee"', 1)[1].split("</select>")[0]
+    # nobody is preselected unless the field declares a default: the issue's own assignee is the one it declares
+    named = issue(firm, firm.member("lee"), todo["project"]["reference"], "Named at the start", assignee="projects-agent")
+    page = dialog(firm.member("lee"), named, "begin", "started")
+    assert f'<option value="{agent["id"]}" selected>' in page and page.count(" selected") == 1
     flow = next(r for r in firm.search_records(firm.member("lee"), "Issue", limit=None)
                 if r["status"] == "in-progress" and r["meta"]["workflow"] == "projects-review"
                 and open_work(firm, f"{r['resourceType']}/{r['id']}")[1] not in (None, "projects-agent"))
@@ -907,6 +911,80 @@ def test_an_agent_can_be_picked_as_the_assignee_and_does_the_work_in_progress(fi
     assert step == "work" and who != "worker" and role == "project-lead"
 
 
+def test_every_skill_of_the_module_says_the_practice_s_rules_are_not_for_it():
+    """A clinic's "no clinical advice" turned up in the projects-agent's work once: a skill without
+    ``practice_rules = false`` is told the practice's rules for its agents, so each of the module's says it."""
+    import tomllib
+    skills = sorted((ROOT / "modules" / "projects" / "skills").glob("*.toml"))
+    assert len(skills) >= 5
+    assert [p.stem for p in skills if tomllib.loads(p.read_text()).get("practice_rules") is not False] == []
+
+
+def test_an_agent_finishes_an_issue_only_with_what_it_wrote_and_a_change_outside_nova_goes_to_a_person(firm):
+    """The 4B model wrote "Updated the footer year" with no tools and nothing changed. An agent can only write, so its
+    finish carries a deliverable (the text itself); one that reports work and has none, or only the note again, goes at
+    once to the project lead, with why, and the issue stays In progress."""
+    from nova.models import ModelGateway
+    lee = firm.member("lee")
+    worker(firm)
+    web = project(firm, lee, "WEB")
+    answers = []
+
+    def claims(ctx):
+        return {"answer": answers[0], "reason": "did it"}
+
+    gateway = ModelGateway(firm, standins={**firm.pack.standins, "projects-work": claims})
+
+    def worked(title, answer):
+        answers[:] = [answer]
+        ref = issue(firm, lee, web, title)
+        do(firm, lee, ref, "begin", "started", assignee="worker")
+        run_all_local(firm, gateway, log=quiet)
+        return ref
+
+    footer = worked("Update the footer year on the live site", {
+        "outcome": "finished", "note": "Updated the footer year from 2025 to 2027 as instructed."})
+    assert state(firm, footer) == "in-progress"
+    step, who, role = open_work(firm, footer)
+    assert (step, role) == ("work", "project-lead") and who != "worker"
+    text = json.dumps([e for e in firm.db.events.find({"subject": {"$regex": "^item:"}})], default=str)
+    assert "an agent can only write, so a change made anywhere else is not done until a person makes it" in text
+    again = worked("Say it twice", {"outcome": "finished", "note": "Rewrote the page.", "deliverable": " rewrote the page. "})
+    assert state(firm, again) == "in-progress" and open_work(firm, again)[2] == "project-lead"
+    wrote = worked("Draft the welcome line", {"outcome": "finished", "note": "A welcome line for the home page.",
+                                              "deliverable": "Welcome to Project WEB: we are glad you are here."})
+    assert state(firm, wrote) == "done"
+    assert firm.read_record(lee, wrote)["deliverable"] == "Welcome to Project WEB: we are glad you are here."  # on the issue
+    assert not firm.read_record(lee, footer).get("deliverable")
+    # a note that says something was changed is refused and asked again; reworded, it is taken, and said twice it goes up
+    said, wrote = "Updated the footer to 2027", "Wrote the footer wording for 2027."
+    kept = {"outcome": "finished", "deliverable": "(c) 2027 Project WEB"}
+    answers[:] = [{**kept, "note": said}, {**kept, "note": wrote}]
+    claims = lambda ctx: {"answer": answers.pop(0), "reason": "did it"}  # noqa: E731 - each try its own answer
+    gateway = ModelGateway(firm, standins={**firm.pack.standins, "projects-work": claims})
+    ref = issue(firm, lee, web, "Footer wording")
+    do(firm, lee, ref, "begin", "started", assignee="worker")
+    run_all_local(firm, gateway, log=quiet)
+    assert state(firm, ref) == "done" and firm.read_record(lee, ref)["deliverable"] == "(c) 2027 Project WEB"
+    answers[:] = [{**kept, "note": said}, {**kept, "note": "Fixed the footer."}]
+    ref = issue(firm, lee, web, "Footer wording again")
+    do(firm, lee, ref, "begin", "started", assignee="worker")
+    run_all_local(firm, gateway, log=quiet)
+    assert state(firm, ref) == "in-progress" and open_work(firm, ref)[2] == "project-lead"
+    assert firm.engine.item(item_for(firm, run_of(firm, ref), "work"))["note"].startswith("answer refused twice: the note reports a change (Fixed)")
+    # stopping progress and closing as won't do are a person's, whatever an agent answers
+    gateway = ModelGateway(firm, standins={**firm.pack.standins, "projects-work": lambda ctx: {
+        "answer": {"outcome": "stopped"}, "reason": "no"}})
+    stop = worked("Stop it", {"outcome": "stopped"})
+    assert state(firm, stop) == "in-progress" and open_work(firm, stop)[2] == "project-lead"
+    # a person's finish is not checked: the note is enough
+    kim = firm.member("kim")
+    mine = issue(firm, lee, web, "By hand", assignee="kim")
+    do(firm, kim, mine, "begin", "started")
+    do(firm, kim, mine, "work", "finished", note="Changed the footer by hand")
+    assert state(firm, mine) == "done" and not firm.read_record(lee, mine).get("deliverable")
+
+
 def test_in_review_is_never_an_agents_work(firm):
     lee, kim = firm.member("lee"), firm.member("kim")
     worker(firm)
@@ -921,7 +999,7 @@ def test_in_review_is_never_an_agents_work(firm):
     assert refused(lambda: firm.engine.complete(lee, item, {"outcome": "finished"}, assign={
         "projects-review/review": "worker"}, assign_required=True))  # an agent is not offered the review
     run_all_local(firm, log=quiet)
-    assert state(firm, a) == "in-review"
+    assert state(firm, a) == "in-review" and "Order shelving" in firm.read_record(lee, a)["deliverable"]  # for the reviewer
     step, who, role = open_work(firm, a)
     assert (step, who, role) == ("review", None, "project-member")
     assert firm.engine.item(item_for(firm, run_of(firm, a), "review"))["persons_only"]

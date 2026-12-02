@@ -96,6 +96,12 @@ context = ["record:project-work", "record:projects"]
 instructions = """Do the work and say what you did, then send it for review, saying who reviews it: not you. Stop
 progress puts it back in To do; Won't do closes it."""
 [[state.work.fields]]
+name = "deliverable"
+label = "What it produced"
+type = "text"
+help = "The work itself, in words (the draft, list, answer or wording the issue asks for). An agent finishes only with it."
+outcomes = ["finished"]
+[[state.work.fields]]
 name = "note"
 label = "What was done"
 type = "text"
@@ -111,6 +117,16 @@ id = "finished"
 label = "Send for review"
 from = "in-progress"
 to = "in-review"
+
+[[edge.do]]
+id = "keep-deliverable"
+title = "Keep what was written on the issue"
+when = "work.deliverable"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+deliverable = "{{work.deliverable}}"
 
 [[edge]]
 id = "stopped"

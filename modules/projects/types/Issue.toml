@@ -167,6 +167,13 @@ label = "Triage"
 type = "text"
 by = "workflow"
 
+# what an agent that did an issue's work wrote (projects-work), kept with the issue for whoever reads it
+[[field]]
+name = "deliverable"
+label = "What the agent wrote"
+type = "text"
+by = "workflow"
+
 [[field]]
 name = "status"
 label = "Status"
