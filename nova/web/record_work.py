@@ -282,7 +282,9 @@ class RecordWork:
         """What set off a move the hub made by itself (``ActivityMixin._set_off``), in one sentence: the wait that
         was over, in its own words, and what ended it: its time came, or ran out; or a record changed (a link, "it"
         for ``own``, the record itself, or its kind for a member who may not read it), how, and who changed it, or
-        whose work did."""
+        whose work did: the work on another record (``via``, a link), else the workflow whose run did, by its title
+        (``workflow``: "… was over when it was changed by “Follow-up dates that have come”."), each only as far as
+        the member may see it."""
         wait = f"“{e(so['wait'])}”" if so.get("wait") else "A wait you may not see"
         if so.get("timed_out"):
             return f'<p class="ra-why">{wait} ran out of time.</p>'
@@ -307,11 +309,14 @@ class RecordWork:
             if so.get("to"):
                 did += f" to {e(rt.state_label(so['to']) if rt and rt.lifecycle else so['to'])}"
             how = f"{name} {did}"
+            via = self.hub.redact(me, self.hub.records.read(*so["via"].split("/", 1))) \
+                if so.get("via") and not so.get("by") else None
             if so.get("by"):
                 how += f", by {self.who(so['by'])}"
-            elif so.get("via"):
-                via = self.hub.redact(me, self.hub.records.read(*so["via"].split("/", 1)))
-                how += f" by the work on {self._family_link(so['via'], via)}" if via else ""
+            elif via:
+                how += f" by the work on {self._family_link(so['via'], via)}"
+            elif so.get("workflow"):
+                how += f" by “{e(so['workflow'])}”"
         return f'<p class="ra-why">{wait} was over' + (f" when {how}" if how else "") + ".</p>"
 
     def _ran_list_html(self, me, ran: list[dict]) -> str:

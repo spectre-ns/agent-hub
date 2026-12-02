@@ -732,6 +732,36 @@ def _follow_up(firm, consent: dict):
     return raj
 
 
+def test_finding_whom_to_follow_up_with_says_who_it_found_never_the_interactions_summary(firm, monkeypatch):
+    """Rule: crm.follow-up-who's ``summary`` is its own sentence, as an action's is (``said_of``): the record's page
+    and its History say who follows the interaction up and with whom, each named as far as the reader may see them
+    (the contact a link by its name, or by its kind for one who may not read contacts), never the interaction's own
+    summary as if the step had done that; the draft reads that as ``interaction_summary``."""
+    import html
+    import re
+    from nova.web.server import App
+    lee = firm.member("lee")
+    raj = _follow_up(firm, {})
+    firm.engine.tick(morning(firm))
+    run = next(r for r in firm.engine.runs() if r["workflow_id"] == "crm-follow-up")
+    who = run["ctx"]["who"]
+    assert who["interaction_summary"] == "Three members asked for a call."
+    assert who["summary"] == f"{lee['name']} follows it up with {raj}."
+    app = App(firm, dev=False)
+
+    def line(me):
+        block = html.unescape(app._activity_html(me, run["record"], "/x"))
+        return re.search(r"<b>Find the owner and whom to write to</b>: (.*?)</li>", block).group(1)
+    said = line(lee)
+    assert "Three members" not in said, said
+    assert f'{lee["name"]} follows it up with <a href="{app.record_href(raj)}">Raj Pillai</a>.' in said, said
+    assert f'follows it up with <a href="{app.record_href(raj)}">Raj Pillai</a>.' in \
+        app._values(who, lee)  # the task's context says it as the page does
+    label = firm.record_type("Person").label
+    monkeypatch.setattr(firm, "may_read", lambda viewer, rtype: rtype != "Person")  # one kept from contacts
+    assert f'follows it up with <a href="{app.record_href(raj)}">{label}</a>.' in line(lee)
+
+
 def test_a_due_follow_up_goes_to_the_owner_an_agent_drafts_and_a_person_sends(firm):
     agent = drafter(firm)
     lee = firm.member("lee")

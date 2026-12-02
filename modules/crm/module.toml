@@ -54,10 +54,13 @@ name = "Relationships"
 #  email step and in the History (it was never queued, so the Outbox has no row for it).
 # 12: the product is called Nova: the workflows say Nova, not "the hub", for what checks and refuses a commercial
 #  message.
-version = "12"
-changes = """The product is called Nova. Where the workflows say what checks and refuses a commercial message (an
-enquiry coming in, the reply to it, a follow-up, a lapsing consent), they say Nova, not "the hub"; nothing else
-changed. Versions approved before keep running as they were."""
+# 13: "Find the owner and whom to write to" says what it found (who follows the interaction up, and with whom), not
+#  the interaction's summary, which its output carries as interaction_summary for the draft.
+version = "13"
+changes = """A follow-up's "Find the owner and whom to write to" says what it found on the interaction's page and in
+its History ("Anne Saulnier, CPA follows it up with Ines Arsenault."), where it showed the interaction's own summary
+as if that were what it did; the drafting agent reads that summary as interaction_summary (a follow-up found before
+this version is drafted from its summary, as it was)."""
 summary = "Organisations, contacts, their interactions and enquiries, with consent to commercial messages (CASL)."
 requires = []
 shortcuts = ["Organization", "Person", "Enquiry"]

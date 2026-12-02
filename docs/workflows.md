@@ -395,10 +395,15 @@ physicians", "Ask a nurse to call the patient"):
   who holds its work now. A move Nova made by itself when a wait ended later (another record moved, the record
   itself changed, the wait's time came or ran out) heads a block of its own, credited to automation, "Moved on by
   itself", with what set it off in one sentence ("“Wait until every affected document is approved” was over when
-  SOP-110 Complaint handling moved to Approved."; "... when it was changed by the work on <the goods receipt>"), shown
-  though it ran nothing; it is never folded into the person's move before it. The record that ended the wait is named
-  only to one who may read its type; one who may not see the wait reads only "A wait you may not see was over." An
-  action's own words are its output's `summary` ("Asked 2 people to read it."), a record named in them a link; the
+  SOP-110 Complaint handling moved to Approved by “Control a document”."; "... when it was changed, by Anne
+  Saulnier"; "... when it was changed by the work on <the goods receipt>"; "“Wait for the follow-up date” was over
+  when it was changed by “Follow-up dates that have come”."), shown though it ran nothing; it is never folded into
+  the person's move before it. A change another run's automation made names that run's workflow by its title, or the
+  work on its record when that is another record. The record that ended the wait is named only to one who may read
+  its type, and the run that changed it only to one it is not withheld from; one who may not see the wait reads only
+  "A wait you may not see was over." An
+  action's own words are its output's `summary` ("Asked 2 people to read it."), never data it carries, a record named
+  in them a link (as in a task that reads the output); the
   records it made are those its output names, under any key (`reference`, or its own, as crm's `made`), that its run
   made while it ran, never one it only names. Automations on edges not taken, and those skipped by their own `when`,
   are not listed. The block stays on a closed record while what it started is open, refreshes itself while anything is

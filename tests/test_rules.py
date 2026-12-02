@@ -7845,7 +7845,8 @@ def test_a_move_the_hub_makes_when_a_wait_ends_later_heads_its_own_block(quality
     assert ready["who"].startswith("workflow:qms-capa@") and ready["at"]
     assert ready["set_off"] == {"wait": "Wait until every affected document is approved", "timed_out": False,
                                 "time": False, "ref": dref, "readable": True, "change": "transitioned",
-                                "to": "approved", "by": None, "via": None}  # the document's own workflow moved it
+                                "to": "approved", "by": None, "via": None,
+                                "workflow": "Control a document"}  # the document's own workflow moved it
     went = hub.db.events.find_one({"seq": hub.db.events.find_one({"seq": ready["seq"]})["cause"]})
     assert (went["action"], went["subject"], went["data"]["to"]) == ("record.transitioned", dref, "approved")
     (plan,) = [m for m in moves if m["edge"] == "plan-agreed"]
@@ -7854,7 +7855,8 @@ def test_a_move_the_hub_makes_when_a_wait_ends_later_heads_its_own_block(quality
     assert "After “Ready for verification”" in block and "Plan agreed" not in block
     assert '<span class="badge automation">automation</span>' in block and "Moved on by itself" in block
     assert "“Wait until every affected document is approved” was over when " in block
-    assert f'<a href="{app.record_href(dref)}">' in block and "</a> moved to Approved.</p>" in block
+    assert f'<a href="{app.record_href(dref)}">' in block and "</a> moved to Approved by “Control a document”.</p>" \
+        in block
 
 
 def test_a_wait_another_records_work_ends_names_that_work(stock, monkeypatch):
@@ -7875,7 +7877,8 @@ def test_a_wait_another_records_work_ends_names_that_work(stock, monkeypatch):
     assert (done["edge"], done["ran"], done["after_person"]) == ("complete", [], True), done
     assert done["who"].startswith("workflow:inventory-purchase@")
     assert done["set_off"] == {"wait": "Receive what was ordered", "timed_out": False, "time": False, "ref": po,
-                               "readable": True, "change": "updated", "to": None, "by": None, "via": gr}
+                               "readable": True, "change": "updated", "to": None, "by": None, "via": gr,
+                               "workflow": "Receive a delivery"}
     app = App(hub, dev=False)
     block = html.unescape(app._activity_html(rana, po, "/x"))
     assert "After “Everything came in”" in block and "After “Placed”" not in block and "Moved on by itself" in block
@@ -7883,6 +7886,47 @@ def test_a_wait_another_records_work_ends_names_that_work(stock, monkeypatch):
                      rf'<span class="key">[A-Z]+-\d+</span> <a href="{re.escape(app.record_href(gr))}">Receipt of ', block), block
     monkeypatch.setattr(hub, "may_read", lambda viewer, rtype: rtype != "GoodsReceipt")  # one kept from receipts
     assert hub.record_activity(rana, po)[-1]["set_off"]["via"] is None
+
+
+@pytest.fixture
+def relations(monkeypatch):
+    """test_crm's practice with crm (its ``firm``): Lee is a relationship manager."""
+    import test_crm
+    from conftest import snapshot_hub
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
+
+    def build(h):
+        h.install(test_crm.PACK)
+        h.install_module(test_crm.INSTALLER, "crm")
+        h.authz.write([("role:relationship-manager", "assignee", member_ref("lee"))])
+    return snapshot_hub("crm:firm", test_crm.PACK, build, modules=["crm"])
+
+
+def test_a_wait_another_run_ends_by_changing_the_record_names_that_runs_workflow(relations, monkeypatch):
+    """Rule: a wait ended by a change another run's automation made, with no person, agent or service making it (the
+    daily crm-follow-up-due sweep marking an interaction's follow-up as asked for, which the interaction's own
+    follow-up waits on), names that run's workflow by its title (``ActivityMixin._set_off``, ``workflow``), never
+    "... when it was changed." as if a person had; a viewer from whom that run is withheld is told what they were."""
+    import html
+    from test_crm import _follow_up, morning
+    from nova.web.server import App
+    hub, lee = relations, relations.member("lee")
+    _follow_up(hub, {})
+    hub.engine.tick(morning(hub))
+    intr = next(r for r in hub.engine.runs() if r["workflow_id"] == "crm-follow-up")["record"]
+    asked = [m for m in hub.record_activity(lee, intr) if m["edge"] == "asked"][-1]
+    assert asked["after_person"] is True and asked["who"].startswith("workflow:crm-follow-up@"), asked
+    so = asked["set_off"]
+    assert (so["wait"], so["ref"], so["change"], so["by"], so["via"]) == \
+        ("Wait for the follow-up date", intr, "updated", None, None)
+    assert so["workflow"] == "Follow-up dates that have come"
+    app = App(hub, dev=False)
+    said = "“Wait for the follow-up date” was over when it was changed"
+    assert f"{said} by “Follow-up dates that have come”.</p>" in html.unescape(app._activity_html(lee, intr, "/x"))
+    monkeypatch.setattr(visibility.Viewer, "run_withheld",  # the sweep's run kept from her: not named
+                        lambda self, run: "withheld" if run.get("workflow_id") == "crm-follow-up-due" else None)
+    assert [m for m in hub.record_activity(lee, intr) if m["edge"] == "asked"][-1]["set_off"]["workflow"] is None
+    assert f"{said}.</p>" in html.unescape(app._activity_html(lee, intr, "/x"))
 
 
 def test_another_runs_move_out_of_an_automated_state_heads_what_it_set_going(quality):
