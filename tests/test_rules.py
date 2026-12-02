@@ -9467,9 +9467,9 @@ def test_what_a_member_may_not_do_is_each_move_once_with_the_reason_that_keeps_t
 
     # a nonconformance's disposition, seen by whoever reported it: the gate that approves it is not theirs
     nc = _first(hub, "Nonconformance", status="open")
-    ines = hub.member("ines")
-    hub.move_record(ines, nc, "disposition", {"investigation": "Cracked in moulding", "disposition": "scrap"})
-    assert may_not("ines", nc) == [(label, "you reported it: whoever reported it does not also do this")
+    kayla = hub.member("kayla")
+    hub.move_record(kayla, nc, "disposition", {"investigation": "Cracked in moulding", "disposition": "scrap"})
+    assert may_not("kayla", nc) == [(label, "you reported it: whoever reported it does not also do this")
                                    for label in ("Approve the disposition", "Send back")]
     # a goods receipt in inspection, seen by its receiver: the role it needs and what they did, once each
     gr = _first(hub, "GoodsReceipt", status="inspection")
@@ -9501,7 +9501,7 @@ def test_what_a_member_may_not_do_is_each_move_once_with_the_reason_that_keeps_t
     # make (revise it, propose making it obsolete) is offered as the record page offers it
     doc = _first(hub, "Document", status="approved")
     rt = hub.record_type("Document")
-    for who in ("ines", "ruth", "ken"):
+    for who in ("kayla", "ruth", "ken"):
         me = hub.member(who)
         options = hub.move_options(me, rt, doc, hub.records.read(*doc.split("/")))
         free = [o["t"]["to"] for o in options if not o["why"]]
@@ -9513,7 +9513,7 @@ def test_what_a_member_may_not_do_is_each_move_once_with_the_reason_that_keeps_t
     # lead to Closed, and are two actions, each said in its own words
     from test_medical_device import _at_closing
     complaint = _at_closing(hub)
-    assert may_not("ines", complaint) == [
+    assert may_not("kayla", complaint) == [
         (label, "you did 'Investigate the complaint': whoever did it does not also do this")
         for label in ("Close", "Close, with a corrective action", "Decide reportability again")]
 
@@ -9526,15 +9526,15 @@ def test_what_a_member_may_not_do_names_each_role_by_its_name_never_its_id(compa
     removed by its id (``Hub.role_name``)."""
     from nova import schema
     hub = company
-    ines = hub.member("ines")
-    rec = hub.create_record(ines, "Complaint", {
+    kayla = hub.member("kayla")
+    rec = hub.create_record(kayla, "Complaint", {
         "summary": "The handle got hot on its charger", "device": _first(hub, "Device"),
         "received": hub.engine.now().date().isoformat(), "description": "Left on its charger overnight."})
     ref = f"Complaint/{rec['id']}"
-    assert [(m["label"], m["why"]) for m in hub.transition_screen(ines, ref)["may_not"]] == \
+    assert [(m["label"], m["why"]) for m in hub.transition_screen(kayla, ref)["may_not"]] == \
         [("Triaged", "it needs the complaint intake role")]  # the role complaint-intake, by its name
     item = hub.open_step(hub.record_type("Complaint"), ref)[3]
-    assert hub.engine.eligibility(ines, item) == (False, "it needs the complaint intake role")
+    assert hub.engine.eligibility(kayla, item) == (False, "it needs the complaint intake role")
     assert hub.role_name(["quality-manager", "regulatory-affairs"]) == "quality manager or regulatory affairs role"
     assert hub.role_name("no-such-role") == "no-such-role role"
     assert schema.mid_sentence("Partner (CPA)") == "partner (CPA)"
@@ -9812,8 +9812,8 @@ def test_an_agent_s_answer_the_hub_refused_is_on_the_track_and_in_the_work_s_his
     assert ev["data"] == {"step": "read", "attempt": 1,
                           "problems": ["the complaint says someone was hurt: harm is not none"]}
     assert hub.track.verify()["ok"]
-    ines = hub.member("ines")
-    (line,) = [ln for st in hub.record_journey(ines, ref)["stages"] for ln in st["lines"]
+    kayla = hub.member("kayla")
+    (line,) = [ln for st in hub.record_journey(kayla, ref)["stages"] for ln in st["lines"]
                if ln.get("kind") == "work" and ln.get("refusals")]
     assert line["status"] == "done" and line["by"]["id"] == "complaint-agent"
     assert [(r["attempt"], r["by"]["id"], r["problems"]) for r in line["refusals"]] == [
@@ -9829,7 +9829,7 @@ def test_an_agent_s_answer_the_hub_refused_is_on_the_track_and_in_the_work_s_his
     lot = _first(hub, "DeviceHistoryRecord", status="release-review")
     check = hub.open_step(hub.record_type("DeviceHistoryRecord"), lot)[3]
     with pytest.raises(Invalid):
-        hub.engine.decide(ines, check["id"], "no-such-outcome", "")
+        hub.engine.decide(kayla, check["id"], "no-such-outcome", "")
     assert not hub.db.events.find({"action": "item.answer_refused", "subject": f"item:{check['id']}"})
 
 

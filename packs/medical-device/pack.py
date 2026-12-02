@@ -310,10 +310,10 @@ def _years_on(day: str, n: int) -> str:
 # who must read each of the demo's documents (dms: each revision in force asks them, a training record each), and who
 # owns each: a document author, so its revision and its periodic review go to them by name (dms gives the work of a
 # document whose owner may not write it to every author). June owns the SL-100's design and production documents, as
-# she owns its part and its device record, and the Mini's design inputs; Ines the complaint procedure. Paul, who leads
+# she owns its part and its device record, and the Mini's design inputs; Kayla the complaint procedure. Paul, who leads
 # the internal audits, owns none: an auditor does not audit his own work.
 READERS = {"assembly": ["production"], "test": ["production"], "complaints": ["complaint-handler", "regulatory-affairs"]}
-OWNERS = {"spec": "june", "assembly": "june", "test": "june", "label": "june", "complaints": "ines",
+OWNERS = {"spec": "june", "assembly": "june", "test": "june", "label": "june", "complaints": "kayla",
           "inputs-mini": "june"}
 READ = "I have read and understood this document"
 
@@ -420,7 +420,7 @@ def demo(hub):
     project = _ref("DesignProject", hub.create_record(hub.member("june"), "DesignProject", {
         "title": "SpiroLite Mini", "device": mini, "lead": "june", "started": _days(hub, -45),
         "plan": "Phases: plan, inputs, outputs, verification, validation, transfer. Each reviewed by an engineer not "
-                "on the project (Paul) and, from verification, by quality (Ines).",
+                "on the project (Paul) and, from verification, by quality (Kayla).",
         "risk_file": mini_risk}))
     _agents_work(hub)
     _complete(hub, "june", project, "write-plan", {"summary": "Plan written; risk file opened."})
@@ -452,7 +452,7 @@ def demo(hub):
         _agents_work(hub)
         _complete(hub, "ken", dhr, "complete", {"summary": f"{lot}: 25 built and tested, no deviations."})
         if done:
-            _decide(hub, "ines", dhr, "release-check", "release", "Record complete; every unit passed.")
+            _decide(hub, "kayla", dhr, "release-check", "release", "Record complete; every unit passed.")
 
     # complaints: a cut lip from a cracked mouthpiece (reportable: decided and its reports opened), and a reading
     # that may be high (triaged, waiting for the decision)
@@ -474,7 +474,7 @@ def demo(hub):
             "reportability_reason": "The device malfunctioned (the mouthpiece cracked) and contributed to an injury "
                                     "that needed medical intervention (stitches): a serious injury under 803.3 and a "
                                     "serious deterioration in health under the MDR, s. 59."},
-                        signature="Reportability decided", assign={"md-complaint/investigate": "ines"})
+                        signature="Reportability decided", assign={"md-complaint/investigate": "kayla"})
         _agents_work(hub)  # the agent drafts both reports
     _contain(hub, cut, parts)
     _audit_and_review(hub, docs)
@@ -484,17 +484,17 @@ def demo(hub):
 
 def _supply(hub, parts: dict):
     """The mouthpieces' supply chain (inventory, at its regulated level). What was left of the last mouthpiece lot,
-    BM-2409, came over from the old system as opening stock (lot SL-2610-001 was built with it). Then Ines signed the
+    BM-2409, came over from the old system as opening stock (lot SL-2610-001 was built with it). Then Kayla signed the
     regulated policy: from here on each part is approved before it is used (the imported ones were sent for approval
-    and Ines approved them), and stock comes in only on a goods receipt against a placed order, from an approved
+    and Kayla approved them), and stock comes in only on a goods receipt against a placed order, from an approved
     supplier, and waits in inspection until its required tests pass (each measured with equipment in calibration) and
     someone other than its receiver releases it.
-    Ken wrote Bay Moulding up for the mouthpieces and Ines approved it; a flow sensor maker waits for her. Ken's order
-    for 500 mouthpieces, approved by Ines, came in as two lots: BM-2410 tested and released, BM-2411 still in
+    Ken wrote Bay Moulding up for the mouthpieces and Kayla approved it; a flow sensor maker waits for her. Ken's order
+    for 500 mouthpieces, approved by Kayla, came in as two lots: BM-2410 tested and released, BM-2411 still in
     inspection (its certificate has not come)."""
     from nova import pdf
 
-    me, ken, ines = IMPORTER, hub.member("ken"), hub.member("ines")
+    me, ken, kayla = IMPORTER, hub.member("ken"), hub.member("kayla")
     site = hub.create_record(me, "Location", {"name": "Fundy plant", "kind": "site", "structural": True})
     inside = {"within": _ref("Location", site)}
     stores = _ref("Location", hub.create_record(me, "Location", {"name": "Stores", "kind": "room",
@@ -509,19 +509,19 @@ def _supply(hub, parts: dict):
         "location": "Receiving", "used_for": "SL-120 wall thickness at receiving", "calibration_due": _days(hub, 120),
         "status": "in-service"}))
 
-    policy = _ref("InventoryPolicy", hub.create_record(ines, "InventoryPolicy", {"level": "regulated"}))
-    hub.update_record(ines, policy, {"status": "in-review"})
-    _decide(hub, "ines", policy, "sign-own", "in-force", "Purchasing, receiving and nonconforming stock to ISO 13485 "
+    policy = _ref("InventoryPolicy", hub.create_record(kayla, "InventoryPolicy", {"level": "regulated"}))
+    hub.update_record(kayla, policy, {"status": "in-review"})
+    _decide(hub, "kayla", policy, "sign-own", "in-force", "Purchasing, receiving and nonconforming stock to ISO 13485 "
                                                          "7.4, 7.5.8 and 8.3.")
 
     # the parts came over from the old system in use; the regulated policy approves a part before it is used, so each
-    # owner sends theirs for approval under it and Ines (stock quality, never its author) approves it: revision 1
+    # owner sends theirs for approval under it and Kayla (stock quality, never its author) approves it: revision 1
     for ref in parts.values():
         owner = hub.member(hub.records.read(*ref.split("/", 1))["owner"])
         hub.move_record(owner, ref, "draft", comment="Brought under the regulated inventory policy: approved before "
                                                      "use.")
         hub.move_record(owner, ref, "in-review")
-        _decide(hub, "ines", ref, "approve", "approve", "Matches its drawing and specification; tracked by lot.")
+        _decide(hub, "kayla", ref, "approve", "approve", "Matches its drawing and specification; tracked by lot.")
 
     def supplier(name, scope, code, part, price, **more):
         ref = _ref("Supplier", hub.create_record(ken, "Supplier", {"name": name, "scope": scope,
@@ -534,15 +534,15 @@ def _supply(hub, parts: dict):
     bay = supplier("Bay Moulding Ltd", "Injection-moulded mouthpieces (SL-120), to Fundy's drawing", "BM-MP-22",
                    "SL-120", "0.42", contact="Quality desk", phone="555-0172", change_notification=True,
                    address="14 Wharf Road, Dartmouth, Nova Scotia")
-    _decide(hub, "ines", bay, "approve", "approve", "Quality agreement signed; first articles measured in "
+    _decide(hub, "kayla", bay, "approve", "approve", "Quality agreement signed; first articles measured in "
                                                     "tolerance; change notification agreed.")
     supplier("Cobequid Sensors", "Differential pressure flow sensors (SL-110)", "CS-FS-14", "SL-110", "18.50",
              contact="Sales desk", phone="555-0188")   # proposed: waiting for quality
 
-    wall = _ref("TestTemplate", hub.create_record(ines, "TestTemplate", {
+    wall = _ref("TestTemplate", hub.create_record(kayla, "TestTemplate", {
         "part": parts["SL-120"], "name": "Wall thickness", "required": True, "min": "1.1", "max": "1.4", "unit": "mm",
         "method": "Digital caliper (FMI-EQ-003): the thinnest of ten pieces from the lot"}))
-    cert = _ref("TestTemplate", hub.create_record(ines, "TestTemplate", {
+    cert = _ref("TestTemplate", hub.create_record(kayla, "TestTemplate", {
         "part": parts["SL-120"], "name": "Certificate of conformance", "required": True, "needs_attachment": True,
         "method": "The supplier's certificate for the lot, checked against the order's requirements"}))
 
@@ -552,7 +552,7 @@ def _supply(hub, parts: dict):
                         "with each lot: the lot number, the resin lot and the wall thickness measured. Tell Fundy "
                         "before any change of material, tool or process."}))
     hub.update_record(ken, po, {"status": "in-approval"})
-    _decide(hub, "ines", po, "approve", "approve", "Approved supplier, in its scope; requirements as agreed.")
+    _decide(hub, "kayla", po, "approve", "approve", "Approved supplier, in its scope; requirements as agreed.")
     _complete(hub, "ken", po, "place", {"supplier_reference": "BM-SO-5521"})
 
     for lot, quantity, days, thinnest, certified in (("BM-2410", 300, -6, "1.24", True),
@@ -581,18 +581,18 @@ def _supply(hub, parts: dict):
             hub.create_record(ken, "TestResult", {
                 "lot": got["lot"], "template": cert, "observed": "pass", "tested_on": _days(hub, days),
                 "evidence": hub.add_file(ken, "TestResult", coc, f"{lot} certificate.pdf", "application/pdf")})
-            _decide(hub, "ines", gr, "release", "release", "Identity, quantity and condition checked; both tests "
+            _decide(hub, "kayla", gr, "release", "release", "Identity, quantity and condition checked; both tests "
                                                           "passed.")
 
 
 def _contain(hub, cut: str, parts: dict):
-    """The cut-lip complaint's mouthpiece came from lot BM-2409: Ines opens a nonconformance on what is left of it,
-    found from the complaint, and the lot is held at once. Its disposition waits for stock quality (never Ines, who
+    """The cut-lip complaint's mouthpiece came from lot BM-2409: Kayla opens a nonconformance on what is left of it,
+    found from the complaint, and the lot is held at once. Its disposition waits for stock quality (never Kayla, who
     reported it)."""
-    ines = hub.member("ines")
+    kayla = hub.member("kayla")
     lot = next(x for x in hub.records.search("StockItem", limit=None)
                if x.get("part") == parts["SL-120"] and x.get("lot") == "BM-2409")
-    hub.create_record(ines, "Nonconformance", {
+    hub.create_record(kayla, "Nonconformance", {
         "part": parts["SL-120"], "lots": [_ref("StockItem", lot)], "found_in": "complaint", "source": cut,
         "description": "Lot SL-2610-001 was built with mouthpieces from BM-2409. One cracked during a forced "
                        "exhalation and cut a patient's lip. The 120 left in stock are held until we know whether the "
@@ -652,12 +652,12 @@ def _change(hub, accuracy: str, docs: dict):
 
 def _audit_and_review(hub, docs):
     """Last quarter's internal audit of complaint handling (ISO 13485 8.2.4): led by Paul, who handles no complaints,
-    in Ines's area, its report signed by him; its minor nonconformity opened a CAPA, and next year's audit of it is
+    in Kayla's area, its report signed by him; its minor nonconformity opened a CAPA, and next year's audit of it is
     planned. And this half-year's management review (5.6), its figures counted, being prepared."""
     paul = hub.member("paul")
     audit = _ref("Audit", hub.create_record(paul, "Audit", {
         "title": "Complaint handling", "scope": "Complaint intake, reportability decisions, investigation and close",
-        "criteria": [docs["complaints"]], "planned": _days(hub, -60), "lead_auditor": "paul", "auditee": "ines",
+        "criteria": [docs["complaints"]], "planned": _days(hub, -60), "lead_auditor": "paul", "auditee": "kayla",
         "next_audit": _days(hub, 300)}))
     hub.update_record(paul, audit, {"status": "in-progress"})
     hub.update_record(paul, audit, {
@@ -670,31 +670,31 @@ def _audit_and_review(hub, docs):
         "summary": "Twelve complaints sampled: each decided for reporting, with its reasons and signature; the "
                    "reports were filed in time. One minor nonconformity."})
     hub.update_record(paul, audit, {"status": "reporting"})
-    _decide(hub, "paul", audit, "report", "close", "Reported to Ines and Omar.")
-    # the finding's correction comes through its CAPA: Ines, investigating, names the procedure it affects, and the
+    _decide(hub, "paul", audit, "report", "close", "Reported to Kayla and Omar.")
+    # the finding's correction comes through its CAPA: Kayla, investigating, names the procedure it affects, and the
     # plan agreed opens SOP-110 for revision. She revises it, Omar approves it, and the revision in force asks both of
-    # them to read it (Omar has, Ines has not yet). The CAPA waits for its verification: did the action work?
-    ines, sop = hub.member("ines"), docs["complaints"]
+    # them to read it (Omar has, Kayla has not yet). The CAPA waits for its verification: did the action work?
+    kayla, sop = hub.member("kayla"), docs["complaints"]
     (capa,) = [_ref("CAPA", c) for c in hub.records.search("CAPA", limit=None) if c.get("source") == audit]
-    hub.update_record(ines, capa, {"owner": "ines"})
-    _complete(hub, "ines", capa, "investigate", {
+    hub.update_record(kayla, capa, {"owner": "kayla"})
+    _complete(hub, "kayla", capa, "investigate", {
         "root_cause": "SOP-110 says the record tells what the complainant was told, but not when that is written or "
                       "who checks it: two complaints went to investigation without it.",
         "plan": "Revise SOP-110: the reply is written on the complaint before it is investigated, and one with no "
                 "reply yet says so.", "documents": [sop]})
-    hub.update_record(ines, sop, {
+    hub.update_record(kayla, sop, {
         "body": "Every complaint is entered the day it is received, read, decided for reporting by regulatory affairs, "
                 "investigated, and closed by quality. What the complainant was told, and when, is written on the "
                 "complaint before it is investigated; one with no reply yet says so.",
         "change_summary": "The reply to the complainant is recorded on every complaint (internal audit, finding 1)."})
-    hub.update_record(ines, sop, {"status": "in-review"})
+    hub.update_record(kayla, sop, {"status": "in-review"})
     _decide(hub, "omar", sop, "approve", "approve")
     hub.sign_record(hub.member("omar"), sop, READ)
     today = _today(hub)
     half = "second" if today[5:7] >= "07" else "first"
     hub.create_record(hub.member("omar"), "ManagementReview", {
         "title": f"Management review, {today[:4]} {half} half", "period_through": today,
-        "period_from": f"{today[:4]}-{'07' if half == 'second' else '01'}-01", "attendees": ["ruth", "omar", "ines"]})
+        "period_from": f"{today[:4]}-{'07' if half == 'second' else '01'}-01", "attendees": ["ruth", "omar", "kayla"]})
 
 
 def _wiki(hub):
@@ -747,22 +747,22 @@ Before the first unit of a lot, and between lots:
 def _dated(hub):
     """What came over from the old system with dates that have already come, so document control's morning checks
     find work the first morning. SOP-120 has been in force a year and a day: its periodic review fell due yesterday
-    and goes to Ines, its owner. QN-031, a quality notice put out after a burn complaint, came into force 31 days ago
+    and goes to Kayla, its owner. QN-031, a quality notice put out after a burn complaint, came into force 31 days ago
     for Production to read in the 30 days dms gives, and Ken has not: his reading was due yesterday, so the morning
-    finds it overdue (Ines is told, Ken reminded). Each is imported as the other documents are, in force from the day
+    finds it overdue (Kayla is told, Ken reminded). Each is imported as the other documents are, in force from the day
     the old system approved it and due for review a year after; Ken's reading is the request the old system made of
     him, as dms makes one. Made last, so no key the demo gives moves: SOP-120 is DOC-8, QN-031 DOC-9, the reading
     TRN-3."""
     me, ken = IMPORTER, hub.member("ken")
     review_by = _days(hub, -1)
     hub.create_record(me, "Document", {
-        "title": "Receiving inspection", "number": "SOP-120", "revision": 2, "status": "approved", "owner": "ines",
+        "title": "Receiving inspection", "number": "SOP-120", "revision": 2, "status": "approved", "owner": "kayla",
         "effective": _years_on(review_by, -1), "review_by": review_by,
         "body": "Every delivery is checked against its order before it is put away: the part, the lot, the quantity "
                 "and the supplier's certificate. Nothing is used until quality has released it."})
     effective = _days(hub, -31)
     notice = {"title": "Quality notice: heat, smoke or a burn", "number": "QN-031", "revision": 1,
-              "status": "approved", "owner": "ines", "effective": effective, "review_by": _years_on(effective, 1),
+              "status": "approved", "owner": "kayla", "effective": effective, "review_by": _years_on(effective, 1),
               "trainees": ["production"],
               "body": "If anyone tells you a SpiroLite got hot, smoked or burned someone, tell quality the same day. "
                       "In force until SOP-110 says so."}

@@ -52,8 +52,8 @@ title = "Production lead"
 roles = ["production", "stock-keeper", "purchaser"]
 
 [[members]]
-id = "ines"
-name = "Ines Doucet"
+id = "kayla"
+name = "Kayla Doucet"
 title = "Quality engineer"
 roles = ["quality-manager", "complaint-handler", "stock-quality", "inventory-manager", "document-author"]
 

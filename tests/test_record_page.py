@@ -762,7 +762,7 @@ def test_a_refused_move_says_each_of_its_reasons_not_only_that_the_record_has_pr
     ref = _first(hub, "Audit", status="planned")
     paul = token(hub, "paul")  # its lead auditor, who holds its preparation
     code, page = call(web, "POST", f"/records/{ref}/move", paul,
-                      form={"to": "in-progress", "lead_auditor": "ines", "auditee": "ines", "_screen": "1"})
+                      form={"to": "in-progress", "lead_auditor": "kayla", "auditee": "kayla", "_screen": "1"})
     alert = html.unescape(page.split('role="alert"', 1)[1].split("</div>", 1)[0])
     assert code == 422 and "the lead auditor is not the auditee: auditors do not audit their own work" in alert
     assert '<ul class="problems">' in alert and hub.records.read(*ref.split("/"))["status"] == "planned"
@@ -846,7 +846,7 @@ def test_a_record_page_says_each_place_its_workflow_moves_it_once_and_names_reco
     assert page.count("Can't define the design inputs: every requirement") == 1  # the step's dialog says it so
     held = _first(hub, "StockMove", kind="hold")
     rec = hub.records.read(*held.split("/"))
-    page = html.unescape(call(web, "GET", f"/records/{held}", token(hub, "ines"))[1])
+    page = html.unescape(call(web, "GET", f"/records/{held}", token(hub, "kayla"))[1])
     for label, field in (("Posted under", "policy"), ("Posted for", "authority")):
         ref = rec[field]
         row = page.split(f"<th>{label}</th>", 1)[1].split("</td>", 1)[0]
@@ -872,17 +872,17 @@ def test_the_move_screen_offers_the_work_it_sets_going_only_to_whom_it_would_let
 def test_a_board_offers_a_card_only_the_moves_its_record_page_offers_this_member(company_web):
     hub, web = company_web
     ref = _first(hub, "Document", status="approved")
-    for who in ("ines", "ken"):
+    for who in ("kayla", "ken"):
         tok = token(hub, who)
         board = _moves(call(web, "GET", "/views/dms-documents", tok)[1], ref)
         options = hub.move_options(hub.member(who), hub.record_type("Document"), ref, hub.records.read(*ref.split("/")))
         assert set(board) == {o["t"]["to"] for o in options if not o["why"] and o["t"]["by"] != "workflow"}, who
         assert "in-review" not in board  # its workflow's: no one's to make from a board
-    assert set(_moves(call(web, "GET", "/views/dms-documents", token(hub, "ines"))[1], ref)) == {"draft", "retiring"}
+    assert set(_moves(call(web, "GET", "/views/dms-documents", token(hub, "kayla"))[1], ref)) == {"draft", "retiring"}
     assert _moves(call(web, "GET", "/views/dms-documents", token(hub, "ken"))[1], ref) == {}  # no document role
-    # what it offers is made: ines revises it from the board
+    # what it offers is made: kayla revises it from the board
     ver = str(hub.records.read(*ref.split("/"))["meta"]["versionId"])
-    code, _ = call(web, "POST", f"/records/{ref}/move", token(hub, "ines"),
+    code, _ = call(web, "POST", f"/records/{ref}/move", token(hub, "kayla"),
                    form={"to": "draft", "_version": ver, "_back": "/views/dms-documents", "_ask": "1"})
     assert code == 303 and hub.records.read(*ref.split("/"))["status"] == "draft"
 
@@ -896,7 +896,7 @@ def test_an_agent_s_refused_answer_from_a_remote_runner_is_in_the_record_s_histo
     assert hub.engine.run(item["run_id"])["steps"]["read"]["state"] == "done"
     (ev,) = hub.db.events.find({"action": "item.answer_refused", "subject": f"item:{item['id']}"})
     assert ev["actor"] == "complaint-agent" and ev["data"]["attempt"] == 1
-    page = call(web, "GET", f"/records/{ref}?tab=history", token(hub, "ines"))[1]
+    page = call(web, "GET", f"/records/{ref}?tab=history", token(hub, "kayla"))[1]
     journey = html.unescape(page.split('<section id="journey"', 1)[1].split("</section>", 1)[0])
     said = journey.split('class="jr-refused', 1)[1].split("</span>", 1)[0]
     assert "Nova refused Complaint agent’s first answer" in said
@@ -906,14 +906,14 @@ def test_an_agent_s_refused_answer_from_a_remote_runner_is_in_the_record_s_histo
 # ------------------------------------------------------------------------------------------- a record read in words
 def test_a_record_reads_in_words_who_wrote_each_line_its_text_as_written_and_its_title_with_its_dates_whole(
         company_web):
-    """What a record holds reads as a person writes it: who did a step by name ("Ines Doucet: ..."), text of several
+    """What a record holds reads as a person writes it: who did a step by name ("Kayla Doucet: ..."), text of several
     lines in the page's own type with its breaks kept (never a code box), a text not led again by the label beside
     it, a title whose date is never broken across lines, and a record it points at named by the field that holds it.
     A linked record's state is said once in its row, and where its workflow moves a record is said once a state."""
     hub, web = company_web
     omar = token(hub, "omar")
     capa = call(web, "GET", f"/records/{_first(hub, 'CAPA')}", omar)[1]
-    assert "Ines Doucet: Revise SOP-110" in html.unescape(capa)
+    assert "Kayla Doucet: Revise SOP-110" in html.unescape(capa)
     cut = _first(hub, "Complaint", status="investigation")
     was = hub.records.read(*cut.split("/"))
     told = hub.create_record(hub.member("omar"), "Complaint", {
@@ -948,7 +948,7 @@ def test_who_viewed_a_record_says_how_in_words_never_an_id(company_web):
     (item,) = [i for r in hub.db.runs.find({"record": capa, "status": "running"})
                for i in hub.db.items.find({"run_id": r["id"], "status": {"$in": ["open", "claimed"]}})]
     audit = _first(hub, "Audit", status="closed")
-    hub.note_view(hub.member("ines"), capa, how=f"work item {item['id']}")
+    hub.note_view(hub.member("kayla"), capa, how=f"work item {item['id']}")
     hub.note_view(hub.member("paul"), capa, how=f"linked to {audit}")
     page = call(web, "GET", f"/records/{capa}?tab=history", token(hub, "omar"))[1]
     viewed = page.split("<h3>Who viewed it</h3>", 1)[1].split("</table>", 1)[0]
@@ -1013,7 +1013,7 @@ def test_the_track_says_an_event_in_words_its_states_its_fields_and_the_step_it_
     audit = _first(hub, "Audit", status="planned")
     rt = hub.record_type("Audit")
     # started by its lead auditor, who holds its preparation, handing the lead on
-    hub.move_record(hub.member("paul"), audit, "in-progress", {"lead_auditor": "omar", "auditee": "ines"})
+    hub.move_record(hub.member("paul"), audit, "in-progress", {"lead_auditor": "omar", "auditee": "kayla"})
     track = call(web, "GET", "/track", token(hub, "omar"))[1]
 
     def row(action, **match):
@@ -1057,10 +1057,10 @@ def test_a_value_naming_a_member_says_their_name_and_text_keeps_its_lines_and_it
     from nova.web.records_pages import keep_dates, lines_html
     hub, _ = company_web
     app = App(hub, dev=False)
-    said = html.unescape(app._values({"about": "complaint-agent", "by": "ines", "summary": "ines"}, hub.member("omar")))
-    assert hub.member("complaint-agent")["name"] in said and hub.member("ines")["name"] in said
+    said = html.unescape(app._values({"about": "complaint-agent", "by": "kayla", "summary": "kayla"}, hub.member("omar")))
+    assert hub.member("complaint-agent")["name"] in said and hub.member("kayla")["name"] in said
     text = re.sub(r"<[^>]+>", " ", said)  # (the words read, not a link's address)
-    assert "complaint-agent" not in text and "<td>ines</td>" in said  # (a summary that says "ines" is its words)
+    assert "complaint-agent" not in text and "<td>kayla</td>" in said  # (a summary that says "kayla" is its words)
     assert lines_html("First line\nsecond <line>") == '<div class="lines">First line\nsecond &lt;line&gt;</div>'
     assert lines_html("one line") == "one line"
     assert schema.unlabelled("Not yet known: the reporter's contact.", "Not yet known") == "The reporter's contact."

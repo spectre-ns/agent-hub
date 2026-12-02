@@ -76,14 +76,14 @@ def _complaint(hub, received: date, **over):
                                                                                          model_number="SL-100"),
             "received": received.isoformat(), "source": "clinician", "patient_involved": True,
             "description": "The mouthpiece broke as the patient blew out. Their gum was cut and needed stitches."}
-    return _ref("Complaint", hub.create_record(hub.member("ines"), "Complaint", {**data, **over}))
+    return _ref("Complaint", hub.create_record(hub.member("kayla"), "Complaint", {**data, **over}))
 
 
 def _decided(hub, ref, us="fda-30", ca="hc-10"):
     hub.move_record(hub.member("omar"), ref, "investigation", {
         "us_report": us, "ca_report": ca,
         "reportability_reason": "A malfunction that contributed to an injury needing medical intervention."},
-        signature=DECIDED, assign={"md-complaint/investigate": "ines"})
+        signature=DECIDED, assign={"md-complaint/investigate": "kayla"})
 
 
 # ------------------------------------------------------------------------------------------------- the company
@@ -114,7 +114,7 @@ def test_each_role_reads_only_the_records_it_is_granted(company):
     cut = _one(hub, "Complaint", summary="Mouthpiece cracked during a test; patient's lip cut")
     with pytest.raises(Denied):  # production builds devices; complaints name patients
         hub.read_record(hub.member("ken"), cut)
-    assert hub.read_record(hub.member("ines"), cut)["status"] == "investigation"
+    assert hub.read_record(hub.member("kayla"), cut)["status"] == "investigation"
     with pytest.raises(Denied):  # the complaint agent reads complaints; it writes nothing but its answers
         hub.create_record(hub.member("complaint-agent"), "Complaint", {
             "summary": "x", "device": _one(hub, "Device", model_number="SL-100"), "received": "2026-11-01",
@@ -152,11 +152,11 @@ def test_a_complaint_is_read_by_the_agent_and_its_reportability_is_a_persons_sig
     with pytest.raises((Invalid, Denied)):  # decided only with a signature
         hub.move_record(hub.member("omar"), ref, "investigation", values)
     with pytest.raises((Invalid, Denied)):  # and only by regulatory affairs
-        hub.move_record(hub.member("ines"), ref, "investigation", values, signature=DECIDED)
+        hub.move_record(hub.member("kayla"), ref, "investigation", values, signature=DECIDED)
     _decided(hub, ref)
     c = hub.read_record(hub.member("omar"), ref)
     assert c["status"] == "investigation" and c["reportability_by"] == "omar"
-    assert hub.engine.item(_item(hub, ref, "investigate")["id"])["assignee"] == "ines"  # whom the decider chose
+    assert hub.engine.item(_item(hub, ref, "investigate")["id"])["assignee"] == "kayla"  # whom the decider chose
     fda, hc = (hub.read_record(hub.member("omar"), c[k]) for k in ("fda_report", "hc_report"))
     assert sorted(c["reports"]) == sorted([c["fda_report"], c["hc_report"]])
     assert (fda["regulator"], fda["kind"], fda["due"]) == ("fda", "fda-30", (received + timedelta(days=30)).isoformat())
@@ -165,12 +165,12 @@ def test_a_complaint_is_read_by_the_agent_and_its_reportability_is_a_persons_sig
     assert hub.title(fda) == f"FDA 30-day report, due {fda['due']}"
     # investigated: who and when are stamped (21 CFR 820.35(a)), with what the complainant was told; it then waits
     # for its reports
-    hub.engine.complete(hub.member("ines"), _item(hub, ref, "investigate")["id"], {
+    hub.engine.complete(hub.member("kayla"), _item(hub, ref, "investigate")["id"], {
         "investigation": "The returned mouthpiece's wall was 0.9 mm at the crack: under the 1.2 mm drawn.",
         "root_cause": "Mould wear on cavity 3.", "capa_needed": True,
         "reply": "Called the clinic the next day: told them we are investigating and sent replacements."})
     c = hub.read_record(hub.member("omar"), ref)
-    assert (c["status"], c["investigated_by"], c["investigated_on"]) == ("reporting", "ines", _today(hub).isoformat())
+    assert (c["status"], c["investigated_by"], c["investigated_on"]) == ("reporting", "kayla", _today(hub).isoformat())
     assert c["reply"].startswith("Called the clinic")
 
 
@@ -219,8 +219,8 @@ def test_a_report_kept_to_its_regulators_deadline(company):
 
 
 def _at_closing(hub) -> str:
-    """A complaint decided not reportable and investigated by Ines (a corrective action is needed): at Closing."""
-    omar, ines = hub.member("omar"), hub.member("ines")
+    """A complaint decided not reportable and investigated by Kayla (a corrective action is needed): at Closing."""
+    omar, kayla = hub.member("omar"), hub.member("kayla")
     ref = _complaint(hub, _today(hub) - timedelta(days=2), summary="Mouthpiece cracked; no one hurt",
                      patient_involved=False, description="The mouthpiece cracked on unpacking. No one was hurt.")
     _agents(hub)
@@ -228,8 +228,8 @@ def _at_closing(hub) -> str:
         "us_report": "none", "ca_report": "none",
         "reportability_reason": "Cracked before use, on unpacking: it could not have contributed to an injury, and "
                                 "the label's inspection before use would find it again."},
-        signature=DECIDED, assign={"md-complaint/investigate": "ines"})
-    hub.engine.complete(ines, _item(hub, ref, "investigate")["id"], {
+        signature=DECIDED, assign={"md-complaint/investigate": "kayla"})
+    hub.engine.complete(kayla, _item(hub, ref, "investigate")["id"], {
         "investigation": "Wall 0.9 mm at the crack.", "root_cause": "Mould wear on cavity 3.", "capa_needed": True,
         "reply": "Told the clinic and sent a replacement."})
     return ref
@@ -239,10 +239,10 @@ def test_a_complaint_closed_with_a_corrective_action_opens_one_raised_from_it(co
     import html
     import re
     hub = company
-    omar, ines = hub.member("omar"), hub.member("ines")
+    omar, kayla = hub.member("omar"), hub.member("kayla")
     ref = _at_closing(hub)
     close = _item(hub, ref, "close-review")
-    assert not hub.engine.eligibility(ines, close)[0]  # its investigator does not close it
+    assert not hub.engine.eligibility(kayla, close)[0]  # its investigator does not close it
     hub.engine.decide(omar, close["id"], "close-with-capa", "Cavity 3 is not yet being corrected.")
     c = hub.read_record(omar, ref)
     capa = hub.read_record(omar, c["capa"])
@@ -271,7 +271,7 @@ def _page(hub, who, path):
 
 def test_a_complaint_is_made_with_what_was_reported_and_its_reportability_only_by_the_signed_decision(company):
     hub = company
-    new = _page(hub, "ines", "/records/Complaint/new")
+    new = _page(hub, "kayla", "/records/Complaint/new")
     assert 'name="summary"' in new and 'name="description"' in new
     for later in ("us_report", "ca_report", "reportability_reason", "report"):  # decided later, or the workflow's
         assert f'name="{later}"' not in new, later
@@ -307,19 +307,19 @@ def test_work_is_marked_for_an_agent_only_where_an_agent_here_could_take_it(comp
 
 # --------------------------------------------------------------------------------------------- the quality system
 def test_an_internal_audit_is_reported_by_its_lead_and_its_nonconformity_opens_a_capa_raised_from_it(company):
-    """The demo's audit of complaint handling: led by Paul, in Ines's area; its minor nonconformity opened a CAPA, its
+    """The demo's audit of complaint handling: led by Paul, in Kayla's area; its minor nonconformity opened a CAPA, its
     observation none, and next year's audit is planned. The CAPA names the procedure it affects, SOP-110, revised
     through it and approved again: it waits for someone who did not investigate it to say whether the action worked.
     The management review being prepared counts it."""
     hub = company
     audit = _one(hub, "Audit", title="Complaint handling", status="closed")
     rec = hub.read_record(hub.member("omar"), audit)
-    assert (rec["lead_auditor"], rec["auditee"]) == ("paul", "ines")
+    assert (rec["lead_auditor"], rec["auditee"]) == ("paul", "kayla")
     (capa,) = [c for c in hub.records.search("CAPA", limit=None) if c.get("source") == audit]
-    assert capa["kind"] == "corrective" and capa["status"] == "verification" and capa["owner"] == "ines"
+    assert capa["kind"] == "corrective" and capa["status"] == "verification" and capa["owner"] == "kayla"
     assert capa["documents"] == [_one(hub, "Document", number="SOP-110")] and "SOP-110" in capa["plan"]
     verify = _item(hub, _ref("CAPA", capa), "verify")
-    assert not hub.engine.eligibility(hub.member("ines"), verify)[0]   # she investigated it
+    assert not hub.engine.eligibility(hub.member("kayla"), verify)[0]   # she investigated it
     assert hub.engine.eligibility(hub.member("omar"), verify) == (True, "")
     (nxt,) = [a for a in hub.records.search("Audit", limit=None) if a.get("previous") == audit]
     assert nxt["status"] == "planned" and nxt["scope"] == rec["scope"]
@@ -376,23 +376,23 @@ def test_the_management_review_counts_the_complaints_received_and_the_reports_fi
 
 
 def test_a_procedure_revised_after_the_audit_is_read_by_whoever_it_names_each_signing_for_themselves(company):
-    """SOP-110's revision 4, opened by the audit's CAPA, written by Ines and approved by Omar, asked both to read it
-    (ISO 13485 6.2): Omar signed it as read, Ines has still to. Production read its procedures when they were
+    """SOP-110's revision 4, opened by the audit's CAPA, written by Kayla and approved by Omar, asked both to read it
+    (ISO 13485 6.2): Omar signed it as read, Kayla has still to. Production read its procedures when they were
     imported."""
     hub = company
     sop = _one(hub, "Document", number="SOP-110")
     doc = hub.read_record(hub.member("omar"), sop)
-    assert (doc["status"], doc["revision"], doc["owner"]) == ("approved", 4, "ines")
+    assert (doc["status"], doc["revision"], doc["owner"]) == ("approved", 4, "kayla")
     rows = [t for t in hub.records.search("TrainingRecord", limit=None) if t.get("document") == sop]
     got = {t["trainee"]: t for t in rows}
-    assert sorted(got) == ["ines", "omar"] and {t["revision"] for t in rows} == {4}
+    assert sorted(got) == ["kayla", "omar"] and {t["revision"] for t in rows} == {4}
     assert got["omar"]["status"] == "completed" and got["omar"]["completed_by"] == "omar"
-    assert got["ines"]["status"] == "assigned" and got["ines"]["due_on"] == (_today(hub) + timedelta(days=30)).isoformat()
-    trn = _ref("TrainingRecord", got["ines"])
+    assert got["kayla"]["status"] == "assigned" and got["kayla"]["due_on"] == (_today(hub) + timedelta(days=30)).isoformat()
+    trn = _ref("TrainingRecord", got["kayla"])
     with pytest.raises((Denied, Invalid)):  # her reading is her own: nobody signs it for her
         hub.move_record(hub.member("omar"), trn, "completed", signature="I have read and understood this document")
-    hub.move_record(hub.member("ines"), trn, "completed", signature="I have read and understood this document")
-    assert hub.read_record(hub.member("ines"), trn)["completed_by"] == "ines"
+    hub.move_record(hub.member("kayla"), trn, "completed", signature="I have read and understood this document")
+    assert hub.read_record(hub.member("kayla"), trn)["completed_by"] == "kayla"
     procedures = {_one(hub, "Document", number=n) for n in ("WI-210", "TP-220")}  # Ken read them already
     assert not [t for t in hub.records.search("TrainingRecord", limit=None) if t["document"] in procedures]
 
@@ -401,14 +401,14 @@ def test_each_demo_document_is_owned_by_a_document_author_and_its_revision_goes_
     """dms gives a document's revision to its owner when they may write it, else to every document author. Each of
     the demo's documents is owned by a document author, so revising one sends the work to its owner by name, not
     "Waiting for Document author": June owns the SL-100's design and production documents and the Mini's design
-    inputs, Ines the quality procedures. Paul, who leads the internal audits, owns none, and revises none of them
+    inputs, Kayla the quality procedures. Paul, who leads the internal audits, owns none, and revises none of them
     for himself."""
     from nova.web.server import App
     hub = company
     docs = {d["number"]: d for d in hub.records.search("Document", limit=None)}
     assert {n: d["owner"] for n, d in docs.items()} == {
-        "SPEC-201": "june", "WI-210": "june", "TP-220": "june", "LBL-230": "june", "SOP-110": "ines",
-        "DI-301": "june", "SPEC-301": "june", "SOP-120": "ines", "QN-031": "ines"}
+        "SPEC-201": "june", "WI-210": "june", "TP-220": "june", "LBL-230": "june", "SOP-110": "kayla",
+        "DI-301": "june", "SPEC-301": "june", "SOP-120": "kayla", "QN-031": "kayla"}
     assert all("document-author" in hub.roles_of(d["owner"]) for d in docs.values())
     app, paul = App(hub, dev=False), hub.member("paul")
     for number in ("SPEC-201", "WI-210", "TP-220", "LBL-230", "SOP-110", "DI-301"):
@@ -425,22 +425,22 @@ def test_the_demo_s_dated_records_bring_document_control_s_morning_work_round(co
     """What came over from the old system keeps its dates: SOP-120 has been in force a year and a day, its review due
     yesterday; QN-031 came into force 31 days ago for Production to read, and Ken's reading of it was due yesterday.
     Every imported document is due for review a year after it came into force, as dms sets it. The first morning sends
-    SOP-120's review to Ines, its owner, and finds Ken's reading overdue: she is told and he is reminded. They are
+    SOP-120's review to Kayla, its owner, and finds Ken's reading overdue: she is told and he is reminded. They are
     made last, so no key the demo gives moves."""
     from datetime import datetime
     from nova.expr import shift_date
-    hub, ines = company, company.member("ines")
+    hub, kayla = company, company.member("kayla")
     today = _today(hub)
     yesterday = (today - timedelta(days=1)).isoformat()
     sop_ref, notice_ref = _one(hub, "Document", number="SOP-120"), _one(hub, "Document", number="QN-031")
-    sop, notice = hub.read_record(ines, sop_ref), hub.read_record(ines, notice_ref)
+    sop, notice = hub.read_record(kayla, sop_ref), hub.read_record(kayla, notice_ref)
     assert (sop["meta"]["key"], notice["meta"]["key"]) == ("DOC-8", "DOC-9")
-    assert (sop["status"], sop["revision"], sop["owner"], sop["review_by"]) == ("approved", 2, "ines", yesterday)
+    assert (sop["status"], sop["revision"], sop["owner"], sop["review_by"]) == ("approved", 2, "kayla", yesterday)
     assert sop["effective"] == shift_date(yesterday, "-", 1, "y")   # a year and a day ago
-    assert (notice["status"], notice["owner"], notice["trainees"]) == ("approved", "ines", ["production"])
+    assert (notice["status"], notice["owner"], notice["trainees"]) == ("approved", "kayla", ["production"])
     assert notice["effective"] == (today - timedelta(days=31)).isoformat()
     for number in ("SPEC-201", "WI-210", "TP-220", "LBL-230", "DI-301", "QN-031"):  # imported: a year after in force
-        doc = hub.read_record(ines, _one(hub, "Document", number=number))
+        doc = hub.read_record(kayla, _one(hub, "Document", number=number))
         assert doc["review_by"] == shift_date(doc["effective"], "+", 1, "y") > today.isoformat(), number
     readings = [t for t in hub.records.search("TrainingRecord", limit=None) if t["trainee"] == "ken"]
     assert [(t["meta"]["key"], t["document"], t["revision"], t["status"], t["due_on"], t["asked_as"])
@@ -451,9 +451,9 @@ def test_the_demo_s_dated_records_bring_document_control_s_morning_work_round(co
     hub.engine.tick(datetime(morning.year, morning.month, morning.day, 7, 30))
     reviews = list(hub.db.runs.find({"workflow_id": "dms-periodic-review"}))
     assert [r["record"] for r in reviews] == [sop_ref]   # only the one past its date
-    assert hub.engine.item(_item(hub, sop_ref, "review")["id"])["assignee"] == "ines"
-    assert hub.read_record(ines, _ref("TrainingRecord", readings[0]))["status"] == "overdue"
-    told = [n["title"] for n in hub.db.items.find({"kind": "notice", "assignee": "ines"})]
+    assert hub.engine.item(_item(hub, sop_ref, "review")["id"])["assignee"] == "kayla"
+    assert hub.read_record(kayla, _ref("TrainingRecord", readings[0]))["status"] == "overdue"
+    told = [n["title"] for n in hub.db.items.find({"kind": "notice", "assignee": "kayla"})]
     assert [t for t in told if t.startswith("Training overdue: Ken Boudreau has not read QN-031")], told
     reminded = [n["title"] for n in hub.db.items.find({"kind": "notice", "assignee": "ken"})]
     assert [t for t in reminded if t.startswith("Overdue: read QN-031 Quality notice: heat, smoke or a burn")], reminded
@@ -614,7 +614,7 @@ def test_a_lot_with_a_failed_acceptance_test_is_not_submitted_and_a_released_lot
     check = _item(hub, good, "release-check")
     assert not hub.engine.eligibility(hub.member("complaint-agent"), check)[0]
     assert not hub.engine.eligibility(ken, check)[0]  # not its builder
-    hub.engine.decide(hub.member("ines"), check["id"], "release", "Complete; every unit passed.")
+    hub.engine.decide(hub.member("kayla"), check["id"], "release", "Complete; every unit passed.")
     assert hub.read_record(ken, good)["status"] == "released"
     with pytest.raises(Invalid):
         hub.update_record(hub.member("ruth"), good, {"deviations": "Changed after release"})
@@ -624,14 +624,14 @@ def test_quality_rejects_a_failed_lot_its_builder_is_still_working_on_signed_and
     """The failed test's refusal says to rework the lot or have quality reject it: quality can, from In production,
     with the same signature as a rejection at release review; never its builder, an agent or production."""
     hub = company
-    ken, ines, paul = hub.member("ken"), hub.member("ines"), hub.member("paul")
+    ken, kayla, paul = hub.member("ken"), hub.member("kayla"), hub.member("paul")
     bad = _lot(hub, "SL-2611-005", passed=False)
     rejected_as = "I reviewed this lot's production record: the lot is rejected"
     why = "Two of ten read high; the lot cannot be reworked."
     work = _item(hub, bad, "complete")
     with _refused("or have quality reject it"):
         hub.engine.complete(ken, work["id"], {"summary": "Built; two units read high."})
-    screen = hub.transition_screen(ines, bad)
+    screen = hub.transition_screen(kayla, bad)
     move = next(m for m in screen["may"] if m["to"] == "rejected")
     assert move["label"] == "Reject the lot" and move["sign"] == rejected_as
     kept_off = {m["label"]: m["why"] for m in hub.transition_screen(ken, bad)["may_not"]}
@@ -640,12 +640,12 @@ def test_quality_rejects_a_failed_lot_its_builder_is_still_working_on_signed_and
         with _refused("", Denied):
             hub.move_record(who, bad, "rejected", {"rejected_because": why}, rejected_as)
     with _refused("Why it was rejected"):
-        hub.move_record(ines, bad, "rejected", {}, rejected_as)
-    hub.move_record(ines, bad, "rejected", {"rejected_because": why}, rejected_as)
+        hub.move_record(kayla, bad, "rejected", {}, rejected_as)
+    hub.move_record(kayla, bad, "rejected", {"rejected_because": why}, rejected_as)
     lot = hub.read_record(ken, bad)
     assert (lot["status"], lot["rejected_because"]) == ("rejected", why)
-    signed = hub.signatures(ines, bad)
-    assert [(s["by"], s["meaning"], s["current"]) for s in signed] == [("ines", rejected_as, True)]
+    signed = hub.signatures(kayla, bad)
+    assert [(s["by"], s["meaning"], s["current"]) for s in signed] == [("kayla", rejected_as, True)]
     assert hub.db.items.get(work["id"])["status"] == "cancelled"  # its builder's work ended with it
     assert hub.db.runs.get(work["run_id"])["status"] == "cancelled"
     assert hub.db.events.find_one({"action": "run.stopped", "run_id": work["run_id"]})
@@ -672,8 +672,8 @@ def test_mouthpieces_come_in_only_on_an_inspected_receipt_and_someone_other_than
     from nova import pdf
     from test_rules import _move
     hub = company
-    ken, ines = hub.member("ken"), hub.member("ines")
-    policy = hub.read_record(ines, _one(hub, "InventoryPolicy", status="in-force"))
+    ken, kayla = hub.member("ken"), hub.member("kayla")
+    policy = hub.read_record(kayla, _one(hub, "InventoryPolicy", status="in-force"))
     assert policy["level"] == "regulated"
     mouthpiece = _one(hub, "Part", code="SL-120")
     plain = _move(hub, ken, "receive", 10, part=mouthpiece, location=_one(hub, "Location", name="Stores"),
@@ -691,28 +691,28 @@ def test_mouthpieces_come_in_only_on_an_inspected_receipt_and_someone_other_than
     release = _item(hub, waiting, "release")
     assert not hub.engine.eligibility(ken, release)[0]   # whoever received it does not release it
     assert not hub.engine.eligibility(hub.member("complaint-agent"), release)[0]
-    hub.engine.claim(ines, release["id"])
+    hub.engine.claim(kayla, release["id"])
     with pytest.raises(Invalid):   # its certificate has not come
-        hub.engine.decide(ines, release["id"], "release")
+        hub.engine.decide(kayla, release["id"], "release")
     cert = hub.add_file(ken, "TestResult", pdf.render("Bay Moulding Ltd: certificate of conformance",
                                                       "Lot BM-2411, 200 pieces: walls 1.24 to 1.30 mm."),
                         "BM-2411 certificate.pdf", "application/pdf")
     hub.create_record(ken, "TestResult", {"lot": gr["lot"], "observed": "pass", "evidence": cert,
                                           "template": _one(hub, "TestTemplate", name="Certificate of conformance")})
-    hub.engine.decide(ines, release["id"], "release", "Identity, quantity and condition checked; both tests passed.")
+    hub.engine.decide(kayla, release["id"], "release", "Identity, quantity and condition checked; both tests passed.")
     gr = hub.read_record(ken, waiting)
     assert gr["status"] == "released" and hub.read_record(ken, gr["lot"])["status"] == "available"
-    assert [s["meaning"] for s in hub.signatures(ines, waiting)] == [
+    assert [s["meaning"] for s in hub.signatures(kayla, waiting)] == [
         "I release this lot for use: its identity, quantity and condition were checked and every required test passed"]
 
 
 def test_the_policy_signed_shows_every_control_its_level_turns_on_and_each_part_in_use_was_approved_under_it(company):
-    """Ines chose only the level (regulated): what she signed says every control it turns on, not a page of switches
+    """Kayla chose only the level (regulated): what she signed says every control it turns on, not a page of switches
     left empty. The parts came over from the old system in use; under that policy a part is approved before it is used,
     so each was sent for approval and approved by someone who did not write it (ISO 13485 7.4, 7.5.8)."""
     hub = company
-    ines = hub.member("ines")
-    policy = hub.read_record(ines, _one(hub, "InventoryPolicy", status="in-force"))
+    kayla = hub.member("kayla")
+    policy = hub.read_record(kayla, _one(hub, "InventoryPolicy", status="in-force"))
     assert (policy["level"], policy["signoff"], policy["part_approval"], policy["po_required"],
             policy["approved_suppliers_only"], policy["inspection"], policy["nc_required"], policy["exact_genealogy"],
             policy["fefo"], policy["default_tracking"]) == \
@@ -720,11 +720,11 @@ def test_the_policy_signed_shows_every_control_its_level_turns_on_and_each_part_
     assert (float(policy["count_tolerance_pct"]), float(policy["over_receipt_pct"])) == (0, 0)
     for code in ("SL-100", "SL-110", "SL-120", "SL-130"):
         part = _one(hub, "Part", code=code)
-        rec = hub.read_record(ines, part)
+        rec = hub.read_record(kayla, part)
         assert (rec["status"], rec["revision"]) == ("active", 1), code
-        signed = hub.signatures(ines, part)
+        signed = hub.signatures(kayla, part)
         assert [(s["by"], s["meaning"]) for s in signed] == [
-            ("ines", "I approve this part for use: what it is, how it is tracked and its shelf life are right")], code
+            ("kayla", "I approve this part for use: what it is, how it is tracked and its shelf life are right")], code
 
 
 def test_a_measured_value_is_recorded_only_with_equipment_in_service_and_calibrated_through_the_day_it_was_tested(
@@ -794,26 +794,26 @@ def test_a_calibration_is_due_by_the_equipment_s_own_date_and_one_found_in_toler
 def test_the_cut_lip_complaints_mouthpiece_lot_is_held_and_its_disposition_is_signed_by_someone_who_did_not_report_it(
         company):
     hub = company
-    ines, omar = hub.member("ines"), hub.member("omar")
+    kayla, omar = hub.member("kayla"), hub.member("omar")
     cut = _one(hub, "Complaint", summary="Mouthpiece cracked during a test; patient's lip cut")
     ref = _one(hub, "Nonconformance", source=cut)
-    assert {"rel": "found from", "ref": ref} in hub.linked(ines, cut)   # on the complaint's Linked tab
-    nc = hub.read_record(ines, ref)
-    assert (nc["status"], nc["found_in"], nc["reported_by"], nc["holds_stock"]) == ("open", "complaint", "ines", True)
+    assert {"rel": "found from", "ref": ref} in hub.linked(kayla, cut)   # on the complaint's Linked tab
+    nc = hub.read_record(kayla, ref)
+    assert (nc["status"], nc["found_in"], nc["reported_by"], nc["holds_stock"]) == ("open", "complaint", "kayla", True)
     lot_ref = nc["held"][0]
-    lot = hub.read_record(ines, lot_ref)
+    lot = hub.read_record(kayla, lot_ref)
     assert (lot["lot"], lot["status"], int(lot["quantity"])) == ("BM-2409", "quarantined", 120)
     held = nc["containment"]   # when and how it was held: kept as its disposition is checked (containment again)
-    hold = hub.read_record(ines, nc["moves"][0])["meta"]["key"]
+    hold = hub.read_record(kayla, nc["moves"][0])["meta"]["key"]
     assert held.startswith("SL-120 lot BM-2409: held at once on ") and f" by hold move {hold}, where it " in held
 
-    hub.update_record(ines, ref, {
+    hub.update_record(kayla, ref, {
         "status": "disposition", "disposition": "return", "rma": "BM-RMA-0412",
         "investigation": "Ten pieces measured 0.92 to 1.05 mm at the wall: under the 1.1 mm minimum. BM-2410 and "
                          "BM-2411 measured within tolerance at receiving."})
-    assert hub.read_record(ines, ref)["containment"] == held
+    assert hub.read_record(kayla, ref)["containment"] == held
     dispose = _item(hub, ref, "dispose")
-    assert not hub.engine.eligibility(ines, dispose)[0]   # whoever reported it never signs its disposition
+    assert not hub.engine.eligibility(kayla, dispose)[0]   # whoever reported it never signs its disposition
     assert not hub.engine.eligibility(hub.member("complaint-agent"), dispose)[0]
     hub.engine.claim(omar, dispose["id"])
     hub.engine.decide(omar, dispose["id"], "dispose", "Returned to Bay Moulding under its RMA.")
@@ -857,7 +857,7 @@ def test_the_design_inputs_are_requirements_each_approved_and_the_verification_w
     one is a draft, and the design's verification is not submitted until each is verified: by a verification that
     passed, run by one person and reviewed by another (ISO 13485 7.3.3, 7.3.6)."""
     hub = company
-    june, ines = hub.member("june"), hub.member("ines")
+    june, kayla = hub.member("june"), hub.member("kayla")
     project = _one(hub, "DesignProject", title="SpiroLite Mini")
     reqs = [_ref("Requirement", r) for r in hub.records.search("Requirement") if r.get("of") == project]
     need = _one(hub, "Requirement", title="Carried on a home visit")
@@ -894,7 +894,7 @@ def test_the_design_inputs_are_requirements_each_approved_and_the_verification_w
 
     hub.engine.complete(june, _item(hub, project, "verify")["id"], {"summary": "Every requirement verified."})
     gate = _item(hub, project, "review-verification")
-    assert not hub.engine.eligibility(june, gate)[0] and hub.engine.eligibility(ines, gate) == (True, "")
+    assert not hub.engine.eligibility(june, gate)[0] and hub.engine.eligibility(kayla, gate) == (True, "")
 
 
 def test_the_trace_names_each_input_s_part_what_satisfies_it_and_how_its_verification_stands(company):
@@ -1031,10 +1031,10 @@ def _walk_the_mini_to_its_transfer(hub) -> str:
     _gate(hub, "paul", bench, "review", "pass", "The readings match the sheet.")
     hub.update_record(june, project, {"verification": f"Verified by {hub.key_of(bench)}."})
     hub.engine.complete(june, _item(hub, project, "verify")["id"], {"summary": "Every requirement verified."})
-    _gate(hub, "ines", project, "review-verification", "approve-verification", "Each result met its criteria.")
+    _gate(hub, "kayla", project, "review-verification", "approve-verification", "Each result met its criteria.")
     hub.update_record(june, project, {"validation": "Five home visits with first-build units."})
     hub.engine.complete(june, _item(hub, project, "validate")["id"], {"summary": "Validated at home visits."})
-    _gate(hub, "ines", project, "review-validation", "approve-validation", "Against the intended use.")
+    _gate(hub, "kayla", project, "review-validation", "approve-validation", "Against the intended use.")
     hub.update_record(june, project, {"transfer": "Assembly validated; first build made to the master record."})
     return project
 
@@ -1061,7 +1061,7 @@ def test_a_design_is_transferred_only_once_management_has_accepted_its_risk_file
     assert hub.read_record(june, project)["status"] == "transfer"
     hub.move_record(hub.member("ruth"), risk, "approved", signature="Residual risk accepted")
     hub.engine.complete(june, _item(hub, project, "transfer-design")["id"], {"summary": "First build made."})
-    _gate(hub, "ines", project, "review-transfer", "approve-transfer", "Production can make it to its master record.")
+    _gate(hub, "kayla", project, "review-transfer", "approve-transfer", "Production can make it to its master record.")
     assert hub.read_record(june, project)["status"] == "transferred"
     assert hub.read_record(june, _one(hub, "Device", model_number="SL-200"))["design_transferred"] is True
 
