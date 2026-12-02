@@ -7,7 +7,7 @@ from decimal import Decimal
 
 import pytest
 
-from conftest import M
+from conftest import UNTIL_JS, M
 from nova import engine as engmod
 from nova import views as viewmod
 from nova.web.server import App
@@ -217,7 +217,7 @@ def _in_chrome(page, script):
             env["LD_LIBRARY_PATH"] = os.environ["NOVA_TEST_CHROME_LIBS"]
         try:
             ran = subprocess.run([exe, "--headless", "--disable-gpu", "--no-sandbox", f"--user-data-dir={tmp}/u",
-                                  "--virtual-time-budget=3000", "--dump-dom", "file://" + path], capture_output=True, text=True, timeout=60, env=env)
+                                  "--virtual-time-budget=300000", "--dump-dom", "file://" + path], capture_output=True, text=True, timeout=60, env=env)
         except (OSError, subprocess.TimeoutExpired) as exc:
             pytest.skip(f"Chrome did not run: {exc}")
     if ran.returncode != 0 or '<pre id="out">' not in ran.stdout:
@@ -227,6 +227,8 @@ def _in_chrome(page, script):
 
 # a fetch that is never answered, noting each call: [method, url, the "to" it posts]
 _FETCHES = """
+    // under load headless Chrome draws no frame for long, and its virtual time runs on without one: the frame runs now
+    window.requestAnimationFrame = (f) => setTimeout(f, 0);
     const fetched = [];
     window.fetch = (url, opts) => {
       fetched.push([(opts && opts.method) || "GET", String(url), opts && opts.body ? new URLSearchParams(String(opts.body)).get("to") : null]);
@@ -243,7 +245,7 @@ def test_the_script_keeps_a_limit_in_step_while_a_card_moves_and_drops_on_a_colu
     # "approved" is not a place a card in "open" may go; "cancelled" is (by hand): the drop posts that
     page = _page(hub, column=[{"label": "Doing", "states": ["doing"], "wip": 3}, {"label": "Gone", "states": ["approved", "cancelled"]},
                               {"states": ["open"]}])
-    script = _FETCHES + """
+    script = _FETCHES + UNTIL_JS + """
     const out = [], hdr = (s) => document.querySelector('.col[data-col="' + s + '"] header .n').textContent;
     const card = document.querySelector('[data-card="%s"]');
     out.push(hdr("doing"), document.querySelector(".col[data-col=doing]").classList.contains("over"));
@@ -259,12 +261,16 @@ def test_the_script_keeps_a_limit_in_step_while_a_card_moves_and_drops_on_a_colu
     const other = document.querySelector('[data-card="%s"]');   // a card in "open": it may go to cancelled, not to approved
     const dt = new DataTransfer();
     other.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }));
-    setTimeout(() => {
+    // the script marks the columns a frame later: wait for that, not for a time
+    until(() => gone.classList.contains("drop-ok"), "the column to be marked as one the card may be dropped on").then(() => {
       out.push(gone.classList.contains("drop-ok"));
       gone.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+      return until(() => fetched.some((f) => f[0] === "POST"), "the drop to post its move");
+    }).then(() => {
       out.push(fetched.filter((f) => f[0] === "POST").map((f) => f[2]));
+    }).catch((e) => { out.push("ERR " + e.message); }).then(() => {
       document.getElementById("out").textContent = JSON.stringify(out);
-    }, 200);
+    });
     """ % (jobs["open"][0], jobs["open"][1])
     got = _in_chrome(page, script)
     assert got == ["3 of 3", False, "4 of 3", True, False, True, '["approved","cancelled"]', True, ["doing", "cancelled"]], got
@@ -278,21 +284,23 @@ def test_a_drop_on_a_column_of_several_states_goes_to_the_first_it_may_reach_an_
     _jobs(hub)
     jobs = _jobs_in(hub, open=1)
     page = _page(hub, column=[{"label": "Rest", "states": states}, {"states": ["open"]}])
-    script = _FETCHES + """
+    script = _FETCHES + UNTIL_JS + """
     const out = [], rest = document.querySelector(".col[data-col=%s]");
     const dt = new DataTransfer();
     document.querySelector('[data-card="%s"]').dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }));
-    setTimeout(() => {
-      out.push(rest.classList.contains("drop-ok"));
+    // the script marks the columns a frame later: wait for that, not for a time
+    until(() => rest.classList.contains("drop-ok"), "the column to be marked as one the card may be dropped on").then(() => {
+      out.push(true);
       rest.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
-      setTimeout(() => {
-        out.push(fetched);
-        document.getElementById("out").textContent = JSON.stringify(out);
-      }, 100);
-    }, 200);
+      return until(() => fetched.length > 0, "the drop to ask for its dialog or post its move");  // either is a fetch
+    }).then(() => {
+      out.push(fetched);
+    }).catch((e) => { out.push("ERR " + e.message, []); }).then(() => {
+      document.getElementById("out").textContent = JSON.stringify(out);
+    });
     """ % (states[0], jobs["open"][0])
     drop_ok, fetched = _in_chrome(page, script)
-    assert drop_ok is True
+    assert drop_ok is True, drop_ok
     posted = [f for f in fetched if f[0] == "POST"]
     if opens_a_dialog:
         assert posted == [] and len(fetched) == 1 and re.fullmatch(r"/items/[^/?]+/answer(\?.*)?", fetched[0][1]), fetched

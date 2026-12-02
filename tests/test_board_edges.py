@@ -184,6 +184,7 @@ def test_in_a_browser_a_drag_to_an_edge_s_column_opens_its_dialog_cancelling_lea
     const out = [], calls = [], DIALOG = %s;
     setInterval(() => { document.getElementById("out").textContent = JSON.stringify(out); }, 50);
     window.addEventListener("error", (e) => out.push("ERR " + e.message));
+    window.requestAnimationFrame = (f) => setTimeout(f, 0);  // headless Chrome may draw no frame: the script's frame runs now
     window.fetch = (url, opts) => {
       calls.push([String(url), (opts && opts.method) || "GET", opts && opts.body ? String(opts.body) : ""]);
       if (!opts || !opts.method) return Promise.resolve(new Response(DIALOG, { status: 200 }));
