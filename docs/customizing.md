@@ -52,7 +52,7 @@ reference for what a workflow can say.
 
 ## 2. Your own practice on a shipped pack: an overlay
 
-A **pack** makes a Nova install a kind of practice. Five ship in `packs/`:
+A **pack** makes a Nova install a kind of practice. Seven ship in `packs/`:
 
 | Pack | What it is |
 |---|---|
@@ -61,6 +61,8 @@ A **pack** makes a Nova install a kind of practice. Five ship in `packs/`:
 | `medical-device` | a medical device maker's quality system (ISO 13485, 21 CFR 820): design, risk, production, complaints, adverse event reports, recalls ([medical-device.md](medical-device.md)) |
 | `harbourview` | an overlay on `general-practice`: one clinic's choice of modules |
 | `ironbound` | an overlay on `medical-device`: a device maker in New Jersey, with the company wiki |
+| `project-management` | an organisation whose work is projects (a software or open-source services company, an agency, a consultancy): clients, directors and the people who do the work; the work itself is the projects module's, and the pack names no module |
+| `openteams` | an overlay on `project-management`: a company that builds and supports open-source software, with the projects, wiki, document control and relationships modules, its people and the projects module's two agents |
 
 An **overlay** is a pack that names another as its base. It is how one clinic or one office gets its own name,
 people and modules without copying the shared pack. This is a complete overlay:

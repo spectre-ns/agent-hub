@@ -1,0 +1,61 @@
+# Who the work is for: a client, one of the organisation's own teams (its internal platform) or a community it works
+# with. It extends the core's Subject, so the core's pages, pickers and every module see it as the one the work is
+# about.
+id = "Client"
+key = "CLI"
+label = "Client"
+plural = "Clients"
+data_class = "clients"
+extends = "Subject"
+title = "{name}[ · {kind}]"
+summary = "Who the work is done for."
+
+[base]
+identifier = false
+contact = "email"
+responsible = "account_manager"
+
+[[field]]
+name = "name"
+label = "Name"
+type = "string"
+required = true
+match = true
+
+[[field]]
+name = "kind"
+label = "Kind"
+type = "choice"
+choices = ["client", "internal", "community"]
+labels = { client = "Client", internal = "Internal team", community = "Community" }
+required = true
+fact = true
+
+[[field]]
+name = "contact_name"
+label = "Main contact"
+type = "string"
+fact = true
+
+[[field]]
+name = "email"
+label = "Email"
+type = "string"
+fact = true
+
+[[field]]
+name = "account_manager"
+label = "Account manager"
+type = "member"
+roles = ["account-manager"]
+help = "who here answers for the relationship"
+
+[[field]]
+name = "notes"
+label = "Notes"
+type = "markdown"
+
+[[field]]
+name = "active"
+label = "Active"
+type = "boolean"

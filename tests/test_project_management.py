@@ -1,0 +1,234 @@
+"""The project-management pack (a project-based organisation, lean, naming no module) and the OpenTeams overlay on it:
+the projects, wiki, document control and relationships modules, its people and the projects module's two agents, and
+a demo of a client engagement (private to the people on it), an internal platform and a community release.
+
+What they rely on is stated here: the pack installs alone and names no module; the overlay's demo makes three projects,
+one private, and a person who is not on the private one is shown none of it (nor anything in it) while a project admin
+and its members are; the agents are members of the private project only where it says so; and a won enquiry opens a
+client of the organisation."""
+
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from conftest import item_for, quiet, snapshot_hub
+from nova import pack as packmod
+from nova.agents.runner import run_all_local
+from nova.hub import Denied, Invalid
+
+ROOT = Path(__file__).parent.parent
+BASE, OVERLAY = "project-management", "openteams"
+INSTALLER = {"id": "installer", "kind": "installer", "name": "Installer", "status": "active"}
+
+
+@pytest.fixture
+def shop(monkeypatch):
+    """The base pack alone, with its demo (no module installed: its clients only)."""
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
+    return snapshot_hub("pm:base", BASE, lambda h: h.install(BASE, demo=True))
+
+
+@pytest.fixture
+def team(monkeypatch):
+    """OpenTeams as its demo leaves it."""
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
+    return snapshot_hub("pm:openteams", OVERLAY, lambda h: h.install(OVERLAY, demo=True))
+
+
+def _seen(h, who, rtype="Issue"):
+    """The titles (or names) of the records of ``rtype`` that ``who`` is shown, as a list shows them."""
+    return sorted((r.get("title") or r.get("name")) for r in h.search_records(who, rtype, limit=None)
+                  if not (r.get("meta") or {}).get("withheld"))
+
+
+def _project(h, code):
+    (rec,) = [r for r in h.records.search("Project", limit=None) if r["code"] == code]
+    return f"Project/{rec['id']}", rec
+
+
+# ------------------------------------------------------------------------------------------------- the base pack
+def test_the_pack_names_no_module_and_asks_the_core_for_what_every_pack_does():
+    p = packmod.load(str(ROOT / "packs" / BASE))
+    assert p.modules == [] and not p.requires and p.practice["kind"] == BASE
+    assert p.subject["type"] == "Client" and p.practice["escalation_role"] in {r["id"] for r in p.roles}
+    owners = [m for m in p.members if m.get("owner")]
+    assert len(owners) == 1
+    keepers = [m for m in p.members if "director" in m.get("roles", [])]  # policy owners: a proposer and an approver
+    assert len(keepers) >= 2 and all(p.grants["director"].get("policy_owner") for _ in keepers)
+    # the work is the projects module's: the pack names none of its roles, so it loads without it
+    assert not {"project-lead", "project-member", "project-admin"} & {r["id"] for r in p.roles}
+    assert {r["id"] for r in p.roles} == {"director", "account-manager", "team-member"}
+
+
+def test_it_installs_alone_with_its_demo_and_sets_up_a_client(shop):
+    assert sorted(r["kind"] for r in shop.records.search("Client")) == ["client", "community", "internal"]
+    assert shop.record_type("Project") is None  # no module: no project
+    ava, chloe = shop.member("ava"), shop.member("chloe")
+    made = shop.create_record(chloe, "Client", {"name": "Marlow Press", "kind": "client", "active": True})
+    assert shop.title(made).startswith("Marlow Press") and made["meta"]["key"].startswith("CLI-")
+    ethan = shop.member("ethan")  # a team member reads clients and does not keep them
+    assert shop.may_read(ethan, "Client")
+    with pytest.raises(Denied):
+        shop.create_record(ethan, "Client", {"name": "Another", "kind": "client"})
+    assert shop.track.verify()["ok"] and ava["id"] == "ava"
+
+
+def test_the_project_module_installs_on_it_beside_its_own_roles(monkeypatch):
+    """A module installs on the pack in its own time (tests install modules themselves): its roles are its own, held
+    by whoever the practice gives them to, and a project is made and walked."""
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
+    from nova.hub import member_ref
+
+    def build(h):
+        h.install(BASE)
+        h.install_module(INSTALLER, "projects")
+        h.authz.write([("role:project-lead", "assignee", member_ref("ben")),
+                       ("role:project-member", "assignee", member_ref("ben"))])
+    h = snapshot_hub("pm:base-projects", BASE, build, modules=["projects"])
+    ben = h.member("ben")
+    proj = h.create_record(ben, "Project", {"name": "Site", "code": "SITE", "workflow": "projects-simple",
+                                            "lead": "ben"})
+    story = h.create_record(ben, "Story", {"title": "A page", "project": {"reference": f"Project/{proj['id']}"}})
+    assert (story["meta"].get("key") or h.records.read("Story", story["id"])["meta"]["key"]) == "SITE-1"
+    assert h.track.verify()["ok"]
+
+
+# ------------------------------------------------------------------------------------------------ the overlay
+def test_the_overlay_is_the_pack_with_the_modules_its_company_runs_and_its_own_name():
+    p = packmod.load(str(ROOT / "packs" / OVERLAY))
+    base = packmod.load(str(ROOT / "packs" / BASE))
+    assert [m.id for m in p.modules] == ["projects", "wiki", "dms", "crm"]
+    assert p.id == BASE and p.version == base.version  # the base's: an upgrade of it is what ships new versions
+    assert p.practice["name"] == "OpenTeams" and p.practice["timezone"] == "America/Toronto"
+    assert p.practice["escalation_role"] == "director" and p.roles == base.roles and p.grants == base.grants
+    # its people replace the base's whole: two directors who are policy owners, one owner, every agent sponsored
+    people = [m for m in p.members if m.get("kind", "person") == "person"]
+    assert sum(1 for m in people if "director" in m["roles"]) == 2 and sum(1 for m in p.members if m.get("owner")) == 1
+    agents = [m for m in p.members if m.get("kind") == "agent"]
+    assert sorted(a["id"] for a in agents) == ["projects-agent", "projects-assistant"]
+    assert all(a["sponsor"] in {m["id"] for m in people} and "model" not in a["profile"] for a in agents)  # default model
+    assert only_project_roles(agents)
+    assert len({m["id"] for m in p.members}) == len(p.members)
+    assert not (ROOT / "packs" / OVERLAY / "pack.py").exists()  # an overlay brings no code
+
+
+def only_project_roles(agents):
+    allowed = {"project-assistant": {"projects-triage", "projects-breakdown", "projects-release-notes",
+                                     "projects-sprint-summary"}, "project-member": {"projects-work"}}
+    return all(set(a["roles"]) <= set(allowed) and set(a["profile"]["skills"]) <= set().union(
+        *(allowed[r] for r in a["roles"])) for a in agents)
+
+
+def test_the_overlay_says_nothing_but_its_name_of_the_company():
+    """It will be shown to the company: its files name it and nothing of what it makes or sells, and say nothing against
+    anyone."""
+    text = " ".join((p.read_text() for p in (ROOT / "packs" / OVERLAY).rglob("*") if p.is_file())).lower()
+    for word in ("collab", "competitor", "worse", "unlike", "instead of", "replace openteams", "problem with"):
+        assert word not in text, word
+
+
+def test_its_demo_makes_three_projects_one_of_them_private_with_epics_stories_bugs_and_a_sprint(team):
+    projects = {r["code"]: r for r in team.records.search("Project", limit=None)}
+    assert sorted(projects) == ["COMM", "LAKE", "PLAT"]
+    assert [c for c, r in sorted(projects.items()) if r["private"]] == ["LAKE"]
+    assert all(r["lead"] in r["members"] for r in projects.values())
+    for kind, at_least in (("Epic", 2), ("Story", 3), ("Bug", 4), ("ProjectTask", 4), ("Sprint", 3), ("Release", 3)):
+        assert len(team.records.search(kind, limit=None)) >= at_least, kind
+    sprints = {s["name"]: s["status"] for s in team.records.search("Sprint", limit=None)
+               if s["project"]["reference"] == _project(team, "PLAT")[0]}
+    assert sprints == {"Sprint 1": "closed", "Sprint 2": "active", "Sprint 3": "planned"}
+    assert sorted(r["status"] for r in team.records.search("Release", limit=None)
+                  if r["project"]["reference"] == _project(team, "COMM")[0]) == ["released", "unreleased"]
+    # a client engagement, an internal platform and a community release: each for one of its clients
+    assert sorted(c["kind"] for c in team.records.search("Client", limit=None)) == ["client", "community", "internal"]
+    # the modules it runs have their own records (a handbook, a statement of work, the client's organisation)
+    assert {p["title"] for p in team.records.search("WikiPage", limit=None)} >= {"Delivery handbook", "Onboarding"}
+    assert "Statement of work" in {d["title"] for d in team.records.search("Document", limit=None)}
+    assert "Lakeshore Credit Union" in {o["name"] for o in team.records.search("Organization", limit=None)}
+    assert team.track.verify()["ok"]
+
+
+def test_a_private_project_is_shown_only_to_its_members_and_a_project_admin(team):
+    lake, rec = _project(team, "LAKE")
+    assert sorted(rec["members"]) == ["ethan", "hannah", "priya", "projects-assistant"]
+    sophie, ethan, noah, chloe = (team.member(m) for m in ("sophie", "ethan", "noah", "chloe"))
+    everything = {r["title"] for r in team.search_records(sophie, "Issue", limit=None)}
+    private = {r["title"] for r in team.search_records(sophie, "Issue", limit=None)
+               if r["project"]["reference"] == lake}
+    assert "Inventory the old reporting jobs" in private and len(private) >= 5 and private < everything
+    for who in (sophie, ethan):  # the project admin, and a member of the engagement
+        assert _seen(team, who, "Project") == ["Community release", "Internal platform", "Lakeshore reporting migration"]
+        assert private <= set(_seen(team, who))
+    for who in (noah, chloe):  # on the open projects, not on the engagement
+        assert _seen(team, who, "Project") == ["Community release", "Internal platform"]
+        assert not private & set(_seen(team, who))
+        for kind in ("Component", "Release", "Sprint"):
+            assert not {r["name"] for r in team.search_records(who, kind, limit=None)
+                        if (r.get("project") or {}).get("reference") == lake and not (r.get("meta") or {}).get("withheld")}
+    key = next(r["meta"]["key"] for r in team.records.search("Bug", limit=None) if r["project"]["reference"] == lake)
+    assert team.find_key(noah, key) is None and team.find_key(ethan, key) is not None
+    hidden = next(r for r in team.records.search("Bug", limit=None) if r["project"]["reference"] == lake)
+    with pytest.raises(Denied) as e:
+        team.read_record(noah, f"Bug/{hidden['id']}")
+    assert "not a member of this project" in str(e.value) and hidden["title"] not in str(e.value)
+    # being a director or the owner opens nothing: only the project's members and its admins see it
+    daniel = team.member("daniel")
+    assert "daniel" not in rec["members"] and "Lakeshore reporting migration" not in _seen(team, daniel, "Project")
+    assert not private & set(_seen(team, daniel)) and "project-lead" in daniel["roles"]
+    # the agents: the assistant is on the engagement and sees it; the other agent is not and does not
+    assistant, worker = team.member("projects-assistant"), team.member("projects-agent")
+    assert private <= set(_seen(team, assistant))
+    assert not private & set(_seen(team, worker))
+
+
+def test_only_the_lead_or_a_project_admin_changes_who_is_on_a_private_project(team):
+    lake, _ = _project(team, "LAKE")
+    with pytest.raises(Denied):  # a member who works issues does not write projects
+        team.update_record(team.member("ethan"), lake, {"members": ["priya", "ethan", "hannah", "noah"]})
+    with pytest.raises(Denied):  # a project lead of another project is not on it, so is shown nothing of it
+        team.update_record(team.member("olivia"), lake, {"members": ["priya", "ethan", "hannah", "olivia"]})
+    team.update_record(team.member("priya"), lake, {"members": ["priya", "ethan", "hannah", "noah"]})
+    assert "Inventory the old reporting jobs" in _seen(team, team.member("noah"))
+
+
+def test_its_agents_work_the_demo_and_the_track_still_verifies(team):
+    from nova.models import ModelGateway
+    run_all_local(team, ModelGateway(team, scripted=True), log=quiet)  # the projects module's stand-in answers
+    assert team.track.verify()["ok"]
+    # each draft is written, and what is left of the four helper workflows waits for a project lead, a person
+    helpers = {"projects-triage", "projects-breakdown", "projects-release-notes", "projects-sprint-summary"}
+    runs = {r["id"]: r for r in team.engine.runs() if r["workflow_id"] in helpers}
+    assert {r["workflow_id"] for r in runs.values()} == helpers
+    waiting = [i for i in team.db.items.find({"status": {"$in": ["open", "claimed"]}}) if i["run_id"] in runs]
+    assert waiting and all(i["kind"] != "notice" and i["role"] == "project-lead" for i in waiting)
+    assert all(not i.get("assignee") or team.member(i["assignee"])["kind"] == "person" for i in waiting)
+
+
+def test_a_won_enquiry_opens_a_client_of_the_organisation(team):
+    from nova import schema
+    crm = next(m.module for m in team.pack.modules if m.id == "crm")
+    assert crm.won_problems(team) == []
+    assert [s["value"] for s in crm.services(team)] == ["delivery", "support", "training", "other"]
+    jacob = team.member("jacob")
+    t = team.engine.now().date().isoformat()
+    rt, rec = team.record_type("Enquiry"), {}
+    for name, v in {"title": "Reporting on open tools", "name": "Marie Dubois", "organisation": "Brightwater Systems",
+                    "email": "marie@brightwater.example", "received": t, "source": "A call", "consent": "implied",
+                    "consent_date": t, "consent_source": "They called",
+                    "message": "Could you move our reports?"}.items():
+        f = rt.field(name)
+        rec = schema.set_in(rec, schema.locate(rec, f["path"], f["with"]).split("."), v, f["with"])
+    enq = f"Enquiry/{team.create_record(jacob, 'Enquiry', rec)['id']}"
+    run = next(r for r in team.engine.runs() if r["workflow_id"] == "crm-enquiry" and r["record"] == enq)
+    team.engine.complete(jacob, item_for(team, run, "read"), {"kind": "new-work", "service": "delivery",
+                                                              "urgency": "soon", "spam": False,
+                                                              "subject": "Re: your enquiry", "body": "Thanks."})
+    team.engine.complete(jacob, item_for(team, team.engine.run(run["id"]), "reply"),
+                         {"outcome": "another-way", "owner": "jacob"})
+    team.engine.complete(jacob, item_for(team, team.engine.run(run["id"]), "qualify"), {"value": 4000})
+    team.engine.complete(jacob, item_for(team, team.engine.run(run["id"]), "win"), {})
+    made = team.engine.run(run["id"])["ctx"]["opened"]["made"]
+    assert [m.split("/")[0] for m in made] == ["Client"]
+    client = team.read_record(jacob, made[0])
+    assert client["kind"] == "client" and team.title(client).startswith("Brightwater Systems")

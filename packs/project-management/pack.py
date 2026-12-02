@@ -1,0 +1,450 @@
+"""A project-based organisation. The pack itself is lean (who the work is for, its directors and its people); the work is
+the projects module's. What is here is the demo: the records of a services company, a client engagement, an internal
+platform and a community release, made as projects with their issues and a sprint, and (for the modules a practice runs)
+a small handbook, a statement of work and a few client contacts. Nothing here knows any one organisation: the demo
+reaches its people by their roles, and makes only what the modules the practice runs can hold."""
+
+from nova import schema
+from nova.expr import shift_date
+from nova.hub import member_ref
+
+# the modules' own demos are written for any practice (a clinic's handbook, a lab result's procedure, a tax enquiry);
+# this organisation's demo makes its own, for the modules it runs
+DEMO_REPLACES = ["projects", "wiki", "dms", "crm"]
+
+
+def summarize(rec: dict) -> str | None:
+    if rec.get("resourceType") == "Client":
+        return f"{rec.get('name', '')} ({rec.get('kind', '')})"
+    return None  # the core names the rest from their types
+
+
+# ---------------------------------------------------------------------------------------------------- the demo
+def _runs(hub, module: str) -> bool:
+    return module in (hub.db.get_setting("modules") or [])
+
+
+def _holders(hub, role: str) -> list[dict]:
+    return [m for m in hub.members("person") if m.get("status") == "active" and role in (m.get("roles") or [])]
+
+
+def _grant(hub, role: str, people: list[dict]) -> None:
+    """The role to those who should hold it in a demo, when nobody does (an overlay that gave it to its people keeps
+    its own choice)."""
+    if not _holders(hub, role):
+        hub.authz.write([(f"role:{role}", "assignee", member_ref(m["id"])) for m in people])
+
+
+def _agent(hub, role: str, mid: str, name: str, skills: list[str], sponsor: str) -> str:
+    """The agent that holds the role, else one made here (no model of its own: Nova's default, a local one)."""
+    for m in hub.members("agent"):
+        if m.get("status") == "active" and role in (m.get("roles") or []):
+            return m["id"]
+    me = {"id": "pack:project-management", "kind": "automation", "name": "Demo", "status": "active"}
+    hub._create_member(me, {"id": mid, "kind": "agent", "name": name, "sponsor": sponsor, "roles": [role],
+                            "profile": {"max_risk": "low", "skills": skills}})
+    return mid
+
+
+def demo(hub) -> None:
+    people = [m for m in hub.members("person") if m.get("status") == "active"]
+    owners = [m for m in people if hub.is_policy_owner(m)]
+    if not owners:
+        return
+    me = {"id": "pack:project-management", "kind": "automation", "name": "Demo", "status": "active"}
+
+    def make(rtype, values, by=me):
+        rt, rec = hub.record_type(rtype), {}
+        for name, v in values.items():
+            if v is not None:
+                f = rt.field(name)
+                rec = schema.set_in(rec, schema.locate(rec, f["path"], f["with"]).split("."), v, f["with"])
+        return f"{rtype}/{hub.create_record(by, rtype, rec)['id']}"
+
+    # the clients: who the work is for
+    keeper = (_holders(hub, "account-manager") or owners)[0]["id"]
+    client = {}
+    for key, name, kind, contact, email in (
+            ("lake", "Lakeshore Credit Union", "client", "Marie Dubois", "marie.dubois@lakeshore.example"),
+            ("platform", "Our own engineering teams", "internal", "The platform group", None),
+            ("community", "Sandpiper open-source community", "community", "The maintainers' list",
+             "maintainers@sandpiper.example")):
+        client[key] = make("Client", {"name": name, "kind": kind, "contact_name": contact, "email": email,
+                                      "account_manager": keeper, "active": True})
+    if _runs(hub, "projects"):
+        _projects(hub, make, people, owners, client)
+    if _runs(hub, "wiki"):
+        _wiki(hub, people, owners)
+    if _runs(hub, "dms"):
+        _documents(hub, owners)
+    if _runs(hub, "crm"):
+        _contacts(hub, make, owners, keeper)
+
+
+# ------------------------------------------------------------------------------------------------------ projects
+def _open_item(hub, ref: str) -> dict | None:
+    """The work open on the issue now: its own workflow's, the one item its run walks."""
+    for run in hub.db.runs.find({"record": ref, "status": "running"}):
+        for row in hub.db.items.find({"run_id": run["id"], "status": {"$in": ["open", "claimed"]}}):
+            if row.get("kind") != "notice":
+                return row
+    return None
+
+
+def _projects(hub, make, people, owners, client) -> None:
+    ids = [m["id"] for m in people]
+    _grant(hub, "project-member", people)
+    _grant(hub, "project-lead", owners)
+    leads = [m["id"] for m in _holders(hub, "project-lead")] or [owners[0]["id"]]
+    # those who work issues, people who do not lead first: the leads keep to their projects
+    workers = sorted((m["id"] for m in _holders(hub, "project-member")), key=lambda i: i in leads) or ids
+
+    def who(n):  # the n-th person who works issues, round again when there are fewer
+        return workers[n % len(workers)]
+
+    def else_than(n, *kept):  # the n-th person who works issues, or the next, who is not one of ``kept``
+        return next((p for p in (workers[(n + k) % len(workers)] for k in range(len(workers))) if p not in kept), None)
+
+    boss, other = leads[0], leads[-1]
+    mid = leads[1] if len(leads) > 2 else boss  # a third who leads (the community release)
+    mate = else_than(1, other)  # reviews the private project's lead's work, and is reviewed by them
+    p0, p1 = other, mate or other
+    assistant = _agent(hub, "project-assistant", "projects-assistant", "Project assistant",
+                       ["projects-triage", "projects-breakdown", "projects-release-notes", "projects-sprint-summary"],
+                       boss)
+    agent = _agent(hub, "project-member", "projects-agent", "Project agent", ["projects-work"], boss)
+    today = hub.engine.now().date().isoformat()
+
+    def ref(r):
+        return {"reference": r}
+
+    def later(n):
+        return shift_date(today, "+", n, "d")
+
+    def earlier(n):
+        return shift_date(today, "-", n, "d")
+
+    def step(r, outcome, assignee=None, review_by=None, **answer):
+        """The issue's open work done as its assignee (anyone who holds the role when it has none), as on its page."""
+        item = _open_item(hub, r)
+        if item is None:
+            return
+        actor = hub.member(item["assignee"] or who(0))
+        pick = {"projects-review/review": review_by} if review_by else None
+        hub.engine.complete(actor, item["id"], {"outcome": outcome, **({"assignee": assignee} if assignee else {}),
+                                                **answer}, assign=pick, assign_required=bool(pick))
+
+    def sprint_step(r, outcome, by=boss, **answer):
+        item = _open_item(hub, r)
+        hub.engine.complete(hub.member(by), item["id"], {"outcome": outcome, **answer})
+
+    def in_sprint(sprint_ref, *issues, by=boss):
+        for i in issues:
+            hub.update_record(hub.member(by), i, {"sprint": ref(sprint_ref)})
+
+    def at(days_ago, when="10:00"):
+        return hub.as_of(days_ago, when)
+
+    with at(22, "09:00"):
+        lake = make("Project", {
+            "name": "Lakeshore reporting migration", "code": "LAKE", "lead": p0, "workflow": "projects-review",
+            "starts": earlier(20), "ends": later(80), "status": "active", "private": True,
+            "members": list(dict.fromkeys([p0, p1, who(2), assistant])),
+            "description": "Move Lakeshore Credit Union's nightly reports onto an open-source data stack, and teach "
+                           "their analysts to run it. Private to the people on the engagement. Each piece of work is "
+                           "reviewed by someone other than whoever did it."})
+        plat = make("Project", {
+            "name": "Internal platform", "code": "PLAT", "lead": boss, "workflow": "projects-simple",
+            "starts": earlier(40), "ends": later(60), "status": "active", "private": False,
+            "members": list(dict.fromkeys([boss, who(0), who(1), who(2), who(3)])),
+            "description": "The environments and tooling the teams build on: self-service environments, monitoring "
+                           "and the build pipeline. Open to everyone who works here."})
+        comm = make("Project", {
+            "name": "Community release", "code": "COMM", "lead": mid, "workflow": "projects-simple",
+            "starts": earlier(35), "ends": later(30), "status": "active", "private": False,
+            "members": list(dict.fromkeys([mid, who(1), who(2), who(3), agent])),
+            "description": "The next release of Sandpiper, an open-source library the community maintains: its fixes, "
+                           "its plugin documentation and its notes."})
+        pipelines = make("Component", {"project": ref(lake), "name": "Pipelines", "lead": p1})
+        training = make("Component", {"project": ref(lake), "name": "Training", "lead": who(2)})
+        envs = make("Component", {"project": ref(plat), "name": "Environments", "lead": who(1)})
+        watch = make("Component", {"project": ref(plat), "name": "Monitoring", "lead": who(2)})
+        core = make("Component", {"project": ref(comm), "name": "Core library", "lead": who(1)})
+        docs = make("Component", {"project": ref(comm), "name": "Documentation", "lead": who(2)})
+        phase1 = make("Release", {"project": ref(lake), "name": "Phase 1", "on": later(40)})
+        monthly = make("Release", {"project": ref(plat), "name": "2026.12", "on": later(14)})
+        old = make("Release", {"project": ref(comm), "name": "3.1", "on": earlier(14)})
+        new = make("Release", {"project": ref(comm), "name": "3.2", "on": later(21)})
+
+        def issue(kind, project, title, **kw):
+            return make(kind, {"title": title, "project": ref(project),
+                               "reporter": p0 if project == lake else who(0), **kw})
+
+        # the internal platform (simple): an epic with stories under it, a bug past its due date, work done and dropped
+        epic = issue("Epic", plat, "Self-service environments", priority="high", starts=earlier(30), due=later(30),
+                     release=ref(monthly), assignee=who(0),
+                     description="A team creates a working environment from a template, and it is cleaned up when "
+                                 "they are done with it.")
+        create = issue("Story", plat, "Create an environment from a template", parent=ref(epic), priority="high",
+                       points=5, component=ref(envs), release=ref(monthly), due=later(10), estimate="12.00",
+                       assignee=who(1), description="A team picks a template and has an environment in minutes.")
+        issue("Story", plat, "Tear down idle environments", parent=ref(epic), points=3, component=ref(envs),
+              release=ref(monthly), description="An environment nobody has used for two weeks is removed, with a "
+                                                "warning first.")
+        tests = issue("Subtask", plat, "Write the template tests", parent=ref(create), assignee=who(1),
+                      priority="medium")
+        cert = issue("Bug", plat, "Staging certificate expires without a warning", priority="highest",
+                     component=ref(watch), due=earlier(3), assignee=who(2), release=ref(monthly),
+                     description="The staging certificate lapsed last month and nobody was told until a build failed.")
+        dash = issue("ProjectTask", plat, "Add the build dashboard to the monitoring page", priority="low", points=2,
+                     component=ref(watch), assignee=who(3))
+        old_ci = issue("ProjectTask", plat, "Retire the old build server", priority="lowest", points=1,
+                       component=ref(watch), assignee=who(3))
+        tags = issue("ProjectTask", plat, "Tag every environment with its team", priority="medium", points=3,
+                     component=ref(envs), assignee=who(1))
+        alerts = issue("ProjectTask", plat, "Tidy the alert wording", priority="low", points=2, component=ref(watch),
+                       assignee=who(2))
+        quota = issue("Bug", plat, "Environment quota shows the wrong total", priority="medium", points=2,
+                      component=ref(envs), assignee=who(1))
+
+        # the community release (simple): fixes, documentation, and a release that went out
+        shipped = issue("ProjectTask", comm, "Update the licence headers", priority="low", points=2,
+                        component=ref(core), release=ref(old), assignee=who(3))
+        installer = issue("Bug", comm, "Installer fails on case-sensitive file systems", priority="high", points=3,
+                          component=ref(core), release=ref(new), assignee=who(1), due=later(5),
+                          description="The installer looks for a file with a different capital letter and stops.")
+        api_docs = issue("Story", comm, "Document the new plugin API", priority="medium", points=5,
+                         component=ref(docs), release=ref(new), assignee=who(2),
+                         description="Each call of the plugin API has a page: what it does, what it returns and an "
+                                     "example.")
+        issue("Bug", comm, "Wrong version shown by the command line tool", priority="medium", points=1,
+              component=ref(core), release=ref(new))  # nobody yet
+        fix_agent = issue("ProjectTask", comm, "Draft the opening paragraph of the plugin guide", priority="low",
+                          component=ref(docs), assignee=agent,
+                          description="Two or three sentences at the top of the plugin guide: what a plugin is for "
+                                      "and who writes one.")
+        quick = issue("ProjectTask", comm, "Correct the commands in the quick-start guide", priority="medium",
+                      points=2, component=ref(docs), release=ref(new), assignee=who(2),
+                      description="Two commands in the guide name a flag the tool no longer has.")
+        drop = issue("ProjectTask", comm, "Port the old theme", priority="lowest", points=1, component=ref(docs),
+                     assignee=who(3))
+
+    with at(22, "09:30"):
+        sprint1 = make("Sprint", {"project": ref(plat), "name": "Sprint 1", "goal": "Tidy the monitoring and retire "
+                                  "the old build server.", "starts": earlier(21), "ends": earlier(8)})
+        sprint2 = make("Sprint", {"project": ref(plat), "name": "Sprint 2",
+                                  "goal": "Environments from a template, with tests.",
+                                  "starts": earlier(7), "ends": later(6)})
+        make("Sprint", {"project": ref(plat), "name": "Sprint 3", "goal": "Tear down idle environments.",
+                        "starts": later(7), "ends": later(20)})
+    with at(22, "16:00"):
+        in_sprint(sprint1, dash, old_ci, alerts, tags)
+    with at(21, "09:00"):
+        sprint_step(sprint1, "started")
+    with at(20):
+        step(epic, "started", assignee=who(0))
+        step(shipped, "started", assignee=who(3))
+    with at(19):
+        step(dash, "started", assignee=who(3))
+        step(tags, "started", assignee=who(1))
+    with at(17):
+        step(old_ci, "dropped", reason="The new pipeline replaces it, so there is nothing to retire.")
+        step(drop, "dropped", reason="The new theme covers it.")
+    with at(16, "15:00"):
+        step(shipped, "finished", note="Headers updated in every file.")
+    with at(14, "16:00"):  # a release goes out only once what names it is done, signed by a project lead
+        hub.move_record(hub.member(mid), old, "released",
+                        signature="I release this version: nothing open is left in it")
+    with at(13, "15:00"):
+        step(tags, "finished", note="Every environment carries its team.")
+        step(dash, "finished", note="The dashboard shows the last ten builds.")
+    with at(8, "17:00"):
+        sprint_step(sprint1, "completed", carry_to=sprint2)  # the alerts were not finished: they go on to Sprint 2
+    with at(8, "17:30"):
+        in_sprint(sprint2, create, tests, cert, quota)
+    with at(7, "09:00"):
+        sprint_step(sprint2, "started")
+    with at(6):
+        step(create, "started", assignee=who(1))
+        step(quota, "started", assignee=who(1))
+
+    # the private engagement (with a review): the work is done by one person and reviewed by another
+    with at(6, "11:00"):
+        lake_epic = issue("Epic", lake, "Migrate the reporting stack", priority="high", starts=earlier(5),
+                          due=later(60), release=ref(phase1),
+                          description="Move the nightly reports to the new data stack. Inventory the old jobs. Stand "
+                                      "up the new pipeline in staging. Train the client's analysts.")
+        inventory = issue("ProjectTask", lake, "Inventory the old reporting jobs", component=ref(pipelines),
+                          release=ref(phase1), assignee=p1, estimate="6.50", points=3)
+        timeout = issue("Bug", lake, "Nightly export times out on large files", priority="high", assignee=p0,
+                        component=ref(pipelines), points=2)
+        staging = issue("Story", lake, "Stand up the new pipeline in staging", priority="medium",
+                        component=ref(pipelines), assignee=p1, points=5, parent=ref(lake_epic))
+        issue("ProjectTask", lake, "Plan the analysts' training days", priority="medium", component=ref(training),
+              due=later(20), assignee=p0)
+        lake_sprint = make("Sprint", {"project": ref(lake), "name": "Sprint 1",
+                                      "goal": "Know what runs today and fix the export.",
+                                      "starts": earlier(5), "ends": later(9)})
+    with at(6, "16:00"):
+        in_sprint(lake_sprint, inventory, timeout, staging, by=p0)
+    with at(5, "09:00"):
+        sprint_step(lake_sprint, "started", by=p0)
+    with at(5):
+        step(tests, "started", assignee=who(1))
+        step(cert, "started", assignee=who(2))
+    with at(4):
+        step(inventory, "started", assignee=p1)
+        step(timeout, "started", assignee=p0)
+        step(staging, "started", assignee=p1)
+        step(alerts, "started", assignee=who(2))
+    with at(5):
+        step(quick, "started", assignee=who(2))
+    with at(3):
+        step(fix_agent, "started", assignee=agent)
+        step(quick, "finished", note="Both commands use the flag the tool has today.")
+    with at(3, "14:00"):
+        if p0 != p1:  # a review needs a second person
+            step(timeout, "finished", review_by=p1, note="Exports are streamed in parts; the large file finished.")
+            step(staging, "finished", review_by=p0, note="Staging runs the first three reports.")
+    with at(2, "11:00"):
+        if p0 != p1:
+            step(staging, "approved", comment="Checked the three reports against last night's.")
+    with at(2, "15:00"):
+        step(alerts, "finished", note="The wording says what to do next.")
+    with at(3, "16:00"):
+        make("WorkLog", {"issue": ref(create), "hours": "3.50", "on": earlier(3), "who": who(1),
+                         "note": "Sketched the template format"})
+    with at(2, "16:00"):
+        make("WorkLog", {"issue": ref(create), "hours": "2.25", "on": earlier(2), "who": who(1),
+                         "note": "Built the first template"})
+    with at(1, "16:00"):
+        make("WorkLog", {"issue": ref(tests), "hours": "1.00", "on": earlier(1), "who": who(1), "note": "First tests"})
+        make("WorkLog", {"issue": ref(cert), "hours": "0.75", "on": earlier(1), "who": who(2),
+                         "note": "Found which certificate it was"})
+        make("WorkLog", {"issue": ref(inventory), "hours": "2.00", "on": earlier(1), "who": p1,
+                         "note": "Listed the first twelve jobs"})
+
+    # the community release has its fixes in progress; a new issue waits for triage, and the assistant has work waiting
+    with at(2):
+        step(installer, "started", assignee=who(1))
+        step(api_docs, "started", assignee=who(2))
+    hub.update_record(hub.member(boss), plat, {"triage": True})
+    issue("Bug", plat, "Build logs vanish after a day", priority=None,
+          description="The logs of a finished build are gone the next morning, so a failure cannot be looked at.")
+    hub.engine.start(hub.member(p0), "projects-breakdown", record=lake_epic)
+    hub.engine.start(hub.member(mid), "projects-release-notes", record=new)
+    _count_open_work_from_now(hub)
+
+
+def _count_open_work_from_now(hub) -> None:
+    """Work still open when the back-dated history ends is live: its time allowed counts from the install, so nothing
+    is overdue the moment the demo is installed. What was done in the past keeps its dates."""
+    from datetime import datetime, timezone
+
+    from nova import clock
+    zone, real = hub.engine.zone(), datetime.now(timezone.utc)
+    for row in hub.db.items.find({"status": {"$in": ["open", "claimed"]}, "kind": {"$ne": "notice"},
+                                  "due_at": {"$ne": None, "$lt": clock.stamp(real, zone)}}):
+        began = datetime.fromisoformat((row.get("step_started_at") or row["created_at"]).replace("Z", "+00:00"))
+        due = datetime.fromisoformat(row["due_at"].replace("Z", "+00:00"))
+        hub.db.items.set(row["id"], {"due_at": clock.stamp(real + (due - began), zone), "escalated": 0,
+                                     "escalate_next": None})
+        hub.engine._hist_update(row["id"], row["step_id"], due_at=clock.stamp(real + (due - began), zone))
+
+
+# ----------------------------------------------------------------------------------------- wiki, documents, contacts
+def _wiki(hub, people, owners) -> None:
+    _grant(hub, "wiki-owner", owners)
+    _grant(hub, "wiki-editor", people)
+    me = {"id": "pack:project-management", "kind": "automation", "name": "Demo", "status": "active"}
+    owner = owners[0]["id"]
+
+    def page(title, body, parent=None, status="published", labels=()):
+        data = {"title": title, "body": body.strip(), "status": status, "owner": owner, "labels": list(labels)}
+        if parent:
+            data["parent"] = {"reference": f"WikiPage/{parent['id']}"}
+        return hub.create_record(me, "WikiPage", data)
+
+    home = page("Delivery handbook", """
+How we deliver, for everyone who works here. Start with [[Onboarding]] if you are new.
+
+## In this space
+
+- [[Onboarding]]: your first week
+- [[Support rota]]: who answers client questions, and when
+- [[Release checklist]]: what a release needs before it goes out
+""", labels=["handbook"])
+    page("Onboarding", """
+Welcome. In your first week:
+
+1. Get your account and sign in to Nova with your own name.
+2. Read the open projects on the **Projects** page, and ask to join the ones you will work on.
+3. Pair with a colleague on one issue from start to done.
+
+## Who to ask
+
+| About | Ask |
+|---|---|
+| Accounts and devices | the platform group |
+| A client | its account manager |
+| A project | its lead |
+""", home, labels=["onboarding"])
+    page("Support rota", """
+## Weekdays
+
+One engineer answers client questions from 09:00 to 17:00, and hands over at the end of the day with a note on what is
+still open.
+
+## Out of hours
+
+Clients with an out-of-hours agreement have a number for the engineer on call. Write what you did on the issue, so the
+next person starts from it.
+
+> Never leave a client's question unanswered overnight without telling them when to expect a reply.
+""", home, labels=["support"])
+    release = page("Release checklist", """
+Before a release goes out:
+
+- [x] every issue that names it is done or closed as won't do
+- [x] the release notes are read by the project lead
+- [ ] the upgrade steps are tried on a clean environment
+
+A release is signed by the project lead, once nothing in it is open.
+""", home, labels=["release"])
+    hub.update_record(me, f"WikiPage/{release['id']}", {"status": "needs-check"})  # a wiki owner checks it
+
+
+def _documents(hub, owners) -> None:
+    _grant(hub, "document-controller", owners)
+    _grant(hub, "document-author", owners)
+    me = {"id": "pack:project-management", "kind": "automation", "name": "Demo", "status": "active"}
+    for number, title, rev, body in (
+            ("SOW-001", "Statement of work", 2,
+             "What we will do, what the client provides, how often we report and how a change is agreed."),
+            ("POL-001", "Handling client data", 1,
+             "Client data stays in the client's own environment. Work on copies only with the client's written "
+             "agreement, and remove them when the work ends.")):
+        hub.create_record(me, "Document", {"title": title, "number": number, "revision": rev, "status": "approved",
+                                           "owner": owners[0]["id"], "effective": "2026-09-01", "body": body})
+
+
+def _contacts(hub, make, owners, keeper) -> None:
+    _grant(hub, "relationship-manager", owners)
+    me = {"id": "pack:project-management", "kind": "automation", "name": "Demo", "status": "active"}
+    today = hub.engine.now().date().isoformat()
+
+    def org(name, kind, status, **kw):
+        return make("Organization", {"name": name, "kind": kind, "crm_status": status, "account_owner": keeper, **kw},
+                    me)
+
+    lake = org("Lakeshore Credit Union", "other", "active", city="Toronto", province="ON",
+               email="info@lakeshore.example")
+    org("Northern Libraries Network", "community-agency", "prospect", city="Sudbury", province="ON")
+    org("Brightwater Systems", "partner", "active", city="Ottawa", province="ON")
+    marie = make("Person", {"name": "Marie Dubois", "works_at": lake, "job_title": "Head of reporting",
+                            "account_owner": keeper, "email": "marie.dubois@lakeshore.example", "consent": "express",
+                            "consent_date": shift_date(today, "-", 30, "d"),
+                            "consent_source": "Signed the statement of work"}, me)
+    make("Interaction", {"with": lake, "kind": "meeting", "at": f"{shift_date(today, '-', 12, 'd')}T10:00:00",
+                         "contact": marie, "summary": "Kick-off for the reporting migration: who runs what today.",
+                         "follow_up": shift_date(today, "+", 3, "d"), "logged_by": keeper}, me)
