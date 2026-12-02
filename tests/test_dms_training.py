@@ -363,8 +363,14 @@ def test_an_overdue_readings_notices_are_done_once_it_is_read_or_withdrawn(dms):
     hub.move_record(M(hub, "noor"), noor["ref"], "completed", signature=READ)   # read late: done
     assert open_about(noor) == [] and open_about(jo) == ["jo", "rana"]
     closed = hub.db.events.find({"action": "notice.closed", "actor": "noor"})
-    assert len(closed) == 2 and {e["data"]["why"] for e in closed} == {
-        "the training record it is about is read and understood"}
+    # three different notices, each closed once: the owner's and the reader's, about the record, and the one that
+    # went to the step's escalation role for the late reading item, about work that is no longer open
+    assert len(closed) == 3 and len({e["subject"] for e in closed}) == 3
+    assert sorted(e["data"]["why"] for e in closed) == sorted(
+        ["the training record it is about is read and understood"] * 2 + ["the work it was about is no longer open"])
+    still = [r for r in hub.db.items.find({"kind": "notice", "status": "open", "escalates": {"$ne": None}})
+             if r["step_id"] == "read"]
+    assert len(still) == 1   # jo's reading is still late: its escalation notice stays open
     hub.update_record(rana, ref, {"status": "retiring", "obsolete_reason": "We no longer use it"})
     g = item_for(hub, open_run(hub, "dms-review", ref), "retire")
     hub.engine.claim(amara, g)
