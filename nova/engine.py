@@ -3620,6 +3620,9 @@ class Engine:
             elif c.startswith("provider:"):
                 name = c[9:]
                 fn = CORE_PROVIDERS.get(name) or hub.pack.providers.get(name)
+                if fn is None:  # its module's code is not running, or no part has it: said in words
+                    from .hub import ProviderMissing
+                    raise ProviderMissing(hub.provider_missing(name))
                 data[c] = fn(self, run, step, member)
             else:
                 data[c] = expr.lookup(run["ctx"], c)

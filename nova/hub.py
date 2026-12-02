@@ -71,6 +71,10 @@ class Invalid(HubError):
         self.problems = problems or [message]
 
 
+class ProviderMissing(Invalid):
+    """A data provider a step reads is not loaded (its module is not running, or nothing provides it)."""
+
+
 class Conflict(Invalid):
     """The thing changed since the caller read it."""
     status = 409
@@ -1397,6 +1401,21 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if part is None or (part.module is None and part.module_sha256):
             return self.module_problems.get(owner) or f"the module {owner} is not running"
         return None
+
+    def provider_missing(self, name: str) -> str:
+        """In words, why a data provider a definition names is not loaded: a module whose code is not running (named
+        with its reason: changed since it was reviewed, never installed), the practice pack's own code not running,
+        or no installed part that has it."""
+        mods = dict(self.module_problems)
+        near = [m for m in mods if name == m or name.startswith(m + "-")] or list(mods)
+        if near:
+            return (f"data provider {name!r} is not loaded: " + "; ".join(f"the {m} module is not running ({mods[m]})"
+                    for m in near))
+        if self.pack_problem and self.pack and self.pack.module is None and self.pack.module_sha256:
+            return f"data provider {name!r} is not loaded: the practice pack's code is not running ({self.pack_problem})"
+        have = sorted(self.pack.providers) if self.pack else []
+        return (f"data provider {name!r} is not loaded: no installed module or pack provides it (is its module "
+                f"installed? it has: {', '.join(have) or 'none'})")
 
     def _owner_of(self, kind: str, did: str) -> str | None:
         """Who brought a definition in: a module's id, or '' for the practice. None if it was never defined."""
