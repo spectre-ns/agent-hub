@@ -715,8 +715,10 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
 
     # ================================================================================================ pages
     def layout(self, req, title: str, body: str, *, crumbs=(), actions: str = "", subnav: str = "",
-               heading: bool = True, above: str = "", status: str = "") -> str:
-        """A page. ``status``: what sits beside its title (a record's state, who holds it, when it is due)."""
+               heading: bool = True, above: str = "", status: str = "", bleed: bool = False, dock: bool = True) -> str:
+        """A page. ``status``: what sits beside its title (a record's state, who holds it, when it is due).
+        ``bleed``: the page fills the window under the top bar, with no heading row and no padding (the full-window
+        chat, which brings its own); ``dock``: the floating chat button (off where the page is the chat)."""
         me = req.get("me")
         p = self.hub.practice
         name = p.get("name", "Nova")
@@ -730,7 +732,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if crumbs:
             crumb = ('<div class="crumbs">' + '<span class="sep">/</span>'.join(
                 f'<a href="{e(h)}">{e(t)}</a>' if h else e(t) for h, t in crumbs) + "</div>")
-        page = (f'{crumb}{above}<div class="pagehead"><h1{"" if heading else " class=visually-hidden"}>{keep_dates(title)}</h1>'
+        page = body if bleed else (f'{crumb}{above}<div class="pagehead"><h1{"" if heading else " class=visually-hidden"}>{keep_dates(title)}</h1>'
                 f'{status}{f"<div class=actions>{actions}</div>" if actions else ""}</div>{body}')
         mark = f'<span class="mark">{e(self._code())}</span>'
         if not me:
@@ -752,8 +754,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                + '<a class="btn create" href="/start" data-modal accesskey="c" aria-keyshortcuts="Alt+C">Start work</a>'
                + self._me_menu(me) + '</header>')
         shell = "shell has-subnav" if subnav else "shell"
-        return (f'{head}{top}<div class="{shell}">{side}{subnav}<main id="main" tabindex="-1">{page}</main></div>'
-                f'{self.chat_dock(me)}</body></html>')
+        return (f'{head}{top}<div class="{shell}">{side}{subnav}'
+                f'<main id="main" tabindex="-1"{" class=bleed" if bleed else ""}>{page}</main></div>'
+                f'{self.chat_dock(me) if dock else ""}</body></html>')
 
     def _settings(self, me) -> list[tuple[str, list[tuple[str, str, str, str]]]]:
         """The practice's settings, grouped: how it works (set up) and what it did (audit), each link with an icon. The
@@ -974,7 +977,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         mine = [i for i in inbox if i["kind"] != "notice"]
         urgent = len(self._urgent(me, inbox)) if me else 0
         sps = [f'/{sd["path"]}' for sd in self.subjects]
-        hrefs = ["/", "/board", "/runs", *sps, "/schedule", "/records"] + [f"/records/{t}" for t in self.shortcuts(me)] \
+        hrefs = ["/", "/board", "/runs", "/chat", *sps, "/schedule", "/records"] + [f"/records/{t}" for t in self.shortcuts(me)] \
             + [f"/views/{v.id}" for v in (self.hub.views_for(me) if me else [])]
         hits = [h for h in hrefs if path == h or (h != "/" and path.startswith(h + "/"))]
         best = max(hits, key=len) if hits else None  # only the closest link is lit: a shortcut, not All records too
@@ -992,6 +995,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         p = self.hub.practice
         parts = ['<aside class="side" id="side">',
                  '<nav aria-label="Main">', nav("/", "Your work", "inbox", len(mine), urgent), nav("/board", "Board", "board"), nav("/runs", "All work", "list"),
+                 *([nav("/chat", "Chat", "chat")] if me and me.get("kind") == "person" else []),
                  '<div class="sec">Practice</div>',
                  *(nav(f'/{sd["path"]}', sd["plural"], sd["icon"]) for sd in self.subjects)]
         if me and self.hub.of_base("Booking"):  # everyone opens the calendar; what they may not read shows as Busy

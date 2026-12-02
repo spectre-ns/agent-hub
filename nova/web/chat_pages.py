@@ -5,6 +5,11 @@ it, and holds its rules). The panel asks the hub for the agents the person may t
 and one conversation's messages; the agent's answer comes while the page waits for it (``GET`` with ``since``, held
 open until there is something new, like the live editor's poll). What each tool call did shows as one quiet line, and
 the records the conversation used are listed with links, the person seeing each as they may.
+
+The same conversations have a whole page, ``/chat`` and ``/chat/<id>``: the person's conversations on the left, the
+open one in the middle, the agent and the records used on the right. The page and the panel are drawn by one script
+(``NovaChat`` in ``assets.py``), which also draws a message's ``parts``: a drafted configuration change (a card with
+its diff and the person's own Propose and Discard) and the sources an answer used.
 """
 
 from __future__ import annotations
@@ -25,6 +30,8 @@ class ChatPages:
         R("POST", r"/api/chats", self.api_chat_start)
         R("GET", rf"/api/chats/{C}", self.api_chat)
         R("POST", rf"/api/chats/{C}/messages", self.api_chat_say)
+        R("GET", r"/chat", self.page_chat)
+        R("GET", rf"/chat/{C}", self.page_chat)
 
     @property
     def chat(self):
@@ -41,8 +48,9 @@ class ChatPages:
     # ------------------------------------------------------------------------------------------------ routes
     def api_chats(self, req):
         me = self._chatter(req)
-        names = {a["id"]: a["name"] for a in self.hub.members("agent")}
-        return {"agents": self.chat.agents(me),
+        members = {a["id"]: a for a in self.hub.members("agent")}
+        names = {i: a["name"] for i, a in members.items()}
+        return {"agents": [{**a, **self._agent_card(members.get(a["id"]))} for a in self.chat.agents(me)],
                 "chats": [{**c, "agent_name": names.get(c["agent"], c["agent"])} for c in self.chat.list(me)]}
 
     def api_chat_start(self, req):
@@ -76,13 +84,101 @@ class ChatPages:
                          daemon=True).start()
         return {"message": self._chat_msg(me, msg)}
 
+    def page_chat(self, req, cid=None):
+        """The whole page: ``/chat`` (the conversations, and the agents to start one with) and ``/chat/<id>`` (one of
+        them; not the person's own, there is none). The page fills the window and has no floating button."""
+        me = self._chatter(req)
+        if cid:
+            self.chat.get(me, cid)  # NotFound unless it is theirs
+        owner = self.hub.is_policy_owner(me)
+        new_agent = ('<a class="cp-foot-link" href="/agents/new">New agent</a>' if owner else "")
+        body = (f'<div class="chatpage" data-chat-page data-cid="{e(cid or "")}" data-owner="{int(owner)}" '
+                f'data-view="{"chat" if cid else "pick" if req["query"].get("new") else "list"}">'
+                '<h1 class="visually-hidden">Chat</h1>'
+                '<nav class="cp-rail" aria-label="Conversations"><div class="cp-rail-top">'
+                '<a class="btn primary cp-new" href="/chat?new=1">New conversation</a>'
+                '<label class="visually-hidden" for="cp-search">Search conversations</label>'
+                '<input id="cp-search" class="cp-search" type="search" placeholder="Search conversations" '
+                'autocomplete="off"></div><div class="cp-rail-list" aria-live="polite"></div>'
+                f'<div class="cp-rail-foot">{new_agent}</div></nav>'
+                '<section class="cp-main" aria-label="Conversation">'
+                '<header class="cp-head"><a class="btn subtle cp-back" href="/chat">'
+                '<span aria-hidden="true">&larr;</span> Conversations</a>'
+                '<div class="cp-title"><h2 class="cp-name">Chat</h2><p class="cp-sub chat-quiet"></p></div>'
+                '<button type="button" class="btn subtle cp-details-toggle" aria-controls="cp-details" '
+                'aria-expanded="false" hidden>Details</button></header>'
+                '<div class="cp-scroll"><div class="cp-col"></div></div>'
+                '<form class="chat-say cp-say" hidden><label class="visually-hidden" for="cp-text">Your message</label>'
+                '<textarea id="cp-text" name="body" rows="1" maxlength="4000" '
+                'placeholder="Ask, or tell it what to do" aria-describedby="cp-hint"></textarea>'
+                '<button type="submit" class="btn primary">Send</button>'
+                '<p id="cp-hint" class="cp-hint chat-quiet">Enter sends. Shift and Enter start a new line.</p></form>'
+                '</section>'
+                '<aside id="cp-details" class="cp-side" aria-label="About this conversation" hidden></aside></div>')
+        return self.layout(req, "Chat", body, heading=False, bleed=True, dock=False)
+
     # ------------------------------------------------------------------------------------------------ shown
+    # What an agent is for, said once: the picker and the page's side panel draw these. A reviewed profile says which
+    # (``drafts_config``: it drafts configuration changes for a person to propose; ``sources``: it answers from chosen
+    # documents) and the pack says which agents have internet access (``nova/web_access.py``).
+    KINDS = {"configuration": ("Configuration", "Drafts changes to how this practice is set up, for you to propose."),
+             "documents": ("Documents", "Answers from the documents it was given, and says when they do not cover it."),
+             "internet": ("Internet", "Reads the web. It writes nothing in Nova but its reply.")}
+
+    def _agent_kinds(self, member: dict | None) -> list[str]:
+        if not member:
+            return []
+        profile = member.get("profile") or {}
+        kinds = []
+        if profile.get("drafts_config"):
+            kinds.append("configuration")
+        if profile.get("sources"):
+            kinds.append("documents")
+        if self.hub.is_web_agent({"id": member["id"], "kind": member.get("kind")}):
+            kinds.append("internet")
+        return kinds
+
+    def _agent_card(self, member: dict | None) -> dict:
+        """What the picker shows of an agent: its kinds and one line on what it is (its title, else what its kind does)."""
+        kinds = self._agent_kinds(member)
+        about = ((member or {}).get("title") or "").strip()
+        if not about and kinds:
+            about = self.KINDS[kinds[0]][1]
+        if not about and member:
+            skills = self._skill_titles(member)
+            about = ("Knows how to " + ", ".join(t.lower() for t in skills[:3]) + ("." if len(skills) <= 3 else ", and more.")
+                     if skills else "Works on the records you and it may both read.")
+        return {"kinds": [{"id": k, "label": self.KINDS[k][0]} for k in kinds], "about": about}
+
+    def _skill_titles(self, member: dict) -> list[str]:
+        pack = self.hub.pack
+        return [(pack.skills[s].title if pack and s in pack.skills else s)
+                for s in (member.get("profile") or {}).get("skills") or []]
+
+    def _agent_facts(self, member: dict) -> dict:
+        """The page's side panel on the agent: what it is, what it may do, its skills and how many sources it has."""
+        profile = member.get("profile") or {}
+        kinds = self._agent_kinds(member)
+        skills = self._skill_titles(member)
+        may = ["Reads the records you and it may both read; each one it uses is listed here."]
+        if "internet" in kinds:
+            may.append(self.KINDS["internet"][1])
+        else:
+            may.append("Changes anything only as its role and yours both allow; what it does is on the track in its name.")
+        may += [self.KINDS[k][1] for k in kinds if k != "internet"]
+        sources = profile.get("sources")
+        return {"id": member["id"], "name": member["name"], "title": member.get("title") or "",
+                "kinds": [{"id": k, "label": self.KINDS[k][0]} for k in kinds], "may": may, "skills": skills,
+                "sources": len(sources) if isinstance(sources, (list, tuple)) else 0,
+                "href": f"/team/{member['id']}"}
+
     def _chat_out(self, me: dict, c: dict) -> dict:
         """A conversation for its person: each record it used named as they may see it (a record they may no longer
         read, or one withheld from them, is only its reference)."""
         try:
             agent = self.hub.member(c["agent"])
-            who = {"agent_name": agent["name"], "agent_title": agent.get("title") or ""}
+            who = {"agent_name": agent["name"], "agent_title": agent.get("title") or "",
+                   "agent_facts": self._agent_facts(agent)}
         except Exception:  # noqa: BLE001 - an agent removed since: the conversation is still theirs to read
             who = {"agent_name": c["agent"], "agent_title": ""}
         used, seen = [], {}
@@ -154,6 +250,10 @@ class ChatPages:
                 '<header class="chat-top"><button type="button" class="btn subtle chat-back" hidden>'
                 '<span aria-hidden="true">&larr;</span> Conversations</button>'
                 '<h2 id="chat-head">Talk to an agent</h2><span class="spacer"></span>'
+                '<a class="btn subtle chat-full" href="/chat" aria-label="Open in full window">'
+                '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" '
+                'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-8 8"/>'
+                '<path d="M18 14v6H4V6h6"/></svg><span>Open in full window</span></a>'
                 '<button type="button" class="btn subtle chat-close" aria-label="Close">&times;</button></header>'
                 '<div class="chat-body" aria-live="polite"></div>'
                 '<form class="chat-say" hidden><label class="visually-hidden" for="chat-text">Your message</label>'

@@ -215,7 +215,8 @@ class Chat:
 
     @staticmethod
     def _msg(m: dict) -> dict:
-        return {k: m.get(k) for k in ("id", "n", "role", "body", "tool", "args", "refs", "error", "at", "thinking")}
+        return {k: m.get(k) for k in ("id", "n", "role", "body", "tool", "args", "refs", "error", "at", "thinking",
+                                                          "parts")}
 
     def _stale(self, cid: str, busy: dict) -> bool:
         if cid in _RUNNING:

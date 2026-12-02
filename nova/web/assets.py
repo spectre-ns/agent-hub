@@ -995,6 +995,7 @@ ICONS = {
     "track": '<path d="M4 6h10M4 12h16M4 18h12"/><path d="M18 3l3 3-3 3"/>',
     "outbox": '<path d="M4 4h16v12H4z"/><path d="M4 4l8 7 8-7"/><path d="M8 20h8"/>',
     "plus": '<path d="M12 5v14M5 12h14"/>',
+    "chat": '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
     "records": '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h7"/>',
     "module": '<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/>'
               '<rect x="3" y="13" width="8" height="8" rx="1"/><path d="M17 13v8M13 17h8"/>',
@@ -6118,24 +6119,20 @@ JS = JS + STRUCTURE_JS
 
 
 CHAT_JS = r"""
-// ---- talking to an agent: the button bottom right and its panel (nova/web/chat_pages.py)
+// ---- talking to an agent (nova/web/chat_pages.py). One script draws a conversation for both the floating panel and
+// the full page (NovaChat): an agent's words as the text it wrote, a drafted change as a card, an answer's sources.
+// Everything is built from nodes with textContent, so nothing a model or a document says is ever markup; a link is
+// only ever http or https (or, for a part from the hub, a path on this site).
 (function () {
   "use strict";
-  const dock = document.querySelector("[data-chat-dock]");
-  if (!dock) return;
-  const fab = dock.querySelector(".chat-fab"), panel = dock.querySelector(".chat-panel");
-  const body = panel.querySelector(".chat-body"), form = panel.querySelector(".chat-say");
-  const head = panel.querySelector("#chat-head"), back = panel.querySelector(".chat-back");
-  const text = form.querySelector("textarea"), send = form.querySelector("button[type=submit]");
-  let cur = null, n = 0, busy = false, watch = 0;  // the open conversation, its last message, whether it is answering
-  let tick = 0;  // the thinking shown while the agent is answering: 0 for none
+  const NC = window.NovaChat = {};
 
   async function ask(method, url, data) {
     const r = await fetch(url, { method, credentials: "same-origin",
       headers: data ? { "Content-Type": "application/json" } : {}, body: data ? JSON.stringify(data) : undefined });
     let got = {};
     try { got = await r.json(); } catch (_) { /* not JSON */ }
-    if (!r.ok) throw new Error(got.error || ("HTTP " + r.status));
+    if (!r.ok) { const e = new Error(got.error || ("HTTP " + r.status)); e.status = r.status; throw e; }
     return got;
   }
   const node = (tag, cls, words) => {
@@ -6146,121 +6143,21 @@ CHAT_JS = r"""
   };
   const when = (at) => { try { return new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }); }
                          catch (_) { return ""; } };
-  function problem(err) {
+  // a link from a part: a path on this site, or an http(s) address; nothing else (never javascript: or data:)
+  const safeHref = (h) => { h = String(h == null ? "" : h); return /^\/(?!\/)/.test(h) || /^https?:\/\//i.test(h) ? h : ""; };
+  function link(words, href, newTab) {
+    const ok = safeHref(href);
+    if (!ok) return node("span", "", words);
+    const a = node("a", "", words);
+    a.href = ok;
+    if (newTab) { a.target = "_blank"; a.rel = "noopener noreferrer"; }
+    return a;
+  }
+  function problem(into, err) {
     const p = node("p", "chat-problem", err.message || String(err));
     p.setAttribute("role", "alert");
-    body.append(p);
-  }
-
-  function open() {
-    panel.hidden = false;
-    fab.setAttribute("aria-expanded", "true");
-    if (cur) text.focus(); else list();
-  }
-  function close() {
-    panel.hidden = true;
-    fab.setAttribute("aria-expanded", "false");
-    fab.focus();
-  }
-  fab.addEventListener("click", () => (panel.hidden ? open() : close()));
-  panel.querySelector(".chat-close").addEventListener("click", close);
-  panel.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); close(); } });
-  back.addEventListener("click", () => list());
-
-  // ---- the agents and the person's conversations
-  async function list() {
-    cur = null; watch++;
-    back.hidden = true; form.hidden = true;
-    head.textContent = "Talk to an agent";
-    body.replaceChildren(node("p", "chat-quiet", "Loading…"));
-    let got;
-    try { got = await ask("GET", "/api/chats"); } catch (err) { body.replaceChildren(); problem(err); return; }
-    body.replaceChildren();
-    const h = node("h3", "", "Start a conversation");
-    body.append(h);
-    if (!got.agents.length) body.append(node("p", "chat-quiet", "There is no agent you may talk with."));
-    const ul = node("ul", "chat-list");
-    for (const a of got.agents) {
-      const b = node("button", "chat-pick");
-      b.type = "button";
-      b.append(node("strong", "", a.name), node("span", "chat-quiet", a.title || ""));
-      b.addEventListener("click", async () => {
-        try { show((await ask("POST", "/api/chats", { agent: a.id })).chat.id); } catch (err) { problem(err); }
-      });
-      const li = node("li"); li.append(b); ul.append(li);
-    }
-    body.append(ul);
-    if (got.chats.length) {
-      body.append(node("h3", "", "Your conversations"));
-      const past = node("ul", "chat-list");
-      for (const c of got.chats) {
-        const b = node("button", "chat-pick");
-        b.type = "button";
-        b.append(node("strong", "", c.title || "A new conversation"),
-                 node("span", "chat-quiet", c.agent_name + " · " + when(c.updated_at)));
-        b.addEventListener("click", () => show(c.id));
-        const li = node("li"); li.append(b); past.append(li);
-      }
-      body.append(past);
-    }
-    const first = body.querySelector("button");
-    if (first) first.focus();
-  }
-
-  // ---- one conversation
-  let log = null, used = null, working = null, live = null;
-  async function show(cid) {
-    cur = cid; n = 0; busy = false; tick = 0;
-    const mine = ++watch;
-    back.hidden = false; form.hidden = false;
-    log = node("ol", "chat-log"); used = node("details", "chat-used"); working = node("p", "chat-quiet chat-working");
-    working.setAttribute("role", "status");
-    live = node("div", "chat-live");
-    body.replaceChildren(log, working, live, used);
-    let got;
-    try { got = await ask("GET", `/api/chats/${cid}?since=0`); } catch (err) { problem(err); return; }
-    if (mine !== watch) return;
-    take(got);
-    text.focus();
-    if (busy) follow(mine);
-  }
-  function take(got) {
-    const c = got.chat;
-    const bottom = body.scrollHeight - body.scrollTop - body.clientHeight < 24;
-    head.textContent = c.agent_name;
-    for (const m of got.messages) { if (m.n > n) { line(m, c); n = m.n; } }
-    busy = c.busy;
-    working.textContent = busy ? `${c.agent_name} is working on it…` : "";
-    thinkingNow(busy ? c.thinking : null);
-    send.disabled = busy;
-    records(c.resources || []);
-    if (bottom || got.messages.length) body.scrollTop = body.scrollHeight;
-  }
-  // what the model thinks: folded, and followed to its end while it comes unless the reader has scrolled up in it
-  function thought(t, going) {
-    const d = node("details", "chat-think" + (going ? " going" : "") + (t.end === "looped" ? " looped" : ""));
-    const secs = t.seconds ? `${t.seconds} s` : "a moment";
-    const words = (t.text.match(/\S+/g) || []).length;
-    const said = going ? `Thinking… ${words} words so far`
-      : t.end === "looped" ? `Went round in a loop after ${secs}, and was stopped`
-      : `Thought for ${secs}, ${words} words`;
-    d.append(node("summary", "", said));
-    if (t.cut) d.append(node("p", "chat-quiet", `${t.cut} characters from the middle are left out.`));
-    d.append(node("pre", "", t.text));
-    return d;
-  }
-  function thinkingNow(t) {
-    const was = live.querySelector("details"), pre = live.querySelector("pre");
-    const open = was ? was.open : false;
-    const end = pre ? pre.scrollHeight - pre.scrollTop - pre.clientHeight < 8 : true, top = pre ? pre.scrollTop : 0;
-    tick = t ? t.tick : 0;
-    if (!t || !t.text) { live.replaceChildren(); return; }
-    const d = thought(t, true);
-    d.open = open;
-    live.replaceChildren(d);
-    const p = d.querySelector("pre");
-    p.scrollTop = end ? p.scrollHeight : top;
-    d.addEventListener("toggle", () => { if (d.open) p.scrollTop = p.scrollHeight; });
+    into.append(p);
+    return p;
   }
   // ---- an agent's words, drawn as the text it wrote: paragraphs, lists, code, tables, bold, italic, links. Built from
   // nodes with textContent only, so nothing the model says is ever markup; a link is only ever http or https.
@@ -6339,7 +6236,153 @@ CHAT_JS = r"""
     }
     return out;
   }
-  function line(m, c) {
+  // what the model thinks: folded, and followed to its end while it comes unless the reader has scrolled up in it
+  function thought(t, going) {
+    const d = node("details", "chat-think" + (going ? " going" : "") + (t.end === "looped" ? " looped" : ""));
+    const secs = t.seconds ? `${t.seconds} s` : "a moment";
+    const words = (t.text.match(/\S+/g) || []).length;
+    const said = going ? `Thinking… ${words} words so far`
+      : t.end === "looped" ? `Went round in a loop after ${secs}, and was stopped`
+      : `Thought for ${secs}, ${words} words`;
+    d.append(node("summary", "", said));
+    if (t.cut) d.append(node("p", "chat-quiet", `${t.cut} characters from the middle are left out.`));
+    d.append(node("pre", "", t.text));
+    return d;
+  }
+  // ---- a drafted change (configuration by prompt): a card with its diff, and the person's own Propose and Discard
+  const STATES = { drafted: "Draft", proposed: "Proposed", withdrawn: "Withdrawn", invalid: "Needs fixing" };
+  function diffBlock(text, label) {
+    const pre = node("pre", "chat-diff"), lines = String(text || "").replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n");
+    let add = 0, del = 0;
+    for (const l of lines) {
+      let cls = "";
+      if (l.startsWith("@@")) cls = " hunk";
+      else if (l.startsWith("+++") || l.startsWith("---")) cls = " file";
+      else if (l.startsWith("+")) { cls = " add"; add++; }
+      else if (l.startsWith("-")) { cls = " del"; del++; }
+      pre.append(node("span", "chat-diff-line" + cls, l || " "));
+    }
+    pre.tabIndex = 0;  // a scrolling box the keyboard can reach
+    pre.setAttribute("role", "region");
+    pre.setAttribute("aria-label", label);
+    return { pre, add, del };
+  }
+  function draftCard(part, ctx) {
+    const state = STATES[part.state] ? part.state : "drafted";
+    const problems = Array.isArray(part.problems) ? part.problems.filter((p) => p != null).map(String) : [];
+    const card = node("section", "chat-draft " + state + (ctx.compact ? " compact" : ""));
+    card.setAttribute("aria-labelledby", "dt-" + String(part.id || "").replace(/[^\w-]/g, ""));
+    const top = node("div", "chat-draft-top");
+    top.append(node("span", "chat-draft-kind", ["Drafted change", part.what, part.target].filter(Boolean).join(" · ")),
+               node("span", "chat-state " + state, STATES[state]));
+    const title = node("p", "chat-draft-title", part.title || "A change to the practice's setup");
+    title.id = "dt-" + String(part.id || "").replace(/[^\w-]/g, "");
+    title.tabIndex = -1;
+    card.append(top, title);
+    if (part.summary) card.append(node("p", "chat-draft-summary", part.summary));
+    if (part.diff) {
+      const d = node("details", "chat-draft-diff");
+      const { pre, add, del } = diffBlock(part.diff, "The change to " + (part.target || "the definition"));
+      d.open = !ctx.compact && state === "drafted";
+      d.append(node("summary", "", `Show the change (${add} added, ${del} removed)`), pre);
+      card.append(d);
+    }
+    if (problems.length) {
+      const box = node("div", "chat-draft-problems");
+      box.append(node("p", "chat-draft-problems-head", state === "invalid" || state === "drafted"
+        ? "This cannot be proposed yet. Ask the agent to fix:" : "Problems found:"));
+      const ul = node("ul");
+      for (const p of problems) ul.append(node("li", "", p));
+      box.append(ul);
+      card.append(box);
+    }
+    if (state === "proposed") {
+      const p = node("p", "chat-draft-note", "Filed in your name. A policy owner other than you approves it. ");
+      if (safeHref(part.proposal)) p.append(link("Open the proposal", part.proposal, ctx.compact));
+      card.append(p);
+    } else if (state === "withdrawn") {
+      card.append(node("p", "chat-draft-note", "Withdrawn. Nothing was filed."));
+    } else if (state === "drafted" && !problems.length) {
+      card.append(draftActions(part, ctx, card));
+    }
+    return card;
+  }
+  function draftActions(part, ctx, card) {
+    const box = node("div", "chat-draft-actions");
+    const row = node("div", "chat-draft-row");
+    const go = node("button", "btn primary", "Propose"), drop = node("button", "btn subtle", "Discard");
+    go.type = drop.type = "button";
+    row.append(go, drop);
+    const form = node("form", "chat-draft-form");
+    form.hidden = true;
+    const id = "dn-" + String(part.id || "").replace(/[^\w-]/g, "");
+    const label = node("label", "", "What changes, and why"), note = node("input");
+    label.setAttribute("for", id);
+    note.id = id; note.name = "note"; note.maxLength = 500; note.required = true; note.autocomplete = "off";
+    const file = node("button", "btn primary", "File the proposal"), cancel = node("button", "btn subtle", "Cancel");
+    file.type = "submit"; cancel.type = "button";
+    const hint = node("p", "chat-quiet", "It is filed in your name and waits for a policy owner other than you.");
+    const buttons = node("div", "chat-draft-row");
+    buttons.append(file, cancel);
+    form.append(label, note, hint, buttons);
+    box.append(row, form);
+    let err = null;
+    const busy = (on) => { for (const b of [go, drop, file, cancel]) b.disabled = on; note.disabled = on; };
+    const clear = () => { if (err) { err.remove(); err = null; } };
+    const swap = (got) => {
+      const next = got && got.kind ? got : got && got.part;
+      if (!next || next.kind !== "draft") throw new Error("the hub did not answer with the draft");
+      const fresh = draftCard(next, ctx);
+      card.replaceWith(fresh);
+      const t = fresh.querySelector(".chat-draft-title"); if (t) t.focus();
+      if (ctx.changed) ctx.changed(next);
+    };
+    const act = async (verb, data, ok) => {
+      clear(); busy(true);
+      try { swap(await ask("POST", `/api/chats/${ctx.cid()}/drafts/${encodeURIComponent(part.id)}/${verb}`, data)); }
+      catch (e) { busy(false); err = problem(box, e); if (ok) ok(); }
+    };
+    const closeForm = () => { form.hidden = true; row.hidden = false; clear(); go.focus(); };
+    go.addEventListener("click", () => { clear(); row.hidden = true; form.hidden = false; note.focus(); });
+    cancel.addEventListener("click", closeForm);
+    form.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); closeForm(); } });
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const words = note.value.trim();
+      if (!words) { clear(); err = problem(box, new Error("Say what changes, and why: the approver reads it.")); note.focus(); return; }
+      act("propose", { note: words });
+    });
+    drop.addEventListener("click", () => act("discard", {}));
+    return box;
+  }
+  // ---- the sources an answer used
+  function sourcesList(part, ctx) {
+    const items = (Array.isArray(part.items) ? part.items : []).filter((i) => i && typeof i === "object");
+    if (!items.length) return null;
+    const box = node(ctx.compact ? "details" : "div", "chat-sources" + (ctx.compact ? " compact" : ""));
+    box.append(node(ctx.compact ? "summary" : "p", "chat-sources-head", `Sources (${items.length})`));
+    const ul = node("ul");
+    for (const i of items) {
+      const li = node("li");
+      li.append(link(String(i.title || i.ref || "A source"), i.href, ctx.compact));
+      if (i.where) li.append(node("span", "chat-quiet", " " + i.where));
+      ul.append(li);
+    }
+    box.append(ul);
+    return box;
+  }
+  function parts(m, ctx) {
+    const out = [];
+    for (const p of Array.isArray(m.parts) ? m.parts : []) {
+      if (!p || typeof p !== "object") continue;
+      const x = p.kind === "draft" ? draftCard(p, ctx) : p.kind === "sources" ? sourcesList(p, ctx) : null;
+      if (x) out.push(x);
+    }
+    return out;
+  }
+
+  // ---- one message: the person's or the agent's words, a tool call's quiet line, then any parts
+  function message(m, c, ctx) {
     const li = node("li", "chat-msg " + m.role + (m.error ? " failed" : ""));
     if (m.role === "tool") {
       const d = node("details", "chat-tool");
@@ -6357,18 +6400,16 @@ CHAT_JS = r"""
       li.append(m.role === "agent" && !m.error ? rich(m.body || "") : node("div", "chat-text", m.body));
     }
     if (m.role === "tool" && m.thinking) li.prepend(thought(m.thinking, false));
-    log.append(li);
+    if (m.role !== "tool") for (const p of parts(m, ctx)) li.append(p);
+    return li;
   }
-  function records(rs) {
-    used.replaceChildren();
-    if (!rs.length) { used.hidden = true; return; }
-    used.hidden = false;
+  // the records a conversation used, one row each (a record may be used in more than one way)
+  function recordRows(rs) {
     const by = new Map();
     for (const r of rs) {
       if (!by.has(r.ref)) by.set(r.ref, { ...r, hows: [] });
       by.get(r.ref).hows.push(r.how);
     }
-    used.append(node("summary", "", `Records this conversation used (${by.size})`));
     const ul = node("ul");
     for (const r of by.values()) {
       const li = node("li");
@@ -6377,33 +6418,388 @@ CHAT_JS = r"""
       li.append(node("span", "chat-quiet", " " + r.hows.join(", ")));
       ul.append(li);
     }
-    used.append(ul);
+    return { count: by.size, ul };
   }
-  async function follow(mine) {  // until the agent has answered: each wait returns once there is something new
-    while (mine === watch && busy) {
-      try {
-        take(await ask("GET", `/api/chats/${cur}?since=${n}&busy=1&wait=25&tick=${tick}`));
-      } catch (err) {
-        if (mine === watch) problem(err);
-        await new Promise((ok) => setTimeout(ok, 3000));
+  // Enter sends, Shift+Enter is a new line (and never while an input method is composing)
+  function enterSends(text, form) {
+    text.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }
+    });
+  }
+
+  // ---- a conversation being followed: its messages, whether it is answering, its thinking. The caller gives the
+  // nodes: ui.log, ui.working, ui.live (replaced as it opens one), ui.scroller, ui.form, ui.text, ui.send; and what
+  // to do with what comes: ui.onChat(chat), ui.onIdle(), ui.problem(err).
+  function convo(ui) {
+    let cur = null, n = 0, busy = false, watch = 0, tick = 0;
+    const ctx = { cid: () => cur, compact: !!ui.compact };
+    function thinkingNow(t) {
+      const live = ui.live, was = live.querySelector("details"), pre = live.querySelector("pre");
+      const open = was ? was.open : false;
+      const end = pre ? pre.scrollHeight - pre.scrollTop - pre.clientHeight < 8 : true, top = pre ? pre.scrollTop : 0;
+      tick = t ? t.tick : 0;
+      if (!t || !t.text) { live.replaceChildren(); return; }
+      const d = thought(t, true);
+      d.open = open;
+      live.replaceChildren(d);
+      const p = d.querySelector("pre");
+      p.scrollTop = end ? p.scrollHeight : top;
+      d.addEventListener("toggle", () => { if (d.open) p.scrollTop = p.scrollHeight; });
+    }
+    function take(got) {
+      const c = got.chat, sc = ui.scroller;
+      const bottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 24;
+      for (const m of got.messages) { if (m.n > n) { ui.log.append(message(m, c, ctx)); n = m.n; } }
+      const was = busy;
+      busy = c.busy;
+      ui.working.textContent = busy ? `${c.agent_name} is working on it…` : "";
+      thinkingNow(busy ? c.thinking : null);
+      ui.send.disabled = busy;
+      ui.form.classList.toggle("busy", busy);
+      ui.onChat(c);
+      if (bottom || got.messages.length) sc.scrollTop = sc.scrollHeight;
+      if (was && !busy && ui.onIdle) ui.onIdle();
+    }
+    async function follow(mine) {  // until the agent has answered: each wait returns once there is something new
+      while (mine === watch && busy) {
+        try {
+          take(await ask("GET", `/api/chats/${cur}?since=${n}&busy=1&wait=25&tick=${tick}`));
+        } catch (err) {
+          if (mine === watch) ui.problem(err);
+          await new Promise((ok) => setTimeout(ok, 3000));
+        }
       }
     }
+    async function open(cid) {
+      cur = cid; n = 0; busy = false; tick = 0;
+      const mine = ++watch;
+      ui.send.disabled = false;
+      let got;
+      try { got = await ask("GET", `/api/chats/${cid}?since=0`); } catch (err) { ui.problem(err); return false; }
+      if (mine !== watch) return false;
+      take(got);
+      if (busy) follow(mine);
+      return true;
+    }
+    function close() { cur = null; watch++; busy = false; }
+    async function submit() {
+      const words = ui.text.value.trim();
+      if (!words || busy || !cur) return;
+      ui.send.disabled = true;
+      try {
+        await ask("POST", `/api/chats/${cur}/messages`, { body: words });
+        ui.text.value = "";
+        if (ui.sent) ui.sent();
+        busy = true;
+        follow(watch);
+      } catch (err) { ui.problem(err); ui.send.disabled = false; }
+    }
+    ui.form.addEventListener("submit", (ev) => { ev.preventDefault(); submit(); });
+    enterSends(ui.text, ui.form);
+    return { open, close, get cid() { return cur; } };
   }
-  form.addEventListener("submit", async (ev) => {
+  Object.assign(NC, { ask, node, when, safeHref, rich, message, recordRows, convo, problem, enterSends });
+})();
+
+// ---- the floating panel
+(function () {
+  "use strict";
+  const dock = document.querySelector("[data-chat-dock]");
+  if (!dock) return;
+  const NC = window.NovaChat, node = NC.node, ask = NC.ask;
+  const fab = dock.querySelector(".chat-fab"), panel = dock.querySelector(".chat-panel");
+  const body = panel.querySelector(".chat-body"), form = panel.querySelector(".chat-say");
+  const head = panel.querySelector("#chat-head"), back = panel.querySelector(".chat-back");
+  const full = panel.querySelector(".chat-full");
+  const text = form.querySelector("textarea"), send = form.querySelector("button[type=submit]");
+  let log = null, used = null, working = null, live = null;
+  const ui = { scroller: body, form, text, send, compact: true,
+    get log() { return log; }, get working() { return working; }, get live() { return live; },
+    problem: (err) => NC.problem(body, err),
+    onChat(c) { head.textContent = c.agent_name; records(c.resources || []); } };
+  const talk = NC.convo(ui);
+
+  function open() {
+    panel.hidden = false;
+    fab.setAttribute("aria-expanded", "true");
+    if (talk.cid) text.focus(); else list();
+  }
+  function close() {
+    panel.hidden = true;
+    fab.setAttribute("aria-expanded", "false");
+    fab.focus();
+  }
+  fab.addEventListener("click", () => (panel.hidden ? open() : close()));
+  panel.querySelector(".chat-close").addEventListener("click", close);
+  panel.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); close(); } });
+  back.addEventListener("click", () => list());
+
+  // ---- the agents and the person's conversations
+  async function list() {
+    talk.close();
+    back.hidden = true; form.hidden = true; full.href = "/chat";
+    head.textContent = "Talk to an agent";
+    body.replaceChildren(node("p", "chat-quiet", "Loading…"));
+    let got;
+    try { got = await ask("GET", "/api/chats"); } catch (err) { body.replaceChildren(); NC.problem(body, err); return; }
+    body.replaceChildren();
+    body.append(node("h3", "", "Start a conversation"));
+    if (!got.agents.length) body.append(node("p", "chat-quiet", "There is no agent you may talk with."));
+    const ul = node("ul", "chat-list");
+    for (const a of got.agents) {
+      const b = node("button", "chat-pick");
+      b.type = "button";
+      b.append(node("strong", "", a.name), node("span", "chat-quiet", a.title || a.about || ""));
+      b.addEventListener("click", async () => {
+        try { show((await ask("POST", "/api/chats", { agent: a.id })).chat.id); } catch (err) { NC.problem(body, err); }
+      });
+      const li = node("li"); li.append(b); ul.append(li);
+    }
+    body.append(ul);
+    if (got.chats.length) {
+      body.append(node("h3", "", "Your conversations"));
+      const past = node("ul", "chat-list");
+      for (const c of got.chats) {
+        const b = node("button", "chat-pick");
+        b.type = "button";
+        b.append(node("strong", "", c.title || "A new conversation"),
+                 node("span", "chat-quiet", c.agent_name + " · " + NC.when(c.updated_at)));
+        b.addEventListener("click", () => show(c.id));
+        const li = node("li"); li.append(b); past.append(li);
+      }
+      body.append(past);
+    }
+    const first = body.querySelector("button");
+    if (first) first.focus();
+  }
+
+  // ---- one conversation
+  async function show(cid) {
+    back.hidden = false; form.hidden = false; full.href = "/chat/" + cid;
+    log = node("ol", "chat-log"); used = node("details", "chat-used"); working = node("p", "chat-quiet chat-working");
+    working.setAttribute("role", "status");
+    live = node("div", "chat-live");
+    body.replaceChildren(log, working, live, used);
+    if (await talk.open(cid)) text.focus();
+  }
+  function records(rs) {
+    used.replaceChildren();
+    if (!rs.length) { used.hidden = true; return; }
+    used.hidden = false;
+    const { count, ul } = NC.recordRows(rs);
+    used.append(node("summary", "", `Records this conversation used (${count})`), ul);
+  }
+})();
+
+// ---- the full page: /chat and /chat/<id>
+(function () {
+  "use strict";
+  const page = document.querySelector("[data-chat-page]");
+  if (!page) return;
+  const NC = window.NovaChat, node = NC.node, ask = NC.ask;
+  const rail = page.querySelector(".cp-rail-list"), search = page.querySelector(".cp-search");
+  const name = page.querySelector(".cp-name"), sub = page.querySelector(".cp-sub");
+  const col = page.querySelector(".cp-col"), scroller = page.querySelector(".cp-scroll");
+  const form = page.querySelector(".cp-say"), text = form.querySelector("textarea");
+  const send = form.querySelector("button[type=submit]");
+  const side = page.querySelector(".cp-side"), toggle = page.querySelector(".cp-details-toggle");
+  const owner = page.dataset.owner === "1", wide = window.matchMedia("(min-width:1280px)");
+  const pref = {
+    get() { try { return localStorage.getItem("nova.chat.details"); } catch (_) { return null; } },
+    set(v) { try { localStorage.setItem("nova.chat.details", v); } catch (_) { /* private window */ } } };
+  let data = { agents: [], chats: [] }, log = null, working = null, live = null, cid = null, agentOf = null, usedBox = null;
+  const base = document.title;
+
+  const ui = { scroller, form, text, send, compact: false,
+    get log() { return log; }, get working() { return working; }, get live() { return live; },
+    problem: (err) => NC.problem(col, err), onChat, sent() { size(); refresh(); }, onIdle: () => refresh() };
+  const talk = NC.convo(ui);
+
+  // ---- the details panel: open beside the conversation on a wide window, over it on a narrower one
+  function details(open, remember) {
+    page.dataset.details = open ? "open" : "closed";
+    side.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    if (remember) pref.set(open ? "open" : "closed");
+  }
+  toggle.addEventListener("click", () => {
+    const open = page.dataset.details !== "open";
+    details(open, true);
+    if (open) side.focus(); else toggle.focus();
+  });
+  side.tabIndex = -1;
+  page.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && page.dataset.details === "open" && !wide.matches && !ev.defaultPrevented) {
+      details(false, false); toggle.focus();
+    }
+  });
+
+  // ---- the person's conversations, grouped by agent
+  async function refresh() {
+    try { data = await ask("GET", "/api/chats"); } catch (err) { rail.replaceChildren(); NC.problem(rail, err); return; }
+    drawRail();
+    if (!cid) drawPicker();
+  }
+  function drawRail() {
+    const q = search.value.trim().toLowerCase();
+    rail.replaceChildren();
+    if (!data.chats.length) {
+      const box = node("div", "cp-empty");
+      box.append(node("p", "cp-empty-head", "No conversations yet"),
+                 node("p", "chat-quiet", data.agents.length ? "Choose an agent to talk with and your conversations will be kept here."
+                                                            : "There is no agent you may talk with yet."));
+      rail.append(box);
+      return;
+    }
+    const chats = data.chats.filter((c) => !q || (c.title || "").toLowerCase().includes(q) || (c.agent_name || "").toLowerCase().includes(q));
+    if (!chats.length) { rail.append(node("p", "cp-empty chat-quiet", `No conversation matches “${search.value.trim()}”.`)); return; }
+    const groups = new Map();
+    for (const c of chats) { if (!groups.has(c.agent)) groups.set(c.agent, { name: c.agent_name, items: [] }); groups.get(c.agent).items.push(c); }
+    for (const g of groups.values()) {
+      const h = node("h3", "cp-group", g.name), ul = node("ul", "cp-items");
+      for (const c of g.items) {
+        const li = node("li"), a = node("a", "cp-item");
+        a.href = "/chat/" + c.id;
+        if (c.id === cid) a.setAttribute("aria-current", "page");
+        a.append(node("span", "cp-item-title", c.title || "A new conversation"), node("span", "cp-item-when chat-quiet", NC.when(c.updated_at)));
+        li.append(a); ul.append(li);
+      }
+      rail.append(h, ul);
+    }
+  }
+  search.addEventListener("input", drawRail);
+  rail.addEventListener("click", (ev) => go(ev, ev.target.closest("a.cp-item")));
+  page.querySelector(".cp-new").addEventListener("click", (ev) => go(ev, ev.currentTarget));
+  page.querySelector(".cp-back").addEventListener("click", (ev) => go(ev, ev.currentTarget));
+  function go(ev, a) {
+    if (!a || ev.defaultPrevented || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
     ev.preventDefault();
-    const words = text.value.trim();
-    if (!words || busy || !cur) return;
-    send.disabled = true;
-    try {
-      await ask("POST", `/api/chats/${cur}/messages`, { body: words });
-      text.value = "";
-      busy = true;
-      follow(watch);
-    } catch (err) { problem(err); send.disabled = false; }
-  });
-  text.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }
-  });
+    history.pushState({}, "", a.getAttribute("href"));
+    route(false);
+  }
+  window.addEventListener("popstate", () => route(false));
+
+  // ---- no conversation open: the agents to start one with
+  function drawPicker() {
+    const box = node("section", "cp-pick");
+    box.setAttribute("aria-labelledby", "cp-pick-h");
+    const h = node("h2", "cp-pick-h", "Start a conversation");
+    h.id = "cp-pick-h";
+    box.append(h, node("p", "cp-lead", "Choose who to talk with. A conversation is between you and one agent, and only you can read it."));
+    if (!data.agents.length) {
+      const empty = node("div", "cp-empty big");
+      empty.append(node("p", "cp-empty-head", "There is no agent you may talk with"),
+        node("p", "chat-quiet", "An agent can be talked with once it is switched on and has an active sponsor. A policy owner or a member admin can set that up."));
+      if (owner) { const a = node("a", "btn", "New agent"); a.href = "/agents/new"; empty.append(a); }
+      box.append(empty);
+    } else {
+      const ul = node("ul", "cp-agents");
+      for (const a of data.agents) {
+        const b = node("button", "cp-agent");
+        b.type = "button";
+        b.append(node("strong", "", a.name));
+        const kinds = node("span", "cp-kinds");
+        for (const k of a.kinds || []) kinds.append(node("span", "cp-chip " + k.id, k.label));
+        if (kinds.childNodes.length) b.append(kinds);
+        if (a.about) b.append(node("span", "cp-about", a.about));
+        b.addEventListener("click", async () => {
+          b.disabled = true;
+          try { const got = await ask("POST", "/api/chats", { agent: a.id });
+                history.pushState({}, "", "/chat/" + got.chat.id); route(false); refresh(); }
+          catch (err) { b.disabled = false; NC.problem(box, err); }
+        });
+        const li = node("li"); li.append(b); ul.append(li);
+      }
+      box.append(ul);
+    }
+    col.replaceChildren(box);
+  }
+
+  // ---- one conversation
+  function onChat(c) {
+    name.textContent = c.agent_name;
+    sub.textContent = c.title || "A new conversation";
+    document.title = (c.title || c.agent_name) + " · Chat" + base.replace(/^[^·]*/, "");
+    toggle.hidden = false;
+    if (agentOf !== c.id) { agentOf = c.id; usedBox = drawSide(c); }
+    const rs = c.resources || [];
+    usedBox.replaceChildren();
+    if (!rs.length) usedBox.append(node("p", "chat-quiet", "None yet. Records the agent reads or changes are listed here."));
+    else usedBox.append(NC.recordRows(rs).ul);
+  }
+  function drawSide(c) {
+    const f = c.agent_facts || { name: c.agent_name, kinds: [], may: [], skills: [], sources: 0 };
+    side.replaceChildren();
+    const top = node("div", "cp-side-top");
+    const close = node("button", "btn subtle cp-side-close", "Close");
+    close.type = "button";
+    close.addEventListener("click", () => { details(false, true); toggle.focus(); });
+    top.append(node("h2", "", "Details"), close);
+    side.append(top);
+    const sec = (title, ...kids) => { const s = node("section", "cp-sec"); s.append(node("h3", "", title), ...kids); side.append(s); return s; };
+    const who = node("div", "cp-who");
+    who.append(node("strong", "", f.name));
+    if (f.title) who.append(node("span", "chat-quiet", f.title));
+    if ((f.kinds || []).length) { const k = node("span", "cp-kinds"); for (const x of f.kinds) k.append(node("span", "cp-chip " + x.id, x.label)); who.append(k); }
+    sec("The agent", who);
+    const may = node("ul", "cp-plain");
+    for (const x of f.may || []) may.append(node("li", "", x));
+    if (may.childNodes.length) sec("What it may do", may);
+    if ((f.skills || []).length) { const ul = node("ul", "cp-plain"); for (const s of f.skills) ul.append(node("li", "", s)); sec("Skills", ul); }
+    if (f.sources) {
+      const p = node("p", "", `It answers from ${f.sources} chosen ${f.sources === 1 ? "source" : "sources"}. `);
+      if (f.href && NC.safeHref(f.href)) { const a = node("a", "", "See them on its page"); a.href = f.href; p.append(a); }
+      sec("Its sources", p);
+    }
+    const used = node("div", "cp-used");
+    sec("Records used", used);
+    return used;
+  }
+  async function showChat(id, focus) {
+    cid = id; agentOf = null; usedBox = null;
+    page.dataset.view = "chat";
+    details(wanted(), false);
+    form.hidden = false;
+    side.replaceChildren();
+    log = node("ol", "chat-log"); working = node("p", "chat-quiet chat-working"); working.setAttribute("role", "status");
+    live = node("div", "chat-live");
+    col.replaceChildren(log, working, live);
+    name.textContent = "Chat"; sub.textContent = "";
+    const ok = await talk.open(id);
+    if (id !== cid) return;
+    if (!ok) {
+      form.hidden = true; toggle.hidden = true;
+      col.replaceChildren();
+      const box = node("div", "cp-empty big");
+      box.append(node("p", "cp-empty-head", "That conversation is not available"),
+                 node("p", "chat-quiet", "It does not exist, or it is not yours to read. Conversations are private to the person who started them."));
+      const a = node("a", "btn", "Back to your conversations"); a.href = "/chat"; box.append(a);
+      col.append(box);
+      return;
+    }
+    drawRail();
+    if (focus !== false) text.focus();
+  }
+  function route(first) {
+    const m = /^\/chat\/(ch-[0-9a-f]{12})\/?$/.exec(location.pathname);
+    if (m) { if (m[1] !== cid) showChat(m[1], true); else { page.dataset.view = "chat"; text.focus(); } return; }
+    talk.close(); cid = null; agentOf = null;
+    page.dataset.view = new URLSearchParams(location.search).has("new") ? "pick" : "list";
+    form.hidden = true; toggle.hidden = true; details(false, false);
+    name.textContent = "New conversation"; sub.textContent = ""; document.title = "Chat" + base.replace(/^[^·]*/, "");
+    drawPicker();
+    drawRail();
+    if (first !== true && page.dataset.view === "pick") { const b = col.querySelector("button, a.btn"); if (b) b.focus({ preventScroll: true }); }
+  }
+  // the composer grows with what is typed, up to a limit
+  function size() { text.style.height = "auto"; text.style.height = Math.min(text.scrollHeight + 2, 200) + "px"; }
+  text.addEventListener("input", size);
+
+  // open at first where there is room for it beside the conversation; the person's own choice is kept (this browser)
+  const wanted = () => (pref.get() ? pref.get() === "open" && wide.matches : wide.matches);
+  details(false, false);
+  wide.addEventListener("change", () => { if (cid) details(wanted(), false); });
+  refresh().then(() => route(true));
 })();
 """
 JS = JS + CHAT_JS
@@ -6508,6 +6904,164 @@ border:1px solid var(--input-border);border-radius:6px;overflow-wrap:anywhere}
   .chat-dock:has(.chat-panel:not([hidden])) .chat-fab{display:none}
   .chat-body{padding:12px}
   .chat-msg.person{max-width:92%}
+}
+/* ---- the dock's way to the full page */
+.chat-top .chat-full{flex:none;display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:16px;padding:0 8px;height:32px;white-space:nowrap}
+.chat-top .chat-full svg{flex:none}
+@media (max-width:400px){.chat-top .chat-full span{display:none}}
+/* ---- parts of a message: a drafted change, and the sources an answer used */
+.chat-draft{margin:8px 0 0;min-width:0;max-width:100%;border:1px solid var(--border);border-left:4px solid var(--discovery);border-radius:6px;
+background:var(--surface);padding:12px;overflow-wrap:anywhere}
+.chat-draft.proposed{border-left-color:var(--brand)}.chat-draft.withdrawn{border-left-color:var(--border-bold);color:var(--subtle)}
+.chat-draft.invalid{border-left-color:var(--danger)}
+.chat-draft-top{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0;margin:0 0 4px}
+.chat-draft-kind{flex:1 1 auto;min-width:0;font-size:12px;line-height:16px;font-weight:600;color:var(--subtle);overflow-wrap:anywhere}
+.chat-state{flex:none;font-size:11px;line-height:16px;font-weight:700;text-transform:uppercase;letter-spacing:.02em;padding:0 6px;border-radius:3px;
+background:var(--loz-default-bg);color:var(--loz-default-fg)}
+.chat-state.drafted{background:var(--discovery-bg);color:var(--discovery-fg)}
+.chat-state.proposed{background:var(--loz-inprogress-bg);color:var(--loz-inprogress-fg)}
+.chat-state.invalid{background:var(--loz-removed-bg);color:var(--loz-removed-fg)}
+.chat-draft-title{margin:0 0 4px;font-weight:600;font-size:15px;line-height:20px;white-space:normal}
+.chat-draft-title:focus{outline:none}.chat-draft-title:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.chat-draft-summary{margin:0 0 8px;white-space:pre-line;color:var(--fg)}
+.chat-draft-note{margin:8px 0 0;color:var(--subtle);font-size:13px;line-height:20px}
+.chat-draft-diff{margin:8px 0 0}
+.chat-draft-diff>summary{cursor:pointer;font-size:13px;line-height:20px;color:var(--subtle)}
+.chat-draft-diff>summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+pre.chat-diff{margin:6px 0 0;padding:6px 0;max-height:320px;overflow-x:hidden;overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere;
+font-size:12px;line-height:18px;background:var(--sunken);border-radius:4px;box-shadow:inset 0 0 0 1px var(--neutral-hover)}
+pre.chat-diff:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.chat-diff-line{display:block;padding:0 10px;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-diff-line.add{background:var(--success-bg);color:var(--success-fg)}
+.chat-diff-line.del{background:var(--danger-bg);color:var(--danger-fg)}
+.chat-diff-line.hunk{color:var(--discovery-fg);background:var(--discovery-bg)}
+.chat-diff-line.file{color:var(--subtle);font-weight:600}
+.chat-draft-problems{margin:8px 0 0;padding:8px 10px;border-radius:4px;background:var(--danger-bg);color:var(--danger-fg)}
+.chat-draft-problems p{margin:0 0 4px;font-weight:600}.chat-draft-problems ul{margin:0;padding-left:18px}.chat-draft-problems li{margin:2px 0}
+.chat-draft-actions{margin:12px 0 0;min-width:0}
+.chat-draft-row{display:flex;flex-wrap:wrap;gap:8px}
+.chat-draft-form{display:flex;flex-direction:column;gap:6px;min-width:0}
+.chat-draft-form[hidden],.chat-draft-row[hidden]{display:none}
+.chat-draft-form label{font-weight:600;font-size:13px;line-height:20px}
+.chat-draft-form input{width:100%;min-width:0;margin:0}
+.chat-draft-form p{margin:0}
+.chat-draft .chat-problem{margin:8px 0 0}
+.chat-draft.compact{padding:10px}
+.chat-draft.compact pre.chat-diff{font-size:11px;line-height:16px;max-height:220px}
+.chat-sources{margin:8px 0 0;min-width:0;max-width:100%;font-size:13px;line-height:20px;overflow-wrap:anywhere;color:var(--subtle)}
+.chat-sources>p,.chat-sources>summary{margin:0 0 2px;font-size:12px;line-height:16px;font-weight:600;color:var(--subtle)}
+.chat-sources>summary{cursor:pointer}
+.chat-sources ul{margin:0;padding-left:18px}
+.chat-sources li{margin:2px 0}
+.chat-sources li::marker{color:var(--subtlest)}
+/* ---- the full page */
+main.bleed{padding:0;height:calc(100vh - 56px);height:calc(100dvh - 56px);overflow:hidden}
+.chatpage{--cp-w:42rem;position:relative;height:100%;min-width:0;display:grid;grid-template-columns:268px minmax(0,1fr);background:var(--bg)}
+.chatpage[data-details=open]{grid-template-columns:268px minmax(0,1fr) 296px}
+.chatpage .chat-quiet{font-size:12px;line-height:16px}
+.cp-rail{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--sunken);border-right:1px solid var(--border)}
+.cp-rail-top{display:flex;flex-direction:column;gap:8px;padding:12px}
+.cp-rail-top .btn{justify-content:center}
+.cp-search{width:100%;min-width:0;margin:0}
+.cp-rail-list{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:0 8px 12px}
+.cp-group{margin:16px 8px 4px;font-size:12px;line-height:16px;font-weight:600;color:var(--subtlest);overflow-wrap:anywhere}
+.cp-group:first-child{margin-top:4px}
+.cp-items{list-style:none;margin:0;padding:0}
+.cp-items li{min-width:0}
+.cp-item{display:flex;flex-direction:column;gap:0;padding:6px 8px;border-radius:3px;color:var(--fg);text-decoration:none;overflow-wrap:anywhere}
+.cp-item:hover{background:var(--neutral);text-decoration:none;color:var(--fg)}
+.cp-item[aria-current=page]{background:var(--selected-bg);color:var(--selected-fg);box-shadow:inset 2px 0 0 var(--brand)}
+.cp-item:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.cp-item-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;font-size:13px;line-height:20px}
+.cp-item[aria-current=page] .cp-item-when{color:var(--selected-fg)}
+.cp-rail-foot{padding:8px 12px;border-top:1px solid var(--border)}
+.cp-rail-foot:empty{display:none}
+.cp-foot-link{font-size:13px;line-height:20px}
+.cp-empty{padding:16px 8px;color:var(--subtle);overflow-wrap:anywhere}
+.cp-empty p{margin:0 0 6px}
+.cp-empty-head{font-weight:600;color:var(--fg)}
+.cp-empty.big{border:1px dashed var(--border);border-radius:6px;padding:24px;display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.cp-main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.cp-head{display:flex;align-items:center;gap:12px;min-width:0;padding:10px 24px;border-bottom:1px solid var(--border)}
+.cp-head .cp-back{display:none;flex:none}
+.cp-title{flex:1 1 0;min-width:0}
+.cp-name{margin:0;font-size:16px;line-height:24px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cp-sub{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cp-sub:empty{display:none}
+.cp-details-toggle{flex:none}.cp-details-toggle[hidden]{display:none}
+.cp-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden}
+.cp-col{width:100%;max-width:calc(var(--cp-w) + 48px);margin:0 auto;padding:24px;box-sizing:border-box;min-width:0;font-size:15px;line-height:24px}
+.cp-say{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;width:100%;max-width:calc(var(--cp-w) + 48px);margin:0 auto;
+box-sizing:border-box;padding:8px 24px 12px;border-top:0}
+.cp-say[hidden]{display:none}
+.cp-say textarea{min-height:44px;max-height:200px;padding:11px 14px;border-radius:8px;font-size:15px;line-height:22px}
+.cp-say .btn{height:44px;border-radius:8px}
+.cp-hint{grid-column:1/-1;margin:0}
+.cp-say.busy textarea{opacity:.7}
+.chatpage .chat-log{gap:20px}
+.chatpage .chat-msg .chat-text{font-size:15px;line-height:24px}
+.chatpage .chat-msg.agent .chat-text{background:none;box-shadow:none;padding:0}
+.chatpage .chat-msg.agent.failed .chat-text{background:var(--danger-bg);padding:10px 12px}
+.chatpage .chat-msg.person{max-width:80%}
+.chatpage .chat-msg.agent .chat-who{margin-bottom:2px}
+.chatpage .chat-rich pre.chat-code{font-size:13px;line-height:20px}
+.chatpage .chat-rich code{font-size:13px;line-height:20px}
+.chatpage .chat-rich .chat-table{font-size:13px;line-height:20px}
+.chatpage .chat-msg.tool{font-size:13px}
+.chatpage .chat-working{margin:16px 0 0;font-size:13px;line-height:20px}
+.chatpage .chat-working::before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;background:var(--brand);vertical-align:1px;animation:cp-pulse 1.2s ease-in-out infinite}
+@keyframes cp-pulse{0%,100%{opacity:.25}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.chatpage .chat-working::before{animation:none}}
+.chatpage .chat-think{font-size:13px}
+.chatpage .chat-problem{margin:12px 0 0}
+.cp-pick h2{margin:0 0 4px;font-size:20px;line-height:28px}
+.cp-lead{margin:0 0 20px;color:var(--subtle)}
+.cp-agents{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:12px}
+.cp-agents>li{min-width:0;display:flex}
+.cp-agent{width:100%;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:14px 16px;border-radius:8px;
+border:1px solid var(--border);background:var(--surface);color:var(--fg);font:inherit;font-size:14px;line-height:20px;font-weight:400;cursor:pointer;
+white-space:normal;overflow-wrap:anywhere;height:auto}
+.cp-agent strong{font-size:15px;line-height:20px;max-width:100%}
+.cp-agent:hover{background:var(--raised-hover)}
+.cp-agent:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.cp-agent:disabled{opacity:.6;cursor:default}
+.cp-about{color:var(--subtle);font-size:13px;line-height:20px;max-width:100%}
+.cp-kinds{display:flex;flex-wrap:wrap;gap:4px}
+.cp-chip{font-size:11px;line-height:16px;font-weight:600;padding:0 6px;border-radius:3px;background:var(--loz-default-bg);color:var(--loz-default-fg)}
+.cp-chip.configuration{background:var(--discovery-bg);color:var(--discovery-fg)}
+.cp-chip.documents{background:var(--loz-inprogress-bg);color:var(--loz-inprogress-fg)}
+.cp-chip.internet{background:var(--loz-moved-bg);color:var(--loz-moved-fg)}
+.cp-side{min-width:0;min-height:0;overflow-y:auto;overflow-x:hidden;border-left:1px solid var(--border);background:var(--sunken);padding:0 16px 16px;
+font-size:13px;line-height:20px;overflow-wrap:anywhere}
+.cp-side[hidden]{display:none}.cp-side:focus{outline:none}
+.cp-side-top{display:flex;align-items:center;gap:8px;padding:10px 0;margin:0 0 4px;border-bottom:1px solid var(--border)}
+.cp-side-top h2{flex:1;margin:0;font-size:14px;line-height:24px}
+.cp-sec{padding:12px 0 0}
+.cp-sec h3{margin:0 0 6px;font-size:12px;line-height:16px;font-weight:600;color:var(--subtlest)}
+.cp-who{display:flex;flex-direction:column;gap:4px;align-items:flex-start}
+.cp-plain,.cp-used ul{margin:0;padding-left:18px}
+.cp-plain li,.cp-used li{margin:3px 0}
+.cp-used p{margin:0}
+@media (max-width:1279px){
+  .chatpage[data-details=open]{grid-template-columns:268px minmax(0,1fr)}
+  .cp-side{position:absolute;top:0;right:0;bottom:0;width:min(320px,100%);z-index:5;box-shadow:var(--shadow-overlay)}
+}
+@media (max-width:900px){
+  .chatpage,.chatpage[data-details=open]{grid-template-columns:minmax(0,1fr)}
+  .chatpage[data-view=list] .cp-main{display:none}
+  .chatpage:not([data-view=list]) .cp-rail{display:none}
+  .cp-rail{border-right:0;background:var(--bg)}
+  .cp-head{padding:8px 12px;gap:8px}
+  .cp-head .cp-back{display:inline-flex}
+  .chatpage[data-view=chat] .cp-head .cp-back span:last-child{display:none}
+  .cp-col{padding:16px 16px 12px}
+  .cp-say{padding:8px 12px 12px}
+  .cp-hint{display:none}
+  .cp-side{width:100%}
+  .chatpage .chat-msg.person{max-width:92%}
+}
+@media (max-width:560px){
+  .cp-name{font-size:15px}
 }
 @media print{.chat-dock{display:none}}
 """
