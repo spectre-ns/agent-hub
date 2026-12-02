@@ -270,9 +270,18 @@ proposal runs, but changes nothing: no version is made and no proposal is writte
 answer with the exact difference to what is in force, worked out by Nova from the text itself and never taken from the
 model, and the problems the checks found (the agent reads them and tries again).
 
+The agent says **what to change**, and Nova's code writes the text (`nova/config_ops.py`): a list of steps (`ops`) such as
+`add_field`, `set_field`, `add_choice`, `add_state` and `add_move` for a record type, `add_state`, `add_edge`, `add_work`,
+`remove_edge`, `remove_state` and `set_edge` for a workflow, and `set_key` for the top-level words of a type, view, skill or
+workflow. Each step is checked on its own and a wrong one is told exactly (the state it names is not there, the field is
+inherited from the parent type), then edited into the text in force at the right place, with its comments and order
+kept, so the difference holds only the intended lines. A small model need not copy exact text; `edits` (replace this text
+by that) and `source` (a whole new definition) stay for what a step cannot say.
+
 The **person files it** (Propose on the card), in their own name: Nova checks again then that they are a policy owner or
 manage members, that the agent still drafts, and that what is in force is still what the draft was made against; then it
-files the proposal as `propose`, `propose_workflow`, `propose_block` or `propose_agent_profile` do, and the proposal's event on
+files the proposal as `propose`, `propose_workflow`, `propose_block` or `propose_agent_profile` do, with **the person's own
+note** (required: the approving policy owner reads it as theirs, so it is never filled in from the agent's summary), and the proposal's event on
 the track names the person as proposer and the chat and the agent in its data. A **different policy owner approves** it on
 the page for that definition, as for any proposal. Whoever else talks to the agent gets explanations and can read, and is
 told who can propose.
