@@ -421,7 +421,7 @@ def _load_module(pack_dir: Path, pack_id: str, code: dict[str, bytes] | None = N
 TOP_SEGMENTS = frozenset({
     "", "access", "api", "blocks", "board", "create", "define", "items", "login", "logout", "me", "modules", "notices",
     "outbox", "records", "runs", "schedule", "settings", "setup", "start", "static", "team", "track", "views",
-    "workflows", "wopi", "oidc", "mcp", "oauth", ".well-known"})
+    "workflows", "wopi", "oidc", "mcp", "oauth", ".well-known", "chat", "agents"})
 SUBJECT_KEYS = {"type", "label", "plural", "path", "icon", "registered_event", "register_label", "search_hint"}
 SUBJECT_ICONS = ("people", "records", "list", "board", "team", "module")
 

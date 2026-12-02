@@ -705,9 +705,9 @@ class Extension:
 
     def run(self, chat, person, agent, offer, cid, tool, a, cause) -> dict:
         hub = chat.hub
-        from .hub import Denied
-        if not self._is(chat, agent):
-            raise Denied(f"you have no documents to read: {tool['name']} is for an agent made to answer from them")
+        if not self._is(chat, agent):  # not its tool: as for any name it was not given
+            return {"body": f"there is no tool called {str(tool['name'])[:60]!r}: use one of the tools you were given",
+                    "error": True}
         if tool["name"] == "sources_read":
             got = read(hub, person, agent["id"], a["ref"], a["part"])
             seq = hub.track.append(agent, TALK, f"chat:{cid}", cause=cause, data={

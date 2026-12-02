@@ -68,13 +68,23 @@ def test_the_agents_carry_their_kinds_and_a_line_on_what_each_is(hub):
     plain = agents["clinical-admin-agent"]
     assert plain["kinds"] == [] and plain["about"]  # every agent has its line
     member = hub.member("clinical-admin-agent")
+    # a reviewed profile that says it drafts configuration makes it a configuration agent; a profile naming "sources"
+    # (a guess the page once made) makes it nothing: only the mark on the member row makes an agent a document agent
     hub.db.members.set("clinical-admin-agent", {"profile": {**member["profile"], "drafts_config": True,
                                                             "sources": ["Document/a", "Document/b"]}})
     agents = {a["id"]: a for a in _api(app, "GET", "/api/chats", amara)[1]["agents"]}
-    assert [k["id"] for k in agents["clinical-admin-agent"]["kinds"]] == ["configuration", "documents"]
+    assert [k["id"] for k in agents["clinical-admin-agent"]["kinds"]] == ["configuration"]
     cid = _api(app, "POST", "/api/chats", amara, {"agent": "clinical-admin-agent"})[1]["chat"]["id"]
     facts = _api(app, "GET", f"/api/chats/{cid}", amara)[1]["chat"]["agent_facts"]
-    assert facts["sources"] == 2 and facts["may"] and {k["id"] for k in facts["kinds"]} == {"configuration", "documents"}
+    assert "documents" not in facts and facts["may"] and [k["id"] for k in facts["kinds"]] == ["configuration"]
+    # the mark makes it a document agent, and one that only answers never drafts, whatever its profile says
+    from nova.hub import EVERYONE
+    hub.db.members.set("clinical-admin-agent", {"answers_from": "documents"})
+    hub.db.agent_source_versions.insert({"_id": "clinical-admin-agent@1", "agent_id": "clinical-admin-agent", "version": 1,
+                                         "status": "active", "talk_roles": [EVERYONE], "sources": [], "name": "x",
+                                         "title": "", "instructions": "x" * 30, "model": "standin"})
+    agents = {a["id"]: a for a in _api(app, "GET", "/api/chats", amara)[1]["agents"]}
+    assert [k["id"] for k in agents["clinical-admin-agent"]["kinds"]] == ["documents"]
 
 
 def test_a_message_s_parts_reach_the_page_as_stored(hub):

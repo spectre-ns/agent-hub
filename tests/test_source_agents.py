@@ -174,7 +174,7 @@ def test_only_a_policy_owner_proposes_and_a_different_one_approves_and_only_then
     assert aid in {x["id"] for x in chat_of(h).agents(h.member(CHLOE))}
     kinds = [e["action"] for e in h.track.trusted({"subject": member_ref(aid)}, sort=[("seq", 1)])]
     assert "agent.source_proposed" in kinds and "agent.source_approved" in kinds and "member.added" in kinds
-    ev = next(e for e in h.track.trusted({"action": "agent.source_approved"}))
+    ev = next(e for e in h.track.trusted({"action": "agent.source_approved", "subject": member_ref(aid)}))
     assert ev["actor"] == DANIEL and ev["data"]["asked_by"] == SOPHIE and ev["signature"]
 
 
