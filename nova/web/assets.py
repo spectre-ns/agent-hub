@@ -6141,6 +6141,8 @@ CHAT_JS = r"""
     if (words != null) x.textContent = words;
     return x;
   };
+  // a conversation is titled with its first words, cut at 80 characters: say so when it was cut
+  const titleOf = (c) => { const t = String(c.title || "").trim(); return !t ? "" : t.length >= 80 ? t + "…" : t; };
   const when = (at) => { try { return new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }); }
                          catch (_) { return ""; } };
   // a link from a part: a path on this site, or an http(s) address; nothing else (never javascript: or data:)
@@ -6420,6 +6422,13 @@ CHAT_JS = r"""
     }
     return { count: by.size, ul };
   }
+  // the one polite live region of a panel or page (data-chat-announce): set after a moment so the same words are heard again
+  function announce(root, words) {
+    const r = root.querySelector("[data-chat-announce]");
+    if (!r) return;
+    r.textContent = "";
+    setTimeout(() => { r.textContent = words; }, 50);
+  }
   // Enter sends, Shift+Enter is a new line (and never while an input method is composing)
   function enterSends(text, form) {
     text.addEventListener("keydown", (ev) => {
@@ -6449,8 +6458,9 @@ CHAT_JS = r"""
     function take(got) {
       const c = got.chat, sc = ui.scroller;
       const bottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 24;
+      const n0 = n;
       for (const m of got.messages) { if (m.n > n) { ui.log.append(message(m, c, ctx)); n = m.n; } }
-      const was = busy;
+      const was = busy, said = got.messages.filter((m) => m.n > n0 && m.role === "agent").pop();
       busy = c.busy;
       ui.working.textContent = busy ? `${c.agent_name} is working on it…` : "";
       thinkingNow(busy ? c.thinking : null);
@@ -6458,6 +6468,8 @@ CHAT_JS = r"""
       ui.form.classList.toggle("busy", busy);
       ui.onChat(c);
       if (bottom || got.messages.length) sc.scrollTop = sc.scrollHeight;
+      // a screen reader hears the answer once, when the turn ends: not each tool line, nor the thinking as it grows
+      if (was && !busy && said && ui.announce) ui.announce(`${c.agent_name} answered: ` + String(said.body || "").replace(/[*`#>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 600));
       if (was && !busy && ui.onIdle) ui.onIdle();
     }
     async function follow(mine) {  // until the agent has answered: each wait returns once there is something new
@@ -6498,7 +6510,7 @@ CHAT_JS = r"""
     enterSends(ui.text, ui.form);
     return { open, close, get cid() { return cur; } };
   }
-  Object.assign(NC, { ask, node, when, safeHref, rich, message, recordRows, convo, problem, enterSends });
+  Object.assign(NC, { ask, node, when, titleOf, announce, safeHref, rich, message, recordRows, convo, problem, enterSends });
 })();
 
 // ---- the floating panel
@@ -6515,7 +6527,7 @@ CHAT_JS = r"""
   let log = null, used = null, working = null, live = null;
   const ui = { scroller: body, form, text, send, compact: true,
     get log() { return log; }, get working() { return working; }, get live() { return live; },
-    problem: (err) => NC.problem(body, err),
+    problem: (err) => NC.problem(body, err), announce: (words) => NC.announce(panel, words),
     onChat(c) { head.textContent = c.agent_name; records(c.resources || []); } };
   const talk = NC.convo(ui);
 
@@ -6562,7 +6574,7 @@ CHAT_JS = r"""
       for (const c of got.chats) {
         const b = node("button", "chat-pick");
         b.type = "button";
-        b.append(node("strong", "", c.title || "A new conversation"),
+        b.append(node("strong", "", NC.titleOf(c) || "A new conversation"),
                  node("span", "chat-quiet", c.agent_name + " · " + NC.when(c.updated_at)));
         b.addEventListener("click", () => show(c.id));
         const li = node("li"); li.append(b); past.append(li);
@@ -6612,7 +6624,7 @@ CHAT_JS = r"""
 
   const ui = { scroller, form, text, send, compact: false,
     get log() { return log; }, get working() { return working; }, get live() { return live; },
-    problem: (err) => NC.problem(col, err), onChat, sent() { size(); refresh(); }, onIdle: () => refresh() };
+    problem: (err) => NC.problem(col, err), announce: (words) => NC.announce(page, words), onChat, sent() { size(); refresh(); }, onIdle: () => refresh() };
   const talk = NC.convo(ui);
 
   // ---- the details panel: open beside the conversation on a wide window, over it on a narrower one
@@ -6661,7 +6673,7 @@ CHAT_JS = r"""
         const li = node("li"), a = node("a", "cp-item");
         a.href = "/chat/" + c.id;
         if (c.id === cid) a.setAttribute("aria-current", "page");
-        a.append(node("span", "cp-item-title", c.title || "A new conversation"), node("span", "cp-item-when chat-quiet", NC.when(c.updated_at)));
+        a.append(node("span", "cp-item-title", NC.titleOf(c) || "A new conversation"), node("span", "cp-item-when chat-quiet", NC.when(c.updated_at)));
         li.append(a); ul.append(li);
       }
       rail.append(h, ul);
@@ -6718,8 +6730,8 @@ CHAT_JS = r"""
   // ---- one conversation
   function onChat(c) {
     name.textContent = c.agent_name;
-    sub.textContent = c.title || "A new conversation";
-    document.title = (c.title || c.agent_name) + " · Chat " + suffix;
+    sub.textContent = NC.titleOf(c) || "A new conversation";
+    document.title = (NC.titleOf(c) || c.agent_name) + " · Chat " + suffix;
     toggle.hidden = false;
     if (agentOf !== c.id) { agentOf = c.id; usedBox = drawSide(c); }
     const rs = c.resources || [];
@@ -7019,7 +7031,7 @@ box-sizing:border-box;padding:8px 24px 12px;border-top:0}
 .cp-lead{margin:0 0 20px;color:var(--subtle)}
 .cp-agents{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:12px}
 .cp-agents>li{min-width:0;display:flex}
-.cp-agent{width:100%;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:14px 16px;border-radius:8px;
+.cp-agent{width:100%;min-width:0;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:6px;text-align:left;padding:14px 16px;border-radius:8px;
 border:1px solid var(--border);background:var(--surface);color:var(--fg);font:inherit;font-size:14px;line-height:20px;font-weight:400;cursor:pointer;
 white-space:normal;overflow-wrap:anywhere;height:auto}
 .cp-agent strong{font-size:15px;line-height:20px;max-width:100%}

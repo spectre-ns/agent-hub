@@ -78,6 +78,7 @@ window.fetch = (url, opts) => {
   url = String(url);
   if (opts && opts.method === "POST") {
     window.posts.push({ url, body: opts.body });
+    if (/\\/messages$/.test(url)) { window.turn = 1; return json({ message: { n: 99, role: "person", body: "hi" } }); }
     const m = /drafts\\/([^/]+)\\/(propose|discard)$/.exec(url);
     if (m && CFG.fail) return json({ error: "That draft is no longer valid" }, false, 422);
     if (m) return json(Object.assign({}, CFG.draft, { state: m[2] === "propose" ? "proposed" : "withdrawn",
@@ -86,9 +87,13 @@ window.fetch = (url, opts) => {
   }
   if (url.startsWith("/api/chats/")) {
     if (CFG.cid && !url.includes(CFG.cid)) return json({ error: "there is no such conversation" }, false, 404);
-    return json({ chat: { id: CFG.cid, agent: "a1", agent_name: "Config assistant", title: "A conversation", busy: false,
+    const more = [];
+    let busy = false;
+    if (window.turn === 1) { window.turn = 2; busy = true; }
+    else if (window.turn === 2) { window.turn = 3; more.push({ n: 90, role: "tool", tool: "read", line: "Read PRJ-1", body: "x" }, { n: 91, role: "agent", body: "All **done** now." }); }
+    return json({ chat: { id: CFG.cid, agent: "a1", agent_name: "Config assistant", title: "A conversation", busy,
                          resources: [{ ref: "Project/x", how: "read", label: "PRJ-1 · A project", href: "/records/Project/x" }],
-                         agent_facts: CFG.facts }, messages: CFG.messages });
+                         agent_facts: CFG.facts }, messages: window.turn ? more : CFG.messages });
   }
   return json({ agents: CFG.agents, chats: CFG.chats });
 };
@@ -350,3 +355,30 @@ def test_the_dock_draws_the_same_parts_in_compact_form():
         assert got["link"] == "/chat" and got["link2"] == f"/chat/{CID}"
         assert got["compact"] >= 4 and got["sourcesFolded"] == "DETAILS" and got["diffOpen"] is False
         assert got["spill"] == [] and got["body"] <= 0 and got["page"] <= 0 and got["injected"] is False
+
+
+def test_a_finished_answer_is_announced_once_and_not_every_tool_line():
+    script = SCRIPT + """
+(async () => {
+  try {
+    await until(() => document.querySelector(".cp-item"), "the list");
+    document.querySelector(".cp-item").click();
+    await until(() => document.querySelectorAll(".chat-msg").length >= CFG.messages.length, "the messages");
+    const live = document.querySelector("[data-chat-announce]");
+    out.region = { role: live.getAttribute("role"), live: live.getAttribute("aria-live"), before: live.textContent };
+    document.querySelector("#cp-text").value = "go";
+    document.querySelector(".cp-say").requestSubmit();
+    await until(() => live.textContent, "the announcement");
+    out.said = live.textContent;
+    out.liveInLog = !!document.querySelector(".chat-log[aria-live], .chat-log [aria-live], .cp-col[aria-live]");
+    out.tools = document.querySelectorAll(".chat-msg.tool").length;
+    say();
+  } catch (e) { out.error = e.message; say(); }
+})();
+"""
+    cfg = {"cid": CID, "messages": MESSAGES[:2], "chats": CHATS, "agents": AGENTS, "facts": FACTS, "draft": part()}
+    got = _run(_doc(script, ChatPages._chat_page_html(None, False, "list"), cfg), 1024, 768, "/chat")
+    assert got["region"] == {"role": "status", "live": "polite", "before": ""}
+    assert got["said"] == "Config assistant answered: All done now."  # once, the words of the answer; not the tool line
+    assert got["liveInLog"] is False and got["tools"] >= 1
+    assert "data-chat-announce" in ChatPages.chat_dock(object(), {"kind": "person", "id": "p"})
