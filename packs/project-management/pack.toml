@@ -19,7 +19,8 @@
 # account manager keeps clients; a team member does the work. Who may lead a project, work its issues or see every
 # private project is the projects module's own roles (project-lead, project-member, project-admin), held beside these
 # by those who need them.
-version = "1"
+# 2: [subject] is written [[subjects]] (a practice may name more than one subject); nothing else changes.
+version = "2"
 
 [practice]
 requires_core = "1.1"
@@ -31,7 +32,7 @@ data_residency = "Canada"
 timezone = "America/Toronto"
 escalation_role = "director"
 
-[subject]
+[[subjects]]
 type = "Client"
 label = "Client"
 plural = "Clients"

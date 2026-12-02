@@ -10,7 +10,7 @@ modules and definitions without copying the shared pack. `packs/harbourview` is 
 `general-practice`. Read these before writing anything:
 
 - `docs/customizing.md` §2 (overlays), "A kind of another type", §8 (upgrades)
-- `docs/packs.md`: the `pack.toml` reference (practice, subject, roles, data classes, grants, members, portal)
+- `docs/packs.md`: the `pack.toml` reference (practice, subjects, roles, data classes, grants, members, portal)
 - `nova/pack.py`: the module docstring, `_layers` (what is refused) and `_overlaid` (how the files merge)
 - the base's `pack.toml`, top to bottom: its header says what it is, and every key you replace is there
 - `tests/test_rules.py::test_a_custom_overlay_is_its_base_with_its_own_modules_and_changes`, the mechanism's test
@@ -39,7 +39,7 @@ The loader reads the base, then puts the overlay on top (`_overlaid` in `nova/pa
   `[practice.outbox.fax]` replaces the base's whole `outbox`, not just its fax.
 - **Every other top-level key replaces the base's whole.** This is the trap. A single `[grants.partner]` drops every
   other role's grants; a single `[portal.wording]` drops the rest of `[portal]`; one `[[roles]]` means you write every
-  role. The same holds for `modules`, `members`, `data_classes`, `subject`, `calendar`, `events`, `record_labels` and
+  role. The same holds for `modules`, `members`, `data_classes`, `subjects`, `calendar`, `events`, `record_labels` and
   `models`. To change part of one, copy the base's whole key into the overlay and edit the copy.
 - **A definition replaces the base's by its id, as a whole file.** `workflows/<id>.toml`, `skills/`, `blocks/`,
   `types/`, `views/` and `extends/` files whose id matches the base's are used in its place, not merged with it; a new
