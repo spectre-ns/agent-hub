@@ -576,7 +576,8 @@ def for_memo(hub, wp: dict, f: dict) -> dict:
             "what_the_entity_does": "The file says only its name: what it does is to be found out from management.",
             "other_work_the_firm_does_for_it": [pack.SERVICE_WORDS.get(x, x).replace("your ", "its ")
                                                 for x in services if x not in ASSURANCE],
-            "paper": wp.get("name"), "topic": "controls" if wp.get("ref") == "A-2" else "understanding",
+            "paper": wp.get("name"), "topic": "controls" if wp.get("ref") == "A-2" or "internal control" in str(wp.get("name") or "").lower()
+            else "understanding",
             "what_it_is_for": wp.get("instructions")}
 
 

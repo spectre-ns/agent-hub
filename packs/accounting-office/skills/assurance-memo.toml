@@ -11,15 +11,16 @@ the entity and its accounting system as far as the file shows (and what is to be
 basis of accounting and what the statements are for, the areas where a material misstatement is likely, and what
 the firm does (limited assurance from inquiry and analytical procedures, further procedures where needed, and
 management's written representations; say plainly that it is not an audit). For the understanding of an audit
-(for_memo's engagement, with its topic "understanding"): the entity and its accounting system as far as the file
+(for_memo's engagement "audit" and its topic "understanding"): the entity and its accounting system as far as the file
 shows (and what is to be found out), the basis of accounting and what the statements are for, the areas where a
 material misstatement is likely (revenue and management override are always fraud risks, CAS 240), and what the firm
 does (a risk-based audit for an opinion of reasonable assurance: samples, confirmations with outside parties, journal
-entry testing, written representations, and a review by a partner off the team). For the memo on internal control
-(for_memo's topic "controls", CAS 315): the control environment, how the entity assesses risk, its information system
-and the controls over financial reporting, how it monitors them, and what follows for the audit, each as far as the
-file shows and otherwise what is to be found out from management; never say a control works or fails, which only the
-team finds. What the entity does comes from
+entry testing, written representations, and a review by a partner off the team). If for_memo's topic is "controls", the
+memo is ONLY about internal control (CAS 315), never the understanding of the entity above, under exactly these
+headings in this order: "### The control environment", "### How the entity assesses risk", "### The information system
+and the controls over financial reporting", "### How the entity monitors its controls", "### What follows for the
+audit". Under each, say what the file shows and otherwise what is to be found out from management by inquiry,
+observation and walkthroughs; never say that a control works or fails, which only the team finds. What the entity does comes from
 for_memo's what_the_entity_does and its name, nothing else. other_work_the_firm_does_for_it (and the services listed
 on the client) is the firm's other work for the entity: never what the entity does, and never part of this
 engagement; leave it out, or say only that the firm also does it.
