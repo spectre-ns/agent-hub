@@ -255,7 +255,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if self.pack and pack is None:
             self._search_ready(self.db.records.distinct("type"))  # a type's classes may have changed while it was down
             self._keys_ready()
-            self._scopes_ready()
+            try:
+                self._scopes_ready()
+            except Invalid:
+                # definitions that do not verify (a rebuilt or unsealed track): no type can be read anyway, since
+                # every read of one fails closed. The hub still starts, the stamp stays unset, and the next start
+                # with good definitions gives the rows their scope columns before anything is served.
+                pass
         from .models import ModelGateway
         self.models = models or ModelGateway(self)
         from .engine import Engine
