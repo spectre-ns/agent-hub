@@ -107,6 +107,7 @@ class JourneyMixin:
         rtype, _, rid = ref.partition("/")
         rt = self._type(rtype)
         self.require(viewer, "reader", f"data_class:{self.class_of(rtype)}", f"read {rtype} records")
+        self.require_reach(viewer, ref)
         return _Journey(self, viewer, self.type_at(rt, ref), ref).build()
 
 

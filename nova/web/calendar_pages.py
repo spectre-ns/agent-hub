@@ -73,7 +73,8 @@ class CalendarPages:
         else Busy (the time is held, nothing more)."""
         subj = b.get("subject") or ""
         sees = (self._may_read(me, b["type"]) and (not subj or self._may_read(me, subj.split("/", 1)[0]))
-                and not b.get("withheld"))  # a visit a patient's directive withholds is Busy to those it excludes
+                and not b.get("withheld")
+                and not self.reach_of(me).keeps_from(f'{b["type"]}/{b["record"]["id"]}'))  # out of reach: Busy  # a visit a patient's directive withholds is Busy to those it excludes
         span = self.hub.booking_span(b, self._slot())
         out = {"ref": f'{b["type"]}/{b["record"]["id"]}', "start": span[0] if span else None,
                "end": span[1] if span else None, "with": b["with"], "cancelled": b["cancelled"], "sees": sees,
@@ -85,7 +86,7 @@ class CalendarPages:
             out["mark"] = "high" if b["priority"] == marked[-1] else "raised"
         out["over"] = "yes" if b.get("overbooked") is not None and b.get("overbooked") != "" else ""
         if sees:
-            rec = self.hub.redact(me, self.hub.records.read(*subj.split("/", 1))) if subj else None
+            rec = self._seen(me, subj) if subj else None
             full = self.hub.short_title(rec) if rec else (subj or self.hub.record_type(b["type"]).label)
             out["name"] = re.split(r" \(| · ", full, maxsplit=1)[0].strip() or full  # its name part: the grid is narrow
             out["full"] = full

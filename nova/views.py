@@ -519,6 +519,8 @@ def list_states(hub, rt, member) -> list[str]:
         kin = [t for t in hub.family(rt.id) if hub.may_read(member, t)]
         if kin:
             match = {"type": {"$in": kin}}
+            frag = hub.reach_filter(member, kin)  # the workflows of the records they reach, not of all
+            match = {"$and": [match, frag]} if frag else match
             cards = [{"meta": {"workflow": w}} for w in db.records.distinct("workflow", match) if isinstance(w, str)]
             if db.records.aggregate([{"$match": {**match, "workflow": None}}, {"$limit": 1}, {"$project": {"_id": 1}}]):
                 cards.append({"meta": {}})  # a record with none follows the type's default
@@ -530,7 +532,9 @@ def list_states(hub, rt, member) -> list[str]:
             if not held:
                 continue
             # one pass over the scope type's records (a project count, not the records that follow them)
-            for row in db.records.aggregate([{"$match": {"type": {"$in": held}}},
+            frag = hub.reach_filter(member, held)
+            for row in db.records.aggregate([{"$match": {"$and": [{"type": {"$in": held}}, frag]} if frag
+                                             else {"type": {"$in": held}}},
                                              {"$group": {"_id": "$data." + f["path"]}}]):
                 w = row["_id"]
                 if w is None:
@@ -1093,9 +1097,10 @@ def _value(row: dict, path: str):
     return v
 
 
-def ref_words(hub, member: dict, raw):
+def ref_words(hub, member: dict, raw, reach=None):
     """A reference in a cell: a member by name; a record by its key and title (REQ-3 Weighs under 120 g) when the
-    member may read its type, else as it is."""
+    member may read its type and reach the record (under scopes; ``reach``: theirs, when the caller has it), else as
+    it is."""
     ref = schema.ref_of(raw)
     if not ref or "/" not in ref:
         return raw
@@ -1105,7 +1110,9 @@ def ref_words(hub, member: dict, raw):
             return hub.member(rid)["name"]
         except Exception:  # noqa: BLE001 - gone: its reference
             return ref
-    rec = hub.records.read(t, rid) if hub.record_type(t) and hub.may_read(member, t) else None
+    if not (hub.record_type(t) and hub.may_read(member, t)) or (reach or hub.reach(member)).keeps_from(ref):
+        return ref
+    rec = hub.records.read(t, rid)
     if not rec:
         return ref
     return hub.labelled(rec, short=True)
@@ -1115,6 +1122,7 @@ def _words_value(hub, member: dict, rtype: str | None):
     """A records widget's cell: a reference by its record's key and title (when the member may read it), a member by
     name, a choice or state in words, each of a list so; any other value as ``_value`` gives it."""
     rt = hub.record_type(rtype) if rtype else None
+    reach = hub.reach(member)
 
     def one(f: dict, v):
         """One value of ``f`` in words."""
@@ -1132,7 +1140,7 @@ def _words_value(hub, member: dict, rtype: str | None):
             except Exception:  # noqa: BLE001 - gone: its id
                 return mid
         if f["type"] == "reference":
-            return ref_words(hub, member, v)
+            return ref_words(hub, member, v, reach)
         if f.get("people") and isinstance(v, str):  # a role or a member, by name
             kind, words = hub.named_by(v)
             return f"{words} (role)" if kind == "role" else words
@@ -1201,6 +1209,8 @@ def signature_rows(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple
             continue
         rec = recs[ref]
         gone = withheld(rec)
+        if gone and gone.get("scope"):  # out of their reach: not listed, not counted, not said
+            continue
         if gone and gone.get("whole"):
             hidden += 1
             continue
@@ -1234,6 +1244,7 @@ def _item_value(hub, member: dict):
     except Exception:  # noqa: BLE001 - a zone this machine cannot read: the time as it is stored
         zone = None
     names: dict = {}
+    reach = hub.reach(member)
 
     def name(mid: str) -> str:
         if mid not in names:
@@ -1261,7 +1272,7 @@ def _item_value(hub, member: dict):
             rt = hub.record_type(t)
             if rt is None:
                 return ref
-            if not hub.may_read(member, t):
+            if not hub.may_read(member, t) or reach.keeps_from(ref):
                 return rt.label
             try:
                 rec = hub.records.read(t, rid)

@@ -254,6 +254,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         req = {"method": method, "path": path, "query": query, "headers": headers, "body": body, "me": None}
         self._local.me = None
         self._local.activity = {}  # Hub.record_activity per (member, record), once a request (RecordWork.activity_of)
+        self._local.reach = None  # what the reader may reach under scopes, built once a request (RecordsPages.reach_of)
         try:
             if path not in self.STATIC:
                 self.hub.sync_modules()  # a module the command line installed, upgraded or removed: loaded, or taken out
@@ -1759,7 +1760,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         def choices(rtype):
             if rtype not in records:
                 rt = hub.record_type(rtype)
-                records[rtype] = (rt, hub.records.search(rtype, limit=1) if rt and self._may_read(me, rtype) else [])
+                records[rtype] = (rt, hub.records.search(rtype, limit=1, **hub._reach_arg(me, [rtype]))
+                                  if rt and self._may_read(me, rtype) else [])
             return records[rtype]
 
         if q.get("workflow"):  # one workflow's start form (the dialog loads it; without the script it is a page)
@@ -1794,7 +1796,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             want = q.get("record", "") or (kept or {}).get("_record", "")
             on = hub.engine.start_on(wf)
             fixed = (q.get("record") or (kept or {}).get("_fixed")) and want.split("/", 1)[0] in on \
-                and self._may_read(me, want.split("/", 1)[0]) and hub.records.read(*want.split("/", 1))
+                and self._may_read(me, want.split("/", 1)[0]) and not self.reach_of(me).keeps_from(want) \
+                and hub.records.read(*want.split("/", 1))
             if fixed:  # opened from the record itself: it is what the work is about, shown, not asked
                 about = want
                 pick = (f'<input type="hidden" name="_record" value="{e(want)}"><input type="hidden" name="_fixed" '
@@ -1849,7 +1852,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             rt = hub.record_type(t)
             if not rt or not self._may_read(me, t):
                 continue
-            for rec in hub.records.search(t, limit=None):
+            for rec in hub.records.search(t, limit=None, **hub._reach_arg(me, [t])):
                 if hub.subject_of(rec) != about or not schema.is_active(rt, rec):
                     continue
                 label, key, under_way = self.hub.title(hub.redact(me, rec)), "", False
@@ -3400,7 +3403,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if rt is None:
             return None
         text = rt.label
-        if self._may_read(me, rtype):
+        if self._may_read(me, rtype) and not self.reach_of(me).keeps_from(v):
             try:
                 rec = self.hub.records.read(rtype, rid)
             except HubError:
@@ -4934,7 +4937,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             except Exception:  # noqa: BLE001 - a role since removed
                 return e(to)
         if "/" in to and self.hub.record_type(to.split("/", 1)[0]) is not None \
-                and self.hub.may_read(me, to.split("/", 1)[0]):
+                and self.hub.may_read(me, to.split("/", 1)[0]) and not self.reach_of(me).keeps_from(to):
             own = self.hub.resolve_ref(to)
             rec = self.hub.records.read(*own.split("/", 1)) if own else None
             if rec is not None:

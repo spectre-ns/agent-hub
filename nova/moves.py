@@ -400,6 +400,7 @@ class MovesMixin:
         only such fields (the data classes they are of, and nothing else is told); ``comment``. The one reading of a
         record's versions against its events, for the history in words and for its journey."""
         from .export import _item_words
+        self.require_reach(viewer, ref)  # the versions of a record out of their reach are not read
         rtype, _, rid = ref.partition("/")
         gone = visibility.hidden_keys(self, viewer, rtype)
         lc = rt.lifecycle

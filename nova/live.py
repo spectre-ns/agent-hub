@@ -101,6 +101,7 @@ class Live:
         if member is not None and f in visibility.hidden_fields(self.hub, member, rt):
             raise Denied(f"{member.get('name', 'they')} may not read {rt.label.lower()} {f['label']} "
                          f"(it is {rt.field_class(f)})")
+        self.hub.require_reach(member, ref)  # on every operation, as the grant is: a member taken out of reach stops
         return rt, f
 
     def _record(self, ref: str) -> dict:
@@ -523,6 +524,7 @@ class Live:
         """The record's threads. ``file``: only those on that file (in ``field``); "": only those on its text."""
         rtype = ref.split("/", 1)[0]
         self.hub.require(member, "reader", f"data_class:{self.hub.class_of(rtype)}", f"read {rtype} records")
+        self.hub.require_reach(member, ref)
         cs = self.db.live_comments.find({"ref": ref}, sort=[("at", 1)])
         if file is None:
             return cs
@@ -544,6 +546,7 @@ class Live:
         whole), with an optional ``quote`` of its words the commenter pastes or types."""
         rtype, rid = ref.split("/", 1)
         self.hub.require(member, "reader", f"data_class:{self.hub.class_of(rtype)}", f"read {rtype} records")
+        self.hub.require_reach(member, ref)
         self._record(ref)
         file = (file or "").strip()
         if file:
@@ -700,6 +703,7 @@ class Live:
     def _comment(self, member, ref, cid) -> dict:
         rtype = ref.split("/", 1)[0]
         self.hub.require(member, "reader", f"data_class:{self.hub.class_of(rtype)}", f"read {rtype} records")
+        self.hub.require_reach(member, ref)
         c = self.db.live_comments.get(cid)
         if not c or c["ref"] != ref:
             raise NotFound("there is no such comment")
@@ -721,6 +725,7 @@ class Live:
         if not rt:
             raise NotFound(f"there is no record type {rtype}")
         self.hub.require(member, "writer", f"data_class:{rt.data_class}", f"write {rtype} records")
+        self.hub.require_reach(member, ref)
         if self.editing(ref):
             raise Invalid("people are editing it now: restore a version once they are done")
         row = self.db.record_versions.get(f"{ref}@{int(version)}")

@@ -353,7 +353,10 @@ def reference_words(hub, member, ref: str) -> str:
         rec = None
     if not rec:
         return str(ref)
-    name = hub.short_title(hub.redact(member, rec)) or str(ref)
+    seen = hub.redact(member, rec)
+    if not hub.reachable([seen]):  # out of their reach under scopes: its address, no name and no key
+        return str(ref)
+    name = hub.short_title(seen) or str(ref)
     key = hub.key_of(f"{rec.get('resourceType') or t}/{rid}")
     return f"{name} ({key})" if key and key not in name else name
 
