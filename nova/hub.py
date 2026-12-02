@@ -2045,6 +2045,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         dc = self.class_or_none(rtype)
         if dc and not self.can(member, "reader", f"data_class:{dc}"):
             return base
+        if visibility.kept_by_reach(self, member, ref):  # a record out of their reach is not named to them
+            return base
         try:
             rec = self.records.read(rtype, rid)
         except Exception:  # noqa: BLE001
@@ -2064,7 +2066,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if rt is None:
             return ""
         dc = self.class_or_none(rtype)
-        if dc and not self.can(member, "reader", f"data_class:{dc}"):
+        if dc and not self.can(member, "reader", f"data_class:{dc}") or visibility.kept_by_reach(self, member, ref):
             return rt.label
         try:
             rec = self.records.read(rtype, rid)
