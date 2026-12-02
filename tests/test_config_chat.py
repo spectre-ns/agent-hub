@@ -647,7 +647,7 @@ def test_ops_set_top_level_words_of_a_view_a_skill_and_a_workflow():
 
 @pytest.mark.parametrize("kind, op, words", [
     ("type", {"op": "add_field", "name": "status"}, "already there"),
-    ("type", {"op": "add_field", "name": "not ok"}, "short id"),
+    ("type", {"op": "add_field", "name": "***"}, "short id"),
     ("type", {"op": "remove_field", "name": "nope"}, "no field 'nope'"),
     ("type", {"op": "add_choice", "name": "goal", "value": "x"}, "not a choice field"),
     ("type", {"op": "add_choice", "name": "status", "value": "planned"}, "already a choice"),
