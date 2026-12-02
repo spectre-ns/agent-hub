@@ -16,7 +16,7 @@ data_class = "clinical"
 title = "{name}"
 [members]
 field = "members"
-override = ["medical-director"]
+override = ["medical-director", "nurse"]
 restricted = "private"
 [[field]]
 name = "name"
@@ -262,8 +262,9 @@ def test_naming_a_non_member_as_assignee_is_refused(hub):
     """Rule 6 (the field): a member field of a scoped record names a member of its scope, or an override holder."""
     w = _world(hub)
     amara = M(hub, "dr-amara")
-    with pytest.raises(Invalid, match="not a member"):
+    with pytest.raises(Invalid, match="has problems") as e:
         hub.update_record(amara, w["b"], {"assignee": "dr-liam"})
+    assert "is not a member of this team" in e.value.problems[0]
     assert hub.update_record(amara, w["b"], {"assignee": "kim"})["assignee"] == "kim"
 
 
@@ -330,13 +331,14 @@ def test_an_agent_not_in_the_scope_gets_a_stub_and_no_work_and_one_in_it_gets_th
     assert ch.may_reach(amara, agent, w["a"]) and not ch.may_reach(amara, agent, w["b"])
     assert ch.may_reach(M(hub, "dr-liam"), agent, w["a"])  # both in the team: reached
     assert not ch.may_reach(kim, agent, w["a"])  # the person is out of it
-    # the override role, held by the agent, opens it like a person's
-    hub.set_roles(M(hub, "rana"), agent["id"], [*agent["roles"], "medical-director"])
-    hub.approve_roles(amara, agent["id"])
-    agent = M(hub, "clinical-admin-agent")
-    assert "medical-director" in agent["roles"]
-    assert hub.read_record(agent, w["b"])["title"] == "Paint the shed"
-    assert hub.engine.eligibility(agent, hub.engine.item(theirs["id"]))[0]
+    # the override role, held by an agent, opens it like a person's
+    hub.add_member(M(hub, "rana"), {"id": "sweeper", "kind": "agent", "name": "Sweeper", "sponsor": "noor",
+                                    "roles": ["nurse"]})
+    hub.approve_roles(amara, "sweeper")
+    sweeper = M(hub, "sweeper")
+    assert "nurse" in sweeper["roles"]
+    assert hub.read_record(sweeper, w["b"])["title"] == "Paint the shed"
+    assert hub.read_record(sweeper, w["a"])["title"] == "Pack the van"
 
 
 def test_an_agent_is_handed_work_about_a_record_it_is_kept_from_by_a_person_instead(hub):
@@ -401,11 +403,14 @@ def test_a_directive_and_reach_both_apply_and_neither_opens_the_other(hub):
     with pytest.raises(Denied):
         hub.read_record(liam, away)
     # the work says which keeps each one from it
-    _, item = _item(hub, rana, ref)
+    _, item = _item(hub, amara, ref)
+    # of the physicians only Dr. Liam is both let in by the directive and in the team: the work is offered to him first
+    assert item["assignee"] == "dr-liam"
+    hub.db.items.set(item["id"], {"assignee": None})
     item = hub.engine.item(item["id"])
     assert hub.engine.eligibility(liam, item) == (True, "")
     assert "withheld from you at the patient's request" in hub.engine.eligibility(kim, item)[1]
-    _, other = _item(hub, rana, away)
+    _, other = _item(hub, amara, away)
     assert hub.engine.eligibility(liam, hub.engine.item(other["id"])) == (False, "you are not a member of this team")
 
 
@@ -452,3 +457,30 @@ def test_a_view_of_work_does_not_list_work_about_a_record_out_of_reach(hub):
     work = dict(kind="table", source="items", workflow="job-flow", status=["open", "claimed"])
     assert [r["id"] for r in _show(hub, "kim", **work)["rows"] if r["run_id"] == run["id"]] == [item["id"]]
     assert [r for r in _show(hub, "dr-liam", **work)["rows"] if r["run_id"] == run["id"]] == []
+
+
+def test_a_live_session_and_its_comments_ask_for_reach_on_every_operation(hub):
+    """A held page of a record, its comments and a comment on it ask for the member's reach each time, as they ask for
+    the grant: a member out of the scope is refused in words and the refusal is on the track with the scope's type."""
+    from nova.live import Live
+    w = _world(hub)
+    live = Live(hub)
+    liam, kim = M(hub, "dr-liam"), M(hub, "kim")
+    assert live.comments(kim, w["b"]) == []
+    with pytest.raises(Denied, match="You are not a member of this team, so you may not read its comments"):
+        live.comments(liam, w["b"])
+    with pytest.raises(Denied, match="you may not comment on it"):
+        live.comment(liam, w["b"], "hello")
+    assert live.comment(kim, w["b"], "hello")["body"] == "hello"
+    denied = hub.db.events.find_one({"action": "access.denied", "actor": "dr-liam", "subject": w["b"]})
+    assert denied and denied["data"]["scope"] == "Team" and "Beta" not in str(denied["data"])
+
+
+def test_work_handed_from_an_agent_to_people_goes_only_to_people_in_reach(hub):
+    """``Engine._to_people``: the escalation role's holders, the starter and the one it was assigned to are chosen
+    among those who reach the record; with none of the role in reach it goes to the person who started it."""
+    w = _world(hub)
+    amara = M(hub, "dr-amara")
+    _, theirs = _item(hub, amara, w["b"], "job-sort", "sort")
+    assert hub.engine._to_people(theirs) == ("clinical-assistant", "dr-amara")  # not the practice manager's role
+    assert not hub.engine.eligibility(M(hub, "rana"), {**theirs, "role": "practice-manager"})[0]

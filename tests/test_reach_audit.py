@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent / "nova"
 
 # What makes a function safe to read raw: it hands nothing to a member without one of these.
 GUARDS = {"redact", "redact_all", "kept_from", "keeps_from", "reach", "kept_by_reach", "search_records",
-          "read_record", "_seen"}  # _seen: chat's reading for both the person and the agent (redact for each)
+          "read_record", "_seen", "_require_reach"}  # _seen: chat's reading for both the person and the agent (redact for each)
 
 # Modules where every raw read is the module's own business, and why.
 MODULES = {
@@ -46,8 +46,8 @@ MODULES = {
 FUNCTIONS = {
     ("nova/mentions.py", "_send"): "the mentioned member was checked for reach by resolve/check before this; the "
                                    "title is of a record they reach",
-    ("nova/live.py", "_record"): "its callers check the data class and reach of the member first (join, watch, "
-                                 "poll, comment); the text is theirs to edit",
+    ("nova/live.py", "_record"): "its callers check the data class and, through _field and _reached, the "
+                                 "member's reach first (join, watch, poll, comment); the text is theirs to edit",
     ("nova/web/server.py", "_nav_path"): "finds the owner of a part to mark the sidebar: the path shown is a "
                                          "member's own, no content",
     ("nova/web/server.py", "page_access"): "the privacy officer's access report: an auditor's page, under the "

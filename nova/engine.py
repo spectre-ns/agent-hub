@@ -3493,17 +3493,22 @@ class Engine:
         # a run a record's type started (``type:<id>``) or a schedule started has no member as its starter
         starter = self.hub.member(run["started_by"]) if run.get("started_by") and \
             self.hub.db.members.get(run["started_by"]) else None
-        starter = starter if starter and starter["kind"] == "person" and starter["status"] == "active" else None
+        about = run.get("record")
+
+        def reaches(m) -> bool:  # work about a record goes to people in its reach: the rest could not take it
+            return not about or not kept_by_reach(self.hub, m, about)
+        starter = starter if starter and starter["kind"] == "person" and starter["status"] == "active" \
+            and reaches(starter) else None
         first = getattr(step, "people_role", None) or item["role"]
         if item["assignee"]:
             who = self.hub.member(item["assignee"])
-            if who and who["kind"] == "person" and who["status"] == "active":
+            if who and who["kind"] == "person" and who["status"] == "active" and reaches(who):
                 return first, item["assignee"]
         # people_role, then the step's own role, then the practice's escalation role: the first a person holds
         for role in dict.fromkeys(r for r in (first, item["role"], self.hub.practice.get("escalation_role")) if r):
             if starter and role in starter["roles"]:
                 return role, starter["id"]
-            if any(m and m["kind"] == "person" and m["status"] == "active"
+            if any(m and m["kind"] == "person" and m["status"] == "active" and reaches(m)
                    for m in (self.hub.member(x) for x in self._holders(role))):
                 return role, None
         if starter:
