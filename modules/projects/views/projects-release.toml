@@ -24,7 +24,7 @@ title = "By status"
 type = "Issue"
 via = "release"
 group_by = "status"
-grid = { x = 6, y = 0, w = 6, h = 2 }
+grid = { x = 6, y = 0, w = 6, h = 1 }
 
 [[widget]]
 kind = "table"
@@ -33,4 +33,4 @@ type = "Issue"
 via = "release"
 columns = ["title", "project", "assignee", "status", "due"]
 sort = "status"
-grid = { x = 0, y = 2, w = 12, h = 1 }
+grid = { x = 0, y = 1, w = 12, h = 1 }

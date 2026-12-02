@@ -806,7 +806,7 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 | `days`, `window`, `kept`, `stack`, `guide` | a history chart's days: the last `days` (up to 366), or `window = { from, to }` (each end a day, `today`, or `of.<field>`, or a list of them: the first set); `kept` with `via` keeps counting what left the viewed record; `group_by` with `stack = true` piles its values up; `guide = true` draws a line from the total as the window opened to zero |
 | `workflow`, `role`, `status` | for work items and runs (work items are work: a notice, such as the one telling someone their work was moved, is listed only when `where` names `row.kind`) |
 | `links` | `[{ label, href }]` for `links` |
-| `grid` | `{ x, y, w, h }`; no two widgets overlap |
+| `grid` | `{ x, y, w, h }`; no two widgets overlap. It places the widget among the others: its card is as tall as what it shows, never taller for a larger `h`, and not stretched to the card beside it |
 | `column` | a board's own columns, `[[widget.column]]` with `label`, `states` (a list) and `wip` (see below) |
 | `quick` | `[[widget.quick]]`, each a `label` and a `where`: a board's quick filters (see below) |
 
