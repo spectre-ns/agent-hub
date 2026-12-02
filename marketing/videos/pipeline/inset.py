@@ -2,7 +2,7 @@
 
     {at = 2, inset = {pdf = "exact=SOP-240 Line clearance.pdf"}}   # the PDF that link opens, fetched as the person
     {at = 2, inset = {pdf = "certificate.pdf", page = 2}}           # a PDF in the video's files folder
-    {at = 2, inset = {file = "packs/ironbound/pack.toml", lit = ["base =", "modules ="]}}  # a file of the repository
+    {at = 2, inset = {file = "overlays/ironbound/pack.toml", lit = ["base =", "modules ="]}}  # a file of the repository
     {at = 4, inset = false}                                         # taken down (else it goes with its scene)
 
 `pdf` is a target on the page (css=, row=, exact= or text=: the link it is or holds), a hub path (/records/...) or a

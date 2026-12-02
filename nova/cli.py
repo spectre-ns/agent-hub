@@ -34,6 +34,7 @@ Configuration is by environment, so secrets never sit in files the hub writes:
     KEYCLOAK_URL, KEYCLOAK_REALM, KEYCLOAK_CLIENT_SECRET    accept Keycloak tokens (client ``nova``)
     NOVA_COLLABORA_URL, NOVA_WOPI_BASE, NOVA_COLLABORA_DISCOVERY_URL   office documents (Collabora)
     NOVA_PACKS       where packs live (default: packs/ next to the source)
+    NOVA_OVERLAYS    where custom overlays live: a path list (default: overlays/ next to the source, the examples)
     OLLAMA_URL, LITELLM_URL, LITELLM_API_KEY, ANTHROPIC_API_KEY, NOVA_ALLOW_EXTERNAL_MODELS   model backends
     NOVA_DEFAULT_MODEL   the model a new agent is given when it names none (default ollama/qwen3.5:4b)
     NOVA_PASSPHRASE  the passphrase `member set-passphrase` sets on a demo hub (else it reads stdin)
@@ -104,6 +105,10 @@ def build_hub(args, pack: str | None = None) -> Hub:
 
 def cmd_init(args):
     sd = state_dir(args)
+    try:
+        packmod.find(args.pack)  # refused (not found, in two places, kept in the wrong one) before anything is dropped
+    except (FileNotFoundError, ValueError) as exc:
+        raise SystemExit(str(exc)) from None
     with database() as store:
         if _has_hub(store) and getattr(args, "if_new", False) and not args.force:
             print(f"the database {store.name} already holds a practice: nothing to set up")
@@ -775,7 +780,7 @@ def cmd_module_review(args):
 
 def cmd_pack_status(args):
     hub = build_hub(args)
-    p = packmod.load(hub.db.get_setting("pack"), run_code=False)
+    p = packmod.load(hub._pack_path(), run_code=False)
     force = hub._pack_in_force() or {}
     print(f"practice pack {p.id} {p.version}: on disk {p.digest[:12]}, in force {(force.get('digest') or '?')[:12]}")
     if hub.pack_problem:
@@ -955,8 +960,8 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("init", help="set up a practice from a pack")
-    p.add_argument("--pack", required=True, help="the practice pack or overlay to set up: a name under packs/ or a "
-                                                 "directory")
+    p.add_argument("--pack", required=True, help="the practice pack or overlay to set up: a name under packs/ "
+                                                 "or the overlays, or a directory")
     p.add_argument("--demo", action="store_true", help="add the pack's demo records and start some work")
     p.add_argument("--force", action="store_true",
                    help="replace an existing practice: drops its database and sets its track's anchors aside")

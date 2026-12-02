@@ -4,7 +4,7 @@
 the company, its people and its devices are made up). It is written to ISO 13485:2016 and 21 CFR 820, the Quality
 Management System Regulation (QMSR), which takes in ISO 13485 by reference. It also covers the post-market rules the
 company sells under: 21 CFR 803 (medical device reports) and 806 (corrections and removals) in the United States, and
-Canada's Medical Devices Regulations (SOR/98-282). `packs/ironbound` is the same pack for a maker in New Jersey that
+Canada's Medical Devices Regulations (SOR/98-282). `overlays/ironbound` is the same pack for a maker in New Jersey that
 also runs the company wiki, with a wiki agent that answers a person who mentions it in a comment on a wiki page (it
 holds Wiki reader alone: it reads no record of the quality system, and never edits, files or signs a page).
 
@@ -21,7 +21,7 @@ The demo's agent reads its two complaints and drafts the reports decided on with
 agent wrote is what the model wrote. An answer the guards refuse is asked once more, then left with a person; a model
 that fails or is unsure leaves the work with a person too, and the demo goes on around it (a complaint whose triage is
 left open waits for it before anyone decides its reportability). Only where the default is `standin` (the tests) are
-its answers the pack's stand-ins. On `packs/ironbound`, the wiki's Line clearance page is left unfiled, so a document
+its answers the pack's stand-ins. On `overlays/ironbound`, the wiki's Line clearance page is left unfiled, so a document
 author makes it a controlled document from its page (**Make a controlled document**).
 
 ## How the work is split

@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-The overlay is a new directory under packs/ whose pack.toml names base = "general-practice" and loads
+The overlay is a new directory under overlays/ whose pack.toml names base = "general-practice" and loads

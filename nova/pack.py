@@ -50,6 +50,13 @@ from pathlib import Path
 from .fields import check_spec, normalize
 
 PACKS_DIR = Path(os.environ.get("NOVA_PACKS") or Path(__file__).resolve().parent.parent / "packs")
+# Custom overlays (a practice's own choices on a shipped pack, with a ``base``) live apart from the packs: normally in
+# the client's own repository, found through NOVA_OVERLAYS (a path list, os.pathsep) or passed by path. The directory
+# beside the source holds the examples and demos.
+OVERLAYS_DIRS: list[Path] = ([Path(d) for d in os.environ["NOVA_OVERLAYS"].split(os.pathsep) if d]
+                             if os.environ.get("NOVA_OVERLAYS")
+                             else [Path(__file__).resolve().parent.parent / "overlays"])
+OVERLAYS_DIR = OVERLAYS_DIRS[0]
 MODULES_DIR = Path(os.environ.get("NOVA_MODULES") or Path(__file__).resolve().parent.parent / "modules")
 
 
@@ -119,7 +126,10 @@ class Pack:
 
     @property
     def name(self) -> str:
-        return str(self.dir.relative_to(PACKS_DIR)) if self.dir.is_relative_to(PACKS_DIR) else str(self.dir)
+        for top in (PACKS_DIR, *OVERLAYS_DIRS):
+            if self.dir.parent == top.resolve():
+                return self.dir.name
+        return str(self.dir)
 
     def all_parts(self) -> list["Pack"]:
         return [self, *self.modules]
@@ -515,12 +525,49 @@ def _merged_ext(layers: list[Path]) -> dict:
     return {k: v for d in layers for k, v in _extensions(d).items()}
 
 
+def _base_of(d: Path) -> object:
+    """The ``base`` a pack.toml names, or None; a file that does not read is left for ``load`` to name."""
+    try:
+        return tomllib.loads((d / "pack.toml").read_text()).get("base")
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return None
+
+
+def _in(d: Path, tops) -> bool:
+    return any(d.parent == t.resolve() for t in tops)
+
+
+def _kept_apart(d: Path) -> Path:
+    """A practice found where packs or overlays are kept must be what that directory holds: an overlay (one that names
+    a ``base``) is kept among the overlays, a pack among the packs. A path anywhere else is taken as it is."""
+    if _in(d, [PACKS_DIR]) and _base_of(d):
+        raise ValueError(f"{d.name} names a base, so it is an overlay, not a pack: it belongs among the overlays "
+                         f"({', '.join(map(str, OVERLAYS_DIRS))}), not in {PACKS_DIR}")
+    if _in(d, OVERLAYS_DIRS) and not _base_of(d):
+        raise ValueError(f"{d.name} names no base, so it is a pack, not an overlay: it belongs in {PACKS_DIR}, "
+                         f"not among the overlays")
+    return d
+
+
 def find(name_or_path: str, kind: str = "practice") -> Path:
+    """A practice pack or module by path, or by name: a practice's name in the packs, then the overlays (a name in both
+    is refused, never one picked); a module's in the modules."""
     p = Path(name_or_path)
     marker = "pack.toml" if kind == "practice" else "module.toml"
-    for d in (p, (PACKS_DIR if kind == "practice" else MODULES_DIR) / name_or_path):
-        if (d / marker).exists():
-            return d.resolve()
+    if (p / marker).exists():
+        return _kept_apart(p.resolve()) if kind == "practice" else p.resolve()
+    if kind == "practice":
+        seen: dict[Path, Path] = {}
+        for top in (PACKS_DIR, *OVERLAYS_DIRS):
+            if (top / name_or_path / marker).exists():
+                seen.setdefault((top / name_or_path).resolve(), top)
+        if len(seen) > 1:
+            raise ValueError(f"{name_or_path} is found in more than one place ({', '.join(map(str, seen))}): a name "
+                             f"is kept by one only; pass the path of the one meant")
+        if seen:
+            return _kept_apart(next(iter(seen)))
+    elif (MODULES_DIR / name_or_path / marker).exists():
+        return (MODULES_DIR / name_or_path).resolve()
     raise FileNotFoundError(f"no {kind} {'pack' if kind == 'practice' else ''} at {name_or_path}".replace("  ", " "))
 
 

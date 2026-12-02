@@ -10,13 +10,14 @@ WORKDIR /app
 COPY pyproject.toml ./
 COPY nova ./nova
 COPY packs ./packs
+COPY overlays ./overlays
 COPY modules ./modules
 RUN pip install --no-cache-dir . && mkdir -p /state /anchors && chown hub /state /anchors
 
 USER hub
 # the anchors live on their own volume: a copy of the state volume alone cannot hide that events were removed
 ENV NOVA_DATABASE=mongodb://mongo:27017/nova?replicaSet=rs0&directConnection=true \
-    NOVA_STATE=/state NOVA_PACKS=/app/packs NOVA_MODULES=/app/modules NOVA_ANCHORS=/anchors/track.anchors
+    NOVA_STATE=/state NOVA_PACKS=/app/packs NOVA_OVERLAYS=/app/overlays NOVA_MODULES=/app/modules NOVA_ANCHORS=/anchors/track.anchors
 VOLUME /state /anchors
 EXPOSE 8200
 # set up once with: docker compose run --rm hub init --pack general-practice

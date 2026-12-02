@@ -80,7 +80,8 @@ def allowances() -> dict:
 def vocabulary() -> dict[str, str]:
     """Every word the core may not say, and where it comes from."""
     out: dict[str, str] = {}
-    places = [(d, "practice") for d in sorted((ROOT / "packs").iterdir()) if (d / "pack.toml").exists()]
+    places = [(d, "practice") for top in ("packs", "overlays") for d in sorted((ROOT / top).iterdir())
+              if (d / "pack.toml").exists()]
     places += [(d, "module") for d in sorted((ROOT / "modules").iterdir()) if (d / "module.toml").exists()]
     places += [(d, "practice") for d in sorted((Path(__file__).parent / "packs").iterdir())
                if (d / "pack.toml").exists() and str(d) != NEUTRAL]

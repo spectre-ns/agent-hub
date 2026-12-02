@@ -52,23 +52,30 @@ reference for what a workflow can say.
 
 ## 2. Your own practice on a shipped pack: an overlay
 
-A **pack** makes a Nova install a kind of practice. Seven ship in `packs/`:
+A **pack** makes a Nova install a kind of practice. Four ship in `packs/`:
 
 | Pack | What it is |
 |---|---|
 | `general-practice` | a family medicine clinic: visits, lab results, renewals, referrals, claims |
 | `accounting-office` | an accounting office: personal tax, bookkeeping, corporate year-end, GST/HST, payroll |
 | `medical-device` | a medical device maker's quality system (ISO 13485, 21 CFR 820): design, risk, production, complaints, adverse event reports, recalls ([medical-device.md](medical-device.md)) |
-| `harbourview` | an overlay on `general-practice`: one clinic's choice of modules |
-| `ironbound` | an overlay on `medical-device`: a device maker in New Jersey, with the company wiki |
 | `project-management` | an organisation whose work is projects (a software or open-source services company, an agency, a consultancy): clients, directors and the people who do the work; the work itself is the projects module's, and the pack names no module |
-| `openteams` | an overlay on `project-management`: a company that builds and supports open-source software, with the projects, wiki, document control and relationships modules, its people and the projects module's two agents |
 
 An **overlay** is a pack that names another as its base. It is how one clinic or one office gets its own name,
-people and modules without copying the shared pack. This is a complete overlay:
+people and modules without copying the shared pack. An overlay normally lives in its own repository, not in Nova's:
+`overlays/` here holds examples and demos, which you can read and copy:
+
+| Overlay (in `overlays/`) | What it is |
+|---|---|
+| `harbourview` | an overlay on `general-practice`: one clinic's choice of modules |
+| `ironbound` | an overlay on `medical-device`: a device maker in New Jersey, with the company wiki |
+| `openteams` | an overlay on `project-management`: a company that builds and supports open-source software, with the projects, wiki, document control and relationships modules, its people and the projects module's two agents |
+| `tidewater-crm` | an overlay on `accounting-office`: an accounting firm with the relationships (crm) module |
+
+This is a complete overlay:
 
 ```toml
-# packs/northside/pack.toml
+# northside/pack.toml, in your own repository
 base = "general-practice"
 
 modules = ["wiki", "crm"]            # the modules this practice runs, installed with it
@@ -100,8 +107,20 @@ What an overlay may say:
 - **An overlay brings no `pack.py` or `lib/`.** The code that runs is the base's, reviewed with it.
 - **A base is not itself an overlay.** Build on the pack your base is built on.
 
-Packs are looked up in `packs/`, or in the directory `NOVA_PACKS` names. `--pack` also takes a path, so your
-overlay can live in a repository of its own.
+Where Nova looks, for `--pack <name>`:
+
+- **A path** to a directory with a `pack.toml` is taken as it is, wherever it is: `nova init --pack ../northside`.
+  This is how an overlay in your own repository is used.
+- **A name** is looked up in `packs/` (or the directory `NOVA_PACKS` names), then in the overlay directories:
+  `overlays/` beside the source, or the directories `NOVA_OVERLAYS` names (a path list, separated as `PATH` is; set,
+  it replaces `overlays/`). A name found in more than one place is refused, not picked: pass the path of the one meant.
+- **Each is kept to what it is.** A directory under `packs/` that names a `base` is refused (it is an overlay, and
+  belongs among the overlays), and so is one under an overlay directory that names none (it is a pack). A path
+  anywhere else is taken for what its `pack.toml` says.
+
+A hub remembers the directory it was installed from. If that directory has gone (the overlay moved into your
+repository), the hub finds the overlay again by its name and runs it only if its files are the ones put into force;
+others wait for review and upgrade as any change on disk does.
 
 Useful `[practice]` settings:
 

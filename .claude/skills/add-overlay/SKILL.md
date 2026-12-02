@@ -1,13 +1,14 @@
 ---
 name: add-overlay
-description: Add a Nova custom overlay (packs/<name>/pack.toml with base = "<pack>"), one client's practice on a shipped pack, or change an existing one such as packs/harbourview. Use it whenever someone wants a new clinic, office, firm or client org set up on general-practice or accounting-office; wants to choose which modules one practice runs; wants to give one practice its own name, time zone, people, agents or portal; wants a kind of a pack's type for one client (a Farmer under Individual); or wants one practice's own version of a workflow, skill, view or block. This applies even when they don't say "overlay" ("set up Northside on the clinic pack", "a demo firm with crm and dms"). Not for changing a shared pack for every practice, a new module, or a new kind of business (add-pack).
+description: Add a Nova custom overlay (<name>/pack.toml with base = "<pack>", normally in the client's own repository), one client's practice on a shipped pack, or change an existing one such as overlays/harbourview. Use it whenever someone wants a new clinic, office, firm or client org set up on general-practice or accounting-office; wants to choose which modules one practice runs; wants to give one practice its own name, time zone, people, agents or portal; wants a kind of a pack's type for one client (a Farmer under Individual); or wants one practice's own version of a workflow, skill, view or block. This applies even when they don't say "overlay" ("set up Northside on the clinic pack", "a demo firm with crm and dms"). Not for changing a shared pack for every practice, a new module, or a new kind of business (add-pack).
 ---
 
 # Add a Nova custom overlay
 
 An overlay is a pack that names another as its `base`. It is how one clinic or office gets its own name, people,
-modules and definitions without copying the shared pack. `packs/harbourview` is the shipped example: seven lines on
-`general-practice`. Read these before writing anything:
+modules and definitions without copying the shared pack. `overlays/harbourview` is the shipped example: seven lines on
+`general-practice`. A client's overlay normally lives in its own repository, not here; `overlays/` in this repository
+holds the examples and demos. Read these before writing anything:
 
 - `docs/customizing.md` §2 (overlays), "A kind of another type", §8 (upgrades)
 - `docs/packs.md`: the `pack.toml` reference (practice, subjects, roles, data classes, grants, members, portal)
@@ -157,21 +158,26 @@ is abandoned. A role on work only limits who may be picked; agents never sign (`
 
 ## 7. Where it lives
 
-- In this repository, `packs/<name>/`, when it is an example or demo that ships. Otherwise in a directory or
-  repository of its own, set up with `--pack <path>`; its `base` is still found in `packs/`. Avoid pointing
-  `NOVA_PACKS` at the overlay's directory: it replaces `packs/` for the base's lookup too, so the base is not
-  found ("no practice pack at accounting-office") unless it is there as well.
-- A Nova install records the overlay's absolute directory when it is set up and reads it from there on every start. Set it up
-  from the path where the overlay will stay, not from a worktree or scratch copy you will delete.
+- Normally in a repository of its own (a client's), set up with `--pack <path>`, or found by name when the directory
+  holding it is in `NOVA_OVERLAYS` (a path list; set, it replaces `overlays/` here). Its `base` is still found in
+  `packs/`. Avoid pointing `NOVA_PACKS` at the overlay's directory: it replaces `packs/` for the base's lookup too, so
+  the base is not found ("no practice pack at accounting-office") unless it is there as well.
+- In this repository, `overlays/<name>/`, only when it is an example or demo that ships. Never in `packs/`: a pack
+  that names a `base` is refused there, and one without a `base` is refused in an overlay directory. A name found in
+  both places is refused too, so give a client's overlay a name no shipped pack or example has.
+- A Nova install records the overlay's absolute directory when it is set up and reads it from there on every start;
+  if that directory has gone it looks the overlay up again by name (`NOVA_OVERLAYS`), and runs it only if its files are
+  the ones put into force. Set it up from the path where the overlay will stay, not from a worktree or scratch copy
+  you will delete.
 - An overlay's digest covers its base's files too. A change to either one shows in `pack status` on a running Nova install,
   and takes `pack review` by one policy owner and `pack upgrade` by another.
 
-## 8. Shipping it in packs/
+## 8. Shipping it here, as an example or demo (`overlays/`)
 
-- Docs: add a row to the pack table in `docs/customizing.md` §2, and name it on the `packs/` line under "## Layout" in
+- Docs: add a row to the overlay table in `docs/customizing.md` §2, and name it on the `overlays/` line under "## Layout" in
   `README.md`. If it is a demo people should run, add its line to "Try another practice" in
   `docs/getting-started.md`.
-- Tests: every file under `packs/*` is picked up by `tests/test_bpmn.py`, `tests/test_view_editor.py`,
+- Tests: every file under `packs/*` and `overlays/*` is picked up by `tests/test_bpmn.py`, `tests/test_view_editor.py`,
   `tests/test_type_language.py` and the lifecycle test in `tests/test_rules.py`. The two shipped-type tests
   (`test_every_shipped_type_has_a_key_no_other_shipped_type_has` and
   `test_every_shipped_type_fits_its_workflow_and_lists_only_values_a_record_can_be_in`) read an overlay with its base,
@@ -203,7 +209,7 @@ agents once, verifies the track and drops the database. Run it from the checkout
 agents run on Nova's default model, the local Ollama one, so read what they answered in its output; with
 `NOVA_DEFAULT_MODEL=standin` it is a quicker check of the files alone.
 
-If the overlay ships in `packs/`, also run the full suite, since the shipped-files tests read it:
+If the overlay ships in `overlays/`, also run the full suite, since the shipped-files tests read it:
 
 ```sh
 NOVA_TEST_MONGO_TMPFS=1 NOVA_TEST_SLOTS=1 scripts/test-parallel.sh

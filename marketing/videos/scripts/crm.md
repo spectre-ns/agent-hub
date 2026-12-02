@@ -2,7 +2,7 @@
 
 - slug: crm
 - length: 310 s by the build's own count (tools/sentences.py: words / 2.5 + 0.3 s a sentence, with its pauses; the words alone about 270 s); the clean loose rehearsal of 2026-11-30 ran 397 s, 82 s of it page loads on a loaded machine (each scene within about 1 s of its plan without them); scene 9's signing has since gone into a cut, and its own clean rehearsal ran 33 s (from 53)
-- pack: tidewater-crm (the overlay in packs/tidewater-crm: accounting-office with the crm module; Tidewater Chartered Professional Accountants and its relationships demo)
+- pack: tidewater-crm (the overlay in overlays/tidewater-crm: accounting-office with the crm module; Tidewater Chartered Professional Accountants and its relationships demo)
 - audience: partners and office managers at a small accounting firm who keep enquiries in a shared inbox and type a new client in again by hand
 - promise: nothing between a first question and a client waits on someone finding the time: the portal files the enquiry, an agent reads it and drafts a reply, a named person answers and decides, consent is checked before the reply is queued, and Won opens the client and its engagement, with nothing typed twice, for a partner to accept and sign.
 - story: STORY.md, video 8, first half. The walk is an enquiry (crm-enquiry) from New to Won, and what Won opens, the client and its engagement, up to a partner's signed acceptance (engagement: Waiting for a partner to accept it, to Writing the letter, and no further). The follow-ups and consent are the second half: scripts/crm-followups.md.
@@ -36,7 +36,7 @@
   - [Automation] "Automations, written into the move" on the box "Email the reply" under "Send the reply by email"
 - narration: "Here's the same job in Nova, at Tidewater, an accounting firm in Nova Scotia. An enquiry is a workflow you can read: five stages, from New to Won. An agent reads each one first. People answer, and decide. And every move carries its own automations... written right here, in plain words."
 - backed by:
-  - an accounting firm in Nova Scotia: packs/accounting-office/pack.toml `[practice]` (`name = "Tidewater Chartered Professional Accountants"`, `jurisdiction = "Nova Scotia, Canada"`); packs/tidewater-crm/pack.toml (`base = "accounting-office"`, `modules = ["crm"]`)
+  - an accounting firm in Nova Scotia: packs/accounting-office/pack.toml `[practice]` (`name = "Tidewater Chartered Professional Accountants"`, `jurisdiction = "Nova Scotia, Canada"`); overlays/tidewater-crm/pack.toml (`base = "accounting-office"`, `modules = ["crm"]`)
   - five stages, from New to Won: modules/crm/workflows/crm-enquiry.toml states `new`, `to-answer`, `contacted`, `qualified`, `won` (its two side states, `not-sent` and `lost`, are drawn too and are not on this walk's path)
   - an agent reads each one first: state `new`, work `read` (`role = "enquiry-reader"`, `skill = "crm-enquiry-read"`); the page marks it AI and lists it under "Agents may do" (nova/web/server.py `page_workflow`)
   - people answer, and decide: works `reply`, `answer`, `qualify` and `win` are `persons_only = true`, role relationship-manager
@@ -57,7 +57,7 @@
 - backed by:
   - he asks on the firm's portal, without signing in: modules/crm/module.toml `[portal.asks.enquiry]` ("Ask about our services"; its fields, and `done`, the words of the Sent page); nova/portal.py `Portal.ask`; docs/portal.md "What anyone may ask"; tests/test_crm.py `test_the_portal_s_pages_offer_the_enquiry_form_and_send_it`
   - what the firm may email him: the ask's consent field (label "What we may email you", choices `implied = "Only a reply to this"`, `express = "A reply, and the practice's news (you can stop it at any time)"`, and its own help); only those two may be picked: tests/test_crm.py `test_the_portal_s_enquiry_form_files_an_enquiry_with_their_consent_once_its_member_may`
-  - the footer under the form is the overlay's own privacy line (packs/tidewater-crm/pack.toml `[portal] privacy`), so it may show
+  - the footer under the form is the overlay's own privacy line (overlays/tidewater-crm/pack.toml `[portal] privacy`), so it may show
 
 ## Scene 4: New: filed, and already moving
 
@@ -98,7 +98,7 @@
   - they read in words: Enquiry.toml `service` (`choices_from = "crm-services"`) and the labels of `kind` and `urgency`; tests/test_crm.py `test_what_an_enquiry_is_about_is_said_in_words_wherever_it_shows`
   - it can't promise a price or a date: modules/crm/pack.py `guard_enquiry_read`, in `GUARDS` (a draft that names a price, a date, a day or a time, promises an outcome, or says something was sent is refused); tests/test_crm.py `test_a_draft_reply_promising_a_price_a_date_or_an_outcome_or_saying_it_was_sent_is_refused`
   - it can't send a thing: modules/crm/module.toml role enquiry-reader ("Reads; writes nothing, sends nothing") and `[grants.enquiry-reader]` (read only); the step that sends is a person's (`persons_only = true`); tests/test_crm.py `test_the_guard_refuses_an_agent_s_reading_and_the_agent_never_decides_lost_or_won`
-  - the firm's own model, in Canada: packs/tidewater-crm/pack.toml `[models] hosted = []` ("every agent works on the firm's own model, in Canada, and a profile naming a model off the premises is refused"); the sidebar's line: nova/web/server.py `_residency_line`; tests/test_crm.py `test_tidewater_crm_s_hub_says_its_data_stays_in_canada`
+  - the firm's own model, in Canada: overlays/tidewater-crm/pack.toml `[models] hosted = []` ("every agent works on the firm's own model, in Canada, and a profile naming a model off the premises is refused"); the sidebar's line: nova/web/server.py `_residency_line`; tests/test_crm.py `test_tidewater_crm_s_hub_says_its_data_stays_in_canada`
   - that's all it may do (the callout: suggestions only): Enquiry.toml (`by = "workflow"` on kind, urgency, spam, spam_reason, match: "a suggestion only"); the reply step reads the draft and a person changes it (`review_of = "read"`)
 
 ## Scene 6: To answer: Anne owns it, and replies

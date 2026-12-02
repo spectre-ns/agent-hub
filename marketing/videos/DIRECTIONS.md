@@ -213,7 +213,7 @@ element off screen is scrolled to first (0.9 s more).
     takes. `{at = 2, inset = {pdf = "exact=SOP-240 Line clearance.pdf"}}`
   - `file`: a text file of the repository, its lines in a window; `lit` lights each line that starts (after its
     indent) with one of its entries, and a file longer than the window is shown from just above them.
-    `{at = 2, inset = {file = "packs/ironbound/pack.toml", lit = ["base =", "modules ="]}}`
+    `{at = 2, inset = {file = "overlays/ironbound/pack.toml", lit = ["base =", "modules ="]}}`
   - A callout boxes a part of it with an `inset=` target: a line of the file, or the line (or one paragraph's lines)
     of the PDF's page holding the words. `{at = 3, box = 1, on = "inset=A printed copy is not controlled"}`. A PDF's
     small print stays small: a footer is a few pixels high in the picture, and nothing enlarges it, so let the label

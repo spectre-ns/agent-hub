@@ -34,7 +34,7 @@
 - callouts:
 - narration: "Here's the same job in Nova. The wiki and document control live in one place... so a page is never retyped to be controlled. A workflow carries it across."
 - backed by:
-  - one hub: packs/ironbound/pack.toml (`base = "medical-device"`, which builds on dms; `modules = ["wiki", "wiki-sop"]`); the sidebar's Controlled documents and Wiki pages are the modules' `shortcuts` (modules/dms/module.toml, modules/wiki/module.toml)
+  - one hub: overlays/ironbound/pack.toml (`base = "medical-device"`, which builds on dms; `modules = ["wiki", "wiki-sop"]`); the sidebar's Controlled documents and Wiki pages are the modules' `shortcuts` (modules/dms/module.toml, modules/wiki/module.toml)
   - never retyped: modules/wiki-sop/module.toml lines 1-4 (a fixed copy of the page, a PDF, is filed in document control as a new draft); modules/wiki-sop/pack.py `file_page`
   - a workflow carries it: modules/wiki-sop/workflows/wiki-sop-file.toml; modules/dms/workflows/dms-review.toml; modules/dms/workflows/dms-training.toml
   - the page as it stands, checked and signed: the first half's moves, made before the scene (scripts/wiki.md, scenes 3 to 7)
@@ -71,7 +71,7 @@
 - backed by:
   - the page is right, checked and signed: WikiPage.toml field `checked` ("Last checked") and `[[signature]]` "I have checked this page is current", from the check made before scene 2 (wiki-check.toml)
   - still a wiki page: modules/wiki/module.toml lines 4-5 ("Nothing in the wiki is controlled"); modules/wiki-sop/module.toml lines 1-2 ("when the practice wants what a page says to be approved, released and signed"); that this how-to now has to be controlled is the story's premise
-  - a document author gets the button: modules/wiki-sop/workflows/wiki-sop-file.toml (`starters = ["document-author"]`); nova/web/records_pages.py `start_buttons`; Kayla holds document-author, Ken and Omar do not (packs/ironbound/pack.toml `[[members]]`)
+  - a document author gets the button: modules/wiki-sop/workflows/wiki-sop-file.toml (`starters = ["document-author"]`); nova/web/records_pages.py `start_buttons`; Kayla holds document-author, Ken and Omar do not (overlays/ironbound/pack.toml `[[members]]`)
   - a number and nothing else: wiki-sop-file.toml (`[[input]]` "Document number", required; "Title": "leave it empty to use the page's title")
   - the hub files a PDF of the page as it stands: wiki-sop-file.toml `[[start.do]]` "File a PDF of the page in document control"; modules/wiki-sop/pack.py `file_page` (renders the page's text at its version, attaches it to a new Document in its first state, a draft, and refuses a number "already the number of a document in use")
   - the draft is hers, in her work, with a due date: `file_page` (`owner` is whoever started it); modules/dms/workflows/dms-review.toml work "Write the revision and send it for review" (`assign_to = "{{record.owner}}"`, `due = "14d"`, `escalate_to = "document-controller"`)
@@ -112,8 +112,8 @@
 - narration: "One thing a wiki page never says: who has to read it. A procedure does. So Kayla names them: production, and quality. Then she sends it for review... to a named document controller. From here the draft is locked: what Omar reads is what he'll approve."
 - backed by:
   - a procedure says who must read it: modules/dms/types/Document.toml field `trainees` ("Who must read it": roles and people; "each active person among them is asked to read every revision once it is in force"); modules/wiki/types/WikiPage.toml has no such field
-  - production, and quality: the roles production (Ken Boudreau) and quality-manager (Kayla Doucet, Omar Haddad): packs/ironbound/pack.toml `[[members]]`
-  - sent to a named document controller: Document.toml transition "Send for review"; dms-review.toml edge "Send for review" and work "Approve the document for use" (`role = "document-controller"`, `due = "3d"`); the picker: nova/web/server.py `_assign_selects`; Omar is the one document controller (packs/ironbound/pack.toml)
+  - production, and quality: the roles production (Ken Boudreau) and quality-manager (Kayla Doucet, Omar Haddad): overlays/ironbound/pack.toml `[[members]]`
+  - sent to a named document controller: Document.toml transition "Send for review"; dms-review.toml edge "Send for review" and work "Approve the document for use" (`role = "document-controller"`, `due = "3d"`); the picker: nova/web/server.py `_assign_selects`; Omar is the one document controller (overlays/ironbound/pack.toml)
   - locked, so what is reviewed is what is approved: Document.toml (`locked = ["in-review", "approved", "retiring", "obsolete"]`, "what was reviewed is what gets approved"); the page's line: nova/web/records_pages.py
 
 ## Scene 7: Approved

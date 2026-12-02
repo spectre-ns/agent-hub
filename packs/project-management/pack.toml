@@ -4,7 +4,7 @@
 # people who keep them, the directors who own the practice's procedures, and the way a new client is set up. The work
 # itself (projects, epics, stories, bugs, sprints and releases) is the projects module's, and an organisation adds
 # the rest it runs (a wiki, document control, a client directory) as modules in its own overlay: this shared pack names
-# none, as every shared pack, so each organisation chooses. packs/openteams is the overlay that shows how.
+# none, as every shared pack, so each organisation chooses. overlays/openteams is the overlay that shows how.
 #
 # Fictional: Fieldstone Digital, its people and its clients are made up. An overlay names its own organisation and
 # people. What the pack's demo makes (a client engagement, an internal platform and a community release, as projects

@@ -99,7 +99,7 @@ The same core runs other kinds of practice. Each Nova install has its own databa
 second one both:
 
 ```sh
-# a clinic with document control, quality, a wiki and stock (an overlay: see the customization guide)
+# a clinic with document control, quality, a wiki and stock (an overlay, in overlays/: see the customization guide)
 NOVA_DATABASE_NAME=harbourview nova --state state-harbourview init --pack harbourview --demo
 
 # an accounting office: personal tax, bookkeeping, corporate year-end, GST/HST and payroll

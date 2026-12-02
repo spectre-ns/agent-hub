@@ -225,7 +225,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         self.track = Track(self.db, hub_secret(self.state_dir), anchors)
         self.authz: Authorizer = authorizer or LocalAuthorizer(self.db)
         self.records: RecordStore = records or LocalRecordStore(self.db)
-        pack_name = pack if pack is not None else self.db.get_setting("pack")
+        pack_name = pack if pack is not None else self._pack_path()
         self.pack: packmod.Pack | None = None
         if isinstance(pack_name, packmod.Pack):
             self.pack = pack_name
@@ -310,6 +310,21 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self.db.set_setting("pack_config", out)
         return out
 
+    def _pack_path(self) -> str | None:
+        """Where the installed practice pack is: the directory it was installed from, or, when that is gone (an overlay
+        moved out of the repository, a checkout elsewhere), the pack of that name as ``packmod.find`` finds it now,
+        remembered. Only the place is looked up again: what the files say is still held to the digest put into force,
+        so a different pack of the same name is a change on disk that waits for review, never taken as the same."""
+        stored = self.db.get_setting("pack")
+        if not stored or not isinstance(stored, str) or (Path(stored) / "pack.toml").exists():
+            return stored
+        try:
+            found = str(packmod.find(Path(stored).name))
+        except (FileNotFoundError, ValueError):
+            return stored  # loading it names what is wrong
+        self.db.set_setting("pack", found)
+        return found
+
     def _pack_in_force(self) -> dict | None:
         """The practice pack as it was installed or last upgraded, from the signed track: digest and pack.py."""
         rows = self.track.trusted({"action": {"$in": ["practice.installed", "practice.upgraded"]}},
@@ -382,7 +397,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if actor.get("kind") != "person":
             raise Denied("the practice pack is reviewed by a person, never an agent")
         self.require(actor, "policy_owner", "practice:main", "review the practice pack")
-        p = packmod.load(self.db.get_setting("pack"), run_code=False)
+        p = packmod.load(self._pack_path(), run_code=False)
         data = {"pack": p.id, "version": p.version, "digest": p.digest, "pack_py_sha256": p.module_sha256}
         with self.db:
             self.track.append(actor, "practice.code_approved", f"practice:{p.practice.get('id', p.id)}", data=data,
@@ -398,7 +413,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if actor.get("kind") != "person":
             raise Denied("the practice pack is upgraded by a person")
         self.require(actor, "policy_owner", "practice:main", "upgrade the practice pack")
-        p = packmod.load(self.db.get_setting("pack"), run_code=False)
+        p = packmod.load(self._pack_path(), run_code=False)
         if p.digest == (self._pack_in_force() or {}).get("digest"):
             raise Invalid("the practice pack on disk is the one in force")
         if not [r for r in self.pack_reviewers(p.digest) if r != actor["id"]]:

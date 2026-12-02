@@ -1097,7 +1097,7 @@ def test_a_device_s_page_opens_its_own_record_where_its_design_transfer_and_its_
 # ----------------------------------------------------------------------------------------------- an overlay on it
 @pytest.fixture
 def ironbound(monkeypatch):
-    """Ironbound Medical Devices (packs/ironbound): the pack in New Jersey, with the company wiki and wiki-sop."""
+    """Ironbound Medical Devices (overlays/ironbound): the pack in New Jersey, with the company wiki and wiki-sop."""
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
     return snapshot_hub("ironbound", "ironbound", lambda h: h.install("ironbound", demo=True))
 
@@ -1135,7 +1135,7 @@ def test_the_company_s_wiki_agent_answers_a_person_who_mentions_it_on_a_page_and
     from nova.web.server import App
     hub = ironbound
     base = tomllib.loads((Path(__file__).parent.parent / "packs" / PACK / "pack.toml").read_text())["members"]
-    mine = tomllib.loads((Path(__file__).parent.parent / "packs" / "ironbound" / "pack.toml").read_text())["members"]
+    mine = tomllib.loads((Path(__file__).parent.parent / "overlays" / "ironbound" / "pack.toml").read_text())["members"]
     assert mine[:-1] == base and mine[-1]["id"] == "wiki-agent" and "model" not in mine[-1]["profile"]
     agent = hub.member("wiki-agent")
     assert (agent["kind"], agent["status"], agent["sponsor"], hub.roles_of("wiki-agent")) == (

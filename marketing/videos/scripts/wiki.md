@@ -35,9 +35,9 @@
 - callouts:
 - narration: "Here's a wiki that lives inside Nova. Anyone can write on a page. An agent answers questions from it. And when a page falls behind, a workflow gets it checked... by a named person, who signs."
 - backed by:
-  - a wiki inside the hub: packs/ironbound/pack.toml (`modules = ["wiki", "wiki-sop"]`); modules/wiki/views/wiki-home.toml ("Spaces and pages", "Pages waiting for a check")
+  - a wiki inside the hub: overlays/ironbound/pack.toml (`modules = ["wiki", "wiki-sop"]`); modules/wiki/views/wiki-home.toml ("Spaces and pages", "Pages waiting for a check")
   - anyone can write on a page: packs/medical-device/pack.py `_wiki()` (every active person is given wiki-editor); modules/wiki/module.toml `[grants.wiki-editor]` (`write = ["wiki"]`); modules/wiki/types/WikiPage.toml (`layout = "page"`; the Page field's `live = true`)
-  - an agent answers questions from it: packs/ironbound/pack.toml member `wiki-agent` ("answers a person who mentions it in a comment on a wiki page, from what the page says"); the line under the box: nova/web/live_pages.py ("an agent answers here (… may read this page)")
+  - an agent answers questions from it: overlays/ironbound/pack.toml member `wiki-agent` ("answers a person who mentions it in a comment on a wiki page, from what the page says"); the line under the box: nova/web/live_pages.py ("an agent answers here (… may read this page)")
   - a workflow gets it checked: modules/wiki/types/WikiPage.toml (transition "Flag as out of date"; `workflow = { id = "wiki-check", when = "record.status == 'needs-check'" }`); modules/wiki/workflows/wiki-check.toml
   - by a named person, who signs: wiki-check.toml work "Check the page is current" (`kind = "gate"`, `role = "wiki-owner"`, `signer = "person"`); nova/web/server.py `_assign_selects` ("It goes to this person, not to everyone who holds …")
 
@@ -52,7 +52,7 @@
 - callouts:
 - narration: "Ken runs the line, and this page is how it clears a bench. He has a question... so he asks the wiki agent, right on the page."
 - backed by:
-  - Ken asks on the page: packs/ironbound/pack.toml lines 18-21 and member `wiki-agent`; nova/mentions.py `Mentions.answerers`; the mention list: nova/web/live_pages.py
+  - Ken asks on the page: overlays/ironbound/pack.toml lines 18-21 and member `wiki-agent`; nova/mentions.py `Mentions.answerers`; the mention list: nova/web/live_pages.py
   - the question is the earlier script's, which the real model answered from step 4 of the page (out/v3/wiki/walk.md)
 
 ## Scene 4: It answers from the page
@@ -70,7 +70,7 @@
 - backed by:
   - the agent answers in the thread: nova/mentions.py `Mentions.reply`; nova/agents/runner.py `AgentRunner.answer_mention`
   - from what the page says: nova/mentions.py `Mentions.context` (it is given the record and the thread, read again as itself); nova/models.py `REPLY_SYSTEM` ("Never invent facts that are not in the context"; "You only reply. You change no record, you never sign")
-  - it reads the wiki and nothing else: its one role is wiki-reader (packs/ironbound/pack.toml), whose grant is `read = ["wiki"]` (modules/wiki/module.toml `[grants.wiki-reader]`); tests/test_medical_device.py `test_the_company_s_wiki_agent_answers_a_person_who_mentions_it_on_a_page_and_reads_nothing_else`
+  - it reads the wiki and nothing else: its one role is wiki-reader (overlays/ironbound/pack.toml), whose grant is `read = ["wiki"]` (modules/wiki/module.toml `[grants.wiki-reader]`); tests/test_medical_device.py `test_the_company_s_wiki_agent_answers_a_person_who_mentions_it_on_a_page_and_reads_nothing_else`
   - only as good as the page: the same context; the page as installed names only the flow calibrator (packs/medical-device/pack.py `_wiki()`)
   - on the stand-in model the reply is the runner's own "I can't answer this" line; the final recording uses the real model, and the script never quotes it
 
@@ -180,7 +180,7 @@
 - page: Settings → Practice (/settings/practice), at "Who the practice is"
 - shots:
   1. "Who the practice is": Kind medical device; Pack "ironbound: a custom overlay on the medical-device pack, version 4".
-  2. An inset at the right shows the company's own pack file, packs/ironbound/pack.toml, from its first line ("A custom overlay: it changes only what it says here"), with two lines lit: `base = "medical-device"` and `modules = ["wiki", "wiki-sop"]`. It stays up while the narration says the shared pack didn't change.
+  2. An inset at the right shows the company's own pack file, overlays/ironbound/pack.toml, from its first line ("A custom overlay: it changes only what it says here"), with two lines lit: `base = "medical-device"` and `modules = ["wiki", "wiki-sop"]`. It stays up while the narration says the shared pack didn't change.
   3. On the last sentence the inset goes. Below, "Its modules, and why each is here": Document control, Quality, Inventory and Product lifecycle, "the medical-device pack builds on it"; Wiki, "the ironbound overlay adds it; Wiki to SOP builds on it"; Wiki to SOP, "the ironbound overlay adds it".
 - callouts:
   - [Rule] "An overlay on the shared pack" on the Pack line, "a custom overlay on the medical-device pack"
@@ -188,8 +188,8 @@
 - narration: "One more thing. The medical device pack doesn't come with a wiki. This company added it, in its own pack file... and the shared pack didn't change for anyone else. One core, a pack, and modules on top."
 - backed by:
   - the medical device pack doesn't come with a wiki: packs/medical-device/pack.toml (`requires = ["dms>=9", "qms>=9", "inventory>=12", "plm>=9"]`: no wiki); its demo writes the wiki pages only where the WikiPage type is installed (packs/medical-device/pack.py `_wiki()`: `if not hub.record_type("WikiPage"): return`)
-  - this company added it, in its own pack file: packs/ironbound/pack.toml (`base = "medical-device"`, `modules = ["wiki", "wiki-sop"]`); shown by nova/web/server.py `page_practice` ("Its modules, and why each is here", from nova/pack.py `module_reasons`) and `_pack_facts` ("a custom overlay on the medical-device pack"); tests/test_medical_device.py `test_the_practice_says_it_is_an_overlay_on_its_pack_and_why_each_module_is_here`
-  - the shared pack didn't change: packs/ironbound/pack.toml lines 1-4 ("A custom overlay: it changes only what it says here"); docs/customizing.md, "2. Your own practice on a shipped pack: an overlay"
+  - this company added it, in its own pack file: overlays/ironbound/pack.toml (`base = "medical-device"`, `modules = ["wiki", "wiki-sop"]`); shown by nova/web/server.py `page_practice` ("Its modules, and why each is here", from nova/pack.py `module_reasons`) and `_pack_facts` ("a custom overlay on the medical-device pack"); tests/test_medical_device.py `test_the_practice_says_it_is_an_overlay_on_its_pack_and_why_each_module_is_here`
+  - the shared pack didn't change: overlays/ironbound/pack.toml lines 1-4 ("A custom overlay: it changes only what it says here"); docs/customizing.md, "2. Your own practice on a shipped pack: an overlay"
   - one core, a pack, modules on top: docs/customizing.md, sections 2 and "5. A capability any practice can install: a module"; modules/wiki/module.toml and modules/wiki-sop/module.toml (an overlay module "knows nothing about any one practice")
 
 ## Scene 11: Close

@@ -25,7 +25,7 @@ nothing about any one business. Read these before writing anything:
 |---|---|
 | Any kind of practice could use it (documents, quality, stock, a wiki, a CRM, projects) | a module |
 | Only one kind of business (anything clinical, a T1 return) | it belongs in that pack (`packs/<pack>`) |
-| One client's choices of modules and people | an overlay (the `add-overlay` skill; `base = "<pack>"`, e.g. `packs/harbourview`) |
+| One client's choices of modules and people | an overlay (the `add-overlay` skill; `base = "<pack>"`, e.g. `overlays/harbourview`) |
 | Something the core cannot do yet | add it to the core as something any practice could use, then the module |
 
 If the core needs a change, it must stay neutral: `test_the_core_names_no_pack_type` in
@@ -169,7 +169,7 @@ entry in `pack.py`. Workflow versions already running keep running as they were.
 
 ## 8. Wire it in
 
-- To show it in the demo: add it to `modules = [...]` in `packs/harbourview/pack.toml` (a module's requirements
+- To show it in the demo: add it to `modules = [...]` in `overlays/harbourview/pack.toml` (a module's requirements
   before it), and to the list `test_a_custom_overlay_is_its_base_with_its_own_modules_and_changes` in
   `tests/test_rules.py` asserts for it. Shared packs (`general-practice`, `accounting-office`) stay module-free.
 - `README.md`: a bullet under "## Modules" (what it keeps, who does what, what is signed, what it needs) and its id

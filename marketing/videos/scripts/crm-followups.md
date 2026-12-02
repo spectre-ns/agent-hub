@@ -2,7 +2,7 @@
 
 - slug: crm-followups
 - length: 183 s (3:03) on the timeline (tools/sentences.py, the voice's own timing: Kokoro af_heart, pace 1.5, holds included), well under 6:00
-- pack: tidewater-crm (the overlay in packs/tidewater-crm: accounting-office with the crm module; Tidewater Chartered Professional Accountants and its relationships demo)
+- pack: tidewater-crm (the overlay in overlays/tidewater-crm: accounting-office with the crm module; Tidewater Chartered Professional Accountants and its relationships demo)
 - audience: partners and office managers at a small accounting firm who keep follow-ups in a spreadsheet, and worry about Canada's anti-spam law
 - promise: nothing about keeping in touch depends on someone remembering: a follow-up comes round on its date with a draft ready, a named person sends it, no marketing email is queued without consent, a refusal comes straight back to a person with the reason, and a consent about to lapse is flagged while there is time to renew it.
 - story: STORY.md, video 8, second half. The walk is a follow-up (crm-follow-up, brought round by crm-follow-up-due) from Logged to sent and Logged again; a second one the hub refuses, from Not sent to Logged; and a lapsing consent (crm-consent-expiry) from To renew to Renewed. The first half, an enquiry to a client, is scripts/crm.md.
@@ -36,7 +36,7 @@
   - [Rule] "No consent: it comes back, not sent" on the Not sent state box
 - narration: "This is Tidewater, an accounting firm in Nova Scotia, on Nova. Keeping in touch is a workflow here too. A follow-up waits for its date. An agent drafts it. And a person sends it... if Nova agrees they may be written to."
 - backed by:
-  - an accounting firm in Nova Scotia: packs/accounting-office/pack.toml `[practice]` (`name = "Tidewater Chartered Professional Accountants"`, `jurisdiction = "Nova Scotia, Canada"`); packs/tidewater-crm/pack.toml (`base = "accounting-office"`, `modules = ["crm"]`)
+  - an accounting firm in Nova Scotia: packs/accounting-office/pack.toml `[practice]` (`name = "Tidewater Chartered Professional Accountants"`, `jurisdiction = "Nova Scotia, Canada"`); overlays/tidewater-crm/pack.toml (`base = "accounting-office"`, `modules = ["crm"]`)
   - a workflow here too: modules/crm/workflows/crm-follow-up.toml (states `logged`, `follow-up`, `to-send`, `not-sent`); docs/workflows.md "States and edges"
   - a follow-up waits for its date: state `logged`, work `due` (`kind = "wait"`, "Wait for the follow-up date")
   - an agent drafts it: state `follow-up`, work `draft` (`role = "follow-up-drafter"`, `skill = "crm-follow-up-draft"`); the page marks it AI and lists it under "Agents may do" (nova/web/server.py `page_workflow`)

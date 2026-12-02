@@ -959,7 +959,7 @@ def test_it_holds_no_health_information_and_names_no_practice():
         assert word not in text, word
     # optional: no shared pack installs it by default (a custom overlay names the modules its own practice runs)
     import tomllib
-    for p in (ROOT / "packs").rglob("pack.toml"):
+    for p in [*(ROOT / "packs").rglob("pack.toml"), *(ROOT / "overlays").rglob("pack.toml")]:
         doc = tomllib.loads(p.read_text())
         assert doc.get("base") or "crm" not in doc.get("modules", []), p
 
@@ -1006,9 +1006,9 @@ def test_tidewater_crm_says_what_is_true_of_it_on_its_portal_and_beside_its_hub(
     for those two lines."""
     import tomllib
     from nova.pack import load
-    base, mine = load(str(ROOT / "packs" / "accounting-office")), load(str(ROOT / "packs" / "tidewater-crm"))
+    base, mine = load(str(ROOT / "packs" / "accounting-office")), load(str(ROOT / "overlays" / "tidewater-crm"))
     assert mine.version == base.version and (mine.models or {}).get("hosted", []) == []
-    text = (ROOT / "packs" / "tidewater-crm" / "pack.toml").read_text()
+    text = (ROOT / "overlays" / "tidewater-crm" / "pack.toml").read_text()
     for name in ("Anthropic", "Claude", "OpenAI", "Google", "Microsoft", "Amazon", "AWS"):
         assert name not in text, name
     privacy = mine.portal["privacy"]
@@ -1034,7 +1034,7 @@ def test_tidewater_crm_s_hub_says_its_data_stays_in_canada():
     from nova.web.server import App
     for name, says, not_said in (("tidewater-crm", "data stays in Canada", "worked on by"),
                                  ("accounting-office", "some values are worked on by", "data stays in")):
-        pack = load(str(ROOT / "packs" / name))
+        pack = load(str(ROOT / ("overlays" if name == "tidewater-crm" else "packs") / name))
         app = App.__new__(App)  # the line is the pack's: no hub is needed to say it
         app.hub = SimpleNamespace(pack=pack)
         line = app._residency_line(pack.practice)

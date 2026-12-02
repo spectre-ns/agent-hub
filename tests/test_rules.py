@@ -6714,8 +6714,9 @@ def test_every_shipped_type_fits_its_workflow_and_lists_only_values_a_record_can
     from nova.catalog import lifecycle_fit
     from nova.workflows import parse
     types, flows = [], {}  # each type with the workflows read beside it; every workflow shipped, by id
-    for part in sorted(d for top in (packmod.PACKS_DIR, packmod.MODULES_DIR) for d in top.iterdir() if d.is_dir()):
-        if part.parent == packmod.PACKS_DIR:
+    for part in sorted(d for top in (packmod.PACKS_DIR, *packmod.OVERLAYS_DIRS, packmod.MODULES_DIR)
+                       for d in top.iterdir() if d.is_dir()):
+        if part.parent != packmod.MODULES_DIR:
             p = packmod.load(str(part), run_code=False)
             type_src, flow_src = p.type_sources, list(p.workflow_sources.values())
         else:

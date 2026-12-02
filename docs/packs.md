@@ -18,7 +18,8 @@ lib/*.py           optional, with pack.py: more of its code, a module a file
 ```
 
 Install a pack with `nova init --pack <name or path>`. Packs are looked up in `packs/`, or in
-`$NOVA_PACKS`.
+`$NOVA_PACKS`; an overlay (a pack that names a `base`) is not kept there but among the overlays (`overlays/`, or
+`$NOVA_OVERLAYS`) or in a repository of its own, given by path.
 
 ## pack.toml
 

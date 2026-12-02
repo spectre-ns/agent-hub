@@ -169,7 +169,7 @@ prep = [{goto = "/settings/practice"}, {scroll = "row=Pack"}]
 steps = [
   {at = 2, box = 1, on = "row=Pack"},
   {at = 3, unbox = "all"},
-  {at = 3, inset = {file = "packs/ironbound/pack.toml", lit = ["base =", "modules ="]}},
+  {at = 3, inset = {file = "overlays/ironbound/pack.toml", lit = ["base =", "modules ="]}},
   {at = 5, inset = false},
   {at = 5, scroll = "css=#practice-modules"},
   {at = 5, box = 2, on = "css=#practice-modules"},

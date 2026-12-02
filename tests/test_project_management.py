@@ -97,7 +97,7 @@ def test_the_project_module_installs_on_it_beside_its_own_roles(monkeypatch):
 
 # ------------------------------------------------------------------------------------------------ the overlay
 def test_the_overlay_is_the_pack_with_the_modules_its_company_runs_and_its_own_name():
-    p = packmod.load(str(ROOT / "packs" / OVERLAY))
+    p = packmod.load(str(ROOT / "overlays" / OVERLAY))
     base = packmod.load(str(ROOT / "packs" / BASE))
     assert [m.id for m in p.modules] == ["projects", "wiki", "dms", "crm"]
     assert p.id == BASE and p.version == base.version  # the base's: an upgrade of it is what ships new versions
@@ -111,7 +111,7 @@ def test_the_overlay_is_the_pack_with_the_modules_its_company_runs_and_its_own_n
     assert all(a["sponsor"] in {m["id"] for m in people} and "model" not in a["profile"] for a in agents)  # default model
     assert only_project_roles(agents)
     assert len({m["id"] for m in p.members}) == len(p.members)
-    assert not (ROOT / "packs" / OVERLAY / "pack.py").exists()  # an overlay brings no code
+    assert not (ROOT / "overlays" / OVERLAY / "pack.py").exists()  # an overlay brings no code
 
 
 def only_project_roles(agents):
@@ -124,7 +124,7 @@ def only_project_roles(agents):
 def test_the_overlay_says_nothing_but_its_name_of_the_company():
     """It will be shown to the company: its files name it and nothing of what it makes or sells, and say nothing against
     anyone."""
-    text = " ".join((p.read_text() for p in (ROOT / "packs" / OVERLAY).rglob("*") if p.is_file())).lower()
+    text = " ".join((p.read_text() for p in (ROOT / "overlays" / OVERLAY).rglob("*") if p.is_file())).lower()
     for word in ("collab", "competitor", "worse", "unlike", "instead of", "replace openteams", "problem with"):
         assert word not in text, word
 
@@ -132,7 +132,7 @@ def test_the_overlay_says_nothing_but_its_name_of_the_company():
 def test_the_overlay_makes_no_claim_about_where_its_data_stays(team, shop):
     """Nothing has been checked of the company's data, so its sidebar and settings name no jurisdiction and no
     residency; the base pack's placeholder organisation keeps its own."""
-    p = packmod.load(str(ROOT / "packs" / OVERLAY)).practice
+    p = packmod.load(str(ROOT / "overlays" / OVERLAY)).practice
     assert not p.get("data_residency") and not p.get("jurisdiction")
     app = App(team, dev=False)
     req = {"me": team.member("jacob"), "query": {}, "path": "/"}

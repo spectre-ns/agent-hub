@@ -89,7 +89,7 @@ change them, from least effort to most:
 An overlay is a few lines:
 
 ```toml
-# packs/northside/pack.toml
+# northside/pack.toml, in your own repository (overlays/ here holds examples)
 base = "general-practice"            # the pack it builds on: any pack in packs/
 modules = ["wiki", "crm"]
 
@@ -770,8 +770,9 @@ nova/          the core: hub, engine, workflows, blocks, sandbox, backends, trac
   agents/runner.py    an agent's loop: inbox → context → model → answer (or escalate)
   integrations/       Keycloak; Collabora (discovery, proof keys, blank documents) and its WOPI host
 packs/                practice packs (general-practice, accounting-office, medical-device, project-management): roles,
-                      data classes, grants, members, workflows, skills, blocks, stand-in answers; and overlays on them
-                      (harbourview, ironbound, openteams)
+                      data classes, grants, members, workflows, skills, blocks, stand-in answers
+overlays/             examples and demos of custom overlays on them (harbourview, ironbound, openteams, tidewater-crm);
+                      a client's own overlay normally lives in its own repository
 modules/              dms (document control), qms (quality), plm (changes, requirements), wiki, wiki-sop,
                       inventory, crm, projects
 tests/                rules, web (real HTTP), a practice of another kind
