@@ -980,7 +980,8 @@ class RecordPages:
             for t in targets:
                 if t != "*" and t not in self.hub.member_types() and self.hub.records.read(t, rid):
                     return f"{t}/{rid}"
-        lead = lambda text: re.split(r" \(| · ", text, maxsplit=1)[0].strip()  # "Name (born …) · card …": its name part
+        lead = lambda text: re.sub(r"^[A-Za-z][A-Za-z0-9]{0,7}-\d+\s+(?=\S)", "", re.split(
+            r" \(| · ", text, maxsplit=1)[0].strip())  # "WEB-3 Name (born …) · card …": its name part, without the key
         for t in targets:
             if t == "*" or t in self.hub.member_types() or not self.hub.record_type(t):
                 continue
@@ -996,11 +997,21 @@ class RecordPages:
                                            f"{len(hits)} records are called {typed!r}: type more of it (a date of "
                                            f"birth or number), or open the one you mean and link it from there"))
 
-    def _ref_options(self, f, refs: list[str], me) -> tuple[list[tuple[str, str]], bool]:
-        """The records a reference field may be set to, as (Type/id, title), and whether there are too many to list
-        (then a name is typed). What it points at now (``refs``) is always one, even beyond the list or not readable
-        by this member: saving the form never drops a link the member did not touch."""
+    def _ref_options(self, f, refs: list[str], me, rec: dict | None = None) -> tuple[list[tuple[str, str]], bool]:
+        """The records a reference field may be set to, as (Type/id, key and title), and whether there are too many to
+        list (then a name is typed). What it points at now (``refs``) is always one, even beyond the list or not
+        readable by this member: saving the form never drops a link the member did not touch. A field with ``same``
+        offers only the records that share that field's value with ``rec`` (a parcel's crate at its own site);
+        while ``rec`` has none yet, all of them are offered, told apart, and saving refuses one that is not of its
+        own. Records that still share a name are told apart."""
         options, many = [], False
+        scope = None  # the value of the field ``same`` names, in the record the form is for
+        if f.get("same") and rec:
+            own = self.hub.record_type(rec.get("resourceType") or "")
+            sf = own.field(f["same"]) if own else None
+            if sf is not None:
+                scope = schema.ref_of(schema.first(rec, sf["path"])) if sf["type"] == "reference" \
+                    else schema.first(rec, sf["path"])
         members = self.hub.member_types()
         for t in self.hub.concrete(f["target"]):
             if t in members and f.get("roles"):  # only the people who hold one of the field's roles
@@ -1011,9 +1022,18 @@ class RecordPages:
                 options += [(f"{t}/{m['id']}", m["name"]) for m in self.hub.members("person")
                             if m["status"] == "active"]
             elif t != "*" and self.hub.record_type(t) and self._may_read(me, t):
-                found = self.hub.records.search(t, limit=PICK + 1)
+                tt = self.hub.record_type(t)
+                tsf = tt.field(f["same"]) if f.get("same") and tt else None
+                if tsf is not None and scope:  # only the records of the same scope (a crate at its own site)
+                    found = [r for r in self.hub.records.search(t, limit=None)
+                             if (schema.ref_of(schema.first(r, tsf["path"])) if tsf["type"] == "reference"
+                                 else schema.first(r, tsf["path"])) == scope]
+                else:
+                    found = self.hub.records.search(t, limit=PICK + 1)
                 many = many or len(found) > PICK
-                options += [(f"{t}/{r['id']}", self.hub.title(r)) for r in found[:PICK]]
+                # no scope yet: every one, each with the record it is of, to tell them apart
+                options += [(f"{t}/{r['id']}", self._with_scope(self.hub.labelled(r), r, tsf)
+                             if tsf is not None and not scope else self.hub.labelled(r)) for r in found[:PICK]]
         have = {v for v, _ in options}
 
         def shown(r):
@@ -1021,8 +1041,22 @@ class RecordPages:
             if t in members:
                 m = self.hub.db.members.find_one({"_id": rid}, fields=["name"])
                 return m["name"] if m else r
-            return (self.hub.title(self.hub.records.read(t, rid) or {}) or r) if self._may_read(me, t) else r
-        return [(r, shown(r)) for r in refs if r not in have] + options, many
+            return (self.hub.labelled(self.hub.records.read(t, rid) or {}) or r) if self._may_read(me, t) else r
+        options = [(r, shown(r)) for r in refs if r not in have] + options
+        names: dict[str, int] = {}
+        for _, lbl in options:
+            names[lbl] = names.get(lbl, 0) + 1
+        # records that still share a name are told apart by the end of their address
+        return [(v, f"{lbl} · {v.split('/', 1)[1][-6:]}" if names[lbl] > 1 else lbl) for v, lbl in options], many
+
+    def _with_scope(self, label: str, r: dict, sf: dict) -> str:
+        """A record's label with the record it is of (``same``): Crate 1 (North site)."""
+        ref = schema.ref_of(schema.first(r, sf["path"])) if sf["type"] == "reference" else None
+        if not ref or "/" not in ref:
+            return label
+        t, _, rid = ref.partition("/")
+        there = self.hub.records.read(t, rid) if self.hub.record_type(t) else None
+        return f"{label} ({self.hub.title(there)})" if there else label
 
     def _any_record_input(self, f, name: str, refs: list[str], me) -> str:
         """A reference to one record of any type (what an enquiry became): a search box suggesting the records the
@@ -1077,7 +1111,7 @@ class RecordPages:
                     "Its address, Type/id, as its page's address ends" + (": several, separated by commas." if multi
                                                                           else ".")]
                 return self._labelled(f, ctl, cid, helps)
-            options, many = self._ref_options(f, refs, me)
+            options, many = self._ref_options(f, refs, me, rec)
             own = self.hub.record_type((rec or {}).get("resourceType", ""))
             if own and own.parent == f["path"] and rec.get("id"):  # a record is never its own parent
                 options = [(v, lbl) for v, lbl in options if v != f"{own.id}/{rec['id']}"]
@@ -3309,10 +3343,14 @@ class RecordPages:
                             + f'>{e(x["label"])}</a></li>' for x in w["links"])
             return f"<div class='section'><h2>{e(w['title'] or fallback)}</h2><ul class='dash-links'>{items}</ul></div>"
         if w["kind"] == "tree":
+            def beside(r):  # what follows a row's name: its other columns, never its name again
+                name = hub.title(r)
+                return [x for x in (w["value"](r, c["path"]) for c in w["columns"])
+                        if x not in (None, "") and self._cell_words(x) != name]
             items = "".join(
-                f'<li style="--depth:{d}"><a href="{e(self._view_href(w, r))}">{keep_dates(hub.title(r))}</a>'
-                + "".join(f' <span class="muted">{keep_dates(self._cell_words(x))}</span>' for x in
-                          (w["value"](r, c["path"]) for c in w["columns"]) if x not in (None, ""))
+                f'<li style="--depth:{d}">{self._key_tag(w, r)}<a href="{e(self._view_href(w, r))}">'
+                f'{keep_dates(hub.title(r))}</a>'
+                + "".join(f' <span class="muted">{keep_dates(self._cell_words(x))}</span>' for x in beside(r))
                 + "</li>" for d, r in w["tree"])
             said = f"<p class='muted dash-aside'>{e(w['aside'][0].upper() + w['aside'][1:])}.</p>" if w.get("aside") else ""
             return f"<div class='section'>{head}" + (f"<ul class='tree'>{items}</ul>" if items else
@@ -3336,7 +3374,12 @@ class RecordPages:
             texts = w.get("texts") or {}
             size = {k: abs(float(decimals.number(n) or 0)) for k, n in w["counts"].items()}
             top = max(size.values(), default=0) or 1
-            bars = "".join(f"<tr><th scope='row'>{e(str(k))}</th><td><span class='bar' style='width:"
+            srt = hub.record_type(w["type"]) if w["source"] == "records" and w.get("type") and w.get("groups") else None
+            lifecycle = bool(srt and srt.lifecycle and w["group_by"] in (srt.lifecycle["path"],
+                                                                         srt.lifecycle.get("field")))
+            named = (lambda k: self._state_words(srt, k)) if lifecycle else (  # a state or a choice in its words
+                (lambda k: self._group_words(srt, w, k)) if srt is not None else str)
+            bars = "".join(f"<tr><th scope='row'>{e(named(k))}</th><td><span class='bar' style='width:"
                            f"{max(4, int(100 * size[k] / top)) if size[k] else 0}%'></span> "
                            f"{e(str(texts.get(k, n)))}</td></tr>" for k, n in w["counts"].items())
             return (f"<div class='section'>{head}" + (f"<table class='chart'><tbody>{bars}</tbody></table>" if bars
@@ -3364,14 +3407,16 @@ class RecordPages:
             return self._ranked_list(me, w, head, cols, live)
         if w["kind"] == "list":
             items = "".join(
-                f'<li>{self._view_cell(w, r, cols[0], True)}'
+                f'<li>{self._view_cell(w, r, cols[0], True, tag=True)}'
                 + "".join(f' <span class="muted">{keep_dates(self._cell_words(x))}</span>' for x in
                           (w["value"](r, c["path"]) for c in cols[1:]) if x not in (None, ""))
                 + "</li>" for r in w["rows"])
             return f"<div class='section'>{head}" + (f"<ul class='dash-list'>{items}</ul>" if items else
                                                      "<p class='muted'>Nothing yet.</p>") + "</div>"
-        heads = "".join(f"<th scope='col'>{e(c['label'])}</th>" for c in cols)
-        body = "".join("<tr>" + "".join(
+        keyed = w["source"] == "records" and any(hub.key_shown(r) for r in w["rows"])  # a Key column, as a list has
+        heads = ("<th scope='col'>Key</th>" if keyed else "") + "".join(
+            f"<th scope='col'>{e(c['label'])}</th>" for c in cols)
+        body = "".join("<tr>" + (f'<td class="key">{e(hub.key_shown(r))}</td>' if keyed else "") + "".join(
             f"<td>{self._view_cell(w, r, c, i == 0)}</td>" for i, c in enumerate(cols)) + "</tr>"
             for r in w["rows"])
         return f"<div class='section'>{head}" + (
@@ -3461,7 +3506,7 @@ class RecordPages:
         may = bool(live and rt and self._may_write(me, rt.id))
 
         def row(r) -> str:
-            li = (f'<li class="rank-row">{self._view_cell(w, r, cols[0], True)}'
+            li = (f'<li class="rank-row">{self._view_cell(w, r, cols[0], True, tag=True)}'
                   + "".join(f' <span class="muted">{keep_dates(self._cell_words(x))}</span>' for x in
                             (w["value"](r, c["path"]) for c in cols[1:]) if x not in (None, ""))
                   + "</li>")
@@ -3525,11 +3570,19 @@ class RecordPages:
             return clock.shown(v, self.hub.engine.zone())
         return str(v)
 
-    def _view_cell(self, w, r, c, first) -> str:
-        """A row's value in a view's table or list, as HTML: a date in it is kept whole ("2026-11-" / "30" never)."""
+    def _key_tag(self, w, r) -> str:
+        """A record's key, muted, to go before its name on a card, a list row or a tree row (WEB-3): none for a row
+        that is no record, or a record with no key."""
+        key = self.hub.key_shown(r) if w["source"] == "records" else ""
+        return f'<span class="key">{e(key)}</span> ' if key else ""
+
+    def _view_cell(self, w, r, c, first, tag: bool = False) -> str:
+        """A row's value in a view's table or list, as HTML: a date in it is kept whole ("2026-11-" / "30" never).
+        ``tag``: the first cell of a list row, which is led by its record's key (a table has a Key column)."""
         val = w["value"](r, c["path"])
         text = keep_dates(self._cell_words(val))
-        return f'<a href="{e(self._view_href(w, r))}">{text or e(r.get("id", ""))}</a>' if first else text
+        return (self._key_tag(w, r) if tag and first else "") + (
+            f'<a href="{e(self._view_href(w, r))}">{text or e(r.get("id", ""))}</a>' if first else text)
 
     def _board_moves(self, me, w):
         """The record type whose lifecycle a board widget shows (grouped by its state), when the member may move
@@ -3604,7 +3657,7 @@ class RecordPages:
             number = isinstance(x, (int, float, decimals.Decimal)) and not isinstance(x, bool)
             return f"{c['label']} {words}" if number and c.get("label") else words
         rest = " · ".join(said(c, x) for c, x in ((c, w["value"](r, c["path"])) for c in cols[1:]) if x not in (None, ""))
-        inner = (f'<div class="t">{keep_dates(self._cell_words(first) or r.get("id", ""))}</div>'
+        inner = (f'<div class="t">{self._key_tag(w, r)}{keep_dates(self._cell_words(first) or r.get("id", ""))}</div>'
                  + (f'<div class="about">{keep_dates(rest)}</div>' if rest else ""))
         if not moving:
             return self.board_card(inner, self._view_href(w, r), "", "", "", {}, "", {})

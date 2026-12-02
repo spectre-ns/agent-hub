@@ -76,7 +76,7 @@ def _lanes(page):
         cols = {}
         for col in lane.split('<section class="col"')[1:]:
             key = re.search(r'data-col="([^"]*)"', col).group(1)
-            cols[key] = re.findall(r'<div class="t">([^<]*)</div>', col)
+            cols[key] = re.findall(r'<div class="t">(?:<span class="key">[^<]*</span> )?([^<]*)</div>', col)
         out[name] = cols
     return out
 
@@ -153,7 +153,7 @@ def test_a_boards_own_columns_are_in_every_lane(jobs):
     lanes = {}
     for lane in page.split("<section class='lane'")[1:]:
         name = re.search(r"<h3 class='lane-name'>([^<]*) <span", lane).group(1)
-        lanes[name] = {re.search(r'aria-label="([^"]*)"', c).group(1): re.findall(r'<div class="t">([^<]*)</div>', c)
+        lanes[name] = {re.search(r'aria-label="([^"]*)"', c).group(1): re.findall(r'<div class="t">(?:<span class="key">[^<]*</span> )?([^<]*)</div>', c)
                        for c in lane.split('<section class="col')[1:]}
     assert list(lanes) == ["Ada Lovelace", "Bo Peep", "None"]
     assert all(list(cols) == ["To do", "Under way"] for cols in lanes.values())  # the same columns in each row

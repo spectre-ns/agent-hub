@@ -1039,8 +1039,7 @@ def ref_words(hub, member: dict, raw):
     rec = hub.records.read(t, rid) if hub.record_type(t) and hub.may_read(member, t) else None
     if not rec:
         return ref
-    key = hub.key_of(ref)
-    return f"{key} {hub.short_title(rec)}" if key else hub.short_title(rec)
+    return hub.labelled(rec, short=True)
 
 
 def _words_value(hub, member: dict, rtype: str | None):
@@ -1201,8 +1200,7 @@ def _item_value(hub, member: dict):
                 rec = None
             if not rec:
                 return rt.label
-            key = hub.key_of(ref)  # by its key and title, as a reference in a records widget is (ref_words)
-            return f"{key} {hub.short_title(rec)}" if key else hub.short_title(rec)
+            return hub.labelled(rec, short=True)  # by its key and title, as a reference in a records widget is
         if path in ITEM_TIMES:
             v = row.get(path)
             return clock.shown(v, zone) if v and zone else v
