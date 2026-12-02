@@ -103,7 +103,7 @@ class ChatPages:
                 f'<div class="cp-rail-foot">{new_agent}</div></nav>'
                 '<section class="cp-main" aria-label="Conversation">'
                 '<header class="cp-head"><a class="btn subtle cp-back" href="/chat">'
-                '<span aria-hidden="true">&larr;</span> Conversations</a>'
+                '<span aria-hidden="true">&larr;</span><span class="cp-back-text"> Conversations</span></a>'
                 '<div class="cp-title"><h2 class="cp-name">Chat</h2><p class="cp-sub chat-quiet"></p></div>'
                 '<button type="button" class="btn subtle cp-details-toggle" aria-controls="cp-details" '
                 'aria-expanded="false" hidden>Details</button></header>'
@@ -146,13 +146,13 @@ class ChatPages:
             about = self.KINDS[kinds[0]][1]
         if not about and member:
             skills = self._skill_titles(member)
-            about = ("Knows how to " + ", ".join(t.lower() for t in skills[:3]) + ("." if len(skills) <= 3 else ", and more.")
-                     if skills else "Works on the records you and it may both read.")
+            about = (("Skill: " if len(skills) == 1 else "Skills: ") + ", ".join(skills[:3])
+                     + ("." if len(skills) <= 3 else ", and more.") if skills else "Works on the records you and it may both read.")
         return {"kinds": [{"id": k, "label": self.KINDS[k][0]} for k in kinds], "about": about}
 
     def _skill_titles(self, member: dict) -> list[str]:
         pack = self.hub.pack
-        return [(pack.skills[s].title if pack and s in pack.skills else s)
+        return [(pack.skills[s].title if pack and s in pack.skills else s.replace("-", " ").replace("_", " ").capitalize())
                 for s in (member.get("profile") or {}).get("skills") or []]
 
     def _agent_facts(self, member: dict) -> dict:
@@ -248,7 +248,7 @@ class ChatPages:
                 '<section id="chat-panel" class="chat-panel" role="dialog" aria-modal="false" '
                 'aria-labelledby="chat-head" hidden>'
                 '<header class="chat-top"><button type="button" class="btn subtle chat-back" hidden>'
-                '<span aria-hidden="true">&larr;</span> Conversations</button>'
+                '<span aria-hidden="true">&larr;</span><span class="visually-hidden"> Conversations</span></button>'
                 '<h2 id="chat-head">Talk to an agent</h2><span class="spacer"></span>'
                 '<a class="btn subtle chat-full" href="/chat" aria-label="Open in full window">'
                 '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" '

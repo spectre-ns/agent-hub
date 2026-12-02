@@ -6608,7 +6608,7 @@ CHAT_JS = r"""
     get() { try { return localStorage.getItem("nova.chat.details"); } catch (_) { return null; } },
     set(v) { try { localStorage.setItem("nova.chat.details", v); } catch (_) { /* private window */ } } };
   let data = { agents: [], chats: [] }, log = null, working = null, live = null, cid = null, agentOf = null, usedBox = null;
-  const base = document.title;
+  const suffix = document.title.includes("·") ? document.title.slice(document.title.indexOf("·")) : "";
 
   const ui = { scroller, form, text, send, compact: false,
     get log() { return log; }, get working() { return working; }, get live() { return live; },
@@ -6719,7 +6719,7 @@ CHAT_JS = r"""
   function onChat(c) {
     name.textContent = c.agent_name;
     sub.textContent = c.title || "A new conversation";
-    document.title = (c.title || c.agent_name) + " · Chat" + base.replace(/^[^·]*/, "");
+    document.title = (c.title || c.agent_name) + " · Chat " + suffix;
     toggle.hidden = false;
     if (agentOf !== c.id) { agentOf = c.id; usedBox = drawSide(c); }
     const rs = c.resources || [];
@@ -6786,7 +6786,7 @@ CHAT_JS = r"""
     talk.close(); cid = null; agentOf = null;
     page.dataset.view = new URLSearchParams(location.search).has("new") ? "pick" : "list";
     form.hidden = true; toggle.hidden = true; details(false, false);
-    name.textContent = "New conversation"; sub.textContent = ""; document.title = "Chat" + base.replace(/^[^·]*/, "");
+    name.textContent = "New conversation"; sub.textContent = ""; document.title = "Chat " + suffix;
     drawPicker();
     drawRail();
     if (first !== true && page.dataset.view === "pick") { const b = col.querySelector("button, a.btn"); if (b) b.focus({ preventScroll: true }); }
@@ -7053,7 +7053,6 @@ font-size:13px;line-height:20px;overflow-wrap:anywhere}
   .cp-rail{border-right:0;background:var(--bg)}
   .cp-head{padding:8px 12px;gap:8px}
   .cp-head .cp-back{display:inline-flex}
-  .chatpage[data-view=chat] .cp-head .cp-back span:last-child{display:none}
   .cp-col{padding:16px 16px 12px}
   .cp-say{padding:8px 12px 12px}
   .cp-hint{display:none}
@@ -7061,6 +7060,7 @@ font-size:13px;line-height:20px;overflow-wrap:anywhere}
   .chatpage .chat-msg.person{max-width:92%}
 }
 @media (max-width:560px){
+  .cp-back-text{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
   .cp-name{font-size:15px}
 }
 @media print{.chat-dock{display:none}}
