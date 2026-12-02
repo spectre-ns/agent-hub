@@ -66,7 +66,7 @@ class Chip:
 class Listing:
     chips: list[Chip] = dfield(default_factory=list)
     sort: tuple[dict, bool] | None = None  # the field, and whether it runs high to low
-    problems: list[str] = dfield(default_factory=list)  # what was left out, and why
+    problems: list[str] = dfield(default_factory=list)  # what was left out or matches nothing, and why
     match: dict | None = None  # the database condition (the filters, all of them)
     order: dict | None = None  # the database sort: ``{"_k": the key's expression, "dir": 1 | -1}``
 
@@ -194,7 +194,11 @@ class _Reader:
         if t in members:
             return hub.db.members.get(rid) is not None
         try:
-            return bool(hub.may_read(self.member, t) and hub.records.read(t, rid))
+            if not hub.may_read(self.member, t):
+                return False
+            rec = hub.records.read(t, rid)
+            # one a restriction withholds whole from them is, to them, no record there (read as the record page reads it)
+            return bool(rec and not (visibility.withheld(hub.redact(self.member, rec)) or {}).get("whole"))
         except HubError:
             return False
 
@@ -217,7 +221,8 @@ class _Reader:
         anywhere = "*" in targets
         kin = {k for t in targets if t != "*" for k in (hub.family(t) if hub.record_type(t) else [t])}
         hit = hub.find_key(member, text)
-        if hit and hit.get("ref") and (anywhere or hit["ref"].split("/", 1)[0] in kin):
+        if hit and hit.get("ref") and (anywhere or hit["ref"].split("/", 1)[0] in kin) \
+                and self._exists(hit["ref"].split("/", 1)[0], hit["ref"].split("/", 1)[1], members):
             return hit["ref"]
         low = text.lower()
         found: dict[str, dict] = {}
@@ -228,7 +233,7 @@ class _Reader:
             except HubError:  # a type they may not read: nothing there for them
                 continue
             for r in rows:
-                if r.get("resourceType") and r.get("id"):
+                if r.get("resourceType") and r.get("id") and not (visibility.withheld(r) or {}).get("whole"):
                     found.setdefault(f"{r['resourceType']}/{r['id']}", r)
         for ref, r in found.items():
             rt = hub.record_type(r["resourceType"])
@@ -355,9 +360,11 @@ def reference_words(hub, member, ref: str) -> str:
 
 # ------------------------------------------------------------------------------------------------ the address
 def parse(hub, member, rt, query: dict, *, strict: bool = False) -> Listing:
-    """The filters and sort of ``query`` (an address's parameters) over ``rt``'s records, for ``member``. What cannot
-    be used is left out and said in ``problems``; ``strict`` (a filter being saved): the first is refused, in words
-    (``hub.Invalid``)."""
+    """The filters and sort of ``query`` (an address's parameters) over ``rt``'s records, for ``member``. A value
+    that cannot be applied (a choice not on its list, a bad date, an unknown person, a name or address no record the
+    reader may read has) is said in ``problems`` and matches nothing, and its chip stays; a field the reader may not
+    read, or one the type does not have, is left out and said in ``problems``; ``strict`` (a filter being saved): the
+    first is refused, in words (``hub.Invalid``)."""
     from .hub import Invalid
     out = Listing()
     pipe = vq.Pipeline(hub, member, rt, today="")

@@ -446,8 +446,12 @@ pack: the filters are built from the type's fields.
 | `me`, `today` | the reader (a member field), the practice's date (a date field) |
 | `f.client=Acme`, `WEB`, `CLT-3`, `Client/7f3a` | a reference field takes a record by its name, its code, its key or its address, found among the records the reader may read; `!` and several, separated by commas, work as above |
 
-A name or code that no record has, or that more than one has (the list says which, with their keys), is left out and the list
-says so in words, never silently. The chip names the record (`Client: Acme (CLT-3)`), and the filter is kept in the address
+A value that cannot be applied (a name, code or address that no record the reader may read has, or that more than one has: the
+list says which, with their keys; a choice not on its list; a bad date; an unknown person) is said in words, shows no rows,
+keeps its red chip and stays in the form to correct, never silently and never as though the list were unfiltered. A record the
+reader may not read, whether its type's data class or a restriction on it withholds it, is no record to them, so a name,
+key or address that finds it says no more than one nothing has. A field the reader may not read, or one the type does not
+have, is left out and said in words. The chip names the record (`Client: Acme (CLT-3)`), and the filter is kept in the address
 (and in a saved filter) as the record's address, so renaming the record does not break it. The filter form offers a
 reference field's records, and a choice's or a state's options, to pick from; a box to type in stays for the rest. The
 state picker offers the states the list's records can reach, not every state the field takes: those the records are in
