@@ -1607,6 +1607,7 @@ class RecordPages:
         """The list a filter's value is picked from, for a field that has one: a reference's records (a name, and its
         key), a choice's or a state's options. Hidden until the filter's field is chosen (a box to type in stays for
         several values, ``!`` and the rest); none for a field with no list, or too many records to show."""
+        from .. import views as viewmod
         opts: list[tuple[str, str]] = []
         if f["type"] == "reference":
             options, many = self._ref_options(f, [], me)
@@ -1618,7 +1619,7 @@ class RecordPages:
         elif f["type"] == "choice" and (f.get("choices") or rt.lifecycle):
             state = bool(rt.lifecycle) and f["path"] == rt.lifecycle.get("path")
             opts = [(str(c), rt.state_label(c) if state else self._choice_label(f, c))
-                    for c in ((rt.lifecycle.get("states") if state else None) or f.get("choices") or [])]
+                    for c in ((viewmod.list_states(self.hub, rt) if state else None) or f.get("choices") or [])]
         else:
             return ""
         name = f"value.{f['name']}"
