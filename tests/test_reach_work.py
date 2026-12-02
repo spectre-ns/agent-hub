@@ -189,7 +189,7 @@ def test_work_about_a_record_out_of_reach_is_not_a_member_s_to_take_and_the_reas
     held = [i for i in hub.engine.inbox(liam, include_ineligible=True) if i["id"] == item["id"]]
     assert held and held[0]["reason"] == "you are not a member of this team" and not held[0]["eligible"]
     hub.db.items.set(item["id"], {"assignee": None})
-    with pytest.raises(Denied, match="you are not a member of this team"):
+    with pytest.raises(Denied, match="this item is not yours to open"):  # claim: the item page's words, no step or scope
         hub.engine.claim(liam, item["id"])
     assert [i["id"] for i in hub.engine.inbox(kim) if i["run_id"] == run["id"]] == [item["id"]]
     assert hub.engine.claim(kim, item["id"])["claimed_by"] == "kim"
@@ -877,8 +877,8 @@ def test_the_item_context_api_refuses_work_out_of_reach_as_the_item_page_does(hu
     assert call(server, "GET", f"/api/items/{item['id']}/context", kim)[0] == 200  # a member of the team
 
 
-def test_claim_complete_release_and_take_over_of_work_out_of_reach_say_nothing_of_the_step_or_the_scope(hub):
-    """Every write on an item (claim, finish, release, take over) about a record in a scope the member is not in
+def test_claim_complete_and_take_over_of_work_out_of_reach_say_nothing_of_the_step_or_the_scope(hub):
+    """Every write on an item that asks if the member may do it (claim, finish, take over) about a record in a scope the member is not in
     refuses in the item page's words, "this item is not yours to open": not the step's title nor the scope type. Work
     about a record they reach is claimed as before, and refused for another reason in that reason's words."""
     w = _world(hub)
@@ -887,15 +887,15 @@ def test_claim_complete_release_and_take_over_of_work_out_of_reach_say_nothing_o
     hub.db.items.set(item["id"], {"assignee": "dr-liam"})  # even work given to him by name
     for act in (lambda: hub.engine.claim(liam, item["id"]),
                 lambda: hub.engine.complete(liam, item["id"], {"note": "done"}),
-                lambda: hub.engine.release(liam, item["id"], "no"),
                 lambda: hub.engine.take_over(liam, item["id"], "mine now", to="dr-liam")):
         with pytest.raises(Denied) as e:
             act()
         assert str(e.value) == "this item is not yours to open", str(e.value)
     assert hub.engine.item(item["id"])["status"] == "open"
+    hub.db.items.set(item["id"], {"assignee": None})
     assert hub.engine.claim(kim, item["id"])["claimed_by"] == "kim"  # a member of Beta takes it
     _, mine = _item(hub, amara, w["a"])
     assert hub.engine.claim(liam, mine["id"])["claimed_by"] == "dr-liam"
     with pytest.raises(Denied) as e:  # a refusal that is not about reach keeps its own words
-        hub.engine.claim(M(hub, "jo"), mine["id"])
+        hub.engine.claim(amara, mine["id"])  # she reaches it (override role) but does not hold its role
     assert "may not take 'Plan the job'" in str(e.value)
