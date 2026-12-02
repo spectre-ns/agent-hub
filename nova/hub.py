@@ -433,6 +433,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         # the definitions below are checked against the roles and data classes this pack brings, not the ones in
         # force before it (a new workflow may use a new data class); put back if the upgrade does not go through
         held = {k: getattr(self.pack, k) for k in self.PACK_CONFIG} if isinstance(self.pack, packmod.Pack) else None
+        code = self._reviewed_code_tables(p)
         try:
             return self._upgrade_pack_in(actor, p, cfg, before, new_grants, old_grants, new_roles, new_classes, held)
         except BaseException:
@@ -441,6 +442,29 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     setattr(self.pack, k, v)
                 self._defs_reset()
             raise
+        finally:
+            if code is not None:  # this process goes on with the code it was started with: the new runs after a restart
+                for k, v in code.items():
+                    setattr(self.pack, k, v)
+
+    CODE_TABLES = ("actions", "providers", "standins", "guards", "checks", "writes")
+
+    def _reviewed_code_tables(self, p: packmod.Pack) -> dict | None:
+        """While a pack is upgraded, the definitions it brings are checked against what its reviewed code names (its
+        actions, checks and the rest): a new workflow may use an action the code now in force does not have. The
+        code is the bytes another policy owner reviewed (the digest was checked), loaded only to read its tables,
+        for the length of the upgrade. What this process held is returned, to be put back; None where nothing was
+        changed (no code in force to check against, or the reviewed code does not load)."""
+        if not isinstance(self.pack, packmod.Pack) or p.module_sha256 is None:
+            return None
+        try:
+            new = packmod.load(self._pack_path(), expect_sha256=p.module_sha256, run_modules=False)
+        except (ValueError, OSError):
+            return None
+        held = {k: getattr(self.pack, k) for k in self.CODE_TABLES}
+        for k in self.CODE_TABLES:
+            setattr(self.pack, k, {**getattr(self.pack, k), **getattr(new, k)})
+        return held
 
     def _upgrade_pack_in(self, actor, p, cfg, before, new_grants, old_grants, new_roles, new_classes, held) -> dict:
         with self.db:

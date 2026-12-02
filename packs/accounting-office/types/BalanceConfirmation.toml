@@ -6,9 +6,9 @@
 # never through the client). A request sent on paper is the same: the signed release makes the letter, and the team
 # posts it. Their reply is recorded on its page (by email or from paper): a balance that differs says why. With no
 # reply, the alternative procedures done are recorded instead (CAS 505.12).
-id = "Confirmation"
+id = "BalanceConfirmation"
 key = "CONF"
-label = "Confirmation"
+label = "BalanceConfirmation"
 plural = "Confirmations"
 data_class = "engagement-file"
 strict = true
@@ -18,7 +18,7 @@ part_of = "file"
 order = 5
 contact = "email"
 summary = "A request to someone outside the client to confirm a balance, sent by the firm and replied to it."
-workflow = { id = "confirmation", when = "record.status == 'draft'" }
+workflow = { id = "balance-confirmation", when = "record.status == 'draft'" }
 
 [[field]]
 name = "file"

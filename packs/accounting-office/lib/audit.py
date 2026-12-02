@@ -2,7 +2,7 @@
 
 Planning (CAS 300, 315, 320, 240). Materiality is code's: overall from the benchmark and share the manager chooses,
 then performance materiality and what is clearly trivial as shares of it (:func:`levels`). Risks of material
-misstatement are records (Risk) by area and assertion; code puts the two the standard presumes on every file
+misstatement are records (AuditRisk) by area and assertion; code puts the two the standard presumes on every file
 (improper revenue recognition, management override of controls: :func:`presumed_risks`) and a person answers each by
 the response planned and procedures drawn from the firm's library, a library of records a partner or manager approves,
 signed (AuditProcedure; :data:`PROCEDURES`, :func:`seed_procedures`). The audit plan paper lists each risk against its
@@ -11,7 +11,7 @@ procedures (:func:`plan_rows`).
 Fieldwork (CAS 530, 505, 240, 520). Code sizes a sample from performance materiality and the risk's assurance factor,
 and selects it, by monetary unit or at random, from a seed it records (:func:`select`: a hash of the seed, so the same
 seed and population give the same sample on any machine). It sends the requests to confirm bank and loan balances
-(Confirmation: written by code, released only by a signed approval, sent through the outbox to the party's own
+(BalanceConfirmation: written by code, released only by a signed approval, sent through the outbox to the party's own
 address). It picks out the journal entries to test by its criteria (:func:`je_flags`: posted after the year end, round
 amounts, unusual accounts, weekends, unusual posters). Analytical procedures are the review's (lib/assurance.py).
 
@@ -481,13 +481,13 @@ def misstatements_of(hub, file_ref) -> list[dict]:
 
 def risks_of(hub, file_ref) -> list[dict]:
     f = pack._read(hub, file_ref) or {}
-    return [r for r in pack._client_records(hub, pack._ref(f.get("client")), "Risk")
+    return [r for r in pack._client_records(hub, pack._ref(f.get("client")), "AuditRisk")
             if pack._ref(r.get("file")) == file_ref]
 
 
 def confirmations_of(hub, file_ref) -> list[dict]:
     f = pack._read(hub, file_ref) or {}
-    return [c for c in pack._client_records(hub, pack._ref(f.get("client")), "Confirmation")
+    return [c for c in pack._client_records(hub, pack._ref(f.get("client")), "BalanceConfirmation")
             if pack._ref(c.get("file")) == file_ref]
 
 
@@ -875,12 +875,12 @@ def _confirmations(hub, actor, run, f, rows, area) -> list[str]:
         account = f"{r.get('number') or ''} {r.get('name') or ''}".strip()
         if (kind, account) in have:
             continue
-        rec = hub.create_record(actor, "Confirmation", {
+        rec = hub.create_record(actor, "BalanceConfirmation", {
             "file": lib.assurance._file_ref(f), "client": pack._ref(f.get("client")),
             "client_name": f.get("client_name") or "", "party": str(r.get("name") or account)[:200], "kind": kind,
             "account": account[:200], "as_of": str(f.get("year_end"))[:10], "balance": balance,
             "send_how": "email", "status": "draft"}, run_id=run["id"])
-        made.append(f"Confirmation/{rec['id']}")
+        made.append(f"BalanceConfirmation/{rec['id']}")
     return made
 
 
@@ -910,7 +910,7 @@ def audit_papers(hub, actor, run, f: dict, tref: str, rows: list[dict]) -> list[
                 "name": p["name"][:120], "area": p.get("area"), "kind": "procedure", "prepare": "person",
                 "trial_balance": tref,
                 "instructions": (p.get("instructions") or "") + (
-                    "\n\nThe requests to confirm are on the file (Confirmation): send each, and record its reply, "
+                    "\n\nThe requests to confirm are on the file (BalanceConfirmation): send each, and record its reply, "
                     "or the alternative procedures where there is none." if p.get("kind") == "confirmation" else "")})
         made += [got] if got else []
     return made
@@ -1072,7 +1072,7 @@ def act_confirmation_send(engine, run, step, params, actor):
     name = c.get("client_name") or lib.reports._client_name(hub, pack._ref(f.get("client")))
     text = confirmation_text(f, c, name, (hub.db.members.get(who) or {}).get("name") or who)
     stem = re.sub(r"[^A-Za-z0-9]+", "-", f"Confirmation-{c.get('party')}-{str(c.get('as_of'))[:10]}").strip("-")
-    doc = hub.add_file(actor, "Confirmation", pdf.render(f"{name} · Request to confirm a balance", text),
+    doc = hub.add_file(actor, "BalanceConfirmation", pdf.render(f"{name} · Request to confirm a balance", text),
                        f"{stem}.pdf", "application/pdf")
     values = {"letter_pdf": doc, "sent_on": lib.assurance._today(engine).isoformat(), "approved_by": who}
     lib.ledger._write(hub, actor, ref, run, c, values)
@@ -1306,5 +1306,5 @@ CHECKS = {"assurance.audit-planned": check_audit_planned, "assurance.audit-compl
           "assurance.quality-reviewer-named": check_quality_reviewer_named,
           "assurance.risk-procedures": check_risk_procedures}
 WRITES = {"assurance.plan-rows": writes_plan_rows}
-SUMMARIES = {"Risk": summary_risk, "Misstatement": summary_misstatement, "Confirmation": summary_confirmation,
+SUMMARIES = {"AuditRisk": summary_risk, "Misstatement": summary_misstatement, "BalanceConfirmation": summary_confirmation,
              "QualityReview": summary_quality, "AuditProcedure": summary_procedure}

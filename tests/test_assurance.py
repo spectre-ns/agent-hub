@@ -667,8 +667,8 @@ def _audit_file(firm, **more):
 
 
 def _risks(firm, fref):
-    return {r.get("presumed") or r["description"][:12]: (f"Risk/{r['id']}", r)
-            for r in firm.records.search("Risk", limit=None) if firm.pack.module._ref(r["file"]) == fref}
+    return {r.get("presumed") or r["description"][:12]: (f"AuditRisk/{r['id']}", r)
+            for r in firm.records.search("AuditRisk", limit=None) if firm.pack.module._ref(r["file"]) == fref}
 
 
 def _procedure(firm, code):
@@ -732,10 +732,10 @@ def _planned(firm, cref, fref):
         "response": "Test the journal entries code picks out, and review estimates for bias.",
         "procedures": [refs["JE-1"], refs["MGT-1"]]})
     run_all_local(firm, log=quiet)
-    cash = firm.create_record(priya, "Risk", {
+    cash = firm.create_record(priya, "AuditRisk", {
         "file": fref, "area": "cash", "assertions": ["existence"], "description": "The bank balance is overstated.",
         "inherent": "moderate", "status": "identified"})
-    firm.move_record(priya, f"Risk/{cash['id']}", "responded", {
+    firm.move_record(priya, f"AuditRisk/{cash['id']}", "responded", {
         "response": "Confirm the balance with the bank.", "procedures": [refs["CASH-1"]]})
     run_all_local(firm, log=quiet)
     for ref in ("A-1", "A-2", "A-3"):
@@ -811,10 +811,10 @@ def test_an_audit_plans_materiality_risks_and_procedures_from_the_library_before
     assert plan["plan"][0]["rating"] == "High inherent risk, significant, fraud"
     # a risk answered after the plan was reviewed leaves the plan out of date: it is reviewed again
     _reviewed(firm, a3, "The plan answers each risk.")
-    cash = firm.create_record(priya, "Risk", {
+    cash = firm.create_record(priya, "AuditRisk", {
         "file": fref, "area": "cash", "assertions": ["existence"], "description": "The bank balance is overstated.",
         "inherent": "moderate", "status": "identified"})
-    firm.move_record(priya, f"Risk/{cash['id']}", "responded", {
+    firm.move_record(priya, f"AuditRisk/{cash['id']}", "responded", {
         "response": "Confirm the balance with the bank.", "procedures": [_approve(firm, "CASH-1")]})
     run_all_local(firm, log=quiet)
     firm.update_record(rob, fref, {**_read(firm, fref), "materiality_benchmark": "pre-tax-income",
@@ -908,7 +908,7 @@ def test_an_audit_selects_its_samples_tests_its_journal_entries_and_confirms_its
     assert why["JE-2025-0005"] == {"Posted after the year end"}
 
     # the request to confirm the bank balance: drafted, with the books' balance, for the team to name the party on
-    cref_conf, conf = _one(firm, "Confirmation", cref)
+    cref_conf, conf = _one(firm, "BalanceConfirmation", cref)
     assert (conf["kind"], conf["account"], conf["balance"], conf["as_of"], conf["status"], conf["send_how"]) == (
         "bank", "1010 Bank", D("27100.00"), "2025-12-31", "draft", "email")
     with _no("the party's own email address is named first"):
@@ -940,10 +940,10 @@ def test_an_audit_selects_its_samples_tests_its_journal_entries_and_confirms_its
     assert aud._release(firm, cref_conf, conf) == ("rob", None)
     assert aud._release(firm, cref_conf, {**conf, "prepared_by": "rob"}) == (
         None, "whoever prepared a confirmation does not release it")
-    other = firm.create_record(priya, "Confirmation", {
+    other = firm.create_record(priya, "BalanceConfirmation", {
         "file": fref, "party": "Harbour Lending Ltd.", "kind": "loan", "account": "Loan", "as_of": "2025-12-31",
         "balance": D("5000.00"), "send_how": "paper", "status": "draft"})
-    paper_ref = f"Confirmation/{other['id']}"
+    paper_ref = f"BalanceConfirmation/{other['id']}"
     run_all_local(firm, log=quiet)
     firm.move_record(priya, paper_ref, "approval", {"send_how": "paper"})
     run_all_local(firm, log=quiet)
@@ -967,13 +967,13 @@ def test_an_audit_selects_its_samples_tests_its_journal_entries_and_confirms_its
     firm.move_record(priya, paper_ref, "no-reply", {"alternative": "Read the lender's statements and the loan "
                                                                  "agreement; the balance agrees."})
     # the work is not done while a request waits for its reply
-    third = firm.create_record(priya, "Confirmation", {"file": fref, "party": "The lawyer", "kind": "legal",
+    third = firm.create_record(priya, "BalanceConfirmation", {"file": fref, "party": "The lawyer", "kind": "legal",
                                                      "as_of": "2025-12-31", "send_how": "paper", "status": "draft"})
     run_all_local(firm, log=quiet)
     _finish_papers(firm, fref)
     with _no("each confirmation is replied to first"):
         firm.move_record(priya, fref, "completion")
-    firm.move_record(priya, f"Confirmation/{third['id']}", "withdrawn", {"note": "No claims: the client says so."})
+    firm.move_record(priya, f"BalanceConfirmation/{third['id']}", "withdrawn", {"note": "No claims: the client says so."})
     firm.move_record(priya, fref, "completion")
     assert _read(firm, fref)["status"] == "completion"
 
@@ -1071,7 +1071,7 @@ def test_an_audit_is_completed_weighed_against_materiality_reviewed_by_someone_o
     mref, mis = _one(firm, "Misstatement", cref)
     _finish_papers(firm, fref)
     # the bank's confirmation is withdrawn (this test is of the opinion), and the work is done
-    firm.move_record(priya, _one(firm, "Confirmation", cref)[0], "withdrawn", {"note": "Confirmed by the bank's statement."})
+    firm.move_record(priya, _one(firm, "BalanceConfirmation", cref)[0], "withdrawn", {"note": "Confirmed by the bank's statement."})
     firm.move_record(priya, fref, "completion")
     run_all_local(firm, log=quiet)
 

@@ -5,9 +5,9 @@
 # the procedures that carry it out (chosen from the firm's reviewed library, AuditProcedure), or (revenue recognition
 # only, never management override) by the reasons the presumption is rebutted. The audit plan (a working paper)
 # lists each risk against its procedures, and code makes a paper for each procedure once the file takes the year.
-id = "Risk"
+id = "AuditRisk"
 key = "RISK"
-label = "Risk"
+label = "AuditRisk"
 plural = "Risks"
 data_class = "engagement-file"
 strict = true
@@ -16,7 +16,7 @@ date = "identified_on"
 part_of = "file"
 order = 3
 summary = "A risk of material misstatement an audit plans for, and the response to it."
-workflow = { id = "risk", when = "record.status == 'identified'" }
+workflow = { id = "audit-risk", when = "record.status == 'identified'" }
 
 [[field]]
 name = "file"

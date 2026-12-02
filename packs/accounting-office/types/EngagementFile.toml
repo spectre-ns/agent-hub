@@ -8,8 +8,8 @@
 # plans its materiality (code works it out from the benchmark and share the manager chooses), has management's
 # written representations signed (RepresentationLetter), and its report says the conclusion chosen at completion.
 # An audit (1.25) also plans performance materiality and what is clearly trivial (CAS 320, 450), answers each risk on
-# the file (Risk, CAS 315 and 240) from the firm's approved library of procedures before the work, has its balances
-# confirmed (Confirmation, CAS 505), its samples selected (CAS 530) and its journal entries tested (CAS 240) in code,
+# the file (AuditRisk, CAS 315 and 240) from the firm's approved library of procedures before the work, has its balances
+# confirmed (BalanceConfirmation, CAS 505), its samples selected (CAS 530) and its journal entries tested (CAS 240) in code,
 # weighs the misstatements not corrected (Misstatement, CAS 450) against materiality before the opinion, writes to
 # those charged with governance (CAS 260, 265) and, where the firm's policy says (every audit), has its engagement
 # quality review completed (QualityReview, CSQM 2) by a reviewer off the team before the report is dated. Its
@@ -404,7 +404,7 @@ must = "record.materiality_benchmark != null and record.materiality_percent != n
 message = "materiality is planned first: its benchmark and its share (a review or an audit)"
 [[lifecycle.transition.check]]
 when = "record.kind == 'audit'"
-must = "count(parts.Risk.*) > 0 and count(parts.Risk.*, it.record.status == 'identified') == 0"
+must = "count(parts.AuditRisk.*) > 0 and count(parts.AuditRisk.*, it.record.status == 'identified') == 0"
 message = "each risk on the file is answered first: its response planned, or the presumption of revenue fraud rebutted (CAS 315, 330)"
 [[lifecycle.transition.check]]
 when = "record.kind == 'audit'"
@@ -422,7 +422,7 @@ must = "count(parts.WorkingPaper.*, it.record.status != 'reviewed') == 0"
 message = "each working paper is reviewed first"
 [[lifecycle.transition.check]]
 when = "record.kind == 'audit'"
-must = "count(parts.Confirmation.*, it.record.status in ['draft', 'approval', 'sent']) == 0"
+must = "count(parts.BalanceConfirmation.*, it.record.status in ['draft', 'approval', 'sent']) == 0"
 message = "each confirmation is replied to first, or its alternative procedures recorded (or it is withdrawn): CAS 505"
 
 [[lifecycle.transition]]

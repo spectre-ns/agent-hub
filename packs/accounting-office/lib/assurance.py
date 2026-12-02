@@ -416,12 +416,12 @@ def audit_planning(hub, actor, run, f: dict, today: str) -> list[str]:
     for key, risk in lib.audit.FRAUD_RISKS.items():
         if key in have:
             continue
-        rec = hub.create_record(actor, "Risk", {
+        rec = hub.create_record(actor, "AuditRisk", {
             "file": ref, "client": pack._ref(f.get("client")), "area": risk["area"],
             "assertions": risk["assertions"], "description": risk["description"], "inherent": risk["inherent"],
             "significant": True, "fraud": True, "presumed": key, "status": "identified",
             "identified_on": today}, run_id=run["id"])
-        made.append(f"Risk/{rec['id']}")
+        made.append(f"AuditRisk/{rec['id']}")
     got = _paper(hub, actor, run, f, "A-3", {
         "name": "Audit plan", "area": "planning", "kind": "plan", "prepare": "code",
         "plan": lib.audit.plan_rows(hub, ref) or None,

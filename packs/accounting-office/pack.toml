@@ -189,14 +189,14 @@
 #  portal's sign-in date of birth is written as a check ([portal.identity] check). A practice installed before keeps
 #  its client as its subject on its own; the portal's sign-in waits for a policy owner's upgrade.
 # 1.25: an audit (CAS). The engagement file of an audit plans performance materiality and what is clearly trivial
-#  beside materiality (code works all three out); code puts the two fraud risks the standard presumes on it (Risk:
+#  beside materiality (code works all three out); code puts the two fraud risks the standard presumes on it (AuditRisk:
 #  improper revenue recognition, management override), and the team answers each risk by procedures drawn from the
 #  firm's library (AuditProcedure: the pack's are made as drafts, a partner or manager approves each, signed:
 #  1.25-audit-library), which the audit plan paper lists in code; the assurance agent drafts the understanding memo
 #  and the memo on internal control, with no figure in either. With the year, code makes the journal entries to test
 #  (posted after the year end, round amounts, unusual accounts, weekends, unusual posters), a sample for each
 #  procedure that selects one (monetary-unit or random, from a seed it records, so the same sample is selected again),
-#  and requests to confirm each bank and loan balance (Confirmation, confirmation): released by a signed approval of a
+#  and requests to confirm each bank and loan balance (BalanceConfirmation, balance-confirmation): released by a signed approval of a
 #  partner or manager who did not prepare it, and only then written and sent through the outbox to the party's own
 #  address, or on paper. An item tested that differs is a misstatement (Misstatement, misstatement), and the sample's
 #  projection another; code totals what is not corrected against materiality, and the opinion cannot be unmodified
@@ -434,8 +434,8 @@ record_types = ["Engagement", "Invoice"]
 [[data_classes]]
 id = "engagement-file"
 name = "Engagement files: working papers, review notes, independence, risks, misstatements, confirmations, the report"
-record_types = ["EngagementFile", "WorkingPaper", "ReviewNote", "Independence", "RepresentationLetter", "Risk",
-                "Misstatement", "Confirmation", "QualityReview", "AuditProcedure"]
+record_types = ["EngagementFile", "WorkingPaper", "ReviewNote", "Independence", "RepresentationLetter", "AuditRisk",
+                "Misstatement", "BalanceConfirmation", "QualityReview", "AuditProcedure"]
 
 [[data_classes]]
 id = "correspondence"

@@ -1,6 +1,6 @@
-id = "confirmation"
+id = "balance-confirmation"
 title = "Confirm a balance with someone outside the client"
-record = "Confirmation"
+record = "BalanceConfirmation"
 summary = """
 A request to someone outside the client to confirm a balance (CAS 505), from the draft to their reply. A senior names
 the party and their own address and asks for approval; a partner or manager who did not prepare it signs the release

@@ -1,6 +1,6 @@
-id = "risk"
+id = "audit-risk"
 title = "Answer a risk of material misstatement"
-record = "Risk"
+record = "AuditRisk"
 summary = """
 A risk of material misstatement an audit plans for (CAS 315), from identifying it to answering it. Answered by the
 response planned and the procedures from the firm's approved library that carry it out; or, for the presumed risk of
