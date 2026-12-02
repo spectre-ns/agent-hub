@@ -4360,7 +4360,13 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         own = ""
         if mid == me["id"] and m["kind"] == "person":  # your own profile holds your passphrase
             own = self._own_passphrase(me, *passphrase)
-        body = (self._values(info) + own + token + "".join(actions) + off_form + sp + "<h2>Recent actions</h2>"
+        docs = ""
+        if hub.is_document_agent(m):  # what it is for and what it reads are its own page's, not this one's
+            docs = (f'<div class="card"><p>{e(m["name"])} answers from documents a policy owner chose, and changes nothing. '
+                    + (f'Its instructions, sources and who may talk with it are on <a href="/agents/{e(mid)}">its own page</a>, '
+                       f'where a policy owner proposes a change and another approves it.' if hub.is_policy_owner(me) else
+                       "Its instructions and sources are changed on its own page, by policy owners.") + '</p></div>')
+        body = (self._values(info) + docs + own + token + "".join(actions) + off_form + sp + "<h2>Recent actions</h2>"
                 + self._events(events, me))
         return self.layout(req, m["name"], body, actions=(f'<a class="btn" href="/me/settings">My settings</a>'
                                                           if mid == me["id"] else ""))

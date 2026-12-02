@@ -6402,7 +6402,7 @@ CHAT_JS = r"""
       li.append(m.role === "agent" && !m.error ? rich(m.body || "") : node("div", "chat-text", m.body));
     }
     if (m.role === "tool" && m.thinking) li.prepend(thought(m.thinking, false));
-    if (m.role !== "tool") for (const p of parts(m, ctx)) li.append(p);
+    for (const p of parts(m, ctx)) li.append(p);  // a tool's line carries its drafted change; an answer, its sources
     return li;
   }
   // the records a conversation used, one row each (a record may be used in more than one way)
@@ -6694,6 +6694,8 @@ CHAT_JS = r"""
   // ---- no conversation open: the agents to start one with
   function drawPicker() {
     const box = node("section", "cp-pick");
+    const want = new URLSearchParams(location.search).get("agent");
+    let mine = null;
     box.setAttribute("aria-labelledby", "cp-pick-h");
     const h = node("h2", "cp-pick-h", "Start a conversation");
     h.id = "cp-pick-h";
@@ -6721,10 +6723,12 @@ CHAT_JS = r"""
           catch (err) { b.disabled = false; NC.problem(box, err); }
         });
         const li = node("li"); li.append(b); ul.append(li);
+        if (want === a.id) mine = b;
       }
       box.append(ul);
     }
     col.replaceChildren(box);
+    if (mine) { history.replaceState({}, "", "/chat?new=1"); mine.click(); }  // a link that says whom to talk with ("Talk with it")
   }
 
   // ---- one conversation
@@ -6758,10 +6762,26 @@ CHAT_JS = r"""
     for (const x of f.may || []) may.append(node("li", "", x));
     if (may.childNodes.length) sec("What it may do", may);
     if ((f.skills || []).length) { const ul = node("ul", "cp-plain"); for (const s of f.skills) ul.append(node("li", "", s)); sec("Skills", ul); }
-    if (f.sources) {
-      const p = node("p", "", `It answers from ${f.sources} chosen ${f.sources === 1 ? "source" : "sources"}. `);
-      if (f.href && NC.safeHref(f.href)) { const a = node("a", "", "See them on its page"); a.href = f.href; p.append(a); }
-      sec("Its sources", p);
+    if (f.documents) {  // an agent that answers from documents: the sources you may read, and how many more you may not
+      const items = f.documents.items || [], hidden = f.documents.hidden || 0;
+      const box = node("div", "cp-sources");
+      if (items.length) {
+        const ul = node("ul", "cp-plain");
+        for (const i of items) {
+          const li = node("li");
+          if (i.href && NC.safeHref(i.href)) { const a = node("a", "", String(i.label || i.id)); a.href = i.href; li.append(a); }
+          else li.append(String(i.label || i.id));
+          if (i.documents != null) li.append(node("span", "chat-quiet", ` · ${i.documents} ${i.documents === 1 ? "document" : "documents"}`));
+          ul.append(li);
+        }
+        box.append(ul);
+      }
+      if (hidden) box.append(node("p", "chat-quiet", `${items.length ? "And " : ""}${hidden} more ${hidden === 1 ? "source" : "sources"} you may not read.`));
+      if (!items.length && !hidden) box.append(node("p", "chat-quiet", "It has no source in force."));
+      if (f.href && NC.safeHref(f.href) && f.href.startsWith("/agents/")) {
+        const p = node("p", ""); const a = node("a", "", "Its page"); a.href = f.href; p.append(a); box.append(p);
+      }
+      sec(`Its sources (${items.length + hidden})`, box);
     }
     const used = node("div", "cp-used");
     sec("Records used", used);

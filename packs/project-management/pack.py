@@ -75,6 +75,7 @@ def demo(hub) -> None:
         _projects(hub, make, people, owners, client)
     if _runs(hub, "wiki"):
         _wiki(hub, people, owners)
+        _wiki_helper(hub, owners)
     if _runs(hub, "dms"):
         _documents(hub, owners)
     if _runs(hub, "crm"):
@@ -412,6 +413,31 @@ Before a release goes out:
 A release is signed by the project lead, once nothing in it is open.
 """, home, labels=["release"])
     hub.update_record(me, f"WikiPage/{release['id']}", {"status": "needs-check"})  # a wiki owner checks it
+
+
+def _wiki_helper(hub, owners) -> None:
+    """A document agent over every wiki page, as a practice would make one: proposed by one policy owner and approved by
+    another, each of whom reads every page (a person is asked to read what they approve), through the hub's own calls,
+    so the track holds both and verifies. Anyone who works here may talk with it. With fewer than two policy owners who
+    can read every page there is nobody to approve it, and the demo makes none."""
+    from nova import sources
+    from nova.hub import EVERYONE
+    spec = [{"kind": "type", "type": "WikiPage"}]
+    able = [m for m in owners if not sources.unreadable(hub, m, spec)]
+    if len(able) < 2:
+        return
+    made = hub.propose_custom_agent(
+        able[0], {"name": "Wiki helper", "title": "Answers questions from the delivery handbook and the wiki",
+                  "instructions": "Answer questions about how we deliver: onboarding, the support rota and the release "
+                                  "checklist, and anything else the wiki says. Use only what the wiki pages say, and "
+                                  "say where in them you found it. When they do not cover the question, say so.",
+                  "sources": spec, "talk_roles": [EVERYONE]},
+        "Demo: an agent over every wiki page, for anyone who works here to ask")
+    hub.approve_custom_agent(able[1], made["agent_id"], made["version"])
+    try:
+        sources.warm(hub, spec, budget=20.0)  # read once now, so the first question is not slow
+    except Exception:  # noqa: BLE001 - it is read when first asked for
+        pass
 
 
 def _documents(hub, owners) -> None:

@@ -98,7 +98,8 @@ class ChatPages:
     def _chat_page_html(cid: str | None, owner: bool, view: str) -> str:
         """The page's skeleton: the script (``NovaChat`` in ``assets.py``) fills it from ``/api/chats``. ``view`` is
         what a narrow window shows: ``list`` (the conversations), ``pick`` (the agents) or ``chat``."""
-        new_agent = ('<a class="cp-foot-link" href="/agents/new">New agent</a>' if owner else "")
+        new_agent = ('<a class="cp-foot-link" href="/agents/new">New agent</a>'
+                     '<a class="cp-foot-link" href="/agents">Document agents</a>' if owner else "")
         return (f'<div class="chatpage" data-chat-page data-cid="{e(cid or "")}" data-owner="{int(owner)}" '
                 f'data-view="{view}">'
                 '<h1 class="visually-hidden">Chat</h1>'
@@ -126,22 +127,27 @@ class ChatPages:
 
     # ------------------------------------------------------------------------------------------------ shown
     # What an agent is for, said once: the picker and the page's side panel draw these. A reviewed profile says which
-    # (``drafts_config``: it drafts configuration changes for a person to propose; ``sources``: it answers from chosen
-    # documents) and the pack says which agents have internet access (``nova/web_access.py``).
+    # (``drafts_config``: it drafts configuration changes for a person to propose), the member row (``answers_from``: it
+    # answers from chosen documents) and the pack says which agents have internet access (``nova/web_access.py``).
     KINDS = {"configuration": ("Configuration", "Drafts changes to how this practice is set up, for you to propose."),
              "documents": ("Documents", "Answers from the documents it was given, and says when they do not cover it."),
              "internet": ("Internet", "Reads the web. It writes nothing in Nova but its reply.")}
 
     def _agent_kinds(self, member: dict | None) -> list[str]:
+        """Which kinds an agent is, from what Nova itself knows of it (not from a guess at its profile): one that
+        answers from documents is a mark on its member row (``Hub.is_document_agent``), one that drafts configuration is
+        one whose reviewed profile says so and that answers more than nothing (``config_chat.drafting_agent``), one with
+        internet access is the pack's (``Hub.is_web_agent``)."""
+        from .. import config_chat
         if not member:
             return []
-        profile = member.get("profile") or {}
+        who = {"id": member["id"], "kind": member.get("kind")}
         kinds = []
-        if profile.get("drafts_config"):
+        if config_chat.drafting_agent(self.hub, {**member, "status": member.get("status") or "active"}):
             kinds.append("configuration")
-        if profile.get("sources"):
+        if self.hub.is_document_agent(member):
             kinds.append("documents")
-        if self.hub.is_web_agent({"id": member["id"], "kind": member.get("kind")}):
+        if self.hub.is_web_agent(who):
             kinds.append("internet")
         return kinds
 
@@ -162,22 +168,30 @@ class ChatPages:
         return [(pack.skills[s].title if pack and s in pack.skills else s.replace("-", " ").replace("_", " ").capitalize())
                 for s in (member.get("profile") or {}).get("skills") or []]
 
-    def _agent_facts(self, member: dict) -> dict:
-        """The page's side panel on the agent: what it is, what it may do, its skills and how many sources it has."""
-        profile = member.get("profile") or {}
+    def _agent_facts(self, me: dict, member: dict) -> dict:
+        """The page's side panel on the agent: what it is, what it may do, its skills and, for an agent that answers
+        from documents, the sources ``me`` may read (the rest only counted: never a title ``me`` may not read)."""
         kinds = self._agent_kinds(member)
         skills = self._skill_titles(member)
+        facts = {"id": member["id"], "name": member["name"], "title": member.get("title") or "",
+                 "kinds": [{"id": k, "label": self.KINDS[k][0]} for k in kinds], "skills": skills,
+                 "href": f"/team/{member['id']}"}
+        if "documents" in kinds:
+            facts["may"] = ["Answers only from the documents listed here, and only from what you may read of them.",
+                            "Changes nothing in Nova: it writes only its reply."]
+            got = self._readable_sources(me, member["id"])
+            facts["documents"] = {"items": got["sources"], "hidden": got["hidden"]} if got else {"items": [], "hidden": 0}
+            facts["skills"] = []
+            if self.hub.is_policy_owner(me):
+                facts["href"] = f"/agents/{member['id']}"
+            return facts
         may = ["Reads the records you and it may both read; each one it uses is listed here."]
         if "internet" in kinds:
             may.append(self.KINDS["internet"][1])
         else:
             may.append("Changes anything only as its role and yours both allow; what it does is on the track in its name.")
         may += [self.KINDS[k][1] for k in kinds if k != "internet"]
-        sources = profile.get("sources")
-        return {"id": member["id"], "name": member["name"], "title": member.get("title") or "",
-                "kinds": [{"id": k, "label": self.KINDS[k][0]} for k in kinds], "may": may, "skills": skills,
-                "sources": len(sources) if isinstance(sources, (list, tuple)) else 0,
-                "href": f"/team/{member['id']}"}
+        return {**facts, "may": may}
 
     def _chat_out(self, me: dict, c: dict) -> dict:
         """A conversation for its person: each record it used named as they may see it (a record they may no longer
@@ -185,7 +199,7 @@ class ChatPages:
         try:
             agent = self.hub.member(c["agent"])
             who = {"agent_name": agent["name"], "agent_title": agent.get("title") or "",
-                   "agent_facts": self._agent_facts(agent)}
+                   "agent_facts": self._agent_facts(me, agent)}
         except Exception:  # noqa: BLE001 - an agent removed since: the conversation is still theirs to read
             who = {"agent_name": c["agent"], "agent_title": ""}
         used, seen = [], {}

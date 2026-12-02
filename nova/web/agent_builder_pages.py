@@ -367,7 +367,9 @@ class AgentBuilderPages:
         if cur:
             may = ""
             if member and member["status"] == "active":
-                may = f'<p><a class="btn" href="/agents/{e(aid)}/edit">Propose a change</a></p>'
+                talk = (f'<a class="btn primary" href="/chat?new=1&amp;agent={e(aid)}">Talk with it</a> '
+                        if hub.may_talk(hub.member(me["id"]), member) else "")
+                may = f'<p>{talk}<a class="btn" href="/agents/{e(aid)}/edit">Propose a change</a></p>'
             else:
                 may = '<p class="muted">It is switched off.</p>'
             out.append(f'<h2>In force: version {cur["version"]}</h2>' + self._version_view(me, cur, base=None) + may)
@@ -405,14 +407,15 @@ class AgentBuilderPages:
         raise Redirect(f"/agents/{aid}")
 
     # ------------------------------------------------------------------------------------------------ for the chat page
-    def api_agent_sources(self, req, aid):
+    def _readable_sources(self, me: dict, aid: str) -> dict | None:
         """What a person talking with a document agent may be told of it: its purpose, its model, and the sources they
-        may read (a source they may not read is only counted)."""
-        me, hub = req["me"], self.hub
+        may read (``sources.describe`` gives a source they may not read no title: it is only counted). None when there
+        is no such agent in force or the person may not talk with it."""
+        hub = self.hub
         agent = hub.db.members.get(aid)
         ver = sources.active_version(hub, aid) if agent else None
         if ver is None or me.get("kind") != "person" or not hub.may_talk(hub.member(me["id"]), agent):
-            raise NotFound("there is no such agent")
+            return None
         items, hidden = [], 0
         for spec in ver["sources"]:
             d = sources.describe(hub, me, spec)
@@ -422,3 +425,9 @@ class AgentBuilderPages:
                 hidden += 1
         return {"agent": aid, "name": ver["name"], "purpose": ver["instructions"], "model": ver["model"],
                 "kind": "documents", "sources": items, "hidden": hidden}
+
+    def api_agent_sources(self, req, aid):
+        got = self._readable_sources(req["me"], aid)
+        if got is None:
+            raise NotFound("there is no such agent")
+        return got
