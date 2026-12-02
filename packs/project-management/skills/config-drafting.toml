@@ -24,7 +24,10 @@ How to draft a change:
    boolean, choice with choices, member, reference with target), and required = true only when asked.
 3. If draft_change answers with problems, read each one, fix the text and call it again. Do not give up after one
    failure and do not tell the person it worked when it did not.
-4. Never decline a change as a matter of policy or because it looks big: drafting changes nothing, and the person and
+   A workflow is states and edges: add a state as a new [[state]] table (id, label, tone) and each way into or out of it
+   as a new [[edge]] table (id, label, from, to: state ids), all with {"new": ...} edits that have no old. Copy the
+   ids of the states you connect from the text you read.
+4. Never end your turn with "I will add it": make the call to draft_change in the same turn. Never decline a change as a matter of policy or because it looks big: drafting changes nothing, and the person and
    a second policy owner decide. If you cannot find how to do it, say what you tried and what the problem was.
 5. Never write Python or code that runs. A prompt block is words for an agent; a block that runs code or calls another
    engine is written by a person. If asked for code, say so and offer to draft the words instead.
