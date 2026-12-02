@@ -457,6 +457,19 @@ class CatalogMixin:
         rt = self.record_type_for_reading(tid)
         return bool(rt and rt.is_a(base))
 
+    def scoped_types(self) -> dict[str, str]:
+        """The types whose records are seen only by the members of a scope (``nova/reach.py``), each with the field
+        that puts it there: the scope types themselves (their ``[members]`` field), the types under a scope
+        (``[access] scope``) and their parts (the field that names the owner). Families are resolved: a type under
+        one of them is in it. Empty when the hub has no scopes."""
+        from . import reach
+        return dict(reach.plan_of(self).scoped)
+
+    def scope_types(self) -> dict[str, str]:
+        """The scope types (those with ``[members]``, a type under one too), each with its member field."""
+        from . import reach
+        return {t: m.field for t, m in reach.plan_of(self).scopes.items()}
+
     def family(self, tid: str) -> list[str]:
         """A type and every type under it, abstract ones too: what naming the type takes in."""
         return [t for t, rt in self.record_types().items() if rt.is_a(tid)] or [tid]
@@ -501,6 +514,9 @@ class CatalogMixin:
         if not rec:
             return ""
         rtype = rec.get("resourceType") or ""
+        if ((rec.get("meta") or {}).get("withheld") or {}).get("scope"):  # out of its reader's reach: names nothing
+            from . import reach
+            return reach.neutral_title(self, rec)
         if hasattr(self, "restrictions") and self.restrictions.restricted(rec) and not (
                 seen and not ((rec.get("meta") or {}).get("withheld") or {}).get("whole")):
             return self.restrictions.neutral_title(rec)
@@ -545,6 +561,8 @@ class CatalogMixin:
         as :meth:`title` says."""
         if not rec:
             return ""
+        if ((rec.get("meta") or {}).get("withheld") or {}).get("scope"):
+            return self.title(rec)
         if hasattr(self, "restrictions") and self.restrictions.restricted(rec) and not (
                 seen and not ((rec.get("meta") or {}).get("withheld") or {}).get("whole")):
             return self.restrictions.neutral_title(rec)

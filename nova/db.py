@@ -97,8 +97,8 @@ SHAPES = {
     "agent_profile_versions": ('"agent_id@version"', "agent_id version status profile source author note created_at "
                                                      "approved_by approved_at based_on reduction"),
     # records
-    "records": ('"Type/id"', "type id key kn workflow number number_of subject data version updated_at words search_parts "
-                             "ix"),
+    "records": ('"Type/id"', "type id key kn workflow number number_of subject scope scope_members scope_closed data "
+                             "version updated_at words search_parts ix"),
     "record_versions": ('"Type/id@version"', "type id version data refs actor run_id at comment authors"),
     "links": ('"from_ref|rel|to_ref"', "from_ref rel to_ref hand"),
     "titles": ('"Type/id"', "type key"),                 # the title folded, for types with formatted text
@@ -150,6 +150,8 @@ INDEXES = {
     "tokens": ["member"],
     "tuples": ["subject", "object"],
     "records": [("type", "updated_at"), ("subject", "updated_at"), "updated_at", ("type", "ix"),
+                ("scope", "updated_at"),   # what falls under a scope record (nova/reach.py): a list a member reaches
+                "scope_members",           # the scope records a member is in: one indexed read per scope type
                 ("type", "workflow"),   # the workflows a type's records follow: a list's status picker (list_states)
                 "words",
                 ("search_parts.c", "search_parts.w"),

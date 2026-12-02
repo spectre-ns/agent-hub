@@ -25,6 +25,7 @@ from . import markup
 from . import schema
 from . import ranks
 from . import visibility
+from . import reach as reachmod
 from . import pack as packmod
 from . import workflows as wfmod
 from .authz import Authorizer, LocalAuthorizer
@@ -882,6 +883,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self.records.key_fn = self._type_key
         if hasattr(self.records, "number_fn"):
             self.records.number_fn = self._numbered
+        if hasattr(self.records, "scope_fn"):
+            self.records.scope_fn = self._scope_columns
         self._indexed_types: dict[str, str] = {}
         self._keys: dict[str, str] = {}  # record ref -> its key, once read: only a type's own, which never changes
 
@@ -3334,11 +3337,40 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def redact(self, member: dict | None, rec: dict | None) -> dict | None:
         """What the member may see of a record (visibility.redact): every record handed to a member goes through
-        it, on every page, list, export, API and agent context."""
+        it, on every page, list, export, API and agent context. Without the fields of a data class they may not read,
+        what a subject's directive withholds, and a record out of their reach (a stub that says nothing of it)."""
         return visibility.redact(self, member, rec)
 
     def redact_all(self, member: dict | None, recs) -> list[dict]:
-        return [visibility.redact(self, member, r) for r in recs]
+        reach = self.reach(member)  # one for the lot: what it read of the scopes it asks of once
+        return [visibility.redact(self, member, r, reach=reach) for r in recs]
+
+    # ------------------------------------------------------------------ access scoped to a record's members (reach.py)
+    def reach(self, member: dict | None, ref: str | None = None, rels=None, way: str = "down",
+              limit: int | None = None):
+        """What the member may reach under scopes (``[members]`` and ``[access]``), for one request or call: build it
+        where it is used and let it go; nothing is kept between requests, so a member removed from a scope loses it
+        on their next one. (With ``ref`` and ``rels`` it is a graph's walk from a record: ``graph_reach``, which this
+        name has always been.)"""
+        if ref is not None:
+            return self.graph_reach(member, ref, rels, way, limit)
+        return reachmod.Reach(self, member)
+
+    def kept_from(self, member: dict | None, ref: str | None, reaching: bool = False) -> bool:
+        """Whether a record (or a subject) at ``ref`` is out of the member's reach: what a subject's directive
+        withholds from them (``Restrictions.withholds_from``), or a scope they are not in (``Hub.reach``). The one
+        question to ask of a ref that is not read: a copy of its content made elsewhere (a step's output, a notice,
+        a message) is shown only when it is no. ``reaching``: as ``withholds_from`` has it."""
+        return bool(ref) and (self.restrictions.withholds_from(member, ref, reaching) or self.reach(member).keeps_from(ref))
+
+    def _scope_columns(self, rec: dict) -> dict:
+        """What the record store keeps for scopes with a record (``nova/reach.py``, ``columns``)."""
+        return reachmod.columns(self, rec)
+
+    def _scope_members_changed(self, actor: dict, scope_rec: dict, removed: list[str]) -> None:
+        """Members were taken off a scope record (their ids in ``removed``). Called in the transaction that writes
+        the scope record, after it is written; nothing is done here: what follows (their open work on what falls
+        under it is released, say) is the work engine's."""
 
     def search_records(self, member: dict, rtype: str | None = None, *, text: str | None = None,
                        limit: int | None = 200, subject: str | None = None, field: str | None = None,
@@ -4356,7 +4388,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             frontier, depth = nxt, depth + 1
         return None
 
-    def reach(self, member: dict, ref: str, rels, way: str = "down", limit: int | None = None) -> dict:
+    def graph_reach(self, member: dict, ref: str, rels, way: str = "down", limit: int | None = None) -> dict:
         """Where a graph's references lead from a record, every level: ``down``, what it points at and what those
         point at; ``up``, what points at it, and at those. ``rels``: the graph's rels (one, or the several a type
         shows under the same words: ``graph_groups``), only between records of the record's own type. ``rows``:
