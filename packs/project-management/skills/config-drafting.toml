@@ -13,7 +13,8 @@ How to draft a change:
 2. Say what to change with ops: a short list of steps, and code writes the text. You never copy text or write TOML.
    Call draft_change with what, target, summary (one or two plain sentences) and ops. Examples:
    - a field on a record type: ops [{"op":"add_field","name":"affected_version","label":"Affected version","type":"text"}]
-     (types: text, string, number, date, boolean, choice with choices, member). Other field steps: set_field
+     (types: text, string, number, date, boolean, choice with choices, member; a yes/no checkbox is type boolean, with no
+     choices). Other field steps: set_field
      {name, label, required, help, choices}, remove_field {name}, add_choice / remove_choice {name, value}.
    - a state of a record type (the values of its state field, as the lifecycle lists them): ops [{"op":"add_state",
      "id":"cancelled","label":"Cancelled","tone":"ended","final":true}, {"op":"add_move","from":["*"],"to":"cancelled",

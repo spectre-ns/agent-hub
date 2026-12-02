@@ -552,8 +552,9 @@ class ConfigChat:
                 raise Problem(f"there is no {NOUN[what]} {target!r} in force to change: give source for a new one")
             if ops and what == "agent_profile":
                 raise Problem("a profile change is source: JSON of the keys to change, like {\"skills\": [...]}")
+            notes: list[str] = []
             try:
-                own = config_ops.apply_ops(what, base, ops) if ops else _apply_edits(base, edits)
+                own = config_ops.apply_ops(what, base, ops, notes) if ops else _apply_edits(base, edits)
             except config_ops.OpError as exc:
                 raise Problem(str(exc))
         else:
@@ -596,7 +597,8 @@ class ConfigChat:
             body = (f"Draft {did} is NOT valid; nothing was kept for the person to file. Problems:\n- "
                     + "\n- ".join(got["problems"][:12]) + "\nFix them and call draft_change again.")
             return {"body": body, "parts": [part], "error": True}
-        return {"body": (f"Draft {did} is valid: {added} line(s) added, {removed} removed in the {NOUN[what]} {target}. "
+        said = ("" if not ops or not notes else " Left out: " + "; ".join(notes) + ".")
+        return {"body": (f"Draft {did} is valid: {added} line(s) added, {removed} removed in the {NOUN[what]} {target}.{said} "
                          f"It is shown to {person['name']} as a card with the exact changes and a Propose button; "
                          f"they file it, not you, and another policy owner approves it. Tell them in a sentence what it "
                          f"does and to read the changes on the card."), "parts": [part]}

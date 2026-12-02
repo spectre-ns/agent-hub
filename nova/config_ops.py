@@ -348,11 +348,14 @@ def _ordered(first: list[tuple[str, object]], extra: dict) -> list[tuple[str, ob
     return first + [(k, v) for k, v in extra.items() if k not in seen and v is not None]
 
 
-def apply_ops(kind: str, text: str, ops: list) -> str:
-    """The text with the operations done, in order. Raises OpError (with the operation's number) for any that cannot be."""
+def apply_ops(kind: str, text: str, ops: list, notes: list | None = None) -> str:
+    """The text with the operations done, in order. Raises OpError (with the operation's number) for any that cannot be.
+    What an operation was given that it does not use is left out and said in ``notes``."""
     if not isinstance(ops, list) or not ops:
         raise OpError("ops is a list of operations")
     lines = text.rstrip("\n").split("\n")
+    notes = notes if notes is not None else []
+    made: set = set()   # the states an earlier operation of this call added
     for i, op in enumerate(ops, 1):
         if not isinstance(op, dict):
             raise OpError(f"op {i}: an object with op and its arguments")
@@ -365,11 +368,20 @@ def apply_ops(kind: str, text: str, ops: list) -> str:
         takes = TAKES.get(f"{name}:{kind}") or TAKES[name]
         stray = [k for k in op if k not in ("op", *takes) and op[k] is not None]
         if stray:
-            raise OpError(f"op {i} ({name}): {', '.join(stray)} not used by {name}; it takes {', '.join(takes)}")
-        try:
-            _DO[name](kind, lines, op, i, name)
-        except OpError:
-            raise
+            notes.append(f"op {i} ({name}): {', '.join(stray)} left out, {name} does not use them (it takes "
+                         f"{', '.join(takes)})")
+            op = {k: v for k, v in op.items() if k not in stray}
+        if name == "add_state" and op.get("id") in made:   # said twice in one call: the second adds its words
+            if kind == "workflow":
+                op = {"op": "set_state", **{k: v for k, v in op.items() if k in ("id", "label", "tone")}}
+                name = "set_state"
+                if len(op) < 2:
+                    continue
+            else:
+                op = {**op, "_merge": True}
+        _DO[name](kind, lines, op, i, name)
+        if name == "add_state":
+            made.add(op.get("id"))
         try:
             tomllib.loads("\n".join(lines))
         except tomllib.TOMLDecodeError as exc:   # a mistake of ours, or a value that breaks the format
@@ -491,9 +503,11 @@ def _add_state_type(kind, lines, op, i, name):
     li, lc = _lifecycle(lines, bs, i, name)
     sid = _ident(op, i, name)
     states = _lifecycle_states(lines, bs, lc, i, name)
-    if sid in states:
+    if sid in states and not op.get("_merge"):
         raise OpError(f"op {i} ({name}): {sid!r} is already a state ({', '.join(states)})")
-    if isinstance(lc.get("states"), list):
+    if sid in states:
+        pass
+    elif isinstance(lc.get("states"), list):
         set_key(lines, *_body(bs, li, lines), "states", states + [sid])
     else:
         f = find(lines, bs, "field", "name", lc.get("field"))
@@ -504,7 +518,8 @@ def _add_state_type(kind, lines, op, i, name):
     if op.get("final") is True:
         bs = blocks(lines)
         li, lc = _lifecycle(lines, bs, i, name)
-        set_key(lines, *_body(bs, li, lines), "final", list(lc.get("final") or []) + [sid])
+        if sid not in (lc.get("final") or []):
+            set_key(lines, *_body(bs, li, lines), "final", list(lc.get("final") or []) + [sid])
 
 
 def _merge_table(lines, key: str, add: dict, i, name) -> None:

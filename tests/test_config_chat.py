@@ -653,7 +653,6 @@ def test_ops_set_top_level_words_of_a_view_a_skill_and_a_workflow():
     ("type", {"op": "add_choice", "name": "status", "value": "planned"}, "already a choice"),
     ("type", {"op": "add_move", "from": ["*"], "to": "nowhere"}, "not one of the type's states"),
     ("type", {"op": "add_edge", "id": "x"}, "changes a workflow"),
-    ("type", {"op": "add_field", "name": "z", "colour": "red"}, "colour not used by add_field"),
     ("type", {"op": "set_field", "name": "goal"}, "say what to set"),
     ("type", {"op": "set_field", "name": "goal", "set": {"id": "x"}}, "an id is not changed"),
     ("type", {"op": "set_field", "name": "goal", "set": {"help": {"a": {"b": 1}}}}, "expected text"),
@@ -726,3 +725,18 @@ def test_an_op_cannot_smuggle_code_and_a_bad_op_keeps_nothing(team):
     assert not _parts(chat, person, cid)
     assert [e for e in _events(team, "chat.draft_refused")] and not team.db.config_drafts.find({"chat": cid})
     assert _state(team) != before and not [e for e in _events(team, "type.proposed")]
+
+
+def test_what_an_op_does_not_use_is_left_out_and_said_and_a_state_said_twice_is_one_state():
+    sprint, notes = _src("type", "Sprint"), []
+    new = config_ops.apply_ops("type", sprint, [
+        {"op": "add_field", "name": "theme", "type": "text", "final": True, "from": "x"},
+        {"op": "add_state", "id": "cancelled"}, {"op": "add_state", "id": "cancelled", "label": "Cancelled", "final": True}], notes)
+    assert notes == ["op 1 (add_field): final, from left out, add_field does not use them (it takes name, label, type, "
+                     "required, help, choices, set)"]
+    assert tomllib_loads(new)["lifecycle"]["final"] == ["archived", "cancelled"]
+    assert tomllib_loads(new)["lifecycle"]["labels"]["cancelled"] == "Cancelled"
+    wf = _src("workflow", "projects-simple")
+    twice = config_ops.apply_ops("workflow", wf, [{"op": "add_state", "id": "parked"},
+                                                  {"op": "add_state", "id": "parked", "label": "Parked", "tone": "waiting"}])
+    assert twice.count('id = "parked"') == 1 and 'label = "Parked"' in twice and 'tone = "waiting"' in twice
