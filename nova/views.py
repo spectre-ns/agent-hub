@@ -496,39 +496,45 @@ def card_states(hub, rt, cards, scope: dict | None = None) -> list[str]:
     return [s for s in order if s in keep] if walked else order
 
 
-def list_states(hub, rt) -> list[str]:
-    """The states a list of ``rt``'s records can show (the filter bar's status picker), in the lifecycle's order: the
-    ones its records are in, and those of each workflow they follow or will follow (``card_states``). For a type whose
-    workflow its scope record chooses (``workflow.from``) that is each workflow a record of the type carries and each
-    one a scope record names (a project on the review workflow offers In review before it has an issue), the type's
-    default for a record or scope record that names none; so a practice whose projects all use the simple workflow is
-    never offered a state only another workflow has. A type with no workflow gives every state of its lifecycle."""
+def list_states(hub, rt, member) -> list[str]:
+    """The states a list of ``rt``'s records can show (the filter bar's status picker), in the lifecycle's order, and
+    only ever states of the lifecycle: those of each workflow its records follow or will follow (``card_states``),
+    never what a record happens to hold. For a type whose workflow its scope record chooses (``workflow.from``) that
+    is each workflow a record of the type follows (``records.workflow``, found by the ``(type, workflow)`` index, not
+    by reading records) and each one a scope record names (a project on the review workflow offers In review before
+    it has an issue), the type's default for a record or scope record that names none; so a practice whose projects
+    all use the simple workflow is never offered a state only another workflow has. A type with no workflow gives
+    every state of its lifecycle. Only the types ``member`` may read are asked about: what a reader may not read
+    says nothing in their picker."""
     order = rt.states()
     if not (getattr(rt, "workflow", None) and rt.lifecycle):
         return order
     db = getattr(hub.records, "db", None)  # a store that cannot be asked has the type's own workflow
-    kin = hub.family(rt.id)
-    seen = {v for v in db.records.distinct("data." + rt.lifecycle["path"], {"type": {"$in": kin}})
-            if isinstance(v, str)} if db is not None else set()
     cards: list[dict] = []
     if db is not None and rt.workflow.get("from"):
-        cards = [{"meta": {"workflow": w}} for w in db.records.distinct("data.meta.workflow", {"type": {"$in": kin}})
-                 if isinstance(w, str)]
-        if db.records.count({"type": {"$in": kin}, "data.meta.workflow": None}):
-            cards.append({"meta": {}})  # a record with none follows the type's default
+        kin = [t for t in hub.family(rt.id) if hub.may_read(member, t)]
+        if kin:
+            match = {"type": {"$in": kin}}
+            cards = [{"meta": {"workflow": w}} for w in db.records.distinct("workflow", match) if isinstance(w, str)]
+            if db.records.aggregate([{"$match": {**match, "workflow": None}}, {"$limit": 1}, {"$project": {"_id": 1}}]):
+                cards.append({"meta": {}})  # a record with none follows the type's default
         ref_name, choice = schema.scope_of(rt)
         for t in rt.field(ref_name)["target"]:
             srt = hub.record_type(t) if t != "*" else None
             f = srt.field(choice) if srt else None
-            if not f:
+            held = [x for x in hub.family(t) if hub.may_read(member, x)] if f else []
+            if not held:
                 continue
-            match = {"type": {"$in": hub.family(t)}}
-            cards += [{"meta": {"workflow": w}} for w in db.records.distinct("data." + f["path"], match)
-                      if isinstance(w, str) and w in (f.get("choices") or [])]
-            if db.records.count({**match, "data." + f["path"]: None}):
-                cards.append({"meta": {}})
-    reach = set(card_states(hub, rt, cards)) | seen
-    return [s for s in order if s in reach] + sorted(seen - set(order))
+            # one pass over the scope type's records (a project count, not the records that follow them)
+            for row in db.records.aggregate([{"$match": {"type": {"$in": held}}},
+                                             {"$group": {"_id": "$data." + f["path"]}}]):
+                w = row["_id"]
+                if w is None:
+                    cards.append({"meta": {}})
+                elif isinstance(w, str) and w in (f.get("choices") or []):
+                    cards.append({"meta": {"workflow": w}})
+    reach = set(card_states(hub, rt, cards))
+    return [s for s in order if s in reach]
 
 
 def board_columns(spec: list[dict], groups: dict, counts: dict, reach: list[str] | None = None) -> list[dict]:

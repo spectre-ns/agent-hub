@@ -149,7 +149,9 @@ INDEXES = {
     "members": ["kind", "sponsor"],
     "tokens": ["member"],
     "tuples": ["subject", "object"],
-    "records": [("type", "updated_at"), ("subject", "updated_at"), "updated_at", ("type", "ix"), "words",
+    "records": [("type", "updated_at"), ("subject", "updated_at"), "updated_at", ("type", "ix"),
+                ("type", "workflow"),   # the workflows a type's records follow: a list's status picker (list_states)
+                "words",
                 ("search_parts.c", "search_parts.w"),
                 {"fields": ["key"], "unique": True, "partial": {"key": {"$type": "string"}}},
                 {"fields": ["number", "number_of"], "unique": True, "partial": {"number_of": {"$type": "string"}}}],

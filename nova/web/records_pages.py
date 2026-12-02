@@ -1636,7 +1636,7 @@ class RecordPages:
         elif f["type"] == "choice" and (f.get("choices") or rt.lifecycle):
             state = bool(rt.lifecycle) and f["path"] == rt.lifecycle.get("path")
             opts = [(str(c), rt.state_label(c) if state else self._choice_label(f, c))
-                    for c in ((viewmod.list_states(self.hub, rt) if state else None) or f.get("choices") or [])]
+                    for c in ((viewmod.list_states(self.hub, rt, me) if state else None) or f.get("choices") or [])]
         else:
             return ""
         name = f"value.{f['name']}"

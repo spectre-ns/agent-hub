@@ -1905,3 +1905,81 @@ def test_a_refused_release_says_cant_release_with_the_reason_below_and_not_the_s
             assert main.count(why.strip()) == 1  # said once
             assert "Release Release" not in re.sub(r"<[^>]+>", " ", main).replace("  ", " ")
     assert firm.read_record(lee, rel)["status"] == "unreleased"
+
+
+def _picked(web, tok, rtype="Bug", field="status"):
+    page = call(web, "GET", f"/records/{rtype}", tok)[1]
+    pick = re.search(rf'<label data-filter-pick="{field}" hidden>.*?</label>', page, re.S).group(0)
+    return [v for v, _ in re.findall(r'<option value="([^"]+)">([^<]+)</option>', pick) if v]
+
+
+def test_the_status_picker_says_nothing_of_a_scope_the_reader_may_not_read(firm, web):
+    """Rule: the status picker asks only about types the reader may read (``views.list_states(hub, rt, member)``): a
+    reader who may not read Projects is not told, by an option such as In review, which workflows the projects use."""
+    lee, pat = firm.member("lee"), firm.member("pat")
+    project(firm, lee, "REV", "projects-review")  # a project on the review workflow, with no issue yet
+    assert "in-review" in _picked(web, token(firm, "lee"))
+    assert "in-review" in _picked(web, token(firm, "pat"))  # pat reads Projects, as everyone does
+    firm.authz.delete([("data_class:projects", "reader", "role:everyone#assignee")])
+    assert not firm.may_read(pat, "Project") and firm.may_read(pat, "Bug")
+    assert "in-review" not in _picked(web, token(firm, "pat"))
+    assert _picked(web, token(firm, "pat")) == ["todo", "in-progress", "done", "wont-do"]  # the default workflow's
+    assert "in-review" in _picked(web, token(firm, "lee"))  # lee's grants are his own
+
+
+def test_the_status_picker_never_offers_a_state_outside_the_lifecycle(firm, web):
+    """Rule: a state a record holds that its lifecycle does not have is no option in the status picker: choosing it
+    would be refused (a red chip and no rows), and the picker is built from the workflows, not from what records hold."""
+    lee = firm.member("lee")
+    shop = project(firm, lee, "WEB")
+    bug = issue(firm, lee, shop, "Total is wrong", kind="Bug")
+    tok = token(firm, "lee")
+    before = _picked(web, tok)
+    row = firm.db.records.get(bug)
+    firm.db.records.set(bug, {"data": {**row["data"], "status": "mystery"}})  # a stored state no lifecycle has
+    assert "mystery" not in firm.record_type("Bug").lifecycle["states"]
+    assert _picked(web, tok) == before and "mystery" not in _picked(web, tok)
+    assert set(_picked(web, tok)) <= set(firm.record_type("Bug").lifecycle["states"])
+
+
+def test_the_status_picker_asks_the_database_by_index_and_only_about_what_the_reader_may_read(firm, monkeypatch):
+    """Rule: the status picker reads the workflows in use from ``records.workflow`` (the ``(type, workflow)`` index),
+    never the records' data and never a type the member may not read; each query it makes is answered by an index."""
+    from nova import store
+    lee, pat = firm.member("lee"), firm.member("pat")
+    shop = project(firm, lee, "WEB")
+    issue(firm, lee, shop, "Total is wrong", kind="Bug")
+    seen = []
+
+    def spy(name):
+        real = getattr(store.Collection, name)
+
+        def wrapped(self, *args, **kw):
+            if self.name == "records":
+                seen.append((name, args))
+            return real(self, *args, **kw)
+        monkeypatch.setattr(store.Collection, name, wrapped)
+    for name in ("distinct", "aggregate", "count", "find"):
+        spy(name)
+    rt = firm.record_type("Bug")
+    assert viewmod.list_states(firm, rt, lee) == ["todo", "in-progress", "done", "wont-do"]
+    assert seen and {n for n, _ in seen} <= {"distinct", "aggregate"}  # no scan by count, no records read
+    assert any(n == "distinct" and a[0] == "workflow" for n, a in seen)  # the issues' workflows: the column
+    kin = firm.family("Bug")
+    for n, a in seen:
+        text = json.dumps(a)
+        assert "data.status" not in text  # what records hold is not asked
+        assert "Project" in text or all(t in text for t in kin)
+    db = firm.db.db
+    for n, a in seen:
+        if n == "distinct":
+            plan = db.command({"explain": {"distinct": "records", "key": a[0], "query": a[1]}, "verbosity": "queryPlanner"})
+        else:
+            plan = db.command({"aggregate": "records", "pipeline": a[0], "explain": True, "cursor": {}})
+        text = json.dumps(plan, default=str)
+        assert "COLLSCAN" not in text and ("IXSCAN" in text or "DISTINCT_SCAN" in text), (n, a, text[:400])
+    # a member who may read neither the Bug family nor Projects asks about neither
+    seen.clear()
+    monkeypatch.setattr(firm, "may_read", lambda member, rtype: False)
+    assert viewmod.list_states(firm, rt, pat) == ["todo", "in-progress", "done", "wont-do"]
+    assert seen == []
