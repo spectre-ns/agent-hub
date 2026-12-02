@@ -501,7 +501,7 @@ def test_the_chip_of_a_reference_filter_says_the_records_name_and_key(firms, ser
     key = firms.key_of(firms.ids["WEB"])
     chips = page.split('aria-label="Filters on this list"', 1)[1].split("</nav>", 1)[0]
     assert f"Client: Website refresh ({key})" in chips and "Client/" not in re.sub(r'href="[^"]*"', "", chips)  # its name
-    assert sorted(re.findall(r'<td><a href="/records/\w+/[^"]+">([^<]+)</a></td>', page)) == ["Web audit", "Web review"]
+    assert sorted(re.findall(r'<td><a href="/records/(?:Audit|Review)/[^"]+">([^<]+)</a></td>', page)) == ["Web audit", "Web review"]
     # what was typed is kept as the address, so renaming the client leaves a saved list working
     clear = re.search(r'href="([^"]+)" title="Clear this filter"', page).group(1)
     assert "f.client" not in clear
@@ -520,7 +520,7 @@ def test_the_filter_form_offers_a_reference_fields_records_and_a_choices_options
     assert 'name="value.client"' in pick
     for code in ("WEB", "OPS", "TW1", "TW2"):
         assert f'<option value="{firms.ids[code]}">' in pick
-    assert f"Website refresh ({firms.key_of(firms.ids['WEB'])})</option>" in pick
+    assert f"{firms.key_of(firms.ids['WEB'])} Website refresh</option>" in pick  # a picker names a record by its key first
     status = re.search(r'<label data-filter-pick="status" hidden>.*?</label>', page, re.S).group(0)
     assert [o for o in re.findall(r'<option value="([^"]*)">', status) if o] == ["todo", "doing", "done"]
     assert 'data-filter-pick="title"' not in page  # a text field has no list: the box to type in
