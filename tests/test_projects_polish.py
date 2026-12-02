@@ -10,7 +10,10 @@ import pytest
 from nova import schema
 from nova.web import assets, timeline
 from nova.web.server import App
-from test_projects import (firm, issue, project, sprint, sprint_work, today, web)  # noqa: F401 - fixtures
+from conftest import item_for, quiet
+from nova.agents.runner import run_all_local
+from test_projects import (assistant, firm, issue, project, run_of, sprint, sprint_work, start, today,  # noqa: F401 - fixtures
+                           web)
 from test_web import call, token
 
 
@@ -172,6 +175,59 @@ def test_a_view_s_tab_keeps_the_page_wide_with_the_side_column_as_a_row_of_cards
             assert block.group(0).count("<h2>") == 1, (tab, head)  # and no other block's
     css = assets.CSS
     assert ".issue.wide>.issue-side{" in css and "repeat(auto-fit,minmax(220px,1fr))" in css  # even cards, top aligned
+
+
+def _side_children(aside: str) -> list[str]:
+    """The direct children of an aside's HTML, each as its own markup (balanced on section/p/div/ul/h2 tags)."""
+    out, depth, start, tag = [], 0, 0, re.compile(r"<(/?)(\w+)[^>]*?(/?)>")
+    for m in tag.finditer(aside):
+        name, closing, selfclosed = m.group(2).lower(), m.group(1), m.group(3)
+        if name in ("br", "input", "img", "hr") or selfclosed:
+            if depth == 0:
+                out.append(m.group(0))
+            continue
+        if not closing:
+            if depth == 0:
+                start = m.start()
+            depth += 1
+        else:
+            depth -= 1
+            if depth == 0:
+                out.append(aside[start:m.end()])
+    return out + ([aside[start:]] if depth else []) + ([aside] if not out and aside.strip() else [])
+
+
+def test_every_direct_child_of_the_side_column_is_a_side_block_section_on_a_record_made_by_a_breakdown(firm, web):
+    """"Made for" and "Started by" were bare paragraphs, so each was its own uncarded cell under a wide view tab, apart
+    from the block it belongs with. Every child of the aside is one ``side-block`` section."""
+    lee = firm.member("lee")
+    assistant(firm)
+    proj = project(firm, lee, "WEB")  # no triage: the story has the one run, the one the breakdown started
+    epic = issue(firm, lee, proj, "New checkout", kind="Epic",
+                 description="A guest can pay without an account. A saved cart is kept for a week.")
+    run = start(firm, lee, "projects-breakdown", epic)
+    run_all_local(firm, log=quiet)
+    firm.engine.complete(lee, item_for(firm, firm.engine.run(run["id"]), "approve"), {"outcome": "approved"})
+    story = f"Story/{firm.search_records(lee, 'Story', limit=None)[0]['id']}"
+    tok = token(firm, "lee")
+    seen = set()
+    for ref in (story, epic):
+        for tab in ("details", "view-projects-epic", "view-projects-story", "signatures", "links", "history", "work"):
+            code, page = call(web, "GET", f"/records/{ref}?tab={tab}", tok)
+            if code != 200:
+                continue
+            assert page.count('<aside class="issue-side">') == 1, (ref, tab)
+            side = page.split('<aside class="issue-side">', 1)[1].split("</aside>", 1)[0]
+            kids = _side_children(side)
+            assert kids and all(re.match(r'<section class="side-block">.*</section>$', k, re.S) for k in kids), (ref, tab, kids)
+            assert all(k.count("<section") == k.count("</section>") for k in kids), (ref, tab)
+            for k in kids:
+                assert "wp-parent" not in k or ("Made for" in k or "Started by" in k), (ref, tab)
+                seen.update(w for w in ("Made for", "Started by") if w in k)
+    assert seen == {"Started by"}, seen  # the story the breakdown made says which move started it
+    code, page = call(web, "GET", f"/records/{story}?tab=details", tok)
+    side = page.split('<aside class="issue-side">', 1)[1].split("</aside>", 1)[0]
+    assert re.search(r'<section class="side-block"><p class="wp-parent', side)  # the family lines, in one card
 
 
 def test_the_sprint_that_carried_an_issue_is_linked_as_carried_over_and_offers_no_new_sprint(firm, web):

@@ -2739,7 +2739,7 @@ class RecordPages:
         # side column: state, moves a person may make, signatures at a glance
         # side column: the lifecycle (state, moves a person may make, the diagram), the open work about it, then
         # signatures at a glance
-        side = [self.work_panel(me, ref, own=False)]
+        side = [self.work_panel(me, ref, own=False, block=True)]  # every child of the aside is a side-block section
         if lc:  # its lifecycle, drawn; what only its workflow moves it to
             side.insert(0, f'<section class="side-block"><p class="wp-lifecycle"><a href="{url}/workflow" data-modal>View workflow</a>'
                         + (f'<br><span class="muted small">Its workflow moves it to '

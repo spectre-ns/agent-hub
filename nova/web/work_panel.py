@@ -122,9 +122,11 @@ class WorkPanel:
         return self._CONFIRM.sub(fill, text)
 
     def work_panel(self, me, ref: str, *, rt=None, st=None, moves_html: str = "", auto=(), url: str = "",
-                   own: bool = True) -> str:
+                   own: bool = True, block: bool = False) -> str:
         """The side panel's lifecycle and open-work sections, as HTML (empty when there is neither). ``own``: False on
-        the record's own page, where the work walking it is at the top (``record_work``), not a card beside it."""
+        the record's own page, where the work walking it is at the top (``record_work``), not a card beside it.
+        ``block``: for the page's side column, each part comes as a ``side-block`` section, so it is one card under a
+        wide view (a heading never apart from its value); nothing at all when there is no part."""
         out = []
         if rt is not None and rt.lifecycle:
             lc_link = (f'<a class="wf-link" href="{e(url)}/workflow" data-modal>View workflow</a>' if url else "")
@@ -136,19 +138,23 @@ class WorkPanel:
                 out.append("<p class='muted small'>A workflow moves it to "
                            + e(", ".join(rt.state_label(t["to"]) for t in auto)) + ".</p>")
             out.append("</section>")
+            if block:
+                out = ['<section class="side-block">' + "".join(out) + "</section>"]
         runs = [(r, w) for r, w in self.open_runs(me, ref) if own or r.get("record") != ref]
         if runs:
             viewer = Viewer(self.hub, me)
             cards = "".join(self.run_card(me, run, wf, viewer, ref) for run, wf in runs)
-            out.append(f'<section class="wp-work" aria-labelledby="wp-work-h"><h2 id="wp-work-h">Open work '
-                       f'<span class="count">{len(runs)}</span></h2>{cards}</section>')
-        out.append(self.family_panel(me, ref))
+            work = (f'<section class="wp-work" aria-labelledby="wp-work-h"><h2 id="wp-work-h">Open work '
+                    f'<span class="count">{len(runs)}</span></h2>{cards}</section>')
+            out.append(f'<section class="side-block">{work}</section>' if block else work)
+        out.append(self.family_panel(me, ref, block=block))
         return "".join(out)
 
     # ---------------------------------------------------------------------------- sub-records and their parent
-    def family_panel(self, me, ref: str) -> str:
+    def family_panel(self, me, ref: str, *, block: bool = False) -> str:
         """The record a sub-record was made for (a link back), in the side panel. The sub-records made from this one
-        are in the page's main column (``started_from``)."""
+        are in the page's main column (``started_from``). ``block``: both lines in one ``side-block`` section (empty
+        when there are none)."""
         hub = self.hub
         out = []
         parent = hub.engine.parent_record(ref)
@@ -158,14 +164,16 @@ class WorkPanel:
         # ``record.create``): "Started by “Needs a call” on <the lab result>"; one from before moves were noted on
         # their spawns names the record only
         runs = sorted(hub.db.runs.find({"record": ref}), key=lambda r: str(r.get("created_at") or ""))
-        by = hub.engine.started_by(runs[-1]) if runs else None
+        # the latest of its runs that another record's move started: a run a trigger started (its triage), made in
+        # the same moment, is not the one that says where the record came from
+        by = next((b for b in (hub.engine.started_by(r) for r in reversed(runs)) if b), None)
         src = str((by or {}).get("ref") or "")
         if "/" in src and src != parent and src != ref and hub.may_read(me, src.split("/", 1)[0]):
             label = (by or {}).get("label")
             out.append(f'<p class="wp-parent wp-started-by"><span class="muted">Started by</span> '
                        + (f"“{e(label)}” <span class=\"muted\">on</span> " if label else "")
                        + f"{self._family_link(src)}</p>")
-        return "".join(out)
+        return ('<section class="side-block">' + "".join(out) + "</section>") if block and out else "".join(out)
 
     def started_from(self, me, ref: str, rt=None) -> str:
         """The records made from this record, for the main column: its sub-records (``record.child``: a visit's

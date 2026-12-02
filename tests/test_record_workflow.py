@@ -795,6 +795,11 @@ def test_referrals_written_in_the_note_are_records_of_their_own_walked_by_the_re
     back = app.page_record({"me": amara, "query": {}, "path": "/records/" + kids[0]["ref"]},
                            *kids[0]["ref"].split("/", 1))
     assert "Made for" in back and ref.split("/", 1)[1] in back
+    from test_projects_polish import _side_children
+    side = back.split('<aside class="issue-side">', 1)[1].split("</aside>", 1)[0]
+    mine = [k for k in _side_children(side) if "Made for" in k]  # the line is in a card, not a bare paragraph
+    assert len(mine) == 1 and mine[0].startswith('<section class="side-block"><p class="wp-parent">')
+    assert all(k.startswith('<section class="side-block">') for k in _side_children(side))
     chart = app.page_record({"me": amara, "query": {}, "path": "/records/" + pat}, *pat.split("/", 1))
     assert all(f'/referrals/{k["ref"].split("/")[1]}"' in chart for k in kids)  # referrals are parts of the patient
 
