@@ -34,7 +34,7 @@ import threading
 from collections import OrderedDict
 
 from . import fields as fieldmod
-from . import schema, visibility
+from . import schema, visibility, web_access
 from . import views as viewmod
 from .db import utcnow
 from .hub import Denied, HubError, Invalid, NotFound
@@ -482,7 +482,15 @@ CHANGE = {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": Fals
 # ================================================================================================ tools
 def tools(hub, sid: str, member: dict) -> list[dict]:
     """The tools this member sees on this server, generated from the definitions in force. Each carries ``_call``
-    (what it does), stripped before it is listed."""
+    (what it does), stripped before it is listed. An agent with internet access (``nova/web_access.py``) is shown the
+    tools that read, and no other: it writes nothing in Nova, and what it reads from the web must not be given one."""
+    out = _tools(hub, sid, member)
+    if hub.is_web_agent(member):
+        out = [t for t in out if t["_call"][0] in web_access.READ_CALLS]
+    return out
+
+
+def _tools(hub, sid: str, member: dict) -> list[dict]:
     if sid == CORE:
         return _core_tools(member)
     out, names = [], set()
@@ -783,6 +791,8 @@ def _summary(hub, rt, rec: dict) -> dict:
 
 
 def _run(hub, sid, member, what, target, a, seq, how) -> dict:
+    if what not in web_access.READ_CALLS and hub.is_web_agent(member):  # whatever listed the tool: it reads only
+        raise Denied(web_access.barred_words(member, "use this tool"))
     eng = hub.engine
     if what == "inbox":
         items = [{"key": hub.item_key(i["id"]),

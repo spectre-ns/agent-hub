@@ -28,6 +28,7 @@ from .. import export as exportmod
 from .. import fields as fieldmod
 from .. import pack as packmod
 from .. import schema
+from .. import web_access
 from .. import workflows as wfmod
 from ..backends import engines
 from ..sandbox import ALLOWED_IMPORTS, TIMEOUT as SANDBOX_TIMEOUT
@@ -318,6 +319,12 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 if auth:
                     req["me"] = self.authenticate(headers, query)
                     self._local.me = req["me"]
+                    if method not in ("GET", "HEAD") and self.hub.is_web_agent(req["me"]):
+                        # its token reads: an agent with internet access writes only its reply in a chat, and it
+                        # writes that through the chat, never over the API (nova/web_access.py)
+                        self.hub.track.append(req["me"], "access.denied", path, data={
+                            "relation": "web_agent", "what": f"{method} {path}"})
+                        raise Denied(web_access.barred_words(req["me"], "write over the API"))
                 result = fn(req, **match.groupdict())
                 if isinstance(result, Download):  # a file, as it is
                     return 200, result[0], result[1]

@@ -120,6 +120,7 @@ class Pack:
     extensions: dict = field(default_factory=dict)  # (kind, id) -> TOML that adds to another part's type or view
     portal: dict = field(default_factory=dict)      # [portal]: the online booking portal (``nova/portal.py``)
     models: dict = field(default_factory=dict)      # [[models.hosted]]: models off the premises, and who may use them
+    internet: dict = field(default_factory=dict)    # [internet]: the agents with internet access, and what they may reach
     base: str = ""                   # a custom overlay's: the pack it is built on (its ``base``); "" for a pack itself
     named_modules: dict = field(default_factory=dict)  # each module a ``modules`` list names: "overlay" or "pack", by
     #                                                    whose pack.toml names it (``module_reasons``)
@@ -709,6 +710,7 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
                 requires_version={r: v for r, v in needs if v},
                 extensions=_merged_ext(layers), portal=dict(doc.get("portal") or {}),
                 models=_models(doc.get("models"), f"the {kind} {pack_dir.name}"),
+                internet=_internet(doc.get("internet"), f"the {kind} {pack_dir.name}"),
                 base=str(docs[-1].get("base") or "") if len(layers) > 1 else "",
                 named_modules={m: "overlay" if len(layers) > 1 and "modules" in docs[-1] else "pack"
                                for m in doc.get("modules", []) or []} if kind == "practice" else {})
@@ -752,7 +754,16 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         if problems:
             raise ValueError(f"the practice {pack_dir.name}: [portal]: " + "; ".join(problems))
         _check_hosted_agents(pack)
+        from .web_access import check_pack
+        check_pack(pack)  # an agent with internet access holds no write, and is given no work
     return pack
+
+
+def _internet(doc, where: str) -> dict:
+    """``[internet]``, pinned with the pack's other settings (``nova/web_access.py``). A module has none: only the
+    practice says which of its agents reach the internet."""
+    from .web_access import parse
+    return parse(doc, where)
 
 
 HOSTED_BACKENDS = ("anthropic", "litellm", "ollama")  # a backend whose models may be listed as hosted

@@ -59,6 +59,10 @@ class Track:
         self.db = db
         self.secret = secret
         self.anchors = Path(anchors) if anchors else None
+        # called with (actor, action) before every append; raises to refuse the event (``Hub.web_barred``: an agent
+        # with internet access writes only its chat reply). Every change in the hub is on the track by its actor, in
+        # the transaction that makes it, so a refused event undoes the change: the one place no write goes round.
+        self.barred = None
 
     def seal(self, digest: str) -> str:
         return hmac.new(self.secret.encode(), f"event:{digest}".encode(), hashlib.sha256).hexdigest()
@@ -132,6 +136,8 @@ class Track:
         """Append one event and return its sequence number. ``actor`` is a member row (id, kind).
 
         ``signed`` makes the event an electronic signature over those fields plus the actor and time."""
+        if self.barred is not None:
+            self.barred(actor, action)
         if signed is not None:
             data = {**(data or {}), "signed": signed}
         # outside a transaction, the append is one of its own, run again if another writer got there first; inside

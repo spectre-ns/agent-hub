@@ -9,7 +9,11 @@
 #
 # Its agents are the projects module's two, on Nova's default model (a local Ollama one): an assistant that triages new
 # issues, breaks an epic into stories and drafts release notes and sprint summaries for a project lead to accept, and an
-# agent that does the issues assigned to it. Neither reviews or signs.
+# agent that does the issues assigned to it. Neither reviews or signs. And a third, the project researcher, which is
+# the one agent here with internet access: it searches the web and reads pages for whoever is talking with it, and
+# answers in that chat. It reads projects, the wiki and the client directory, and writes nothing in Nova: an agent with
+# internet access never writes (docs/customizing.md, "Internet access"), so it holds a role that only reads and is given
+# no work. It needs the server's key too (NOVA_ALLOW_INTERNET=1) and a SearXNG instance, at [internet.search] below.
 base = "project-management"
 
 # listed with what each builds on (none here: each installs alone)
@@ -57,6 +61,70 @@ contact_name = "{{record.name}}"
 email = "{{record.email}}"
 active = true
 notes = """Came to us as the enquiry {{enquiry.reference}}, won {{run.today}}. They asked: {{record.message}}"""
+
+# ------------------------------------------------------------------------------------------------------ internet access
+# The one agent with internet access, and what it may reach. Pinned with the pack: it changes only by a reviewed upgrade,
+# and the server must allow it as well (NOVA_ALLOW_INTERNET=1). allow_domains is empty: any public host (never one on
+# this network). The search is the practice's own SearXNG, self-hosted (docker run -p 127.0.0.1:8260:8080 searxng/searxng).
+[internet]
+agents = ["projects-researcher"]
+allow_domains = []
+
+[internet.search]
+provider = "searxng"
+url = "http://127.0.0.1:8260"
+
+# No outside MCP server by default. One is approved here, by name, for the web agents that may use it, and its tools
+# reach the agent only as mcp_<id>_<tool>:
+#
+# [[internet.mcp]]
+# id = "docs"
+# title = "Library docs"
+# transport = "http"                      # or "stdio", with command = ["uvx", "some-mcp-server"]
+# url = "https://example.org/mcp"
+# agents = ["projects-researcher"]        # a subset of [internet] agents
+# tools = []                              # the tool names allowed; empty: every tool it lists
+
+# ------------------------------------------------------------------------------------------------------------- roles
+# A list or table here replaces the base's whole, so the base's three roles and their grants are written again, and the
+# researcher's role is added to them: it reads the work (projects and their issues), the wiki and the client directory,
+# and holds no write, no approval and no workflow to start (a pack that gave an agent with internet access one is refused).
+
+[[roles]]
+id = "director"
+name = "Director"
+description = "Owns the organisation's procedures and approves changes to them. Sees and keeps every client."
+
+[[roles]]
+id = "account-manager"
+name = "Account manager"
+description = "Keeps clients: who the work is for, whom to talk to, and who here answers for them."
+
+[[roles]]
+id = "team-member"
+name = "Team member"
+description = "Does the work. Reads clients, so the work says who it is for."
+
+[[roles]]
+id = "projects-researcher"
+name = "Project researcher"
+description = "Reads projects and their issues, the wiki and the client directory, and the web, for whoever is talking with it. Reads; writes nothing in Nova. For an agent with internet access, which never writes."
+
+[grants.director]
+write = ["clients"]
+read = []
+policy_owner = true
+member_admin = true
+
+[grants.account-manager]
+write = ["clients"]
+read = []
+
+[grants.team-member]
+read = ["clients"]
+
+[grants.projects-researcher]
+read = ["projects", "project-work", "wiki", "directory", "relationships"]
 
 # ------------------------------------------------------------------------------------------------------------ people
 # A list here replaces the base's whole, so every member is written. The directors are the two policy owners. A person
@@ -133,3 +201,12 @@ name = "Project agent"
 sponsor = "daniel"
 roles = ["project-member"]
 profile = { max_risk = "low", skills = ["projects-work"] }
+
+[[members]]
+id = "projects-researcher"
+kind = "agent"
+name = "Project researcher"
+title = "Researches on the web"
+sponsor = "daniel"
+roles = ["projects-researcher"]
+profile = { model = "ollama/qwen3.5:4b", max_risk = "low", skills = ["projects-researcher"] }

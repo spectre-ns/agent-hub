@@ -42,6 +42,7 @@ from .records import LocalRecordStore, RecordStore, new_id
 from .track import Track, hub_secret
 from . import decimals
 from . import expr
+from . import web_access
 
 RISK_ORDER = {"low": 0, "medium": 1, "high": 2}
 APPROVAL_WORKFLOW = "approval-notice"  # the home of a notice that a change waits for a policy owner's approval
@@ -223,6 +224,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         self.db.memoized |= {t for t, _ in self.KINDS.values()}  # every write reads them: once in a transaction
         anchors = os.environ.get("NOVA_ANCHORS") or (self.state_dir / "track.anchors" if self.state_dir else None)
         self.track = Track(self.db, hub_secret(self.state_dir), anchors)
+        self.track.barred = self.web_barred  # the bottom of the isolation of agents with internet access
         self.authz: Authorizer = authorizer or LocalAuthorizer(self.db)
         self.records: RecordStore = records or LocalRecordStore(self.db)
         pack_name = pack if pack is not None else self._pack_path()
@@ -2196,14 +2198,15 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         return "", v
 
     def active_holders(self, rid: str, *, persons_only: bool = False) -> list[dict]:
-        """Members who hold this role and are switched on (people only, for work only a person may do)."""
+        """Members who hold this role and are switched on (people only, for work only a person may do). An agent with
+        internet access holds roles to read with: it is given no work, so it is never among those who hold one."""
         out = []
         for (_, _, s) in self.authz.read(obj=f"role:{rid}", relation="assignee"):
             try:
                 m = self.member(s.split(":", 1)[1])
             except NotFound:
                 continue
-            if m["status"] == "active" and (m["kind"] == "person" or not persons_only):
+            if m["status"] == "active" and (m["kind"] == "person" or not persons_only) and not self.is_web_agent(m):
                 out.append(m)
         return out
 
@@ -2219,12 +2222,39 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def can(self, member: dict, relation: str, obj: str) -> bool:
         if member.get("status") != "active":
             return False
+        if relation in web_access.WRITE_RELATIONS and self.is_web_agent(member):
+            return False  # an agent with internet access holds no write relation, whatever its roles say
         return self.authz.check(member_ref(member["id"]), relation, obj)
 
     def require(self, member: dict, relation: str, obj: str, what: str) -> None:
         if not self.can(member, relation, obj):
             self.track.append(member, "access.denied", obj, data={"relation": relation, "what": what})
+            if relation in web_access.WRITE_RELATIONS and self.is_web_agent(member):
+                raise Denied(web_access.barred_words(member, what))
             raise Denied(f"{member['name']} may not {what}")
+
+    # ------------------------------------------------------------------ agents with internet access (web_access.py)
+    def is_web_agent(self, member: dict | None) -> bool:
+        """Whether the member is an agent the pack gives internet access: it writes nothing but its chat reply."""
+        return web_access.is_web_agent(getattr(self, "pack", None), member)
+
+    def web_barred(self, actor: dict, action: str) -> None:
+        """The bottom of the isolation, called by ``Track.append`` before any event: whatever route reached a write
+        (a record, a move, a workflow, work, the outbox, a notice, a mention, a chat to someone else, the API, an MCP
+        tool), it is on the track by its actor in the transaction that makes it, so refusing the event here undoes it.
+        A web agent's events are its chat reply, its reads, its internet calls and its refusals."""
+        if action in web_access.ALLOWED_ACTIONS or not self.is_web_agent(actor):
+            return
+        self.db.surviving(lambda: self.track.append(actor, "access.denied", f"member:{actor['id']}", data={
+            "relation": "web_agent", "what": action, "why": "an agent with internet access writes only its chat "
+                                                            "reply"}))
+        raise Denied(web_access.barred_words(actor, f"do this ({action})"))
+
+    def _refuse_web_roles(self, target: dict, roles) -> None:
+        try:
+            web_access.check_roles(self.pack, target, roles)
+        except ValueError as exc:
+            raise Denied(str(exc)) from None
 
     def is_policy_owner(self, member: dict) -> bool:
         return self.can(member, "policy_owner", "practice:main")
@@ -2267,6 +2297,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         for r in roles:
             if r not in known:
                 raise Invalid(f"there is no role {r!r}")
+        if kind == "agent":
+            self._refuse_web_roles({"id": m["id"], "kind": kind, "name": m["name"]}, roles)
+            if self.is_web_agent({"id": m["id"], "kind": kind}) and profile.get("direct_writes"):
+                raise Invalid(web_access.barred_words(m, "write directly"))
         with self.db:
             self.db.members.insert({"_id": m["id"], "id": m["id"], "kind": kind, "name": m["name"],
                                     "title": m.get("title", ""), "email": m.get("email", ""), "sponsor": sponsor,
@@ -2560,6 +2594,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             raise Invalid(f"there is no role {', '.join(bad)}")
         before = set(target["roles"])
         wanted = set(roles)
+        if wanted - before:
+            self._refuse_web_roles(target, wanted)  # refused when asked, not only when approved
         raised = (wanted - before) & self.privileged_roles()
         if raised and target["kind"] != "person":
             raise Invalid("only a person may hold a role that approves changes or manages members")
@@ -2623,6 +2659,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             # every refusal before the first authz write: an external authorizer (OpenFGA) does not roll back with
             # the database, so a refusal after it would leave the roles granted there
             target = self.member(mid)
+            if after - before:
+                self._refuse_web_roles(target, after)  # an agent with internet access is given no role that writes
             if target["status"] == "active" and target["kind"] == "person":
                 def lose(rel):
                     return self.can(target, rel, "practice:main") and not self._held_through(mid, rel, after)
@@ -3049,7 +3087,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if out.get("max_risk") not in RISK_ORDER:
             raise Invalid("max_risk is low, medium or high")
         if out.get("direct_writes") is True:
-            pass  # may change records by hand, within its roles' write grants (``writes_directly``)
+            if mid is not None and self.is_web_agent({"id": mid, "kind": "agent"}):
+                raise Invalid(web_access.barred_words({"id": mid}, "write directly"))
+            # may change records by hand, within its roles' write grants (``writes_directly``)
         elif out.get("direct_writes") in (None, False):
             out.pop("direct_writes", None)  # off is the absence of the key: a profile says only what it allows
         else:

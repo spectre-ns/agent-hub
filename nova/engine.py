@@ -3055,6 +3055,9 @@ class Engine:
         if member.get("status") != "active":
             yield f"{member['name']} is not active"
             return
+        if hub.is_web_agent(member):  # internet access and work do not go together (``nova/web_access.py``)
+            yield f"{member['name']} has internet access, so it is given no work: it writes only its reply in a chat"
+            return
         if item["status"] == "waiting":
             yield item.get("waiting") or "it is waiting for the workflow to go on"
             return
@@ -3210,6 +3213,8 @@ class Engine:
         risk is within what it may take on, its sponsor is active, it has the capability, and it may read the
         records the work reads."""
         if m["kind"] != "agent" or m.get("status") != "active" or step.role not in m["roles"]:
+            return False
+        if self.hub.is_web_agent(m):
             return False
         if RISK_ORDER[step.risk] > RISK_ORDER[m["profile"].get("max_risk", "low")]:
             return False

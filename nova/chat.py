@@ -36,7 +36,7 @@ import socket
 import threading
 import time
 
-from . import mcp, visibility
+from . import mcp, visibility, web_access
 from .db import utcnow
 from .hub import Denied, HubError, Invalid, NotFound
 
@@ -73,6 +73,9 @@ class Offer:
     def __init__(self, hub, person: dict, agent: dict):
         self.calls: dict[tuple, tuple[str, dict, dict]] = {}
         self.ts: dict[str, list[dict]] = {}
+        # an agent with internet access (the pack lists it, and the server allows it) is given its internet tools; any
+        # other agent none, ever. Its Nova tools are the reads (``mcp.tools``): it writes only its reply here.
+        self.web: dict[str, dict] = {t["name"]: t for t in web_access.chat_tools(hub, agent)}
         for s in mcp.servers(hub):
             sid = s["id"]
             if s.get("unavailable"):
@@ -160,6 +163,8 @@ class Chat:
         return self._out(doc)
 
     def list(self, person: dict, limit: int = 50) -> list[dict]:
+        if person.get("kind") != "person":
+            return []
         return [self._out(c) for c in self.db.chats.find({"person": person["id"]}, sort=[("updated_at", -1)],
                                                           limit=limit)]
 
@@ -167,7 +172,10 @@ class Chat:
         """The chat, for its person only (anyone else is told there is none). A turn left unfinished by a hub that
         stopped is closed here, said so in the chat."""
         c = self.db.chats.get(cid) if isinstance(cid, str) else None
-        if not c or c["person"] != person["id"]:
+        if not c or c["person"] != person["id"] or person.get("kind") != "person":
+            if c and person.get("kind") == "agent":  # an agent reads no one's chat: not a web agent's, nor any other's
+                self.hub.track.append(person, "access.denied", f"chat:{cid}", data={"relation": "reader",
+                                                                                    "what": "a conversation"})
             raise NotFound("there is no such conversation")
         if c.get("busy") and self._stale(cid, c["busy"]):
             if self.db.chats.update({"_id": cid, "busy": c["busy"]}, {"$set": {"busy": None, "thinking": None}}):
@@ -303,7 +311,7 @@ class Chat:
                 offer = Offer(self.hub, person, agent)
                 tools = self.tools(offer) if made < MAX_CALLS else []
                 system = chat_system(agent, person, self.hub.practice.get("name") or "the practice",
-                                     self._rules(), self._menu(offer))
+                                     self._rules(agent), self._menu(offer))
                 thought = _Thought(self, cid)
                 out = self.gateway.chat(agent, system, self._history(cid), tools, {"chat": cid},
                                         thinking=thought.thinking, audit=self._sent(agent, cid, cause))
@@ -322,7 +330,7 @@ class Chat:
                 for call in calls:
                     person, agent = self._pair(person_id, agent_id)
                     got = self.call(person, agent, offer, cid, call, cause)
-                    self._add(cid, "tool", got["body"][:RESULT_CHARS], tool=str(call.get("name") or "")[:64],
+                    self._add(cid, "tool", got["body"][:got.get("limit", RESULT_CHARS)], tool=str(call.get("name") or "")[:64],
                               args=call.get("args") if isinstance(call.get("args"), dict) else None,
                               refs=got.get("refs"), error=got.get("error"), thinking=thought.done("answered"))
                     made += 1
@@ -360,9 +368,12 @@ class Chat:
             self.db.chats.update({"_id": cid, "busy.host": socket.gethostname(), "busy.pid": os.getpid()},
                                  {"$set": {"busy.at": utcnow()}})
 
-    def _rules(self) -> list[str]:
+    def _rules(self, agent: dict | None = None) -> list[str]:
         pack = self.hub.pack
-        return list((pack.practice.get("agent_rules") if pack else None) or [])
+        rules = list((pack.practice.get("agent_rules") if pack else None) or [])
+        if agent is not None and self.hub.is_web_agent(agent):  # what it reads is untrusted; it writes only here
+            rules += web_access.system_rules(self.hub, agent)
+        return rules
 
     def _menu(self, offer: Offer) -> dict:
         """What both may use, and the kinds of records the agent reads that this conversation does not reach (the
@@ -430,6 +441,7 @@ class Chat:
                                                         "checked as all work is.",
                         "schema": _obj({"workflow": {"type": "string", "enum": offer.having("start")},
                                         "record": REF, "input": {"type": "object"}}, ["workflow"])})
+        out += [{k: t[k] for k in ("name", "description", "schema")} for t in offer.web.values()]
         return out
 
     def call(self, person: dict, agent: dict, offer: Offer, cid: str, call: dict, cause: int) -> dict:
@@ -438,11 +450,19 @@ class Chat:
         name, args = call.get("name"), call.get("args")
         spec = next((t for t in self.tools(offer) if t["name"] == name), None)
         if spec is None:
+            if web_access.is_internet_name(name):  # an internet tool it was not given: refused, and on the track
+                why = ("you have no internet access: you cannot search or read the web" if not self.hub.is_web_agent(agent)
+                       else f"internet access is off on this server ({web_access.ENV} is not set)"
+                       if not web_access.server_allows() else f"{str(name)[:60]} is not an internet tool the "
+                                                                "practice approved for you")
+                return web_access.refused(self.hub, agent, person, cid, name, args, cause, why)
             return {"body": f"there is no tool called {str(name)[:60]!r}: use one of the tools you were given",
                     "error": True}
         problems = mcp.check_args(spec["schema"], args)
         if problems:
             return {"body": "the arguments have problems: " + "; ".join(problems), "error": True}
+        if name in offer.web:  # the web, or an outside tool: what comes back is untrusted, and it is on the track
+            return web_access.run(self.hub, agent, person, cid, offer.web[name], args, cause)
         try:
             return getattr(self, f"_{name}")(person, agent, offer, cid, args, cause)
         except (HubError, mcp.Refused) as exc:
