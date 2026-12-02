@@ -3374,7 +3374,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
 
     def _values(self, v, me: dict | None = None, fields: list[dict] | None = None) -> str:
         """Values as a person reads them. With the ``fields`` they answer (a draft's: ``draft_fields``), each is
-        said under its field's label, and a choice by its words (Kind of job: Deep clean)."""
+        said under its field's label, and a choice by its words (Kind of job: Deep clean). A ``summary`` (a step's own
+        sentence) reads as on the record's page: each record named in it a link (``_said_html``)."""
         if isinstance(v, dict):
             by_name = {f["name"]: f for f in fields or []}
 
@@ -3385,6 +3386,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                         isinstance(y, str) and (y in (f.get("labels") or {}) or re.fullmatch(r"[a-z][a-z0-9_-]*", y))
                         for y in xs):
                     return e(", ".join(self._choice_label(f, y) for y in xs))
+                if k == "summary" and me is not None and isinstance(x, str) and "\n" not in x:
+                    return self._said_html(me, x)  # a step's own sentence: read as on the record's page, refs named
                 return self.who(self._member_of(k, x)) if self._member_of(k, x) else self._values(x, me)
             # who did it, or who it is about, named (not their id or their kind); a reference, linked by its title
             rows = "".join(f"<tr><th>{e(by_name[k]['label'] if k in by_name else self.human(k))}</th>"

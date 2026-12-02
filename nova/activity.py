@@ -153,14 +153,16 @@ class ActivityMixin:
         run, when a wait there ended later (on a record's change, or on the clock), else None and the move followed
         on from the one before, in the same go (a wait over as it began)::
 
-            {"wait", "timed_out", "time", "ref", "readable", "change", "to", "by", "via"}
+            {"wait", "timed_out", "time", "ref", "readable", "change", "to", "by", "via", "workflow"}
 
         ``wait`` is the title of the wait that ended ("" for a viewer who may not see it, who is then told nothing
         of what ended it); ``timed_out`` it ran out of time; ``time`` it was a wait on time, whose time came.
         ``ref`` is the record whose change ended it (None for the clock, and for a run withheld from the viewer),
         named only to a viewer who may read its type (``readable``); ``change`` what happened to it (transitioned,
-        updated, created, signed), ``to`` the state it moved to; ``by`` the member who changed it, or ``via`` the
-        record whose work did (an automation of another record's run), for a viewer who may read both."""
+        updated, created, signed), ``to`` the state it moved to; ``by`` the member who changed it, or, when an
+        automation of another run did (no person, agent or service), ``workflow`` the title of that run's workflow
+        and ``via`` its record when that is another record than the one changed, each for a viewer who may see that
+        run (not withheld from them) and read both records' types."""
         works = next((s.get("work") or [] for s in wf.shape.get("states") or [] if s["id"] == state), [])
         waits = [w for w in works if _has(wf, w) and wf.step(w).kind == "wait"]
         if first is None or not waits:
@@ -175,7 +177,7 @@ class ActivityMixin:
         seen = view.step_visible(wf, sid)[0]
         out = {"wait": (wf.step(sid).title or sid) if seen else "", "timed_out": over["action"] == "step.timed_out",
                "time": bool(over["data"].get("woke_at")), "ref": None, "readable": False, "change": None,
-               "to": None, "by": None, "via": None}
+               "to": None, "by": None, "via": None, "workflow": None}
         act, subject = str(cause.get("action") or ""), str(cause.get("subject") or "")
         if seen and not withheld and act.startswith("record.") and "/" in subject:
             out["ref"], out["change"] = subject, act.split(".", 1)[1].split(":", 1)[0]
@@ -187,9 +189,11 @@ class ActivityMixin:
             rec = str(other.get("record") or "")
             if m and m.get("kind") in ("person", "agent", "service"):
                 out["by"] = cause["actor"]
-            elif "/" in rec and rec != subject and not view.run_withheld(other) \
-                    and self._readable_type(viewer, rec.split("/", 1)[0], rec):
-                out["via"] = rec  # changed by an automation of the work on another record
+            elif "/" in rec and not view.run_withheld(other) and self._readable_type(viewer, rec.split("/", 1)[0], rec):
+                did = view.workflow_of_run(cause["run_id"])  # changed by an automation of another run: which work
+                out["workflow"] = (did.title or did.id) if did is not None else None
+                if rec != subject:
+                    out["via"] = rec  # the work on another record
         return out
 
     def _set_going(self, run: dict, first: dict | None) -> dict | None:

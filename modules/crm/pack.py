@@ -48,7 +48,9 @@ def _read(hub, ref):
 def follow_up_who(engine, run, step, params, actor):
     """Who follows an interaction up (the owner of what it was with, else who logged it) and whom they write to (the
     person spoken with, else the contact it was with). An organisation has no consent of its own, so a commercial
-    message to one is refused by the hub."""
+    message to one is refused by the hub. ``summary`` says what it found, as its sentence on the record's page (the
+    owner by name, whom they write to by reference, so each reader sees it named as far as they may read it);
+    ``interaction_summary`` is what the interaction's summary says, for the draft."""
     hub = engine.hub
     _, it = _read(hub, run["record"])
     if it is None:
@@ -58,10 +60,15 @@ def follow_up_who(engine, run, step, params, actor):
     if contact is None and with_rec is not None and with_rec.get("resourceType") == "Person":
         contact_ref, contact = with_ref, with_rec
     owner = (with_rec or {}).get("account_owner") or (contact or {}).get("account_owner") or it.get("logged_by") or ""
-    return {"owner": owner, "to": contact_ref or with_ref or "",
+    to = contact_ref or with_ref or ""
+    m = hub.db.members.get(owner) if owner else None
+    name = (m or {}).get("name") or owner
+    said = (f"{name} follows it up" if name else "Nobody owns it: a relationship manager follows it up") + \
+        (f" with {to}." if to else ", with nobody on file to write to.")
+    return {"owner": owner, "to": to,
             "to_name": hub.title(contact) if contact else (hub.title(with_rec) if with_rec else ""),
             "with": hub.title(with_rec) if with_rec else "", "kind": it.get("kind", ""),
-            "at": str(it.get("at") or "")[:10], "summary": it.get("summary", "")}
+            "at": str(it.get("at") or "")[:10], "interaction_summary": it.get("summary", ""), "summary": said}
 
 
 # ---------------------------------------------------------------------------------------------- the practice's setting
@@ -323,12 +330,13 @@ GUARDS = {"crm-enquiry-read": guard_enquiry_read}
 def standin_follow_up(ctx):
     """The stand-in model's draft: a short note from the interaction's summary. A person edits and sends it."""
     who = (ctx.get("context") or {}).get("who") or {}
-    if not who.get("summary"):
+    said = who.get("interaction_summary", who.get("summary"))  # a step run before crm 13 kept it as its summary
+    if not said:
         return {"answer": {}, "escalate": True, "reason": "no interaction summary to follow up"}
     name = (who.get("to_name") or "").split(" · ")[0] or "there"
     return {"answer": {"subject": f"Following up on our {who.get('kind') or 'conversation'} of {who.get('at')}",
                        "body": f"Hello {name},\n\nThank you for your time on {who.get('at')}. As discussed: "
-                               f"{who['summary']}\n\nPlease let me know if anything has changed.\n"},
+                               f"{said}\n\nPlease let me know if anything has changed.\n"},
             "reason": "drafted from the interaction's summary"}
 
 
