@@ -114,11 +114,11 @@ OPS_SCHEMA = {
 
 # ------------------------------------------------------------------------------------------------------- who may
 def drafting_agent(hub, agent: dict) -> bool:
-    """Whether the agent is one whose reviewed profile says it drafts configuration, and that is no web agent (an agent
-    with internet access writes only its reply, nor does it draft)."""
+    """Whether the agent is one whose reviewed profile says it drafts configuration, and that only answers nothing else
+    (an agent with internet access, or one that answers from documents, writes only its reply, nor does it draft)."""
     if not agent or agent.get("kind") != "agent" or agent.get("status") != "active":
         return False
-    return bool((agent.get("profile") or {}).get("drafts_config")) and not hub.is_web_agent(agent)
+    return bool((agent.get("profile") or {}).get("drafts_config")) and not hub.is_answer_only(agent)
 
 
 def may_propose(hub, person: dict) -> bool:
@@ -240,6 +240,7 @@ def _dry_run(hub, drafter: dict, what: str, target: str, own: str) -> dict:
             wf = hub.check_workflow(out["final"])
             out["title"] = getattr(wf, "title", None) or target
             problems += _new_code_blocks(hub, wf, full)
+            problems += [p for p in hub.workflow_scope_problems(wf) if p not in problems]
         else:
             b = blockmod.parse(out["final"], hub.pack)
             out["title"] = b.title or target
@@ -292,6 +293,10 @@ def _profile_dry_run(hub, drafter: dict, target: str, own: str, out: dict) -> di
         return out
     if target == drafter["id"]:
         raise Refusal("you never draft a change to your own profile")
+    if hub.is_document_agent(row):   # its instructions and sources are its own page's: policy owners, an approver who reads all
+        raise Refusal(f"{row.get('name') or target} answers from documents a policy owner chose: its instructions and "
+                      f"sources are changed only on its own page, /agents/{target}, where a policy owner proposes and "
+                      f"another who can read every source approves. You do not draft a change to it")
     m = hub.member(target)
     now = _profile_now(hub, m)
     for k in BARRED_PROFILE_KEYS:
@@ -476,12 +481,6 @@ class ConfigChat:
                        "changes: a person files a proposal in their own name and another policy owner approves it; you "
                        "never propose, approve or put anything in force")
             return self._refused(hub, agent, person, cid, cause, name, args, why)
-        problems = mcp.check_args(spec["schema"], a)
-        if problems:
-            why = "the arguments have problems: " + "; ".join(problems)
-            if name == "draft_change":
-                self._refused(hub, agent, person, cid, cause, name, args, why)
-            return {"body": why, "error": True}
         try:
             return getattr(self, "_" + name)(hub, person, agent, cid, cause, args)
         except Refusal as exc:
@@ -491,6 +490,11 @@ class ConfigChat:
         except (HubError, mcp.Refused) as exc:
             return {"body": str(exc) + (": " + "; ".join(exc.problems) if getattr(exc, "problems", None) else ""),
                     "error": True}
+
+    def bad_args(self, chat, person, agent, cid, cause, name, args, why) -> None:
+        """The chat found a call's arguments not the tool's: a bad draft_change is kept on the track, as any refused draft."""
+        if name == "draft_change" and drafting_agent(chat.hub, agent):
+            self._refused(chat.hub, agent, person, cid, cause, name, args, why)
 
     @staticmethod
     def _refused(hub, agent, person, cid, cause, name, args, why) -> dict:
@@ -506,6 +510,8 @@ class ConfigChat:
         if what == "agent_profile":
             rows = [f"id {m['id']} ({m['name']}; skills: {', '.join(m['profile'].get('skills') or []) or 'none'}; "
                     f"highest risk: {m['profile'].get('max_risk', 'low')})"
+                    + ("; answers from documents: not drafted, its page is /agents/" + m["id"]
+                       if hub.is_document_agent(m) else "")
                     for m in hub.members("agent") if m["status"] == "active"]
         else:
             table, col = _table(hub, what)
@@ -612,7 +618,12 @@ class ConfigChat:
 
 
 EXTENSION = ConfigChat()
-CHAT_EXTENSIONS.append(EXTENSION)
+
+
+def install() -> None:
+    """Add the extension to the chat (``nova.chat.CHAT_EXTENSIONS``), once."""
+    if EXTENSION not in CHAT_EXTENSIONS:
+        CHAT_EXTENSIONS.append(EXTENSION)
 
 
 # ===================================================================================== the person: file or discard

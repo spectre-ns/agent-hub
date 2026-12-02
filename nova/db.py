@@ -74,7 +74,7 @@ SHAPES = {
     "counters": ("the sequence's name", "n holder"),
     "locks": ('"writer": the lease of the one writer (store.py)', "owner until host pid"),
     # members, roles and what they may do
-    "members": ("id", "id kind name title email sponsor status profile prefs created_at"),
+    "members": ("id", "id kind name title email sponsor status profile prefs created_at answers_from"),
     "roles": ("id", "id name description module"),
     "data_classes": ("id", "id name description module"),
     "tuples": ('"object#relation@subject"', "object relation subject"),
@@ -96,6 +96,14 @@ SHAPES = {
                                              "approved_at module"),
     "agent_profile_versions": ('"agent_id@version"', "agent_id version status profile source author note created_at "
                                                      "approved_by approved_at based_on reduction"),
+    # custom agents on chosen documents (nova/sources.py): one document per version of an agent's instructions and
+    # sources, proposed by a policy owner and approved by another; the index of their words, rebuilt by content hash
+    "agent_source_versions": ('"agent_id@version"', "agent_id version status name title instructions sources "
+                                                    "talk_roles model sponsor source author note created_at "
+                                                    "approved_by approved_at based_on"),
+    "source_docs": ('"Type/id#field" or "Type/id#file:<sha16>"', "ref kind field blob name title hash extractor n "
+                                                                 "total pages cut note at"),
+    "source_passages": ('"doc:n"', "doc ref n where text terms tf len"),
     # records
     "records": ('"Type/id"', "type id key kn workflow number number_of subject scope scope_members scope_closed data "
                              "version updated_at words search_parts ix"),
@@ -168,6 +176,9 @@ INDEXES = {
     "view_versions": [("view_id", "status"), "status"],
     "skill_versions": [("skill_id", "status"), "status"],
     "agent_profile_versions": [("agent_id", "status")],
+    "agent_source_versions": [("agent_id", "status"), "status"],
+    "source_docs": ["ref"],
+    "source_passages": ["doc", "terms"],
     "record_versions": [("type", "id", "version"), "refs", ("type", "at")],  # at: a history chart's window
     "links": [("to_ref", "rel"), ("from_ref", "rel")],   # what points at a record, and where it points, by rel
     "titles": [("type", "key")],

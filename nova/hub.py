@@ -43,6 +43,7 @@ from .records import LocalRecordStore, RecordStore, new_id
 from .track import Track, hub_secret
 from . import decimals
 from . import expr
+from . import sources
 from . import web_access
 
 RISK_ORDER = {"low": 0, "medium": 1, "high": 2}
@@ -2212,7 +2213,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 m = self.member(s.split(":", 1)[1])
             except NotFound:
                 continue
-            if m["status"] == "active" and (m["kind"] == "person" or not persons_only) and not self.is_web_agent(m):
+            if m["status"] == "active" and (m["kind"] == "person" or not persons_only) and not self.is_answer_only(m):
                 out.append(m)
         return out
 
@@ -2228,15 +2229,15 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def can(self, member: dict, relation: str, obj: str) -> bool:
         if member.get("status") != "active":
             return False
-        if relation in web_access.WRITE_RELATIONS and self.is_web_agent(member):
-            return False  # an agent with internet access holds no write relation, whatever its roles say
+        if relation in web_access.WRITE_RELATIONS and self.is_answer_only(member):
+            return False  # an agent that only answers holds no write relation, whatever its roles say
         return self.authz.check(member_ref(member["id"]), relation, obj)
 
     def require(self, member: dict, relation: str, obj: str, what: str) -> None:
         if not self.can(member, relation, obj):
             self.track.append(member, "access.denied", obj, data={"relation": relation, "what": what})
-            if relation in web_access.WRITE_RELATIONS and self.is_web_agent(member):
-                raise Denied(web_access.barred_words(member, what))
+            if relation in web_access.WRITE_RELATIONS and self.is_answer_only(member):
+                raise Denied(web_access.barred_words(member, what, self.answer_only_why(member)))
             raise Denied(f"{member['name']} may not {what}")
 
     # ------------------------------------------------------------------ agents with internet access (web_access.py)
@@ -2244,21 +2245,66 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         """Whether the member is an agent the pack gives internet access: it writes nothing but its chat reply."""
         return web_access.is_web_agent(getattr(self, "pack", None), member)
 
+    # A document agent (``nova/sources.py``) is the other agent that only answers: it is guarded by the same bottom
+    # (``web_barred``), ``can``, the engine, MCP, the API and mentions, now asked as "answers only" (``is_answer_only``)
+    # where the question is what it may write, and as "web agent" only where it is about the internet. Its own table is
+    # ``agent_source_versions``: it is one from the day its first version is proposed.
+    def is_document_agent(self, member: dict | None) -> bool:
+        """Whether the member is an agent that answers from documents a policy owner chose. It is a mark on the member's
+        own row (``answers_from``), written only when ``approve_custom_agent`` creates the member: no profile
+        proposal sets or clears it, a proposal still waiting makes no member answer-only (before approval there is no
+        member), and the answer comes from the row in hand, so it costs no query for an ordinary agent and a mark made
+        in one process is seen by the next member read in another. A bare ``{"id", "kind"}`` is looked up once."""
+        if not member or member.get("kind") != "agent" or not member.get("id"):
+            return False
+        if "answers_from" not in member and "profile" not in member:
+            member = self.db.members.get(member["id"]) or member
+        return member.get("answers_from") == sources.ANSWERS_FROM
+
+    def is_answer_only(self, member: dict | None) -> bool:
+        """Whether the member writes nothing in Nova but its reply in a chat: an agent with internet access, or one that
+        answers from documents."""
+        return self.is_web_agent(member) or self.is_document_agent(member)
+
+    def answer_only_why(self, member: dict | None) -> str:
+        return web_access.WHY if self.is_web_agent(member) else sources.WHY
+
     def web_barred(self, actor: dict, action: str) -> None:
         """The bottom of the isolation, called by ``Track.append`` before any event: whatever route reached a write
         (a record, a move, a workflow, work, the outbox, a notice, a mention, a chat to someone else, the API, an MCP
         tool), it is on the track by its actor in the transaction that makes it, so refusing the event here undoes it.
-        A web agent's events are its chat reply, its reads, its internet calls and its refusals."""
-        if action in web_access.ALLOWED_ACTIONS or not self.is_web_agent(actor):
+        A web agent's events are its chat reply, its reads, its internet calls and its refusals; a document agent's, its
+        chat reply, its reads and its use of its sources."""
+        if actor.get("kind") != "agent":
+            return
+        web = self.is_web_agent(actor)
+        if web and action in web_access.ALLOWED_ACTIONS:
+            return
+        if not web and (action in sources.ALLOWED or not self.is_document_agent(actor)):
             return
         self.db.surviving(lambda: self.track.append(actor, "access.denied", f"member:{actor['id']}", data={
-            "relation": "web_agent", "what": action, "why": "an agent with internet access writes only its chat "
-                                                            "reply"}))
-        raise Denied(web_access.barred_words(actor, f"do this ({action})"))
+            "relation": "web_agent" if web else "document_agent", "what": action,
+            "why": ("an agent with internet access writes only its chat reply" if web else
+                    "an agent that answers from documents writes only its chat reply")}))
+        raise Denied(web_access.barred_words(actor, f"do this ({action})", self.answer_only_why(actor)))
+
+    def may_talk(self, person: dict, agent: dict) -> bool:
+        """Whether this person may talk with this agent: any agent, but a document agent only with the roles its
+        approved version names (``talk_roles``)."""
+        if not self.is_document_agent(agent):
+            return True
+        ver = self.db.agent_source_versions.find_one({"agent_id": agent["id"], "status": "active"})
+        return bool(ver) and bool(set(ver.get("talk_roles") or []) & (set(person.get("roles") or []) | {EVERYONE}))
+
+    def may_read_file(self, member: dict, ref: str, blob: str) -> bool:
+        """Whether the member may be shown this file through the record ``ref`` now (``read_file``'s own rule, without
+        reading it)."""
+        return self._reads_file_in(member, ref, blob)
 
     def _refuse_web_roles(self, target: dict, roles) -> None:
         try:
-            web_access.check_roles(self.pack, target, roles)
+            web_access.check_roles(self.pack, target, roles, answer_only=self.is_document_agent(target),
+                                   why=sources.WHY)
         except ValueError as exc:
             raise Denied(str(exc)) from None
 
@@ -2275,7 +2321,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         label = (decl or {}).get("label") or "person"
         return label if label[:2].isupper() else label.lower()
 
-    def _create_member(self, actor: dict, m: dict, cause: int | None = None) -> dict:
+    def _create_member(self, actor: dict, m: dict, cause: int | None = None, *, answers_from: str = "") -> dict:
         kind = m.get("kind", "person")
         if kind not in ("person", "agent", "service"):
             raise Invalid(f"a member is a person, an agent or a service, not {kind!r}")
@@ -2305,12 +2351,14 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 raise Invalid(f"there is no role {r!r}")
         if kind == "agent":
             self._refuse_web_roles({"id": m["id"], "kind": kind, "name": m["name"]}, roles)
-            if self.is_web_agent({"id": m["id"], "kind": kind}) and profile.get("direct_writes"):
-                raise Invalid(web_access.barred_words(m, "write directly"))
+            who = {"id": m["id"], "kind": kind, "answers_from": answers_from}
+            if self.is_answer_only(who) and profile.get("direct_writes"):
+                raise Invalid(web_access.barred_words(m, "write directly", self.answer_only_why(who)))
         with self.db:
             self.db.members.insert({"_id": m["id"], "id": m["id"], "kind": kind, "name": m["name"],
                                     "title": m.get("title", ""), "email": m.get("email", ""), "sponsor": sponsor,
-                                    "status": "active", "profile": profile, "created_at": utcnow()})
+                                    "status": "active", "profile": profile, "created_at": utcnow(),
+                                    **({"answers_from": answers_from} if answers_from else {})})
             tuples = [(f"role:{r}", "assignee", member_ref(m["id"])) for r in roles]
             if kind == "person":
                 tuples.append((f"role:{EVERYONE}", "assignee", member_ref(m["id"])))
@@ -2396,6 +2444,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 continue
             out.append({"what": f"Version {row['version']} of what {target['name']} may do", "by": row["author"],
                         "at": row["created_at"], "href": f"/team/{row['agent_id']}"})
+        for row in self.db.agent_source_versions.find({"status": "proposed"}):
+            if row["author"] == actor["id"]:
+                continue
+            out.append({"what": (f"The agent {row['name']}, to answer from {len(row['sources'])} source(s)"
+                                 if row["based_on"] is None else f"Version {row['version']} of the agent {row['name']}"),
+                        "by": row["author"], "at": row["created_at"], "href": f"/agents/{row['agent_id']}"})
         latest: dict = {}
         for ev in self.track.trusted({"action": "module.code_approved"}, sort=[("seq", ASC)]):
             latest[ev["data"]["module"]] = ev
@@ -3093,8 +3147,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if out.get("max_risk") not in RISK_ORDER:
             raise Invalid("max_risk is low, medium or high")
         if out.get("direct_writes") is True:
-            if mid is not None and self.is_web_agent({"id": mid, "kind": "agent"}):
-                raise Invalid(web_access.barred_words({"id": mid}, "write directly"))
+            if mid is not None and self.is_answer_only({"id": mid, "kind": "agent"}):
+                raise Invalid(web_access.barred_words({"id": mid}, "write directly",
+                                                      self.answer_only_why({"id": mid, "kind": "agent"})))
             # may change records by hand, within its roles' write grants (``writes_directly``)
         elif out.get("direct_writes") in (None, False):
             out.pop("direct_writes", None)  # off is the absence of the key: a profile says only what it allows
@@ -3103,8 +3158,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         # drafts_config: in a chat with a policy owner or someone who manages members, the agent drafts changes to the
         # practice's set-up (nova/config_chat.py); a person files them. It never files, approves or puts anything in force.
         if out.get("drafts_config") is True:
-            if mid is not None and self.is_web_agent({"id": mid, "kind": "agent"}):
-                raise Invalid(web_access.barred_words({"id": mid}, "draft changes to the practice's set-up"))
+            if mid is not None and self.is_answer_only({"id": mid, "kind": "agent"}):  # it answers, and drafts nothing
+                raise Invalid(web_access.barred_words({"id": mid}, "draft changes to the practice's set-up",
+                                                      self.answer_only_why({"id": mid, "kind": "agent"})))
         elif out.get("drafts_config") in (None, False):
             out.pop("drafts_config", None)
         else:
@@ -3137,6 +3193,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 raise Invalid(f"{out['model']} is off the premises, so this agent is shown no document: it names no "
                               f"{' or '.join(named)} (an agent on the premises reads the documents, and this one "
                               f"answers from what was read)")
+        if mid is not None and out.get("model") and self.off_premises(out["model"]) \
+                and self.is_document_agent({"id": mid, "kind": "agent"}):
+            raise Invalid(f"{out['model']} is off the premises, and an agent that answers from documents is given "
+                          f"their words: its model is one on the premises")
         if mid is not None:
             listed = self.hosted_models(mid)
             spec = out.get("model")
@@ -3311,6 +3371,190 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self.db.agent_profile_versions.set(row["_id"], {"status": "withdrawn"})
             self.track.append(actor, "agent.profile_withdrawn", member_ref(mid),
                               data={"version": row["version"], "reason": reason})
+
+    # ------------------------------------------------------------------ custom agents on chosen documents
+    # An agent that answers from documents a policy owner chose (nova/sources.py) is made by a reviewed record, as an
+    # agent's profile is changed: one policy owner proposes it, another approves it, and only then is there an agent
+    # (a member) to talk to. Each version of its name, instructions, sources and the roles that may talk with it is
+    # kept in ``agent_source_versions``; its model is its profile's, changed through ``propose_agent_profile``. To
+    # make one a person needs what any agent needs: a sponsor (the proposer, who answers for it: a second policy owner
+    # approves, so no one makes an agent for themselves alone), no role at all (it reads only the sources it was
+    # approved with, for the person asking, never through a role), and no entry in a pack (it is a record of this
+    # practice, not part of what a pack or module installs).
+    SOURCE_AGENT_KEYS = ("name", "title", "instructions", "sources", "talk_roles", "model")
+
+    @staticmethod
+    def custom_agent_id(name: str) -> str:
+        slug = re.sub(r"[^a-z0-9]+", "-", name.casefold()).strip("-")[:40].strip("-")
+        return f"docs-{slug}" if slug else "docs-agent"
+
+    def custom_agent_versions(self, aid: str) -> list[dict]:
+        return self.db.agent_source_versions.find({"agent_id": aid}, sort=[("version", DESC)])
+
+    def custom_agent_proposal(self, aid: str) -> dict | None:
+        return self.db.agent_source_versions.find_one({"agent_id": aid, "status": "proposed"}, sort=[("version", DESC)])
+
+    def custom_agents(self) -> list[str]:
+        """The ids of every agent made this way (proposed, in force or switched off), by name."""
+        rows = self.db.agent_source_versions.find({}, sort=[("agent_id", ASC), ("version", DESC)])
+        seen: dict[str, dict] = {}
+        for r in rows:
+            seen.setdefault(r["agent_id"], r)
+        return [k for k, _ in sorted(seen.items(), key=lambda kv: kv[1]["name"].casefold())]
+
+    def _custom_agent_fields(self, actor: dict, spec: dict, base: dict | None) -> dict:
+        """A custom agent's proposed fields, checked (``Invalid`` says what is wrong). ``base``: the version in force,
+        when this changes an agent that exists (its model is then the profile's)."""
+        name = str(spec.get("name") or "").strip()
+        if not 2 <= len(name) <= 80:
+            raise Invalid("give the agent a name (2 to 80 characters)")
+        instructions = str(spec.get("instructions") or "").strip()
+        if not 20 <= len(instructions) <= 6000:
+            raise Invalid("say what the agent is for, in your own words (20 to 6000 characters): it is told this, "
+                          "and the person who approves it reads it")
+        title = str(spec.get("title") or "").strip()[:120]
+        model = (base or {}).get("model") or str(spec.get("model") or "").strip() or default_model()
+        if self.off_premises(model):
+            raise Invalid(f"{model} is a model off the premises, and what a document says does not leave them: choose "
+                          f"a model on the premises (a document agent is given your files' words)")
+        roles = spec.get("talk_roles")
+        roles = [roles] if isinstance(roles, str) else list(roles or [])
+        roles = list(dict.fromkeys(str(r) for r in roles))
+        if not roles:
+            raise Invalid("choose who may talk with it: at least one role (everyone is a role)")
+        unknown = [r for r in roles if r != EVERYONE and not self.db.roles.exists({"_id": r})]
+        if unknown:
+            raise Invalid(f"there is no role {', '.join(unknown)}")
+        try:
+            specs = sources.check_sources(self, actor, spec.get("sources"))
+        except sources.SourceError as exc:
+            raise Invalid(str(exc)) from None
+        return {"name": name, "title": title, "instructions": instructions, "sources": specs,
+                "talk_roles": roles, "model": model}
+
+    def propose_custom_agent(self, actor: dict, spec: dict, note: str = "", agent_id: str | None = None) -> dict:
+        """Propose an agent that answers from chosen documents (``spec``: name, title, instructions, sources, talk_roles,
+        model), or, with ``agent_id``, a new version of one that exists (its instructions, sources, name or who may talk
+        with it). A policy owner proposes, and may add only sources they may read; it is in force, and for a new agent
+        it exists, only when a policy owner other than the proposer approves it. A newer proposal by its author replaces
+        theirs still waiting."""
+        if actor.get("kind") != "person":
+            raise Denied("a person proposes an agent that answers from documents, never an agent")
+        self.require(actor, "policy_owner", "practice:main", "propose an agent that answers from documents")
+        base = None
+        if agent_id:
+            target = self.member(agent_id)
+            base = self.db.agent_source_versions.find_one({"agent_id": agent_id, "status": "active"})
+            if target["kind"] != "agent" or base is None:
+                raise Invalid(f"{agent_id} is not an agent that answers from documents")
+            if target["status"] != "active":
+                raise Invalid(f"{target['name']} is switched off")
+            aid, sponsor = agent_id, target["sponsor"]
+            model = target["profile"].get("model") or default_model()
+            fields = self._custom_agent_fields(actor, {**spec, "model": model}, {"model": model})
+        else:
+            fields = self._custom_agent_fields(actor, spec, None)
+            aid, sponsor = self.custom_agent_id(fields["name"]), actor["id"]
+            if self.db.members.exists({"_id": aid}):
+                raise Invalid(f"there is already a member {aid!r}: choose another name")
+        if base is not None and all(fields[k] == base[k] for k in self.SOURCE_AGENT_KEYS if k != "model"):
+            raise Invalid("that is what is in force: there is nothing to propose")
+        with self.db:
+            for old in self.db.agent_source_versions.find({"agent_id": aid, "status": "proposed"}):
+                if old["author"] != actor["id"]:
+                    raise Invalid(f"{self._member_name(old['author'])} has proposed this already and it waits for "
+                                  f"approval: they withdraw it, or a policy owner declines it, before another is made")
+                self.db.agent_source_versions.set(old["_id"], {"status": "withdrawn"})
+                self.track.append(actor, "agent.source_withdrawn", member_ref(aid),
+                                  data={"version": old["version"], "reason": "a newer proposal replaces it"})
+            version = (self.db.agent_source_versions.max("version", {"agent_id": aid}) or 0) + 1
+            source = json.dumps(fields, sort_keys=True, separators=(",", ":"), default=decimals.jsonable)
+            digest = hashlib.sha256(source.encode()).hexdigest()
+            row = {"_id": f"{aid}@{version}", "agent_id": aid, "version": version, "status": "proposed", **fields,
+                   "sponsor": sponsor, "source": source, "author": actor["id"], "note": note, "created_at": utcnow(),
+                   "approved_by": None, "approved_at": None, "based_on": base["version"] if base else None}
+            self.db.agent_source_versions.insert(row)
+            seq = self.track.append(actor, "agent.source_proposed", member_ref(aid), data={
+                "version": version, "note": note, "new": base is None, "name": fields["name"], "model": fields["model"],
+                "sources": [sources.source_id(x) for x in fields["sources"]], "talk_roles": fields["talk_roles"],
+                "source_sha256": digest})
+            what = "A new agent that answers from documents" if base is None else f"A change to {fields['name']}"
+            self._tell_approvers(actor, seq, {aid}, f"{what} waits for your approval",
+                                 f"{actor.get('name') or actor['id']} proposed {fields['name']}, an agent that answers "
+                                 f"from {len(fields['sources'])} chosen source(s). A policy owner other than whoever "
+                                 f"proposed it reads its instructions and its whole source list, and approves it.",
+                                 f"/agents/{aid}")
+        return {k: v for k, v in row.items() if k != "_id"}
+
+    def _member_name(self, mid: str) -> str:
+        return (self.db.members.get(mid) or {}).get("name") or mid
+
+    def approve_custom_agent(self, actor: dict, aid: str, version: int, meaning: str = "") -> dict:
+        """A policy owner who did not propose it puts a proposed agent (or a new version of one) in force, signing its
+        text: for a new agent, this is when it comes to exist. What the proposer could read is checked again as of now,
+        and the model must still be on the premises."""
+        row = self.db.agent_source_versions.find_one({"agent_id": aid, "version": int(version)})
+        if not row or row["status"] != "proposed":
+            raise Invalid("only a proposed agent can be approved")
+        if actor.get("kind") != "person":
+            raise Denied("an agent is approved by a person, never an agent")
+        self.require(actor, "policy_owner", "practice:main", "approve an agent that answers from documents")
+        if row["author"] == actor["id"]:
+            raise Denied("whoever proposed an agent does not approve it")
+        author = self.db.members.get(row["author"])
+        if not author or author["status"] != "active" or not self.is_policy_owner(self.member(row["author"])):
+            raise Invalid("whoever proposed it is no longer an active policy owner: propose it again")
+        hidden = sources.unreadable(self, actor, row["sources"])  # as of now, by the checks a proposer is held to
+        if hidden:
+            raise Denied(f"you may not read {', '.join(hidden)}, so you cannot approve an agent that reads "
+                         f"{'it' if len(hidden) == 1 else 'them'}: a policy owner who can read "
+                         f"{'it' if len(hidden) == 1 else 'them'} must approve it")
+        base = self.db.agent_source_versions.find_one({"agent_id": aid, "status": "active"})
+        if (base["version"] if base else None) != row["based_on"]:
+            raise Invalid(f"version {base['version'] if base else '?'} came into force after this was proposed: "
+                          f"propose it again")
+        try:
+            fields = self._custom_agent_fields(self.member(row["author"]), row, {"model": row["model"]} if base else None)
+        except Invalid as exc:
+            raise Invalid(f"this no longer checks: {exc}") from None
+        digest = hashlib.sha256(row["source"].encode()).hexdigest()
+        meaning = meaning or f"I approve version {row['version']} of {row['name']}, an agent that answers from its sources"
+        with self.db:
+            if base is None:
+                self._create_member(actor, {"id": aid, "kind": "agent", "name": fields["name"],
+                                            "title": fields["title"] or "Answers from chosen documents",
+                                            "sponsor": row["sponsor"], "roles": [],
+                                            "profile": {"model": fields["model"], "max_risk": "low", "skills": []}},
+                                    answers_from=sources.ANSWERS_FROM)
+            else:
+                self.db.members.set(aid, {"name": fields["name"], "title": fields["title"] or "Answers from chosen "
+                                                                                             "documents"})
+            self.db.agent_source_versions.update({"agent_id": aid, "status": "active"}, {"$set": {"status": "retired"}},
+                                                 many=True)
+            n = self.db.agent_source_versions.update({"agent_id": aid, "version": row["version"], "status": "proposed"},
+                                                     {"$set": {"status": "active", "approved_by": actor["id"],
+                                                               "approved_at": utcnow()}})
+            if n != 1:
+                raise Invalid(f"version {row['version']} is no longer proposed")
+            self.track.append(actor, "agent.source_approved", member_ref(aid),
+                              data={"version": row["version"], "source_sha256": digest, "asked_by": row["author"],
+                                    "new": base is None, "sources": [sources.source_id(x) for x in row["sources"]]},
+                              signed={"agent": aid, "version": row["version"], "meaning": meaning,
+                                      "source_sha256": digest})
+        return self.member(aid)
+
+    def withdraw_custom_agent(self, actor: dict, aid: str, version: int, reason: str = "") -> None:
+        """Its author withdraws a proposed agent, or a policy owner declines it."""
+        with self.db:
+            row = self.db.agent_source_versions.find_one({"agent_id": aid, "version": int(version)})
+            if not row or row["status"] != "proposed":
+                raise Invalid("only a proposed agent can be withdrawn or declined")
+            if row["author"] != actor["id"] and not (actor.get("kind") == "person" and self.is_policy_owner(actor)):
+                raise Denied("only its author or a policy owner may withdraw a proposed agent")
+            self.db.agent_source_versions.set(row["_id"], {"status": "withdrawn"})
+            self.track.append(actor, "agent.source_withdrawn", member_ref(aid),
+                              data={"version": row["version"], "reason": reason,
+                                    "by": "its author" if row["author"] == actor["id"] else "a policy owner"})
 
     # ------------------------------------------------------------------ credentials
     @staticmethod

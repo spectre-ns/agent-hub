@@ -485,7 +485,7 @@ def tools(hub, sid: str, member: dict) -> list[dict]:
     (what it does), stripped before it is listed. An agent with internet access (``nova/web_access.py``) is shown the
     tools that read, and no other: it writes nothing in Nova, and what it reads from the web must not be given one."""
     out = _tools(hub, sid, member)
-    if hub.is_web_agent(member):
+    if hub.is_answer_only(member):
         out = [t for t in out if t["_call"][0] in web_access.READ_CALLS]
     return out
 
@@ -791,8 +791,8 @@ def _summary(hub, rt, rec: dict) -> dict:
 
 
 def _run(hub, sid, member, what, target, a, seq, how) -> dict:
-    if what not in web_access.READ_CALLS and hub.is_web_agent(member):  # whatever listed the tool: it reads only
-        raise Denied(web_access.barred_words(member, "use this tool"))
+    if what not in web_access.READ_CALLS and hub.is_answer_only(member):  # whatever listed the tool: it reads only
+        raise Denied(web_access.barred_words(member, "use this tool", hub.answer_only_why(member)))
     eng = hub.engine
     if what == "inbox":
         items = [{"key": hub.item_key(i["id"]),

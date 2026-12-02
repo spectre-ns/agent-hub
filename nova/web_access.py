@@ -165,8 +165,9 @@ def is_web_agent(pack, member) -> bool:
     return bool(member) and member.get("kind") == "agent" and member.get("id") in agent_ids(pack)
 
 
-def barred_words(member: dict, what: str = "") -> str:
-    return f"{member.get('name') or member.get('id')} may not {what or 'change anything'}: {WHY}"
+def barred_words(member: dict, what: str = "", why: str | None = None) -> str:
+    """``why``: another agent that only answers (a document agent, ``nova/sources.py``) says its own."""
+    return f"{member.get('name') or member.get('id')} may not {what or 'change anything'}: {why or WHY}"
 
 
 # ------------------------------------------------------------------------------------------------ the pack's checks
@@ -245,15 +246,17 @@ def check_pack(pack) -> None:
         raise ValueError(f"{where}: escalation_role is a role only agents with internet access hold. {WHY}")
 
 
-def check_roles(pack, member: dict, roles) -> None:
-    """Refuse (``ValueError``, in words) a change that gives a web agent a role that writes or administers."""
-    if not is_web_agent(pack, member):
+def check_roles(pack, member: dict, roles, *, answer_only: bool = False, why: str | None = None) -> None:
+    """Refuse (``ValueError``, in words) a change that gives a web agent a role that writes or administers.
+    ``answer_only``: the member is another agent that only answers (a document agent): the same rule."""
+    if not (answer_only or is_web_agent(pack, member)):
         return
     workflows = _workflows(pack)
     can = [w for r in roles for w in powers(pack.all_parts(), r, workflows)]
     if can:
-        raise ValueError(f"{member.get('name') or member['id']} has internet access, so it cannot hold a role that "
-                         f"{'; '.join(dict.fromkeys(can))}. {WHY}")
+        raise ValueError(f"{member.get('name') or member['id']} "
+                         f"{'only answers in a chat' if answer_only else 'has internet access'}, so it cannot hold a "
+                         f"role that {'; '.join(dict.fromkeys(can))}. {why or WHY}")
 
 
 # ------------------------------------------------------------------------------------------------ what it reads

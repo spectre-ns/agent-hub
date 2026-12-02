@@ -942,6 +942,27 @@ class CatalogMixin:
                     ids += [c for c in f["choices"] if c not in ids]
         return ids, problems
 
+    @staticmethod
+    def stray_states(rt, wf) -> list[str]:
+        """The states of a workflow (written as states and edges) that the type's state field does not take: the check
+        ``_from_problems`` makes of each workflow a scope record chooses between, in words (empty if there is none)."""
+        stray = [st["id"] for st in (getattr(wf, "shape", None) or {}).get("states") or [] if st["id"] not in rt.states()]
+        if not stray:
+            return []
+        return [f"has states {', '.join(repr(x) for x in stray)}, which the {rt.label} "
+                f"{(rt.lifecycle or {}).get('field')} field does not take (it takes {', '.join(rt.states())})"]
+
+    def workflow_scope_problems(self, wf) -> list[str]:
+        """What a workflow about a type whose workflow a scope record chooses (``workflow.from``) would break in that
+        type's check (``_from_problems``) once a scope lists it: a state its state field lacks. The type's own default
+        workflow takes its states into the type, so it cannot. Asked before a workflow is proposed (a draft): once it
+        is approved, every later change to the type or to the scope fails on it."""
+        rt = self.record_type(wf.record) if wf.record else None
+        if rt is None or not rt.lifecycle or not schema.scope_of(rt) or (rt.workflow or {}).get("id") == wf.id:
+            return []
+        return [f"workflow {wf.id} {p}: add the state to the type first, or in the same change"
+                for p in self.stray_states(rt, wf)]
+
     def _from_problems(self, rt, scopes: dict | None = None) -> list[str]:
         """What is wrong with the workflows a type's scope record chooses between (``workflow.from``), in words:
         each one the scope lists, and the type's default, is an approved workflow about the type, written as states
@@ -971,10 +992,7 @@ class CatalogMixin:
             if not shape.get("states"):
                 problems.append(f"{where} is not written as states and edges")
                 continue
-            stray = [st["id"] for st in shape["states"] if st["id"] not in rt.states()]
-            if stray:
-                problems.append(f"{where} has states {', '.join(repr(x) for x in stray)}, which the {rt.label} "
-                                f"{lc.get('field')} field does not take (it takes {', '.join(rt.states())})")
+            problems += [f"{where} {p}" for p in self.stray_states(rt, wf)]
             start = (shape.get("start") or {}).get("to")
             if start != lc.get("initial"):
                 problems.append(f"{where} starts a record in {start!r}, where a {rt.label.lower()} starts in "

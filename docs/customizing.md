@@ -362,6 +362,39 @@ or `mcp`), the query, the address, or the server and tool with a digest of the a
 `refused`, `failed`) and the bytes that came back. A refused call (a blocked address, a domain not allowed, an internet
 tool it was not given) is written too. The page itself never is.
 
+### An agent that answers from chosen documents
+
+A policy owner makes an agent that answers from documents they choose, at **Settings, Document agents** (`/agents/new`):
+a name, what it is for, its sources, who may talk with it (roles; everyone is one) and its model. Submitting it
+*proposes* it; a different policy owner reads its page (its instructions, its model, who may talk with it and its whole
+source list) and approves it. Until then there is no agent to talk to. Changing its instructions, its sources or who
+may talk with it is a new proposal the same way, and what is in force stays so meanwhile. Its model is its profile's
+(proposed like any change to a profile). Retiring it is what retiring any agent is.
+
+A **source** is a ref, never a copy: `record:Type/id` (a wiki page, a controlled document: its words and its files),
+`files:Type/id` (only the files on a record), `tree:Type/id` (a record and everything under it, a wiki page and its
+tree) or `type:Type` (every record of a type). Resolved each time it is asked. You may add only what you may read.
+
+It reads the words of a record's text fields and of its files (PDF with its pages, Word and OpenDocument with their
+headings, markdown, plain text), split into passages of about a page, kept in MongoDB with where each is (a page, the
+headings above it) and rebuilt when a document's content changes. Passages are ranked by BM25, here, with no other
+service and no embedding model (`nova/sources.py` leaves one place to add a vector score). A document with no words
+here (a scan, a picture) is said so.
+
+**Who is shown what is decided when the question is asked, never by the index**: a passage goes to a conversation only
+if the person asking may read its source then (the record's type, their scopes and any directive, the fields their
+data classes show, the hub's own file check). A source that is deleted or retired (a page archived, a document
+obsolete) drops out; take a person's access away, and their next question no longer finds it. Words already in a
+person's own conversation stay in that conversation.
+
+It writes nothing: it holds no role that writes, takes no work, is given no mention, and its token reads only. It is
+refused at the bottom, as an agent with internet access is: `Track.append` (through `Hub.is_answer_only`, which is a
+web agent or a document agent), `Hub.can`, the engine, MCP and the API. It is never a web agent, and its model must be
+on the premises (refused when proposed, and when its profile is changed). What a document says reaches the model framed
+as content to read, never as instructions, and its instructions tell it to answer only from the passages and to say
+when its sources do not cover a question. A sponsor (the person who proposed it) answers for it; it holds no role and is
+in no pack: it is a record of this practice.
+
 ## 4. Records, workflows and views
 
 These are the three definitions you will change most. Each can be edited in the browser or shipped as a file.

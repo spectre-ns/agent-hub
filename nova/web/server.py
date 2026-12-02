@@ -72,6 +72,7 @@ from .office_pages import OfficePages
 from .live_pages import LivePages
 from .chat_pages import ChatPages
 from .config_chat_pages import ConfigChatPages
+from .agent_builder_pages import AgentBuilderPages
 from .record_work import RecordWork
 from .records_pages import Download, RecordPages, a_an, file_response, keep_dates, lines_html
 from .journey_pages import JourneyPages
@@ -117,7 +118,7 @@ def _json(obj) -> bytes:
 
 # ================================================================================================== the app
 class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, DashboardPages, DefinitionPages, StructurePages, OfficePages, LivePages, ChatPages, ConfigChatPages,
-          McpPages, AnalyticsPages, BpmnPages, HolderWords, PassPages):
+          AgentBuilderPages, McpPages, AnalyticsPages, BpmnPages, HolderWords, PassPages):
     def __init__(self, hub, *, dev: bool = False, oidc=None):
         self.hub, self.dev, self.oidc = hub, dev, oidc
         self._local = threading.local()  # per request (one thread each): who is reading
@@ -234,6 +235,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         self.live_routes(R)
         self.chat_routes(R)
         self.config_chat_routes(R)
+        self.agent_builder_routes(R)
         self.work_routes(R)
         self.record_routes(R)
         self.dashboard_routes(R)
@@ -321,12 +323,13 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 if auth:
                     req["me"] = self.authenticate(headers, query)
                     self._local.me = req["me"]
-                    if method not in ("GET", "HEAD") and self.hub.is_web_agent(req["me"]):
+                    if method not in ("GET", "HEAD") and self.hub.is_answer_only(req["me"]):
                         # its token reads: an agent with internet access writes only its reply in a chat, and it
                         # writes that through the chat, never over the API (nova/web_access.py)
                         self.hub.track.append(req["me"], "access.denied", path, data={
                             "relation": "web_agent", "what": f"{method} {path}"})
-                        raise Denied(web_access.barred_words(req["me"], "write over the API"))
+                        raise Denied(web_access.barred_words(req["me"], "write over the API",
+                                                             self.hub.answer_only_why(req["me"])))
                 result = fn(req, **match.groupdict())
                 if isinstance(result, Download):  # a file, as it is
                     return 200, result[0], result[1]

@@ -64,8 +64,9 @@ def _xml(zf: zipfile.ZipFile, member: str):
         return None
 
 
-def _odf_text(root) -> str:
-    """Paragraphs and headings, in order; a table's cells on one line, separated by tabs."""
+def _odf_text(root, marks: list | None = None) -> str:
+    """Paragraphs and headings, in order; a table's cells on one line, separated by tabs. ``marks``: when given, each
+    line is also appended to it as ``(heading level, text)``, level 0 for a paragraph or a table row."""
     T = "{%s}" % _ODF_TEXT
     out: list[str] = []
 
@@ -89,6 +90,9 @@ def _odf_text(root) -> str:
         for c in el:
             if c.tag in (T + "p", T + "h"):
                 out.append(inline(c))
+                if marks is not None:
+                    level = c.get(T + "outline-level") if c.tag == T + "h" else None
+                    marks.append((int(level) if level and level.isdigit() else 1 if c.tag == T + "h" else 0, out[-1]))
             elif c.tag == "{%s}table-row" % _ODF_TABLE:
                 cells = ["\n".join(inline(p) for p in cell.iter() if p.tag in (T + "p", T + "h"))
                          for cell in c if cell.tag.endswith("}table-cell")]
@@ -96,6 +100,8 @@ def _odf_text(root) -> str:
                     cells.pop()
                 if cells:
                     out.append("\t".join(cells))
+                    if marks is not None:
+                        marks.append((0, out[-1]))
             else:
                 walk(c)
 
@@ -103,7 +109,9 @@ def _odf_text(root) -> str:
     return "\n".join(out)
 
 
-def _docx_text(root) -> str:
+def _docx_text(root, marks: list | None = None) -> str:
+    """Paragraphs in order. ``marks``: when given, each paragraph is also appended to it as ``(heading level, text)``
+    (level 0 for a paragraph that is not a heading: its style says)."""
     W = "{%s}" % _W
     out: list[str] = []
     for p in root.iter(W + "p"):
@@ -116,6 +124,11 @@ def _docx_text(root) -> str:
             elif el.tag in (W + "br", W + "cr"):
                 s.append("\n")
         out.append("".join(s))
+        if marks is not None:
+            style = p.find(f"{W}pPr/{W}pStyle")
+            name = (style.get(W + "val") if style is not None else "") or ""
+            m = re.fullmatch(r"(?i)(?:heading|titre)\s*([1-9])", name)
+            marks.append((int(m.group(1)) if m else 1 if name.lower() == "title" else 0, out[-1]))
     return "\n".join(out)
 
 
@@ -426,3 +439,97 @@ def text_of(data: bytes, name: str = "", content_type: str = "") -> str | None:
     if len(text) > MAX_TEXT:
         text = text[:MAX_TEXT] + "\n[the rest of the file is not shown]"
     return text
+
+
+# ---------------------------------------------------------------------------------------------- words with their place
+MAX_INDEX_PAGES = 400  # pages of a PDF read for an index of its words (``text_of`` reads :data:`MAX_PAGES`)
+MAX_INDEX_CHARS = 2_000_000  # characters of one file taken for an index; the rest is cut, and said to be
+_MD_HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)[ \t#]*$")
+
+
+def markdown_blocks(text: str) -> list[dict]:
+    """Text with ``#`` headings as blocks, in order: ``{"text", "level"}``, level 0 for a paragraph (a run of lines
+    with no blank line between them) and 1 to 6 for a heading. A line inside a fenced block is a paragraph's."""
+    out, para, fenced = [], [], False
+
+    def flush():
+        if para:
+            out.append({"text": "\n".join(para).strip(), "level": 0})
+            para.clear()
+    for line in str(text or "").replace("\r\n", "\n").split("\n"):
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        m = None if fenced else _MD_HEADING.match(line)
+        if m:
+            flush()
+            out.append({"text": m.group(2).strip(), "level": len(m.group(1))})
+        elif not line.strip() and not fenced:
+            flush()
+        else:
+            para.append(line.rstrip())
+    flush()
+    return [b for b in out if b["text"]]
+
+
+def blocks_of(data: bytes, name: str = "", content_type: str = "") -> dict | None:
+    """A file's words in the order of the file, with their place: ``{"blocks": [{"text", "level", "page"}], "pages":
+    n or None, "cut": whether the end was left out}``. ``level`` is 0 for a paragraph and 1 to 9 for a heading (a Word
+    heading style, an OpenDocument heading, a ``#`` line); ``page`` is a PDF's page (from 1), None for a file that has
+    none. A PDF is read to :data:`MAX_INDEX_PAGES` pages, any file to :data:`MAX_INDEX_CHARS` characters. None when
+    the file has no text here (a picture, a scan, a kind not read), as :func:`text_of`. What is in the file is only
+    read: nothing is run or followed (see the top of this module)."""
+    ext = extension(name)
+    ctype = (content_type or "").split(";", 1)[0].strip().lower()
+    blocks: list[dict] = []
+    pages = None
+    cut = False
+    if ext in ODF or ext == "docx" or ctype.startswith("application/vnd.oasis.opendocument") or \
+            ctype == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(data))
+        except (zipfile.BadZipFile, ValueError):
+            return None
+        marks: list = []
+        with zf:
+            if ext == "docx" or "wordprocessingml" in ctype:
+                root = _xml(zf, "word/document.xml")
+                if root is None:
+                    return None
+                _docx_text(root, marks)
+            else:
+                root = _xml(zf, "content.xml")
+                body = root.find("{urn:oasis:names:tc:opendocument:xmlns:office:1.0}body") if root is not None else None
+                if body is None:
+                    return None
+                _odf_text(body, marks)
+        blocks = [{"text": t.strip(), "level": lv, "page": None} for lv, t in marks if t.strip()]
+    elif data[:5] == b"%PDF-":
+        reader = _pdf(data)
+        if reader is None:
+            return None
+        try:
+            pages = len(reader.pages)
+            for n, page in enumerate(reader.pages[:MAX_INDEX_PAGES], 1):
+                text = (page.extract_text() or "").strip()
+                for para in re.split(r"\n[ \t]*\n", text):
+                    if para.strip():
+                        blocks.append({"text": para.strip(), "level": 0, "page": n})
+            cut = pages > MAX_INDEX_PAGES
+        except Exception:  # pypdf raises many kinds for a file it cannot read: each is "this file has no text here"
+            return None
+    elif ext in PLAIN or ctype.startswith("text/"):
+        if b"\x00" in data[:8192]:
+            return None
+        text = data.decode("utf-8-sig", errors="replace")
+        blocks = [{**b, "page": None} for b in markdown_blocks(text)]
+    else:
+        return None
+    if not blocks:
+        return None
+    total = 0
+    for i, b in enumerate(blocks):
+        total += len(b["text"])
+        if total > MAX_INDEX_CHARS:
+            blocks, cut = blocks[:i], True
+            break
+    return {"blocks": blocks, "pages": pages, "cut": cut}
