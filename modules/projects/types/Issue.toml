@@ -30,6 +30,9 @@ summary = "A piece of work in a project: from To do to Done, on its own page."
 # an issue done or closed is over: its project's workflow walks the ones still open
 workflow = { id = "projects-simple", from = "project.workflow", when = "record.status in ['todo', 'in-progress', 'in-review']" }
 
+[access]
+scope = "project"   # seen only by the members of its project, when the project is private
+
 [[field]]
 name = "title"
 label = "Summary"

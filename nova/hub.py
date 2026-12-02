@@ -4373,6 +4373,24 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             return None
         return scope if reachmod.columns(self, row["data"]).get("scope_closed") else None
 
+    def _check_change_by(self, member: dict, rt: schema.RecordType, rec: dict, before: dict, run_id: str | None) -> None:
+        """A field with ``change_by`` is changed, once its record exists, only by a member named in one of the fields
+        it names (as the record stood before this write) or one holding one of its roles. Nova's own automation, a
+        workflow's write (``run_id``) and a pack upgrade are kept as they are."""
+        if member.get("kind") == "automation" or getattr(self, "_upgrading", False) or run_id is not None:
+            return
+        for f in rt.fields:
+            by = f.get("change_by")
+            if not by or schema.get(before, f["path"]) == schema.get(rec, f["path"]):
+                continue
+            named = {str(x).removeprefix("member:") for n in by["fields"] for v in schema.get(before, rt.field(n)["path"])
+                     for x in (v if isinstance(v, list) else [v]) if x}
+            if member["id"] in named or set(by["roles"]) & set(self.roles_of(member["id"])):
+                continue
+            who = [rt.field(n)["label"].lower() for n in by["fields"]] + [
+                (self.role(r)["name"] if self._role_known(r) else r).lower() for r in by["roles"]]
+            raise Denied(f"{f['label']}: only the {' or a '.join(who)} may change it")
+
     def _check_record(self, rt: schema.RecordType, rec: dict, before: dict | None = None) -> None:
         problems = schema.validate(rt, rec, members=self._member_ids(), is_a=self.is_a)
         problems += self._role_problems(rt, rec, before) + schema.provided_problems(rt, rec, before) \
@@ -5560,6 +5578,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             removed = self._members_removed(member, rt, before, after)  # a scope record loses some of its members
             self._check_refs_readable(member, rt, after, before)
             self._check_people_named(member, rt, after, before, run_id)
+            self._check_change_by(member, rt, after, before, run_id)
             self._check_record(rt, after, before)
             named = self._check_files_named(member, after, before, _files)
             self._check_reversal(rt, before, after)

@@ -168,6 +168,10 @@ answer that becomes a record, an engine calling the API.
                                   #   practice's today) or "me" (a member field: whoever is making the record, when a
                                   #   person). The form only: a record made another way takes what it is given, and
                                   #   an edit shows what the record holds
+    # change_by = { fields = ["lead"], roles = ["admin"] }
+                                  # once the record exists, only a member named in one of these fields of the record
+                                  #   (as it stood before the write) or holding one of these roles changes this field;
+                                  #   a record made with it, a workflow's own write and Nova itself are not limited
     # empty = "As its level sets" # what leaving it empty means, where that is not "nothing": a form's empty choice
                                   #   says it (an optional choice's blank card, a yes or no left unset, a number's
                                   #   placeholder). A value something else fills in later says so here
@@ -628,7 +632,7 @@ KEYS = {
               "tones", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
               "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph",
-              "identifier", "agents", "people", "empty", "note", "key_code", "rank", "same", "default"},
+              "identifier", "agents", "people", "empty", "note", "key_code", "rank", "same", "default", "change_by"},
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
@@ -737,7 +741,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
         problems += [f"{where}: {k} is said of the table, not of a column" for k in
                      ("path", "list", "data_class", "pin", "column", "min_rows", "max_rows", "live", "fact",
                       "match", "advanced", "required_unless", "with", "from_file", "identifier", "key_code", "rank", "same",
-                      "default")
+                      "default", "change_by")
                      if k in raw]
     scale = raw.get("scale")
     if typ == "decimal":
@@ -888,6 +892,10 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
         problems.append(f"{where}: default is for a date field (default = \"today\") or a member field "
                         f"(default = \"me\", whoever is making the record, when a person): what a new record's form "
                         f"starts with")
+    if "change_by" in raw and not _change_by_shape(raw["change_by"]):
+        problems.append(f"{where}: change_by is a table of who may change the field once the record exists: "
+                        f"{{ fields = [\"lead\"], roles = [\"admin\"] }} (fields: member fields of the record, "
+                        f"whoever they name; roles: role ids)")
     if "same" in raw and (typ != "reference" or raw.get("list") or "*" in str(raw.get("path") or "")):
         problems.append(f"{where}: same is for a reference to one record: the field of this record that the record "
                         f"it names must share")
@@ -965,7 +973,9 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
          "agents": raw.get("agents") is True, "people": raw.get("people") is True, "rank": raw.get("rank") is True,
          "same": raw["same"].strip() if isinstance(raw.get("same"), str) and raw["same"].strip() else None,
          "empty": str(raw.get("empty") or "").strip() or None, "note": raw.get("note") is True,
-         "form_default": raw.get("default") or None}
+         "form_default": raw.get("default") or None,
+         "change_by": ({"fields": list(raw["change_by"].get("fields") or []), "roles": list(raw["change_by"].get("roles") or [])}
+                       if _change_by_shape(raw.get("change_by")) else None)}
     if typ == "decimal":  # its bounds, exactly
         f["min"], f["max"], f["above"] = (None if v is None else decimals.to_decimal(v)
                                           for v in (f["min"], f["max"], f["above"]))
@@ -1511,6 +1521,11 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
                 why = f"field {f['name']}: same: a field cannot share a scope with itself"
             if why:
                 problems.append(why)
+    for f in rt.fields:
+        for name in (f.get("change_by") or {}).get("fields", []):
+            _, why = _one_field(rt, name, "a member field of one value", ("member",), f"field {f['name']}: change_by")
+            if why:
+                problems.append(why)
     if sum(1 for f in rt.fields if f.get("rank")) > 1:
         problems.append("rank: a type keeps one manual order: only one of its fields has rank = true")
     if doc.get("unique") is not None:
@@ -1799,6 +1814,13 @@ def plural_of(label: str) -> str:
     if re.search(r"[^aeiou]y$", label):
         return label[:-1] + "ies"
     return label + ("es" if re.search(r"(s|x|z|ch|sh)$", label) else "s")
+
+
+def _change_by_shape(v) -> bool:
+    """A field's ``change_by``: a table with ``fields`` (member fields of the record) and ``roles`` (role ids), at least
+    one of them, each a list of strings."""
+    return (isinstance(v, dict) and set(v) <= {"fields", "roles"} and any(v.get(k) for k in ("fields", "roles"))
+            and all(_strings(v[k]) for k in v))
 
 
 def _one_field(rt: RecordType, name, what: str, types: tuple, key: str) -> tuple[dict | None, str | None]:
@@ -2584,7 +2606,7 @@ NEVER_INHERITED = ("id", "label", "plural", "slug", "abstract")
 ADDED_KEYS = ("field", "check", "signature", "link", "unique", "screen")  # the parent's, then its own
 # A field it narrows keeps these as its parent's field has them.
 FIELD_STAYS = ("type", "path", "list", "data_class", "by", "pin", "note", "rel", "with", "live", "scale", "unit",
-               "required_unless", "columns", "from_file", "graph", "identifier", "people", "key_code", "rank", "same")
+               "required_unless", "columns", "from_file", "graph", "identifier", "people", "key_code", "rank", "same", "change_by")
 
 
 def parse_all(sources: dict[str, str]) -> dict[str, RecordType]:

@@ -1,0 +1,78 @@
+"""A field's ``change_by``: once its record exists, only a member named in one of the fields it names (as the record
+stood before the write) or holding one of its roles changes the field. Whoever may write the record changes the rest."""
+
+import pytest
+
+from conftest import M
+from nova.hub import Denied, Invalid
+from nova.workflows import DefinitionError
+
+FOLDER = '''id = "Folder"
+title = "{name}"
+data_class = "visits"
+[[field]]
+name = "name"
+required = true
+[[field]]
+name = "owner"
+type = "member"
+[[field]]
+name = "sharers"
+type = "member"
+list = true
+change_by = { fields = ["owner"], roles = ["physician"] }
+'''
+
+
+def _folders(hub, src=FOLDER):
+    hub.approve(M(hub, "dr-amara"), "type", "Folder", hub.propose("type", M(hub, "rana"), src)["version"])
+
+
+def _folder(hub):
+    _folders(hub)
+    return f"Folder/{hub.create_record(M(hub, 'jo'), 'Folder', {'name': 'a', 'owner': 'noor', 'sharers': ['jo']})['id']}"
+
+
+def test_a_field_with_change_by_is_changed_only_by_who_it_names_or_a_holder_of_its_roles(hub):
+    ref = _folder(hub)  # made with its list by anyone who may write it
+    jo, noor, amara = M(hub, "jo"), M(hub, "noor"), M(hub, "dr-amara")
+    with pytest.raises(Denied) as no:  # Jo may write a folder, but is not its owner and holds no physician role
+        hub.update_record(jo, ref, {"sharers": ["jo", "dr-liam"]})
+    assert str(no.value) == "Sharers: only the owner or a physician may change it"
+    hub.update_record(jo, ref, {"name": "b"})  # the rest of the record she may change
+    hub.update_record(jo, ref, {"name": "c", "sharers": ["jo"]})  # a list that stays as it is is not a change
+    hub.update_record(noor, ref, {"sharers": ["jo", "noor"]})  # the owner
+    hub.update_record(amara, ref, {"sharers": ["noor"]})  # a holder of a role it names
+    assert hub.records.read(*ref.split("/"))["sharers"] == ["noor"]
+
+
+def test_it_reads_the_record_as_it_stood_so_a_write_cannot_make_its_writer_the_one_who_may(hub):
+    ref = _folder(hub)
+    jo = M(hub, "jo")
+    with pytest.raises(Denied):  # naming herself the owner and changing the list in one write is still refused
+        hub.update_record(jo, ref, {"owner": "jo", "sharers": ["jo", "dr-liam"]})
+    assert hub.records.read(*ref.split("/"))["owner"] == "noor"
+
+
+def test_a_workflow_s_write_and_nova_s_own_are_not_limited(hub):
+    ref = _folder(hub)
+    auto = {"id": "module:test", "kind": "automation", "name": "Test", "status": "active"}
+    hub.update_record(auto, ref, {"sharers": ["dr-liam"]})
+    assert hub.records.read(*ref.split("/"))["sharers"] == ["dr-liam"]
+    hub.update_record(M(hub, "jo"), ref, {"sharers": ["noor"]}, run_id="r-1")
+    assert hub.records.read(*ref.split("/"))["sharers"] == ["noor"]
+
+
+def test_change_by_is_checked_when_the_type_is_proposed(hub):
+    def refused(src):
+        try:
+            _folders(hub, src)
+        except (DefinitionError, Invalid) as exc:
+            return str(exc) + " ".join(getattr(exc, "problems", []) or [])
+        return ""
+    assert "no field 'boss'" in refused(FOLDER.replace('fields = ["owner"]', 'fields = ["boss"]'))
+    assert "name is string" in refused(FOLDER.replace('fields = ["owner"]', 'fields = ["name"]'))
+    assert "there is no role 'wizard'" in refused(FOLDER.replace('roles = ["physician"]', 'roles = ["wizard"]'))
+    assert "change_by is a table" in refused(FOLDER.replace('{ fields = ["owner"], roles = ["physician"] }', '"owner"'))
+    assert "change_by is a table" in refused(FOLDER.replace('{ fields = ["owner"], roles = ["physician"] }', '{}'))
+    assert refused(FOLDER) == ""

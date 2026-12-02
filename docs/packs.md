@@ -614,6 +614,24 @@ the record holds, and a form shown again after a refusal keeps what was typed. A
 Anything else, or a field of another type, is refused: "default is for a date field (default = "today") or a member field
 (default = "me", ...)".
 
+### A field only some people change (`change_by`)
+
+A field may say who changes it once its record exists:
+
+```toml
+[[field]]
+name = "sharers"
+type = "member"
+list = true
+change_by = { fields = ["owner"], roles = ["physician"] }
+```
+
+A write that changes the field is refused ("Sharers: only the owner or a physician may change it") unless its writer is
+named in one of those fields **as the record stood before the write** (so a write cannot name its writer the owner and
+change the field at once) or holds one of the roles. `fields` are member fields of the record of one value. Whoever may
+write the record still changes everything else on it. A record is made with the field as its maker gives it; Nova's own
+automation, a workflow's write and a pack upgrade are not limited. A role it names must exist.
+
 ### Naming what leaving a choice empty means (`empty`)
 
 An optional choice's form offers an empty option, which says "None" (or "Not set" where one of the choices is itself
