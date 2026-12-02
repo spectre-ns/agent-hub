@@ -227,8 +227,7 @@ def test_the_filter_names_the_scopes_not_in_when_they_are_fewer(hub):
         hub.create_record(amara, "Client", {"name": f"Open {i}", "people": ["dr-amara"], "private": False})
     liam = M(hub, "dr-liam")
     flt = hub.reach(liam).filter(["Audit"])
-    (clause,) = [c for c in flt["$or"] if "scope" in c and isinstance(c["scope"], dict) and "$nin" in c["scope"]]
-    assert sorted(clause["scope"]["$nin"]) == [refs["acme"]]
+    assert flt == {"scope": {"$nin": [refs["acme"]]}}
     got = {r["_id"] for r in hub.db.records.find({"$and": [flt, {"type": "Audit"}]}, fields=["_id"])}
     assert got == {refs["audit_bolt"], refs["audit_cove"]}
 

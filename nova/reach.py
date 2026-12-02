@@ -270,15 +270,15 @@ class Reach:
         return stub(self.hub, rec, self.plan)
 
     # ------------------------------------------------------------------ the database
-    def _scopes(self, roots: tuple) -> tuple[list[str], list[str]]:
+    def _scopes(self, roots: tuple) -> tuple[list[str], list[str] | None]:
         """(the scope records of these roots the member is in or that are open, the closed ones they are not in): one
-        indexed query over the scope types; the second is read only when the first is long."""
+        indexed query over the scope types; the second is read only when the first is long (None: not read)."""
         if roots not in self._lists:
             types = sorted({t for r in roots for t in self.plan.groups.get(r, ())})
             mine = [r["_id"] for r in self.hub.db.records.find(
                 {"type": {"$in": types}, "$or": [{"scope_members": self._id}, {"scope_closed": {"$ne": True}}]},
                 fields=["_id"])]
-            theirs: list[str] = []
+            theirs = None
             if len(mine) > 200:
                 theirs = [r["_id"] for r in self.hub.db.records.find(
                     {"type": {"$in": types}, "scope_closed": True, "scope_members": {"$ne": self._id}},
@@ -289,7 +289,8 @@ class Reach:
     def filter(self, types=None) -> dict | None:
         """A database condition to AND into a query over ``records`` so it holds only what the member reaches; None:
         no limit (automation, no scoped type among ``types`` or every one reached by an override role). ``types``:
-        the record types the query is about (None: any)."""
+        the record types the query is about (None: any). It is on the ``scope`` column alone: the scopes the member is in
+        or that are open (``$in``), or, when the closed ones they are not in are fewer, those left out (``$nin``)."""
         if self.sees_all:
             return None
         plan = self.plan
@@ -306,8 +307,9 @@ class Reach:
             if self.overrides(r):
                 ranged += [{"scope": {"$gte": f"{t}/", "$lt": f"{t}0"}} for t in plan.groups[r]]
         mine, theirs = self._scopes(tuple(r for r in roots if not self.overrides(r))) \
-            if any(not self.overrides(r) for r in roots) else ([], [])
-        open_types = {"type": {"$nin": limited}}  # what is not scoped (or is reached by an override role) passes
-        if theirs and len(theirs) < len(mine):
-            return {"$or": [open_types, *ranged, {"scope": {"$nin": theirs}}]}
-        return {"$or": [open_types, {"scope": None}, *ranged, {"scope": {"$in": mine}}]}
+            if any(not self.overrides(r) for r in roots) else ([], None)
+        # every row of an unscoped type has no ``scope`` (and a scoped record that names none has None): both are open,
+        # so the whole condition is on the one indexed column, ``(scope, updated_at)``
+        if theirs is not None and len(theirs) < len(mine):
+            return {"scope": {"$nin": theirs}} if theirs else None  # none closed that they are not in: all is theirs
+        return {"$or": [{"scope": None}, *ranged, {"scope": {"$in": mine}}]}
