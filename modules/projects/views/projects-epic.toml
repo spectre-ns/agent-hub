@@ -1,18 +1,21 @@
 id = "projects-epic"
 title = "Epic"
-summary = "What is part of an epic: every issue under it, at every level, as an outline (a story, the task under it, the bug under that), and how far along those directly under it are."
+summary = "What is part of an epic: every issue under it, at every level (a story, the task under it, the bug under that), counted, charted by status and in story points, and listed as an outline."
 of = "Epic"
+
+# Every widget of issues here is by the epic's own tree field (via = "parent"), so each reads the epic's whole subtree, at
+# every level, as the outline does: the counts, the chart, the points and the tree always agree.
 
 [[widget]]
 kind = "count"
-title = "Part of it"
+title = "Under it, at every level"
 type = "Issue"
 via = "parent"
 grid = { x = 0, y = 0, w = 3, h = 1 }
 
 [[widget]]
 kind = "count"
-title = "Not done yet"
+title = "Not done yet, at every level"
 type = "Issue"
 via = "parent"
 where = "record.status in ['todo', 'in-progress', 'in-review']"
@@ -27,10 +30,36 @@ group_by = "status"
 grid = { x = 6, y = 0, w = 6, h = 1 }
 
 [[widget]]
+kind = "count"
+title = "Points done"
+type = "Issue"
+via = "parent"
+where = "record.status == 'done'"
+measure = "sum(points)"
+grid = { x = 0, y = 1, w = 3, h = 1 }
+
+[[widget]]
+kind = "count"
+title = "Points in total"
+type = "Issue"
+via = "parent"
+measure = "sum(points)"
+grid = { x = 3, y = 1, w = 3, h = 1 }
+
+[[widget]]
+kind = "chart"
+title = "Points by status"
+type = "Issue"
+via = "parent"
+group_by = "status"
+measure = "sum(points)"
+grid = { x = 6, y = 1, w = 6, h = 1 }
+
+[[widget]]
 kind = "tree"
 title = "Its issues"
 type = "Issue"
 via = "parent"
 columns = ["title", "assignee", "status", "priority", "due"]
 limit = 200
-grid = { x = 0, y = 1, w = 12, h = 1 }
+grid = { x = 0, y = 2, w = 12, h = 1 }

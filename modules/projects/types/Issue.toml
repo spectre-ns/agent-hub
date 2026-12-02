@@ -44,6 +44,17 @@ name = "description"
 label = "Description"
 type = "markdown"
 
+# the page, document or record the work was planned from (an epic made from a wiki page names it): its page links to
+# it and its own page lists what was planned from it. The breakdown agent reads it, framed as content and never as
+# instructions (provider projects-source)
+[[field]]
+name = "source"
+label = "Planned from"
+type = "reference"
+target = ["*"]
+rel = "planned from"
+help = "the page, document or record the work was planned from"
+
 [[field]]
 name = "project"
 label = "Project"
@@ -206,7 +217,9 @@ help = "the issue this one repeats"
 back = "Duplicated by"
 
 # The moves are the project's workflow's edges (projects-simple, projects-review). What the type adds: starting the work
-# needs an assignee (the edge writes it from the answer that starts the work).
+# needs an assignee (the edge writes it from the answer that starts the work), and an epic is closed, done or dropped,
+# only when nothing under it, at any level, is still open (projects.epic-open-under: a check that passes every other
+# kind at once, so it sits here on the type every kind shares). The edges that make these moves keep the check.
 [lifecycle]
 field = "status"
 initial = "todo"
@@ -217,3 +230,17 @@ from = ["todo"]
 to = "in-progress"
 by = "workflow"
 requires = ["assignee"]
+
+[[lifecycle.transition]]
+from = ["in-progress", "in-review"]
+to = "done"
+by = "workflow"
+[[lifecycle.transition.check]]
+code = "projects.epic-open-under"
+
+[[lifecycle.transition]]
+from = ["todo", "in-progress", "in-review"]
+to = "wont-do"
+by = "workflow"
+[[lifecycle.transition.check]]
+code = "projects.epic-open-under"

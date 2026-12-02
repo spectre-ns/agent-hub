@@ -463,7 +463,7 @@ def test_a_trees_via_its_own_tree_field_shows_every_level_below_the_record_it_is
     assert [(d, r["name"]) for d, r in tree["tree"]] == [(0, "Alpha"), (1, "Beta"), (2, "Gamma"), (3, "Delta")]
     assert not any(r["name"] in ("Root", "Elsewhere", "Outside") for _, r in tree["tree"])  # not outside its subtree
     assert tree["total"] == 4 and not tree.get("aside")
-    assert [r["name"] for r in table["rows"]] == ["Alpha"]  # via on any other widget still lists one level
+    assert sorted(r["name"] for r in table["rows"]) == ["Alpha", "Beta", "Delta", "Gamma"]  # any kind of widget: the subtree
     # opened from a record in the middle: only what is below that one
     assert [(d, r["name"]) for d, r in _below(hub, 500, "dr-amara", made["Alpha"])[0]["tree"]] == [
         (0, "Beta"), (1, "Gamma"), (2, "Delta")]

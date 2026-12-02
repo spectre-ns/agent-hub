@@ -38,8 +38,11 @@ def test_the_epic_s_chart_sits_in_the_row_of_the_numbers_beside_it_and_the_issue
     cells = re.findall(r'<div class="dash-cell k-(\w+)" style="grid-column:(\d+)/span (\d+);grid-row:(\d+)/span (\d+)"',
                        page)
     assert [(k, row, high) for k, _, _, row, high in cells] == [
-        ("count", "1", "1"), ("count", "1", "1"), ("chart", "1", "1"), ("tree", "2", "1")], cells
-    assert page.count("<tr><th scope='row'>") == 1  # the two stories are both to do: one bar
+        ("count", "1", "1"), ("count", "1", "1"), ("chart", "1", "1"),   # the issues under it, by status
+        ("count", "2", "1"), ("count", "2", "1"), ("chart", "2", "1"),   # and their points
+        ("tree", "3", "1")], cells
+    by_status = page.split("Points by status", 1)[0]
+    assert by_status.count("<tr><th scope='row'>") == 1  # the two stories are both to do: one bar
 
 
 def test_the_views_that_chart_beside_numbers_ask_the_chart_for_one_row_like_the_numbers(firm):
