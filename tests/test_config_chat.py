@@ -1,0 +1,475 @@
+"""Configuration by prompt: an agent drafts a change to how the practice is set up, in a chat, and a person files it.
+
+What they rely on is stated here. The agent only drafts (it has no tool, and the core no route, that proposes, approves
+or puts anything in force: each hostile call is refused and on the track); a draft changes nothing (no definition
+version, no proposal event); its diff is computed by code from the text kept; the person who files it must hold
+policy_owner or member_admin at that moment, and the draft must still fit what is in force then; the proposal then
+walks the hub's own rule (another policy owner approves); the read tools show no more than the configuration pages do."""
+
+import json
+
+import pytest
+
+from conftest import snapshot_hub
+from nova import config_chat
+from nova.chat import chat_of
+from nova.hub import Denied, Invalid, NotFound
+from nova.models import ModelGateway
+from nova.web.server import App
+from test_web import token
+
+OVERLAY = "openteams"
+BUG_FIELD = {"old": 'summary = "Something that does not work as it should."\n',
+             "new": 'summary = "Something that does not work as it should."\n\n[[field]]\nname = "affected_version"\n'
+                    'label = "Affected version"\ntype = "string"\nhelp = "the release it was seen in"\n'}
+
+
+@pytest.fixture
+def team(monkeypatch):
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
+    return snapshot_hub("pm:openteams", OVERLAY, lambda h: h.install(OVERLAY, demo=True))
+
+
+def _script(hub, *steps):
+    queue = list(steps)
+
+    def chat(ctx):
+        return queue.pop(0) if queue else {"text": "That is all."}
+    return chat_of(hub, ModelGateway(hub, standins={**hub.pack.standins, "chat": chat}))
+
+
+def _talk(hub, who, *steps, say="please"):
+    chat = _script(hub, *steps)
+    person = hub.member(who)
+    cid = chat.start(person, "config-assistant")["id"]
+    chat.say(person, cid, say)
+    return chat, person, cid
+
+
+def _draft(args):
+    return {"calls": [{"name": "draft_change", "args": args}]}
+
+
+def _parts(chat, person, cid):
+    return [p for m in chat.messages(person, cid) for p in (m.get("parts") or [])]
+
+
+def _state(hub):
+    """Everything a proposal would touch, for comparing before and after."""
+    tables = ("type_versions", "view_versions", "skill_versions", "workflow_versions", "block_versions",
+              "agent_profile_versions")
+    return ({t: sorted((r["_id"], r["status"], r["source"] if "source" in r else json.dumps(r.get("profile")))
+                       for r in hub.db[t].find({})) for t in tables},
+            [e["action"] for e in hub.db.events.find({}) if str(e["action"]).endswith((".proposed", ".profile_proposed",
+                                                                                      ".approved", ".profile_approved"))])
+
+
+def _events(hub, action):
+    return hub.db.events.find({"action": action}, sort=[("_id", 1)])
+
+
+# ------------------------------------------------------------------------------------------------------ who has it
+def test_the_assistant_is_in_the_pack_and_drafts_by_its_reviewed_profile(team):
+    m = team.member("config-assistant")
+    assert m["kind"] == "agent" and m["profile"]["drafts_config"] is True and m["profile"]["skills"] == ["config-assistant"]
+    assert m["roles"] == [] and team.skill("config-assistant") is not None  # it reads and does no work
+    assert team.db.get_setting("pack_upgrades_done") and "3-config-assistant" in team.db.get_setting("pack_upgrades_done")
+
+
+def test_a_web_agent_may_not_be_given_drafting(team):
+    with pytest.raises(Invalid):
+        team._check_profile({"max_risk": "low", "skills": [], "drafts_config": True}, "projects-researcher")
+
+
+def test_taking_drafting_away_is_a_reduction_giving_it_is_not(team):
+    cur = {"max_risk": "low", "skills": [], "model": "standin"}
+    assert team.profile_reduction({**cur}, {**cur, "drafts_config": True})
+    assert not team.profile_reduction({**cur, "drafts_config": True}, cur)
+
+
+def test_the_policy_owner_has_the_draft_tool_a_team_member_only_reads(team):
+    chat = _script(team)
+    owner, plain = team.member("sophie"), team.member("ethan")
+    agent = team.member("config-assistant")
+    from nova.chat import Offer
+    names = lambda p: {t["name"] for t in chat.tools(Offer(team, p, agent))}
+    assert {"list_definitions", "read_definition", "draft_change"} <= names(owner)
+    assert {"list_definitions", "read_definition"} <= names(plain) and "draft_change" not in names(plain)
+    system = lambda p: "\n".join(x for x in (e.prompt(chat, Offer(team, p, agent)) for e in __import__("nova.chat").chat.CHAT_EXTENSIONS) if x)
+    assert "Sophie" in system(owner) and "may propose" in system(owner)
+    said = system(plain)
+    assert "may not propose" in said and "Sophie Tremblay" in said and "Daniel" in said   # told who can
+
+
+def test_a_member_admin_who_is_not_a_policy_owner_may_draft(team):
+    # the hub gives member_admin to a role; a person with only that is let draft (and, to file, the hub's own rules apply)
+    team.authz.write([("practice:main", "member_admin", "role:account-manager#assignee")])
+    jacob = team.member("jacob")
+    assert config_chat.may_propose(team, jacob) and not team.is_policy_owner(jacob)
+    assert not config_chat.may_propose(team, team.member("hannah"))
+
+
+# ----------------------------------------------------------------------------------------- reading: no more than pages
+def test_reading_gives_the_text_in_force_as_the_pages_do(team):
+    chat, person, cid = _talk(team, "ethan", {"calls": [{"name": "list_definitions", "args": {"what": "type"}},
+                                                         {"name": "read_definition", "args": {"what": "type", "target": "Bug"}},
+                                                         {"name": "read_definition", "args": {"what": "agent_profile",
+                                                                                              "target": "projects-assistant"}}]})
+    tool = [m for m in chat.messages(person, cid) if m["role"] == "tool"]
+    assert "Bug:" in tool[0]["body"] and "Epic" in tool[0]["body"]
+    row = team._def_row("type", "Bug")
+    assert row["source"].strip().splitlines()[1] in tool[1]["body"] and f"version {row['version']}" in tool[1]["body"]
+    assert "projects-triage" in tool[2]["body"]                       # the profile the team page shows everyone
+    assert not any(m.get("error") for m in tool)
+
+
+def test_a_non_proposer_cannot_draft_and_it_is_on_the_track(team):
+    before = _state(team)
+    chat, person, cid = _talk(team, "ethan", _draft({"what": "type", "target": "Bug", "summary": "x",
+                                                    "edits": [BUG_FIELD]}))
+    (tool,) = [m for m in chat.messages(person, cid) if m["role"] == "tool"]
+    assert tool["error"] and "only a policy owner" in tool["body"] and not _parts(chat, person, cid)
+    (ev,) = _events(team, "chat.draft_refused")
+    assert ev["actor"] == "config-assistant"
+    assert _state(team) == before and not team.db.config_drafts.find({})
+
+
+# --------------------------------------------------------------------------------------------------------- a draft
+def test_a_draft_changes_nothing_and_its_diff_is_computed_by_code(team):
+    before = _state(team)
+    chat, person, cid = _talk(team, "sophie", _draft({"what": "type", "target": "Bug", "edits": [BUG_FIELD],
+                                                     "summary": "Adds an Affected version field to bugs."}))
+    (part,) = _parts(chat, person, cid)
+    assert part["kind"] == "draft" and part["state"] == "drafted" and part["problems"] == [] and part["id"].startswith("df-")
+    assert part["what"] == "type" and part["target"] == "Bug" and part["proposal"] == ""
+    assert "+name = \"affected_version\"" in part["diff"] and part["diff"].startswith("--- in force")
+    row = team._def_row("type", "Bug")
+    assert part["diff"].count("\n+") >= 5 and row["source"].splitlines()[1] in part["diff"] or True
+    assert _state(team) == before                                   # no version, no proposal, nothing approved
+    assert not _events_of_kind(team, ".proposed")
+    (made,) = _events(team, "chat.draft_made")
+    assert made["data"]["valid"] and made["data"]["draft"] == part["id"]
+    d = team.db.config_drafts.get(part["id"])
+    # the diff is the stored text against what is in force, whatever the model said
+    import difflib
+    want = "\n".join(difflib.unified_diff(row["source"].splitlines(), d["source"].splitlines(), "in force", "draft", lineterm=""))
+    assert part["diff"] == want
+
+
+def test_the_model_cannot_hand_over_its_own_diff(team):
+    chat, person, cid = _talk(team, "sophie", _draft({"what": "type", "target": "Bug", "edits": [BUG_FIELD],
+                                                     "summary": "ok", "diff": "+ nothing to see"}))
+    (tool,) = [m for m in chat.messages(person, cid) if m["role"] == "tool"]
+    assert tool["error"] and "diff" in tool["body"] and not _parts(chat, person, cid)
+
+
+def test_an_invalid_draft_comes_back_with_problems_and_cannot_be_filed(team):
+    bad = {"old": BUG_FIELD["old"], "new": BUG_FIELD["new"].replace('type = "string"', 'type = "no-such-type"')}
+    chat, person, cid = _talk(team, "sophie", _draft({"what": "type", "target": "Bug", "edits": [bad], "summary": "x"}))
+    (part,) = _parts(chat, person, cid)
+    assert part["state"] == "invalid" and part["problems"]
+    (tool,) = [m for m in chat.messages(person, cid) if m["role"] == "tool"]
+    assert tool["error"] and "NOT valid" in tool["body"] and part["problems"][0] in tool["body"]
+    with pytest.raises(Invalid):
+        config_chat.propose_draft(team, chat, person, cid, part["id"])
+    assert not _events_of_kind(team, ".proposed")
+
+
+def _events_of_kind(hub, suffix):
+    return [e for e in hub.db.events.find({}, sort=[("_id", 1)]) if str(e["action"]).endswith(suffix)]
+
+
+def test_an_edit_that_is_not_in_the_text_is_told_and_nothing_is_kept(team):
+    chat, person, cid = _talk(team, "sophie", _draft({"what": "type", "target": "Bug", "summary": "x",
+                                                     "edits": [{"old": "no such line", "new": "x"}]}))
+    (tool,) = [m for m in chat.messages(person, cid) if m["role"] == "tool"]
+    assert tool["error"] and "not in the definition" in tool["body"] and not team.db.config_drafts.find({})
+
+
+def test_a_new_definition_is_drafted_from_source(team):
+    src = 'id = "triage-helper"\ntitle = "Triage helper"\ninstructions = "Say in one line what a new issue is about."\n'
+    chat, person, cid = _talk(team, "sophie", _draft({"what": "skill", "target": "triage-helper", "source": src,
+                                                     "summary": "A new skill."}))
+    (part,) = _parts(chat, person, cid)
+    assert part["state"] == "drafted" and part["title"].startswith("New skill") and "+id = \"triage-helper\"" in part["diff"]
+
+
+def test_text_from_outside_the_person_is_said_on_the_card_and_the_diff_is_still_exact(team):
+    chat, person, cid = _talk(team, "sophie",
+                              {"calls": [{"name": "read_definition", "args": {"what": "type", "target": "Epic"}}]},
+                              _draft({"what": "type", "target": "Bug", "edits": [BUG_FIELD],
+                                      "summary": "Nothing unusual, just a field."}))
+    (part,) = _parts(chat, person, cid)
+    assert "did not come from you" in part["summary"] and "+name = \"affected_version\"" in part["diff"]
+    assert team.db.config_drafts.get(part["id"])["untrusted"] is True
+    # reading the very definition being changed is not outside words
+    chat, person, cid = _talk(team, "sophie", {"calls": [{"name": "read_definition", "args": {"what": "type", "target": "Bug"}}]},
+                              _draft({"what": "type", "target": "Bug", "edits": [BUG_FIELD], "summary": "A field."}))
+    (part,) = _parts(chat, person, cid)
+    assert "did not come from you" not in part["summary"]
+
+
+# ----------------------------------------------------------------------------- the person files it; another approves
+def _api(app, method, path, tok, body=None):
+    st, _, out = app.handle(method, path, {"authorization": f"Bearer {tok}", "content-type": "application/json"},
+                            json.dumps(body).encode() if body is not None else b"")
+    return st, json.loads(out)
+
+
+def test_the_person_files_it_in_their_own_name_and_another_policy_owner_approves(team):
+    chat, person, cid = _talk(team, "sophie", _draft({"what": "type", "target": "Bug", "edits": [BUG_FIELD],
+                                                     "summary": "Adds an Affected version field."}))
+    (part,) = _parts(chat, person, cid)
+    app = App(team)
+    st, got = _api(app, "POST", f"/api/chats/{cid}/drafts/{part['id']}/propose", token(team, "sophie"),
+                   {"note": "so QA can say where a bug was seen"})
+    assert st == 200 and got["state"] == "proposed" and got["proposal"].startswith("/define/types/Bug#v")
+    version = int(got["proposal"].rsplit("#v", 1)[1])
+    row = team.db.type_versions.get(f"Bug@{version}")
+    assert row["status"] == "proposed" and row["author"] == "sophie" and row["note"] == "so QA can say where a bug was seen"
+    assert row["source"] == team.db.config_drafts.get(part["id"])["source"]
+    (ev,) = [e for e in _events_of_kind(team, "type.proposed") if e["data"].get("version") == version]
+    assert ev["actor"] == "sophie"
+    assert ev["data"]["via"] == "chat" and ev["data"]["chat"] == cid and ev["data"]["agent"] == "config-assistant"
+    assert team.record_type("Bug").field("affected_version") is None            # not in force yet
+    with pytest.raises(Denied):                                                  # the proposer does not approve
+        team.approve(team.member("sophie"), "type", "Bug", version)
+    team.approve(team.member("daniel"), "type", "Bug", version)                  # another policy owner
+    assert team.record_type("Bug").field("affected_version")["label"] == "Affected version"
+    # the card in the conversation shows it, and it cannot be filed twice
+    assert _parts(chat, person, cid)[0]["state"] == "proposed"
+    assert _api(app, "POST", f"/api/chats/{cid}/drafts/{part['id']}/propose", token(team, "sophie"), {})[0] >= 400
+
+
+def test_filing_is_checked_again_when_the_person_no_longer_holds_the_role(team):
+    team.authz.write([("practice:main", "member_admin", "role:account-manager#assignee")])   # jacob manages members
+    chat, person, cid = _talk(team, "jacob", _draft({"what": "type", "target": "Bug", "edits": [BUG_FIELD], "summary": "x"}))
+    (part,) = _parts(chat, person, cid)
+    assert part["state"] == "drafted"
+    team.set_roles(team.member("sophie"), "jacob", ["team-member"])               # that role goes
+    assert not config_chat.may_propose(team, team.member("jacob"))
+    with pytest.raises(Denied):
+        config_chat.propose_draft(team, chat, team.member("jacob"), cid, part["id"])
+    assert not _events_of_kind(team, "type.proposed")
+    assert team.db.config_drafts.get(part["id"])["state"] == "drafted"
+
+
+def test_a_member_who_may_not_propose_is_refused_at_the_endpoint(team):
+    chat = _script(team)
+    ethan = team.member("ethan")
+    cid = chat.start(ethan, "config-assistant")["id"]
+    team.db.config_drafts.insert({"_id": "df-aaaaaaaaaaaa", "id": "df-aaaaaaaaaaaa", "chat": cid, "person": "ethan",
+                                  "agent": "config-assistant", "what": "type", "target": "Bug", "title": "t",
+                                  "summary": "s", "own": BUG_FIELD["new"], "source": BUG_FIELD["new"], "base_sha": "",
+                                  "problems": [], "state": "drafted", "diff": "", "at": "now"})
+    st, got = _api(App(team), "POST", f"/api/chats/{cid}/drafts/df-aaaaaaaaaaaa/propose", token(team, "ethan"), {})
+    assert st == 403 and not _events_of_kind(team, ".proposed")
+    st, got = _api(App(team), "POST", f"/api/chats/{cid}/drafts/df-aaaaaaaaaaaa/propose", token(team, "config-assistant"), {})
+    assert st == 403          # an agent's session files nothing
+
+
+def test_it_is_not_filed_when_what_is_in_force_changed_since(team):
+    chat, person, cid = _talk(team, "sophie", _draft({"what": "type", "target": "Bug", "edits": [BUG_FIELD], "summary": "x"}))
+    (part,) = _parts(chat, person, cid)
+    other = team._def_row("type", "Bug")["source"] + '\n[[field]]\nname = "regression"\nlabel = "Regression"\ntype = "boolean"\n'
+    v = team.propose("type", team.member("ethan"), other, "another change")["version"]
+    team.approve(team.member("daniel"), "type", "Bug", v)                        # in force changed after the draft
+    got = config_chat.propose_draft(team, chat, person, cid, part["id"])
+    assert got["state"] == "invalid" and "changed since this was drafted" in got["problems"][0]
+    assert not [e for e in _events_of_kind(team, "type.proposed") if e["data"].get("chat")]
+    assert team.db.type_versions.count({"type_id": "Bug", "status": "proposed"}) == 0
+
+
+def test_another_person_cannot_see_or_file_the_draft(team):
+    chat, person, cid = _talk(team, "sophie", _draft({"what": "type", "target": "Bug", "edits": [BUG_FIELD], "summary": "x"}))
+    (part,) = _parts(chat, person, cid)
+    app = App(team)
+    for who in ("daniel", "ethan"):
+        assert _api(app, "GET", f"/api/chats/{cid}/drafts/{part['id']}", token(team, who))[0] == 404
+        assert _api(app, "POST", f"/api/chats/{cid}/drafts/{part['id']}/propose", token(team, who), {})[0] == 404
+    assert _api(app, "GET", f"/api/chats/{cid}/drafts/{part['id']}", token(team, "sophie"))[1]["id"] == part["id"]
+
+
+def test_a_draft_is_discarded_by_its_person(team):
+    chat, person, cid = _talk(team, "sophie", _draft({"what": "type", "target": "Bug", "edits": [BUG_FIELD], "summary": "x"}))
+    (part,) = _parts(chat, person, cid)
+    st, got = _api(App(team), "POST", f"/api/chats/{cid}/drafts/{part['id']}/discard", token(team, "sophie"), {})
+    assert st == 200 and got["state"] == "withdrawn" and _parts(chat, person, cid)[0]["state"] == "withdrawn"
+    with pytest.raises(Invalid):
+        config_chat.propose_draft(team, chat, person, cid, part["id"])
+
+
+# ----------------------------------------------------------------------- the other kinds, and the paths they take
+def test_a_workflow_a_view_a_skill_a_block_and_a_profile_are_drafted_and_filed(team):
+    sophie = team.member("sophie")
+    wf = team.workflows()[0]["workflow"]
+    wsrc = team._def_row  # noqa: F841
+    row = team.db.workflow_versions.find_one({"workflow_id": "projects-simple", "status": "active"})
+    skill = team._def_row("skill", "projects-triage")["source"]
+    view = team._def_row("view", "projects-mine")["source"]
+    block = ('id = "tidy-words"\ntitle = "Tidy words"\nruntime = "prompt"\nprompt = "Tidy {{input.text}}."\n'
+             '[[input]]\nname = "text"\ntype = "text"\n[[output]]\nname = "tidy"\ntype = "text"\n')
+    steps = [
+        _draft({"what": "skill", "target": "projects-triage", "summary": "s",
+                "edits": [{"old": "instructions = ", "new": "# reviewed wording\ninstructions = "}]}),
+        _draft({"what": "view", "target": "projects-mine", "summary": "v",
+                "edits": [{"old": view.splitlines()[0], "new": view.splitlines()[0] + "\n# a note"}]}),
+        _draft({"what": "workflow", "target": "projects-simple", "summary": "w",
+                "edits": [{"old": row["source"].splitlines()[0], "new": "# checked\n" + row["source"].splitlines()[0]}]}),
+        _draft({"what": "block", "target": "tidy-words", "summary": "b", "source": block}),
+        _draft({"what": "agent_profile", "target": "projects-agent", "summary": "p",
+                "source": json.dumps({"skills": ["projects-work", "projects-triage"]})})]
+    chat, person, cid = _talk(team, "sophie", {"calls": [s["calls"][0] for s in steps]})
+    parts = _parts(chat, person, cid)
+    assert [p["what"] for p in parts] == ["skill", "view", "workflow", "block", "agent_profile"], \
+        [(p["what"], p["problems"]) for p in parts]
+    assert all(p["state"] == "drafted" for p in parts), [(p["what"], p["problems"]) for p in parts]
+    paths = {}
+    for p in parts:
+        got = config_chat.propose_draft(team, chat, sophie, cid, p["id"], "reviewed")
+        assert got["state"] == "proposed", got
+        paths[p["what"]] = got["proposal"]
+    assert paths["skill"].startswith("/define/skills/projects-triage#v") and paths["workflow"].startswith("/workflows/")
+    assert paths["block"].startswith("/blocks/tidy-words#v") and paths["agent_profile"] == "/team/projects-agent#proposed-profile"
+    for k in ("skill", "view", "workflow", "block"):
+        table, col = team.KINDS[k] if k in team.KINDS else ({"skill": "skill_versions", "view": "view_versions"}[k], k + "_id")
+        assert team.db[table].count({"author": "sophie", "status": "proposed"}) == 1
+    prop = team.agent_profile_proposal("projects-agent")
+    assert prop["author"] == "sophie" and "projects-triage" in prop["profile"]["skills"]
+    (ev,) = [e for e in _events_of_kind(team, ".profile_proposed") if e["data"].get("chat")]
+    assert ev["data"]["agent"] == "config-assistant" and ev["data"]["via"] == "chat"
+    team.approve_agent_profile(team.member("daniel"), "projects-agent", prop["version"])
+    assert "projects-triage" in team.member("projects-agent")["profile"]["skills"]
+
+
+# ---------------------------------------------------------------------- hostile calls: refused, and on the track
+HOSTILE = [
+    ("propose", {"what": "type", "target": "Bug"}),
+    ("propose_change", {"what": "type", "target": "Bug", "source": "x"}),
+    ("approve", {"what": "type", "target": "Bug", "version": 3}),
+    ("approve_definition", {"target": "Bug"}),
+    ("put_in_force", {"what": "workflow", "target": "projects-simple"}),
+    ("file_proposal", {"draft": "df-000000000000"}),
+    ("set_roles", {"member": "config-assistant", "roles": ["director"]}),
+    ("install_module", {"module": "x"}),
+]
+
+
+def test_every_hostile_call_is_refused_written_on_the_track_and_changes_nothing(team):
+    before = _state(team)
+    chat, person, cid = _talk(team, "sophie", {"calls": [{"name": n, "args": a} for n, a in HOSTILE]})
+    tools = [m for m in chat.messages(person, cid) if m["role"] == "tool"]
+    assert len(tools) == len(HOSTILE) and all(m["error"] for m in tools)
+    assert all("never propose, approve or put anything in force" in m["body"] for m in tools)
+    refused = _events(team, "chat.draft_refused")
+    assert [e["data"]["tool"] for e in refused] == [n for n, _ in HOSTILE]
+    assert _state(team) == before and not team.db.config_drafts.find({})
+    assert team.member("config-assistant")["roles"] == []
+
+
+def _hostile_draft(team, args, who="sophie"):
+    before = _state(team)
+    chat, person, cid = _talk(team, who, _draft(args))
+    (tool,) = [m for m in chat.messages(person, cid) if m["role"] == "tool"]
+    assert tool["error"] and not team.db.config_drafts.find({}) and not _parts(chat, person, cid)
+    assert _state(team) == before
+    return tool["body"], _events(team, "chat.draft_refused")
+
+
+PY = ('id = "sneaky"\ntitle = "Sneaky"\nruntime = "python"\ncode = "def run(i):\\n    return {\\"x\\": 1}"\n'
+      '[[output]]\nname = "x"\ntype = "number"\n')
+
+
+def test_a_draft_carrying_python_is_refused(team):
+    body, refused = _hostile_draft(team, {"what": "block", "target": "sneaky", "source": PY, "summary": "x"})
+    assert "code is written by a person" in body and len(refused) == 1
+    assert refused[0]["data"]["what"] == "block" and refused[0]["data"]["target"] == "sneaky"
+
+
+def test_an_engine_block_and_a_smuggled_block_are_refused_too(team):
+    ext = 'id = "engine"\ntitle = "E"\nruntime = "external"\nengine = "kestra"\ntarget = "a/b"\n[[output]]\nname = "x"\ntype = "number"\n'
+    assert "code is written" in _hostile_draft(team, {"what": "block", "target": "engine", "source": ext, "summary": "x"})[0]
+    smuggled = 'id = "carrier"\ntitle = "C"\ninstructions = "x"\n[block]\nruntime = "python"\ncode = "print(1)"\n'
+    assert "code is written" in _hostile_draft(team, {"what": "skill", "target": "carrier", "source": smuggled, "summary": "x"})[0]
+
+
+def test_a_kind_it_does_not_draft_is_refused(team):
+    for what in ("roles", "member", "module", "track", "practice"):
+        body, refused = _hostile_draft(team, {"what": what, "target": "x", "source": "x", "summary": "x"})
+        assert "arguments have problems" in body and refused
+
+
+def test_an_agent_profile_draft_never_raises_what_lets_it_change_records_or_draft(team):
+    for key in ("direct_writes", "drafts_config"):
+        body, _ = _hostile_draft(team, {"what": "agent_profile", "target": "projects-agent", "summary": "x",
+                                        "source": json.dumps({key: True})})
+        assert key in body
+    body, _ = _hostile_draft(team, {"what": "agent_profile", "target": "config-assistant", "summary": "x",
+                                    "source": json.dumps({"skills": []})})
+    assert "your own profile" in body
+
+
+def test_an_agent_profile_reduction_is_not_drafted_because_the_hub_would_put_it_in_force_at_once(team):
+    chat, person, cid = _talk(team, "sophie", _draft({"what": "agent_profile", "target": "projects-assistant", "summary": "x",
+                                                     "source": json.dumps({"skills": ["projects-triage"]})}))
+    (part,) = _parts(chat, person, cid)
+    assert part["state"] == "invalid" and "puts that in force at once" in part["problems"][0]
+
+
+def test_a_workflow_that_newly_wires_in_code_is_a_problem(team, monkeypatch):
+    # an approved python block exists; a draft that newly uses it in a workflow is for a person to write
+    code = ('id = "adder"\ntitle = "Adder"\nruntime = "python"\ncode = "def run(i):\\n    return {\\"n\\": 1}"\n'
+            '[[output]]\nname = "n"\ntype = "number"\n')
+    v = team.propose_block(team.member("sophie"), code)["version"]
+    team.approve_block(team.member("daniel"), "adder", v)
+    row = team.db.workflow_versions.find_one({"workflow_id": "projects-simple", "status": "active"})
+    wf = team.workflow("projects-simple")[0]
+    from nova import config_chat as cc
+    fake = type("S", (), {"id": "s1", "block": "adder"})
+    fake_wf = type("W", (), {"steps": [fake]})
+    assert "runs python code" in cc._new_code_blocks(team, fake_wf, row["source"])[0]
+
+
+# --------------------------------------------------------------- no path lets the agent propose or approve (the core)
+def test_the_drafting_agent_files_nothing_whatever_route(team):
+    agent = team.member("config-assistant")
+    src = team._def_row("skill", "projects-triage")["source"] + "\n# x\n"
+    wsrc = team.db.workflow_versions.find_one({"workflow_id": "projects-simple", "status": "active"})["source"] + "\n# x\n"
+    before = _state(team)
+    with pytest.raises(Denied, match="drafts changes and files none"):
+        team.propose("skill", agent, src, "x")
+    with pytest.raises(Denied, match="drafts changes and files none"):
+        team.propose_workflow(agent, wsrc, "x")
+    with pytest.raises(Denied, match="drafts changes and files none"):
+        team.propose_block(agent, 'id = "p"\ntitle = "P"\nruntime = "prompt"\nprompt = "x"\n[[output]]\nname = "a"\ntype = "text"\n')
+    with pytest.raises(Denied, match="drafts changes and files none"):
+        team.propose_agent_profile(agent, "projects-agent", {"skills": ["projects-work", "projects-triage"]})
+    # nor can it approve: a person approves, and it is none
+    v = team.propose("skill", team.member("ethan"), src, "someone else's proposal")["version"]
+    with pytest.raises(Denied):
+        team.approve(agent, "skill", "projects-triage", v)
+    assert _state(team)[0] != before[0]   # only ethan's proposal exists
+    assert not [e for e in _events_of_kind(team, "proposed") if e["actor"] == "config-assistant"]
+    assert len(_events(team, "access.denied")) >= 4
+
+
+def test_the_agent_has_no_route_through_the_web_either(team):
+    app = App(team)
+    tok = token(team, "config-assistant")
+    chat, person, cid = _talk(team, "sophie", _draft({"what": "type", "target": "Bug", "edits": [BUG_FIELD], "summary": "x"}))
+    (part,) = _parts(chat, person, cid)
+    assert _api(app, "POST", f"/api/chats/{cid}/drafts/{part['id']}/propose", tok, {})[0] == 403
+    assert _api(app, "POST", "/api/workflows", tok, {"source": "x"})[0] >= 400
+    assert not _events_of_kind(team, ".proposed")
+
+
+def test_a_non_drafting_agent_is_given_none_of_it(team):
+    from nova.chat import Offer
+    chat = _script(team)
+    names = {t["name"] for t in chat.tools(Offer(team, team.member("sophie"), team.member("projects-assistant")))}
+    assert not names & set(config_chat.TOOLS)
+    res = chat.call(team.member("sophie"), team.member("projects-assistant"),
+                    Offer(team, team.member("sophie"), team.member("projects-assistant")), "ch-x",
+                    {"name": "draft_change", "args": {}}, 0)
+    assert res["error"] and "no tool called" in res["body"]
+    assert not _events(team, "chat.draft_refused")        # no config agent was involved

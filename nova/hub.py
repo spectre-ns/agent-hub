@@ -3121,7 +3121,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             raise Invalid("skills is a list of skill or prompt block ids")
         out["skills"] = list(dict.fromkeys(skills))
         prompts = set(self.db.block_versions.distinct("block_id", {"status": "active"}))
-        unknown = [x for x in out["skills"] if self.pack and x not in self.pack.skills and x not in prompts]
+        known = set(self.pack.all_skills()) | set(self.skills_now()) if self.pack else set()  # modules' skills too
+        unknown = [x for x in out["skills"] if self.pack and x not in known and x not in prompts]
         if unknown:
             raise Invalid(f"there is no skill or prompt block {', '.join(unknown)}")
         # a document is read on the premises: the models that see or read one are here, and an agent answered off

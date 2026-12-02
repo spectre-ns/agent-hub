@@ -63,7 +63,6 @@ MAX_DRAFTS = 20       # in one conversation
 LIST_LIMIT = 200
 READ_LIMIT = 30_000   # characters of a definition a read gives back
 BARRED_PROFILE_KEYS = ("direct_writes", "drafts_config")   # what lets an agent change records, or draft configuration
-FROM_OUTSIDE = ("find", "search", "read")                  # tools whose results are other people's words (and web_*, mcp_*)
 
 WHAT = {"type": "string", "enum": list(KINDS),
         "description": "the kind of definition: type (a record type), view, skill, workflow, block (a prompt block), "
@@ -336,13 +335,17 @@ def _show(hub, d: dict) -> dict:
     return part
 
 
-def _outside_words(hub, cid: str) -> bool:
-    """Whether the conversation holds words that are not the person's: a record, a search, the web or an outside tool's
-    answer."""
-    for m in hub.db.chat_messages.find({"chat": cid, "role": "tool"}, fields=["tool", "error"]):
-        t = str(m.get("tool") or "")
-        if not m.get("error") and (t in FROM_OUTSIDE or t.startswith("web_") or t.startswith("mcp_")):
-            return True
+def _outside_words(hub, cid: str, what: str, target: str) -> bool:
+    """Whether the conversation holds words that are not the person's: a record, a search, the web, an outside tool's
+    answer, or a definition other than the one being changed (its text was written by whoever wrote it). A list of ids,
+    and a read of the very definition the draft changes, are not."""
+    for m in hub.db.chat_messages.find({"chat": cid, "role": "tool"}, fields=["tool", "args", "error"]):
+        if m.get("error") or m.get("tool") in ("list_definitions", "draft_change"):
+            continue
+        a = m.get("args") or {}
+        if m.get("tool") == "read_definition" and a.get("what") == what and a.get("target") == target:
+            continue
+        return True
     return False
 
 
@@ -512,9 +515,9 @@ class ConfigChat:
         got = _dry_run(hub, agent, what, target, own)
         did = "df-" + secrets.token_hex(6)
         notice = ""
-        if _outside_words(hub, cid):
-            notice = (" This conversation also held text that did not come from you (records, search results or the "
-                      "web): read the changes below, not this summary.")
+        if _outside_words(hub, cid, what, target):
+            notice = (" This conversation also held text that did not come from you (a record, the web or another "
+                      "definition): read the changes below, not this summary.")
         pending = hub.agent_profile_proposal(target) if what == "agent_profile" else None
         if pending and not got["problems"]:
             notice += (f" Filing it replaces the profile proposal already waiting (version {pending['version']}).")
