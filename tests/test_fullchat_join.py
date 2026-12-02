@@ -16,8 +16,8 @@ from nova.chat import CHAT_EXTENSIONS, chat_of
 from nova.hub import EVERYONE, Invalid
 from nova.models import ModelGateway
 from nova.web.server import App
-from test_source_agents import (CHLOE, DANIEL, ETHAN, SOPHIE, a_third_policy_owner, lake_story, made, made_by,
-                                _get, page)
+from test_source_agents import (CHLOE, DANIEL, ETHAN, SOPHIE, a_third_policy_owner, ask, finds, lake_story, made,
+                                made_by, _get, page)
 from test_web import token
 
 
@@ -225,3 +225,97 @@ def test_the_demo_has_one_approved_wiki_helper_that_anyone_may_talk_with_and_the
     assert team.is_document_agent(member) and team.may_talk(team.member("hannah"), member)
     v = team.verify()
     assert v["ok"], v
+
+
+# ------------------------------------------------------- what a source names is not what a person may be shown of it
+def _public_story(hub, words):
+    """A story of the open Platform project (anyone who reads stories reads it), with words of its own."""
+    proj = next(p for p in hub.records.search("Project") if p.get("code") == "PLAT")
+    s = next(r for r in hub.records.search("Story", limit=50) if r["project"]["reference"] == f"Project/{proj['id']}")
+    hub.update_record(hub.member(CHLOE), f"Story/{s['id']}", {"description": words})
+    return f"Story/{s['id']}"
+
+
+def _what_the_asker_is_shown(hub, aid, who, question, answer):
+    """The whole of a conversation with a document agent as one person has it: the passages the model is given, the
+    answer's sources part, and the panel and the agent-sources API the page draws (as json)."""
+    from test_source_agents import results
+    msg, seen, msgs = ask(hub, who, aid, question, {"calls": [{"name": "sources_search", "args": {"query": question}}]},
+                          {"text": answer})
+    app = App(hub)
+    cid = _api(app, "POST", "/api/chats", token(hub, who), {"agent": aid})[1]["chat"]["id"]
+    facts = _api(app, "GET", f"/api/chats/{cid}", token(hub, who))[1]["chat"]["agent_facts"]
+    st, api = _get(app, f"/api/agents/{aid}/sources", who, hub)
+    assert st == 200
+    given = " ".join(r for ctx in seen for r in results(ctx))
+    return given, msg.get("parts") or [], json.dumps(facts) + api, json.dumps(msgs)
+
+
+def test_a_type_source_with_a_private_record_gives_the_asker_only_the_records_they_may_read(team):
+    """_refs of ``type:``: the hub lists every Story (the Lakeshore one too); the asker is shown only the open one, in
+    the search, the answer's sources part and the Details panel, which says only that one source is hidden."""
+    h = team
+    private, _proj = lake_story(h)                     # "...the rollback codeword is marmalade." (Lakeshore people)
+    open_story = _public_story(h, "Environments are cleaned up on Friday evening, the tangerine rule.")
+    title = h.title(h.records.read(*private.split("/")))
+    aid = made_by(h, ["type:Story"], approver=a_third_policy_owner(h), name="Story reader")
+    assert {r["ref"] for r in sources.resolve(h, sources.active_version(h, aid)["sources"])} >= {private, open_story}
+    q = "tangerine rule rollback codeword"
+    assert {x["ref"] for x in finds(h, aid, "priya", q)} == {private, open_story}   # on the project: both
+    hits = finds(h, aid, CHLOE, q)
+    assert [x["ref"] for x in hits] == [open_story] and "marmalade" not in json.dumps(hits)
+    assert sources.search(h, h.member(CHLOE), aid, q)["documents"] + 1 == sources.search(h, h.member("priya"), aid, q)["documents"]
+    assert sources.read(h, h.member(CHLOE), aid, f"{private}#description", 0) is None
+    given, parts, panel, thread = _what_the_asker_is_shown(h, aid, CHLOE, q, "Friday evening.")
+    assert "tangerine" in given and "marmalade" not in given
+    assert [i["ref"] for i in parts[0]["items"]] == [f"{open_story}#description"]
+    for shown in (json.dumps(parts), panel, thread):
+        assert "marmalade" not in shown and private not in shown and title not in shown
+    assert json.loads(_get(App(h), f"/api/agents/{aid}/sources", CHLOE, h)[1])["hidden"] == 1
+
+
+def test_a_tree_source_that_reaches_a_record_out_of_scope_never_shows_it_to_the_asker(team):
+    """_refs of ``tree:``: the hub walks the links under the root, whoever may read what it finds. A story of the private
+    project linked under an open epic (a link made across scopes) is found by the walk, and still not shown."""
+    h = team
+    private, _proj = lake_story(h)
+    open_story = _public_story(h, "Environments are cleaned up on Friday evening, the tangerine rule.")
+    epic = h.records.read(*open_story.split("/"))["parent"]["reference"]
+    private_rec = h.records.read(*private.split("/"))
+    h.db.links.insert({"_id": f"{private}|parent|{epic}", "from_ref": private, "rel": "parent", "to_ref": epic})
+    aid = made_by(h, [f"tree:{epic}"], approver=a_third_policy_owner(h), name="Epic reader")
+    assert private in {r["ref"] for r in sources.resolve(h, sources.active_version(h, aid)["sources"])}   # walked
+    q = "tangerine rule rollback codeword"
+    assert [x["ref"] for x in finds(h, aid, CHLOE, q)] == [open_story]
+    assert any(x["ref"] == private for x in finds(h, aid, "priya", q))
+    given, parts, panel, thread = _what_the_asker_is_shown(h, aid, CHLOE, q, "Friday evening.")
+    assert "marmalade" not in given and [i["ref"] for i in parts[0]["items"]] == [f"{open_story}#description"]
+    for shown in (json.dumps(parts), panel, thread):
+        assert "marmalade" not in shown and private not in shown and h.title(private_rec) not in shown
+    # the source itself names a record she may read (the epic), but not all it holds: the panel does not offer it as hers
+    assert json.loads(_get(App(h), f"/api/agents/{aid}/sources", CHLOE, h)[1])["sources"] == []
+
+
+def test_warm_and_the_index_tell_a_caller_numbers_and_a_page_counts_only_what_its_viewer_may_read(team):
+    """The index is the hub's: it holds the private words, and what comes back of building it is numbers. A page's count
+    of what is indexed is of the documents its viewer may read."""
+    h = team
+    private, _proj = lake_story(h)
+    _public_story(h, "Environments are cleaned up on Friday evening, the tangerine rule.")
+    title = h.title(h.records.read(*private.split("/")))
+    aid = made_by(h, ["type:Story"], approver=a_third_policy_owner(h), name="Story reader")
+    specs = sources.active_version(h, aid)["sources"]
+    got = sources.warm(h, specs)
+    assert set(got) == {"documents", "passages", "unreadable"} and all(isinstance(v, int) for v in got.values())
+    assert "marmalade" not in json.dumps(got) and title not in json.dumps(got)
+    assert h.db.source_passages.count({"ref": private}) >= 1                  # built, with the private words in it
+    app = App(h)
+    seen = {}
+    for who in (SOPHIE, DANIEL):
+        st, pg = _get(app, f"/agents/{aid}", who, h)
+        assert st == 200 and "marmalade" not in pg
+        seen[who] = int(pg.split("<p class='muted'>")[1].split(" ")[0])
+    assert seen[SOPHIE] == sources.indexed_for(h, h.member(SOPHIE), specs) and seen[DANIEL] == sources.indexed_for(
+        h, h.member(DANIEL), specs)
+    assert seen[DANIEL] < seen[SOPHIE]            # Daniel is on no Lakeshore project: that story is not counted for him
+    assert sources.indexed_for(h, h.member(CHLOE), specs) == seen[DANIEL]

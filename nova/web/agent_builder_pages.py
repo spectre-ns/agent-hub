@@ -373,8 +373,8 @@ class AgentBuilderPages:
             else:
                 may = '<p class="muted">It is switched off.</p>'
             out.append(f'<h2>In force: version {cur["version"]}</h2>' + self._version_view(me, cur, base=None) + may)
-            idx = hub.db.source_docs.count({"ref": {"$in": [d["ref"] for d in sources.resolve(hub, cur["sources"])]}})
-            out.append(f"<p class='muted'>{idx} document(s) read into its index so far.</p>")
+            idx = sources.indexed_for(hub, me, cur["sources"])  # of the documents this owner may read, not all of them
+            out.append(f"<p class='muted'>{idx} document(s) you may read are in its index so far.</p>")
         hist = "".join(f'<tr><td data-label="Version">v{v["version"]}</td><td data-label="Status"><span class="badge '
                        f'{e(v["status"])}">{e(v["status"])}</span></td><td data-label="Proposed by">'
                        f'{self.who(v["author"])}</td><td data-label="Approved by">'

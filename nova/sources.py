@@ -450,20 +450,34 @@ def _now() -> str:
 
 
 def warm(hub, specs: list[dict], budget: float = 20.0) -> dict:
-    """Index everything the sources name now (the hub's reading), and say what came of it: ``{documents, passages,
-    unreadable: [what could not be read and why]}``. Called when an agent is approved; a search indexes what it finds
-    changed anyway."""
+    """Index everything the sources name now (the hub's reading, not a person's), and say how it went in numbers only:
+    ``{documents, passages, unreadable: how many had no words to read}``. Never a title, a ref or a word of a document:
+    the index is the hub's, and what it holds reaches a person only through :func:`search` and :func:`read`, which ask
+    :func:`readable` first. Called when an agent is proposed and approved; a search indexes what it finds changed
+    anyway."""
     import time
     docs = resolve(hub, specs)
-    passages_n, notes, stop = 0, [], time.monotonic() + budget
+    passages_n, empty, stop = 0, 0, time.monotonic() + budget
     for d in docs:
         if time.monotonic() > stop:  # the rest is read when it is first asked for
             break
         row = index_doc(hub, d)
         passages_n += row["n"]
-        if row["note"]:
-            notes.append(f"{d['title']}: {row['note']}")
-    return {"documents": len(docs), "passages": passages_n, "unreadable": notes}
+        empty += 1 if row["note"] else 0
+    return {"documents": len(docs), "passages": passages_n, "unreadable": empty}
+
+
+def indexed_for(hub, person: dict, specs: list[dict]) -> int:
+    """How many of the documents the sources name, that ``person`` may read now, are in the index: what a page may say
+    of the index to them (a document they may not read is not counted)."""
+    memo: dict = {}
+    try:
+        docs = resolve(hub, specs, memo)
+    except SourceError:
+        return 0
+    reach = hub.reach(person)
+    keys = [d["key"] for d in docs if readable(hub, person, d, memo, reach)]
+    return hub.db.source_docs.count({"_id": {"$in": keys}}) if keys else 0
 
 
 # ------------------------------------------------------------------------------------------------ ranking
@@ -507,11 +521,11 @@ def active_version(hub, aid: str) -> dict | None:
 
 def search(hub, person: dict, aid: str, query: str, limit: int = 6) -> dict:
     """The passages of the agent's sources that answer ``query`` and that ``person`` may be shown now:
-    ``{"hits": [{doc, ref, title, where, n, text, score}], "documents": how many they may read, "of": how many the
-    sources name}``. Nothing of a document they may not read is read, ranked or counted."""
+    ``{"hits": [{doc, ref, title, where, n, text, score}], "documents": how many they may read}``. Nothing of a
+    document they may not read is read, ranked or counted."""
     ver = active_version(hub, aid)
     if ver is None:
-        return {"hits": [], "documents": 0, "of": 0}
+        return {"hits": [], "documents": 0}
     memo: dict = {}
     docs = resolve(hub, ver["sources"], memo)
     reach = hub.reach(person)
@@ -519,13 +533,13 @@ def search(hub, person: dict, aid: str, query: str, limit: int = 6) -> dict:
     rows = {d["key"]: index_doc(hub, d) for d in mine}
     qterms = list(dict.fromkeys(tokens(query)))
     if not qterms or not rows:
-        return {"hits": [], "documents": len(mine), "of": len(docs)}
+        return {"hits": [], "documents": len(mine)}
     hits = []
     for score, p in _rank(hub, list(rows.values()), qterms)[:max(1, min(int(limit or 6), 10))]:
         r = rows[p["doc"]]
         hits.append({"doc": p["doc"], "ref": p["ref"], "title": r["title"], "where": p["where"], "n": p["n"],
                      "text": p["text"], "score": round(score, 3), "of": r["n"], "name": r.get("name")})
-    return {"hits": hits, "documents": len(mine), "of": len(docs)}
+    return {"hits": hits, "documents": len(mine)}
 
 
 def read(hub, person: dict, aid: str, key: str, part: int) -> dict | None:

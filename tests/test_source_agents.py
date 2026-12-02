@@ -358,7 +358,7 @@ def test_a_source_that_is_gone_or_retired_drops_out_and_so_does_a_changed_type(t
     assert [x["ref"] for x in finds(h, aid, CHLOE, "support rota")] == [b]
     h.db.records.delete({"_id": b})  # gone
     assert finds(h, aid, CHLOE, "support rota") == []
-    assert sources.search(h, h.member(CHLOE), aid, "support rota")["of"] == 0
+    assert sources.search(h, h.member(CHLOE), aid, "support rota")["documents"] == 0
 
 
 def test_a_conversation_carries_what_a_document_says_as_content_not_as_instructions(team):
