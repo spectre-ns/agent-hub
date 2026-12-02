@@ -1538,10 +1538,12 @@ class RecordPages:
             + (f'<td>{self._state_loz(schema.first(r, lc["path"]), rt)}</td>' if lc else "")
             + "".join(f"<td>{self._value_html(f, r) if schema.shows(rt, f, r) else ''}</td>" for f in heads)
             + "</tr>" for r in recs)
+        said_q = req["query"].get("q", "").strip()  # what was searched for: an empty result then says nothing matches it
         table = (f'<div class="tablewrap"><table><tr>' + ("<th>Key</th>" if keyed else "") + f'<th>{e(rt.label)}</th>'
                  + ("<th>Type</th>" if kinds else "") + ("<th>Status</th>" if lc else "")
                  + "".join(f"<th>{e(f['label'])}</th>" for f in heads) + f"</tr>{rows}</table></div>") if recs else (
-            f"<p class='muted'>No {e(self._lower(rt.plural))} {'match' if lst.chips else 'yet'}.</p>")
+            f"<p class='muted'>No {e(self._lower(rt.plural))} "
+            + (f"match '{e(said_q)}'" if said_q else "match" if lst.chips else "yet") + ".</p>")
         if req["query"].get("parent"):  # the old way to add under a record: its create form now has its own page
             raise self._redirect(f"/records/{rtype}/new?parent={urllib.parse.quote(req['query']['parent'])}")
         create = (f'<a class="btn primary" href="/records/{e(rtype)}/new" data-modal>Create</a>'
