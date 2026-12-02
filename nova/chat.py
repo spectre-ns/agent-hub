@@ -333,7 +333,7 @@ class Chat:
                 if not calls:
                     msg = self._add(cid, "agent", text or ("I used as many tools as I may for one answer: ask me "
                                                             "to go on." if made >= MAX_CALLS else "(no answer)"),
-                                    thinking=thought.done("answered"), parts=sources.merge(turn_parts))
+                                    thinking=thought.done("answered"), parts=sources.merge(turn_parts, text))
                     self.hub.track.append(agent, "chat.answered", f"chat:{cid}", cause=cause,
                                           data={"chat": cid, "message": msg["id"], "calls": made, "model": spec})
                     return msg

@@ -582,9 +582,14 @@ def source_part(hub, hits: list[dict]) -> dict | None:
     return {"kind": "sources", "items": items} if items else None
 
 
-def merge(parts: list[dict]) -> list[dict]:
+NOT_COVERED = re.compile(r"(?i)\b(do(es)? not|don't|doesn't|cannot|can't|could not|couldn't|unable to)\b[^.]{0,40}\b(cover|contain|"
+                         r"find|specify|mention|say|have|include)|\bno (information|passage|mention)\b|\bnot covered\b")
+
+
+def merge(parts: list[dict], text: str = "") -> list[dict]:
     """The ``sources`` parts a turn's tool calls made, as one (a source once for each place in it): what the answer
-    carries."""
+    carries. Of what was consulted, the answer carries the sources it names (by title or place); one that names none
+    keeps them all, unless it says its sources do not cover the question: then it used none."""
     items, seen = [], set()
     for p in parts:
         if p.get("kind") != "sources":
@@ -594,6 +599,11 @@ def merge(parts: list[dict]) -> list[dict]:
             if k not in seen:
                 seen.add(k)
                 items.append(it)
+    low = str(text or "").casefold()
+    named = [it for it in items if (it["title"] or "\0").casefold() in low
+             or (len(it.get("where") or "") > 3 and it["where"].casefold() in low)]
+    if text:
+        items = named or ([] if NOT_COVERED.search(text) else items)
     return [{"kind": "sources", "items": items}] if items else []
 
 

@@ -542,3 +542,15 @@ def test_a_document_agent_holds_no_role_and_is_given_none_that_writes(team):
     h.set_roles(M(h, DANIEL), aid, ["wiki-reader"])  # a role that only reads is allowed (and approved): it is never needed
     h.approve_roles(M(h, SOPHIE), aid)
     assert h.member(aid)["roles"] == ["wiki-reader"]
+
+
+def test_what_an_answer_carries_as_its_sources_is_what_it_names_and_nothing_when_it_used_none():
+    part = {"kind": "sources", "items": [
+        {"ref": "A#f", "title": "Staff handbook.pdf", "href": "/a", "where": "p. 3"},
+        {"ref": "B#body", "title": "Team offsites", "href": "/b", "where": "Booking"}]}
+    got = lambda text: [i["ref"] for p in sources.merge([part, part], text) for i in p["items"]]  # noqa: E731
+    assert got("The budget is 150 dollars (Team offsites).") == ["B#body"]
+    assert got("See the staff handbook.pdf, page 3.") == ["A#f"]
+    assert got("Twenty days.") == ["A#f", "B#body"]  # names none, and does not say it found nothing: all it consulted
+    assert got("Your sources do not cover a sabbatical policy.") == [] and got("I could not find that.") == []
+    assert got("") == ["A#f", "B#body"] and sources.merge([], "x") == []
