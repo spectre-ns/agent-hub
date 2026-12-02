@@ -39,6 +39,15 @@ label = "Start the sprint"
 from = "planned"
 to = "active"
 
+[[edge.do]]
+id = "note-start"
+title = "Keep the day it started"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+started = "{{run.today}}"
+
 [[state]]
 id = "active"
 label = "Active"

@@ -125,10 +125,13 @@ An issue's **place** (Place, not shown on its form) is kept by dragging. A new i
   release name the states as the workflow does (In progress, not in-progress).
 - `projects-sprint` (a tab on a sprint): its issues by status, a row for each assignee, in the same order, with how many
   are left and how many points.
-- `projects-sprint-report` (a tab on a sprint): the burndown, points left each day from the sprint's own start to its
-  end against a straight line to zero, the issues by status each day, and the points by status. A sprint with no dates
+- `projects-sprint-report` (a tab on a sprint): the burndown, points left each day from the day the sprint was started
+  (its **Started on**, written when the lead starts it; the planned start for a sprint that records none) to its
+  planned end against a straight line to zero, the issues by status each day, and the points by status. A sprint with no dates
   says it needs them. The burndown's badge is the points left on the last day drawn (the board's "points left"), not a
-  count of issues. The guide runs from the sprint's scope as it opened (when nothing stood as the sprint's first day
+  count of issues. A completed sprint reads as it stood when it ended: the issues it carried over (`Sprint.carried`)
+  still count as left, as they stood when they left, and no longer fall away on the day they moved on (`kept =
+  "carried"` on the history widgets); velocity still counts only the points done. The guide runs from the sprint's scope as it opened (when nothing stood as the sprint's first day
   began, from the first day with any) down to zero on its last day.
 - `projects-reports`: velocity (the points of the issues done in each sprint; an issue with no points adds none) and a
   cumulative flow of the last 30 days.

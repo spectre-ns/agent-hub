@@ -11,6 +11,8 @@ that day (in the practice's time zone) left it.
     stack = true                                      # with group_by: the values stacked, a cumulative flow
     days = 30                                         # the last 30 days, up to today
     window = { from = "of.starts", to = "of.ends" }   # or: the days a view's record gives (a day, or ``today``)
+    window = { from = ["of.started", "of.starts"], to = "of.ends" }   # the first of several that the record has set
+    kept = "carried"                                  # with ``via``: what left the record still counts, as it stood
     guide = true                                      # a straight line from what stood as the window opened to zero
                                                       # (the first day's, when nothing stood as it opened)
 
@@ -21,6 +23,13 @@ draws nothing. A day after today is left empty (a line stops there, a guide goes
 may read; a record withheld from them as a whole is not counted (the widget says how many), and a value withheld is
 not added up. In a view of one record, a record counts on the days it is about that one, or, with ``via``, on the
 days its field of that name named it (a record that moves from one to another counts for each in its own days).
+
+A window's end may be written as a list of them (``from = ["of.started", "of.starts"]``): the first that the record has
+set is the day, so a record that says when it really began is read from then, and from its plan when it does not.
+
+``kept`` names a list field of the viewed record that says which records left it (a shipment's ``returned``): they go on
+counting, as each stood when it left, for the rest of the window, so the chart shows what was still there when the window
+ended rather than what the move after it took away. A record that is not in that list counts only on its own days.
 
 What it reads of the database is bounded: each record's latest version before the window (one per record, found by the
 ``record_versions`` index on ``type`` and ``at``), then the versions written in the window; the days are worked out in
@@ -66,6 +75,14 @@ def parse_end(text) -> tuple[str, str] | None:
     return ("of", m.group(1)) if m else None
 
 
+def parse_ends(value) -> list[tuple[str, str]] | None:
+    """One end of a window as written: a day, ``today`` or ``of.<field>``, or a list of them (the first that is set is
+    the day); the parsed ends, or None when any is none of them."""
+    parts = value if isinstance(value, list) and value else [value]
+    got = [parse_end(p) for p in parts]
+    return None if any(g is None for g in got) else got
+
+
 def window_problems(w: dict, where: str) -> list[str]:
     """What is wrong with a history chart's days, window, stack and guide, as written."""
     out = []
@@ -83,13 +100,13 @@ def window_problems(w: dict, where: str) -> list[str]:
             out.append(f"{where}: window is {{ from = ..., to = ... }}: each a day (2026-03-01), today, or a date "
                        f"of the record the view is of (of.starts)")
         else:
-            ends = {k: parse_end(window[k]) for k in WINDOW_KEYS}
+            ends = {k: parse_ends(window[k]) for k in WINDOW_KEYS}
             for k, v in ends.items():
                 if v is None:
                     out.append(f"{where}: window.{k} is a day (2026-03-01), today, or a date of the record the view "
-                               f"is of (of.starts): not {window[k]!r}")
-            if all(v and v[0] == "day" for v in ends.values()):
-                a, b = (date.fromisoformat(ends[k][1]) for k in WINDOW_KEYS)
+                               f"is of (of.starts), or a list of them: not {window[k]!r}")
+            if all(v and len(v) == 1 and v[0][0] == "day" for v in ends.values()):
+                a, b = (date.fromisoformat(ends[k][0][1]) for k in WINDOW_KEYS)
                 if b < a:
                     out.append(f"{where}: the window ends before it starts ({window['from']} is after {window['to']})")
                 elif (b - a).days + 1 > MAX_DAYS:
@@ -100,6 +117,12 @@ def window_problems(w: dict, where: str) -> list[str]:
             out.append(f"{where}: {k} is true or false")
     if w.get("stack") is True and not w.get("group_by"):
         out.append(f"{where}: stack = true stacks the values group_by names: say group_by")
+    kept = w.get("kept")
+    if kept is not None and (not isinstance(kept, str) or not kept.strip()):
+        out.append(f"{where}: kept is the name of a list field of the record the view is of that names the records "
+                   f"that left it (kept = \"carried\")")
+    elif kept is not None and not w.get("via"):
+        out.append(f"{where}: kept goes with via: it keeps counting the records that left the one the view is of")
     return out
 
 
@@ -108,7 +131,7 @@ def reads_of(w: dict) -> list[str]:
     window = w.get("window")
     if not isinstance(window, dict):
         return []
-    return [e[1] for e in (parse_end(window.get(k)) for k in WINDOW_KEYS) if e and e[0] == "of"]
+    return [e[1] for k in WINDOW_KEYS for e in (parse_ends(window.get(k)) or []) if e[0] == "of"]
 
 
 # ============================================================================================ what it reads
@@ -146,6 +169,15 @@ def of_problems(type_of, ot, w: dict, where: str) -> list[str]:
         if c.type not in DATES or c.many or c.hop:
             out.append(f"{where}: window: {c.label} is {c.type or 'no field'}; the window reads a date or time "
                        f"of the record the view is of")
+    kept = w.get("kept")
+    if isinstance(kept, str) and kept.strip():
+        try:
+            c = resolve(type_of, ot, kept.strip())
+            if c.type != "reference" or not c.many or c.hop:
+                out.append(f"{where}: kept: {c.label} is {c.type or 'no field'}; it is a list of references on the "
+                           f"record the view is of")
+        except ValueError as exc:
+            out.append(f"{where}: kept: {exc}")
     return out
 
 
@@ -171,20 +203,24 @@ def window_days(hub, w: dict, ctx: dict | None) -> tuple[date, date]:
     zone = hub.engine.zone()
     days = []
     for k in WINDOW_KEYS:
-        kind, what = parse_end(window[k])
-        if kind == "day":
-            days.append(date.fromisoformat(what))
-        elif kind == "today":
-            days.append(today)
-        else:
-            raw = schema.first(of, what) if of else None
-            day = _day_of(raw, zone)
-            if day is None:
-                rt = hub.record_type(of.get("resourceType", "")) if of else None
-                label = next((f["label"] for f in (rt.fields if rt else []) if what in (f["name"], f["path"])), what)
-                raise ValueError(f"the window needs this {(rt.label if rt else 'record').lower()}'s "
-                                 f"{label.lower()}, and it has none")
-            days.append(day)
+        day, missing = None, None
+        for kind, what in parse_ends(window[k]):  # the first that is set
+            if kind == "day":
+                day = date.fromisoformat(what)
+            elif kind == "today":
+                day = today
+            else:
+                day = _day_of(schema.first(of, what) if of else None, zone)
+                if day is None and missing is None:
+                    missing = what
+            if day is not None:
+                break
+        if day is None:
+            rt = hub.record_type(of.get("resourceType", "")) if of else None
+            label = next((f["label"] for f in (rt.fields if rt else []) if missing in (f["name"], f["path"])), missing)
+            raise ValueError(f"the window needs this {(rt.label if rt else 'record').lower()}'s "
+                             f"{label.lower()}, and it has none")
+        days.append(day)
     a, b = days
     if b < a:
         raise ValueError(f"the window ends before it starts ({a.isoformat()} is after {b.isoformat()})")
@@ -305,6 +341,13 @@ def history_numbers(hub, member, w: dict, ctx: dict | None = None) -> tuple[dict
         hidden = visibility.hides_path(hub, member, rt.id, named_by["path"])
         if hidden:
             return empty(f"needs access to {hidden.get('data_class')} records"), []
+    kept: set[str] = set()  # the records that left the viewed one, which go on counting as they stood when they left
+    if w.get("kept") and named_by and (ctx or {}).get("of"):
+        try:
+            kept = {schema.ref_of(x) for v in schema.get(ctx["of"], resolve(hub.record_type, hub.record_type(
+                ctx["of"].get("resourceType", "")), w["kept"].strip()).path) for x in (v if isinstance(v, list) else [v])}
+        except (ValueError, AttributeError):
+            return empty("it cannot be worked out: kept is not a list of references on this record"), []
     fixed = {"today": today.isoformat(), **scope(ctx)}
     fn, mc, gc = cols["fn"], cols["m"], cols["g"]
     dn: dict = {}      # per group: the change in how many stood, at each day (a record stands from its version's day)
@@ -312,21 +355,24 @@ def history_numbers(hub, member, w: dict, ctx: dict | None = None) -> tuple[dict
     start_n, start_m, withheld = 0, Decimal(0), set()
     for rid, rows in found.items():
         steps = []     # (day index, standing as that version left the record: (group, amount) or None)
+        stood = None   # how it stood as a version that named the viewed record left it
         for r in rows:
             data = r["data"]
             if about_set and (not _names(data, named_by, about_set) if named_by else
                               hub.subject_of(data) not in about_set):
-                steps.append((r["at"], None))
+                # one that left stands as it did when it left, when the viewed record says it was kept
+                steps.append((r["at"], stood if f"{r['type']}/{rid}" in kept else None))
                 continue
             seen = hub.redact(member, data)
             if visibility.withheld(seen) and visibility.withheld(seen).get("whole"):
                 withheld.add(rid)
+                stood = None
                 steps.append((r["at"], None))
                 continue
-            held = None
+            stood = None
             if expr.holds(w.get("where"), {"record": seen, "row": seen, **fixed}):
-                held = (_read(seen, gc) if gc else None, _amount(seen, mc) if mc else None)
-            steps.append((r["at"], held))
+                stood = (_read(seen, gc) if gc else None, _amount(seen, mc) if mc else None)
+            steps.append((r["at"], stood))
         days = [0 if at < bounds[0] else bisect_right(bounds, at) - 1 for at, _ in steps]
         for i, (at, held) in enumerate(steps):
             nxt = days[i + 1] if i + 1 < len(steps) else drawn
