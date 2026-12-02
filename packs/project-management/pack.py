@@ -455,7 +455,7 @@ def upgrade_config_assistant(hub, actor):
     """3: the configuration assistant. Added where it is not here, doing nothing yet (no skill, drafts nothing); what
     makes it draft (its skill and ``drafts_config``) is proposed, for a policy owner other than whoever proposed it to
     approve. Sponsored by a director who is a policy owner."""
-    if hub.db.members.get("config-assistant") is not None or hub.pack.skills.get("config-assistant") is None:
+    if hub.db.members.get("config-assistant") is not None or hub.pack.skills.get("config-drafting") is None:
         return {"agents_added": 0}
     sponsor = next((m["id"] for m in hub.members("person") if m["status"] == "active" and hub.is_policy_owner(m)),
                    None)
@@ -465,7 +465,7 @@ def upgrade_config_assistant(hub, actor):
                                "title": "Explains how the practice is set up and drafts changes to it",
                                "sponsor": sponsor, "roles": [], "profile": {"max_risk": "low", "skills": []}})
     hub.propose_agent_profile(actor, "config-assistant",
-                              {"max_risk": "low", "skills": ["config-assistant"], "drafts_config": True},
+                              {"max_risk": "low", "skills": ["config-assistant", "config-drafting"], "drafts_config": True},
                               "Project-management 3: the configuration assistant explains how the practice is set up "
                               "and, in a chat with a policy owner or someone who manages members, drafts changes a "
                               "person files and another policy owner approves")

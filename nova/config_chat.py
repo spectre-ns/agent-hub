@@ -51,6 +51,7 @@ NOUN = {"type": "record type", "view": "view", "skill": "skill", "workflow": "wo
         "agent_profile": "agent's profile"}
 HREF = {"type": "/define/types/{id}", "view": "/define/views/{id}", "skill": "/define/skills/{id}",
         "workflow": "/workflows/{id}", "block": "/blocks/{id}", "agent_profile": "/team/{id}"}
+DRAFTING_SKILLS = ("config-drafting",)   # the words on how to draft: given to the agent only for a person who may propose
 TOOLS = ("list_definitions", "read_definition", "draft_change")
 # a name the model might try for what it may not do: it is refused, and on the track
 AUTHORITY = re.compile(r"propos|approv|sign|force|activat|publish|apply|install|retire|withdraw|decline|grant|role|"
@@ -402,19 +403,23 @@ class ConfigChat:
         if not drafting_agent(hub, agent):
             return ""
         lines = []
+        proposer = may_propose(hub, person)
         for sid in (agent.get("profile") or {}).get("skills") or []:
+            if sid in DRAFTING_SKILLS and not proposer:   # how to draft is said only to one who has the tool
+                continue
             sk = hub.skill(sid)
             if sk is not None and sk.instructions.strip():
                 lines.append(sk.instructions.strip())
-        if may_propose(hub, person):
+        if proposer:
             lines.append(f"{person['name']} may propose changes to the practice's set-up, so you have draft_change. "
                          "They file what you draft; you cannot.")
         else:
             who = ", ".join(_who_proposes(hub)) or "a policy owner"
             lines.append(f"{person['name']} may not propose changes to the practice's set-up, so you have no draft_change "
-                         f"in this conversation: explain, read definitions for them, and say that only a policy owner or "
-                         f"someone who manages members ({who}) can propose a change. Never draft one in words as if it "
-                         "were filed.")
+                         f"in this conversation and cannot draft anything for them. If they ask for a change, say so in one sentence, "
+                         f"say that only a policy owner or someone who manages members ({who}) can propose one, and "
+                         "offer to explain how it is set up now. Never write out a diff, edited text or a plan of "
+                         "edits as if it were a draft.")
         return "\n".join(lines)
 
     # ------------------------------------------------------------------------------------------------------ a call
@@ -462,7 +467,7 @@ class ConfigChat:
     def _list_definitions(self, hub, person, agent, cid, cause, a) -> dict:
         what = a["what"]
         if what == "agent_profile":
-            rows = [f"{m['id']}: {m['name']} (skills: {', '.join(m['profile'].get('skills') or []) or 'none'}; "
+            rows = [f"id {m['id']} ({m['name']}; skills: {', '.join(m['profile'].get('skills') or []) or 'none'}; "
                     f"highest risk: {m['profile'].get('max_risk', 'low')})"
                     for m in hub.members("agent") if m["status"] == "active"]
         else:
@@ -472,11 +477,12 @@ class ConfigChat:
             for did in ids:
                 row = _active(hub, what, did)
                 pending = hub.db[table].count({col: did, "status": "proposed"})
-                rows.append(f"{did}: {_title_of(row['source'], did)} (v{row['version']})" if row else
+                rows.append(f"id {did} ({_title_of(row['source'], did)}), version {row['version']}" if row else
                             f"{did}: (not in force yet)" + (f", {pending} proposed" if pending else ""))
                 if row and pending:
                     rows[-1] += f", {pending} proposed"
-        return {"body": f"{NOUN[what]}s in force ({len(rows)}):\n" + "\n".join(rows) if rows else
+        return {"body": f"{NOUN[what]}s in force ({len(rows)}); use the id exactly (the word after \"id\") as target:\n"
+                + "\n".join(rows) if rows else
                 f"there is no {NOUN[what]} in force here", "limit": 12000}
 
     def _read_definition(self, hub, person, agent, cid, cause, a) -> dict:
@@ -537,6 +543,10 @@ class ConfigChat:
                 "chat": cid, "draft": did, "what": what, "target": target, "valid": not got["problems"],
                 "problems": len(got["problems"]), "source_sha256": _sha(got["final"]), "added": added,
                 "removed": removed, "person": person["id"]})
+        if not got["problems"]:   # an earlier try of this that was invalid is superseded: its card is withdrawn
+            for old in hub.db.config_drafts.find({"chat": cid, "what": what, "target": target, "state": "invalid"}):
+                old["state"] = "withdrawn"
+                _show(hub, old)
         part = _part(d)
         if got["problems"]:
             body = (f"Draft {did} is NOT valid; nothing was kept for the person to file. Problems:\n- "

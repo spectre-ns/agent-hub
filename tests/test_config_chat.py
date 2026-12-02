@@ -71,7 +71,7 @@ def _events(hub, action):
 # ------------------------------------------------------------------------------------------------------ who has it
 def test_the_assistant_is_in_the_pack_and_drafts_by_its_reviewed_profile(team):
     m = team.member("config-assistant")
-    assert m["kind"] == "agent" and m["profile"]["drafts_config"] is True and m["profile"]["skills"] == ["config-assistant"]
+    assert m["kind"] == "agent" and m["profile"]["drafts_config"] is True and m["profile"]["skills"] == ["config-assistant", "config-drafting"]
     assert m["roles"] == [] and team.skill("config-assistant") is not None  # it reads and does no work
     assert team.db.get_setting("pack_upgrades_done") and "3-config-assistant" in team.db.get_setting("pack_upgrades_done")
 
@@ -99,6 +99,7 @@ def test_the_policy_owner_has_the_draft_tool_a_team_member_only_reads(team):
     assert "Sophie" in system(owner) and "may propose" in system(owner)
     said = system(plain)
     assert "may not propose" in said and "Sophie Tremblay" in said and "Daniel" in said   # told who can
+    assert "draft it straight away" in system(owner) and "draft it straight away" not in said   # how to draft: only for one who can
 
 
 def test_a_member_admin_who_is_not_a_policy_owner_may_draft(team):
@@ -173,6 +174,14 @@ def test_an_invalid_draft_comes_back_with_problems_and_cannot_be_filed(team):
     with pytest.raises(Invalid):
         config_chat.propose_draft(team, chat, person, cid, part["id"])
     assert not _events_of_kind(team, ".proposed")
+
+
+def test_a_valid_draft_withdraws_the_invalid_try_before_it(team):
+    bad = {"old": BUG_FIELD["old"], "new": BUG_FIELD["new"].replace('type = "string"', 'type = "no-such-type"')}
+    chat, person, cid = _talk(team, "sophie", _draft({"what": "type", "target": "Bug", "edits": [bad], "summary": "x"}),
+                              _draft({"what": "type", "target": "Bug", "edits": [BUG_FIELD], "summary": "x"}))
+    first, second = _parts(chat, person, cid)
+    assert first["state"] == "withdrawn" and first["problems"] and second["state"] == "drafted"
 
 
 def _events_of_kind(hub, suffix):

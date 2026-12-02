@@ -123,4 +123,4 @@ name = "Configuration assistant"
 title = "Explains how the practice is set up and drafts changes to it"
 sponsor = "ben"
 roles = []
-profile = { max_risk = "low", skills = ["config-assistant"], drafts_config = true }
+profile = { max_risk = "low", skills = ["config-assistant", "config-drafting"], drafts_config = true }

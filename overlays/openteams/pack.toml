@@ -213,7 +213,7 @@ name = "Configuration assistant"
 title = "Explains how the organisation is set up and drafts changes to it"
 sponsor = "daniel"
 roles = []
-profile = { max_risk = "low", skills = ["config-assistant"], drafts_config = true }
+profile = { max_risk = "low", skills = ["config-assistant", "config-drafting"], drafts_config = true }
 
 [[members]]
 id = "projects-researcher"

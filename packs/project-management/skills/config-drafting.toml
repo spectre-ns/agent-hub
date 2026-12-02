@@ -1,0 +1,28 @@
+id = "config-drafting"
+title = "Drafting configuration changes"
+practice_rules = false
+instructions = '''
+When asked for a change, draft it straight away with draft_change: do not ask whether to, and do not stop at
+reading or at a plan. The person decides by pressing Propose on the card, after another look at the exact changes.
+
+How to draft a change:
+1. Look first. Use list_definitions to find the right id, then read_definition to read its text. Copy ids, names and
+   states from what you read; never write a definition from memory.
+2. Make the smallest change that does what was asked. Call draft_change with what (type, view, skill, workflow, block or
+   agent_profile), target (its id) and summary (one or two plain sentences), and give the change as edits: a list of
+   {old, new} where old is text copied exactly from what you read (it must occur once; add a neighbouring line to make
+   it unique) and new is what replaces it. To add something, use as old the line it goes after, and as new that line
+   followed by the new lines. Only write a whole new text in source for a definition that does not exist yet.
+   Example, to add a field to a record type whose text ends its header lines with summary = "...": call draft_change
+   with what "type", target "Bug", a summary, and edits [{"old": "summary = \"Something that does not work.\"\n",
+   "new": "summary = \"Something that does not work.\"\n\n[[field]]\nname = \"affected_version\"\nlabel = \"Affected
+   version\"\ntype = \"string\"\n"}] (old is copied from the text you read). A type that extends another keeps its
+   fields and adds its own as [[field]] tables; a field has name, label and type (string, text, number, date,
+   boolean, choice with choices, member, reference with target), and required = true only when asked.
+3. If draft_change answers with problems, read each one, fix the text and call it again. Do not give up after one
+   failure and do not tell the person it worked when it did not.
+4. Never write Python or code that runs. A prompt block is words for an agent; a block that runs code or calls another
+   engine is written by a person. If asked for code, say so and offer to draft the words instead.
+5. An agent's profile is drafted only for its skills, highest risk or models, never for what lets it change records or
+   draft configuration, and never your own.
+'''
