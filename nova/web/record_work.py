@@ -159,8 +159,9 @@ class RecordWork:
                                 f'<input name="reason" required></label> <button class="danger">Cancel this work'
                                 f'</button></form></details>')
         moves = self._move_buttons(rt, rec, st, url, screen["may"]) if screen["may"] else ""
-        for m in screen["may_not"]:
-            quiet.append(f"<li><b>{e(m['label'])}</b>: {e(m['why'])}</li>")
+        for m in screen["may_not"]:  # a refusal that leads with what cannot be done is said as the dialog says it
+            quiet.append(f"<li>{e(m['why'])}</li>" if m["why"].startswith("Can't ")
+                         else f"<li><b>{e(m['label'])}</b>: {e(m['why'])}</li>")
         moved_err = again.get("error") if not again.get("iid") else None
         key = hub.key_of(ref)  # its key first, as an issue's (T1-12): what people quote for it
         if key:

@@ -842,7 +842,7 @@ def test_a_record_page_says_each_place_its_workflow_moves_it_once_and_names_reco
     dp = _first(hub, "DesignProject", status="inputs")
     page = html.unescape(call(web, "GET", f"/records/{dp}", token(hub, "june"))[1])
     assert "Its workflow moves it to Design inputs review." in page
-    assert page.count("to move a design project to design inputs review") == 1
+    assert page.count("Can't define the design inputs: every requirement") == 1  # the step's dialog says it so
     held = _first(hub, "StockMove", kind="hold")
     rec = hub.records.read(*held.split("/"))
     page = html.unescape(call(web, "GET", f"/records/{held}", token(hub, "ines"))[1])

@@ -550,6 +550,23 @@ the record holds, and a form shown again after a refusal keeps what was typed. A
 Anything else, or a field of another type, is refused: "default is for a date field (default = "today") or a member field
 (default = "me", ...)".
 
+### Naming what leaving a choice empty means (`empty`)
+
+An optional choice's form offers an empty option, which says "None" (or "Not set" where one of the choices is itself
+None). A field says what leaving it empty means in its own words with `empty`, at most 60 characters, on a type's field
+and on a step's field in a workflow alike; the stored value stays empty:
+
+```toml
+[[state.work.fields]]
+name = "move_to"
+type = "choice"
+choices_from = "provider_batches"
+empty = "Left unplaced"         # the option that picks none of them, in the dialog's own words
+```
+
+On a step's field `empty` is for a choice (anything else is refused: "empty is a few words (at most 60) for what leaving a
+choice empty means").
+
 A list of a type's records shows no column for the field its title is wholly made of (`title = "{name}"`: the title column
 shows it), and, for a type keyed from another record (`key = { from = "client.code" }`), names that record first.
 

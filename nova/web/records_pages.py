@@ -3116,7 +3116,7 @@ class RecordPages:
             body = (f'<div data-modal-body>' + (f'<div class="flash error" role="alert">{self.refusal_html(problem)}'
                                                  f'</div>' if problem else "")
                     + f'<p>{e(hub.short_title(rec))} is {here}. You may not move it to '
-                    f'{self._state_loz(to, rt)}: {e(no["why"])}.</p><div class="filters"><a class="btn secondary" '
+                    f'{self._state_loz(to, rt)}: {e(no["why"].rstrip("."))}.</p><div class="filters"><a class="btn secondary" '
                     f'href="{e(back or url)}" data-modal-close>Back</a></div></div>')
             return self.layout(req, no["label"], body, crumbs=crumbs + [(None, no["label"])])
         t = rt.transition(screen["state"], to)

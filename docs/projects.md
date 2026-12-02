@@ -88,10 +88,9 @@ names it is done or won't do first". A released release is locked; it can then b
 
 A sprint (`projects-sprint`) is planned, **started** and **completed** by a project lead. A project has one active
 sprint at a time: starting a second is refused, saying which is still active (`projects.one-active-sprint`, a check on
-the move) in one sentence: "Can't start the sprint: Sprint 1 of this project is still active." Whoever starts a sprint
+the move) in one sentence: "Can't start the sprint: Sprint 1 of this project is still active." (the sprint's page says the same in its list of what you may not do there) Whoever starts a sprint
 is the one it is given to for completing (`assign_to = "{{start.by}}"`), so starting it asks nobody who completes it;
-another project lead takes it if the starter does not hold the role. Completing a sprint asks where the issues it did not finish go (a planned sprint of the project, or the
-backlog) and moves them there in the same step; the issues that are done or won't do stay with the sprint, so its
+another project lead takes it if the starter does not hold the role. Completing a sprint asks where the issues it did not finish go (a planned sprint of the project, or "Back to the backlog", the dialog's empty choice, `empty` on the step's field) and moves them there in the same step; the issues that are done or won't do stay with the sprint, so its
 velocity and its summary count them. A completed sprint is **archived** by hand once it is read, which takes it out of
 the backlog's sections.
 
@@ -190,8 +189,8 @@ field also lets an agent be chosen (`agents = true`), for the agents phase.
 
 Tabs on a record's page (`of`): `projects-board` (a project's issues by status, a column for each state its issues can
 reach, so a project on the simple workflow has no In review, In progress saying how many of 5, with quick filters; it
-leads: a project's page opens on it and the details are the next tab) and `projects-sprint` (a sprint's board, a row for
-each assignee, titled by name and "Unassigned"; it leads too), `projects-backlog`, `projects-epic` (what is part of an epic: its stories, bugs and tasks and the ones under them, at every level, as an outline, and how far
+leads: a project's page opens on it and the details are the next tab) and `projects-sprint` (a sprint's board: the project board's columns, To do to Won't do, with In review where the workflow has it, a row for
+each assignee, titled by name and "Unassigned"; Won't do is its own column, never counted in Done; it leads too), `projects-backlog`, `projects-epic` (what is part of an epic: its stories, bugs and tasks and the ones under them, at every level, as an outline, and how far
 along those directly under it are), `projects-release` (the issues that name a release and what is still open) and
 `projects-sprint-report` (a sprint). In the sidebar: `projects-issues` (open and past due, a board of all issues by
 status and a table of those past due), `projects-mine` (the issues assigned to you), `projects-releases`,

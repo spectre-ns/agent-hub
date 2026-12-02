@@ -70,4 +70,8 @@ states = ["in-review"]
 
 [[widget.column]]
 label = "Done"
-states = ["done", "wont-do"]
+states = ["done"]
+
+[[widget.column]]
+label = "Won't do"
+states = ["wont-do"]

@@ -9380,10 +9380,10 @@ def test_what_a_member_may_not_do_is_each_move_once_with_the_reason_that_keeps_t
     assert set(out) == {"Release", "Reject", "In production"}
     assert all("you built it: whoever built it does not also do this" in out[a] for a in ("Release", "Reject"))
     assert out["In production"] == "only its workflow moves it to in production, if its work is cancelled"
-    # a design project whose inputs are not all approved: the check that refuses it, before anyone tries
+    # a design project whose inputs are not all approved: the check that refuses it, before anyone tries, as its dialog says it
     dp = _first(hub, "DesignProject", status="inputs")
-    assert ("Submit the inputs for review", "to move a design project to design inputs review: every requirement "
-            "of this project is approved before its inputs are reviewed") in may_not("june", dp)
+    assert ("Submit the inputs for review", "Can't define the design inputs: every requirement "
+            "of this project is approved before its inputs are reviewed.") in may_not("june", dp)
     # the type's move there and its workflow's edge ("Submit for review") are one move: said once
     assert [m["label"] for m in hub.transition_screen(hub.member("june"), dp)["may_not"]
             if m["to"] == "inputs-review"] == ["Submit the inputs for review"]
@@ -16241,3 +16241,13 @@ def test_a_write_that_does_not_change_its_scope_or_the_choice_made_there_reads_n
     calls.clear()
     hub.update_record(amara, strict, {"workflow": "engagement-simple"})  # the choice it makes changed: its records looked for
     assert "find" in calls
+
+
+def test_a_step_s_choice_names_what_leaving_it_empty_means_in_a_few_words():
+    from nova import fields as fieldmod
+    assert fieldmod.check_spec({"name": "move_to", "type": "choice", "choices": ["a"], "empty": "Left unplaced"}) == []
+    assert fieldmod.normalize({"name": "move_to", "type": "choice", "choices": ["a"], "empty": "Left unplaced"})["empty"] == "Left unplaced"
+    for bad in ("", "x" * 61, 3):
+        assert any("empty is a few words" in p for p in fieldmod.check_spec(
+            {"name": "move_to", "type": "choice", "choices": ["a"], "empty": bad}))
+    assert any("empty is a few words" in p for p in fieldmod.check_spec({"name": "n", "type": "string", "empty": "None"}))
