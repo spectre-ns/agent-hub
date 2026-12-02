@@ -15,6 +15,7 @@ import difflib
 import hashlib
 import logging
 import re
+import threading
 import tomllib
 
 from . import expr, schema
@@ -138,14 +139,15 @@ class CatalogMixin:
         did, sha = row[DEFINITIONS[kind][1]], hashlib.sha256(row["source"].encode()).hexdigest()
         parent = self._parent_read(row["source"], did) if kind == "type" else None
         key = (kind, did, row["version"], sha) + ((parent.chain,) if parent is not None else ())
-        if key not in self._defs:
+        defs = self._defs  # a change elsewhere empties it for the next read: this one finishes with what it had
+        if key not in defs:
             if row["status"] in ("active", "retired"):
                 self._require_sealed(kind, row)
             d = self._def_parse(kind, row["source"])
             if kind == "type":  # its chain: itself, then its parent's (whose new version makes it anew)
                 d.chain = ((did, row["version"], sha),) + (parent.chain if parent is not None else ())
-            self._defs[key] = d
-        return self._defs[key]
+            defs[key] = d
+        return defs[key]
 
     def _extends_of(self, source: str) -> str | None:
         """What a type's text says it extends (read before the type is: its parent is read first)."""
@@ -161,11 +163,12 @@ class CatalogMixin:
     def _parent_read(self, source: str, did: str | None = None) -> schema.RecordType | None:
         """The type a type's text extends, as in force, when that is one of the hub's types (not a core base type);
         None when it extends none of them or that type cannot be read (the parse then says why). A chain that loops
-        is never read round: the type met again cannot be read."""
+        is never read round: the type met again cannot be read. What is being read is kept per thread: a request reading
+        a type's parent is no reason for another, reading the same one, to find it unreadable."""
         ext = self._extends_of(source)
         if not ext or ext in schema.bases():
             return None
-        resolving = self.__dict__.setdefault("_resolving", set())
+        resolving = self.__dict__.setdefault("_resolving", threading.local()).__dict__.setdefault("types", set())
         if ext in resolving or ext == did:
             return None
         resolving.add(ext)
@@ -221,6 +224,8 @@ class CatalogMixin:
         except DefinitionError as exc:
             self.__dict__.setdefault("broken_types", {})[tid] = str(exc)
             return None
+        if rt is not None:  # read now: whatever was said of it before is no longer so
+            self.__dict__.get("broken_types", {}).pop(tid, None)
         if rt is not None and rt.workflow and rt.lifecycle:
             rt = self._with_workflow_moves(rt, row)
         if rt is not None and any(f.get("choices_from") for f in rt.fields):

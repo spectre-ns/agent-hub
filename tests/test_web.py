@@ -3433,3 +3433,30 @@ def test_records_are_imported_from_their_list_and_over_the_api(hub, server):
     code, _, out = send("/api/records/Document/$import", {"mapping": mapping}, b"Title,Owner\nAudit,rana\n")
     got = json.loads(out)
     assert code == 200 and got["written"] and got["import"] == 2 and len(got["created"]) == 1, got
+
+
+def test_pages_of_types_under_other_types_open_for_every_one_of_many_visitors_at_once(hub, server):
+    """A page reads the type it shows, and the types under it read their parent first. Many visitors on a server
+    that has just read its definitions afresh (a change was approved, or it just started) are each shown the page:
+    none is told 500 because another is reading the same parent just then."""
+    for tid, src in (("Household", 'id = "Household"\nextends = "Subject"\nkey = "HHX"\ndata_class = "clinical"\n'),
+                     ("Family", 'id = "Family"\nextends = "Household"\n'),
+                     ("Lodger", 'id = "Lodger"\nextends = "Household"\n')):
+        hub.approve(M(hub, "dr-amara"), "type", tid, hub.propose("type", M(hub, "rana"), src)["version"])
+    tok = token(hub, "dr-amara")
+    paths = ["/records/Family/new", "/records/Lodger/new", "/records/Family", "/records/Lodger"]
+    failed = []
+    for _ in range(8):
+        hub._defs_reset()  # as a change approved in another process, or a start, leaves it
+        results = []
+
+        def visit(p):
+            results.append((p, call(server, "GET", p, tok)[0]))
+
+        threads = [threading.Thread(target=visit, args=(paths[i % len(paths)],)) for i in range(16)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        failed += [r for r in results if r[1] != 200]
+    assert failed == []

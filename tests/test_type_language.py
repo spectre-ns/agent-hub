@@ -583,3 +583,46 @@ def test_types_read_together_resolve_their_own_chains():
     with pytest.raises(DefinitionError, match="would be under itself"):
         schema.parse_all({"a": 'id = "A"\nextends = "B"\n', "b": 'id = "B"\nextends = "A"\ndata_class = "x"\n'})
     assert any("nor a record type in force here" in p for p in problems('id = "Lone"\nextends = "Nowhere"\n'))
+
+
+def _extended(hub):
+    """A type under the core base, and two types under it (both read their parent when they are read)."""
+    for tid, src in (("Household", 'id = "Household"\nextends = "Subject"\nkey = "HHX"\ndata_class = "clinical"\n'),
+                     ("Family", 'id = "Family"\nextends = "Household"\n'),
+                     ("Lodger", 'id = "Lodger"\nextends = "Household"\n')):
+        hub.approve(M(hub, "dr-amara"), "type", tid, hub.propose("type", M(hub, "rana"), src)["version"])
+
+
+def test_a_type_under_another_is_read_the_same_while_others_read_it_in_other_threads(hub):
+    """Reading a type under another reads its parent first. Requests read types at the same moment, and none of
+    them may be told a type is not there (or is broken) because another is reading its parent just then."""
+    import threading
+    import time
+
+    _extended(hub)
+    real, got, stop = hub.record_type, [], threading.Event()
+    slow = schema.parse
+
+    def slowly(*a, **kw):  # the parent takes a moment to read, as a large type does
+        rt = slow(*a, **kw)
+        time.sleep(0.002)
+        return rt
+
+    def reader(tid):
+        while not stop.is_set():
+            hub._defs_reset()  # a changed definition anywhere empties what was read
+            if real(tid) is None:
+                got.append(tid)
+
+    schema.parse, threads = slowly, [threading.Thread(target=reader, args=(t,)) for t in ("Family", "Lodger") * 3]
+    try:
+        for t in threads:
+            t.start()
+        time.sleep(1.5)
+    finally:
+        stop.set()
+        for t in threads:
+            t.join()
+        schema.parse = slow
+    assert got == []
+    assert not getattr(hub, "broken_types", {})
