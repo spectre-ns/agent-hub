@@ -39,7 +39,7 @@ import secrets
 import tomllib
 
 from . import blocks as blockmod
-from . import mcp, schema
+from . import config_ops, mcp, schema
 from .catalog import DEFINITIONS
 from .chat import CHAT_EXTENSIONS
 from .db import utcnow
@@ -86,6 +86,30 @@ def _sha(text: str) -> str:
 
 def _obj(props: dict, required=()) -> dict:
     return {"type": "object", "properties": props, "required": list(required), "additionalProperties": False}
+
+
+OPS_SCHEMA = {
+    "type": "array", "maxItems": 20,
+    "description": "what to change, in order, each {op, ...}. A record type: add_field {name, label, type, required, "
+                   "help, choices}, set_field {name, label/required/help/choices or set}, remove_field {name}, "
+                   "add_choice / remove_choice {name: the field, value}, add_state {id, label, tone, final} (a value of "
+                   "the type's state field), add_move {from: [states] or [\"*\"], to, label}. A workflow: add_state {id, "
+                   "label, tone, work: {title, role, instructions}}, add_edge {id, label, from, to}, remove_edge {id}, "
+                   "remove_state {id} (its edges too), set_state / set_edge {id, label, tone, from, to or set}, "
+                   "add_work {id: the state, title, role, instructions}. Any type, view, skill or workflow: set_key "
+                   "{set: {title: ..., summary: ...}} for its top-level words.",
+    "items": _obj({"op": {"type": "string", "enum": list(config_ops.OP_NAMES)},
+                   "id": {"type": "string", "maxLength": 60}, "name": {"type": "string", "maxLength": 60},
+                   "label": {"type": "string", "maxLength": 200}, "tone": {"type": "string", "maxLength": 40},
+                   "type": {"type": "string", "maxLength": 40}, "required": {"type": "boolean"},
+                   "help": {"type": "string", "maxLength": 600},
+                   "choices": {"type": "array", "maxItems": 60, "items": {"type": "string", "maxLength": 80}},
+                   "from": {"type": ["string", "array"], "items": {"type": "string", "maxLength": 60}, "maxItems": 30,
+                           "maxLength": 60},
+                   "to": {"type": "string", "maxLength": 60}, "final": {"type": "boolean"},
+                   "value": {"type": "string", "maxLength": 80}, "title": {"type": "string", "maxLength": 200},
+                   "role": {"type": "string", "maxLength": 60}, "instructions": {"type": "string", "maxLength": 4000},
+                   "work": {"type": "object"}, "set": {"type": "object"}}, ["op"])}
 
 
 # ------------------------------------------------------------------------------------------------------- who may
@@ -378,14 +402,16 @@ class ConfigChat:
         if may_propose(hub, person):
             out.append({
                 "name": "draft_change",
-                "description": "Draft a change to a definition for the person to read and file. It checks the text and "
-                               "shows them the exact difference; it changes nothing and files nothing. Give edits (each "
-                               "{old, new}: old is text copied exactly from read_definition, occurring once; new replaces "
-                               "it) to change a definition in force, or source (the whole text) for a new one. If the "
-                               "answer lists problems, fix them and call it again.",
+                "description": "Draft a change to a definition for the person to read and file. It checks the result "
+                               "and shows them the exact difference; it changes nothing and files nothing. Say what to "
+                               "change with ops (add_field, add_state, add_edge ...: code writes the text, which is the "
+                               "way to make a change), or with edits (each {old, new}, old copied exactly from "
+                               "read_definition) only for a change ops cannot say, or source (the whole text) for a new "
+                               "definition. If the answer lists problems, fix them and call it again.",
                 "schema": _obj({**what, "target": TARGET,
                                 "summary": {"type": "string", "maxLength": 600,
                                             "description": "what the change does, in one or two plain sentences"},
+                                "ops": OPS_SCHEMA,
                                 "edits": {"type": "array", "maxItems": 30,
                                           "items": _obj({"old": {"type": "string", "maxLength": 20000,
                                                                  "description": "text copied exactly from read_definition, "
@@ -515,21 +541,28 @@ class ConfigChat:
         what, target = a["what"], a["target"]
         if hub.db.config_drafts.count({"chat": cid}) >= MAX_DRAFTS:
             raise Problem(f"this conversation has {MAX_DRAFTS} drafts already: ask the person to start another")
-        edits, source = a.get("edits"), a.get("source")
-        if bool(edits) == bool(source):
-            raise Problem("give either edits (changes to the text you read) or source (the whole text of a new "
-                          "definition), not both and not neither")
+        edits, source, ops = a.get("edits"), a.get("source"), a.get("ops")
+        if sum(1 for x in (edits, source, ops) if x) != 1:
+            raise Problem("give exactly one of ops (what to change: the way to make a change), edits (changes to the "
+                          "text you read) or source (the whole text of a new definition)")
         full, _ = in_force(hub, what, target)
         base = _editable(what, full)
-        if edits:
+        if edits or ops:
             if base is None:
                 raise Problem(f"there is no {NOUN[what]} {target!r} in force to change: give source for a new one")
-            own = _apply_edits(base, edits)
+            if ops and what == "agent_profile":
+                raise Problem("a profile change is source: JSON of the keys to change, like {\"skills\": [...]}")
+            try:
+                own = config_ops.apply_ops(what, base, ops) if ops else _apply_edits(base, edits)
+            except config_ops.OpError as exc:
+                raise Problem(str(exc))
         else:
             own = source
         if len(own) > MAX_SOURCE:
             raise Problem(f"the text is longer than {MAX_SOURCE} characters")
         got = _dry_run(hub, agent, what, target, own)
+        got["problems"] = [p + (" (an op add_work {id: the state, role, instructions} gives it work)"
+                                if "no one works it" in p and what == "workflow" else "") for p in got["problems"]]
         did = "df-" + secrets.token_hex(6)
         notice = ""
         if _outside_words(hub, cid, what, target):
@@ -610,6 +643,9 @@ def propose_draft(hub, chat, me: dict, cid: str, did: str, note: str = "") -> di
                                                                       "what": "file a drafted change to the set-up"})
         raise Denied(f"{me['name']} may not propose changes to the practice's set-up: that is for a policy owner or "
                      f"someone who manages members")
+    note = str(note or "").strip()   # the proposer's own words: the approver reads them as theirs, never the model's
+    if not note:
+        raise Invalid("say in a note why you propose this: the policy owner who approves it reads your words")
     if d["state"] != "drafted":
         raise Invalid(f"this draft is {d['state']}" + ("; ask the assistant to draft it again" if d["state"] == "invalid"
                                                         else ": it cannot be filed again"))
@@ -640,8 +676,7 @@ def propose_draft(hub, chat, me: dict, cid: str, did: str, note: str = "") -> di
         if changed and now is not None:
             d["diff"] = _diff(now["base"], now["final"])
         return _show(hub, d)
-    note = (str(note or "").strip() or d["summary"].split(" This conversation also held")[0] or
-            f"Drafted in a chat with {agent['name']}")[:2000]
+    note = note[:2000]
     via = {"via": "chat", "chat": cid, "agent": agent["id"], "draft": did}
     token = PROPOSED_VIA.set(via)
     try:
