@@ -80,7 +80,7 @@ ROUTE = "{state}--route"        # the step that decides, once, which edge an aut
 FAILED = "{step}--failed"       # the step that moves the record where an automation's on_fail says, if it fails
 START = "start"
 # what the workflow works out from its states and edges, and no author writes on work or on an automation
-WORKED_OUT = ("state", "route", "needs", "on_edge", "at_state", "outcome_when", "outcome_labels")
+WORKED_OUT = ("state", "route", "needs", "on_edge", "edge_label", "at_state", "outcome_when", "outcome_labels")
 # what a workflow says, and where: a key that is none of these is a slip of the pen, refused rather than ignored
 KEYS = {
     "workflow": {"id", "title", "summary", "record", "trigger", "input", "deadline", "new_record", "on_cancel",
@@ -376,6 +376,8 @@ def compile_states(doc: dict, problems: list[str]) -> tuple[list[dict], dict]:
                     and not _may_divert(outs[0]):
                 # one way on: the task is that move, so moving the record along it on its page does the task
                 w["state"], w["on_edge"] = outs[0]["to"], outs[0]["id"]
+            if not automated and len(outs) == 1 and w.get("kind", "task") == "task" and not outs[0]["when"]:
+                w["edge_label"] = outs[0]["label"]  # what the button that does it says, as an outcome's label would
             compiled.append(w)
         works[sid] = compiled
         shape_states.append({"id": sid, "label": s.get("label"), "tone": s.get("tone"), "help": str(s.get("help") or ""),

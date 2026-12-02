@@ -760,8 +760,7 @@ def test_a_project_has_one_active_sprint_and_completing_it_moves_the_unfinished_
     assert firm.read_record(lee, one)["status"] == "active"
     # a second sprint of the project is not started while one is active; another project's is its own
     assert refused(lambda: sprint_work(firm, lee, two, "start", "started")) == [
-        "Start the sprint is not done yet: to move a sprint to active: the project's sprint Sprint 1 is still active: "
-        "complete it before starting another"]
+        "Can't start the sprint: Sprint 1 of this project is still active."]
     assert firm.read_record(lee, two)["status"] == "planned"
     sprint_work(firm, lee, other, "start", "started")
     assert firm.read_record(lee, other)["status"] == "active"
@@ -1145,3 +1144,58 @@ def test_a_board_of_issues_offers_the_workflow_s_edges_as_the_dialogs_the_issue_
 
 def open_item(h, ref):
     return h.db.items.find_one({"run_id": run_of(h, ref)["id"], "status": {"$in": ["open", "claimed"]}})["id"]
+
+
+def test_release_notes_are_offered_and_started_only_on_a_release_that_is_not_released(firm):
+    """The notes workflow says ``trigger.where``: a release that is released (or archived) is offered no notes on its
+    page, and starting them by hand is refused in words; one that is not released is offered them as before."""
+    lee = firm.member("lee")
+    app = App(firm, dev=False)
+    web = project(firm, lee, "WEB")
+    rel = f"Release/{firm.create_record(lee, 'Release', {'project': {'reference': web}, 'name': '2.0'})['id']}"
+    assert "/start/projects-release-notes" in app.start_buttons(lee, "Release", rel)
+    assert start(firm, lee, "projects-release-notes", rel)["record"] == rel
+    firm.move_record(lee, rel, "released", signature=RELEASED)
+    assert "/start/projects-release-notes" not in app.start_buttons(lee, "Release", rel)
+    assert refused(lambda: start(firm, lee, "projects-release-notes", rel)) == [
+        "Write a release's notes is not for this release as it is now"]
+    firm.move_record(lee, rel, "archived")
+    assert "/start/projects-release-notes" not in app.start_buttons(lee, "Release", rel)
+
+
+def test_starting_a_sprint_asks_nobody_who_completes_it_and_the_one_who_started_it_does(firm):
+    """Completing a sprint is its own step with ``assign_to`` the person who started it, so the start dialog asks
+    nothing about it; a sprint started by one lead lands in that lead's own work."""
+    lee = firm.member("lee")
+    web = project(firm, lee, "WEB")
+    one = sprint(firm, lee, web, "Sprint 1")
+    run = next(r for r in firm.engine.runs(record=one) if r["workflow_id"] == "projects-sprint")
+    start_item = item_for(firm, run, "start")
+    step = firm.workflow("projects-sprint")[0].step("start")
+    assert firm.engine.assignments_needed(run, step, "", lee) == []
+    page = App(firm, dev=False).handle("GET", f"/items/{start_item}/answer",
+                                       {"authorization": f"Bearer {token(firm, 'lee')}"}, b"")[2].decode()
+    assert "Complete the sprint" in page  # what follows is still said
+    assert "Who does" not in page and 'name="assign:' not in page  # but nobody is asked who does it
+    sprint_work(firm, lee, one, "start", "started")
+    row = firm.db.items.find_one({"run_id": run["id"], "status": {"$in": ["open", "claimed"]}})
+    assert (row["step_id"], row["assignee"], row["role"]) == ("complete", "lee", "project-lead")
+
+
+def test_the_dialog_for_an_edge_confirms_with_the_edges_own_name(firm):
+    """A task's dialog says what the button does in the edge's words (Start progress, Send for review, Start the
+    sprint), never ``<edge>: done`` or a bare Done: those read as if the work were finished already."""
+    lee = firm.member("lee")
+    app, headers = App(firm, dev=False), {"authorization": f"Bearer {token(firm, 'lee')}"}
+    web = project(firm, lee, "WEB", flow="projects-review")
+    a = issue(firm, lee, web, "Checkout")
+    run = run_of(firm, a)
+    page = app.handle("GET", f"/items/{item_for(firm, run, 'begin')}/answer?outcome=started", headers, b"")[2].decode()
+    assert '<button class="primary">Start progress</button>' in page and "done</button>" not in page
+    one = sprint(firm, lee, web, "Sprint 1")
+    srun = next(r for r in firm.engine.runs(record=one) if r["workflow_id"] == "projects-sprint")
+    iid = item_for(firm, srun, "start")
+    page = app.handle("GET", f"/items/{iid}/answer", headers, b"")[2].decode()
+    assert '<button class="primary">Start the sprint</button>' in page and "Done" not in page.split("<form", 1)[1]
+    item_page = app.handle("GET", f"/records/{one}", headers, b"")[2].decode()
+    assert ">Start the sprint…</a>" in item_page and ">Done…</a>" not in item_page

@@ -74,3 +74,17 @@ def test_dev_mode_asks_for_the_passphrase_as_in_use_and_only_one_never_set_may_b
     code, _, _ = app.handle("POST", f"/items/{hold}/decide", form, b"outcome=approve&comment=ok&seen=" + seen
                             + b"&passphrase=" + urllib.parse.quote(words).encode())
     assert code == 303 and hub.engine.run(run["id"])["steps"]["prepare"]["state"] == "done"
+
+
+def test_dev_mode_marks_the_passphrase_optional_only_for_a_signer_who_has_set_none(hub):
+    """A signer with no passphrase signs with none in dev mode: the box says so (no star, a note, not required) rather
+    than marking it required and taking nothing; outside dev mode, and once one is set, it is required with its star."""
+    from test_web import passphrase
+    me = M(hub, "dr-amara")
+    dev = App(hub, dev=True)._sign_prompt(me)
+    assert "optional in dev mode" in dev and " required" not in dev and "sign *" not in dev
+    strict = App(hub)._sign_prompt(me)  # outside dev mode, with none set, it also says to set one first
+    assert "optional" not in strict and "sign *" in strict and strict.endswith("required></label>")
+    passphrase(hub, "dr-amara")
+    set_ = App(hub, dev=True)._sign_prompt(me)
+    assert "optional" not in set_ and "sign *" in set_ and set_.endswith("required></label>")

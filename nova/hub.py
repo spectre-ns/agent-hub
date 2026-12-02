@@ -5567,21 +5567,25 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                               f"not written by hand")
 
     @staticmethod
-    def move_requires_refusal(rt, t: dict, rec: dict) -> str | None:
+    def move_requires_refusal(rt, t: dict, rec: dict, *, bare: bool = False) -> str | None:
         """Why a move's ``requires`` refuse it for the record as it would be once moved: the fields it requires that
-        are empty there (spaces say nothing), named in words; None when each holds something."""
+        are empty there (spaces say nothing), named in words; None when each holds something. ``bare``: only what to
+        fill in, without the ``to move a job to done`` that leads it (for a refusal that says its own lead)."""
         blank = lambda v: (v.strip() if isinstance(v, str) else v) in (None, "", [], {})  # noqa: E731
         empty = [rt.field(n)["label"] for n in t.get("requires", []) if blank(schema.first(rec, rt.field(n)["path"]))]
         if not empty:
             return None
+        if bare:
+            return f"fill in {', '.join(empty)}"
         return (f"to move {schema.with_article(rt.label.lower())} to {rt.state_label(t['to']).lower()}, "
                 f"fill in {', '.join(empty)}")
 
-    def move_check_refusal(self, rt, ref: str, t: dict, rec: dict) -> str | None:
+    def move_check_refusal(self, rt, ref: str, t: dict, rec: dict, *, bare: bool = False) -> str | None:
         """Why a move's checks (``[[lifecycle.transition.check]]``) refuse it for the record as it would be once
         moved, in the pack's words; None when they hold. The parts and the records pointing at it that a check reads
         are read for the hub, whatever the mover may see: the refusal says only the check's message. A check that
-        names code (``code``) is run as :meth:`code_check_problems` runs it, and says its own problems."""
+        names code (``code``) is run as :meth:`code_check_problems` runs it, and says its own problems. ``bare``: only
+        what does not hold, without the ``to move a job to done`` that leads it."""
         checks = t.get("check") or []
         if not checks:
             return None
@@ -5602,6 +5606,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 failed += self.code_check_problems(rt, c["code"], ctx["record"], today)
         if not failed:
             return None
+        if bare:
+            return "; ".join(failed)
         return (f"to move {schema.with_article(rt.label.lower())} to {rt.state_label(t['to']).lower()}: "
                 f"{'; '.join(failed)}")
 
