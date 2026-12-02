@@ -1100,7 +1100,7 @@ def test_an_epics_page_shows_every_level_under_it_as_one_outline(firm, web):
     code, page = call(web, "GET", f"/records/{epic}?tab=view-projects-epic", token(firm, "lee"))
     assert code == 200
     page = html.unescape(page)
-    levels = re.findall(r'<li style="--depth:(\d+)"><a href="[^"]*">([^<]+)</a>', page)
+    levels = re.findall(r'<li style="--depth:(\d+)"><span class="key">[A-Z]+-\d+</span> <a href="[^"]*">([^<]+)</a>', page)
     assert levels == [("0", "Pay by card"), ("1", "Tokenise the card"), ("2", "Number is cut off")], levels
     assert "Index the titles" not in page
     v = firm.view("projects-epic")
@@ -1145,3 +1145,59 @@ def test_a_board_of_issues_offers_the_workflow_s_edges_as_the_dialogs_the_issue_
 
 def open_item(h, ref):
     return h.db.items.find_one({"run_id": run_of(h, ref)["id"], "status": {"$in": ["open", "claimed"]}})["id"]
+
+
+def _options(page, name):
+    """The options of the select named ``name`` on a form: [(value, words)]."""
+    sel = re.search(rf'<select name="{name}".*?</select>', page, re.S).group(0)
+    return [(v, html.unescape(t)) for v, t in re.findall(r'<option value="([^"]*)"[^>]*>([^<]*)</option>', sel)]
+
+
+def test_a_record_is_named_by_its_key_and_title_on_a_card_in_a_tree_and_in_a_picker(firm, web):
+    lee = firm.member("lee")
+    proj = project(firm, lee, "WEB")
+    epic = issue(firm, lee, proj, "Checkout", kind="Epic")
+    story = issue(firm, lee, proj, "Pay by card", kind="Story", parent={"reference": epic})
+    key = lambda ref: firm.read_record(lee, ref)["meta"]["key"]
+    tok = token(firm, "lee")
+    code, board = call(web, "GET", f"/records/{proj}?tab=view-projects-board", tok)  # a card carries its key
+    assert code == 200
+    card = re.search(rf'data-card="{story}".*?</a>', board, re.S).group(0)
+    assert f'<span class="key">{key(story)}</span> Pay by card' in card, card
+    code, edit = call(web, "GET", f"/records/{story}?edit=1", tok)  # and so does a picker's option
+    assert (epic, f"{key(epic)} Checkout") in _options(edit, "parent"), _options(edit, "parent")
+    code, page = call(web, "GET", f"/records/{epic}?tab=view-projects-epic", tok)  # a tree row too, its title once
+    row = re.search(r'<li style="--depth:0">.*?</li>', page, re.S).group(0)
+    assert f'<span class="key">{key(story)}</span>' in row and row.count("Pay by card") == 1, row
+
+
+def test_by_status_names_the_states_in_the_workflow_s_words(firm, web):
+    lee = firm.member("lee")
+    proj = project(firm, lee, "WEB")
+    epic = issue(firm, lee, proj, "Checkout", kind="Epic")
+    issue(firm, lee, proj, "Pay by card", kind="Story", parent={"reference": epic})
+    started = issue(firm, lee, proj, "Tokenise", kind="Story", parent={"reference": epic})
+    do(firm, lee, started, "begin", "started", assignee="lee")
+    release = f"Release/{firm.create_record(lee, 'Release', {'name': '1.0', 'project': {'reference': proj}})['id']}"
+    firm.update_record(lee, started, {"release": {"reference": release}})
+    tok = token(firm, "lee")
+    for ref, tab in ((epic, "view-projects-epic"), (release, "view-projects-release")):
+        code, page = call(web, "GET", f"/records/{ref}?tab={tab}", tok)
+        chart = re.search(r"<table class='chart'>.*?</table>", page, re.S).group(0)
+        heads = re.findall(r"<th scope='row'>([^<]*)</th>", chart)
+        assert {"To do"} <= set(heads) or {"In progress"} <= set(heads), chart
+        assert not any(re.fullmatch(r"[a-z]+-[a-z]+|todo", h) for h in heads), heads
+
+
+def test_the_sprint_picker_offers_only_the_sprints_of_the_issues_own_project(firm, web):
+    lee = firm.member("lee")
+    web_p, ops = project(firm, lee, "WEB"), project(firm, lee, "OPS")
+    mine, theirs = sprint(firm, lee, web_p, "Sprint 1"), sprint(firm, lee, ops, "Sprint 1")
+    a = issue(firm, lee, web_p, "Alpha")
+    tok = token(firm, "lee")
+    code, edit = call(web, "GET", f"/records/{a}?edit=1", tok)
+    got = [v for v, _ in _options(edit, "sprint") if v]
+    assert got == [mine], _options(edit, "sprint")  # not the other project's Sprint 1
+    code, new = call(web, "GET", "/records/Story/new", tok)  # no project chosen yet: both, told apart
+    words = [w for v, w in _options(new, "sprint") if v]
+    assert len(words) == 2 and len(set(words)) == 2 and any("(Project WEB)" in w for w in words), words

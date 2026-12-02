@@ -555,6 +555,30 @@ class CatalogMixin:
                 return text
         return self.title(rec, seen=seen)
 
+    def labelled(self, rec: dict | None, *, short: bool = False, seen: bool = False) -> str:
+        """A record as a list, board, tree or picker names it: its key before its title (WEB-3 Guest checkout) when its
+        type keys its records, else :meth:`title` (``short``: :meth:`short_title`) alone. A record a restriction
+        withholds is named neutrally and shows no key. The one place that builds this, so every view that lists
+        records names them the same way."""
+        if not rec:
+            return ""
+        text = self.short_title(rec, seen=seen) if short else self.title(rec, seen=seen)
+        key = self.key_shown(rec, seen=seen)
+        return f"{key} {text}" if key and text and not text.startswith(key) else text
+
+    def key_shown(self, rec: dict | None, *, seen: bool = False) -> str:
+        """The key a list shows for a record (WEB-3): its own, or "" when its type keys none or a restriction
+        withholds the record (the key would say more than its neutral name does)."""
+        if not rec:
+            return ""
+        if hasattr(self, "restrictions") and self.restrictions.restricted(rec) and not (
+                seen and not ((rec.get("meta") or {}).get("withheld") or {}).get("whole")):
+            return ""
+        key = (rec.get("meta") or {}).get("key")
+        if not key and rec.get("id") and rec.get("resourceType"):
+            key = self.key_of(f"{rec['resourceType']}/{rec['id']}")
+        return key if isinstance(key, str) else ""
+
     def facts(self, rec: dict) -> dict:
         """A subject's headline facts: the pack's ``facts``, else its type's ``fact = true`` fields, else the
         identifier and contact its base type has."""

@@ -470,7 +470,7 @@ def test_a_trees_via_its_own_tree_field_shows_every_level_below_the_record_it_is
     assert _below(hub, 500, "dr-amara", made["Delta"])[0]["tree"] == []
     # and the page shows the levels nested, one under the other
     page = _page(server, hub, "dr-amara", f"/records/{made['Root']}?tab=view-below")
-    levels = re.findall(r'<li style="--depth:(\d+)"><a href="[^"]*">([^<]+)</a>', page)
+    levels = re.findall(r'<li style="--depth:(\d+)">(?:<span class="key">[^<]*</span> )?<a href="[^"]*">([^<]+)</a>', page)
     assert levels == [("0", "Alpha"), ("1", "Beta"), ("2", "Gamma"), ("3", "Delta")], levels
     assert "Outside" not in page
 

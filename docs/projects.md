@@ -100,7 +100,11 @@ An issue's **place** (Place, not shown on its form) is kept by dragging. A new i
   issue changes. The sections are the project's own sprints that are planned or active (`sections = { field = "sprint", where = ... }`), so
   the list offers no other project's sprint and no completed one; a drop into one it does not offer is refused. An issue's
   Sprint must be one of its own project's (`same = "project"`): another project's is refused on every write, and an issue
-  moved to another project leaves its sprint first.
+  moved to another project leaves its sprint first. Its picker on the issue's form lists only that project's sprints (until
+  a project is chosen it lists them all, each with its project's name).
+- Wherever issues are listed (a card on a board, a backlog or tree row, a table, a picker such as Parent) each one is named
+  by its key before its title: `WEB-3 Guest checkout`. A tree names a row once, and the By status charts of an epic and a
+  release name the states as the workflow does (In progress, not in-progress).
 - `projects-sprint` (a tab on a sprint): its issues by status, a row for each assignee, in the same order, with how many
   are left and how many points.
 - `projects-sprint-report` (a tab on a sprint): the burndown, points left each day from the sprint's own start to its
