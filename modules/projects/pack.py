@@ -72,18 +72,41 @@ def provide_open_issues(engine, run, step, member):
     return out[:200]
 
 
+STATUS_WORDS = {"todo": "To do", "in-progress": "In progress", "in-review": "In review", "done": "Done",
+                "wont-do": "Won't do"}
+
+
+def release_group(kind: str, status: str) -> str | None:
+    """Where an issue that names a release goes in its notes: done work under New (a bug under Fixed), what is not done
+    under Still open. An issue closed as won't do is in none: it is not in the release."""
+    if status == "done":
+        return "Fixed" if kind == "Bug" else "New"
+    return None if status == "wont-do" else "Still open"
+
+
 def provide_release_issues(engine, run, step, member):
-    """The issues that name the run's release: each its key, kind, title and status, for the notes drafted from them."""
+    """The issues that name the run's release: each its key, kind, title, status and the group of the notes it goes in."""
     hub = engine.hub
     ref, _ = _issue(hub, run)
     out = []
     for t in hub.concrete(["Issue"]):
         for r in hub.records.search(t, limit=None):
             if schema.ref_of(r.get("release")) == ref:
-                out.append({"value": f"{t}/{r['id']}", "key": (r.get("meta") or {}).get("key", ""), "kind": t,
-                            "title": r.get("title", ""), "status": r.get("status", ""),
-                            "label": f"{(r.get('meta') or {}).get('key', '')} {r.get('title', '')} ({r.get('status', '')})"})
+                key, status = (r.get("meta") or {}).get("key", ""), r.get("status", "")
+                out.append({"value": f"{t}/{r['id']}", "key": key, "kind": t, "title": r.get("title", ""),
+                            "status": status, "group": release_group(t, status),
+                            "label": f"{key} {r.get('title', '')} ({STATUS_WORDS.get(status, status)})"})
     return out[:200]
+
+
+def provide_issue(engine, run, step, member):
+    """The run's issue as an agent that reads it needs it: its key, kind, title and description. Not who raised it or
+    who has it (an agent given a person's id writes about the person), and not its ids."""
+    _, rec = _issue(engine.hub, run)
+    if not rec:
+        return []
+    return [{"key": (rec.get("meta") or {}).get("key", ""), "kind": rec.get("resourceType", ""),
+             "title": rec.get("title", ""), "description": rec.get("description") or ""}]
 
 
 def provide_sprints(engine, run, step, member):
@@ -98,23 +121,36 @@ def provide_sprints(engine, run, step, member):
 
 
 def provide_sprint_issues(engine, run, step, member):
-    """The issues that name the run's sprint, each by its key, kind, title and status, for its summary."""
+    """The issues of the run's sprint, each by its key, kind, title and ``state``, in words: Done, Won't do, or where it
+    was carried over to when the sprint was completed (the sprint keeps that, so it says so after the issue moves on)."""
     hub = engine.hub
     ref, sprint = _issue(hub, run)
-    carried = {schema.ref_of(v) for v in (sprint or {}).get("carried") or []}
+    sprint = sprint or {}
+    carried = {schema.ref_of(v) for v in sprint.get("carried") or []}
+    over = sprint.get("status") in ("closed", "archived")
+    to = schema.ref_of(sprint.get("carried_to"))
+    where = "the backlog"
+    if to and "/" in to:
+        target = hub.records.read(*to.split("/", 1))
+        where = (target or {}).get("name") or to
     out = []
     for t in hub.concrete(["Issue"]):
         for r in hub.records.search(t, limit=None):
             here = f"{t}/{r['id']}"
             if schema.ref_of(r.get("sprint")) == ref or here in carried:
-                key = (r.get("meta") or {}).get("key", "")
-                status = "carried" if here in carried else r.get("status", "")  # carried over: not done in this sprint
+                key, status = (r.get("meta") or {}).get("key", ""), r.get("status", "")
+                if here in carried:  # not finished when it was completed: where it went, not where it is now
+                    status, state = "carried", f"Carried over to {where} when the sprint was completed"
+                elif status in ("done", "wont-do"):
+                    state = STATUS_WORDS[status]
+                else:
+                    state = "Not finished" if over else STATUS_WORDS.get(status, status)
                 out.append({"value": here, "key": key, "kind": t, "title": r.get("title", ""), "status": status,
-                            "label": f"{key} {r.get('title', '')} ({status})"})
+                            "state": state, "label": f"{key} {r.get('title', '')} ({state})"})
     return out[:300]
 
 
-PROVIDERS = {"projects-components": provide_components, "projects-open-issues": provide_open_issues,
+PROVIDERS = {"projects-issue": provide_issue, "projects-components": provide_components, "projects-open-issues": provide_open_issues,
              "projects-release-issues": provide_release_issues, "projects-sprints": provide_sprints,
              "projects-sprint-issues": provide_sprint_issues}
 
@@ -158,8 +194,9 @@ def close_sprint(engine, run, step, params, actor):
                 hub.update_record(actor, f"{t}/{r['id']}", {"sprint": {"reference": to} if to else None},
                                   run_id=run["id"])
                 moved.append(f"{t}/{r['id']}")
-    if moved:
-        hub.update_record(actor, ref, {"carried": [{"reference": m} for m in moved]}, run_id=run["id"])
+    if moved:  # and where they went, kept as it was then (the issues move on)
+        hub.update_record(actor, ref, {"carried": [{"reference": m} for m in moved],
+                                       "carried_to": {"reference": to} if to else None}, run_id=run["id"])
     return {"moved": moved, "count": len(moved), "to": to or "backlog"}
 
 
@@ -205,15 +242,112 @@ def draft_breakdown(engine, run, step, params, actor):
     return {"rows": len(rows), "reference": ref}
 
 
+LINE = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])?\s*[*`]*([A-Z][A-Z0-9]*-\d+)[*`]*\s*(?:[|:\u2013\u2014-]\s*)?(.*)$")
+
+
+def agent_lines(lines) -> dict[str, str]:
+    """What the agent wrote for each issue of a release, by key: ``KEY | what it did`` (a bullet before it, or a colon
+    or dash after the key, is dropped)."""
+    if isinstance(lines, str):
+        lines = lines.splitlines()
+    out = {}
+    for line in lines or []:
+        m = LINE.match(str(line or ""))
+        if m and m.group(2).strip():
+            out.setdefault(m.group(1), " ".join(m.group(2).split())[:300])
+    return out
+
+
+def release_notes(engine, run, step, params, actor):
+    """The release's notes, grouped from the issues' own states (done stories, tasks and subtasks under New, done bugs
+    under Fixed, whatever is not done under Still open; a section with nothing in it is left out, and an issue closed as
+    won't do is in none). The agent writes only what a done issue did: its line, else the issue's title."""
+    issues = provide_release_issues(engine, run, step, None)
+    said = agent_lines(params.get("lines"))
+
+    def number(i):
+        m = re.search(r"(\d+)$", i["key"])
+        return int(m.group(1)) if m else 0
+    sections = []
+    for head in ("New", "Fixed", "Still open"):
+        group = sorted((i for i in issues if i["group"] == head), key=number)
+        if group:
+            sections.append(f"### {head}\n" + "\n".join(
+                f"- {i['key']} " + (said.get(i["key"]) or i["title"]) if head != "Still open"
+                else f"- {i['key']} {i['title']} ({STATUS_WORDS.get(i['status'], i['status'])})" for i in group))
+    return {"notes": "\n\n".join(sections), "issues": len(issues)}
+
+
 ACTIONS = {"projects.triage-wanted": triage_wanted, "projects.draft-breakdown": draft_breakdown,
+           "projects.release-notes": release_notes,
            "projects.assistant-can": assistant_can, "projects.close-sprint": close_sprint}
 CHECKS = {"projects.one-active-sprint": check_one_active_sprint}
+
+
+# ---------------------------------------------------------------------------------------------------------- guards
+KEY = re.compile(r"\b([A-Z][A-Z0-9]{0,7})-(\d+)\b")
+
+
+def guard_triage(values, ctx):
+    """Triage's why names no issue that is not there, and every open issue it names as the same is in the duplicates.
+    A key of another project's code is not read as a key (UTF-8, ISO-9001 are not issues)."""
+    c = ctx.get("context") or {}
+    mine = next(iter(c.get("provider:projects-issue") or []), {}).get("key", "")
+    code = mine.rsplit("-", 1)[0] if "-" in mine else ""
+    open_issues = {m.group(0): o for o in c.get("provider:projects-open-issues") or []
+                   if (m := KEY.search(str(o.get("label") or "")))}
+    listed = {str(v) for v in values.get("duplicates") or []}
+    problems = []
+    for m in dict.fromkeys(x.group(0) for x in KEY.finditer(str(values.get("why") or ""))):
+        if m == mine or not code or not m.startswith(code + "-"):
+            continue
+        if m not in open_issues:
+            problems.append(f"why names {m}, which is not an open issue of the project: name only issues in the list "
+                            f"you were given")
+        elif open_issues[m]["value"] not in listed:
+            problems.append(f"why names {m}, but duplicates does not list it: put {open_issues[m]['value']} in "
+                            f"duplicates if it is the same as this issue, or take {m} out of why")
+    return problems
+
+
+def guard_breakdown(values, ctx):
+    """No story repeats the epic's own title or another story's."""
+    c = ctx.get("context") or {}
+    epic = next(iter(c.get("provider:projects-issue") or []), {}).get("title", "")
+    seen, problems = set(), []
+    for line in values.get("stories") or []:
+        row = _story_line(line)
+        if not row:
+            continue
+        title = row["title"].strip().lower()
+        if epic and title == epic.strip().lower():
+            problems.append(f"{row['title']!r} is the epic's own title: a story is a part of it")
+        elif title in seen:
+            problems.append(f"{row['title']!r} is given twice")
+        seen.add(title)
+    return problems
+
+
+def guard_release_notes(values, ctx):
+    """Each line is for a done issue of the release (a line for another key is invented)."""
+    c = ctx.get("context") or {}
+    done = {i["key"] for i in c.get("provider:projects-release-issues") or [] if i.get("group") in ("New", "Fixed")}
+    named = agent_lines(values.get("lines"))
+    problems = [f"{k} is not a done issue of this release: give a line only for the issues marked New or Fixed"
+                for k in named if k not in done]
+    lost = [str(x) for x in values.get("lines") or [] if str(x).strip() and not LINE.match(str(x))]
+    return problems + [f"{x[:60]!r} does not start with an issue's key: write KEY | what it did" for x in lost]
+
+
+GUARDS = {"projects-triage": guard_triage, "projects-breakdown": guard_breakdown,
+          "projects-release-notes": guard_release_notes}
 
 
 # ------------------------------------------------------------------------------------------------------ stand-ins
 def _ctx_issue(ctx):
     c = ctx.get("context") or {}
-    return next((r for r in c.get("record:project-work") or [] if r.get("title")), None)
+    return next((r for r in (c.get("provider:projects-issue") or []) + (c.get("record:project-work") or [])
+                 if r.get("title")), None)
 
 
 def standin_triage(ctx):
@@ -255,20 +389,13 @@ def standin_breakdown(ctx):
 
 
 def standin_release_notes(ctx):
-    """The stand-in model's notes: what is done, by its key, and what is still open apart."""
+    """The stand-in model's lines: a done issue's key and its title (Nova groups them)."""
     c = ctx.get("context") or {}
     issues = c.get("provider:projects-release-issues") or []
     if not issues:
         return {"answer": {}, "escalate": True, "reason": "no issue names this release"}
-    done = [i for i in issues if i.get("status") == "done"]
-    left = [i for i in issues if i.get("status") not in ("done", "wont-do")]
-    fixed = [i for i in done if i.get("kind") == "Bug"]
-    new = [i for i in done if i.get("kind") != "Bug"]
-    lines = []
-    for head, group in (("New", new), ("Fixed", fixed), ("Still open", left)):
-        if group:
-            lines += [f"### {head}", *[f"- {i['key']} {i['title']}" for i in group], ""]
-    return {"answer": {"notes": "\n".join(lines).strip()}, "reason": "from the issues that name the release"}
+    return {"answer": {"lines": [f"{i['key']} | {i['title']}" for i in issues if i.get("group") in ("New", "Fixed")]},
+            "reason": "from the issues that name the release"}
 
 
 def standin_work(ctx):
@@ -286,10 +413,13 @@ def standin_sprint_summary(ctx):
     c = ctx.get("context") or {}
     issues = c.get("provider:projects-sprint-issues") or []
     done = [i for i in issues if i.get("status") == "done"]
+    dropped = [i for i in issues if i.get("status") == "wont-do"]
     left = [i for i in issues if i.get("status") not in ("done", "wont-do")]
     text = f"{len(done)} of {len(issues)} issues were done."
+    if dropped:
+        text += " Won't do: " + ", ".join(i["key"] for i in dropped) + "."
     if left:
-        text += " Carried over: " + ", ".join(i["key"] for i in left) + "."
+        text += " When the sprint was completed: " + "; ".join(f"{i['key']}: {i['state']}" for i in left) + "."
     return {"answer": {"summary": text}, "reason": "counted from the sprint's issues"}
 
 

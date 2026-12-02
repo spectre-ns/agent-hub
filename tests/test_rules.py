@@ -2032,6 +2032,25 @@ def test_the_core_knows_no_profession(hub):
     assert hub.of_base("Booking") == ["Encounter"] and all(b["start"] for b in bookings(hub))
 
 
+def test_a_skill_can_say_the_practice_s_rules_for_its_agents_are_not_about_its_work():
+    """``practice_rules = false``: its agent is not told the practice's ``agent_rules`` (a trade's words), so they do not
+    come out in notes about work that has no trade."""
+    from nova import models
+    from nova.pack import parse_skill
+    from nova.workflows import DefinitionError
+    body = 'id = "s"\ninstructions = "Do it."\n'
+    assert parse_skill(body).practice_rules is True and parse_skill(body + "practice_rules = false").practice_rules is False
+    with pytest.raises(DefinitionError) as e:
+        parse_skill(body + 'practice_rules = "no"')
+    assert e.value.problems == ["practice_rules: true or false"]
+    step = {"title": "T", "kind": "task", "risk": "low", "role": "r", "fields": []}
+    ctx = {"step": step, "run": {"title": "R"}, "schema": {}, "context": {}, "fields": []}
+    rule = "Never give advice."
+    assert rule in models.build_prompt({"name": "A"}, {**ctx, "skill": {"instructions": "x"}}, "P", [rule])[0]
+    assert rule not in models.build_prompt({"name": "A"}, {**ctx, "skill": {"instructions": "x", "practice_rules": False}},
+                                           "P", [rule])[0]
+
+
 def test_a_changed_practice_pack_waits_for_two_policy_owners(tmp_path, monkeypatch):
     """The practice pack's code and settings are under the same two-person rule as a module's."""
     import shutil

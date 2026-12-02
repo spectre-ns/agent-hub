@@ -670,13 +670,175 @@ def test_a_releases_notes_are_drafted_from_its_issues_and_kept_by_the_lead(firm)
     do(firm, kim, a, "work", "finished", note="Built")
     run = start(firm, lee, "projects-release-notes", rel)
     run_all_local(firm, log=quiet)
-    draft = firm.engine.run(run["id"])["ctx"]["draft"]["notes"]
-    assert "- WEB-1 Guest checkout" in draft and "### Still open" in draft and "WEB-2 Total is wrong" in draft
+    notes = firm.engine.run(run["id"])["ctx"]["compose"]["notes"]
+    # Nova groups: the done story under New, the open bug under Still open, and no empty Fixed or Other
+    assert notes == "### New\n- WEB-1 Guest checkout\n\n### Still open\n- WEB-2 Total is wrong (To do)"
     assert not firm.read_record(lee, rel).get("notes")  # a draft is not the notes
+    keep = firm.engine.context(lee, item_for(firm, firm.engine.run(run["id"]), "keep"))
+    assert next(f for f in keep["fields"] if f["name"] == "notes")["default"] == notes  # what the lead starts from
     firm.engine.complete(lee, item_for(firm, firm.engine.run(run["id"]), "keep"),
                          {"outcome": "kept", "notes": "Guest checkout is here."})
     assert firm.read_record(lee, rel)["notes"] == "Guest checkout is here."
     assert firm.read_record(lee, rel)["status"] == "unreleased"  # signing it is a separate move
+
+
+def test_release_notes_put_done_work_under_new_and_fixed_and_open_work_apart_whatever_the_agent_wrote(firm):
+    """The grouping is the workflow's, from each issue's state and kind: an agent's line is only the words of a line."""
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web = project(firm, lee, "WEB")
+    rel = f"Release/{firm.create_record(lee, 'Release', {'project': {'reference': web}, 'name': '3.0'})['id']}"
+    r = {"reference": rel}
+    story = issue(firm, lee, web, "Search the help articles", release=r, assignee="kim")
+    task = issue(firm, lee, web, "Move the old FAQ", kind="ProjectTask", release=r, assignee="kim")
+    bug = issue(firm, lee, web, "Return form loses the order number", kind="Bug", release=r, assignee="kim")
+    issue(firm, lee, web, "Email the label", release=r)  # not started
+    wip = issue(firm, lee, web, "Delivery dates are wrong", kind="Bug", release=r, assignee="kim")
+    dropped = issue(firm, lee, web, "Chat widget", kind="ProjectTask", release=r)
+    for x in (story, task, bug):
+        do(firm, kim, x, "begin", "started")
+        do(firm, kim, x, "work", "finished", note="Done")
+    do(firm, kim, wip, "begin", "started")
+    do(firm, lee, dropped, "begin", "dropped", reason="Not needed")
+    run = start(firm, lee, "projects-release-notes", rel)
+    action = firm.pack.actions["projects.release-notes"]
+    lines = ["- WEB-1 | Customers can search the help articles.", "WEB-3: Returns keep their order number.",
+             "WEB-99 | an issue that is not there", "WEB-5 | claimed as done by the agent but it is open"]
+    out = action(firm.engine, firm.engine.run(run["id"]), None, {"lines": lines}, lee)
+    assert out["notes"] == (
+        "### New\n- WEB-1 Customers can search the help articles.\n- WEB-2 Move the old FAQ\n\n"   # no line: its title
+        "### Fixed\n- WEB-3 Returns keep their order number.\n\n"
+        "### Still open\n- WEB-4 Email the label (To do)\n- WEB-5 Delivery dates are wrong (In progress)")
+    assert "Other" not in out["notes"] and "WEB-6" not in out["notes"]  # won't do is in no section
+    # a release of done stories only has one heading
+    only = f"Release/{firm.create_record(lee, 'Release', {'project': {'reference': web}, 'name': '3.1'})['id']}"
+    firm.update_record(lee, story, {"release": {"reference": only}})
+    run2 = start(firm, lee, "projects-release-notes", only)
+    assert action(firm.engine, firm.engine.run(run2["id"]), None, {"lines": []}, lee)["notes"] == \
+        "### New\n- WEB-1 Search the help articles"
+
+
+def test_the_agent_that_writes_release_lines_is_refused_a_line_for_an_issue_that_is_not_done_there(firm):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    agent = assistant(firm)
+    web = project(firm, lee, "WEB")
+    rel = f"Release/{firm.create_record(lee, 'Release', {'project': {'reference': web}, 'name': '2.0'})['id']}"
+    a = issue(firm, lee, web, "Guest checkout", release={"reference": rel}, assignee="kim")
+    issue(firm, lee, web, "Total is wrong", kind="Bug", release={"reference": rel})
+    do(firm, kim, a, "begin", "started")
+    do(firm, kim, a, "work", "finished", note="Built")
+    run = start(firm, lee, "projects-release-notes", rel)
+    item = item_for(firm, firm.engine.run(run["id"]), "draft")
+    assert refused(lambda: firm.engine.complete(agent, item, {"lines": ["WEB-2 | Fixed the total", "WEB-77 | invented"]})) \
+        == ["WEB-2 is not a done issue of this release: give a line only for the issues marked New or Fixed",
+            "WEB-77 is not a done issue of this release: give a line only for the issues marked New or Fixed"]
+    firm.engine.complete(agent, item, {"lines": ["WEB-1 | Guests can pay without an account."]})
+    assert firm.engine.run(run["id"])["ctx"]["compose"]["notes"].startswith("### New\n- WEB-1 Guests can pay")
+
+
+def test_triage_is_given_the_issue_s_words_and_no_person_and_its_why_names_only_real_open_issues(firm):
+    lee = firm.member("lee")
+    agent = assistant(firm)
+    asked = project(firm, lee, "WEB", triage=True)
+    first = issue(firm, lee, asked, "Photos load slowly", kind="Bug", description="Slow on checkout.", reporter="kim")
+    second = issue(firm, lee, asked, "Checkout photos are slow", kind="Bug", reporter="ana")
+    run = next(r for r in firm.engine.runs(record=second) if r["workflow_id"] == "projects-triage")
+    item = item_for(firm, run, "suggest")
+    ctx = firm.engine.context(agent, item)
+    mine = ctx["context"]["provider:projects-issue"]
+    assert mine == [{"key": "WEB-2", "kind": "Bug", "title": "Checkout photos are slow", "description": ""}]
+    assert "record:project-work" not in ctx["context"]  # not the record: it names who raised it and who has it
+    assert "kim" not in str(ctx["context"]) and "ana" not in str(ctx["context"])
+    same = ctx["context"]["provider:projects-open-issues"][0]["value"]
+    good = {"kind": "bug", "priority": "medium", "duplicates": [same], "why": "WEB-1 is the same slow page."}
+    # naming an open issue as the same without listing it, or an issue that is not there, is refused with the reason
+    assert refused(lambda: firm.engine.complete(agent, item, {**good, "duplicates": []})) == [
+        f"why names WEB-1, but duplicates does not list it: put {same} in duplicates if it is the same as this issue, "
+        f"or take WEB-1 out of why"]
+    assert refused(lambda: firm.engine.complete(agent, item, {**good, "why": "Like WEB-1 and WEB-40."})) == [
+        "why names WEB-40, which is not an open issue of the project: name only issues in the list you were given"]
+    firm.engine.complete(agent, item, good)
+    assert firm.engine.run(run["id"])["ctx"]["suggest"]["duplicates"] == [same]
+
+
+def test_the_breakdown_is_given_the_epic_s_words_and_refused_a_story_that_is_the_epic_itself(firm):
+    lee = firm.member("lee")
+    agent = assistant(firm)
+    web = project(firm, lee, "WEB")
+    epic = issue(firm, lee, web, "New checkout", kind="Epic", reporter="kim", description="Guests can pay.")
+    run = start(firm, lee, "projects-breakdown", epic)
+    item = item_for(firm, firm.engine.run(run["id"]), "draft")
+    ctx = firm.engine.context(agent, item)
+    assert ctx["context"] == {"provider:projects-issue": [
+        {"key": "WEB-1", "kind": "Epic", "title": "New checkout", "description": "Guests can pay."}]}
+    assert refused(lambda: firm.engine.complete(agent, item, {"stories": ["New checkout | 5 | all of it"]})) == [
+        "'New checkout' is the epic's own title: a story is a part of it"]
+    assert refused(lambda: firm.engine.complete(agent, item, {"stories": ["Pay as a guest | 3 | a", "pay as a guest | 2 | b"]})) \
+        == ["'pay as a guest' is given twice"]
+    firm.engine.complete(agent, item, {"stories": ["Pay as a guest | 3 | Guests can pay."]})
+    assert [r["title"] for r in firm.read_record(lee, epic)["breakdown"]] == ["Pay as a guest"]
+
+
+def test_a_project_agent_is_not_told_the_practice_s_trade_rules_and_the_module_has_no_trade_words(firm):
+    """A clinic's "no clinical advice" rule once came out in an epic's breakdown note: project skills opt out of the
+    practice's agent rules, and nothing of the module names a trade."""
+    from nova import models
+    lee = firm.member("lee")
+    agent = assistant(firm)
+    web = project(firm, lee, "WEB")
+    epic = issue(firm, lee, web, "New checkout", kind="Epic")
+    run = start(firm, lee, "projects-breakdown", epic)
+    ctx = firm.engine.context(agent, item_for(firm, firm.engine.run(run["id"]), "draft"))
+    assert ctx["skill"]["practice_rules"] is False
+    rule = "You do not diagnose, prescribe, or give clinical advice: a question that needs clinical judgement is escalated."
+    system, _ = models.build_prompt({"name": "A"}, ctx, "Harbourview", [rule])
+    assert "clinical" not in system and "diagnose" not in system
+    other = {**ctx, "skill": {k: v for k, v in ctx["skill"].items() if k != "practice_rules"}}  # a skill that says nothing
+    assert rule in models.build_prompt({"name": "A"}, other, "Harbourview", [rule])[0]
+    trade = re.compile(r"\b(clinic\w*|patients?|physicians?|diagnos\w*|prescri\w*|medic\w*|invoices?|ledgers?|"
+                       r"bookkeep\w*|tax(?:es)?)\b", re.I)
+    found = [f"{p.relative_to(ROOT)}: {m.group(0)}" for p in sorted((ROOT / "modules" / "projects").rglob("*"))
+             if p.is_file() and p.suffix in (".toml", ".py") for m in trade.finditer(p.read_text())]
+    assert found == [], "a trade's words in the projects module"
+
+
+def test_a_sprint_summary_is_given_each_issue_s_state_as_it_was_when_the_sprint_was_completed(firm):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    assistant(firm)
+    web = project(firm, lee, "WEB")
+    one, two = sprint(firm, lee, web, "Sprint 1"), sprint(firm, lee, web, "Sprint 2")
+    done = issue(firm, lee, web, "Alpha", sprint={"reference": one}, assignee="kim")
+    dropped = issue(firm, lee, web, "Beta", sprint={"reference": one})
+    carried = issue(firm, lee, web, "Gamma", sprint={"reference": one})
+    do(firm, kim, done, "begin", "started")
+    do(firm, kim, done, "work", "finished", note="Done")
+    do(firm, lee, dropped, "begin", "dropped", reason="Not needed")
+    sprint_work(firm, lee, one, "start", "started")
+    sprint_work(firm, lee, one, "complete", "completed", carry_to=two)
+    (run,) = [r for r in firm.engine.runs(record=one) if r["workflow_id"] == "projects-sprint-summary"]
+    run_all_local(firm, log=quiet)
+    summary = firm.engine.run(run["id"])["ctx"]["draft"]["summary"]
+    assert "1 of 3 issues were done" in summary and "Won't do: WEB-2" in summary
+    assert "WEB-3: Carried over to Sprint 2 when the sprint was completed" in summary
+    # the carried issue moves on, and is done there: a summary drafted again says what was true when it was completed
+    sprint_work(firm, lee, two, "start", "started")
+    do(firm, lee, carried, "begin", "started", assignee="kim")
+    do(firm, kim, carried, "work", "finished", note="Done")
+    firm.update_record(lee, carried, {"sprint": None})
+    run_two = start(firm, lee, "projects-sprint-summary", one)
+    ctx = firm.engine.context(firm.member("assist"), item_for(firm, firm.engine.run(run_two["id"]), "draft"))
+    states = {i["key"]: i["state"] for i in ctx["context"]["provider:projects-sprint-issues"]}
+    assert states == {"WEB-1": "Done", "WEB-2": "Won't do",
+                      "WEB-3": "Carried over to Sprint 2 when the sprint was completed"}
+    # and with none chosen, the backlog
+    sprint_work(firm, lee, two, "complete", "completed")
+    three = sprint(firm, lee, web, "Sprint 3")
+    issue(firm, lee, web, "Delta", sprint={"reference": three})
+    sprint_work(firm, lee, three, "start", "started")
+    sprint_work(firm, lee, three, "complete", "completed")
+    (run3,) = [r for r in firm.engine.runs(record=three) if r["workflow_id"] == "projects-sprint-summary"]
+    ctx = firm.engine.context(firm.member("assist"), item_for(firm, firm.engine.run(run3["id"]), "draft"))
+    assert [i["state"] for i in ctx["context"]["provider:projects-sprint-issues"]] == [
+        "Carried over to the backlog when the sprint was completed"]
 
 
 def test_an_agent_can_be_picked_as_the_assignee_and_does_the_work_in_progress(firm):

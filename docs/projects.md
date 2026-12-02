@@ -89,9 +89,13 @@ backlog) and moves them there in the same step; the issues that are done or won'
 velocity and its summary count them. A completed sprint is **archived** by hand once it is read, which takes it out of
 the backlog's sections.
 
+Completing a sprint also keeps where the unfinished issues went (`carried_to`, empty for the backlog).
+
 If an agent can draft it (`project-assistant` with `projects-sprint-summary`), completing a sprint also asks for a
 summary (`projects-sprint-summary`): the agent drafts it from the sprint's issues and says what was carried over; the
-lead reads it, changes it and keeps it, and it is written on the sprint. Without such an agent nothing is asked.
+lead reads it, changes it and keeps it, and it is written on the sprint. Without such an agent nothing is asked. The
+agent is given each issue's state in words, as it was when the sprint was completed: **Done**, **Won't do** (dropped on
+purpose, not left undone), or **Carried over to Sprint 2** (or the backlog), which stays true after the issue moves on.
 
 An issue's **place** (Place, not shown on its form) is kept by dragging. A new issue comes last.
 
@@ -124,15 +128,19 @@ Every agent draft is a person's to accept; an agent decides nothing and signs no
 
 | Work | How it goes |
 |---|---|
-| **Triage** (`projects-triage`) | A project with Triage on: each new issue is read by an agent (`project-assistant`), which suggests its kind, priority, component and the open issues it may repeat. The project lead accepts it, or changes the priority or the component, and an edge writes them on the issue with the agent's note (Triage). The kind is advice: a lead changes an issue's kind by hand. A project that did not turn triage on, or a practice with no such agent, is not triaged. |
-| **Epic breakdown** (`projects-breakdown`) | A lead starts it on an epic. The agent drafts the stories as rows in the epic's Draft stories (one line each: Title \| points \| what it is). The lead keeps, changes or drops rows on the epic's page, then approves: a story is made under the epic, in its project, for each row left. Or drops them all. |
-| **Release notes** (`projects-release-notes`) | A lead starts it on a release that is not released. The agent drafts the notes from the issues that name it (New, Fixed, Still open); the lead reads and keeps them in the release's Notes. Signing the release is a separate move. |
+| **Triage** (`projects-triage`) | A project with Triage on: each new issue is read by an agent (`project-assistant`), which suggests its kind, priority, component and the open issues it may repeat. The project lead accepts it, or changes the priority or the component, and an edge writes them on the issue with the agent's note (Triage). The kind is advice: a lead changes an issue's kind by hand. A project that did not turn triage on, or a practice with no such agent, is not triaged. The agent is given the issue's key, kind, title and description (`projects-issue`), never who raised it or who has it, and a guide to what each priority means (most are medium). Its answer is checked: a key in its *why* must be an open issue of the project, and one it names as the same must also be in *duplicates*; if not, the answer is refused with the reason and it tries once more. |
+| **Epic breakdown** (`projects-breakdown`) | A lead starts it on an epic. The agent is given the epic's key, title and description only, and told to stay within them (no places, vendors, people or work the epic does not name). It drafts the stories as rows in the epic's Draft stories (one line each: Title \| points \| what it is); a story that is the epic's own title, or given twice, is refused. The lead keeps, changes or drops rows on the epic's page, then approves: a story is made under the epic, in its project, for each row left. Or drops them all. |
+| **Release notes** (`projects-release-notes`) | A lead starts it on a release that is not released. **Nova groups the issues that name it**, from their own states: done stories, tasks, subtasks and epics under **New**, done bugs under **Fixed**, and everything not done under **Still open** (with its state); a section with nothing in it is left out, and an issue closed as won't do is in none. The agent writes only a line (`KEY \| what it did`) for each done issue, which Nova puts under its heading (the issue's title where it wrote none, and a line for an issue that is not a done issue of the release is refused). The lead reads and keeps the notes in the release's Notes. Signing the release is a separate move. |
 | **An issue assigned to an agent** | The agent (a `project-member` with the `projects-work` skill) does the In progress work: its answer is that it finished and what it did. If it needs a person (a decision, a conversation), it gives the work back and the lead is asked (`people_role`). To do, Stop progress and Won't do stay with people. |
 | **In review** | Always a person's: the work is `persons_only`, the picker lists people only, and an agent picked for it is refused. |
 
 An agent is picked as an assignee wherever the issue's Assignee is edited (it says `agents = true`) or named in the
 answer that starts the work (the answer is checked as any holder of the role). Today the dialog's own list of people
 does not offer agents (a core gap: a work field's `agents` is not read); so an agent is named on the issue's form first.
+
+The module's skills say `practice_rules = false`: a practice's own rules for its agents (`agent_rules`, written for its
+trade, such as a clinic's "no clinical advice") are not said to them, so no trade's words turn up in notes about project
+work.
 
 The demo makes two agents with no model of their own (the hub's default, a local model), sponsored by a policy owner:
 `projects-assistant` (`project-assistant`) and `projects-agent` (`project-member`), the narrowest roles that do the
