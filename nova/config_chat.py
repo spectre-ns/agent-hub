@@ -387,9 +387,14 @@ class ConfigChat:
                                 "summary": {"type": "string", "maxLength": 600,
                                             "description": "what the change does, in one or two plain sentences"},
                                 "edits": {"type": "array", "maxItems": 30,
-                                          "items": _obj({"old": {"type": "string", "maxLength": 20000},
-                                                         "new": {"type": "string", "maxLength": 20000}}, ["old"]),
-                                          "description": "replacements in the text you read, applied in order"},
+                                          "items": _obj({"old": {"type": "string", "maxLength": 20000,
+                                                                 "description": "text copied exactly from read_definition, "
+                                                                                "occurring once; leave it out to add new "
+                                                                                "at the end of the text"},
+                                                         "new": {"type": "string", "maxLength": 20000}}, []),
+                                          "description": "changes to the text you read, applied in order: {old, new} "
+                                                         "replaces old by new; {new} alone adds new at the end (for "
+                                                         "another [[field]], [[state]] or [[edge]] table)"},
                                 "source": {"type": "string", "maxLength": MAX_SOURCE,
                                            "description": "the whole text of a new definition (or, for agent_profile, "
                                                           "JSON of the keys to change)"}},

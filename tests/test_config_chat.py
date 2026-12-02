@@ -508,3 +508,10 @@ def test_the_hint_for_an_edit_that_does_not_match_names_the_nearest_line(team):
                                                      "edits": [{"old": 'extends = "Isue"\n', "new": "x"}]}))
     (tool,) = [m for m in chat.messages(person, cid) if m["role"] == "tool"]
     assert 'extends = "Issue"' in tool["body"]
+
+
+def test_an_edit_with_only_new_adds_a_table_at_the_end(team):
+    chat, person, cid = _talk(team, "sophie", _draft({"what": "type", "target": "Bug", "summary": "x", "edits": [
+        {"new": '[[field]]\nname = "regression"\nlabel = "Regression"\ntype = "boolean"\n'}]}))
+    (part,) = _parts(chat, person, cid)
+    assert part["state"] == "drafted" and part["diff"].rstrip().endswith('+type = "boolean"')
