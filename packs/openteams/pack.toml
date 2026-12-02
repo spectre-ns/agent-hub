@@ -19,6 +19,11 @@ modules = ["projects", "wiki", "dms", "crm"]
 id = "openteams"
 name = "OpenTeams"
 timezone = "America/Toronto"
+# The base's placeholder organisation is in Ontario and keeps its data in Canada; nothing has been checked of
+# OpenTeams, so this overlay names no jurisdiction and no residency (blank, so the sidebar says nothing of where the
+# data stays).
+jurisdiction = ""
+data_residency = ""
 
 # The relationships module reads these for an enquiry: the services one may be about, and what a won enquiry opens (a
 # client of the organisation, named for whoever asked).

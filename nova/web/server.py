@@ -991,9 +991,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             parts.append('<div class="sec">Saved filters</div>')
             parts += [f'<a class="nav" href="{e(k["href"])}"><svg viewBox="0 0 24 24" aria-hidden="true">'
                       f'{ICONS["records"]}</svg>{e(k["name"])}</a>' for k in kept]
+        legal = " · ".join(x for x in (p.get("privacy_law"), self._residency_line(p)) if x)
         parts += ['</nav>',  # set up and audit live in the practice menu, top left (and /settings)
-                  f'<p class="legal">{e(p.get("privacy_law", ""))}{" · " if p.get("privacy_law") else ""}'
-                  f'{e(self._residency_line(p))}</p></aside>']
+                  f'<p class="legal">{e(legal)}</p></aside>' if legal else '</aside>']
         return "".join(parts)
 
     def _read_off_premises(self) -> list[str]:
@@ -1035,11 +1035,14 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                                                                      "never a file, which is read here)")]
 
     def _residency_line(self, p: dict) -> str:
-        where = p.get("data_residency") or "the practice"
+        """The sidebar's small line on where the data is. A practice whose pack names no ``data_residency`` makes no
+        claim about it: nothing is said unless a model off the premises works on its values."""
+        where = p.get("data_residency")
         away = self._read_off_premises()
         if not away:
-            return f"data stays in {where}"
-        return f"data is kept in {where}; some values are worked on by " + "; ".join(away)
+            return f"data stays in {where}" if where else ""
+        worked = "some values are worked on by " + "; ".join(away)
+        return f"data is kept in {where}; {worked}" if where else worked
 
     def _may_read(self, me, rtype) -> bool:
         try:

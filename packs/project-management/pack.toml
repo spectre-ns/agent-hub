@@ -30,7 +30,6 @@ jurisdiction = "Ontario, Canada"
 data_residency = "Canada"
 timezone = "America/Toronto"
 escalation_role = "director"
-shortcuts = ["Client"]
 
 [subject]
 type = "Client"

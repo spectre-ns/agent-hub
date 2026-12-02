@@ -16,6 +16,7 @@ from conftest import item_for, quiet, snapshot_hub
 from nova import pack as packmod
 from nova.agents.runner import run_all_local
 from nova.hub import Denied, Invalid
+from nova.web.server import App
 
 ROOT = Path(__file__).parent.parent
 BASE, OVERLAY = "project-management", "openteams"
@@ -126,6 +127,34 @@ def test_the_overlay_says_nothing_but_its_name_of_the_company():
     text = " ".join((p.read_text() for p in (ROOT / "packs" / OVERLAY).rglob("*") if p.is_file())).lower()
     for word in ("collab", "competitor", "worse", "unlike", "instead of", "replace openteams", "problem with"):
         assert word not in text, word
+
+
+def test_the_overlay_makes_no_claim_about_where_its_data_stays(team, shop):
+    """Nothing has been checked of the company's data, so its sidebar and settings name no jurisdiction and no
+    residency; the base pack's placeholder organisation keeps its own."""
+    p = packmod.load(str(ROOT / "packs" / OVERLAY)).practice
+    assert not p.get("data_residency") and not p.get("jurisdiction")
+    app = App(team, dev=False)
+    req = {"me": team.member("jacob"), "query": {}, "path": "/"}
+    side = app._sidebar(req, req["me"])
+    assert "data stays" not in side and "data is kept" not in side and "Canada" not in side and 'class="legal"' not in side
+    assert app._residency_line(team.practice) == ""
+    page = str(app.page_practice({**req, "me": team.member("sophie"), "path": "/settings/practice"}))
+    assert "Ontario" not in page and "Data stays in" not in page and "Data is kept in" not in page
+    assert "Jurisdiction" not in page and "Canada</td>" not in page  # (the time zone list has its own Canada/ zones)
+    base = App(shop, dev=False)
+    assert "data stays in Canada" in base._sidebar({"path": "/", "query": {}}, shop.member("ava"))
+
+
+def test_the_subject_is_listed_once_in_the_sidebar(team, shop):
+    """The clients are the pack's subject: its own entry, and no second one for the Client record type."""
+    import re
+    for hub in (team, shop):
+        app = App(hub, dev=False)
+        me = hub.member("sophie" if hub is team else "ava")
+        side = app._sidebar({"path": "/", "query": {}}, me)
+        assert len(re.findall(r">Clients(?:<|\b)", side)) == 1, hub.pack.name
+        assert 'href="/records/Client"' not in side and 'href="/clients"' in side
 
 
 def test_its_demo_makes_three_projects_one_of_them_private_with_epics_stories_bugs_and_a_sprint(team):
