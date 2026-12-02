@@ -496,6 +496,13 @@ class RecordPages:
             and rtype in hub.engine.start_on(wf) and hub.can(me, "starter", f"workflow:{wf.id}")
             and not hub.engine.start_over_refusal(wf, ref) and not hub.engine.where_refusal(wf, ref))
 
+    def key_tag_of(self, rec: dict | None, text: str = "", *, seen: bool = False) -> str:
+        """A record's key, muted, to go before its name wherever a page lists records related to the one it shows
+        (its children, what links to it, what was made from it): ``CatalogMixin.key_shown`` says which key, or none
+        (a type that keys none, a record a restriction withholds, a name that already begins with it)."""
+        key = self.hub.key_shown(rec, seen=seen)
+        return f'<span class="key">{e(key)}</span> ' if key and not text.startswith(key) else ""
+
     def record_link(self, ref: str) -> str:
         t, _, rid = ref.partition("/")
         if t in self.hub.member_types():
@@ -506,7 +513,8 @@ class RecordPages:
             return f'<span class="muted">{e(rt.label)} you may not open</span>'
         rec = self.hub.records.read(t, rid) if self.hub.record_type(t) else None
         if rec:  # named by its title; the field's label says what it is
-            return f'<a href="{e(self.record_href(ref))}">{e(self.hub.short_title(rec))}</a>'
+            name = self.hub.short_title(rec)
+            return f'{self.key_tag_of(rec, name)}<a href="{e(self.record_href(ref))}">{e(name)}</a>'
         return f'<a href="{e(self.record_href(ref))}">{e(rt.label if rt else ref)}</a>'
 
     def _ref_text_html(self, ref: str) -> str:
@@ -2128,7 +2136,8 @@ class RecordPages:
                         f'</span></td></tr>')
             look = (f'<details class="peek"><summary><span class="visually-hidden">Read this {e(lower)} here'
                     f'</span></summary>{self.record_words_html(r)}</details>' if peek else "")
-            return (f'<tr><td class="t"><a href="{e(self.record_href(ref))}">{keep_dates(self.hub.title(r, seen=True))}</a>{look}</td>'
+            name = self.hub.title(r, seen=True)
+            return (f'<tr><td class="t">{self.key_tag_of(r, name, seen=True)}<a href="{e(self.record_href(ref))}">{keep_dates(name)}</a>{look}</td>'
                     f'<td class="muted nowrap">{e(self._day(schema.record_date(rt, r)) if rt.date else "")}</td>'
                     f'<td>{self._status_of(rt, r)}</td><td>{self._flag_of(rt, r)}</td></tr>')
         return ('<div class="tablewrap"><table class="parts"><tr><th>' + e(rt.label) + '</th><th>Date</th>'
@@ -2358,7 +2367,7 @@ class RecordPages:
         up = (self.owner_crumbs(me, ort, o) or []) if ort and ort.part_of else []
         up = up[:-1] if up else []
         href = self.record_href(owner)
-        return [*up, (href, self.hub.short_title(o)), (f"{href}#part-{rt.id}", rt.plural), (None, self.hub.short_title(rec))]
+        return [*up, (href, self.hub.labelled(o, short=True)), (f"{href}#part-{rt.id}", rt.plural), (None, self.hub.short_title(rec))]
 
     def owner_banner(self, me, owner: str) -> str:
         t = owner.split("/", 1)[0]
@@ -2634,14 +2643,17 @@ class RecordPages:
                 main.append(self.office_comments_html(me, rt, rec))
             if rt.parent and not editing:
                 kids = hub.children(me, ref)
-                add = "".join(  # each kind of the tree that may sit under this one (a leaf under a branch)
-                    f' <a class="btn secondary" href="/records/{e(t)}/new?parent={e(urllib.parse.quote(ref))}" data-modal>'
-                    f'Add {e(a_an(self._lower(hub.record_type(t).label)))} under this one</a>'
-                    for t in hub.tree_types(rtype) if not hub.record_type(t).abstract and self._may_create(me, t)
-                    and any(rt.is_a(x) for x in hub.record_type(t).field(hub.record_type(t).parent)["target"]))
-                main.append(f"<section class='children'><h2>Under this {e(self._lower(rt.label))}{add}</h2>" + (
+                first = list(rt.doc.get("adds") or [])  # the kinds its type puts first, in its order; the rest by label
+                kinds = sorted((t for t in hub.tree_types(rtype) if not hub.record_type(t).abstract and self._may_create(me, t)
+                                and any(rt.is_a(x) for x in hub.record_type(t).field(hub.record_type(t).parent)["target"])),
+                               key=lambda t: (first.index(t) if t in first else len(first), hub.record_type(t).label))
+                add = ('<div class="filters child-add">' + "".join(  # each kind of the tree that may sit under this one
+                    f'<a class="btn secondary" href="/records/{e(t)}/new?parent={e(urllib.parse.quote(ref))}" data-modal>'
+                    f'Add {e(a_an(self._lower(hub.record_type(t).label)))} under this one</a>' for t in kinds)
+                       + "</div>") if kinds else ""
+                main.append(f"<section class='children'><h2>Under this {e(self._lower(rt.label))}</h2>{add}" + (
                     "<ul class='plain'>" + "".join(
-                        f'<li><a href="{e(self.record_href(f"{k["resourceType"]}/{k["id"]}"))}">{e(hub.title(k))}</a>'
+                        f'<li>{self.key_tag_of(k, hub.title(k))}<a href="{e(self.record_href(f"{k["resourceType"]}/{k["id"]}"))}">{e(hub.title(k))}</a>'
                         f'{self._kind_badge(rtype, k)}</li>'
                         for k in kids) + "</ul>" if kids else "<p class='muted'>Nothing yet.</p>") + "</section>")
             if not editing:  # what is part of it, then what links to it
@@ -2712,7 +2724,7 @@ class RecordPages:
             body = refused + self._page_body(req, rt, shown if editing else lp.get("rec", rec), main, prose, st, tab,
                                              editing, url, ver, moves_html, lp.get("edit") or edit_btn, auto, sigs,
                                              cur, may_write, live=lp, work=work)
-            above = [(self.record_href(f"{a['resourceType']}/{a['id']}"), hub.short_title(a)) for a in hub.ancestors(me, ref)]
+            above = [(self.record_href(f"{a['resourceType']}/{a['id']}"), hub.labelled(a, short=True)) for a in hub.ancestors(me, ref)]
             return self.layout(req, hub.short_title(rec), body, heading=not editing,
                                crumbs=part_crumbs or [("/records", "Records"), (f"/records/{rtype}", rt.plural), *above,
                                                       (None, hub.short_title(rec))], subnav=nav, above=banner,
@@ -2742,7 +2754,7 @@ class RecordPages:
         body = ((work if not editing else "")
                 + f'<div class="issue{" wide" if tab in of_views else ""}"><div>{"".join(main)}</div><aside class="issue-side">{"".join(side)}'
                 f'</aside></div>')
-        above = [(self.record_href(f"{a['resourceType']}/{a['id']}"), hub.short_title(a)) for a in hub.ancestors(me, ref)]
+        above = [(self.record_href(f"{a['resourceType']}/{a['id']}"), hub.labelled(a, short=True)) for a in hub.ancestors(me, ref)]
         return self.layout(req, title, body, crumbs=part_crumbs or [("/records", "Records"), (f"/records/{rtype}", rt.plural),
                                                                     *above, (None, title)], subnav=nav,
                            actions=edit_btn, above=banner, status=status if not editing else "")
@@ -2823,7 +2835,7 @@ class RecordPages:
 
         def a(r, cls=""):
             here = ' aria-current="page"' if link(r) == ref else ""
-            return (f'<a class="{cls}" href="{e(self.record_href(link(r)))}"{here}>{e(hub.title(r))}'
+            return (f'<a class="{cls}" href="{e(self.record_href(link(r)))}"{here}>{self.key_tag_of(r, hub.title(r))}{e(hub.title(r))}'
                     f'{self._kind_badge(rtype, r)}</a>')
         tops = "".join(f'<li>{a(r, "top")}</li>' for r in nav["tops"]) or '<li class="muted">None yet</li>'
         top = next((r for r in nav["tops"] if link(r) == nav["top"]), None)
@@ -2992,7 +3004,7 @@ class RecordPages:
             for r in recs:
                 key = f"{t}/{r['id']}"
                 if key != ref and key not in taken:
-                    out.append((key, f"{ort.label}: {hub.title(r)}"))
+                    out.append((key, f"{ort.label}: {hub.labelled(r)}"))
         return out[:PICK * 2]
 
     def page_link(self, req, rtype, rid, kept: dict | None = None, error: Exception | None = None):

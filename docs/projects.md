@@ -121,7 +121,8 @@ An issue's **place** (Place, not shown on its form) is kept by dragging. A new i
   parent on them first"). The same holds for a sprint, component or release moved to another project while issues
   name it.
 - Wherever issues are listed (a card on a board, a backlog or tree row, a table, a picker such as Parent) each one is named
-  by its key before its title: `WEB-3 Guest checkout`. A tree names a row once, and the By status charts of an epic and a
+  by its key before its title: `WEB-3 Guest checkout`. So is each issue a page lists beside the one it shows: under an epic
+  or a story (Under this epic), in Linked here and the Linked tab, in the breadcrumb above it, and in what was made from it. The Add buttons under an epic, story, bug or task sit in a row below that heading, the usual child first (on an epic: story, task, bug, subtask; on a story or task: subtask), by each type's `adds`. A tree names a row once, and the By status charts of an epic and a
   release name the states as the workflow does (In progress, not in-progress).
 - `projects-sprint` (a tab on a sprint): its issues by status, a row for each assignee, in the same order, with how many
   are left and how many points.

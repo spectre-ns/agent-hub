@@ -593,7 +593,7 @@ KEYS = {
          "field", "lifecycle", "summary", "signature", "abstract", "extends", "base", "title", "short_title", "screen", "parent",
          "part_of", "slug", "link", "key",
          "navigator", "layout", "standard", "consent", "booking", "workflow", "unique", "number", "reverses", "covers",
-         "period", "closing", "check", "contact", "followers"},
+         "period", "closing", "check", "contact", "followers", "adds"},
     "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "choices_from", "labels",
               "tones", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
@@ -1454,6 +1454,10 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
         problems += _check_contact(rt, doc["contact"])
     if doc.get("followers") is not None:
         problems += _check_followers(rt, doc["followers"])
+    adds = doc.get("adds")
+    if adds is not None and not (isinstance(adds, list) and all(isinstance(x, str) and x for x in adds)):
+        problems.append('adds: a list of record type ids, as in adds = ["Page", "Procedure"]: the kinds its page offers '
+                        'to add under a record first, in this order')
     if doc.get("booking") is not None:
         problems += _check_booking(rt, doc["booking"])
     if doc.get("workflow") is not None:

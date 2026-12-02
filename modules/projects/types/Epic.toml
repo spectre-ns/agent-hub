@@ -3,6 +3,7 @@ id = "Epic"
 extends = "Issue"
 label = "Epic"
 plural = "Epics"
+adds = ["Story", "ProjectTask", "Bug", "Subtask"]   # the kinds its page offers to add under it, usual first
 summary = "A large piece of work that stories and tasks are part of."
 
 # the roadmap draws an epic from the day it starts to its due date
