@@ -374,8 +374,9 @@ def apply_ops(kind: str, text: str, ops: list, notes: list | None = None) -> str
                           + (f": use {_INSTEAD[(kind, name)]}" if (kind, name) in _INSTEAD else
                              ": use edits or source" if kind in ("view", "skill", "block") and name != "set_key" else ""))
         op = {**op, "_gave": [k for k in op if k != "op"]}
-        if name in _FIELD_OPS and not op.get("name"):   # said as id, or only by its label: the name is the label's words
-            said = op.get("id") or op.get("label") or op.get("field")
+        if name in _FIELD_OPS and not (isinstance(op.get("name"), str) and NAME.match(op["name"])):
+            # said as id, with spaces, or only by its label: the name is its words in snake case
+            said = op.get("name") or op.get("id") or op.get("label") or op.get("field")
             if isinstance(said, str) and said.strip():
                 op = {**op, "name": re.sub(r"[^a-z0-9]+", "_", said.strip().lower()).strip("_")}
                 op.pop("id", None)

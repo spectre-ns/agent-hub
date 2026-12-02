@@ -759,6 +759,8 @@ def test_a_field_op_named_by_id_or_only_by_its_label_gets_the_labels_words_as_it
                                              {"op": "add_field", "id": "found_in", "type": "text"}])
     names = [f["name"] for f in tomllib_loads(new)["field"]]
     assert names == ["affected_version", "found_in"]
+    spaced = config_ops.apply_ops("type", bug, [{"op": "add_field", "name": "Affected version", "type": "text"}])
+    assert tomllib_loads(spaced)["field"][0]["name"] == "affected_version"
     with pytest.raises(config_ops.OpError, match=r"name is a short id .* not None \(you gave: label2\)"):
         config_ops.apply_ops("type", bug, [{"op": "add_field", "label2": "x"}])
 
