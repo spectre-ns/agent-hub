@@ -31,7 +31,7 @@ from .. import schema
 from .. import workflows as wfmod
 from ..backends import engines
 from ..sandbox import ALLOWED_IMPORTS, TIMEOUT as SANDBOX_TIMEOUT
-from ..hub import Denied, Duplicate, HubError, Invalid, NotFound, member_ref
+from ..hub import Denied, Duplicate, HubError, Invalid, NotFound, ProviderMissing, member_ref
 from ..models import default_model
 from ..store import Transient
 
@@ -2142,7 +2142,10 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         ok, why = eng.eligibility(me, item)
         if not ok:
             return f'<div class="error">You cannot take this: {e(self.holder_refusal(me, item, why))}</div>'
-        ctx = eng.context(me, iid)
+        try:
+            ctx = eng.context(me, iid)
+        except ProviderMissing as exc:  # its module is not running: the record's page still opens, and says why
+            return f'<div class="flash error" role="alert"><p>This step cannot be shown: {e(str(exc))}.</p></div>'
         st = ctx["step"]
         parts = []
         run = self.hub.engine.run(item["run_id"])
