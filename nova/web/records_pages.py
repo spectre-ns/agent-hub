@@ -2857,7 +2857,8 @@ class RecordPages:
 
         def a(r, cls=""):
             here = ' aria-current="page"' if link(r) == ref else ""
-            return (f'<a class="{cls}" href="{e(self.record_href(link(r)))}"{here}>{self.key_tag_of(r, hub.title(r))}{e(hub.title(r))}'
+            key = "" if cls == "top" else self.key_tag_of(r, hub.title(r))  # a space is named, not keyed: its key is no help in a list of spaces
+            return (f'<a class="{cls}" href="{e(self.record_href(link(r)))}"{here}>{key}{e(hub.title(r))}'
                     f'{self._kind_badge(rtype, r)}</a>')
         tops = "".join(f'<li>{a(r, "top")}</li>' for r in nav["tops"]) or '<li class="muted">None yet</li>'
         top = next((r for r in nav["tops"] if link(r) == nav["top"]), None)
