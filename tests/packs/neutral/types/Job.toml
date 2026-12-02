@@ -30,6 +30,12 @@ label = "Asked on"
 type = "date"
 
 [[field]]
+name = "asked_for"
+label = "Asked for online"
+type = "choice"
+choices = ["haul-out", "antifoul", "engine"]
+
+[[field]]
 name = "stage"
 label = "Stage"
 type = "choice"

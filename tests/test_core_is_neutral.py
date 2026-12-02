@@ -325,6 +325,73 @@ def test_every_page_of_a_practice_that_is_none_of_ours_says_nothing_of_ours(yard
     assert stale == [], f"no page says these any more; take them out of [rendered]: {stale}"
 
 
+def portal_walk(hub) -> list[tuple[str, int, str]]:
+    """A berth holder at the yard's portal, as a browser: every page signed out, a sign-in (the berth, and the code
+    the hub would send), every page signed in, one request made and its answer read. (what, status, page)."""
+    import urllib.parse
+    from nova.web.portal_app import LocalClient, PortalApp
+    from nova.web.server import App
+    token = hub.issue_token(hub.member("una"), "dock-portal", "portal process", scope="portal")
+    app = PortalApp(LocalClient(App(hub, dev=True), token), dev=True)
+    jar, seen = {}, []
+
+    def go(method, path, form=None):
+        headers = {"host": "127.0.0.1:8210", "x-nova-client": "10.0.9.1",
+                   "cookie": "; ".join(f"{k}={v}" for k, v in jar.items())}
+        status, h, body = app.handle(method, path, headers, urllib.parse.urlencode(form or {}).encode())
+        got = h.get("Set-Cookie")
+        for c in (got if isinstance(got, list) else [got] if got else []):
+            name, _, rest = c.partition("=")
+            jar.pop(name, None) if "Max-Age=0" in c else jar.__setitem__(name, rest.split(";")[0])
+        seen.append((f"{method} {path}", status, body.decode("utf-8", "replace")))
+        return status, h, seen[-1][2]
+
+    def field(page, name):
+        return re.search(rf'name="{name}" value="([^"]+)"', page).group(1)
+
+    for path in ("/", "/sign-in", "/new", "/code", "/me", "/book/ask-for-work", "/book/no-such-kind", "/nowhere"):
+        go("GET", path)
+    go("POST", "/sign-in", {"identifier": ""})                 # nothing typed: the form again, saying so
+    go("POST", "/sign-in", {"identifier": "Z99"})              # nobody's berth: the same answer as anybody's
+    jar.clear()
+    _, h, _ = go("POST", "/sign-in", {"identifier": "c14"})
+    code = urllib.parse.parse_qs(urllib.parse.urlsplit(h["Location"]).query)["dev"][0]
+    go("GET", h["Location"])
+    go("POST", "/code", {"code": "000000"})                    # a wrong code
+    go("POST", "/code", {"code": code})
+    _, _, page = go("GET", "/me")
+    _, _, page = go("GET", "/book/ask-for-work")
+    form = {"_form": field(page, "_form"), "_submit": field(page, "_submit")}
+    go("POST", "/book/ask-for-work", {**form, "job": "repaint"})    # not one of the answers offered
+    _, h, _ = go("POST", "/book/ask-for-work", {**form, "job": "antifoul"})
+    go("GET", h.get("Location") or "/me")
+    go("GET", "/me")
+    go("GET", "/cancel")
+    go("POST", "/sign-out", {"_form": form["_form"]})
+    return seen
+
+
+def test_the_portal_of_a_practice_that_is_none_of_ours_says_nothing_of_ours(yard):
+    """The boatyard's portal, signed out and signed in: no page says a word of another practice, and none fails."""
+    hub, _ids = yard
+    own = set(_words_of(hub.pack))
+    banned = frozenset(w for w in vocabulary() if w not in own and w not in allowances()["generic"])
+    seen = portal_walk(hub)
+    failed = [f"{status} {what}" for what, status, _ in seen if status >= 500]
+    assert failed == [] and len(seen) > 20, failed
+    leaks = {}
+    for what, _status, page in seen:
+        for w in said_in(_visible(page.encode()), banned):
+            if w not in allowances().get("portal", {}):
+                leaks.setdefault(w, what)
+    vocab = vocabulary()
+    assert leaks == {}, "\n".join(["the boatyard's portal says a word of another practice:",
+                                   *(f"{w!r} ({vocab[w]}) on {where}" for w, where in sorted(leaks.items()))])
+    shown = {w for _what, _status, page in seen for w in said_in(_visible(page.encode()), banned)}
+    stale = sorted(set(allowances().get("portal", {})) - shown)
+    assert stale == [], f"the portal says these no more; take them out of [portal]: {stale}"
+
+
 def test_every_route_skipped_is_a_route():
     from nova.web.server import App
 

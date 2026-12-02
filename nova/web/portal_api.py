@@ -105,7 +105,9 @@ def op_config(p: Portal, data: dict) -> dict:
 
 
 def op_sign_in(p: Portal, data: dict) -> dict:
-    return p.begin_sign_in(_s(data, "born"), _s(data, "identifier"), client=_s(data, "client") or None)
+    given = data.get("checks") if isinstance(data.get("checks"), dict) else {}
+    given = {str(k)[:64]: str(v)[:200] for k, v in list(given.items())[:8]}
+    return p.begin_sign_in(_s(data, "identifier"), given, client=_s(data, "client") or None)
 
 
 def op_code(p: Portal, data: dict) -> dict:

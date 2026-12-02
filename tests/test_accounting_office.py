@@ -2195,7 +2195,7 @@ def _client_session(firm, cref, client="10.7.0.1"):
     from nova.portal import Portal
     p = Portal(firm, dev=True)
     rec = firm.records.read(*cref.split("/"))
-    got = p.begin_sign_in(rec["birth_date"], rec["client_number"], client=client)
+    got = p.begin_sign_in(rec["client_number"], {"birth_date": rec["birth_date"]}, client=client)
     sid = p.finish_sign_in(got["challenge"], got["dev_code"], client=client)
     return sid, p.session(sid)["form"]
 
@@ -2263,7 +2263,7 @@ def _browser_signs_in(firm, b, cref):
     import urllib.parse
     rec = firm.records.read(*cref.split("/"))
     y, m, d = rec["birth_date"].split("-")
-    status, h, _ = b.go("POST", "/sign-in", {"born_year": y, "born_month": m, "born_day": str(int(d)),
+    status, h, _ = b.go("POST", "/sign-in", {"c_birth_date_year": y, "c_birth_date_month": m, "c_birth_date_day": str(int(d)),
                                              "identifier": rec["client_number"]})
     assert status == 303, h
     code = urllib.parse.parse_qs(urllib.parse.urlsplit(h["Location"]).query)["dev"][0]

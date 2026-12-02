@@ -154,3 +154,54 @@ def test_no_subject_s_path_can_be_an_address_of_the_core(yard):  # noqa: F811
         firsts.add(re.match(r"/([A-Za-z0-9_.-]*)", pattern).group(1))
     assert firsts - own <= packmod.TOP_SEGMENTS, sorted(firsts - own - packmod.TOP_SEGMENTS)
     assert not own & packmod.TOP_SEGMENTS
+
+
+# ------------------------------------------------------------------------------------------- the portal
+def test_a_portal_asks_only_what_its_practice_says_to_sign_in(yard, hub):  # noqa: F811
+    """What a person gives with their identifier is the practice's to say ([portal.identity] check). The boatyard
+    asks nothing more than the berth and the code it sends; the clinic asks a date of birth, as a date of birth."""
+    from nova.portal import Portal
+    from test_core_is_neutral import portal_walk
+    boatyard, ids = yard
+    p = Portal(boatyard, dev=True)
+    assert p.subject_type == "Holder" and p.checks() == [] and p.public()["identity"]["checks"] == []
+    seen = dict((what, (status, page)) for what, status, page in portal_walk(boatyard))
+    status, page = seen["GET /sign-in"]
+    assert status == 200 and 'for="identifier">Berth' in page and "As on your mooring tag" in page
+    assert "bday" not in page and "_day" not in page and "<fieldset" not in page    # one box: the berth
+    assert seen["POST /sign-in"][0] == 303                                           # the berth alone starts a sign-in
+    assert seen["POST /code"][0] == 303 and seen["GET /me"][0] == 200                # and the code finishes it
+    made = [j for j in boatyard.records.search("Job") if j.get("asked_for") == "antifoul"]
+    assert len(made) == 1 and made[0]["holder"]["reference"] == f"Holder/{ids['Holder']}"   # what they asked for
+    clinic = Portal(hub, dev=True)
+    assert [(c["name"], c["label"], c["autocomplete"]) for c in clinic.checks()] == \
+        [("birthDate", "Date of birth", "bday")]
+
+
+def test_a_person_is_found_by_everything_the_practice_asks(yard):  # noqa: F811
+    """With no check the identifier finds the one active record that holds it, typed in any case; with a check,
+    only the record that holds that too."""
+    import dataclasses
+    from nova.portal import Portal
+    boatyard, ids = yard
+    p = Portal(boatyard, dev=True)
+    assert p._find("c 14") == f"Holder/{ids['Holder']}" and p._find("C15") is None and p._find("") is None
+    asking = dataclasses.replace(boatyard.pack, portal={**boatyard.pack.portal, "identity": {
+        **boatyard.pack.portal["identity"], "check": [{"field": "phone", "label": "Phone on file"}]}})
+    boatyard.pack = asking
+    p = Portal(boatyard, dev=True)
+    assert [c["label"] for c in p.checks()] == ["Phone on file"]
+    assert p._find("C14", {"phone": "902 555 0142"}) == f"Holder/{ids['Holder']}"
+    assert p._find("C14", {"phone": "902 555 0000"}) is None and p._find("C14") is None
+
+
+@pytest.mark.parametrize("edit, why", [
+    (lambda t: t.replace('subject = "Holder"\n', ""), "which of the practice's subjects signs in here \\(Holder, Vessel\\)"),
+    (lambda t: t.replace('subject = "Holder"\n', 'subject = "Job"\n'), "signs in here \\(Holder, Vessel\\), not 'Job'"),
+    (lambda t: t.replace('identifier_label = "Berth"', 'identifier_label = "Berth"\ncheck = [{ field = "asked" }]'),
+     "Holder has no field 'asked'"),
+])
+def test_a_portal_says_which_subject_signs_in_when_there_are_several(tmp_path, edit, why):
+    from nova import pack as packmod
+    with pytest.raises(ValueError, match=why):
+        packmod.load(_pack_with(tmp_path, edit), run_code=False)

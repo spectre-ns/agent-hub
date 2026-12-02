@@ -13,10 +13,12 @@ to say, in ``[portal]``, which is under the pack's change control (two policy ow
   the workflow it starts, the questions it asks (that workflow's own inputs) and what it says back. A kind can be
   about one of the person's own records (``about``): they choose which, from those of its type about them where its
   condition holds, and the workflow is given that record.
-* ``identity``: how a person proves who they are: the date of birth field of the type whose records sign in (``type``:
-  the practice's subject type, or a type under it, as individuals are under clients; its records and those of every
-  type under it sign in, and a new registration is made as it), its identifier (the core's ``Subject.identifier``) and
-  a one-time code sent to its contact (``Subject.contact``).
+* ``subject``: which of the practice's subjects signs in here (said when it has more than one).
+* ``identity``: how a person proves who they are: the identifier (the core's ``Subject.identifier``) of the type
+  whose records sign in (``type``: the subject's type, or a type under it, as individuals are under clients; its
+  records and those of every type under it sign in, and a new registration is made as it), a one-time code sent to
+  its contact (``Subject.contact``), and whatever else the practice asks that only they should know (``check``:
+  fields of that type, a date of birth where one is kept; none where the code is enough).
 * ``register``: the fields a new person gives, the values that keep their record from signing in or booking until
   the practice has taken them in (``pending``), and ``intake_workflow``, the workflow that takes them in.
 * ``uploads``: what a signed-in person may send the practice (a PDF, a photo of a page). Each file becomes a record
@@ -46,7 +48,7 @@ KINDS_KEYS = {"label", "description", "mode", "workflow", "roles", "minutes", "h
               "cancel_before_hours", "max_slots", "done", "screen", "max_upcoming", "about"}
 ABOUT_KEYS = {"type", "when", "input"}
 ABOUT_LIMIT = 50           # the person's records of the kind's type a choice is made from, newest first
-TOP_KEYS = {"member", "title", "welcome", "privacy", "contact_line", "wording", "identity", "code", "register",
+TOP_KEYS = {"member", "subject", "title", "welcome", "privacy", "contact_line", "wording", "identity", "code", "register",
             "intake_workflow", "session_minutes", "kinds", "public_origin", "per_minute", "over_limit", "uploads",
             "checklists", "asks"}
 # what anyone may send without signing in ([portal.asks.<id>]): a record of its type, filed as the portal's member
@@ -86,8 +88,15 @@ PER_MINUTE = 60            # sign-ins and registrations begun, from everyone, in
 MAX_UPCOMING = 2           # a person's open bookings (or requests) of one kind, unless the kind's max_upcoming says
 SUBMIT_HOURS = 24          # how long a form's answer is kept, so a second tap or a refresh lands on the same page
 
-IDENTITY_KEYS = {"type", "born", "born_label", "identifier_label", "inputmode", "digits", "identifier_help", "born_help"}
-REGISTER_FIELD_KEYS = {"field", "label", "help", "required"}
+IDENTITY_KEYS = {"type", "check", "identifier_label", "inputmode", "digits", "identifier_help"}
+CHECK_KEYS = {"field", "label", "help", "autocomplete"}
+CHECK_TYPES = ("date", "string", "choice")   # what a person can be asked to type that the record must match
+MAX_CHECKS = 3
+# what a browser may fill a field from (the HTML autocomplete tokens a portal's fields use); "bday" also makes a date
+# a date of birth: asked as day, month and year, from 1900 to today
+AUTOCOMPLETE = ("off", "bday", "tel", "email", "name", "given-name", "family-name", "organization", "postal-code",
+                "street-address")
+REGISTER_FIELD_KEYS = {"field", "label", "help", "required", "autocomplete"}
 
 WORDING = {  # what the pages say, unless [portal.wording] says otherwise
     "booking": "Booking",
@@ -261,7 +270,12 @@ def check_config(pack) -> list[str]:
     except (TypeError, ValueError):
         problems.append("session_minutes: a number of minutes")
 
-    subject = (pack.subject or {}).get("type")
+    declared = [sd["type"] for sd in pack.subjects]
+    subject = cfg.get("subject") or (declared[0] if len(declared) == 1 else None)
+    if subject not in declared:
+        problems.append("subject: which of the practice's subjects signs in here (" + ", ".join(declared) + ")"
+                        + (f", not {cfg['subject']!r}" if cfg.get("subject") else ""))
+        subject = None
     ident = cfg.get("identity") or {}
     if not isinstance(ident, dict):
         problems.append("identity: a table ([portal.identity])")
@@ -269,7 +283,7 @@ def check_config(pack) -> list[str]:
     who = ident.get("type") or subject  # the type whose records sign in
     chain = _chain_docs(pack, who) if isinstance(who, str) and who else []
     if "type" in ident and (not chain or subject not in (t for t, _ in chain)):
-        problems.append(f"identity.type: the practice's type whose records sign in, {subject or 'the subject type'} "
+        problems.append(f"identity.type: the type whose records sign in, {subject or 'the subject type'} "
                         f"or a type under it, not {ident['type']!r}")
         who, chain = subject, _chain_docs(pack, subject) if subject else []
     elif chain and chain[0][1].get("abstract") and cfg.get("register"):
@@ -279,12 +293,30 @@ def check_config(pack) -> list[str]:
     sfields = set().union(*(_fields_of(d) for _, d in chain)) if chain else set()
     subject = who
     up = [t for t, _ in chain] or ([who] if who else [])  # the type that signs in and the pack's types above it
-    born = ident.get("born")
-    if not born or born not in sfields:
-        problems.append(f"identity.born: the field of {subject or 'the subject type'} that holds the date of birth, "
-                        f"not {born!r}")
-    for key in set(ident) - IDENTITY_KEYS:
+    if "born" in ident:
+        problems.append("identity.born: written check = [{ field = \"<the field>\", autocomplete = \"bday\" }]: "
+                        "what else a person gives to sign in is the practice's to say, and may be nothing")
+    for key in sorted(set(ident) - IDENTITY_KEYS - {"born", "born_label", "born_help"}):
         problems.append(f"identity.{key}: not a setting ({', '.join(sorted(IDENTITY_KEYS))})")
+    checks = ident.get("check", [])
+    if not isinstance(checks, list) or not all(isinstance(c, dict) for c in checks) or len(checks) > MAX_CHECKS:
+        problems.append(f"identity.check: a list of up to {MAX_CHECKS} fields of {subject or 'the subject type'} a "
+                        "person gives with their identifier, each { field = ... }")
+        checks = []
+    for c in checks:
+        name = c.get("field")
+        problems += [f"identity.check {name}: {x} is not a setting of a check ({', '.join(sorted(CHECK_KEYS))})"
+                     for x in sorted(set(c) - CHECK_KEYS)]
+        fd = next((f for _, d in chain for f in d.get("field", []) or []   # its own fields, then those of the types above
+                   if isinstance(f, dict) and f.get("name") == name), None)
+        if subject and fd is None:
+            problems.append(f"identity.check: {subject} has no field {name!r}")
+        elif fd and ((fd.get("type") or "string") not in CHECK_TYPES or fd.get("list")):
+            problems.append(f"identity.check {name}: a person types a date or a line of text; {name} is neither")
+        if c.get("autocomplete", "off") not in AUTOCOMPLETE:
+            problems.append(f"identity.check {name}: autocomplete is one of {', '.join(AUTOCOMPLETE)}")
+    if len({c.get("field") for c in checks}) != len(checks):
+        problems.append("identity.check: a field is asked once")
     if "digits" in ident and (not isinstance(ident["digits"], int) or isinstance(ident["digits"], bool)
                               or not 1 <= ident["digits"] <= 30):
         problems.append("identity.digits: how many digits the identifier has (1 to 30), checked on the sign-in form")
@@ -337,6 +369,8 @@ def check_config(pack) -> list[str]:
                                  f"({', '.join(sorted(REGISTER_FIELD_KEYS))})" for x in sorted(set(f) - REGISTER_FIELD_KEYS)]
                     if "required" in f and not isinstance(f["required"], bool):
                         problems.append(f"register.fields: required is true or false, not {f['required']!r}")
+                    if f.get("autocomplete", "off") not in AUTOCOMPLETE:
+                        problems.append(f"register.fields: autocomplete is one of {', '.join(AUTOCOMPLETE)}")
                     f = f.get("field")
                 if f not in sfields:
                     problems.append(f"register.fields: {subject} has no field {f!r}")
@@ -1053,9 +1087,10 @@ class Portal:
 
     @property
     def subject_type(self) -> str:
-        """The type whose records sign in (``[portal.identity] type``, else the practice's subject type); those of
-        every type under it sign in too."""
-        return (self.cfg.get("identity") or {}).get("type") or self.hub.pack.subject_type
+        """The type whose records sign in (``[portal.identity] type``, else ``[portal] subject``, else the practice's
+        subject type); those of every type under it sign in too."""
+        return ((self.cfg.get("identity") or {}).get("type") or self.cfg.get("subject")
+                or self.hub.pack.subject_type)
 
     def _rt(self):
         return self.hub.record_type(self.subject_type)
@@ -1131,7 +1166,7 @@ class Portal:
             if not f:
                 continue
             f = dict(f)
-            for key in ("label", "help"):
+            for key in ("label", "help", "autocomplete"):
                 if words.get(key):
                     f[key] = str(words[key])
             if words.get("required"):
@@ -1139,12 +1174,26 @@ class Portal:
             out.append(f)
         return out
 
+    def checks(self) -> list[dict]:
+        """What a person gives with their identifier to sign in (``[portal.identity] check``): fields of the
+        subject's record, in the portal's words. None, where the practice asks for the code alone."""
+        rt = self._rt()
+        out = []
+        for c in (self.cfg.get("identity") or {}).get("check") or []:
+            f = rt.field(c.get("field"))
+            if f:
+                out.append({"name": f["name"], "path": f["path"], "type": f["type"],
+                            "label": str(c.get("label") or f.get("label") or f["name"]),
+                            "help": str(c.get("help") or ""), "autocomplete": str(c.get("autocomplete") or "off")})
+        return out
+
     def public(self) -> dict:
         """What the portal's pages show, and nothing more: words, kinds and the questions they ask, the fields a new
         person gives. The pages ask the hub for this; it holds no record and no secret."""
         rt = self._rt()
         ident = self.cfg.get("identity") or {}
-        born = rt.field(ident.get("born") or "")
+        checks = self.checks()
+        asked = {c["name"]: c for c in checks}
         id_name = ((rt.base_map.get("identifier") or {}).get("fields") or [""])[0]
         contact_name = ((rt.base_map.get("contact") or {}).get("fields") or [""])[0]
         id_f = rt.field(id_name)
@@ -1157,23 +1206,27 @@ class Portal:
                           "cancel": bool(k.get("cancel_to")),
                           "cancel_before_hours": float(k.get("cancel_before_hours", 0))})
         fields = []
+        reach = {"sms": "tel", "email": "email"}.get(str((self.cfg.get("code") or {}).get("channel")), "off")
         for f in self.register_fields():
             fields.append({"name": f["name"], "label": f.get("label") or f["name"], "type": f["type"],
                            "required": bool(f.get("required")), "help": f.get("help") or "",
-                           "role": "born" if born and f["name"] == born["name"] else
-                                   "identifier" if f["name"] == id_name else
-                                   "contact" if f["name"] == contact_name else ""})
+                           "role": "identifier" if f["name"] == id_name else
+                                   "contact" if f["name"] == contact_name else "",
+                           # what the browser may fill it from: as the pack says; else as its sign-in check
+                           # says; else, for the contact, what the code is sent by
+                           "autocomplete": f.get("autocomplete") or (asked.get(f["name"]) or {}).get("autocomplete")
+                                           or (reach if f["name"] == contact_name else "off")})
         return {"title": self.cfg.get("title") or practice.get("name") or "", "welcome": self.cfg.get("welcome") or "",
                 "privacy": self.cfg.get("privacy") or "", "contact_line": self.cfg.get("contact_line") or "",
                 "public_origin": self.cfg.get("public_origin") or "",
                 "wording": {k: self.say(k) for k in WORDING}, "code_minutes": self.code_minutes(),
                 "session_minutes": int(self.cfg.get("session_minutes", SESSION_MINUTES)),
-                "identity": {"born_label": ident.get("born_label") or (born or {}).get("label") or "Date of birth",
-                             "identifier_label": ident.get("identifier_label") or (id_f or {}).get("label")
+                "identity": {"identifier_label": ident.get("identifier_label") or (id_f or {}).get("label")
                              or "Identifier",
                              "identifier_inputmode": ident.get("inputmode") or "text",
                              "digits": ident.get("digits"), "identifier_help": ident.get("identifier_help") or "",
-                             "born_help": ident.get("born_help") or ""},
+                             "checks": [{k: c[k] for k in ("name", "label", "help", "type", "autocomplete")}
+                                        for c in checks]},
                 "register": bool(self.cfg.get("intake_workflow") and self.cfg.get("register")),
                 "register_fields": fields, "kinds": kinds, "dev": self.dev,
                 "uploads": [{"id": u["id"], "label": u["label"], "description": u.get("description") or "",
@@ -1235,39 +1288,54 @@ class Portal:
             raise Denied(self.say("busy"))
 
     # --- identity
-    def _find(self, born: str | None, identifier: str) -> str | None:
-        """The one active record of the type that signs in (or a type under it) with this date of birth and
-        identifier, as ``Type/id`` of its own type. A registration still pending (``[portal.register] pending``) is
-        not active, so it is not found."""
+    def _find(self, identifier: str, given: dict | None = None) -> str | None:
+        """The one active record of the type that signs in (or a type under it) with this identifier that also holds
+        everything the practice asks a person to give (``checks``), as ``Type/id`` of its own type. A registration
+        still pending (``[portal.register] pending``) is not active, so it is not found."""
         rt = self._rt()
-        bf = rt.field(self.cfg["identity"]["born"])
         want = norm_identifier(identifier)
-        if not born or not want or bf is None:
+        checks = self.checks()
+        asked = {}
+        for c in checks:
+            v = str((given or {}).get(c["name"]) or "").strip()
+            asked[c["name"]] = norm_date(v) if c["type"] == "date" else " ".join(v.lower().split())
+        if not want or not all(asked.values()):
             return None
-        path = bf["path"]
+        # the narrowest search the store can make: a date kept at the top of the record, else the words a record is
+        # found by (what else was given, then the identifier as typed and as the hub compares it)
         kin = self.hub.family(rt.id)
-        if schema.FIELD_PATH.fullmatch(path) and "." not in path:
-            found = self.hub.records.search(kin, limit=None, field=path, since=born, until=born + "~")
+        dated = next((c for c in checks if c["type"] == "date" and schema.FIELD_PATH.fullmatch(c["path"])
+                      and "." not in c["path"]), None)
+        if dated:
+            day = asked[dated["name"]]
+            found = self.hub.records.search(kin, limit=None, field=dated["path"], since=day, until=day + "~")
         else:
-            found = self.hub.records.search(kin, limit=None, text=born)
+            found = []
+            for words in [*asked.values(), str(identifier).strip(), want]:
+                found = self.hub.records.search(kin, limit=None, text=words)
+                if found:
+                    break
         hits = []
         for rec in found:
             seen = schema.project(rt, rec, self.hub.member_types())  # its [base] is the one at the top of its chain
-            if (norm_date(schema.first(rec, path)) == born and norm_identifier(seen.get("identifier")) == want
-                    and schema.is_active(rt, rec)):
+            if norm_identifier(seen.get("identifier")) != want or not schema.is_active(rt, rec):
+                continue
+            held = {c["name"]: schema.first(rec, c["path"]) for c in checks}
+            if all((norm_date(held[c["name"]]) if c["type"] == "date"
+                    else " ".join(str(held[c["name"]] or "").lower().split())) == asked[c["name"]] for c in checks):
                 hits.append(f"{rec.get('resourceType') or rt.id}/{rec['id']}")
         return hits[0] if len(hits) == 1 else None  # two records with one identifier: neither is signed into
 
-    def begin_sign_in(self, born: str, identifier: str, client: str | None = None) -> dict:
-        """Step one: a date of birth and an identifier. The answer is the same whether or not they match anyone,
-        and whether or not a code went out: a sign-in to finish (``challenge``, for the browser to keep) and, only on
-        a dev hub, the code itself. Every attempt counts against the identifier typed (matched or not, so the lock's
-        timing tells nothing), and a record is sent at most ``SENDS`` codes."""
+    def begin_sign_in(self, identifier: str, given: dict | None = None, client: str | None = None) -> dict:
+        """Step one: an identifier, and whatever else the practice asks with it (``given``: a check's field to
+        what was typed). The answer is the same whether or not they match anyone, and whether or not a code went
+        out: a sign-in to finish (``challenge``, for the browser to keep) and, only on a dev hub, the code itself.
+        Every attempt counts against the identifier typed (matched or not, so the lock's timing tells nothing), and
+        a record is sent at most ``SENDS`` codes."""
         self._check_locked(client, identifier)
         self._ceiling()
         self._bump(self._keys(None, identifier), None)  # every attempt on an identifier, right or wrong
-        born_iso = norm_date(born)
-        ref = self._find(born_iso, identifier)
+        ref = self._find(identifier, given)
         raw = "ppc_" + secrets.token_urlsafe(24)
         cid = _sha(raw)
         length = int((self.cfg.get("code") or {}).get("length", CODE_LENGTH))

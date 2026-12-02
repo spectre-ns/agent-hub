@@ -55,16 +55,6 @@ reason = "a word people may type to find the editor's link command"
 # Leaks known on 2026-11-24, when this guard was written. Each is taken out by the step of the plan it names
 # ("one core, many businesses", phase 1); this table is empty when phase 1 is done, and then it goes.
 [[known]]
-step = "1.4 portal identity"
-file = "portal.py"
-words = ["date of birth"]
-
-[[known]]
-step = "1.4 portal identity"
-file = "web/portal_app.py"
-words = ["date of birth"]
-
-[[known]]
 step = "1.5 wording and screening"
 file = "portal.py"
 words = ["911", "emergency department", "red flags", "red_flag", "visit"]
@@ -102,3 +92,9 @@ words = ["emergency access", "privacy officer"]
 # Words a page of the neutral practice still shows, and the step that takes each out.
 [rendered]
 "privacy officer" = "1.7 restrictions"
+
+# Words the neutral practice's portal still shows, and the step that takes each out.
+[portal]
+"911" = "1.5 wording and screening"
+"emergency department" = "1.5 wording and screening"
+visit = "1.5 wording and screening"

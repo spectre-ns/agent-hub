@@ -4,7 +4,20 @@ record = "Job"
 summary = "A job on a boat: the agent drafts an estimate, the dock office agrees it with the berth holder, a shipwright does the work."
 
 [trigger]
-starters = ["dock-office", "yard-lead"]
+starters = ["dock-office", "yard-lead", "online-desk"]
+
+# Started on a berth holder (from the portal, or by the dock office), the run makes the job first.
+[new_record]
+what = "Asked for online"
+asked_for = "{{input.job}}"
+asked = "{{run.today}}"
+stage = "estimating"
+
+[[input]]
+name = "job"
+label = "What needs doing"
+type = "choice"
+choices = ["haul-out", "antifoul", "engine"]
 
 [start]
 to = "estimating"

@@ -8889,8 +8889,8 @@ def test_the_portal_answers_the_same_whoever_is_on_file(hub):
     from nova import portal as portal_mod
     p = portal_mod.Portal(hub, dev=True)
     _portal_person(hub)
-    yes = p.begin_sign_in("1990-02-03", "1234 567 890", client="10.9.0.1")
-    no = p.begin_sign_in("1990-02-03", "1234 567 891", client="10.9.0.2")
+    yes = p.begin_sign_in("1234 567 890", {"birthDate": "1990-02-03"}, client="10.9.0.1")
+    no = p.begin_sign_in("1234 567 891", {"birthDate": "1990-02-03"}, client="10.9.0.2")
     assert set(yes) == set(no) and no["dev_code"] is None
     assert hub.db.outbox.count({"purpose": "sign-in"}) == 1
     assert hub.db.signin_failures.get("portal client 10.9.0.2")["count"] == 1

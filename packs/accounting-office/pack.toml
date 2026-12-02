@@ -523,7 +523,7 @@ sign_in_send = "Sign in to send us your documents, approve your return or sign y
 
 [portal.identity]
 type = "Individual"           # individuals sign in (a business has no date of birth); registering online makes one
-born = "birth_date"
+check = [{ field = "birth_date", autocomplete = "bday" }]
 identifier_label = "Client number"
 identifier_help = "On every letter from us, for example TW-0042."
 

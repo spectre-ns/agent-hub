@@ -45,6 +45,11 @@ id = "dock-office"
 name = "Dock office"
 description = "Signs up berth holders, books haul-outs and agrees estimates with them."
 
+[[roles]]
+id = "online-desk"
+name = "Online desk"
+description = "The berth holders' portal: it files what they ask for. A service."
+
 [[data_classes]]
 id = "berths"
 name = "Berth holders and haul-outs"
@@ -66,6 +71,34 @@ write = ["yardwork"]
 
 [grants.dock-office]
 write = ["berths", "yardwork"]
+
+[grants.online-desk]
+write = ["yardwork"]
+
+# The portal: a berth holder signs in with their berth and a code sent to their phone. The yard asks nothing else
+# (no [portal.identity] check), and, having two subjects, says which of them signs in.
+[portal]
+member = "dock-portal"
+subject = "Holder"
+title = "Tidewater Boatyard: berth holders"
+welcome = "Ask the yard to do a job on your boat."
+privacy = "What you give here is used only to arrange work on your boat at Tidewater Boatyard, and it stays in Canada."
+contact_line = "For anything else, call the dock office."
+
+[portal.identity]
+identifier_label = "Berth"
+identifier_help = "As on your mooring tag, for example C14."
+
+[portal.code]
+channel = "sms"
+
+[portal.kinds.ask-for-work]
+label = "Ask for work on my boat"
+description = "Tell us what needs doing; the yard sends you an estimate."
+mode = "request"
+slot = "none"
+workflow = "yard-job"
+questions = [{ input = "job", label = "What needs doing?", choices = { haul-out = "Lift the boat out", antifoul = "Antifoul the hull", engine = "Service the engine" } }]
 
 [calendar]
 provider_role = "shipwright"
@@ -103,3 +136,10 @@ name = "Estimating agent"
 sponsor = "una"
 roles = ["shipwright"]
 profile = { model = "standin", max_risk = "low", skills = ["job-estimate"] }
+
+[[members]]
+id = "dock-portal"
+kind = "service"
+name = "Berth holders' portal"
+sponsor = "una"
+roles = ["online-desk"]
