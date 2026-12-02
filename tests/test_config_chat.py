@@ -740,3 +740,14 @@ def test_what_an_op_does_not_use_is_left_out_and_said_and_a_state_said_twice_is_
     twice = config_ops.apply_ops("workflow", wf, [{"op": "add_state", "id": "parked"},
                                                   {"op": "add_state", "id": "parked", "label": "Parked", "tone": "waiting"}])
     assert twice.count('id = "parked"') == 1 and 'label = "Parked"' in twice and 'tone = "waiting"' in twice
+
+
+def test_a_new_type_state_that_nothing_moves_into_is_said_to_the_model(team):
+    chat, person, cid = _talk(team, "sophie", _draft({"what": "type", "target": "Sprint", "summary": "s", "ops": [
+        {"op": "add_state", "id": "cancelled", "label": "Cancelled", "final": True}]}))
+    tool = [m for m in chat.messages(person, cid) if m["role"] == "tool"][0]
+    assert "nothing moves a record into the new state cancelled" in tool["body"]
+    chat, person, cid = _talk(team, "sophie", _draft({"what": "type", "target": "Sprint", "summary": "s", "ops": [
+        {"op": "add_edge", "id": "x"}]}))
+    tool = [m for m in chat.messages(person, cid) if m["role"] == "tool"][0]
+    assert tool["error"] and "use add_move" in tool["body"]

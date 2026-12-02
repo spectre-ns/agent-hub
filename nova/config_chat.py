@@ -598,6 +598,13 @@ class ConfigChat:
                     + "\n- ".join(got["problems"][:12]) + "\nFix them and call draft_change again.")
             return {"body": body, "parts": [part], "error": True}
         said = ("" if not ops or not notes else " Left out: " + "; ".join(notes) + ".")
+        if what == "type" and ops:
+            moved = {o.get("to") for o in ops if isinstance(o, dict) and o.get("op") == "add_move"}
+            loose = [o.get("id") for o in ops if isinstance(o, dict) and o.get("op") == "add_state"
+                     and o.get("id") not in moved]
+            if loose:
+                said += (f" Note: nothing moves a record into the new state {', '.join(map(str, loose))} yet: if people "
+                         f"should, call draft_change again with an add_move {{from, to}} as well, or tell the person.")
         return {"body": (f"Draft {did} is valid: {added} line(s) added, {removed} removed in the {NOUN[what]} {target}.{said} "
                          f"It is shown to {person['name']} as a card with the exact changes and a Propose button; "
                          f"they file it, not you, and another policy owner approves it. Tell them in a sentence what it "

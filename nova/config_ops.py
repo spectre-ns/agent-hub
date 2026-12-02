@@ -37,6 +37,11 @@ FOR = {"add_field": ("type",), "remove_field": ("type",), "set_field": ("type",)
        "remove_state": ("workflow",), "set_state": ("workflow",), "add_work": ("workflow",), "add_edge": ("workflow",),
        "remove_edge": ("workflow",), "set_edge": ("workflow",),
        "set_key": ("type", "view", "skill", "workflow", "block")}
+_INSTEAD = {("type", "add_edge"): "add_move {from: [states] or [\"*\"], to, label}: a move of a record type is from states to a state",
+            ("type", "set_edge"): "add_move for a new move; a type's moves are changed with edits",
+            ("type", "remove_edge"): "edits to remove a move",
+            ("workflow", "add_move"): "add_edge {id, label, from, to}", ("workflow", "add_field"): "edits to change a workflow's work",
+            ("workflow", "add_choice"): "edits"}
 TAKES = {   # the arguments each takes (besides op); a stray one is told
     "add_field": ("name", "label", "type", "required", "help", "choices", "set"),
     "remove_field": ("name",),
@@ -364,7 +369,8 @@ def apply_ops(kind: str, text: str, ops: list, notes: list | None = None) -> str
             raise OpError(f"op {i}: op is one of {', '.join(OP_NAMES)}, not {name!r}")
         if kind not in FOR[name]:
             raise OpError(f"op {i} ({name}): this changes a {' or '.join(FOR[name])}, and this is a {kind}"
-                          + (": use edits or source" if kind in ("view", "skill", "block") and name != "set_key" else ""))
+                          + (f": use {_INSTEAD[(kind, name)]}" if (kind, name) in _INSTEAD else
+                             ": use edits or source" if kind in ("view", "skill", "block") and name != "set_key" else ""))
         takes = TAKES.get(f"{name}:{kind}") or TAKES[name]
         stray = [k for k in op if k not in ("op", *takes) and op[k] is not None]
         if stray:
