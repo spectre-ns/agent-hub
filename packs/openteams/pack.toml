@@ -1,0 +1,130 @@
+# OpenTeams: the project-management pack with the modules the company runs, its people and its agents. A custom overlay:
+# it changes only what it says here, and its version is its base's. Fictional: the people, the clients and the work in
+# its demo are made up, and nothing here is anyone's real staff or records.
+#
+# What it runs: projects (the work, in projects with epics, stories, bugs, sprints and releases, some of them private to
+# the people on them), a wiki (the delivery handbook and how-tos, written together), document control (the statement of
+# work and the policies that must be followed, approved) and relationships (the client organisations and contacts, and
+# the enquiries that become clients).
+#
+# Its agents are the projects module's two, on Nova's default model (a local Ollama one): an assistant that triages new
+# issues, breaks an epic into stories and drafts release notes and sprint summaries for a project lead to accept, and an
+# agent that does the issues assigned to it. Neither reviews or signs.
+base = "project-management"
+
+# listed with what each builds on (none here: each installs alone)
+modules = ["projects", "wiki", "dms", "crm"]
+
+[practice]
+id = "openteams"
+name = "OpenTeams"
+timezone = "America/Toronto"
+
+# The relationships module reads these for an enquiry: the services one may be about, and what a won enquiry opens (a
+# client of the organisation, named for whoever asked).
+[practice.crm]
+services = [
+  { value = "delivery", label = "A project delivered for us" },
+  { value = "support", label = "Support and maintenance" },
+  { value = "training", label = "Training" },
+]
+
+[[practice.crm.won]]
+id = "client"
+type = "Client"
+when = "record.organisation"
+[practice.crm.won.values]
+name = "{{record.organisation}}"
+kind = "client"
+contact_name = "{{record.name}}"
+email = "{{record.email}}"
+active = true
+notes = """Came to us as the enquiry {{enquiry.reference}}, from {{record.name}} of {{record.organisation}}, won \
+{{run.today}}. They asked: {{record.message}}"""
+
+[[practice.crm.won]]
+id = "client"
+type = "Client"
+[practice.crm.won.values]
+name = "{{record.name}}"
+kind = "client"
+contact_name = "{{record.name}}"
+email = "{{record.email}}"
+active = true
+notes = """Came to us as the enquiry {{enquiry.reference}}, won {{run.today}}. They asked: {{record.message}}"""
+
+# ------------------------------------------------------------------------------------------------------------ people
+# A list here replaces the base's whole, so every member is written. The directors are the two policy owners. A person
+# holds the base's roles and the modules' (project-lead leads a project, project-member works issues, project-admin sees
+# every project, private or not: only the managing director holds it).
+
+[[members]]
+id = "sophie"
+name = "Sophie Tremblay"
+title = "Managing director"
+roles = ["director", "project-admin", "wiki-owner", "document-controller"]
+owner = true
+
+[[members]]
+id = "ethan"
+name = "Ethan Bouchard"
+title = "Senior engineer"
+roles = ["team-member", "project-member", "wiki-editor", "document-author"]
+
+[[members]]
+id = "chloe"
+name = "Chloe Campbell"
+title = "Engineer"
+roles = ["team-member", "project-member", "wiki-editor"]
+
+[[members]]
+id = "noah"
+name = "Noah Wilson"
+title = "Engineer"
+roles = ["team-member", "project-member", "wiki-editor"]
+
+[[members]]
+id = "hannah"
+name = "Hannah Roy"
+title = "Engineer"
+roles = ["team-member", "project-member", "wiki-editor"]
+
+[[members]]
+id = "jacob"
+name = "Jacob Martin"
+title = "Account manager"
+roles = ["account-manager", "team-member", "relationship-manager", "enquiry-reader", "follow-up-drafter", "wiki-editor"]
+
+[[members]]
+id = "daniel"
+name = "Daniel MacDonald"
+title = "Director of delivery"
+roles = ["director", "team-member", "project-lead", "project-member", "wiki-editor", "document-author"]
+
+[[members]]
+id = "olivia"
+name = "Olivia Gagnon"
+title = "Open-source programme lead"
+roles = ["team-member", "project-lead", "project-member", "wiki-editor", "document-author"]
+
+[[members]]
+id = "priya"
+name = "Priya Singh"
+title = "Engagement lead"
+roles = ["team-member", "project-lead", "project-member", "wiki-editor", "document-author"]
+
+[[members]]
+id = "projects-assistant"
+kind = "agent"
+name = "Project assistant"
+sponsor = "daniel"
+roles = ["project-assistant"]
+profile = { max_risk = "low", skills = ["projects-triage", "projects-breakdown", "projects-release-notes", "projects-sprint-summary"] }
+
+[[members]]
+id = "projects-agent"
+kind = "agent"
+name = "Project agent"
+sponsor = "daniel"
+roles = ["project-member"]
+profile = { max_risk = "low", skills = ["projects-work"] }

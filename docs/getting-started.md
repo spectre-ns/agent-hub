@@ -107,6 +107,10 @@ NOVA_DATABASE_NAME=accounting nova --state state-accounting init --pack accounti
 
 # a medical device maker's quality system (ISO 13485, 21 CFR 820); ironbound is the same with the company wiki
 NOVA_DATABASE_NAME=devices nova --state state-devices init --pack medical-device --demo
+
+# an organisation whose work is projects: openteams is the project-management pack with the projects, wiki, document
+# control and relationships modules, three projects (one private) with their sprints, and the projects module's agents
+NOVA_DATABASE_NAME=projects nova --state state-projects init --pack openteams --demo
 ```
 
 At the device maker, an agent reads each complaint as it comes in (what happened, whether anyone was hurt, whether it

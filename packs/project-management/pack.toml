@@ -1,0 +1,110 @@
+# A project-based organisation: a software or open-source services company, an agency or a consultancy, whose work is
+# projects done for clients, for the organisation itself, or for a community. It is a lean pack on purpose. It holds
+# what any such organisation needs of the core: who the work is for (a client, an internal team or a community), the
+# people who keep them, the directors who own the practice's procedures, and the way a new client is set up. The work
+# itself (projects, epics, stories, bugs, sprints and releases) is the projects module's, and an organisation adds
+# the rest it runs (a wiki, document control, a client directory) as modules in its own overlay: this shared pack names
+# none, as every shared pack, so each organisation chooses. packs/openteams is the overlay that shows how.
+#
+# Fictional: Fieldstone Digital, its people and its clients are made up. An overlay names its own organisation and
+# people. What the pack's demo makes (a client engagement, an internal platform and a community release, as projects
+# with a sprint, epics, stories and bugs, and a handbook, a statement of work and a few client contacts) it makes only
+# for the modules the practice runs, as the people the practice has: it names no member, reaching them by their roles.
+#
+# How the work is split: the projects module's agents (an assistant that triages new issues, breaks down epics and
+# drafts release notes and sprint summaries; an agent that does issues assigned to it) draft, and a project lead
+# accepts. An agent never reviews or signs; a release is signed by a person who leads the project.
+#
+# Roles: a director owns the practice (two are policy owners, as every change needs a proposer and an approver); an
+# account manager keeps clients; a team member does the work. Who may lead a project, work its issues or see every
+# private project is the projects module's own roles (project-lead, project-member, project-admin), held beside these
+# by those who need them.
+version = "1"
+
+[practice]
+requires_core = "1.1"
+id = "fieldstone"
+kind = "project-management"
+name = "Fieldstone Digital"
+jurisdiction = "Ontario, Canada"
+data_residency = "Canada"
+timezone = "America/Toronto"
+escalation_role = "director"
+shortcuts = ["Client"]
+
+[subject]
+type = "Client"
+label = "Client"
+plural = "Clients"
+path = "clients"
+registered_event = "client.registered"
+register_label = "Set up a client"
+
+[[roles]]
+id = "director"
+name = "Director"
+description = "Owns the organisation's procedures and approves changes to them. Sees and keeps every client."
+
+[[roles]]
+id = "account-manager"
+name = "Account manager"
+description = "Keeps clients: who the work is for, whom to talk to, and who here answers for them."
+
+[[roles]]
+id = "team-member"
+name = "Team member"
+description = "Does the work. Reads clients, so the work says who it is for."
+
+[[data_classes]]
+id = "clients"
+name = "Clients"
+description = "Who the work is done for: clients, the organisation's own teams and communities. Business data."
+
+[grants.director]
+write = ["clients"]
+read = []
+policy_owner = true
+member_admin = true
+
+[grants.account-manager]
+write = ["clients"]
+read = []
+
+[grants.team-member]
+read = ["clients"]
+
+[[events]]
+id = "client.registered"
+label = "A client was set up"
+fields = []
+
+[[members]]
+id = "ava"
+name = "Ava Fraser"
+title = "Managing director"
+roles = ["director"]
+owner = true
+
+[[members]]
+id = "ben"
+name = "Ben Thompson"
+title = "Director of delivery"
+roles = ["director", "team-member"]
+
+[[members]]
+id = "chloe"
+name = "Chloe Martin"
+title = "Account manager"
+roles = ["account-manager", "team-member"]
+
+[[members]]
+id = "ethan"
+name = "Ethan Lavoie"
+title = "Senior engineer"
+roles = ["team-member"]
+
+[[members]]
+id = "hannah"
+name = "Hannah Clarke"
+title = "Engineer"
+roles = ["team-member"]

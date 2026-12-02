@@ -285,3 +285,9 @@ draft, and an issue assigned to the agent. `nova agents run --once` lets them do
 `project-member`, and the policy owners hold `project-lead`; that is the roles, not the lists. Website refresh lists its lead (a policy
 owner) and the first four people of the practice, one person counted once (on harbourview Dr. Amara, Dr. Liam, Jo and
 Noor), though it is open and everyone sees it anyway; Operations lists three, as above.
+
+`nova init --pack openteams --demo` (the project-management pack, with this module and three others) makes three projects
+of its own instead: Lakeshore reporting migration (`LAKE`, a client engagement, **private** to its lead, two engineers and
+the assistant agent, with a review on each issue), Internal platform (`PLAT`, open, with three sprints and triage on) and
+Community release (`COMM`, open, with a release out and one on its way). The shared pack keeps the module out of its
+own files; this one is the overlay that names it.
