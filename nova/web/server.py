@@ -2503,7 +2503,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return memo[key]
 
     SLUG_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
-    ID_RE = re.compile(r"\b(?:(?:run|item|ev|evt|out|tok|cred)[-_][A-Za-z0-9]{6,}|[0-9a-f]{10,})\b")
+    # an internal id, with the short kind it may start with (a conversation's ch-…, its message's cm-…): all of it
+    ID_RE = re.compile(r"\b(?:(?:run|item|ev|evt|out|tok|cred)[-_][A-Za-z0-9]{6,}|(?:[a-z]{1,4}[-_])?[0-9a-f]{10,})\b")
 
     def _event_on(self, me, subject: str, wf=None) -> str:
         """What an event was about, in words: a record by its title (or its kind), a workflow by its title, a step of
