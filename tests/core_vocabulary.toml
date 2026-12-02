@@ -10,7 +10,7 @@ hand = [
     "patient", "patients", "clinic", "clinical", "nurse", "physician", "visit", "visits", "appointment",
     "appointments", "911", "date of birth", "health", "red flag", "red flags", "red_flag", "privacy officer",
     "emergency department", "emergency access", "diagnosis", "prescription", "triage", "the lab",
-    "tax return", "tax slip", "invoice", "invoices", "ledger", "ledgers", "fiscal", "gst", "hst", "bookkeeping",
+    "tax return", "tax slip", "Appointment", "Practitioner", "appointment.book", "invoice", "invoices", "ledger", "ledgers", "fiscal", "gst", "hst", "bookkeeping",
     "accountant", "accountants", "medical device", "medical devices", "udi", "13485", "qmsr", "fda", "health canada",
     "adverse event", "adverse events", "spirometer", "sprint", "sprints", "backlog", "backlogs", "burndown",
     "epic", "epics", "swimlane", "swimlanes", "story point", "story points",
@@ -44,7 +44,7 @@ verification = "a state any work may be in; the work's list reads it as open"
 # A deliberate integration: the file speaks a standard, in the standard's words.
 [[allow]]
 file = "records.py"
-words = ["Patient", "patient", "appointment", "AllergyIntolerance", "MedicationRequest", "MedicationStatement"]
+words = ["Patient", "patient", "Appointment", "appointment", "AllergyIntolerance", "MedicationRequest", "MedicationStatement"]
 reason = "the Medplum record store is a FHIR adapter: it names FHIR's resources and search parameters"
 
 [[allow]]
