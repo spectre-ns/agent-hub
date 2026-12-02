@@ -213,6 +213,6 @@ them, in progress, in review, done and won't do), hours logged, three releases (
 (one completed, whose unfinished issue went on to the next, two active and one planned) and the two agents above. The
 demo is back-dated (`hub.as_of`, see `docs/packs.md`): the work began three weeks ago, Sprint 1 ran over its dates with
 points on its issues and was completed 8 days ago (9 of its 13 points done), and Sprint 2 is part-way through, so the
-burndown, the velocity and the cumulative flow have a past to draw. The agents have work waiting: a new issue to triage, an epic to break down, a release's notes and a sprint's summary to
+burndown, the velocity and the cumulative flow have a past to draw. Work still open when the history ends (the sprint's summary asked for when Sprint 1 was completed) is live: its time allowed counts from the install, so nothing is overdue at once. The agents have work waiting: a new issue to triage, an epic to break down, a release's notes and a sprint's summary to
 draft, and an issue assigned to the agent. `nova agents run --once` lets them do it. Every person is a project member,
 and the policy owners are project leads.
