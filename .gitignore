@@ -9,3 +9,4 @@ state/
 **/.secret
 deploy/.env
 deploy/keycloak/*.json
+deploy/collabora/

@@ -189,6 +189,50 @@ def test_an_autosave_is_a_working_copy_and_an_exit_save_a_version_naming_the_edi
     assert hub.read_file(M(hub, "rana"), ref, rec["file"]["blob"])[0] == _odt("two")
 
 
+def _authors(hub, ref):
+    """The authors the latest version of the record names."""
+    rtype, rid = ref.split("/", 1)
+    rows = list(hub.db.record_versions.find({"type": rtype, "id": rid}))
+    return max(rows, key=lambda r: r["version"]).get("authors")
+
+
+def test_everyone_who_had_the_document_open_to_edit_is_an_author_of_the_version_whoever_s_save_it_was(wopi):
+    """Collabora does not say who typed: a save comes with one person's token and carries everyone's changes (seen
+    against a real Collabora: one person types and leaves, and the save arrives when the last one out leaves). So each
+    person who had it open to edit in that sitting is an author of the version; a reader is not; and the next sitting
+    starts with nobody."""
+    w, hub, ref, blob = wopi
+    fid, amara = _open(w, hub, ref, blob, "dr-amara")
+    _, rana = _open(w, hub, ref, blob, "rana")
+    _, jo = _open(w, hub, ref, blob, "jo", write=False)
+    for token in (amara, rana, jo):  # Collabora's CheckFileInfo as each of them opens it
+        assert _call(w, "GET", fid, token)[0] == 200
+    assert _call(w, "POST", fid, amara, override="LOCK", x_wopi_lock="L1")[0] == 200
+    # Amara typed and left; her words reach the hub in the save Collabora makes as Rana, the last one out
+    assert _call(w, "POST", fid, rana, _odt("what Amara typed"), x_wopi_lock="L1",
+                 x_cool_wopi_isexitsave="true")[0] == 200
+    assert _call(w, "POST", fid, rana, override="UNLOCK", x_wopi_lock="L1")[0] == 200
+    assert _versions(hub, ref)[0]["comment"] == EDITED_BY + "Dr. Amara Okafor, Rana Haddad"
+    assert _authors(hub, ref) == ["dr-amara", "rana"]
+    assert "dr-amara" in hub.revision_authors(ref) and "jo" not in hub.revision_authors(ref)
+
+    # the next sitting: Rana alone. Amara, who is not in it, is not an author of what it saves
+    blob2 = hub.read_record(M(hub, "rana"), ref)["file"]["blob"]
+    fid2, rana = _open(w, hub, ref, blob2, "rana")
+    assert _call(w, "GET", fid2, rana)[0] == 200
+    assert _call(w, "POST", fid2, rana, override="LOCK", x_wopi_lock="L2")[0] == 200
+    assert _call(w, "POST", fid2, rana, _odt("Rana alone"), x_wopi_lock="L2", x_cool_wopi_isexitsave="true")[0] == 200
+    assert _authors(hub, ref) == ["rana"]
+
+    # Collabora went away without unlocking, and left nothing unsaved: once its lock has run out, whoever opens the
+    # document next starts a sitting of their own
+    w.db.update({"_id": fid2}, {"$set": {"lock": {"id": "L2", "exp": "2001-01-01T00:00:00.000Z", "by": "rana"}}})
+    blob3 = hub.read_record(M(hub, "rana"), ref)["file"]["blob"]
+    fid3, amara = _open(w, hub, ref, blob3, "dr-amara")
+    assert fid3 == fid2 and _call(w, "GET", fid3, amara)[0] == 200
+    assert w.db.get(fid3)["joined"] == ["dr-amara"]
+
+
 def test_a_stale_timestamp_is_a_conflict(wopi):
     w, hub, ref, blob = wopi
     fid, token = _open(w, hub, ref, blob, "rana")

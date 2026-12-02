@@ -10,7 +10,9 @@
 #   docker compose -f deploy/docker-compose.yml run --rm -v /backups:/backups hub backup /backups/$(date +%F)
 #
 # Ports avoid 8080, 9980 and 11434. Pin image versions to the ones you have tested before going live.
-# Secrets come from deploy/.env (gitignored); see deploy/env.example.
+# Secrets come from deploy/.env (gitignored); see deploy/env.example. A secret is needed only for the profile that
+# uses it: none of them is required here (${VAR:?...}), because Compose reads every service's variables whichever
+# profiles are on, and a required one left empty would stop Nova from starting at all.
 
 name: nova
 
@@ -63,7 +65,7 @@ services:
     command: ["start-dev", "--http-port=8180", "--import-realm"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in deploy/.env}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-}  # set it in deploy/.env: empty, there is no admin
     ports: ["127.0.0.1:8180:8180"]
     volumes: ["./keycloak:/opt/keycloak/data/import:ro"]  # nova keycloak realm > deploy/keycloak/practice.json
     profiles: ["identity"]
@@ -73,9 +75,10 @@ services:
     command: ["run"]
     environment:
       OPENFGA_DATASTORE_ENGINE: postgres
-      OPENFGA_DATASTORE_URI: postgres://openfga:${OPENFGA_DB_PASSWORD:?set OPENFGA_DB_PASSWORD}@openfga-db:5432/openfga
+      # set OPENFGA_DB_PASSWORD and OPENFGA_TOKEN in deploy/.env: Postgres does not start with an empty password
+      OPENFGA_DATASTORE_URI: postgres://openfga:${OPENFGA_DB_PASSWORD:-}@openfga-db:5432/openfga
       OPENFGA_AUTHN_METHOD: preshared
-      OPENFGA_AUTHN_PRESHARED_KEYS: ${OPENFGA_TOKEN:?set OPENFGA_TOKEN}
+      OPENFGA_AUTHN_PRESHARED_KEYS: ${OPENFGA_TOKEN:-}
       OPENFGA_PLAYGROUND_ENABLED: "false"
     ports: ["127.0.0.1:8081:8080"]  # container port; the host port is 8081
     depends_on: [openfga-migrate]
@@ -86,7 +89,7 @@ services:
     command: ["migrate"]
     environment:
       OPENFGA_DATASTORE_ENGINE: postgres
-      OPENFGA_DATASTORE_URI: postgres://openfga:${OPENFGA_DB_PASSWORD}@openfga-db:5432/openfga
+      OPENFGA_DATASTORE_URI: postgres://openfga:${OPENFGA_DB_PASSWORD:-}@openfga-db:5432/openfga
     depends_on: [openfga-db]
     profiles: ["authz"]
 
@@ -94,7 +97,7 @@ services:
     image: postgres:16
     environment:
       POSTGRES_USER: openfga
-      POSTGRES_PASSWORD: ${OPENFGA_DB_PASSWORD}
+      POSTGRES_PASSWORD: ${OPENFGA_DB_PASSWORD:-}
       POSTGRES_DB: openfga
     volumes: ["openfga-db:/var/lib/postgresql/data"]
     profiles: ["authz"]
@@ -104,7 +107,9 @@ services:
     command: ["--config", "/config.yaml", "--port", "4000"]
     volumes: ["./litellm.yaml:/config.yaml:ro"]
     environment:
-      LITELLM_MASTER_KEY: ${LITELLM_API_KEY:?set LITELLM_API_KEY}
+      # set LITELLM_API_KEY in deploy/.env: with no key LiteLLM asks callers for none (it is published on this
+      # host only, like the Ollama behind it)
+      LITELLM_MASTER_KEY: ${LITELLM_API_KEY:-}
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
       LANGFUSE_HOST: ${LANGFUSE_HOST:-}
@@ -125,6 +130,9 @@ services:
         --o:net.frame_ancestors=http://127.0.0.1:8200
       dictionaries: en_CA en_US fr_FR
     ports: ["127.0.0.1:9981:9980"]  # never 9980 on the host
+    # To have Collabora sign its calls to Nova (WOPI proof keys), give it a key and restart Nova:
+    #   ssh-keygen -t rsa -N "" -m PEM -f deploy/collabora/proof_key && chmod 644 deploy/collabora/proof_key
+    # volumes: ["./collabora/proof_key:/etc/coolwsd/proof_key:ro"]
     cap_add: [MKNOD]
     restart: unless-stopped
     profiles: ["office"]

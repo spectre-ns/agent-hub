@@ -2032,6 +2032,37 @@ def test_only_the_authors_of_this_revision_may_not_approve_it(quality):
     assert hub.records.read(*dref.split("/"))["status"] == "approved"
 
 
+def test_whoever_had_a_document_open_to_edit_in_collabora_does_not_approve_it(quality):
+    """An author never approves their own document. Collabora does not say who typed, and one person's words reach
+    the hub in another's save: so everyone who had the document open to edit is one of its authors."""
+    from nova.integrations import collabora as cool
+    from nova.integrations.wopi import Wopi
+    hub, rana, amara = quality, M(quality, "rana"), M(quality, "dr-amara")
+    w = Wopi(hub, cool.Collabora("http://127.0.0.1:9", "http://hub"))  # no Collabora: no proof keys to check
+    att = hub.add_file(amara, "Document", cool.blank_document("odt"), "Rota.odt", cool.mime_of("odt"))
+    ref = f"Document/{hub.create_record(amara, 'Document', {'title': 'Rota', 'status': 'draft', 'file': att})['id']}"
+    sess = w.open(amara, ref, "file", att["blob"])
+
+    def call(m, method, body=b"", contents=False, **h):
+        tok, _ = w.issue(m, sess["_id"], write=True, origin="")
+        path = f"/wopi/files/{sess['_id']}" + ("/contents" if contents else "")
+        return w.handle(method, path, {"access_token": tok}, h, body, f"{path}?access_token={tok}")[0]
+
+    assert call(amara, "GET") == 200 and call(rana, "GET") == 200  # both have it open to edit
+    assert call(amara, "POST", **{"x-wopi-override": "LOCK", "x-wopi-lock": "L"}) == 200
+    # Rana typed too, and left first; every save came with Amara's token
+    assert call(amara, "POST", b"by both of them", True, **{"x-wopi-lock": "L", "x-cool-wopi-isexitsave": "true"}) == 200
+    assert call(amara, "POST", **{"x-wopi-override": "UNLOCK", "x-wopi-lock": "L"}) == 200
+    assert hub.revision_authors(ref) == {"dr-amara", "rana"}
+
+    hub.update_record(amara, ref, {"status": "in-review"})
+    run = next(r for r in hub.db.runs.find({"workflow_id": "dms-review", "status": "running"}) if r["record"] == ref)
+    i = item_for(hub, hub.engine.run(run["id"]), "approve")
+    for author in (amara, rana):
+        with pytest.raises(Denied):
+            hub.engine.claim(author, i)
+
+
 def test_who_viewed_a_chart_is_recorded_once_per_visit(hub):
     """PHIA: the practice can tell a patient who looked at their record."""
     liam, scribe, amara = M(hub, "dr-liam"), M(hub, "scribe-agent"), M(hub, "dr-amara")

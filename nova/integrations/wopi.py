@@ -19,8 +19,12 @@ stops the next call.
 GridFS, named in the ``office_drafts`` collection) and makes no record version. An explicit save, the save when the
 last person leaves (``IsExitSave``), or the unlock that ends the session (or a working copy left idle for an hour)
 makes one: the record's attachment is changed to the new blob through ``Hub.update_record``, so the history keeps
-every saved version, who saved it, and a comment naming everyone whose edits went into it. Collabora sends each save
-with the token of the person who edited last, so those are the names it gives.
+every saved version, who saved it, and everyone who wrote it. Collabora does not say who typed: a save comes with one
+person's token (whoever saved, or edited last) and carries everyone's changes, so one person's words often reach the
+hub in another's save. The hub therefore counts as the version's **authors** everyone who had the document open to
+edit in that sitting (``joined``: each write token's CheckFileInfo), until the last of them leaves. They are named in
+the version's comment and are its ``authors``, so a review that is "not by the record's editors" excludes each of
+them, whoever's save it was. Opening a document to read (Open) makes nobody an author.
 
 A signature covers a record's contents, the attachment's blob included, so a new version is not signed by a
 signature on the old one; the record page says so.
@@ -50,7 +54,7 @@ TOKEN_TTL = 10 * 3600  # seconds
 LOCK_TTL = 30 * 60
 IDLE_COMMIT = 3600  # a working copy idle this long becomes a version (the session ended without saying so)
 DRAFTS = "office_drafts"
-EDITED_BY = "Edited in Collabora Online by "
+EDITED_BY = "Edited in Collabora Online while open to edit by "
 
 
 def _b64(b: bytes) -> str:
@@ -173,12 +177,32 @@ class Wopi:
                 value.append(new)
         else:
             value = new
-        names = [self._name(m) for m in (sess.get("editors") or [member["id"]])]
-        # the working copy was saved by one of the session's editors; whoever's save ends the session commits it
-        rec = hub.update_record(member, ref, {path: value}, comment=EDITED_BY + ", ".join(names), _files=(work,))
+        # Whoever's save this is, it carries the changes of everyone in the document: each person who had it open to
+        # edit in this sitting is an author of the version (and so does not approve it), as far as they may still write
+        authors = [a for a in dict.fromkeys([*(sess.get("joined") or []), *(sess.get("editors") or []), member["id"]])
+                   if a == member["id"] or self._may_still_write(a, rtype)]
+        names = [self._name(m) for m in authors]
+        rec = hub.update_record(member, ref, {path: value}, comment=EDITED_BY + ", ".join(names), authors=authors,
+                                _files=(work,))
         self.db.update({"_id": sess["_id"]}, {"$set": {"base": work, "working": None, "editors": [],
                                                         "updated_at": _iso(_now())}})
         return rec
+
+    def _may_still_write(self, mid: str, rtype: str) -> bool:
+        try:
+            m = self.hub.member(mid)
+        except HubError:
+            return False
+        return m.get("status") == "active" and self.hub.may_write(m, rtype)
+
+    def _join(self, sess: dict, mid: str) -> None:
+        """This member has the document open to edit. A sitting that ended without saying so (its lock ran out, and
+        it left no working copy) is over: its people are not carried into this one."""
+        lock = sess.get("lock")
+        if lock and lock.get("exp", "") <= _iso(_now()) and not sess.get("working"):
+            self.db.update({"_id": sess["_id"]}, {"$set": {"joined": [mid], "lock": None}})
+        elif mid not in (sess.get("joined") or []):
+            self.db.update({"_id": sess["_id"]}, {"$addToSet": {"joined": mid}})
 
     def _name(self, mid: str) -> str:
         try:
@@ -199,6 +223,7 @@ class Wopi:
                 m = self.hub.member(editors[-1]) if editors else None
                 if m and m["status"] == "active":
                     self.commit(m, sess, reason="idle")
+                    self.db.update({"_id": sess["_id"]}, {"$set": {"joined": []}})  # that sitting is over
             except HubError:
                 pass
 
@@ -254,8 +279,8 @@ class Wopi:
         blob = self.current_blob(sess)
         meta = self.hub.db.file_meta(blob) or {}
         write = bool(claims.get("w")) and self.may_edit(member, rec)
-        if write and member["id"] not in (sess.get("joined") or []):
-            self.db.update({"_id": sess["_id"]}, {"$addToSet": {"joined": member["id"]}})
+        if write:
+            self._join(sess, member["id"])
         rtype, rid = sess["ref"].split("/", 1)
         first = self.hub.db.record_versions.find_one({"type": rtype, "id": rid}, sort=[("version", 1)])
         self.hub.note_view(member, sess["ref"], how="office")
@@ -358,6 +383,7 @@ class Wopi:
                 rec = self.hub.read_record(by, sess["ref"])
                 if self.may_edit(by, rec):
                     self.commit(by, sess, reason="closed")
+            self.db.update({"_id": sess["_id"]}, {"$set": {"joined": []}})  # the last person left: the sitting is over
             return 200, {}, b""
         if op == "PUT_USER_INFO":
             return 200, {}, b""
