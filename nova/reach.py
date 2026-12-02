@@ -102,9 +102,10 @@ def _plan(rts: dict) -> Plan:
     return p
 
 
-def scope_ref(hub, rec: dict | None, plan: Plan | None = None, _depth: int = 0) -> str | None:
+def scope_ref(hub, rec: dict | None, plan: Plan | None = None, _depth: int = 0, strict: bool = False) -> str | None:
     """The scope record a record falls under (``Type/id``): a scope record, itself; a record under a scope
-    (``[access]``), the record its field names; a part, its owner's. None: it is under none, or names none."""
+    (``[access]``), the record its field names; a part, its owner's (read from the owner's row; ``strict``: worked
+    out from the owner's record, as ``give_scopes`` and ``verify`` do, not taken from a column they check)."""
     if not rec or not isinstance(rec, dict):
         return None
     plan = plan or plan_of(hub)
@@ -123,12 +124,12 @@ def scope_ref(hub, rec: dict | None, plan: Plan | None = None, _depth: int = 0) 
     row = hub.db.records.get(owner)
     if not row:
         return None
-    if "scope" in row:
+    if "scope" in row and not strict:
         return row["scope"]
-    return scope_ref(hub, row["data"], plan, _depth + 1)  # an owner not yet given its column (give_scopes)
+    return scope_ref(hub, row["data"], plan, _depth + 1, strict)  # an owner not yet given its column (give_scopes)
 
 
-def columns(hub, rec: dict) -> dict:
+def columns(hub, rec: dict, strict: bool = False) -> dict:
     """What a record's row keeps for scopes, written with it: ``scope`` (for a scoped type) and, for a scope record,
     ``scope_members`` (the ids it lists) and ``scope_closed`` (limited: its ``restricted`` field true, or none is
     named). Nothing for a record of a type that has none, so a hub without scopes stores nothing more."""
@@ -136,7 +137,7 @@ def columns(hub, rec: dict) -> dict:
     t = rec.get("resourceType") or ""
     if t not in plan.scoped:
         return {}
-    out = {"scope": scope_ref(hub, rec, plan)}
+    out = {"scope": scope_ref(hub, rec, plan, strict=strict)}
     m = plan.scopes.get(t)
     if m:
         out["scope_members"] = _ids(rec, m.path)
