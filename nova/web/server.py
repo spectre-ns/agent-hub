@@ -71,6 +71,7 @@ from .passes import PassPages
 from .office_pages import OfficePages
 from .live_pages import LivePages
 from .chat_pages import ChatPages
+from .config_chat_pages import ConfigChatPages
 from .record_work import RecordWork
 from .records_pages import Download, RecordPages, a_an, file_response, keep_dates, lines_html
 from .journey_pages import JourneyPages
@@ -115,7 +116,7 @@ def _json(obj) -> bytes:
 
 
 # ================================================================================================== the app
-class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, DashboardPages, DefinitionPages, StructurePages, OfficePages, LivePages, ChatPages,
+class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, DashboardPages, DefinitionPages, StructurePages, OfficePages, LivePages, ChatPages, ConfigChatPages,
           McpPages, AnalyticsPages, BpmnPages, HolderWords, PassPages):
     def __init__(self, hub, *, dev: bool = False, oidc=None):
         self.hub, self.dev, self.oidc = hub, dev, oidc
@@ -232,6 +233,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         self.calendar_routes(R)
         self.live_routes(R)
         self.chat_routes(R)
+        self.config_chat_routes(R)
         self.work_routes(R)
         self.record_routes(R)
         self.dashboard_routes(R)

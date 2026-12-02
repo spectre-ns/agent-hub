@@ -726,3 +726,5 @@ def chat_of(hub, gateway=None) -> Chat:
         c._gateway = gateway
     return c
 
+
+from . import config_chat  # noqa: E402,F401  (adds its extension to CHAT_EXTENSIONS)

@@ -448,3 +448,28 @@ def _contacts(hub, make, owners, keeper) -> None:
     make("Interaction", {"with": lake, "kind": "meeting", "at": f"{shift_date(today, '-', 12, 'd')}T10:00:00",
                          "contact": marie, "summary": "Kick-off for the reporting migration: who runs what today.",
                          "follow_up": shift_date(today, "+", 3, "d"), "logged_by": keeper}, me)
+
+
+# ------------------------------------------------------------------------------------------------------ upgrades
+def upgrade_config_assistant(hub, actor):
+    """3: the configuration assistant. Added where it is not here, doing nothing yet (no skill, drafts nothing); what
+    makes it draft (its skill and ``drafts_config``) is proposed, for a policy owner other than whoever proposed it to
+    approve. Sponsored by a director who is a policy owner."""
+    if hub.db.members.get("config-assistant") is not None or hub.pack.skills.get("config-assistant") is None:
+        return {"agents_added": 0}
+    sponsor = next((m["id"] for m in hub.members("person") if m["status"] == "active" and hub.is_policy_owner(m)),
+                   None)
+    if sponsor is None:
+        return {"agents_added": 0, "agent_kept_out": "no policy owner here to sponsor the configuration assistant"}
+    hub._create_member(actor, {"id": "config-assistant", "kind": "agent", "name": "Configuration assistant",
+                               "title": "Explains how the practice is set up and drafts changes to it",
+                               "sponsor": sponsor, "roles": [], "profile": {"max_risk": "low", "skills": []}})
+    hub.propose_agent_profile(actor, "config-assistant",
+                              {"max_risk": "low", "skills": ["config-assistant"], "drafts_config": True},
+                              "Project-management 3: the configuration assistant explains how the practice is set up "
+                              "and, in a chat with a policy owner or someone who manages members, drafts changes a "
+                              "person files and another policy owner approves")
+    return {"agents_added": 1, "profiles_proposed": 1}
+
+
+UPGRADES = {"3-config-assistant": upgrade_config_assistant}

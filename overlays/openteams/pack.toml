@@ -202,6 +202,19 @@ sponsor = "daniel"
 roles = ["project-member"]
 profile = { max_risk = "low", skills = ["projects-work"] }
 
+# The configuration assistant (the base pack's skill): in a chat with a policy owner or someone who manages members it
+# explains how the organisation is set up and drafts changes to it (a record type, a workflow, a view, a skill, a prompt
+# block, an agent's skills). It holds no role, reads no record and does no work; the person files what it drafts, and
+# the other director approves it.
+[[members]]
+id = "config-assistant"
+kind = "agent"
+name = "Configuration assistant"
+title = "Explains how the organisation is set up and drafts changes to it"
+sponsor = "daniel"
+roles = []
+profile = { max_risk = "low", skills = ["config-assistant"], drafts_config = true }
+
 [[members]]
 id = "projects-researcher"
 kind = "agent"
