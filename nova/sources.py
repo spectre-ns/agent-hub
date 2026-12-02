@@ -418,13 +418,16 @@ def _now() -> str:
     return utcnow()
 
 
-def warm(hub, specs: list[dict]) -> dict:
+def warm(hub, specs: list[dict], budget: float = 20.0) -> dict:
     """Index everything the sources name now (the hub's reading), and say what came of it: ``{documents, passages,
     unreadable: [what could not be read and why]}``. Called when an agent is approved; a search indexes what it finds
     changed anyway."""
+    import time
     docs = resolve(hub, specs)
-    passages_n, notes = 0, []
+    passages_n, notes, stop = 0, [], time.monotonic() + budget
     for d in docs:
+        if time.monotonic() > stop:  # the rest is read when it is first asked for
+            break
         row = index_doc(hub, d)
         passages_n += row["n"]
         if row["note"]:
@@ -512,6 +515,38 @@ def read(hub, person: dict, aid: str, key: str, part: int) -> dict | None:
     return {"doc": key, "ref": d["ref"], "title": row["title"], "part": part, "parts": row["n"], "cut": row["cut"],
             "where": next((p["where"] for p in near if p["n"] == part), ""),
             "text": "\n\n".join(p["text"] for p in near)}
+
+
+# ------------------------------------------------------------------------------------------------ what a page says of them
+def describe(hub, member: dict, spec: dict, *, reveal: bool = False) -> dict:
+    """One source as a page shows it: ``{id, kind, kind_word, label, href, documents, readable}``. ``readable``: whether
+    ``member`` may read what it names now. Its title is given only to someone who may read it, unless ``reveal`` (the
+    review page a policy owner approves from shows the whole list, and never a word of what is in it)."""
+    kind_word = {"record": "A record, with its files", "files": "The files on a record",
+                 "tree": "A record and everything under it", "type": "Every record of a type"}[spec["kind"]]
+    base = {"id": source_id(spec), "kind": spec["kind"], "kind_word": kind_word}
+    if spec["kind"] == "type":
+        rt = hub.record_type(spec["type"])
+        ok = rt is not None and hub.may_read(member, spec["type"])
+        try:
+            n = len(resolve(hub, [spec])) if rt else 0
+        except SourceError:
+            n = MAX_DOCS
+        return {**base, "label": f"All {rt.plural.lower()}" if rt else spec["type"], "href": "", "documents": n,
+                "readable": ok}
+    ref = spec["ref"]
+    t = ref.split("/", 1)[0]
+    rt = hub.record_type_for_reading(t)
+    rec = _record(hub, ref)
+    ok = bool(rec is not None and rt is not None and hub.may_read(member, t) and not hub.kept_from(member, ref, reaching=True))
+    title = (hub.title(rec) if rec is not None else "") if (ok or reveal) else ""
+    label = f"{rt.label if rt else t}: {title}" if title else f"{rt.label if rt else t} you may not read" if rec else \
+        f"{ref} (gone)"
+    try:
+        n = len(resolve(hub, [spec])) if rec is not None else 0
+    except SourceError:
+        n = MAX_DOCS
+    return {**base, "label": label, "href": href_of(hub, ref) if ok else "", "documents": n, "readable": ok}
 
 
 # ------------------------------------------------------------------------------------------------ what the model is told

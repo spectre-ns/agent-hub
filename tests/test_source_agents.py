@@ -229,3 +229,59 @@ def test_the_creator_adds_only_what_they_may_read_and_the_approver_still_sees_th
     page_ = body.decode()
     assert st == 200 and ref in page_ and "Approve" in page_  # Daniel, who may not read it, still sees it listed
     assert "marmalade" not in page_  # and never its words
+
+
+# ----------------------------------------------------------------------------------------------- the pages
+def _get(app, path, who, hub):
+    st, _, body = app.handle("GET", path, {"authorization": f"Bearer {token(hub, who)}"}, b"")
+    return st, body.decode()
+
+
+def _post(app, path, who, hub, form):
+    import urllib.parse
+    st, hd, body = app.handle("POST", path, {"authorization": f"Bearer {token(hub, who)}",
+                                              "content-type": "application/x-www-form-urlencoded"},
+                              urllib.parse.urlencode(form, doseq=True).encode())
+    return st, hd, body.decode()
+
+
+def test_the_pages_are_for_policy_owners_and_what_was_typed_is_escaped(team):
+    h = team
+    app = App(h)
+    for who in (ETHAN, CHLOE):
+        assert _get(app, "/agents/new", who, h)[0] == 403 and _get(app, "/agents", who, h)[0] == 403
+    st, body = _get(app, "/agents/new", SOPHIE, h)
+    assert st == 200 and "Propose the agent" in body and 'name="instructions"' in body and "standin" in body
+    bad = "<script>alert(1)</script>"
+    a = page(h, "Notes <b>bold</b>", "Some words about notes.")
+    st, hd, out = _post(app, "/agents/new", SOPHIE, h, {
+        "action": "propose", "name": f"Notes {bad}", "title": bad, "instructions": f"Answer from the notes. {bad} " * 2,
+        "src": [f"record:{a}"], "roles": ["everyone"], "model": "standin", "note": bad})
+    assert st in (302, 303), out[:300]
+    aid = h.custom_agents()[0]
+    st, rev = _get(app, f"/agents/{aid}", DANIEL, h)
+    assert st == 200 and bad not in rev and "&lt;script&gt;" in rev and "Notes &lt;b&gt;bold&lt;/b&gt;" in rev
+    assert "Approve version 1" in rev and "Nobody can talk with it" in rev
+    st, rev = _get(app, f"/agents/{aid}", SOPHIE, h)  # the proposer may withdraw it, and not approve it
+    assert "Approve version" not in rev and "Withdraw" in rev
+    st, hd, out = _post(app, f"/agents/{aid}/approve", SOPHIE, h, {"version": "1"})
+    assert st == 403
+    st, hd, out = _post(app, f"/agents/{aid}/approve", DANIEL, h, {"version": "1"})
+    assert st in (302, 303) and h.db.members.exists({"_id": aid})
+    assert h.db.source_passages.count({"ref": a}) >= 1  # read into the index when it was approved
+    # a form with an error keeps what was typed and says why
+    st, hd, out = _post(app, "/agents/new", SOPHIE, h, {"action": "propose", "name": "Another", "instructions": "x" * 30,
+                                                          "src": ["record:WikiPage/none"], "roles": ["everyone"]})
+    assert st == 422 and "not a record you may read" in out and 'value="Another"' in out
+    st, hd, out = _post(app, "/agents/new", SOPHIE, h, {"action": "find", "q": "notes", "name": "Typed"})
+    assert st == 200 and "Notes &lt;b&gt;bold&lt;/b&gt;" in out and 'value="Typed"' in out
+
+
+def test_the_approver_sees_the_whole_source_list_and_never_its_words(team):
+    h = team
+    ref, proj = lake_story(h)
+    row = propose(h, [f"record:{ref}", "type:WikiPage"], by=SOPHIE)
+    app = App(h)
+    st, page_ = _get(app, f"/agents/{row['agent_id']}", DANIEL, h)  # Daniel is not on the Lakeshore project
+    assert st == 200 and f"record:{ref}" in page_ and "you may not read it" in page_ and "All wiki pages" in page_
+    assert "marmalade" not in page_ and "Lakeshore cutover" not in page_
