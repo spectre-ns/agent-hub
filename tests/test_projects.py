@@ -1389,3 +1389,28 @@ def test_the_sprint_picker_offers_only_the_sprints_of_the_issues_own_project(fir
     code, new = call(web, "GET", "/records/Story/new", tok)  # no project chosen yet: both, told apart
     words = [w for v, w in _options(new, "sprint") if v]
     assert len(words) == 2 and len(set(words)) == 2 and any("(Project WEB)" in w for w in words), words
+
+
+def test_an_issue_list_is_filtered_by_a_project_named_by_its_code_key_name_or_address(firm, web):
+    """The issue lists take a project as a person says it, show the project's name on the chip, offer the projects to
+    pick from, and a filter saved on Bugs is not offered on Stories."""
+    lee = firm.member("lee")
+    shop = project(firm, lee, "WEB", name="Website refresh")
+    ops = project(firm, lee, "OPS")
+    issue(firm, lee, shop, "Total is wrong", kind="Bug")
+    issue(firm, lee, ops, "Door sensor", kind="Bug")
+    issue(firm, lee, shop, "Guest checkout", kind="Story")
+    tok = token(firm, "lee")
+    key = firm.key_of(shop)
+    rows = lambda page: sorted(re.findall(r'<td><a href="/records/\w+/[^"]+">([^<]+)</a></td>', page))
+    for typed in ("WEB", "Website refresh", key, shop):
+        page = call(web, "GET", f"/records/Bug?f.project={urllib.parse.quote(typed)}", tok)[1]
+        assert rows(page) == ["Total is wrong"], typed
+        assert f"Project: Website refresh ({key})" in page and "Project/" not in re.sub(
+            r'href="[^"]*"', "", page.split('aria-label="Filters on this list"', 1)[1].split("</nav>", 1)[0])
+    page = call(web, "GET", "/records/Bug?f.project=Nowhere", tok)[1]
+    assert rows(page) == ["Door sensor", "Total is wrong"] and "no project is called &#x27;Nowhere&#x27;" in page
+    assert f'<option value="{shop}">Website refresh ({key})</option>' in page  # the picker lists the projects
+    firm.save_filter(lee, "Web bugs", "Bug", {"f.project": "WEB"})
+    side = lambda path: call(web, "GET", path, tok)[1].split('<aside class="side"', 1)[1].split("</aside>", 1)[0]
+    assert "Web bugs" in side("/records/Bug") and "Web bugs" not in side("/records/Story")

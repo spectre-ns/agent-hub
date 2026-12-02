@@ -129,6 +129,10 @@ An issue's **place** (Place, not shown on its form) is kept by dragging. A new i
   follower once ("WEB-12: 3 changes", never what changed); nobody is told of their own change; an agent never follows.
 - **Quick filters** on a project's board and a sprint's board: Mine, Unassigned, Bugs and Overdue, chips switched on
   and off and combined with AND.
+- **List filters** on Stories, Bugs, Tasks and the rest: `f.project=` takes a project as a person says it, by its name
+  (`Website refresh`), its code (`WEB`), its key (`PRJ-1`) or its address; the chip reads `Project: Website refresh
+  (PRJ-1)`, the filter form picks from the projects, and a name that no project has, or that two have, is said in
+  words, never ignored. A filter saved on Bugs is offered on Bugs only: a saved filter belongs to the list it was saved on.
 - **The roadmap** (`projects-roadmap`, in the sidebar): epics (from their start date to their due date), sprints and
   releases (on the day they are planned for), a band for each project, with a line for today. It only shows.
 

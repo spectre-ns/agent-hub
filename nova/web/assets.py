@@ -1204,6 +1204,22 @@ document.querySelectorAll("select[data-fb-type]").forEach((sel) => {
     else if (!box.querySelector("input:checked, option:checked")) box.hidden = true;
   }));
 });
+// A list's filter form: the field chosen shows its own list to pick the value from (the records, or the options), in
+// place of the box to type in; a field with none keeps the box.
+document.querySelectorAll("select[data-filter-field]").forEach((sel) => {
+  const form = sel.form, text = form.querySelector("[data-filter-text]");
+  const sync = () => {
+    let shown = false;
+    form.querySelectorAll("[data-filter-pick]").forEach((box) => {
+      const on = box.dataset.filterPick === sel.value;
+      box.hidden = !on; box.querySelector("select").disabled = !on;
+      shown = shown || on;
+    });
+    if (text) { text.hidden = shown; text.querySelector("input").disabled = shown; }
+  };
+  sel.addEventListener("change", sync);
+  sync();
+});
 // The settings ribbon, a strip on a narrow screen: the lit item scrolled into view (the page itself stays put).
 (function () {
   const r = document.querySelector(".ribbon"), on = r && r.querySelector("a.on");

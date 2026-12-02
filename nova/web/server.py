@@ -971,7 +971,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if views:
             parts.append('<div class="sec">Views</div>')
             parts += [nav(f"/views/{v.id}", v.title, "board") for v in views]
-        kept = listing.links(self.hub, me) if me else []
+        here = re.match(r"/records/([A-Za-z][A-Za-z0-9_]*)(?:/|$)", req["path"])  # the list a filter was saved on, and no other
+        kept = listing.links(self.hub, me, here.group(1)) if me and here else []
         if kept:  # lists they filtered and sorted and kept: each opens as it was saved
             parts.append('<div class="sec">Saved filters</div>')
             parts += [f'<a class="nav" href="{e(k["href"])}"><svg viewBox="0 0 24 24" aria-hidden="true">'

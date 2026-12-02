@@ -1452,9 +1452,11 @@ class RecordPages:
         from .server import SHOWN
         linked = req["query"].get("linked", "")
         if "add" in req["query"]:  # the filter form: a filter added to the address, which then says it plainly
-            keep = {k: v for k, v in req["query"].items() if k not in ("add", "value")}
-            if req["query"]["add"] and req["query"].get("value", "").strip():
-                keep[f"f.{req['query']['add']}"] = req["query"]["value"].strip()
+            keep = {k: v for k, v in req["query"].items() if k not in ("add", "value") and not k.startswith("value.")}
+            added = req["query"]["add"]  # what was typed, else what was picked from the field's own list
+            said = (req["query"].get("value", "").strip() or req["query"].get(f"value.{added}", "").strip()) if added else ""
+            if said:
+                keep[f"f.{added}"] = said
             raise self._redirect(self._list_href(rtype, keep))
         lst = listing.parse(hub, me, rt, req["query"])
         if lst.active and not hasattr(hub.records, "reindex"):  # a store that cannot filter in its database
@@ -1551,7 +1553,8 @@ class RecordPages:
         why, the form that adds a filter or a sort, and the one that keeps them under a name."""
         hub = self.hub
         # the address as it is used: what was left out is no longer in it, and the filters and sort are the list's own
-        rest = {**{k: v for k, v in query.items() if k not in ("add", "value") and not listing.is_filter_key(k)},
+        rest = {**{k: v for k, v in query.items() if k not in ("add", "value") and not k.startswith("value.")
+                   and not listing.is_filter_key(k)},
                 **lst.query()}
         out = []
         if lst.problems:
@@ -1580,12 +1583,13 @@ class RecordPages:
                            f'{e(f["label"])}, low to high</option>'
                            f'<option value="-{e(f["name"])}"{" selected" if lst.sort and lst.sort[0] is f and lst.sort[1] else ""}>'
                            f'{e(f["label"])}, high to low</option>' for f in sorts))
+            picks = "".join(self._filter_pick(me, rt, f) for f in fields)  # a reference's records, a choice's options
             out.append(
                 f'<details class="addfilter"{" open" if lst.problems else ""}><summary>Filter and sort</summary>'
                 f'<form method="get" action="/records/{e(rtype)}" class="filters">{hidden}'
-                + (f'<label>Filter by <select name="add"><option value="">(none)</option>{pick}</select></label>'
-                   f'<label>is <input name="value" placeholder="open,review  !done  2026-01-01..  me  none" '
-                   f'aria-label="Value to filter by"></label>' if fields else "")
+                + (f'<label>Filter by <select name="add" data-filter-field><option value="">(none)</option>{pick}</select></label>'
+                   f'<label data-filter-text>is <input name="value" placeholder="open,review  !done  2026-01-01..  me  none  '
+                   f'a name, key or code" aria-label="Value to filter by"></label>{picks}' if fields else "")
                 + (f'<label>Sort by <select name="sort"><option value="">(newest first)</option>{how}</select></label>'
                    if sorts else "")
                 + '<button class="secondary">Apply</button></form></details>')
@@ -1598,6 +1602,29 @@ class RecordPages:
         if listing.saved(hub, me["id"]):
             out.append('<p class="muted"><a href="/me/filters">Your saved filters</a></p>')
         return "".join(out)
+
+    def _filter_pick(self, me, rt, f: dict) -> str:
+        """The list a filter's value is picked from, for a field that has one: a reference's records (a name, and its
+        key), a choice's or a state's options. Hidden until the filter's field is chosen (a box to type in stays for
+        several values, ``!`` and the rest); none for a field with no list, or too many records to show."""
+        opts: list[tuple[str, str]] = []
+        if f["type"] == "reference":
+            options, many = self._ref_options(f, [], me)
+            if many or not options or len(options) > 100:
+                return ""
+            for v, lbl in options:
+                key = self.hub.key_of(v)
+                opts.append((v, f"{lbl} ({key})" if key and key not in lbl else lbl))
+        elif f["type"] == "choice" and (f.get("choices") or rt.lifecycle):
+            state = bool(rt.lifecycle) and f["path"] == rt.lifecycle.get("path")
+            opts = [(str(c), rt.state_label(c) if state else self._choice_label(f, c))
+                    for c in ((rt.lifecycle.get("states") if state else None) or f.get("choices") or [])]
+        else:
+            return ""
+        name = f"value.{f['name']}"
+        return (f'<label data-filter-pick="{e(f["name"])}" hidden>is <select name="{e(name)}" disabled '
+                f'aria-label="{e(f["label"])} to filter by"><option value="">(choose)</option>'
+                + "".join(f'<option value="{e(v)}">{e(lbl)}</option>' for v, lbl in opts) + '</select></label>')
 
     def page_saved_filters(self, req, error: str = "", done: str = ""):
         me, hub = req["me"], self.hub
@@ -1619,7 +1646,7 @@ class RecordPages:
                 f'<form method="post" action="/me/filters/{e(s["id"])}/delete" class="inline">'
                 f'<button class="secondary">Delete</button></form></li>')
         body = (f'{ok}{err}<p>Up to {listing.MAX_SAVED} lists you filtered and sorted, kept for you only and shown in the '
-                f'sidebar. You have {len(rows)}. To keep one, filter a list and save it from there.</p>'
+                f'sidebar on the list each was saved on. You have {len(rows)}. To keep one, filter a list and save it from there.</p>'
                 + (f'<ul class="plain">{"".join(items)}</ul>' if items else '<p class="muted">None saved yet.</p>'))
         return self.layout(req, "Saved filters", body, crumbs=[("/records", "Records"), (None, "Saved filters")])
 
