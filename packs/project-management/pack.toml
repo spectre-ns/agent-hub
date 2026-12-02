@@ -20,7 +20,11 @@
 # private project is the projects module's own roles (project-lead, project-member, project-admin), held beside these
 # by those who need them.
 # 2: [subject] is written [[subjects]] (a practice may name more than one subject); nothing else changes.
-version = "2"
+# 3: the configuration assistant (config-assistant): an agent a director may ask, in a chat, how the practice is set up, and,
+# when the person is a policy owner or manages members, to draft a change to a record type, view, skill, workflow, prompt
+# block or an agent's profile. It only drafts: the person files the draft as a proposal in their own name, and another policy
+# owner approves it. An existing hub gets the agent by the upgrade 3-config-assistant (its profile proposed, not assumed).
+version = "3"
 
 [practice]
 requires_core = "1.1"
@@ -108,3 +112,15 @@ id = "hannah"
 name = "Hannah Clarke"
 title = "Engineer"
 roles = ["team-member"]
+
+# The configuration assistant. It holds no role: it reads no record and does no work, and it has no tool that proposes or
+# approves anything. In a chat with a policy owner or someone who manages members it may draft a change to the practice's
+# set-up (drafts_config, in its reviewed profile); the person files it, and another policy owner approves it.
+[[members]]
+id = "config-assistant"
+kind = "agent"
+name = "Configuration assistant"
+title = "Explains how the practice is set up and drafts changes to it"
+sponsor = "ben"
+roles = []
+profile = { max_risk = "low", skills = ["config-assistant", "config-drafting"], drafts_config = true }

@@ -112,9 +112,12 @@ def test_the_overlay_is_the_pack_with_the_modules_its_company_runs_and_its_own_n
     people = [m for m in p.members if m.get("kind", "person") == "person"]
     assert sum(1 for m in people if "director" in m["roles"]) == 2 and sum(1 for m in p.members if m.get("owner")) == 1
     agents = [m for m in p.members if m.get("kind") == "agent"]
-    assert sorted(a["id"] for a in agents) == ["projects-agent", "projects-assistant", "projects-researcher"]
+    assert sorted(a["id"] for a in agents) == ["config-assistant", "projects-agent", "projects-assistant",
+                                                         "projects-researcher"]
     # the projects module's two are on the default model; the researcher, the one with internet access, names a local one
-    works = [a for a in agents if a["id"] != "projects-researcher"]
+    works = [a for a in agents if a["id"] not in ("projects-researcher", "config-assistant")]
+    (cfg,) = [a for a in agents if a["id"] == "config-assistant"]
+    assert cfg["roles"] == [] and cfg["profile"]["drafts_config"] is True
     assert all(a["sponsor"] in {m["id"] for m in people} for a in agents)
     assert all("model" not in a["profile"] for a in works) and only_project_roles(works)
     (web,) = [a for a in agents if a["id"] == "projects-researcher"]

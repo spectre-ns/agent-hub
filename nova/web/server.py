@@ -71,6 +71,7 @@ from .passes import PassPages
 from .office_pages import OfficePages
 from .live_pages import LivePages
 from .chat_pages import ChatPages
+from .config_chat_pages import ConfigChatPages
 from .record_work import RecordWork
 from .records_pages import Download, RecordPages, a_an, file_response, keep_dates, lines_html
 from .journey_pages import JourneyPages
@@ -115,7 +116,7 @@ def _json(obj) -> bytes:
 
 
 # ================================================================================================== the app
-class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, DashboardPages, DefinitionPages, StructurePages, OfficePages, LivePages, ChatPages,
+class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, DashboardPages, DefinitionPages, StructurePages, OfficePages, LivePages, ChatPages, ConfigChatPages,
           McpPages, AnalyticsPages, BpmnPages, HolderWords, PassPages):
     def __init__(self, hub, *, dev: bool = False, oidc=None):
         self.hub, self.dev, self.oidc = hub, dev, oidc
@@ -232,6 +233,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         self.calendar_routes(R)
         self.live_routes(R)
         self.chat_routes(R)
+        self.config_chat_routes(R)
         self.work_routes(R)
         self.record_routes(R)
         self.dashboard_routes(R)
@@ -4577,6 +4579,11 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 words = lambda on: "Yes: by hand, outside its work" if on else "No: only through its work"
                 rows.append(("Changes records directly", words(prof.get("direct_writes")),
                              words(new.get("direct_writes"))))
+            if bool(new.get("drafts_config")) != bool(prof.get("drafts_config")):
+                words = lambda on: ("Yes: in a chat it drafts changes to the practice's set-up; a person files them"
+                                    if on else "No")
+                rows.append(("Drafts configuration changes", words(prof.get("drafts_config")),
+                             words(new.get("drafts_config"))))
             if sorted(new.get("skills", [])) != sorted(prof["skills"]):
                 def skills(xs, other):  # the whole list, with what the change adds or takes away marked
                     return ", ".join(f'<b>{e(self.human(x))}</b>' if x not in other else e(self.human(x))
@@ -4634,7 +4641,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 f'{" (reads: " + e(v["profile"]["reading_model"]) + ")" if v["profile"].get("reading_model") else ""}'
                 f' · {e(v["profile"].get("max_risk", "low"))} · '
                 f'{e(", ".join(self.human(x) for x in v["profile"].get("skills", [])))}'
-                f'{" · changes records directly" if v["profile"].get("direct_writes") else ""}</td>'
+                f'{" · changes records directly" if v["profile"].get("direct_writes") else ""}'
+                f'{" · drafts configuration changes" if v["profile"].get("drafts_config") else ""}</td>'
                 f'<td>{self.who(v["author"]) if hub.db.members.get(v["author"]) else e(v["note"])}</td>'
                 f'<td>{self.who(v["approved_by"]) if v["approved_by"] else ""}</td></tr>' for v in versions)
             out.append(f'<details><summary>Profile versions ({len(versions)})</summary><div class="tablewrap"><table>'

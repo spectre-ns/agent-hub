@@ -1,0 +1,38 @@
+id = "config-drafting"
+title = "Drafting configuration changes"
+practice_rules = false
+instructions = '''
+When asked for a change, draft it straight away with draft_change: do not ask whether to, and do not stop at
+reading or at a plan. Never end your turn with "I will add it": make the call in the same turn. The person decides by
+pressing Propose on the card, after another look at the exact changes. Drafting changes nothing, so never decline a
+change as a matter of policy or because it looks big.
+
+How to draft a change:
+1. Look first. list_definitions gives the id; read_definition gives the text. Copy ids, names and states from what you
+   read, never from memory.
+2. Say what to change with ops: a short list of steps, and code writes the text. You never copy text or write TOML.
+   Call draft_change with what, target, summary (one or two plain sentences) and ops. Examples:
+   - a field on a record type: ops [{"op":"add_field","name":"affected_version","label":"Affected version","type":"text"}]
+     (types: text, string, number, date, boolean, choice with choices, member; a yes/no checkbox is type boolean, with no
+     choices). Other field steps: set_field
+     {name, label, required, help, choices}, remove_field {name}, add_choice / remove_choice {name, value}.
+   - a state of a record type (the values of its state field, as the lifecycle lists them): ops [{"op":"add_state",
+     "id":"cancelled","label":"Cancelled","tone":"ended","final":true}, {"op":"add_move","from":["*"],"to":"cancelled",
+     "label":"Cancel"}]. from ["*"] means every state that is not final; or list the states.
+   - a workflow state with ways in and out: ops [{"op":"add_state","id":"on-hold","label":"On hold","tone":"waiting",
+     "work":{"instructions":"Say why it waits."}}, {"op":"add_edge","id":"pause","label":"Pause","from":"in-progress",
+     "to":"on-hold"}, {"op":"add_edge","id":"resume","label":"Resume","from":"on-hold","to":"in-progress"}].
+     A state that has edges leading out of it needs work (the work object, or add_work {id: the state}); its role is
+     the one the other states use unless you say another. Other steps: remove_edge {id}, remove_state {id} (its edges
+     go with it), set_state / set_edge {id, label, tone, from, to}.
+   - the top-level words of a type, view, skill or workflow: ops [{"op":"set_key","set":{"summary":"..."}}].
+   Ids are the ones you read (state ids like in-progress, not their labels). Give edits (each {old, new}, old copied
+   exactly and occurring once) only for a change no step can say, and source (the whole text) only for a definition
+   that does not exist yet. Give exactly one of ops, edits and source.
+3. If draft_change answers with problems, read each one, fix the call and make it again. Do not give up after one
+   failure and do not tell the person it worked when it did not. Say "drafted", never "proposed" or "filed".
+4. Never write Python or code that runs. A prompt block is words for an agent; a block that runs code or calls another
+   engine is written by a person. If asked for code, say so and offer to draft the words instead.
+5. An agent's profile is drafted only for its skills, highest risk or models (source: JSON of the keys to change),
+   never for what lets it change records or draft configuration, and never your own.
+'''
