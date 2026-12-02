@@ -483,16 +483,44 @@ def test_a_reference_filter_takes_an_address_a_key_a_code_or_a_name(firms):
 
 def test_a_reference_filter_that_names_no_record_or_several_is_refused_in_words(firms):
     got, lst = engaged(firms, {"f.client": "Nowhere"})
-    assert len(got) == 4 and not lst.chips  # nothing was filtered, and it says so
+    assert got == [] and [c.unresolved for c in lst.chips] == [True]  # asked for and not found: none is listed, never all
     assert lst.problems == ["Client: no client is called 'Nowhere': write its name, its key or its code, or pick one "
                             "from the list"]
     got, lst = engaged(firms, {"f.client": "Twin"})
-    assert len(got) == 4 and not lst.chips and len(lst.problems) == 1
+    assert got == [] and [c.unresolved for c in lst.chips] == [True] and len(lst.problems) == 1
     assert lst.problems[0].startswith("Client: 2 clients match 'Twin' (Twin (CLT-")
     assert lst.problems[0].endswith("): write its key, or pick one from the list")
     assert engaged(firms, {"f.client": "TW2"})[0] == []  # the code picks the one the name could not
-    got, lst = engaged(firms, {"f.client": "WEB,Nowhere"})  # one bad value leaves the whole filter out
-    assert len(got) == 4 and lst.problems
+    got, lst = engaged(firms, {"f.client": "WEB,Nowhere"})  # one value that finds nothing: the whole filter shows none
+    assert got == [] and lst.problems
+    with pytest.raises(Invalid, match="no client is called 'Nowhere'"):  # and it cannot be saved
+        firms.save_filter(M(firms, "dr-amara"), "Lost", "Engagement", {"f.client": "Nowhere"})
+
+
+def test_a_reference_filter_that_finds_nothing_shows_no_rows_keeps_its_chip_and_stays_in_the_form(firms, server):
+    tok = token(firms, "dr-amara")
+    shown = lambda page: sorted(re.findall(r'<td><a href="/records/(?:Audit|Review)/[^"]+">([^<]+)</a></td>', page))
+    chips = lambda page: page.split('aria-label="Filters on this list"', 1)[1].split("</nav>", 1)[0]
+    # a name nobody has: the message, no rows (not every row), the chip kept, the filter in the form to correct
+    page = call(server, "GET", "/records/Engagement?f.client=Nonesuch", tok)[1]
+    assert shown(page) == [] and "No engagements match." in page
+    assert "Client: no client is called &#x27;Nonesuch&#x27;: write its name, its key or its code, or pick one from the list" in page
+    assert "Client: Nonesuch" in chips(page) and 'class="chip on bad"' in chips(page)
+    assert '<details class="addfilter" open>' in page
+    assert '<option value="client" selected>Client</option>' in page and 'value="Nonesuch"' in page
+    assert re.search(r'<input type="hidden" name="f\.client" value="Nonesuch">', page)  # the address keeps it
+    # an address with no record: the same, in words about the address
+    page = call(server, "GET", "/records/Engagement?f.client=Client/zzz", tok)[1]
+    assert shown(page) == []
+    assert "Client: no client has the address &#x27;Client/zzz&#x27;: write its name, its key or its code" in page
+    assert "Client: Client/zzz" in chips(page)
+    # a good value still filters, and shows no message
+    page = call(server, "GET", "/records/Engagement?f.client=Website+refresh", tok)[1]
+    assert shown(page) == ["Web audit", "Web review"] and 'class="chip on bad"' not in page
+    assert 'class="flash warning"' not in page
+    # a good address too
+    page = call(server, "GET", f"/records/Engagement?f.client={urllib.parse.quote(firms.ids['WEB'])}", tok)[1]
+    assert shown(page) == ["Web audit", "Web review"]
 
 
 def test_the_chip_of_a_reference_filter_says_the_records_name_and_key(firms, server):
@@ -507,7 +535,7 @@ def test_the_chip_of_a_reference_filter_says_the_records_name_and_key(firms, ser
     assert "f.client" not in clear
     page = call(server, "GET", "/records/Engagement?f.client=Nowhere", tok)[1]
     assert "Client: no client is called &#x27;Nowhere&#x27;" in page
-    assert 'class="flash warning"' in page and "Web audit" in page and "Ops audit" in page  # all listed, and told why
+    assert 'class="flash warning"' in page and "Web audit" not in page and "Ops audit" not in page  # none listed, and told why
     assert '<details class="addfilter" open>' in page  # the form is open to try again
     row = firms.save_filter(M(firms, "dr-amara"), "Web work", "Engagement", {"f.client": "WEB"})
     assert row["query"] == "f.client=" + urllib.parse.quote(firms.ids["WEB"], safe=",:!.~")  # the address, not the code

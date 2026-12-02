@@ -648,6 +648,7 @@ color:var(--subtle);background:var(--neutral)}
 .chip:hover{background:var(--neutral-hover);color:var(--subtle);text-decoration:none}
 .chip{box-shadow:inset 0 0 0 1px var(--control-border)}
 .chip.on,.chip[aria-current],.chip[aria-pressed=true]{background:var(--selected-bg);color:var(--selected-fg);box-shadow:inset 0 0 0 1px var(--selected-fg)}
+.chip.bad,.chip.bad:hover{background:var(--danger-bg);color:var(--danger-fg);box-shadow:inset 0 0 0 1px var(--danger)}
 .filters .gap{width:8px}.filters .lbl{font-size:12px;line-height:16px;color:var(--subtle);font-weight:600}
 
 /* ---- board */

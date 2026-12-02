@@ -59,6 +59,7 @@ class Chip:
     text: str
     field: dict
     words: str
+    unresolved: bool = False  # a value that names no record, or several: the list shows none until it is corrected
 
 
 @dataclass
@@ -115,6 +116,10 @@ def _find(rt, name: str) -> dict | None:
 # ------------------------------------------------------------------------------------------------ values
 class _Bad(ValueError):
     pass
+
+
+class _Unresolved(_Bad):
+    """A name or address that points at no record, or at several: the filter was asked for, so the list shows none."""
 
 
 def _day(text: str) -> str:
@@ -185,6 +190,18 @@ class _Reader:
             return self._record(text)
         raise _Bad("it cannot be filtered")  # not reached: FILTER_TYPES
 
+    def _exists(self, t: str, rid: str, members) -> bool:
+        """Whether the address ``t/rid`` is a record (or a person) the reader may read: one they may not read is, to
+        them, no record there."""
+        from .hub import HubError
+        hub = self.hub
+        if t in members:
+            return hub.db.members.get(rid) is not None
+        try:
+            return bool(hub.may_read(self.member, t) and hub.records.read(t, rid))
+        except HubError:
+            return False
+
     def _record(self, text: str) -> str:
         """The address (``Type/id``) of the one record ``text`` names: that address, a key or an own number (``PRJ-1``),
         a code (``WEB``), or a name, found among the records the reader may read that the field may point at. A name
@@ -195,7 +212,11 @@ class _Reader:
         if "/" in text:
             t, _, rid = text.partition("/")
             if schema.REF_TEXT.fullmatch(text) and (hub.record_type(t) or t in members):
-                return text
+                if self._exists(t, rid, members):
+                    return text
+                kind = hub.record_type(t)
+                raise _Unresolved(f"no {kind.label.lower() if kind else 'record'} has the address {text!r}: write its "
+                                  f"name, its key or its code, or pick one from the list")
         targets = hub.concrete(f["target"])
         anywhere = "*" in targets
         kin = {k for t in targets if t != "*" for k in (hub.family(t) if hub.record_type(t) else [t])}
@@ -228,10 +249,10 @@ class _Reader:
         what = one.label.lower() if one is not None else "record"
         many = one.plural.lower() if one is not None else "records"
         if not hits:
-            raise _Bad(f"no {what} is called {text!r}: write its name, its key or its code, or pick one from the list")
+            raise _Unresolved(f"no {what} is called {text!r}: write its name, its key or its code, or pick one from the list")
         if len(hits) > 1:
             named = ", ".join(self._words(h) for h in hits[:5]) + (f" and {len(hits) - 5} more" if len(hits) > 5 else "")
-            raise _Bad(f"{len(hits)} {many} match {text!r} ({named}): write its key, or pick one from the list")
+            raise _Unresolved(f"{len(hits)} {many} match {text!r} ({named}): write its key, or pick one from the list")
         return hits[0]
 
     def node(self, text: str):
@@ -373,13 +394,19 @@ def parse(hub, member, rt, query: dict, *, strict: bool = False) -> Listing:
         rd = _Reader(hub, member, rt, f, today)
         try:
             node, words = rd.node(str(text))
+        except _Unresolved as exc:
+            skip(f"{f['label']}: {exc}")
+            if not strict:  # asked for and not found: kept, and the list shows none (never every one, as if unfiltered)
+                out.chips.append(Chip(key=key, text=str(text), field=f, words=str(text).lstrip("!").strip(), unresolved=True))
+                conds.append((f, None))
+            continue
         except _Bad as exc:
             skip(f"{f['label']}: {exc}")
             continue
         out.chips.append(Chip(key=key, text=rd.canon if rd.canon is not None else str(text), field=f, words=words))
         conds.append((f, node))
     if conds:
-        parts = [Where_cond(today, column(f), node) for f, node in conds]
+        parts = [Where_cond(today, column(f), node) if node is not None else {"$literal": False} for f, node in conds]
         out.match = parts[0] if len(parts) == 1 else {"$and": parts}
     raw = str(query.get("sort") or "").strip()
     if raw:
