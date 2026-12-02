@@ -40,8 +40,8 @@ ODS = "application/vnd.oasis.opendocument.spreadsheet"
 
 # format -> (its name in plain words, Content-Type, file extension, what it is for)
 FORMATS = {
-    "fhir": ("FHIR (for another clinic's system)", "application/fhir+json", "json",
-             "FHIR R4 JSON, the standard health records are exchanged in"),
+    "fhir": ("FHIR (for another system that reads it)", "application/fhir+json", "json",
+             "FHIR R4 JSON, the standard these records are exchanged in"),
     "ndjson": ("FHIR bulk data (.ndjson)", "application/fhir+ndjson", "ndjson",
                "One FHIR resource a line, as FHIR Bulk Data exports them"),
     "json": ("JSON (for another system)", "application/json", "json", "The record as Nova keeps it"),

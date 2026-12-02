@@ -30,16 +30,16 @@ def test_a_chart_holds_only_the_records_in_reach_and_counts_none_of_the_others(h
     mine = hub.create_record(amara, "Job", {"title": "Pack the van too", "team": {"reference": w["alpha"]},
                                             "patient": {"reference": pat}})
     theirs = hub.update_record(amara, w["b"], {"patient": {"reference": pat}})
-    ch = hub.chart(liam, pat)
+    ch = hub.file_of(liam, pat)
     jobs = [r for rs in ch["classes"].values() for r in rs if r["resourceType"] == "Job"]
     assert [r["id"] for r in jobs] == [mine["id"]] and ch["withheld"] == 0
     assert theirs["id"] not in json.dumps(ch, default=str) and "you are not in" not in json.dumps(ch, default=str)
     assert "withheld_note" not in ch
     # the override role (and a member of the team) reaches it; the same chart lists both
-    both = [r["id"] for rs in hub.chart(amara, pat)["classes"].values() for r in rs if r["resourceType"] == "Job"]
+    both = [r["id"] for rs in hub.file_of(amara, pat)["classes"].values() for r in rs if r["resourceType"] == "Job"]
     assert sorted(both) == sorted([mine["id"], theirs["id"]])
     # over the API: the same
-    code, body = call(server, "GET", f"/api/chart/{pat}", token(hub, "dr-liam"))
+    code, body = call(server, "GET", f"/api/file/{pat}", token(hub, "dr-liam"))
     assert code == 200 and theirs["id"] not in body and "you are not in" not in body
     assert json.loads(body)["withheld"] == 0
 

@@ -429,30 +429,37 @@ class PortalApp:
         return (f'<label class="q" for="{e(fid)}">{e(label)}'
                 f'{" <span class=req>(required)</span>" if required else ""}</label>')
 
-    def _dob(self, prefix: str, label: str, value: str = "", problem: str | None = None, help: str = "") -> str:
-        """A date of birth as day, month and year (the browser fills it from ``bday-*``), never a date picker."""
+    BDAY_HELP = "For example 3 February 1984."
+
+    def _date3(self, prefix: str, label: str, value: str = "", problem: str | None = None, help: str = "", *,
+               born: bool = False, required: bool = True) -> str:
+        """A date as day, month and year, never a date picker. ``born``: it is a date of birth (the pack said
+        ``autocomplete = "bday"``), so the browser fills it from ``bday-*``."""
         y, m, d = (value.split("-") + ["", "", ""])[:3] if value else ("", "", "")
         err = f'<span class="err" id="{prefix}-err">Error: {e(problem)}</span>' if problem else ""
         help_ = f'<span class="help" id="{prefix}-help">{e(help)}</span>' if help else ""
         inv = ' aria-invalid="true"' if problem else ""
         ids = " ".join(x for x in (f"{prefix}-help" if help else "", f"{prefix}-err" if problem else "") if x)
         desc = f' aria-describedby="{ids}"' if ids else ""
+        ac = (lambda part: f"bday-{part}") if born else (lambda part: "off")
+        req = " required" if required else ""
         months = '<option value="">Month</option>' + "".join(
             f'<option value="{i:02d}"{" selected" if m == f"{i:02d}" else ""}>{n}</option>'
             for i, n in enumerate(MONTHS, 1))
-        return (f'<fieldset><legend class="q">{e(label)} <span class="req">(required)</span></legend>{help_}{err}'
+        return (f'<fieldset><legend class="q">{e(label)}{" <span class=req>(required)</span>" if required else ""}'
+                f'</legend>{help_}{err}'
                 f'<div class="dob"><div><label for="{prefix}-day">Day</label>'
                 f'<input id="{prefix}-day" type="text" name="{prefix}_day" inputmode="numeric" pattern="[0-9]*" '
-                f'maxlength="2" autocomplete="bday-day" required value="{e(d.lstrip("0"))}"{inv}{desc}></div>'
+                f'maxlength="2" autocomplete="{ac("day")}"{req} value="{e(d.lstrip("0"))}"{inv}{desc}></div>'
                 f'<div class="month"><label for="{prefix}-month">Month</label>'
-                f'<select id="{prefix}-month" name="{prefix}_month" autocomplete="bday-month" required{inv}{desc}>'
+                f'<select id="{prefix}-month" name="{prefix}_month" autocomplete="{ac("month")}"{req}{inv}{desc}>'
                 f'{months}</select></div>'
                 f'<div><label for="{prefix}-year">Year</label>'
                 f'<input id="{prefix}-year" type="text" name="{prefix}_year" inputmode="numeric" pattern="[0-9]*" '
-                f'maxlength="4" autocomplete="bday-year" required value="{e(y)}"{inv}{desc}></div></div></fieldset>')
+                f'maxlength="4" autocomplete="{ac("year")}"{req} value="{e(y)}"{inv}{desc}></div></div></fieldset>')
 
     @staticmethod
-    def _dob_value(f: dict, prefix: str) -> str:
+    def _date3_value(f: dict, prefix: str) -> str:
         try:
             return f"{int(f.get(prefix + '_year', '')):04d}-{int(f.get(prefix + '_month', '')):02d}-" \
                    f"{int(f.get(prefix + '_day', '')):02d}"
@@ -460,27 +467,47 @@ class PortalApp:
             return ""
 
     @staticmethod
-    def dob_problem(f: dict, prefix: str) -> str | None:
-        """What is wrong with a date of birth as typed (day 1 to 31, a month, a 4-digit year from 1900 to this
-        year, a day that exists), in words; None when it is a real date."""
+    def _date3_typed(f: dict, prefix: str) -> str:
+        """What was typed in the three boxes, to show again when it is not a date."""
+        raw = "-".join(str(f.get(f"{prefix}_{x}", "")) for x in ("year", "month", "day"))
+        return raw if raw.strip("-") else ""
+
+    @staticmethod
+    def date_problem(f: dict, prefix: str, label: str = "date", born: bool = False) -> str | None:
+        """What is wrong with a date as typed (day 1 to 31, a month, a 4-digit year, a day that exists), in words;
+        None when it is a real date. A date of birth (``born``) is from 1900 to today."""
         from datetime import date as _date
         d, m, y = (str(f.get(f"{prefix}_{x}", "")).strip() for x in ("day", "month", "year"))
+        word = label[:1].lower() + label[1:]
         if not (d or m or y):
-            return "enter your date of birth"
+            return f"enter {'your' if born else 'the'} {word}"
         if not d.isdigit() or not 1 <= int(d) <= 31:
             return "the day is a number from 1 to 31"
         if not m.isdigit() or not 1 <= int(m) <= 12:
             return "choose the month"
         this_year = _date.today().year
-        if not (y.isdigit() and len(y) == 4 and 1900 <= int(y) <= this_year):
+        if born and not (y.isdigit() and len(y) == 4 and 1900 <= int(y) <= this_year):
             return f"the year has 4 digits, from 1900 to {this_year}, for example 1984"
+        if not (y.isdigit() and len(y) == 4 and int(y) >= 1000):
+            return f"the year has 4 digits, for example {this_year}"
         try:
-            born = _date(int(y), int(m), int(d))
+            day = _date(int(y), int(m), int(d))
         except ValueError:
             return f"{MONTHS[int(m) - 1]} {y} has no day {int(d)}"
-        if born > _date.today():
-            return "the date of birth is in the future"
+        if born and day > _date.today():
+            return f"the {word} is in the future"
         return None
+
+    def _text_input(self, fid: str, name: str, label: str, value: str = "", problem: str | None = None,
+                    help: str = "", *, required: bool = True, mode: str = "text", autocomplete: str = "off",
+                    maxlength: int = 200) -> str:
+        err = f'<span class="err" id="{e(fid)}-err">Error: {e(problem)}</span>' if problem else ""
+        help_ = f'<span class="help" id="{e(fid)}-help">{e(help)}</span>' if help else ""
+        ids = " ".join(x for x in (f"{fid}-help" if help else "", f"{fid}-err" if problem else "") if x)
+        aria = (f' aria-describedby="{e(ids)}"' if ids else "") + (' aria-invalid="true"' if problem else "")
+        return (self._label(fid, label, required) + help_ + err +
+                f'<input id="{e(fid)}" type="text" name="{e(name)}" maxlength="{maxlength}" inputmode="{e(mode)}" '
+                f'autocomplete="{e(autocomplete)}"{" required" if required else ""}{aria} value="{e(value)}">')
 
     # --- home
     def home(self, req) -> str:
@@ -509,35 +536,47 @@ class PortalApp:
 
     # --- signing in
     def sign_in_form(self, req, problems=(), values=None) -> str:
+        """The identifier, and whatever else the practice asks with it (its ``[portal.identity] check``: none, where
+        the code it sends is enough)."""
         values = values or {}
         ident = self.cfg["identity"]
         mode = ident.get("identifier_inputmode") or "text"
         bad = dict(values.get("_bad") or {})
+        given = values.get("checks") or {}
         digits = ident.get("digits")
         help_ = ident.get("identifier_help") or (f"{digits} digits, as on your card. Spaces are fine." if digits else "")
-        id_err = bad.get("identifier")
-        ids = " ".join(x for x in ("identifier-help" if help_ else "", "identifier-err" if id_err else "") if x)
-        aria = (f' aria-describedby="{ids}"' if ids else "") + (' aria-invalid="true"' if id_err else "")
+        rows = []
+        for c in ident.get("checks") or []:
+            name, born = c["name"], c.get("autocomplete") == "bday"
+            if c["type"] == "date":
+                rows.append(self._date3(f"c_{name}", c["label"], given.get(name, ""), bad.get(name),
+                                        c.get("help") or (self.BDAY_HELP if born else ""), born=born))
+            else:
+                rows.append(self._text_input(f"c-{name}", f"c_{name}", c["label"], given.get(name, ""), bad.get(name),
+                                             c.get("help") or "", autocomplete=c.get("autocomplete") or "off"))
+        rows.append(self._text_input("identifier", "identifier", ident["identifier_label"],
+                                     values.get("identifier", ""), bad.get("identifier"), help_, mode=mode,
+                                     maxlength=40))
         return self.page(req, "Sign in", self._problems(problems) + (
             '<p>We send a code to the contact details we have for you.</p>'
-            '<form method="post" action="/sign-in" class="card" novalidate>'
-            + self._dob("born", ident["born_label"], values.get("born", ""), bad.get("born"),
-                        ident.get("born_help") or "For example 3 February 1984.")
-            + self._label("identifier", ident["identifier_label"], True)
-            + (f'<span class="help" id="identifier-help">{e(help_)}</span>' if help_ else "")
-            + (f'<span class="err" id="identifier-err">Error: {e(id_err)}</span>' if id_err else "")
-            + f'<input id="identifier" type="text" name="identifier" required autocomplete="off" maxlength="40" '
-              f'inputmode="{e(mode)}" value="{e(values.get("identifier", ""))}"{aria}>'
-              '<p><button class="btn primary">Send me a code</button></p></form>'))
+            '<form method="post" action="/sign-in" class="card" novalidate>' + "".join(rows) +
+            '<p><button class="btn primary">Send me a code</button></p></form>'))
 
     def sign_in(self, req) -> str:
         f = self.form(req)
-        born = self._dob_value(f, "born")
         ident = self.cfg["identity"]
-        bad = {}
-        got = self.dob_problem(f, "born")
-        if got:
-            bad["born"] = got
+        checks = ident.get("checks") or []
+        bad, given, typed = {}, {}, {}
+        for c in checks:
+            name, born = c["name"], c.get("autocomplete") == "bday"
+            if c["type"] == "date":
+                given[name], typed[name] = self._date3_value(f, f"c_{name}"), self._date3_typed(f, f"c_{name}")
+                got = self.date_problem(f, f"c_{name}", c["label"], born)
+            else:
+                given[name] = typed[name] = f.get(f"c_{name}", "").strip()[:200]
+                got = None if given[name] else f"enter your {c['label'][:1].lower() + c['label'][1:]}"
+            if got:
+                bad[name] = got
         card = re.sub(r"[\s-]", "", f.get("identifier", ""))
         digits = ident.get("digits")
         if not card:
@@ -545,18 +584,17 @@ class PortalApp:
         elif digits and (not card.isdigit() or len(card) != int(digits)):
             bad["identifier"] = f"it has {digits} digits; you typed {sum(c.isdigit() for c in card)}"
         if bad:
-            names = {"born": ident["born_label"], "identifier": ident["identifier_label"]}
-            raw = "-".join(f.get(f"born_{x}", "") for x in ("year", "month", "day"))
+            names = {**{c["name"]: c["label"] for c in checks}, "identifier": ident["identifier_label"]}
             raise _Page(422, self.sign_in_form(req, [f"{names[k]}: {v}" for k, v in bad.items()],
-                                               {"born": raw if raw.strip("-") else "", "_bad": bad,
+                                               {"checks": typed, "_bad": bad,
                                                 "identifier": f.get("identifier", "")[:40]})) from None
         try:
-            got = self.client.call("sign-in", {"born": born, "identifier": f.get("identifier", ""),
+            got = self.client.call("sign-in", {"checks": given, "identifier": f.get("identifier", ""),
                                                "client": req["client"]})
         except HubSaid as exc:
             if exc.status != 403:
                 raise
-            raise _Page(429, self.sign_in_form(req, [str(exc)], {"born": born})) from None
+            raise _Page(429, self.sign_in_form(req, [str(exc)], {"checks": given})) from None
         c = self.cookie(SIGNIN, got["challenge"], max_age=int(self.cfg["code_minutes"]) * 60)
         if self.dev and got.get("dev_code"):  # a dev hub only: the code is shown, marked so, since nothing sends it
             self.redirect(f"/code?dev={got['dev_code']}", c)
@@ -788,7 +826,7 @@ class PortalApp:
                             slot=f.get("slot") or None, answers=answers, about=f.get("_about") or None)
         except HubSaid as exc:
             if exc.status == 409:  # the time went: the form again, with that day's times free now, as a new form
-                raise _Page(409, self.book_form(req, kid, [self.say("taken")],
+                raise _Page(409, self.book_form(req, kid, [self.say("clash")],
                                                 {**f, "_day": (f.get("slot") or "")[:10], "slot": "", "_submit": ""},
                                                 exc.data.get("slots") or [])) from None
             if exc.status == 422:
@@ -986,26 +1024,19 @@ class PortalApp:
                                               "</p>")
         values = values or {}
         rows = []
-        auto = {"born": "", "identifier": "off", "contact": "tel"}
         for fd in self.cfg["register_fields"]:
-            name, label = fd["name"], fd["label"]
-            if fd["type"] == "date":
-                rows.append(self._dob(f"r_{name}", label, values.get(name, ""), self._about(label, problems),
-                                      fd.get("help") or "For example 3 February 1984."))
-                continue
+            name, label, ac = fd["name"], fd["label"], fd.get("autocomplete") or "off"
             problem = self._about(label, problems)
-            fid = f"r-{name}"
-            ac = auto.get(fd.get("role") or "") or {"given": "given-name", "family": "family-name"}.get(name, "off")
+            if fd["type"] == "date":
+                born = ac == "bday"
+                rows.append(self._date3(f"r_{name}", label, values.get(name, ""), problem,
+                                        fd.get("help") or (self.BDAY_HELP if born else ""), born=born,
+                                        required=bool(fd.get("required"))))
+                continue
             mode = (self.cfg["identity"].get("identifier_inputmode") if fd.get("role") == "identifier" else
-                    "tel" if fd.get("role") == "contact" else "text")
-            err = f'<span class="err" id="{e(fid)}-err">Error: {e(problem)}</span>' if problem else ""
-            help_ = f'<span class="help" id="{e(fid)}-help">{e(fd["help"])}</span>' if fd.get("help") else ""
-            ids = " ".join(x for x in (f"{fid}-help" if help_ else "", f"{fid}-err" if problem else "") if x)
-            aria = (f' aria-describedby="{e(ids)}"' if ids else "") + (' aria-invalid="true"' if problem else "")
-            rows.append(self._label(fid, label, bool(fd.get("required"))) + help_ + err +
-                        f'<input id="{e(fid)}" type="text" name="{e(name)}" maxlength="200" inputmode="{e(mode)}" '
-                        f'autocomplete="{e(ac)}"{" required" if fd.get("required") else ""}{aria} '
-                        f'value="{e(values.get(name, ""))}">')
+                    {"tel": "tel", "email": "email"}.get(ac, "text"))
+            rows.append(self._text_input(f"r-{name}", name, label, values.get(name, ""), problem, fd.get("help") or "",
+                                         required=bool(fd.get("required")), mode=mode, autocomplete=ac))
         return self.page(req, "Register", self._problems(problems) + (
             '<p>Tell us who you are. This is a request to join the practice: someone there reads it and contacts '
             'you. You can sign in and book once they have taken you in.</p>'
@@ -1018,13 +1049,13 @@ class PortalApp:
         values = {}
         bad = []
         for fd in self.cfg["register_fields"]:
-            values[fd["name"]] = self._dob_value(f, f"r_{fd['name']}") if fd["type"] == "date" else \
+            values[fd["name"]] = self._date3_value(f, f"r_{fd['name']}") if fd["type"] == "date" else \
                 f.get(fd["name"], "")
             if fd["type"] == "date":
-                got = self.dob_problem(f, f"r_{fd['name']}")
+                got = self.date_problem(f, f"r_{fd['name']}", fd["label"], fd.get("autocomplete") == "bday")
                 if got and (fd.get("required") or any(f.get(f"r_{fd['name']}_{x}") for x in ("day", "month", "year"))):
                     bad.append(f"{fd['label']}: {got}")
-                    values[fd["name"]] = "-".join(f.get(f"r_{fd['name']}_{x}", "") for x in ("year", "month", "day"))
+                    values[fd["name"]] = self._date3_typed(f, f"r_{fd['name']}")
         if bad:
             raise _Page(422, self.new_form(req, bad, {**values, "_submit": f.get("_submit", "")}))
         try:

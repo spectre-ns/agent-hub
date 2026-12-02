@@ -87,7 +87,7 @@ measure = "adverse event reports filed"
 date = "submitted_on"
 by = ["regulator"]
 
-[subject]
+[[subjects]]
 type = "Device"
 label = "Device"
 plural = "Devices"

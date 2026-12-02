@@ -1,0 +1,48 @@
+# A job on a berth holder's boat. It is part of the holder, and walked by its own workflow.
+id = "Job"
+key = "JOB"
+label = "Yard job"
+plural = "Yard jobs"
+data_class = "yardwork"
+strict = true
+date = "asked"
+part_of = "holder"
+title = "{what}"
+workflow = { id = "yard-job", when = "record.stage == 'estimating'" }
+
+[[field]]
+name = "holder"
+label = "Berth holder"
+type = "reference"
+target = ["Holder"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "what"
+label = "What to do"
+type = "string"
+required = true
+
+[[field]]
+name = "asked"
+label = "Asked on"
+type = "date"
+
+[[field]]
+name = "asked_for"
+label = "Asked for online"
+type = "choice"
+choices = ["haul-out", "antifoul", "engine"]
+
+[[field]]
+name = "stage"
+label = "Stage"
+type = "choice"
+choices = ["estimating", "agreeing", "working", "done", "dropped"]
+required = true
+
+[lifecycle]
+field = "stage"
+initial = "estimating"
+abandoned = { estimating = "dropped", agreeing = "dropped", working = "dropped" }

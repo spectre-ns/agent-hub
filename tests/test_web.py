@@ -604,7 +604,7 @@ def test_the_privacy_officer_reports_who_accessed_a_file(hub, server):
     as a page and as CSV; only a policy owner runs it, and running it is recorded."""
     subject = hub.records.search("Observation")[0]["subject"]["reference"]
     amara = M(hub, "dr-amara")
-    chart = hub.chart(amara, subject)
+    chart = hub.file_of(amara, subject)
     shown = [f"{r['resourceType']}/{r['id']}" for recs in chart["classes"].values() for r in recs]
     assert shown, "the demo patient has records"
     rana = token(hub, "rana")
@@ -671,7 +671,7 @@ def e_(s):
 
 def test_who_opened_what_is_hidden_from_everyone_but_the_privacy_officer(hub, server):
     pat = hub.records.search("Observation")[0]["subject"]["reference"]
-    hub.chart(M(hub, "dr-amara"), pat)
+    hub.file_of(M(hub, "dr-amara"), pat)
     view = hub.db.events.find_one({"action": "record.viewed"}, sort=[("seq", -1)])["seq"]
     jo, rana = token(hub, "jo"), token(hub, "rana")
     for tok, sees in ((jo, False), (rana, True)):
@@ -839,7 +839,7 @@ def test_the_privacy_officer_finds_a_file_by_name_and_reads_how_it_was_reached(h
     assert f'href="/items/{iid}"' in page and f"work item {iid}" not in page
     miss = app.page_access({"me": M(hub, "rana"), "query": {"subject": "nobody-by-this-name"}, "path": "/access"})
     assert "No record is called" in miss and "Download CSV" not in miss
-    chart = app.page_subject({"me": M(hub, "rana"), "query": {}, "path": f"/patients/{pat['id']}"}, pat["id"])
+    chart = app.page_subject({"me": M(hub, "rana"), "query": {}, "path": f"/patients/{pat['id']}"}, "patients", pat["id"])
     assert "/access?subject=" in chart
 
 
@@ -886,9 +886,9 @@ def test_past_a_list_size_people_are_found_by_typing(hub):
         app._resolve_ref(f, "Zephyrine Oldfield")
     with pytest.raises(Invalid, match="no record"):
         app._resolve_ref(f, "Nobody Atall")
-    page = app.page_subjects({"me": jo, "query": {}, "path": "/patients"})
+    page = app.page_subjects({"me": jo, "query": {}, "path": "/patients"}, "patients")
     assert "search to find" in page.lower() or "to find any other" in page
-    found = app.page_subjects({"me": jo, "query": {"q": "zephyrine"}, "path": "/patients"})
+    found = app.page_subjects({"me": jo, "query": {"q": "zephyrine"}, "path": "/patients"}, "patients")
     assert found.count("Oldfield") >= 2
 
 
@@ -904,7 +904,7 @@ def test_a_chart_reads_in_words_not_json(hub):
         "valueQuantity": {"value": 5.2, "unit": "mmol/L", "system": "http://unitsofmeasure.org", "code": "mmol/L"},
         "meta": {"lastUpdated": "2026-11-20T08:31:00Z"}})
     page = html.unescape(app.page_subject({"me": M(hub, "dr-liam"), "query": {}, "path": f"/patients/{pat['id']}"},
-                                          pat["id"]))
+                                          "patients", pat["id"]))
     assert "5.2 mmol/L" in page and "Glucose" in page and "2026-11-20 04:30" in page  # 08:30 UTC, in Halifax
     assert "2026-11-20 08:30" not in page
     assert '"resourceType"' not in page and "<pre>{" not in page and "valueQuantity" not in page
@@ -2092,11 +2092,11 @@ def test_a_member_who_may_not_read_the_booking_sees_busy(hub, server):
 def test_a_patients_page_shows_their_upcoming_visits(hub, server):
     _book(server, hub)
     pid = _ellen(hub).split("/")[1]
-    page = call(server, "GET", f"/{App(hub).subj['path']}/{pid}", token(hub, "jo"))[1]
+    page = call(server, "GET", f"/{App(hub).main['path']}/{pid}", token(hub, "jo"))[1]
     up = page.split('id="upcoming"', 1)[1].split("</section>", 1)[0]
     assert "Mon Jan 07, 09:00" in up and "Dr. Amara Okafor" in up and "Sore throat" not in up  # clinical
     assert f'/schedule/new?subject=Patient%2F{pid}' in up
-    up = call(server, "GET", f"/{App(hub).subj['path']}/{pid}", token(hub, "dr-amara"))[1].split(
+    up = call(server, "GET", f"/{App(hub).main['path']}/{pid}", token(hub, "dr-amara"))[1].split(
         'id="upcoming"', 1)[1].split("</section>", 1)[0]
     assert "Sore throat" in up
 
@@ -2317,7 +2317,7 @@ def test_a_record_exports_from_the_api_and_its_page(server, hub):
     assert f'href="{addr(hub, "MedicationRequest/" + rec["id"])}/export" data-modal>Export</a>' in page
     st, dlg = call(server, "GET", f"/records/MedicationRequest/{rec['id']}/export", tok)
     assert st == 200 and "data-modal-body" in dlg and 'type="radio"' not in dlg
-    for words in ("FHIR (for another clinic&#x27;s system)", "Document (.odt)", "Print / save as PDF"):
+    for words in ("FHIR (for another system that reads it)", "Document (.odt)", "Print / save as PDF"):
         assert words in dlg
     reads = [x for x in hub.db.events.find({"action": "record.viewed", "subject": f"MedicationRequest/{rec['id']}"})
              if (x.get("data") or {}).get("how") == "export"]

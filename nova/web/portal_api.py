@@ -75,7 +75,7 @@ def handle(app, method: str, path: str, headers: dict, body: bytes) -> tuple[int
     try:
         return _json(200, fn(p, data) or {})
     except Clash as exc:
-        return _json(409, {"error": "clash", "says": p.say("taken"), "slots": exc.slots})
+        return _json(409, {"error": "clash", "says": p.say("clash"), "slots": exc.slots})
     except Unauthenticated as exc:
         return _json(401, {"error": "signed_out", "says": str(exc)})
     except Invalid as exc:
@@ -105,7 +105,9 @@ def op_config(p: Portal, data: dict) -> dict:
 
 
 def op_sign_in(p: Portal, data: dict) -> dict:
-    return p.begin_sign_in(_s(data, "born"), _s(data, "identifier"), client=_s(data, "client") or None)
+    given = data.get("checks") if isinstance(data.get("checks"), dict) else {}
+    given = {str(k)[:64]: str(v)[:200] for k, v in list(given.items())[:8]}
+    return p.begin_sign_in(_s(data, "identifier"), given, client=_s(data, "client") or None)
 
 
 def op_code(p: Portal, data: dict) -> dict:

@@ -799,10 +799,10 @@ def render_builder(doc: dict, *, did, types, classes, module_fields, problems, n
                    help_="The id stays: records of the type carry it.")
     else:
         idf = text("b-id", "t.id", "Id", doc.get("id", ""), req=True,
-                   help_="Letters, digits and dashes, starting with a letter: <code>StockItem</code>.")
+                   help_="Letters, digits and dashes, starting with a letter: <code>SiteNote</code>.")
     form.append('<div class="fb-grid">' + idf
-                + text("b-label", "t.label", "Label", doc.get("label", ""), help_="What one record is called, e.g. Visit.")
-                + text("b-plural", "t.plural", "Plural", doc.get("plural", ""), help_="What several are called, e.g. Visits.")
+                + text("b-label", "t.label", "Label", doc.get("label", ""), help_="What one record is called, e.g. Site note.")
+                + text("b-plural", "t.plural", "Plural", doc.get("plural", ""), help_="What several are called, e.g. Site notes.")
                 + (text("b-key", "t.key_from", "Key", f"from {(doc['key'] or {}).get('from', '')}", extra=" readonly",
                         help_="Each record is keyed by the code of the record it points at (WEB-12 for one whose "
                               "client is coded WEB). Change it in the type&#39;s TOML.")

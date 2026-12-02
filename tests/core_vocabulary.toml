@@ -1,0 +1,100 @@
+# What the core may say although a pack says it too, and why. Read by tests/test_core_is_neutral.py.
+#
+# The words the core may NOT say are not listed here: they are read from the packs and modules the repository
+# ships (their record types, roles, data classes, workflows, blocks, skills, views, portal kinds, members and
+# subject words). ``hand`` adds words of the trades those packs serve that are nobody's id.
+#
+# An entry here that nothing needs any more fails the test, so take it out when the code it excused is gone.
+
+hand = [
+    "patient", "patients", "clinic", "clinical", "nurse", "physician", "visit", "visits", "appointment",
+    "appointments", "911", "date of birth", "health", "red flag", "red flags", "red_flag", "privacy officer",
+    "emergency department", "emergency access", "diagnosis", "prescription", "triage", "the lab",
+    "tax return", "tax slip", "Appointment", "Practitioner", "appointment.book", "invoice", "invoices", "ledger", "ledgers", "fiscal", "gst", "hst", "bookkeeping",
+    "accountant", "accountants", "medical device", "medical devices", "udi", "13485", "qmsr", "fda", "health canada",
+    "adverse event", "adverse events", "spirometer", "sprint", "sprints", "backlog", "backlogs", "burndown",
+    "epic", "epics", "swimlane", "swimlanes", "story point", "story points",
+]
+
+# A general word that a pack happens to use as an id. The core says it in its general sense.
+[generic]
+portal = "the portal is a feature of the core; general-practice gives its portal member this id"
+profile = "an agent's profile is a record of the core; the accounting packs have a data class called this"
+admin = "member admin is a grant of the core, and the settings pages are its admin area"
+clients = "OAuth and MCP clients"
+Clients = "OAuth and MCP clients"
+documents = "office documents, which the core stores and opens"
+Document = "an office document, as a file format"
+privacy = "the portal's privacy line and a practice's privacy law are settings of the core"
+Part = "'Part of': the core's words for a record that belongs to another"
+directory = "a directory on disk"
+forms = "forms, the general word"
+Condition = "a condition in the workflow editor, and the standard library's threading.Condition"
+Location = "the HTTP header"
+Task = "a task is a kind of workflow step"
+books = "the verb"
+intake = "the core's word for what a registration starts"
+Claim = "to claim an item"
+Person = "a member who is a person"
+Audit = "the audit trail: the core's page for what the practice did, and who may see what"
+Issue = "to issue a token or a setup code"
+june = "the month, in the portal's calendar"
+verification = "a state any work may be in; the work's list reads it as open"
+
+# A deliberate integration: the file speaks a standard, in the standard's words.
+[[allow]]
+file = "records.py"
+words = ["Patient", "patient", "Appointment", "appointment", "AllergyIntolerance", "MedicationRequest", "MedicationStatement"]
+reason = "the Medplum record store is a FHIR adapter: it names FHIR's resources and search parameters"
+
+[[allow]]
+file = "web/assets.py"
+words = ["wiki"]
+reason = "a word people may type to find the editor's link command"
+
+# Leaks known on 2026-11-24, when this guard was written. Each is taken out by the step of the plan it names
+# ("one core, many businesses", phase 1); this table is empty when phase 1 is done, and then it goes.
+[[known]]
+step = "1.5 wording and screening"
+file = "portal.py"
+words = ["911", "emergency department", "red flags", "red_flag", "visit"]
+
+[[known]]
+step = "1.5 wording and screening"
+file = "web/portal_app.py"
+words = ["nurse", "visit"]
+
+[[known]]
+step = "1.5 wording and screening"
+file = "web/calendar_pages.py"
+words = ["clinical", "red_flag"]
+
+[[known]]
+step = "1.7 restrictions"
+file = "engine.py"
+words = ["emergency access"]
+
+[[known]]
+step = "1.7 restrictions"
+file = "restrictions.py"
+words = ["emergency access", "privacy officer"]
+
+[[known]]
+step = "1.7 restrictions"
+file = "web/records_pages.py"
+words = ["emergency access", "privacy officer"]
+
+[[known]]
+step = "1.7 restrictions"
+file = "web/server.py"
+words = ["emergency access", "privacy officer"]
+
+# Words a page of the neutral practice still shows, and the step that takes each out.
+[rendered]
+"privacy officer" = "1.7 restrictions"
+
+# Words the neutral practice's portal still shows, and the step that takes each out.
+[portal]
+"911" = "1.5 wording and screening"
+"emergency department" = "1.5 wording and screening"
+visit = "1.5 wording and screening"

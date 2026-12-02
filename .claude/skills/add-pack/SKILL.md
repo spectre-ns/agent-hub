@@ -76,7 +76,8 @@ Copy `tests/packs/accounting` to `packs/<kind>/`, delete its `__pycache__`, and 
    `escalation_role`. Put `version` at the top of the file. `timezone` is required. The pack's id is its `kind`
    (else its directory's name), so make the directory name and `kind` the same. Match `requires_core` to
    `CORE_CONTRACT` in `nova/contract.py`.
-2. **`[subject]`**: who or what the work is about. It is a record type that `extends = "Subject"`.
+2. **`[[subjects]]`**: who or what the work is about, one table each (the first is the main one, which the top bar
+   searches; a path, label and icon give each its own pages). Each is a record type that `extends = "Subject"`.
 3. **Data classes, then grants.** Permissions are per data class, never per record type. Design the classes
    first, then give each role the narrowest grants that let it do its job. Give two people `policy_owner = true`,
    because every change needs one policy owner to propose it and a second to approve it.

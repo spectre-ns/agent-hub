@@ -126,8 +126,9 @@ lifecycle's words. They never see why.
 
 ## Signing in (people on file only)
 
-1. The person gives their date of birth (day, month and year, which the browser fills from `bday-*`) and their
-   identifier (the subject type's `[base] identifier`; in the clinic, the health card).
+1. The person gives their identifier (the subject type's `[base] identifier`; in the clinic, the health card) and
+   whatever else the practice asks with it (`[portal.identity] check`: a date of birth, given as day, month and year,
+   which the browser fills from `bday-*`; nothing, where the code that follows is enough).
    - The answer is the same whether or not anyone matches, and whether or not a code went out.
    - Only an active record is found. A registration not yet accepted is not.
 2. A one-time code (6 digits, 10 minutes by default) goes to the outbox, addressed to the contact on file
@@ -213,11 +214,13 @@ It is checked when the pack loads, and a mistake stops the load with a clear pro
 | `per_minute` | sign-ins and registrations from everyone in a minute (default 60) |
 | `wording.*` | `booking sent no_match duplicate clash requested booked registered cancelled emergency working too_many at_limit over_limit safety busy failed closed visit_next request_next no_cancel_soon no_cancel about choose_about nothing_about uploaded upload_limit choose_files notice_first noticed front home coming_up nothing_coming choose sign_in sign_in_send asked ask_here` |
 | `over_limit.workflow`, `over_limit.input` | what takes a person's own words once they are at a kind's limit (below) |
-| `identity.type` | the type whose records sign in: the practice's subject type (the default) or a type under it, such as `Individual` under `Client`. Records of every type under it sign in too, each as its own type, and a person who registers online is made as this type, so it may be abstract only when no one registers online |
-| `identity.born`, `born_label`, `identifier_label`, `inputmode` | the date-of-birth field (of that type, or of a type above it); the labels; `numeric` for a number card |
-| `identity.digits`, `identifier_help`, `born_help` | how many digits the identifier has, and the help lines under the sign-in fields. The form checks the date (day 1 to 31, a month, a 4-digit year from 1900, a day that exists) and the digit count before anything is asked of Nova, and keeps what was typed |
+| `subject` | which of the practice's `[[subjects]]` signs in here; required when there are several |
+| `identity.type` | the type whose records sign in: the portal's subject (the default) or a type under it, such as `Individual` under `Client`. Records of every type under it sign in too, each as its own type, and a person who registers online is made as this type, so it may be abstract only when no one registers online |
+| `identity.check` | up to three fields of that type a person gives with their identifier, each `{field, label, help, autocomplete}`; a date or a line of text, and the record must hold the same. None asks for the identifier and the code alone. `autocomplete` is what a browser may fill it from (`bday`, `tel`, `email`, `name`, `given-name`, `family-name`, `organization`, `postal-code`, `street-address`, `off`); `bday` also makes a date a date of birth, from 1900 to today |
+| `identity.identifier_label`, `inputmode` | the identifier's label; `numeric` for a number card |
+| `identity.digits`, `identifier_help` | how many digits the identifier has, and the help line under it. The form checks each date (day 1 to 31, a month, a 4-digit year, a day that exists) and the digit count before anything is asked of Nova, and keeps what was typed |
 | `code` | `channel`, `minutes` (2 to 30), `length` (6 to 10) |
-| `register.fields`, `register.pending`, `intake_workflow` | the form for someone new, the values that keep them a request, and the workflow that takes them in. A field is a name, or `{field, label, help, required}` in the portal's words (`required = true` only adds to what the type requires) |
+| `register.fields`, `register.pending`, `intake_workflow` | the form for someone new, the values that keep them a request, and the workflow that takes them in. A field is a name, or `{field, label, help, required, autocomplete}` in the portal's words (`required = true` only adds to what the type requires) |
 | `session_minutes` | 5 to 120, default 30 |
 | `uploads.<id>` | what a signed-in person may send (below) |
 | `asks.<id>` | what anyone may send without signing in, such as an enquiry (below). A module may add one |

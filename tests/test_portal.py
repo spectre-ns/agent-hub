@@ -42,7 +42,7 @@ def signed_in(hub, p=None, client="10.0.0.9"):
     """A person on file, signed in: (portal, record, session token)."""
     p = p or Portal(hub, dev=True)
     ref = person(hub)
-    got = p.begin_sign_in(BORN, CARD, client=client)
+    got = p.begin_sign_in(CARD, {"birthDate": BORN}, client=client)
     return p, ref, p.finish_sign_in(got["challenge"], got["dev_code"], client=client)
 
 
@@ -94,7 +94,11 @@ def test_the_clinic_portal_is_valid(hub):
     (lambda c: c.update(member="jo"), "service"),
     (lambda c: c.pop("privacy"), "privacy"),
     (lambda c: c.update(colour="teal"), "colour"),
-    (lambda c: c["identity"].update(born="shoe_size"), "shoe_size"),
+    (lambda c: c["identity"].update(check=[{"field": "shoe_size"}]), "shoe_size"),
+    (lambda c: c["identity"].update(born="birthDate"), "identity.born: written check"),
+    (lambda c: c["identity"].update(check=[{"field": "birthDate", "autocomplete": "birthday"}]), "autocomplete is one of"),
+    (lambda c: c["identity"].update(check=[{"field": "telecom"}]), "a person types a date or a line of text"),
+    (lambda c: c.update(subject="Encounter"), "which of the practice's subjects signs in here"),
     (lambda c: c["identity"].update(inputmode="emoji"), "inputmode"),
     (lambda c: c["identity"].update(type="Observation"), "identity.type"),
     (lambda c: c["identity"].update(type="NoSuchType"), "identity.type"),
@@ -172,12 +176,12 @@ def test_a_person_of_a_type_under_the_one_that_signs_in_signs_in_as_their_own_ty
     ref = f"Resident/{rec['id']}"
     p = Portal(hub, dev=True)
     assert p.subject_type == "Patient"
-    got = p.begin_sign_in(BORN, CARD, client="10.0.0.1")
+    got = p.begin_sign_in(CARD, {"birthDate": BORN}, client="10.0.0.1")
     assert code_rows(hub)[0]["recipient"] == ref
     token = p.finish_sign_in(got["challenge"], got["dev_code"], client="10.0.0.1")
     assert p.session(token)["record"] == ref
     p.cfg = {**p.cfg, "identity": {**p.cfg["identity"], "type": "Resident"}}
-    assert p.subject_type == "Resident" and p._find(BORN, CARD) == ref
+    assert p.subject_type == "Resident" and p._find(CARD, {"birthDate": BORN}) == ref
 
 
 # ------------------------------------------------------------------------------------------- blocker 7: in force
@@ -216,7 +220,7 @@ def test_the_portal_is_closed_when_the_workflow_in_force_no_longer_screens(hub, 
 def test_right_details_and_the_code_sign_in(hub):
     p = Portal(hub, dev=True)
     ref = person(hub)
-    got = p.begin_sign_in(BORN, " 1234-567-890 ", client="10.0.0.1")
+    got = p.begin_sign_in(" 1234-567-890 ", {"birthDate": BORN}, client="10.0.0.1")
     assert got["dev_code"] and got["challenge"].startswith("ppc_")
     rows = code_rows(hub)
     assert len(rows) == 1 and rows[0]["recipient"] == ref and rows[0]["channel"] == "sms"
@@ -234,7 +238,7 @@ def test_right_details_and_the_code_sign_in(hub):
 
 def test_the_code_is_shown_only_on_a_dev_portal(hub):
     person(hub)
-    got = Portal(hub).begin_sign_in(BORN, CARD, client="10.0.0.1")
+    got = Portal(hub).begin_sign_in(CARD, {"birthDate": BORN}, client="10.0.0.1")
     assert got["dev_code"] is None and code_rows(hub)
 
 
@@ -242,8 +246,8 @@ def test_the_code_is_shown_only_on_a_dev_portal(hub):
 def test_wrong_details_get_the_same_answer_and_send_nothing(hub, born, card):
     p = Portal(hub)
     person(hub)
-    right = p.begin_sign_in(BORN, CARD, client="10.0.0.2")
-    wrong = p.begin_sign_in(born, card, client="10.0.0.3")
+    right = p.begin_sign_in(CARD, {"birthDate": BORN}, client="10.0.0.2")
+    wrong = p.begin_sign_in(card, {"birthDate": born}, client="10.0.0.3")
     assert set(wrong) == set(right) and wrong["dev_code"] is None and wrong["challenge"].startswith("ppc_")
     assert len(code_rows(hub)) == 1, "no message for details that match no one"
     with pytest.raises(Invalid) as no:
@@ -253,9 +257,9 @@ def test_wrong_details_get_the_same_answer_and_send_nothing(hub, born, card):
 
 def test_no_record_at_all_answers_as_a_record_does(hub):
     p = Portal(hub, dev=False)
-    nobody = p.begin_sign_in("1901-01-01", "0000 000 000", client="10.0.0.4")
+    nobody = p.begin_sign_in("0000 000 000", {"birthDate": "1901-01-01"}, client="10.0.0.4")
     person(hub)
-    somebody = p.begin_sign_in(BORN, CARD, client="10.0.0.5")
+    somebody = p.begin_sign_in(CARD, {"birthDate": BORN}, client="10.0.0.5")
     assert {k: type(v) for k, v in nobody.items()} == {k: type(v) for k, v in somebody.items()}
     assert len(nobody["challenge"]) == len(somebody["challenge"])
 
@@ -263,7 +267,7 @@ def test_no_record_at_all_answers_as_a_record_does(hub):
 def test_a_wrong_code_is_refused_and_attempts_lock(hub):
     p = Portal(hub, dev=True)
     person(hub)
-    got = p.begin_sign_in(BORN, CARD, client="10.0.0.6")
+    got = p.begin_sign_in(CARD, {"birthDate": BORN}, client="10.0.0.6")
     for _ in range(portal_mod.CODE_ATTEMPTS):
         with pytest.raises((Invalid, Denied)):
             p.finish_sign_in(got["challenge"], "1", client="10.0.0.6")
@@ -275,10 +279,10 @@ def test_an_address_is_locked_after_repeated_wrong_details(hub):
     p = Portal(hub)
     person(hub)
     for i in range(portal_mod.CLIENT_LIMIT):
-        p.begin_sign_in("1950-01-01", f"5555 000 00{i}", client="10.0.0.7")
+        p.begin_sign_in(f"5555 000 00{i}", {"birthDate": "1950-01-01"}, client="10.0.0.7")
     with pytest.raises(Denied, match="Too many"):
-        p.begin_sign_in(BORN, CARD, client="10.0.0.7")
-    p.begin_sign_in(BORN, CARD, client="10.0.0.8")  # another address is not locked
+        p.begin_sign_in(CARD, {"birthDate": BORN}, client="10.0.0.7")
+    p.begin_sign_in(CARD, {"birthDate": BORN}, client="10.0.0.8")  # another address is not locked
 
 
 def test_an_ipv6_address_is_counted_by_its_64(hub):
@@ -287,21 +291,21 @@ def test_an_ipv6_address_is_counted_by_its_64(hub):
     assert portal_mod.client_key("2001:db8:1:2::1") != portal_mod.client_key("2001:db8:1:3::1")
     p = Portal(hub)
     for i in range(portal_mod.CLIENT_LIMIT):
-        p.begin_sign_in("1950-01-01", f"5555 000 00{i}", client=f"2001:db8:1:2::{i + 1:x}")
+        p.begin_sign_in(f"5555 000 00{i}", {"birthDate": "1950-01-01"}, client=f"2001:db8:1:2::{i + 1:x}")
     with pytest.raises(Denied, match="Too many"):
-        p.begin_sign_in("1950-01-01", "5555 000 777", client="2001:db8:1:2:abcd::1")
+        p.begin_sign_in("5555 000 777", {"birthDate": "1950-01-01"}, client="2001:db8:1:2:abcd::1")
 
 
 def test_one_identifier_is_locked_from_every_address(hub):
     p = Portal(hub)
     person(hub)
     for i in range(portal_mod.PERSON_LIMIT):
-        p.begin_sign_in("1950-01-01", CARD, client=f"10.1.0.{i}")
+        p.begin_sign_in(CARD, {"birthDate": "1950-01-01"}, client=f"10.1.0.{i}")
     with pytest.raises(Denied, match="Too many"):
-        p.begin_sign_in(BORN, CARD, client="10.2.0.1")
+        p.begin_sign_in(CARD, {"birthDate": BORN}, client="10.2.0.1")
     with pytest.raises(Denied, match="Too many"):  # and the lock is the same for an identifier no one has
         for i in range(portal_mod.PERSON_LIMIT + 1):
-            p.begin_sign_in("1950-01-01", "4444 444 444", client=f"10.3.0.{i}")
+            p.begin_sign_in("4444 444 444", {"birthDate": "1950-01-01"}, client=f"10.3.0.{i}")
 
 
 def test_every_begin_counts_against_the_identifier(hub):
@@ -309,8 +313,8 @@ def test_every_begin_counts_against_the_identifier(hub):
     p = Portal(hub)
     person(hub)
     key = f"portal id {portal_mod._sha(portal_mod.norm_identifier(CARD))[:32]}"
-    p.begin_sign_in(BORN, CARD, client="10.4.0.1")
-    p.begin_sign_in(BORN, CARD, client="10.4.0.2")
+    p.begin_sign_in(CARD, {"birthDate": BORN}, client="10.4.0.1")
+    p.begin_sign_in(CARD, {"birthDate": BORN}, client="10.4.0.2")
     assert hub.db.signin_failures.get(key)["count"] == 2
 
 
@@ -319,7 +323,7 @@ def test_sends_to_one_record_are_capped_with_the_same_answer(hub):
     nothing goes out, and the sends held back are one track event with their count."""
     p = Portal(hub, dev=True)
     ref = person(hub)
-    answers = [p.begin_sign_in(BORN, CARD, client=f"10.5.0.{i}") for i in range(6)]
+    answers = [p.begin_sign_in(CARD, {"birthDate": BORN}, client=f"10.5.0.{i}") for i in range(6)]
     assert len(code_rows(hub)) == 3
     assert all(set(a) == set(answers[0]) for a in answers)
     assert [bool(a["dev_code"]) for a in answers] == [True] * 3 + [False] * 3
@@ -334,9 +338,9 @@ def test_a_ceiling_on_everyones_sign_ins_in_a_minute(hub):
     hub.pack = pack
     p = Portal(hub)
     for i in range(3):
-        p.begin_sign_in("1950-01-01", f"6666 000 00{i}", client=f"10.6.{i}.1")
+        p.begin_sign_in(f"6666 000 00{i}", {"birthDate": "1950-01-01"}, client=f"10.6.{i}.1")
     with pytest.raises(Denied) as busy:
-        p.begin_sign_in("1950-01-01", "6666 000 999", client="10.6.9.1")
+        p.begin_sign_in("6666 000 999", {"birthDate": "1950-01-01"}, client="10.6.9.1")
     assert str(busy.value) == p.say("busy")
     with pytest.raises(Denied):
         p.register({"given": "X"}, client="10.6.9.2")
@@ -345,7 +349,7 @@ def test_a_ceiling_on_everyones_sign_ins_in_a_minute(hub):
 def test_a_code_expires(hub):
     p = Portal(hub, dev=True)
     person(hub)
-    got = p.begin_sign_in(BORN, CARD, client="10.0.1.1")
+    got = p.begin_sign_in(CARD, {"birthDate": BORN}, client="10.0.1.1")
     cid = portal_mod._sha(got["challenge"])
     hub.db.portal_codes.set(cid, {"expires_at": portal_mod._stamp(datetime.now(timezone.utc) - timedelta(seconds=1))})
     with pytest.raises(Invalid):
@@ -358,7 +362,7 @@ def test_tick_sweeps_spent_codes_and_ended_sessions(hub):
     from nova.cli import portal_sweep
     p, ref, token = signed_in(hub)
     hub.db.portal_sessions.set(portal_mod._sha(token), {"expires_at": "2000-01-01T00:00:00+00:00"})
-    got = p.begin_sign_in(BORN, CARD, client="10.0.1.9")
+    got = p.begin_sign_in(CARD, {"birthDate": BORN}, client="10.0.1.9")
     hub.db.portal_codes.set(portal_mod._sha(got["challenge"]), {"expires_at": "2000-01-01T00:00:00+00:00"})
     swept = portal_sweep(hub)
     assert swept["codes"] == 1 and swept["sessions"] == 1
@@ -368,7 +372,7 @@ def test_tick_sweeps_spent_codes_and_ended_sessions(hub):
 def test_a_code_is_used_once(hub):
     p = Portal(hub, dev=True)
     person(hub)
-    got = p.begin_sign_in(BORN, CARD, client="10.0.1.3")
+    got = p.begin_sign_in(CARD, {"birthDate": BORN}, client="10.0.1.3")
     p.finish_sign_in(got["challenge"], got["dev_code"], client="10.0.1.3")
     with pytest.raises(Invalid):
         p.finish_sign_in(got["challenge"], got["dev_code"], client="10.0.1.3")
@@ -379,7 +383,7 @@ def test_a_code_tried_at_once_opens_one_session_and_spends_its_attempts_exactly(
     at once never get more tries than the code allows."""
     p = Portal(hub, dev=True)
     person(hub)
-    got = p.begin_sign_in(BORN, CARD, client="10.0.1.5")
+    got = p.begin_sign_in(CARD, {"birthDate": BORN}, client="10.0.1.5")
     wins, barrier = [], threading.Barrier(8)
 
     def right(i):
@@ -394,7 +398,7 @@ def test_a_code_tried_at_once_opens_one_session_and_spends_its_attempts_exactly(
     assert len(wins) == 1 and hub.db.portal_sessions.count({}) == 1
 
     person(hub, card="3333 444 555", born="1970-01-01")  # another sign-in, its own identifier's count
-    other = p.begin_sign_in("1970-01-01", "3333 444 555", client="10.0.1.6")
+    other = p.begin_sign_in("3333 444 555", {"birthDate": "1970-01-01"}, client="10.0.1.6")
     barrier = threading.Barrier(8)
 
     def wrong(i):
@@ -414,7 +418,7 @@ def test_a_code_tried_at_once_opens_one_session_and_spends_its_attempts_exactly(
 def test_no_contact_on_file_sends_nothing_and_answers_the_same(hub):
     p = Portal(hub, dev=True)
     person(hub, phone=None)
-    got = p.begin_sign_in(BORN, CARD, client="10.0.1.4")
+    got = p.begin_sign_in(CARD, {"birthDate": BORN}, client="10.0.1.4")
     assert got["dev_code"] is None and not code_rows(hub)
 
 
@@ -491,6 +495,18 @@ def test_a_taken_time_is_a_clash_with_fresh_times(hub):
     with pytest.raises(Clash) as clash:
         p.book(ref, "forms", slot, {"reason": "a form"})
     assert clash.value.slots and slot not in {s["value"] for s in clash.value.slots}
+
+
+def test_the_portal_s_process_is_told_a_taken_time_in_the_pack_s_words(hub):
+    """Asked over the API (what the portal's own process does), a taken time is a 409 that says so and carries the
+    times free now: it used to ask for a wording the core does not have, and fail."""
+    p, ref, token = signed_in(hub)
+    other = person(hub, card="2222 333 444", born="1980-05-06")
+    _, taken = _booked_forms(hub, p, other)
+    status, got = api(hub, "book", {"session": token, "form": p.session(token)["form"], "submit": "s" * 20,
+                                    "kind": "forms", "slot": taken["value"], "answers": {"reason": "a form"}})
+    assert status == 409 and got["error"] == "clash" and got["says"] == p.say("clash"), got
+    assert got["slots"] and taken["value"] not in {s["value"] for s in got["slots"]}
 
 
 def test_a_time_must_be_chosen_to_book(hub):
@@ -628,11 +644,11 @@ def test_someone_new_is_a_request_until_the_intake_accepts_them(hub):
     rec = hub.records.read(*ref.split("/", 1))
     assert rec["birthDate"] == "2001-07-08" and rec["identifier"][0]["value"] == "7777 888 999"
     assert rec["active"] is False
-    first = p.begin_sign_in("2001-07-08", "7777 888 999", client="10.0.2.5")
+    first = p.begin_sign_in("7777 888 999", {"birthDate": "2001-07-08"}, client="10.0.2.5")
     assert first["dev_code"] is None and not code_rows(hub), "a request to join cannot sign in"
     _intake_accepts(hub, run)
     assert hub.records.read(*ref.split("/", 1))["active"] is True
-    then = p.begin_sign_in("2001-07-08", "7777 888 999", client="10.0.2.6")
+    then = p.begin_sign_in("7777 888 999", {"birthDate": "2001-07-08"}, client="10.0.2.6")
     assert then["dev_code"], "accepted, they may sign in"
     with pytest.raises(Invalid):
         p.register({"given": "Bea"}, client="10.0.2.1")
@@ -734,7 +750,7 @@ class Browser:
         return status, h, page.decode()
 
 
-def _dob(born=BORN, prefix="born"):
+def _dob(born=BORN, prefix="c_birthDate"):
     y, m, d = born.split("-")
     return {f"{prefix}_year": y, f"{prefix}_month": m, f"{prefix}_day": str(int(d))}
 
@@ -973,7 +989,7 @@ def test_a_registration_not_accepted_says_so_and_the_person_stays_unable_to_sign
     assert hub.records.read(*run["record"].split("/", 1))["registration"] == state
     assert hub.records.read(*run["subject"].split("/", 1))["active"] is False
     assert hub.engine.run(run["id"])["status"] == "completed"
-    assert Portal(hub, dev=True).begin_sign_in("2001-07-08", "7777 888 999", client="10.0.2.7")["dev_code"] is None
+    assert Portal(hub, dev=True).begin_sign_in("7777 888 999", {"birthDate": "2001-07-08"}, client="10.0.2.7")["dev_code"] is None
 
 
 def test_the_portal_knows_when_the_practice_is_closed(hub):
@@ -1037,7 +1053,7 @@ def test_booking_is_day_first_with_each_days_times_under_its_physician(hub):
 def test_sign_in_checks_the_date_as_typed_and_keeps_it(hub, day, month, year, says):
     app = portal_app(hub)
     b = Browser(app)
-    status, _, page = b.go("POST", "/sign-in", {"born_day": day, "born_month": month, "born_year": year,
+    status, _, page = b.go("POST", "/sign-in", {"c_birthDate_day": day, "c_birthDate_month": month, "c_birthDate_year": year,
                                                 "identifier": CARD})
     assert status == 422 and says in html.unescape(page) and "Error:" in page
     assert f'value="{year}"' in page, "what was typed is kept"

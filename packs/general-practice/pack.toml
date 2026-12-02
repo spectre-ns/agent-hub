@@ -82,15 +82,17 @@ deliver_role = "front-desk"
 task = "Reach the patient another way"
 
 # ---------------------------------------------------------------------------------------------------------- subject
-# Who the practice's work is about. A law firm would say type = "Client" (or "Matter"), an accountancy "Client".
+# Who the practice's work is about: each [[subjects]] has its own pages, and the first is the main one (the top bar
+# searches it). A law firm would have Client and Matter, a manufacturer Customer and Product; a clinic has its patients.
 
-[subject]
+[[subjects]]
 type = "Patient"
 label = "Patient"
 plural = "Patients"
 path = "patients"
 registered_event = "patient.registered"
 register_label = "Start new-patient intake"
+search_hint = "name, date of birth or health number"
 # The registration form is the Patient type's own (types/Patient.toml), which extends the core's Subject.
 
 # ------------------------------------------------------------------------------------------------------------ roles
@@ -289,7 +291,9 @@ workflow = "patient-question"
 input = "question"
 
 [portal.identity]
-born = "birthDate"            # with the health card ([base] identifier) and a code sent to the phone ([base] contact)
+# With the health card ([base] identifier) and a code sent to the phone ([base] contact), a patient gives a date of
+# birth: what a practice asks with the identifier is its own to say (check), and may be nothing.
+check = [{ field = "birthDate", autocomplete = "bday" }]
 inputmode = "numeric"         # a health card number: the phone shows digits
 digits = 10                   # checked on the sign-in form, before anything is asked of the hub
 identifier_help = "10 digits, as on your Nova Scotia health card. Spaces are fine."
@@ -300,7 +304,7 @@ minutes = 10
 length = 6
 
 [portal.register]
-fields = [{ field = "given", label = "First name" }, { field = "family", label = "Last name" }, "birthDate", { field = "health_card", help = "10 digits, as on your Nova Scotia health card." }, { field = "phone", label = "Mobile phone", required = true, help = "We text your sign-in code to this number." }]
+fields = [{ field = "given", label = "First name", autocomplete = "given-name" }, { field = "family", label = "Last name", autocomplete = "family-name" }, { field = "birthDate", autocomplete = "bday" }, { field = "health_card", help = "10 digits, as on your Nova Scotia health card." }, { field = "phone", label = "Mobile phone", required = true, help = "We text your sign-in code to this number." }]
 pending = { active = false }  # a request to join: no sign-in, no booking, until the intake accepts the patient
 
 # A new concern goes in as a request: the appointment request screens the reason for red flags (and says at once

@@ -1,0 +1,103 @@
+id = "yard-job"
+title = "Yard job"
+record = "Job"
+summary = "A job on a boat: the agent drafts an estimate, the dock office agrees it with the berth holder, a shipwright does the work."
+
+[trigger]
+starters = ["dock-office", "yard-lead", "online-desk"]
+
+# Started on a berth holder (from the portal, or by the dock office), the run makes the job first.
+[new_record]
+what = "Asked for online"
+asked_for = "{{input.job}}"
+asked = "{{run.today}}"
+stage = "estimating"
+
+[[input]]
+name = "job"
+label = "What needs doing"
+type = "choice"
+choices = ["haul-out", "antifoul", "engine"]
+
+[start]
+to = "estimating"
+
+[[state]]
+id = "estimating"
+label = "Estimating"
+tone = "active"
+
+[[state.work]]
+id = "estimate"
+title = "Estimate the job"
+kind = "task"
+role = "shipwright"
+skill = "job-estimate"
+risk = "low"
+context = ["record:yardwork"]
+
+[[edge]]
+id = "estimated"
+from = "estimating"
+to = "agreeing"
+
+[[state]]
+id = "agreeing"
+label = "To agree"
+tone = "attention"
+
+[[state.work]]
+id = "agree"
+title = "Agree the estimate with the berth holder"
+kind = "gate"
+role = "dock-office"
+signer = "person"
+meaning = "The berth holder agreed to this estimate"
+context = ["estimate"]
+
+[[edge]]
+id = "go-ahead"
+label = "Go ahead"
+from = "agreeing"
+to = "working"
+
+[[edge]]
+id = "drop"
+label = "Drop the job"
+from = "agreeing"
+to = "dropped"
+
+[[state]]
+id = "working"
+label = "Being worked on"
+tone = "active"
+
+[[state.work]]
+id = "work"
+title = "Do the work"
+kind = "task"
+role = "shipwright"
+persons_only = true
+context = ["estimate"]
+[[state.work.fields]]
+name = "hours"
+type = "number"
+required = true
+[[state.work.fields]]
+name = "notes"
+type = "text"
+
+[[edge]]
+id = "finished"
+from = "working"
+to = "done"
+
+[[state]]
+id = "done"
+label = "Done"
+tone = "done"
+
+[[state]]
+id = "dropped"
+label = "Dropped"
+tone = "ended"

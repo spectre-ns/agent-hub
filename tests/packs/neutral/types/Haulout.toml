@@ -1,0 +1,31 @@
+# Time booked to lift a boat out. It extends the core's Booking: the calendar, free times and booking.book keep it.
+id = "Haulout"
+label = "Haul-out"
+plural = "Haul-outs"
+data_class = "berths"
+extends = "Booking"
+strict = true
+
+[base]
+subject = "holder"
+with = "crew"
+cancelled = "called_off"
+
+[[field]]
+name = "holder"
+label = "Berth holder"
+type = "reference"
+target = ["Holder"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "crew"
+label = "Crew"
+type = "member"
+list = true
+
+[[field]]
+name = "called_off"
+label = "Called off"
+type = "boolean"

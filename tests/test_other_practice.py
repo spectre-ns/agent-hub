@@ -38,7 +38,7 @@ def test_an_accounting_practice_files_a_return(firm):
     assert not firm.engine.eligibility(firm.member("prep-agent"), firm.engine.item(sign))[0]
     firm.engine.decide(lee, sign, "file", "")
     assert firm.records.search("Invoice")[0]["subject"]["reference"] == f"Client/{client['id']}"
-    assert firm.chart(lee, f"Client/{client['id']}")["classes"].keys() >= {"tax", "billing"}
+    assert firm.file_of(lee, f"Client/{client['id']}")["classes"].keys() >= {"tax", "billing"}
     assert firm.track.verify()["ok"]
 
 
@@ -84,7 +84,7 @@ def test_registering_the_same_client_twice_is_noticed(firm):
     kim = {"cookie": "nova_as=kim", "content-type": "application/x-www-form-urlencoded"}
     assert app.handle("POST", "/clients", kim, b"name.0.text=H%C3%A9l%C3%A8ne+C%C3%B4t%C3%A9")[0] == 303
     code, _, body = app.handle("POST", "/clients", kim, b"name.0.text=helene+cote")
-    assert code == 200 and b"may be someone already registered" in body and len(firm.records.search("Client")) == 1
+    assert code == 200 and b"may be a client already registered" in body and len(firm.records.search("Client")) == 1
     assert app.handle("POST", "/clients", kim, b"name.0.text=helene+cote&_different=1")[0] == 303
     assert len(firm.records.search("Client")) == 2
 
@@ -128,28 +128,7 @@ def test_a_practice_without_a_portal_has_none(firm):
         Portal(firm)
 
 
-def test_the_core_names_no_pack_type():
-    """The core reads a pack's records through its base types; its code names none of a pack's types. (Words in
-    comments and docstrings may give examples; the Medplum store is a FHIR adapter, so it names FHIR's.)"""
-    import ast
-    from pathlib import Path
-    names = {"Patient", "Appointment", "Practitioner", "Observation", "Encounter", "Client", "Meeting", "TaxSlip",
-             "Visit", "patient", "patients", "appointment.book"}
-    root = Path(__file__).parent.parent / "nova"
-    found = []
-    for p in root.rglob("*.py"):
-        if p.name == "records.py":
-            continue
-        tree = ast.parse(p.read_text())
-        docs = {id(n.body[0].value) for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef,
-                ast.AsyncFunctionDef)) and n.body and isinstance(n.body[0], ast.Expr)}
-        for n in ast.walk(tree):
-            if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs:
-                words = set(__import__("re").findall(r"[A-Za-z.]+", n.value))
-                found += [f"{p.name}:{n.lineno} {w}" for w in words & names]
-            elif isinstance(n, ast.Name) and n.id in names:
-                found.append(f"{p.name}:{n.lineno} {n.id}")
-    assert found == [], found
+# That the core's code and pages name nothing of any pack is tests/test_core_is_neutral.py.
 
 
 def test_every_record_the_core_reads_keeps_the_contract(firm, hub):

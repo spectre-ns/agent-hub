@@ -38,7 +38,7 @@ server, set `NOVA_DATABASE` to its URI. The database is named `nova` unless the 
 ## 3. Set up the demo practice
 
 ```sh
-nova init --demo            # Harbourview Family Medicine, a fictional clinic, with demo patients and open work
+nova init --pack harbourview --demo   # Harbourview Family Medicine, a fictional clinic, with demo patients and open work
 nova agents run --once      # the agents take what is theirs in the inbox, then stop
 nova verify                 # check the track: its hash chain, seals and signatures
 ```

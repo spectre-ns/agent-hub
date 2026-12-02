@@ -34,17 +34,22 @@ escalation_role = "partner"          # who gets items no one else can take
                                      # (an overlay's `modules` adds to them and never drops one), and not removed
                                      # while it runs; "inventory>=7" also names the least version
 
-[subject]                            # who or what the work is about
-type = "Client"                      # the record type; a run's `record` points at one
+[[subjects]]                         # who or what the work is about; one table each, the first is the main one
+type = "Client"                      # the record type (it extends the core's Subject); a run's `record` points at one
 label = "Client"
 plural = "Clients"
-path = "clients"                     # the web pages: /clients, /clients/<id>
-registered_event = "client.signed-up"  # emitted when someone registers one (a workflow can listen for it)
-fields = [                           # the registration form; the first two make the name
-    { name = "given", label = "Given name", required = true },
-    { name = "family", label = "Family name", required = true },
-    { name = "email", label = "Email" },
-]
+path = "clients"                     # its web pages: /clients, /clients/<id>, and its parts under it
+icon = "people"                      # its mark in the sidebar: people, records, list, board, team or module
+registered_event = "client.signed-up"  # emitted when someone registers one (a workflow can listen for it); "" for none
+register_label = "Start onboarding"  # the box on the register form that emits it
+search_hint = "name or client number"  # what its list says it can be found by
+# The register form is the type's own create form (types/Client.toml).
+# A practice whose work is about more than one kind of thing adds a table for each:
+#   [[subjects]]
+#   type = "Matter"
+#   path = "matters"
+# Each has its own list, register form and file page, and its own entry in the sidebar. The top bar searches the
+# first. A path may not be an address the hub serves itself (records, team, settings and so on).
 
 [[roles]]
 id = "preparer"

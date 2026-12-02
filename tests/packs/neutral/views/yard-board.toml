@@ -1,0 +1,18 @@
+id = "yard-board"
+title = "Yard board"
+summary = "Jobs by stage."
+roles = ["yard-lead", "shipwright", "dock-office"]
+nav = true
+
+[[widget]]
+kind = "board"
+title = "Jobs by stage"
+type = "Job"
+group_by = "stage"
+columns = ["what", "holder"]
+
+[[widget]]
+kind = "count"
+title = "Jobs open"
+type = "Job"
+where = "record.stage in ['estimating', 'agreeing', 'working']"

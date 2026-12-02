@@ -239,7 +239,7 @@ class RecordPages:
         hub.require(me, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
         rec = hub.read_record(me, ref)  # refused when out of their reach, as opening it is
         base = f"/records/{rtype}/{urllib.parse.quote(rid)}/export?format="
-        hints = {"json": "This kind of record is not a FHIR resource: its fields as JSON, for another system"}
+        hints = {"json": "Its fields as JSON, for another system"}
         picks = self._export_pick([(base + f, f, hints.get(f, "")) for f in exportmod.offered(hub, rtype, "record")])
         return self._export_page(req, "Export", f"Export <b>{e(hub.short_title(rec))}</b> ({e(self._lower(rt.label))}):",
                                  picks, [("/records", "Records"), (f"/records/{rtype}", rt.plural),
@@ -267,7 +267,7 @@ class RecordPages:
         n = len(hub.search_records(me, rtype, limit=SHOWN, text=text))
         qs = f"q={urllib.parse.quote(text)}&" if text else ""
         fmts = exportmod.offered(hub, rtype, "list")
-        hints = {"ndjson": "One FHIR resource a line, for another clinic's system (FHIR Bulk Data)"}
+        hints = {"ndjson": "One FHIR resource a line, for another system (FHIR Bulk Data)"}
         what = (f'the {n} {e(self._lower(rt.plural if n != 1 else rt.label))} matching “{e(text)}”' if text
                 else f'the {n} {e(self._lower(rt.plural if n != 1 else rt.label))} this list shows')
         picks = self._export_pick([(f"/records/{rtype}/export?{qs}format={f}", f, hints.get(f, "")) for f in fmts])
@@ -391,19 +391,20 @@ class RecordPages:
             raise Rendered(422, _json(got).decode(), headers={"Content-Type": "application/json"})
         return got
 
-    def page_export_subject(self, req, pid):
-        """A subject's whole file: what a person asks for under PHIA, or what goes to the clinic taking over care."""
+    def page_export_subject(self, req, sp, pid):
+        """A subject's whole file: what a person may ask to be given, or what goes to whoever takes the file over."""
         me, hub = req["me"], self.hub
-        ref = self.subject_ref(pid)
+        sc = self._subject_at(sp)
+        ref = self.subject_ref(pid, sp)
         st = ref.split("/", 1)[0]
         fmt = self._format(req)
         if fmt:
             return self._download(exportmod.subject_file(hub, me, ref, fmt))
         recs, hidden = exportmod.gather(hub, me, ref)
-        word = self.subj["label"].lower()
-        base = f"/{self.subj['path']}/{urllib.parse.quote(pid)}/export?format="
+        word = sc["label"].lower()
+        base = f"/{sc['path']}/{urllib.parse.quote(pid)}/export?format="
         others = sum(1 for r in recs if not exportmod.is_fhir(hub.record_type(r["resourceType"])))
-        hints = {"fhir": f"A FHIR Bundle of the whole file, for the clinic taking over care"
+        hints = {"fhir": f"A FHIR Bundle of the whole file, for whoever takes it over"
                          + (f" ({others} record{'s' if others != 1 else ''} of other kinds go in the document only)"
                             if others else ""),
                  "odt": "Every record's fields as a labelled table, to give to the person who asked",
@@ -413,8 +414,8 @@ class RecordPages:
         return self._export_page(req, f"Export this {word}'s file",
                                  f"The whole file of <b>{e(name)}</b>: {len(recs)} record{'s' if len(recs) != 1 else ''}"
                                  f" — the {e(word)}, what is part of the file and what links to it.", picks,
-                                 [(f"/{self.subj['path']}", self.subj["plural"]),
-                                  (f"/{self.subj['path']}/{pid}", name), (None, "Export")],
+                                 [(f"/{sc['path']}", sc["plural"]),
+                                  (f"/{sc['path']}/{pid}", name), (None, "Export")],
                                  note=exportmod.left_out_words(hidden))
 
     # ------------------------------------------------------------------------------------------ helpers
@@ -424,21 +425,23 @@ class RecordPages:
         return Redirect(to)
 
     def is_subject_type(self, t: str) -> bool:
-        """Whether records of ``t`` are the practice's subjects: the pack's subject type, or a type under it (an
+        """Whether records of ``t`` are one of the practice's subjects: a type it declares, or a type under it (an
         individual, where the subject type is Client)."""
-        return bool(t) and self.hub.is_a(t, self.subj["type"])
+        return bool(self.subject_cfg(t))
 
-    def subject_ref(self, pid: str) -> str:
-        """A subject's ref from its id in the address (``/clients/7f3a``), as ``Type/id`` of its own type."""
-        st = self.subj["type"]
+    def subject_ref(self, pid: str, sp: str) -> str:
+        """A subject's ref from its id in the address (``/clients/7f3a``, ``sp`` the path ``clients``), as
+        ``Type/id`` of its own type."""
+        st = self._subject_at(sp)["type"]
         return self.hub.resolve_ref(f"{st}/{pid}") or f"{st}/{pid}"
 
     def record_href(self, ref: str) -> str:
         t, _, rid = ref.partition("/")
         if t in self.hub.member_types():  # a member of the practice: their page on the team
             return f"/team/{rid}"
-        if self.is_subject_type(t):
-            return f'/{self.subj["path"]}/{rid}'
+        sc = self.subject_cfg(t)
+        if sc:
+            return f'/{sc["path"]}/{rid}'
         rt = self.hub.record_type(t)
         if rt and rt.part_of and rid != "new":  # a part lives under its owner: /patients/7f3a/lab-results/b147
             owner = self.hub.owner_ref(ref)
@@ -450,12 +453,13 @@ class RecordPages:
         """A part's nested address (``/patients/7f3a/visits/91c2/notes/44de/edit``) as the one its pages are routed
         by (``/records/Composition/44de/edit``); any other path as it is. Each layer must be the part of the one above
         it: a part named under a record that does not own it is not found."""
-        sp = re.escape(self.subj["path"])
-        m = re.fullmatch(rf"/(?:{sp}/(?P<pid>[\w.-]+)|records/(?P<t>[A-Za-z]\w*)/(?P<rid>[\w.-]+))(?P<rest>(?:/[\w.-]+)*)/?",
-                         path)
+        sp = "|".join(re.escape(sd["path"]) for sd in self.subjects)
+        m = re.fullmatch(rf"/(?:(?P<sp>{sp})/(?P<pid>[\w.-]+)|records/(?P<t>[A-Za-z]\w*)/(?P<rid>[\w.-]+))"
+                         rf"(?P<rest>(?:/[\w.-]+)*)/?", path)
         if not m or not m.group("rest"):
             return path
-        cur = self.subject_ref(m.group("pid")) if m.group("pid") else f'{m.group("t")}/{m.group("rid")}'
+        cur = (self.subject_ref(m.group("pid"), m.group("sp")) if m.group("pid")
+               else f'{m.group("t")}/{m.group("rid")}')
         segs, i = m.group("rest").split("/")[1:], 0
         while i + 1 < len(segs):
             rt = self.hub.part_slugs(cur.split("/", 1)[0]).get(segs[i])
@@ -1030,8 +1034,8 @@ class RecordPages:
         if len(hits) == 1:
             return hits[0]
         raise Invalid(f"{f['label']}: " + (f"no record is called {typed!r}" if not hits else
-                                           f"{len(hits)} records are called {typed!r}: type more of it (a date of "
-                                           f"birth or number), or open the one you mean and link it from there"))
+                                           f"{len(hits)} records are called {typed!r}: type more of it (a date "
+                                           f"or number), or open the one you mean and link it from there"))
 
     def _ref_options(self, f, refs: list[str], me, rec: dict | None = None) -> tuple[list[tuple[str, str]], bool]:
         """The records a reference field may be set to, as (Type/id, key and title), and whether there are too many to
@@ -2161,9 +2165,7 @@ class RecordPages:
         choice = f is not None and f["type"] == "choice"
         words = self._choice_label(f, v) if choice else str(v)
         if not (choice and str(v) in (f.get("tones") or {})):
-            s = str(v).lower()
-            tone = ("critical" if s in ("critical", "high", "hh", "ll", "urgent", "overdue") else
-                    "normal" if s in ("normal", "low", "n", "routine") else None if choice else "abnormal")
+            tone = schema.flag_tone(rt, v, None if choice else "abnormal")
             if tone:
                 return f'<span class="flag flag-{tone}">{e(words)}</span>'
         return f'<span class="loz {self._choice_tone(f, v)}">{e(words)}</span>'
@@ -2404,9 +2406,10 @@ class RecordPages:
                 + "".join(self.alerts(me, s) for _, s in subs[:1]))
 
     def _subjects_of(self, rt, rec) -> list[tuple[str, str]]:
-        """The subjects a record links to by its own single reference fields: (field label, ref)."""
+        """The subjects a record links to by its own single reference fields: (field label, ref). The one it is
+        about (``rel = "subject"``) comes first."""
         out = []
-        for f in rt.fields:
+        for f in sorted(rt.fields, key=lambda f: f.get("rel") != "subject"):
             if (f["type"] != "reference" or f["path"].endswith(".*")
                     or not any(self.is_subject_type(t) for t in self.hub.concrete(f["target"]))):
                 continue
@@ -2444,7 +2447,7 @@ class RecordPages:
         info = self.hub.withheld(me, subject)
         if not info:
             return ""
-        word = self.subj["label"].lower() if self.is_subject_type(subject.split("/")[0]) else "subject"
+        word = (self.subject_cfg(subject) or {"label": "subject"})["label"].lower()
         over = info.get("override")
         if over:
             until = clock.shown(over["until"], self.hub.engine.zone())[11:16]  # practice time, as the hub shows times
@@ -3095,7 +3098,7 @@ class RecordPages:
                     + (f'<small class="muted">{e(x["help"])}</small>' if x.get("help") else "") + "</label>")
         else:
             pick = (f'<p class="muted">There is nothing to link yet: no {e(self._link_noun(x))} '
-                    f'{"of the same " + e(self.subj["label"].lower()) if hub.owner_of(rec) else ""} you may read.</p>'
+                    f'{"of the same " + e(hub.subject_word(hub.subject_of(rec))) if hub.owner_of(rec) else ""} you may read.</p>'
                     f'<label>Or its address (Type/id) <input name="to" value="{e(cur)}" required '
                     f'pattern="[A-Za-z]\\w*/[\\w.-]+"></label>')
         noun = self._link_noun(x)
@@ -3871,8 +3874,8 @@ class RecordPages:
         warn = (f'<div class="card error" role="alert"><b>The practice pack</b>: {e(hub.pack_problem)}</div>'
                 if hub.pack_problem and may else "")
         body = (warn + "<p class='muted'>A module adds roles, record types, workflows and views, and may add fields to "
-                "types another module owns (shown with +). Modules build on each other: a CAPA in Quality points at "
-                "controlled documents in Document control, and its workflow sends them for review there.</p>"
+                "types another module owns (shown with +). Modules build on each other: one module's records can point "
+                "at another's, and its workflow can send them there for review.</p>"
                 "<div class='tablewrap'><table><thead><tr><th scope='col'>Module</th><th scope='col'>What it adds</th>"
                 "<th scope='col'>Types</th><th scope='col'>Builds on</th><th scope='col'><span class='visually-hidden'>"
                 "Status</span></th></tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>")
