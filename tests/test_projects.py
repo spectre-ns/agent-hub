@@ -1649,7 +1649,7 @@ def test_an_issue_list_is_filtered_by_a_project_named_by_its_code_key_name_or_ad
         assert f"Project: Website refresh ({key})" in page and "Project/" not in re.sub(
             r'href="[^"]*"', "", page.split('aria-label="Filters on this list"', 1)[1].split("</nav>", 1)[0])
     page = call(web, "GET", "/records/Bug?f.project=Nowhere", tok)[1]
-    assert rows(page) == ["Door sensor", "Total is wrong"] and "no project is called &#x27;Nowhere&#x27;" in page
+    assert rows(page) == [] and "no project is called &#x27;Nowhere&#x27;" in page  # asked for and not found: none shown
     assert f'<option value="{shop}">{key} Website refresh</option>' in page  # the picker lists the projects, by key and name
     firm.save_filter(lee, "Web bugs", "Bug", {"f.project": "WEB"})
     side = lambda path: call(web, "GET", path, tok)[1].split('<aside class="side"', 1)[1].split("</aside>", 1)[0]
@@ -1677,6 +1677,28 @@ def test_the_status_picker_of_an_issue_list_offers_only_the_states_its_issues_ca
     project(firm, lee, "REV", "projects-review")  # a project that will have issues of the review workflow
     assert dict(picked())["in-review"] == "In review"
     assert [v for v, _ in picked()] == ["todo", "in-progress", "in-review", "done", "wont-do"]  # the lifecycle's order
+
+
+def test_an_issue_list_filtered_by_a_project_that_cannot_be_found_shows_no_issues_and_says_why(firm, web):
+    lee = firm.member("lee")
+    shop = project(firm, lee, "WEB", name="Website refresh")
+    ops = project(firm, lee, "OPS")
+    issue(firm, lee, shop, "Total is wrong", kind="Bug")
+    issue(firm, lee, ops, "Door sensor", kind="Bug")
+    tok = token(firm, "lee")
+    rows = lambda page: sorted(re.findall(r'<td><a href="/records/(?:Bug|Story)/[^"]+">([^<]+)</a></td>', page))
+    chips = lambda page: page.split('aria-label="Filters on this list"', 1)[1].split("</nav>", 1)[0]
+    page = call(web, "GET", "/records/Bug?f.project=Nonesuch", tok)[1]
+    assert rows(page) == []  # not every issue, as though no filter were set
+    assert ("no project is called &#x27;Nonesuch&#x27;: write its name, its key or its code, or pick one from the list"
+            in page)
+    assert "Project: Nonesuch" in chips(page) and 'value="Nonesuch"' in page  # the chip stays, the form has it to correct
+    page = call(web, "GET", "/records/Bug?f.project=Project/zzz", tok)[1]
+    assert rows(page) == []
+    assert "no project has the address &#x27;Project/zzz&#x27;: write its name, its key or its code" in page
+    assert "Project: Project/zzz" in chips(page) and 'class="chip on bad"' in chips(page)
+    page = call(web, "GET", "/records/Bug?f.project=WEB", tok)[1]  # a good value still filters
+    assert rows(page) == ["Total is wrong"] and 'class="chip on bad"' not in page
 
 
 def test_release_notes_are_offered_and_started_only_on_a_release_that_is_not_released(firm):

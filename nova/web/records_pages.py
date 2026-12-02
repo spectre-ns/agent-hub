@@ -1563,8 +1563,10 @@ class RecordPages:
         chips = []
         for c in lst.chips:
             gone = {k: v for k, v in rest.items() if k != c.key}
-            chips.append(f'<a class="chip on" href="{e(self._list_href(rtype, gone))}" title="Clear this filter" '
-                         f'aria-label="Clear the filter {e(c.field["label"])}: {e(c.words)}">'
+            chips.append(f'<a class="chip on{" bad" if c.unresolved else ""}" href="{e(self._list_href(rtype, gone))}" '
+                         f'title="Clear this filter" '
+                         f'aria-label="Clear the filter {e(c.field["label"])}: {e(c.words)}'
+                         f'{" (no record found)" if c.unresolved else ""}">'
                          f'{e(c.field["label"])}: {e(c.words)} <span aria-hidden="true">×</span></a>')
         if lst.sort:
             f, desc = lst.sort
@@ -1578,7 +1580,9 @@ class RecordPages:
         sorts = listing.sortable(hub, me, rt)
         if fields or sorts:
             hidden = "".join(f'<input type="hidden" name="{e(k)}" value="{e(v)}">' for k, v in rest.items() if k != "sort")
-            pick = "".join(f'<option value="{e(f["name"])}">{e(f["label"])}</option>' for f in fields)
+            again = next((c for c in lst.chips if c.unresolved), None)  # a value that found nothing: the form has it to correct
+            pick = "".join(f'<option value="{e(f["name"])}"{" selected" if again and again.field["name"] == f["name"] else ""}>'
+                           f'{e(f["label"])}</option>' for f in fields)
             how = ("".join(f'<option value="{e(f["name"])}"{" selected" if lst.sort and lst.sort[0] is f and not lst.sort[1] else ""}>'
                            f'{e(f["label"])}, low to high</option>'
                            f'<option value="-{e(f["name"])}"{" selected" if lst.sort and lst.sort[0] is f and lst.sort[1] else ""}>'
@@ -1589,7 +1593,8 @@ class RecordPages:
                 f'<form method="get" action="/records/{e(rtype)}" class="filters">{hidden}'
                 + (f'<label>Filter by <select name="add" data-filter-field><option value="">(none)</option>{pick}</select></label>'
                    f'<label data-filter-text>is <input name="value" placeholder="open,review  !done  2026-01-01..  me  none  '
-                   f'a name, key or code" aria-label="Value to filter by"></label>{picks}' if fields else "")
+                   f'a name, key or code" aria-label="Value to filter by"'
+                   f'{f" value={chr(34)}{e(again.text)}{chr(34)}" if again else ""}></label>{picks}' if fields else "")
                 + (f'<label>Sort by <select name="sort"><option value="">(newest first)</option>{how}</select></label>'
                    if sorts else "")
                 + '<button class="secondary">Apply</button></form></details>')

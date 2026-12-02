@@ -59,6 +59,7 @@ class Chip:
     text: str
     field: dict
     words: str
+    unresolved: bool = False  # a value that cannot be applied: the list shows none until it is corrected
 
 
 @dataclass
@@ -185,6 +186,18 @@ class _Reader:
             return self._record(text)
         raise _Bad("it cannot be filtered")  # not reached: FILTER_TYPES
 
+    def _exists(self, t: str, rid: str, members) -> bool:
+        """Whether the address ``t/rid`` is a record (or a person) the reader may read: one they may not read is, to
+        them, no record there."""
+        from .hub import HubError
+        hub = self.hub
+        if t in members:
+            return hub.db.members.get(rid) is not None
+        try:
+            return bool(hub.may_read(self.member, t) and hub.records.read(t, rid))
+        except HubError:
+            return False
+
     def _record(self, text: str) -> str:
         """The address (``Type/id``) of the one record ``text`` names: that address, a key or an own number (``PRJ-1``),
         a code (``WEB``), or a name, found among the records the reader may read that the field may point at. A name
@@ -195,7 +208,11 @@ class _Reader:
         if "/" in text:
             t, _, rid = text.partition("/")
             if schema.REF_TEXT.fullmatch(text) and (hub.record_type(t) or t in members):
-                return text
+                if self._exists(t, rid, members):
+                    return text
+                kind = hub.record_type(t)
+                raise _Bad(f"no {kind.label.lower() if kind else 'record'} has the address {text!r}: write its "
+                           f"name, its key or its code, or pick one from the list")
         targets = hub.concrete(f["target"])
         anywhere = "*" in targets
         kin = {k for t in targets if t != "*" for k in (hub.family(t) if hub.record_type(t) else [t])}
@@ -373,13 +390,17 @@ def parse(hub, member, rt, query: dict, *, strict: bool = False) -> Listing:
         rd = _Reader(hub, member, rt, f, today)
         try:
             node, words = rd.node(str(text))
-        except _Bad as exc:
+        except _Bad as exc:  # asked for and cannot be applied: kept, and the list shows none (never every one, as if unfiltered)
             skip(f"{f['label']}: {exc}")
+            if not strict:
+                out.chips.append(Chip(key=key, text=str(text), field=f, words=str(text).lstrip("!").strip() or "(no value)",
+                                      unresolved=True))
+                conds.append((f, None))
             continue
         out.chips.append(Chip(key=key, text=rd.canon if rd.canon is not None else str(text), field=f, words=words))
         conds.append((f, node))
     if conds:
-        parts = [Where_cond(today, column(f), node) for f, node in conds]
+        parts = [Where_cond(today, column(f), node) if node is not None else {"$literal": False} for f, node in conds]
         out.match = parts[0] if len(parts) == 1 else {"$and": parts}
     raw = str(query.get("sort") or "").strip()
     if raw:
