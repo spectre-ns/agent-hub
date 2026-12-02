@@ -449,7 +449,13 @@ pack: the filters are built from the type's fields.
 A name or code that no record has, or that more than one has (the list says which, with their keys), is left out and the list
 says so in words, never silently. The chip names the record (`Client: Acme (CLT-3)`), and the filter is kept in the address
 (and in a saved filter) as the record's address, so renaming the record does not break it. The filter form offers a
-reference field's records, and a choice's or a state's options, to pick from; a box to type in stays for the rest.
+reference field's records, and a choice's or a state's options, to pick from; a box to type in stays for the rest. The
+state picker offers the states the list's records can reach, not every state the field takes: those the records are in
+and those of the workflows they follow. When each record's workflow is chosen by the record it belongs to
+(`workflow.from`, a project's `workflow`), that is the workflow each record carries (`meta.workflow`) and each one a
+scope record names, the type's default for a record or scope record that names none. A practice whose projects all use
+the simple workflow is never offered In review; one project on the review workflow, even with no issue yet, brings it
+in (`views.list_states`, the same rule as a board's columns).
 
 Filters on different fields must all hold. `sort=field` runs low to high and `sort=-field` high to low (a choice sorts in
 the order its choices are listed); records with no value come last. The list page shows each filter as a chip that clears

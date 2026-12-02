@@ -1632,6 +1632,29 @@ def test_an_issue_list_is_filtered_by_a_project_named_by_its_code_key_name_or_ad
     assert "Web bugs" in side("/records/Bug") and "Web bugs" not in side("/records/Story")
 
 
+def test_the_status_picker_of_an_issue_list_offers_only_the_states_its_issues_can_reach(firm, web):
+    """Rule: the filter bar's status picker is the states the list's records can reach (``views.list_states``), not
+    every state of the lifecycle: a practice whose projects all use the simple workflow has no In review to pick; a
+    project on the review workflow brings it in, with or without an issue yet."""
+    lee = firm.member("lee")
+    tok = token(firm, "lee")
+
+    def picked(rtype="Bug"):
+        page = call(web, "GET", f"/records/{rtype}", tok)[1]
+        pick = re.search(r'<label data-filter-pick="status" hidden>.*?</label>', page, re.S).group(0)
+        return [(v, html.unescape(w)) for v, w in re.findall(r'<option value="([^"]+)">([^<]+)</option>', pick)]
+    assert firm.record_type("Bug").lifecycle["states"].count("in-review")  # the lifecycle has it; the workflow may not
+    assert "in-review" not in dict(picked())  # no project yet: the default workflow's states
+    plain, other = project(firm, lee, "WEB", "projects-simple"), project(firm, lee, "OPS", "projects-simple")
+    issue(firm, lee, plain, "Total is wrong", kind="Bug")
+    issue(firm, lee, other, "Door sensor", kind="Story")
+    for rtype in ("Bug", "Story", "Issue"):
+        assert dict(picked(rtype)) == {"todo": "To do", "in-progress": "In progress", "done": "Done", "wont-do": "Won't do"}, rtype
+    project(firm, lee, "REV", "projects-review")  # a project that will have issues of the review workflow
+    assert dict(picked())["in-review"] == "In review"
+    assert [v for v, _ in picked()] == ["todo", "in-progress", "in-review", "done", "wont-do"]  # the lifecycle's order
+
+
 def test_release_notes_are_offered_and_started_only_on_a_release_that_is_not_released(firm):
     """The notes workflow says ``trigger.where``: a release that is released (or archived) is offered no notes on its
     page, and starting them by hand is refused in words; one that is not released is offered them as before."""
