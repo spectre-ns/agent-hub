@@ -86,7 +86,9 @@ names it is done or won't do first". A released release is locked; it can then b
 
 A sprint (`projects-sprint`) is planned, **started** and **completed** by a project lead. A project has one active
 sprint at a time: starting a second is refused, saying which is still active (`projects.one-active-sprint`, a check on
-the move). Completing a sprint asks where the issues it did not finish go (a planned sprint of the project, or the
+the move) in one sentence: "Can't start the sprint: Sprint 1 of this project is still active." Whoever starts a sprint
+is the one it is given to for completing (`assign_to = "{{start.by}}"`), so starting it asks nobody who completes it;
+another project lead takes it if the starter does not hold the role. Completing a sprint asks where the issues it did not finish go (a planned sprint of the project, or the
 backlog) and moves them there in the same step; the issues that are done or won't do stay with the sprint, so its
 velocity and its summary count them. A completed sprint is **archived** by hand once it is read, which takes it out of
 the backlog's sections.
@@ -147,7 +149,7 @@ Every agent draft is a person's to accept; an agent decides nothing and signs no
 |---|---|
 | **Triage** (`projects-triage`) | A project with Triage on: each new issue is read by an agent (`project-assistant`), which suggests its kind, priority, component and the open issues it may repeat. The project lead accepts it, or changes the priority or the component, and an edge writes them on the issue with the agent's note (Triage). The kind is advice: a lead changes an issue's kind by hand. A project that did not turn triage on, or a practice with no such agent, is not triaged. While it waits, the issue still reads To do (its own status, from its project's workflow) and its page shows the triage beside it (Triage a new issue: Being read, then To accept); a release with a notes run reads Unreleased the same way. |
 | **Epic breakdown** (`projects-breakdown`) | A lead starts it on an epic. The agent drafts the stories as rows in the epic's Draft stories (one line each: Title \| points \| what it is). The lead keeps, changes or drops rows on the epic's page, then approves: a story is made under the epic, in its project, for each row left. Or drops them all. |
-| **Release notes** (`projects-release-notes`) | A lead starts it on a release that is not released. The agent drafts the notes from the issues that name it (New, Fixed, Still open); the lead reads and keeps them in the release's Notes. Signing the release is a separate move. |
+| **Release notes** (`projects-release-notes`) | A lead starts it on a release that is not released (`trigger.where = "record.status == 'unreleased'"`: a released or archived release is offered no notes, and starting them is refused). The agent drafts the notes from the issues that name it (New, Fixed, Still open); the lead reads and keeps them in the release's Notes. Signing the release is a separate move. |
 | **An issue assigned to an agent** | The agent (a `project-member` with the `projects-work` skill) does the In progress work: its answer is that it finished and what it did. If it needs a person (a decision, a conversation), it gives the work back and the lead is asked (`people_role`). To do, Stop progress and Won't do stay with people. |
 | **In review** | Always a person's: the work is `persons_only`, the picker lists people only, and an agent picked for it is refused. |
 

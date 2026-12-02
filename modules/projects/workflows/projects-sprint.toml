@@ -50,6 +50,7 @@ title = "Complete the sprint"
 kind = "task"
 role = "project-lead"
 persons_only = true
+assign_to = "{{start.by}}"   # whoever started the sprint completes it (another project lead when they are not one): not asked at the start
 context = ["provider:projects-sprints"]
 instructions = """Complete the sprint. The issues in it that are not done or won't do go to the sprint you choose below, or
 back to the backlog when you choose none; the ones that are done stay with this sprint."""

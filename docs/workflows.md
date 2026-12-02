@@ -512,6 +512,11 @@ is read as an automation's output is: taken as given, unless that would divert t
 The page refuses the transition until each piece of work has a person. The person is kept on the run until that work
 starts, even if an agent's step or a wait comes first, and is used once. A later pass asks again.
 
+A task's button and dialog say what they do in the edge's own name ("Start progress", "Send for review", "Start the
+sprint"), never `<edge>: done` or a bare "Done", which reads as if the work were already finished; a task with one way
+on takes the label of its one edge, and "Done" only when there is none. A step finished with a refused move says what
+cannot be done, in one sentence: "Can't do the work: a job takes at most 8 hours."
+
 Some work is not asked about:
 - work that names its person (`assign_to`);
 - work done once per person (`for_each`);

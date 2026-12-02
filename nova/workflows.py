@@ -32,7 +32,9 @@ or one from the practice's event catalogue) when ``trigger.when`` holds, or on a
 ``"hourly"``, ``"every 15m"`` / ``"every 2h"`` (15 minutes to 24 hours), ``"daily 07:00"``, ``"weekdays 07:00"``,
 ``"weekly mon 08:00"`` / ``"weekly mon,wed,fri 08:00"``, ``"monthly 1 09:00"`` / ``"monthly last 17:00"``; each fires
 once per slot), once per record of ``trigger.for_each`` matching ``trigger.where``. Such a workflow that people may
-also start by hand is offered, and started, only on a record ``trigger.where`` holds for (``Engine.where_refusal``).
+also start by hand is offered, and started, only on a record ``trigger.where`` holds for (``Engine.where_refusal``). A
+workflow started by hand alone may say ``trigger.where`` too: it is then offered, and started, only on a record of its own
+type where that holds.
 
 A ``[deadline]`` table (``within = "5d"``, ``escalate_to = "<role>"``) gives every run a time to be done by: a run still
 open after it is flagged once (``run.deadline_missed``, a notice to that role) and keeps ``deadline_missed_at``.
@@ -271,6 +273,7 @@ class Step:
     # the edge an automation runs on, the state a person's work is done in, and its outcomes' conditions and words
     needs: list | None = None
     on_edge: str | None = None
+    edge_label: str | None = None    # the words of the one edge a task with one way on does: its button says them
     at_state: str | None = None
     outcome_when: dict = field(default_factory=dict)
     outcome_labels: dict = field(default_factory=dict)
@@ -412,8 +415,9 @@ def parse(source: str, catalog=None) -> Workflow:
         problems.append("trigger.allow_duplicate: lets a starter start another run anyway; it needs one_open_per")
     if trig.get("for_each") and not trig.get("schedule"):
         problems.append("trigger.for_each: needs a schedule (one run per record each time it fires)")
-    if trig.get("where") and not trig.get("for_each"):
-        problems.append("trigger.where: says which records of for_each get a run; add for_each")
+    if trig.get("where") and not trig.get("for_each") and not (doc.get("record") and trig.get("starters")):
+        problems.append("trigger.where: says which records of for_each get a run, or which records of its own type "
+                        "a workflow started by hand is for; add for_each, or starters and a record")
     inputs = []
     for spec in doc.get("input", []) or []:
         problems += check_spec(spec)
@@ -466,7 +470,7 @@ def parse(source: str, catalog=None) -> Workflow:
             until=raw.get("until") or None, wait_for=raw.get("for") or None, at=raw.get("at") or None,
             timeout=raw.get("timeout") or None, state=raw.get("state") or None,
             moves=list(raw.get("moves") or []) if isinstance(raw.get("moves") or [], list) else [None],
-            needs=raw.get("needs"), on_edge=raw.get("on_edge"), at_state=raw.get("at_state"),
+            needs=raw.get("needs"), on_edge=raw.get("on_edge"), edge_label=raw.get("edge_label") or None, at_state=raw.get("at_state"),
             outcome_when=dict(raw.get("outcome_when") or {}), outcome_labels=dict(raw.get("outcome_labels") or {}),
             route=[list(r) for r in raw.get("route") or []] if isinstance(raw.get("route") or [], list) else [])
         step.requires_links, more = _requires_links(raw.get("requires_links"), where)

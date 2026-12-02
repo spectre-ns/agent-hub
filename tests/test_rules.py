@@ -265,6 +265,32 @@ def test_a_scheduled_workflow_is_started_by_hand_only_on_a_record_its_where_pick
     assert hub.engine.start(jo, "recall", record=other)["record"] == other
 
 
+def test_a_workflow_started_by_hand_alone_is_offered_only_on_a_record_its_where_picks(hub):
+    """``trigger.where`` without a schedule: the workflow is for the records of its own type where it holds, offered on
+    no other record's page and refused there in words; a record that comes to fit it is offered it then."""
+    from nova.web.server import App
+    jo, rana = M(hub, "jo"), M(hub, "rana")
+    pats = hub.records.search("Patient", limit=None)
+    picked, other = (next(f"Patient/{p['id']}" for p in pats if p.get("gender") == g) for g in ("female", "male"))
+    src = ('id = "greet"\ntitle = "Greet"\nrecord = "Patient"\n[trigger]\nstarters = ["front-desk"]\n'
+           'where = "record.gender == \'female\'"\n'
+           '[start]\nto = "greeting"\n[[state]]\nid = "done"\n[[edge]]\nid = "greeted"\nfrom = "greeting"\nto = "done"\n'
+           '[[state]]\nid = "greeting"\n[[state.work]]\nid = "greet"\ntitle = "Greet"\nkind = "task"\nrole = "front-desk"\n'
+           '[[state.work.fields]]\nname = "met"\ntype = "boolean"\n')
+    hub.approve_workflow(rana, "greet", hub.propose_workflow(jo, src, "greetings")["version"])
+    app = App(hub, dev=False)
+    assert "/start/greet" in app.start_buttons(jo, "Patient", picked)
+    assert "/start/greet" not in app.start_buttons(jo, "Patient", other)
+    with pytest.raises(Invalid, match="Greet is not for this patient as it is now"):
+        hub.engine.start(jo, "greet", record=other)
+    assert hub.engine.start(jo, "greet", record=picked)["record"] == picked
+    hub.update_record(jo, other, {"gender": "female"})
+    assert "/start/greet" in app.start_buttons(jo, "Patient", other)
+    with pytest.raises(Invalid) as bad:  # a where with neither a schedule's for_each nor starters
+        hub.propose_workflow(jo, src.replace('starters = ["front-desk"]\n', ""), "no starters")
+    assert any(p.startswith("trigger.where:") for p in bad.value.problems)
+
+
 def test_agent_impact_is_shown_to_the_approver(hub):
     src = hub.workflow("prescription-renewal")[1]["source"]
     src = src.replace('signer = "person"', 'signer = "any"\nagent_criteria = "prepare.due_for_visit == false"\n'
@@ -10194,6 +10220,10 @@ def test_a_task_with_one_way_on_says_what_follows_it_and_asks_who_does_that(hub)
     page = page.decode()
     assert code == 200 and "What follows" in page and "<li>Note its value</li>" in page and "Rush it" not in page
     assert "Who does “Check it”" in page and 'name="assign:one-way/check"' in page and "See it at once" not in page
+    # the button says the edge's own name (its label, else its id as words), not a bare Done that reads as finished
+    assert '<button class="primary">Gathered</button>' in page and "Done" not in page.split("<form", 1)[1]
+    assert ">Gathered…</a>" in App(hub, dev=False).handle("GET", f"/items/{iid}", {"authorization": f"Bearer {tok}"},
+                                                         b"")[2].decode()
     with pytest.raises(Invalid, match="choose who does “Check it”"):
         hub.engine.complete(noor, iid, {"value": "1200"}, assign={}, assign_required=True)
     hub.engine.complete(noor, iid, {"value": "1200"}, assign={"one-way/check": "dr-liam"}, assign_required=True)
@@ -13017,8 +13047,7 @@ def test_a_task_that_would_make_a_refused_move_is_not_finished(hub):
     hub.move_record(amara, ref, "doing")
     with pytest.raises(Invalid, match="to move a job to done: a job takes at most 8 hours"):
         hub.move_record(amara, ref, "done", {"outcome": "Fixed", "hours": 12})
-    with pytest.raises(Invalid, match=re.escape("Do the work is not done yet: to move a job to done: a job takes at "
-                                                "most 8 hours")):
+    with pytest.raises(Invalid, match=re.escape("Can't do the work: a job takes at most 8 hours.")):
         hub.engine.complete(amara, run["item"], {"outcome": "Fixed", "hours": 12})
     assert hub.engine.run(run["id"])["steps"]["work"]["state"] == "active"
     assert hub.records.read(*ref.split("/"))["status"] == "doing"
@@ -13042,8 +13071,7 @@ def test_a_task_whose_move_requires_a_field_left_empty_is_not_finished(hub):
     ref, run = _job(hub)
     hub.move_record(amara, ref, "doing")
     for answer in ({"hours": 3}, {"outcome": "   ", "hours": 3}):  # spaces say nothing
-        with pytest.raises(Invalid, match=re.escape("Do the work is not done yet: to move a job to done, fill in "
-                                                    "Outcome")):
+        with pytest.raises(Invalid, match=re.escape("Can't do the work: fill in Outcome.")):
             hub.engine.complete(amara, run["item"], answer)
     after = hub.engine.run(run["id"])
     assert after["status"] == "running" and after["steps"]["work"]["state"] == "active"
@@ -13067,7 +13095,7 @@ def test_a_step_whose_answer_its_record_would_refuse_is_not_finished(hub):
     ref, run = _job(hub)
     hub.move_record(amara, ref, "doing")
     assert hub.record_type("Job").field("hours")["min"] == 0
-    with pytest.raises(Invalid, match=re.escape("Do the work is not done yet: Job: Hours worked is below 0")):
+    with pytest.raises(Invalid, match=re.escape("Can't do the work: Job: Hours worked is below 0.")):
         hub.engine.complete(amara, run["item"], {"outcome": "Fixed", "hours": -2})
     assert hub.engine.run(run["id"])["steps"]["work"]["state"] == "active"
     assert hub.records.read(*ref.split("/"))["status"] == "doing"

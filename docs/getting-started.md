@@ -59,8 +59,8 @@ nova serve --dev --agents   # http://127.0.0.1:8200/
 ```
 
 `--dev` lets you sign in as any member without a passphrase, and only listens on this machine. Signing still asks for
-the signer's passphrase, as it does in use: someone who has set none (under Your passphrase) leaves it empty, and
-someone who has set one gives it. `--agents` runs the
+the signer's passphrase, as it does in use: someone who has set none (under Your passphrase) leaves it empty (the box says it is optional in dev mode), and
+someone who has set one gives it (then it is required, starred). `--agents` runs the
 agents in the same process, so they take new work as it appears.
 
 To sign as the demo's people the way a Nova install in use does (for a walkthrough or a recording), give them all one

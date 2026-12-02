@@ -974,14 +974,19 @@ class Engine:
         """Why ``wf`` is not started by hand about ``record``, or None. A workflow its schedule starts for each
         record of ``trigger.for_each`` where ``trigger.where`` holds is for those records alone: started by hand on
         one of that type, the condition holds for it now (``run.today`` the practice's date), as the schedule would
-        ask, or it is not offered there and not started."""
-        if not (wf.for_each and wf.where and record and "/" in record):
+        ask, or it is not offered there and not started. A workflow with no schedule may say ``trigger.where`` too:
+        it is then started by hand only on a record of its own type where that holds (work for a record that is not
+        yet final, say)."""
+        if not (wf.where and record and "/" in record):
             return None
         rtype, rid = record.split("/", 1)
-        rec = self.hub.records.read(rtype, rid) if self.hub.is_a(rtype, wf.for_each) else None
+        scope = wf.for_each or wf.record
+        rec = self.hub.records.read(rtype, rid) if scope and self.hub.is_a(rtype, scope) else None
         if rec is None or expr.holds(wf.where, {"record": rec, "run": {"today": self.now().date().isoformat()}}):
             return None
         rt = self.hub.record_type(rtype)
+        if not wf.for_each:
+            return f"{wf.title} is not for this {rt.label.lower()} as it is now"
         return (f"{wf.title} is not for this {rt.label.lower()} as it is now: it is for the {rt.plural.lower()} its "
                 f"schedule picks, and this one is not one of them")
 
@@ -1288,7 +1293,8 @@ class Engine:
         with what the answer gives the fields the move asks for: a value those fields' rules refuse (a bound, a
         choice: an agent's skill may not state the record's), a field the move requires left empty (``requires``),
         or the move's checks (``[[lifecycle.transition.check]]``); None when it would not. The step is then not
-        finished: the move would fail after it."""
+        finished: the move would fail after it. Said bare, as what is wrong (``fill in Hours``, a check's message):
+        the caller leads it with what cannot be done (``Can't <step>: ...``)."""
         ref = run.get("record") or ""
         if not step.state or "/" not in ref:
             return None
@@ -1311,11 +1317,11 @@ class Engine:
                                     is_a=self.hub.is_a)
         if bad:
             return "; ".join(bad)
-        empty = self.hub.move_requires_refusal(rt, t, moved)
+        empty = self.hub.move_requires_refusal(rt, t, moved, bare=True)
         if empty or not t.get("check"):
             return empty
         moved = self.hub.stamped(rt, t, moved, member or {})  # as the move would stamp it, made by whoever does it
-        return self.hub.move_check_refusal(rt, ref, t, schema.exact(rt, moved))
+        return self.hub.move_check_refusal(rt, ref, t, schema.exact(rt, moved), bare=True)
 
     def _moves_due(self, run: dict, wf, cause) -> bool:
         """Move the record for each step with a ``state`` that people or a wait finished (an automation moves it as it
@@ -3860,7 +3866,9 @@ class Engine:
                     raise Invalid("the answer does not pass the step's checks", problems)
             refused = self._refused_move(run, step, values, member)
             if refused:  # finished, its move would fail after it: the record would stay where it is
-                raise Invalid(f"{step.title} is not done yet: {refused}")
+                first, _, rest = step.title.partition(" ")  # "Send it on" -> "send it on"; "CAPA review" stays
+                lead = first if len(first) > 1 and first.isupper() else first[:1].lower() + first[1:]
+                raise Invalid(f"Can't {lead} {rest}".rstrip() + f": {refused}" + ("" if refused[-1:] in ".!?" else "."))
             self._require_links(run, step)
             if item["status"] == "open":  # Done on an open item takes it first, on the record: nobody presses
                 # Assign to me only to be allowed to finish

@@ -169,8 +169,7 @@ def check_one_active_sprint(record: dict, hub, record_type) -> list[str]:
     me = record.get("id")
     for r in hub.records.search("Sprint", limit=None):
         if r.get("status") == "active" and r["id"] != me and schema.ref_of(r.get("project")) == proj:
-            return [f"the project's sprint {r.get('name') or r['id']} is still active: complete it before starting "
-                    f"another"]
+            return [f"{r.get('name') or r['id']} of this project is still active"]
     return []
 
 

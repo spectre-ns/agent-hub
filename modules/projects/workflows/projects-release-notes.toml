@@ -9,6 +9,7 @@ record = "Release"
 
 [trigger]
 starters = ["project-lead"]
+where = "record.status == 'unreleased'"   # a released or archived release is offered no more notes
 
 [start]
 to = "drafting"

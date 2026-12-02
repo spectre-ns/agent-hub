@@ -2199,7 +2199,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 f'<a class="btn {"primary" if i == 0 else "secondary"}" '
                 f'href="/items/{e(iid)}/answer?outcome={e(urllib.parse.quote(o, safe=""))}{tail}" '
                 f'data-modal>{e(self.outcome_word(step, o))}…</a>' for i, o in enumerate(outs)) or (
-                f'<a class="btn primary" href="/items/{e(iid)}/answer?{tail[5:]}" data-modal>Done…</a>')
+                f'<a class="btn primary" href="/items/{e(iid)}/answer?{tail[5:]}" data-modal>'
+                f'{e((step.edge_label if step else None) or "Done")}…</a>')
             said = ("Each opens what to note for it and what follows it." if outs
                     else "Opens what this step asks you to fill in.")
             parts.insert(0, f'<div class="section rw-decide"><h2>Do it</h2>'
@@ -2314,7 +2315,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                                      prefill.get(f["name"]))
                          for f in ctx["fields"] if (f["name"] != "outcome" or not step.outcomes)
                          and fieldmod.asked(f, outcome))  # only what this way of ending it asks
-        label = self.outcome_word(step, outcome) if outcome else "Done"
+        label = self.outcome_word(step, outcome) if outcome else (step.edge_label or "Done")  # the edge's own name
         about = self.hub.run_title(me, run)
         follows = eng.outcome_follows(run, step, outcome)  # one of its outcomes, or its one way on
         then = (f'<div class="card"><p class="muted">What follows</p><ul class="plain then">'
@@ -2329,7 +2330,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         body = (f'<div data-modal-body>{err}<p><b>{e(step.title)}</b> <span class="muted">·</span> {e(about)}</p>'
                 f'{then}<form method="post" action="/items/{e(iid)}/complete" class="card stack">{hidden}'
                 f'<input type="hidden" name="_dialog" value="1">{fields}{self._assign_fields(run, step, outcome, kept, me)}'
-                f'<div class="filters"><button class="primary">{e(label)}{": done" if outcome else ""}</button>'
+                f'<div class="filters"><button class="primary">{e(label)}</button>'
                 f'<a class="btn secondary" href="{e(cancel)}" data-modal-close>Cancel</a></div></form></div>')
         return self.layout(req, label, body, crumbs=[(cancel, about), (None, label)])
 
@@ -3543,10 +3544,15 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
 
     def _sign_prompt(self, me: dict | None = None) -> str:
         """Every electronic signature asks again for the signer's passphrase. Dev mode asks the same way, in the same
-        words (its sign-in page says what differs): only a signer who has set no passphrase may leave it empty."""
+        words (its sign-in page says what differs): only a signer who has set no passphrase may leave it empty, and
+        then the box says so (no star, a note) rather than marking it required and taking nothing."""
         none_set = bool(me) and not self.hub.has_passphrase(me["id"])
-        field = ('<label>Your passphrase, to sign *<input name="passphrase" type="password" '
-                 f'autocomplete="current-password"{"" if self.dev and none_set else " required"}></label>')
+        if self.dev and none_set:
+            field = ('<label>Your passphrase, to sign <span class="muted">(optional in dev mode: you have set none)</span>'
+                     '<input name="passphrase" type="password" autocomplete="current-password"></label>')
+        else:
+            field = ('<label>Your passphrase, to sign *<input name="passphrase" type="password" '
+                     'autocomplete="current-password" required></label>')
         if not self.dev and none_set and me.get("kind") == "person":
             return ('<div class="error">You have no passphrase yet, and signing asks for it: '
                     '<a href="/me/passphrase">set your passphrase</a>, then come back.</div>' + field)
