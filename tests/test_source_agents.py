@@ -53,9 +53,9 @@ def handbook(hub, pages=None, by=SOPHIE):
 def lake_story(hub):
     """A story in the private Lakeshore project, with a description only its people may read."""
     proj = next(p for p in hub.records.search("Project") if p.get("code") == "LAKE")
-    s = next(r for r in hub.records.search("Story", limit=50) if r["project"]["reference"] == proj["id"])
+    s = next(r for r in hub.records.search("Story", limit=50) if r["project"]["reference"] == f"Project/{proj['id']}")
     ref = f"Story/{s['id']}"
-    hub.update_record(hub.member(SOPHIE), ref, {"description": "Lakeshore cutover happens on the weekend of the "
+    hub.update_record(hub.member("priya"), ref, {"description": "Lakeshore cutover happens on the weekend of the "
                                                                "fourteenth; the rollback codeword is marmalade."})
     return ref, proj
 
@@ -142,3 +142,90 @@ def test_a_pdf_answers_with_its_page(team):
     hit = finds(h, aid, CHLOE, "how many days of vacation")[0]
     assert hit["title"] == "Handbook.pdf" and hit["where"] == "p. 3" and "twenty days" in hit["text"]
     assert finds(h, aid, CHLOE, "office hours nine")[0]["where"] == "p. 2"
+
+
+# ----------------------------------------------------------------------------------------------- authority
+def test_only_a_policy_owner_proposes_and_a_different_one_approves_and_only_then_is_there_an_agent(team):
+    h = team
+    a = page(h, "Handbook page", "Staff get twenty days of vacation.")
+    with pytest.raises(Denied):  # a person who is not a policy owner
+        propose(h, [f"record:{a}"], by=ETHAN)
+    with pytest.raises(Denied):  # an agent never proposes
+        h.propose_custom_agent(h.member("projects-agent"), {"name": "x", "instructions": PURPOSE * 2,
+                                                            "sources": [f"record:{a}"], "talk_roles": ["everyone"]})
+    row = propose(h, [f"record:{a}"])
+    aid = row["agent_id"]
+    assert aid == "docs-handbook-helper" and row["status"] == "proposed" and row["sponsor"] == SOPHIE
+    assert not h.db.members.exists({"_id": aid})  # no agent yet: nobody can talk to it
+    assert aid not in {x["id"] for x in chat_of(h).agents(h.member(CHLOE))}
+    with pytest.raises(NotFound):
+        chat_of(h).start(h.member(SOPHIE), aid)
+    with pytest.raises(Denied, match="does not approve"):  # the one who proposed it
+        approve(h, aid, by=SOPHIE)
+    with pytest.raises(Denied):  # not a policy owner
+        approve(h, aid, by=ETHAN)
+    assert [w["what"] for w in h.waiting_approvals(h.member(DANIEL))][0].startswith("The agent Handbook helper")
+    assert h.waiting_approvals(h.member(SOPHIE)) == []
+    ag = approve(h, aid)
+    assert ag["kind"] == "agent" and ag["status"] == "active" and ag["sponsor"] == SOPHIE and ag["roles"] == []
+    assert ag["profile"] == {"model": "standin", "max_risk": "low", "skills": []}
+    assert h.is_document_agent(ag) and not h.is_web_agent(ag) and h.is_answer_only(ag)
+    assert aid in {x["id"] for x in chat_of(h).agents(h.member(CHLOE))}
+    kinds = [e["action"] for e in h.track.trusted({"subject": member_ref(aid)}, sort=[("seq", 1)])]
+    assert "agent.source_proposed" in kinds and "agent.source_approved" in kinds and "member.added" in kinds
+    ev = next(e for e in h.track.trusted({"action": "agent.source_approved"}))
+    assert ev["actor"] == DANIEL and ev["data"]["asked_by"] == SOPHIE and ev["signature"]
+
+
+def test_changing_its_instructions_or_sources_is_a_new_proposal_and_the_old_stays_in_force(team):
+    h = team
+    a, b = page(h, "One", "First page words."), page(h, "Two", "Second page words.")
+    aid = made(h, [f"record:{a}"])
+    with pytest.raises(Invalid, match="nothing to propose"):
+        h.propose_custom_agent(h.member(SOPHIE), {"name": "Handbook helper", "instructions": PURPOSE,
+                                                  "sources": [f"record:{a}"], "talk_roles": ["everyone"]}, agent_id=aid)
+    row = h.propose_custom_agent(h.member(DANIEL), {"name": "Handbook helper", "instructions": PURPOSE + " Be brief.",
+                                                    "sources": [f"record:{a}", f"record:{b}"],
+                                                    "talk_roles": ["everyone"]}, "add the second page", agent_id=aid)
+    assert row["version"] == 2 and row["based_on"] == 1
+    assert [x["sources"] for x in [sources.active_version(h, aid)]] == [[{"kind": "record", "ref": a}]]  # still v1
+    assert finds(h, aid, CHLOE, "second page words") == []
+    with pytest.raises(Denied):
+        h.approve_custom_agent(h.member(DANIEL), aid, 2)  # the proposer
+    h.approve_custom_agent(h.member(SOPHIE), aid, 2)
+    assert finds(h, aid, CHLOE, "second page words")[0]["ref"] == b
+    assert [v["status"] for v in h.custom_agent_versions(aid)] == ["active", "retired"]
+    # a proposal can be withdrawn by its author or declined by a policy owner, and then cannot be approved
+    r3 = h.propose_custom_agent(h.member(DANIEL), {"name": "Handbook helper", "instructions": PURPOSE + " Be formal.",
+                                                   "sources": [f"record:{a}"], "talk_roles": ["everyone"]}, agent_id=aid)
+    h.withdraw_custom_agent(h.member(SOPHIE), aid, r3["version"], "no")
+    with pytest.raises(Invalid):
+        h.approve_custom_agent(h.member(SOPHIE), aid, r3["version"])
+
+
+def test_a_model_off_the_premises_is_refused_when_it_is_proposed_and_after(team):
+    h = team
+    a = page(h, "One", "First page words.")
+    with pytest.raises(Invalid, match="off the premises"):
+        propose(h, [f"record:{a}"], model="anthropic/claude-sonnet-4")
+    aid = made(h, [f"record:{a}"])
+    with pytest.raises(Invalid, match="off the premises"):  # nor later, by the profile's own proposal
+        h.propose_agent_profile(h.member(SOPHIE), aid, {"model": "anthropic/claude-sonnet-4"})
+    with pytest.raises(Invalid):
+        h.propose_agent_profile(h.member(SOPHIE), aid, {"direct_writes": True})
+
+
+def test_the_creator_adds_only_what_they_may_read_and_the_approver_still_sees_the_whole_list(team):
+    h = team
+    ref, proj = lake_story(h)
+    with pytest.raises(Invalid, match="not a record you may read"):  # Daniel is no one of the Lakeshore project
+        propose(h, [f"record:{ref}"], by=DANIEL)
+    with pytest.raises(Invalid, match="may not read"):  # nor all stories, which hold a private one
+        propose(h, ["type:Story"], by=DANIEL)
+    ok = propose(h, [f"record:{ref}"], by=SOPHIE)  # the managing director sees every project
+    assert ok["sources"] == [{"kind": "record", "ref": ref}]
+    app = App(h)
+    st, _, body = app.handle("GET", f"/agents/{ok['agent_id']}", {"authorization": f"Bearer {token(h, DANIEL)}"}, b"")
+    page_ = body.decode()
+    assert st == 200 and ref in page_ and "Approve" in page_  # Daniel, who may not read it, still sees it listed
+    assert "marmalade" not in page_  # and never its words
