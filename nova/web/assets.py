@@ -6936,7 +6936,7 @@ pre.chat-diff:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .chat-diff-line.del{background:var(--danger-bg);color:var(--danger-fg)}
 .chat-diff-line.hunk{color:var(--discovery-fg);background:var(--discovery-bg)}
 .chat-diff-line.file{color:var(--subtle);font-weight:600}
-.chat-draft-problems{margin:8px 0 0;padding:8px 10px;border-radius:4px;background:var(--danger-bg);color:var(--danger-fg)}
+.chat-draft-problems{margin:8px 0 0;padding:8px 10px;font-size:13px;line-height:20px;border-radius:4px;background:var(--danger-bg);color:var(--danger-fg)}
 .chat-draft-problems p{margin:0 0 4px;font-weight:600}.chat-draft-problems ul{margin:0;padding-left:18px}.chat-draft-problems li{margin:2px 0}
 .chat-draft-actions{margin:12px 0 0;min-width:0}
 .chat-draft-row{display:flex;flex-wrap:wrap;gap:8px}
@@ -6949,6 +6949,7 @@ pre.chat-diff:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .chat-draft.compact{padding:10px}
 .chat-draft.compact pre.chat-diff{font-size:11px;line-height:16px;max-height:220px}
 .chat-sources{margin:8px 0 0;min-width:0;max-width:100%;font-size:13px;line-height:20px;overflow-wrap:anywhere;color:var(--subtle)}
+.chatpage .chat-sources{margin-top:12px}
 .chat-sources>p,.chat-sources>summary{margin:0 0 2px;font-size:12px;line-height:16px;font-weight:600;color:var(--subtle)}
 .chat-sources>summary{cursor:pointer}
 .chat-sources ul{margin:0;padding-left:18px}
