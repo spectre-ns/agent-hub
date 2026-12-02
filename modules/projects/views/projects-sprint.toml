@@ -2,6 +2,7 @@ id = "projects-sprint"
 title = "Sprint board"
 summary = "The sprint's issues by status, a row for each assignee, in the order they were given."
 of = "Sprint"
+lead = true  # the sprint's page opens on its board; its details are the next tab
 
 [[widget]]
 kind = "count"

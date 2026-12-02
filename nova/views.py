@@ -111,6 +111,8 @@ A view may be of one record (``of``), over a period: it opens as a tab on that r
     of = "Client"                  # a type work is about (a subject type): records widgets count only the records
                                    # about the one it is opened on, sign-offs only those on them
     period = true                  # it asks for a period (left out: the year so far)
+    lead = true                    # the record's page opens on this view, its first tab; the details are the next
+                                   # (left out: the page opens on the details; of the views that lead, the first by title)
 
     [[widget]]
     kind = "chart"
@@ -287,6 +289,7 @@ class View:
     source: str = ""
     of: str | None = None   # the type of the one record it is opened on (``context``)
     period: bool = False    # it is over a period: ``period.from``, ``period.through``, ``period.before``
+    lead: bool = False      # of one record: its page opens on this view's tab, first of its tabs, not on its details
 
 
 PERIOD_KEYS = ("from", "through", "before")
@@ -453,12 +456,14 @@ def _board_columns(raw, kind: str, where: str, problems: list[str]) -> list[dict
     return out
 
 
-def card_states(hub, rt, cards) -> list[str]:
+def card_states(hub, rt, cards, scope: dict | None = None) -> list[str]:
     """The states a board's ``cards`` (records of ``rt``) can be in or be moved to, in the lifecycle's order: those
     of the workflow each card follows (``Hub.type_for``: a type whose workflow its scope record chooses has a card
     on each its own, and a board shows the union), those a person moves a record to by hand, and the ones the cards
     are in; not every value the state field takes (a value only the type lists, which nothing moves a record to). A
-    type with no workflow gives every state of its lifecycle. The one place that says it."""
+    type with no workflow gives every state of its lifecycle. ``scope``: the record the cards are of, when it is the
+    one whose choice names their workflow (``workflow.from``): a board of it with no card yet has the states of the
+    workflow its cards will follow, not the type's default. The one place that says it."""
     order = rt.states()
     if not getattr(rt, "workflow", None):
         return order
@@ -468,6 +473,13 @@ def card_states(hub, rt, cards) -> list[str]:
     for r in cards if chosen else ():
         trt = hub.type_for(rt, r)
         by_flow.setdefault((trt.workflow or {}).get("id"), trt)
+    if chosen and scope is not None:  # the workflow the record they are of chooses, as a card of it would follow it
+        srt = hub.record_type(scope.get("resourceType") or "")
+        f = srt.field(schema.scope_of(rt)[1]) if srt else None
+        pick = schema.first(scope, f["path"]) if f else None
+        if isinstance(pick, str) and pick in (f.get("choices") or []):
+            trt = hub.type_for(rt, {"meta": {"workflow": pick}})
+            by_flow.setdefault((trt.workflow or {}).get("id"), trt)
     if not by_flow:
         by_flow[(rt.workflow or {}).get("id")] = rt  # no card (or one workflow for all): the type's own
     keep = {str(v) for v in (_value(r, lc["path"]) for r in cards) if v}
@@ -483,14 +495,18 @@ def card_states(hub, rt, cards) -> list[str]:
     return [s for s in order if s in keep] if walked else order
 
 
-def board_columns(spec: list[dict], groups: dict, counts: dict) -> list[dict]:
+def board_columns(spec: list[dict], groups: dict, counts: dict, reach: list[str] | None = None) -> list[dict]:
     """The columns of a board: ``{"label", "states", "wip", "rows", "n", "other"}``. Without ``spec`` one for each
     group, as ``groups`` gives them (label "": named by its state). With it, those the widget names, in its order,
     each holding the cards of its states (``n``: how many, as ``counts`` has them, which a limit on the cards shown
-    does not cut), and a last "Other" for the cards in a state none names (a column of nothing is left out)."""
+    does not cut), and a last "Other" for the cards in a state none names (a column of nothing is left out).
+    ``reach``: the states the cards can be in or be moved to (``card_states``): a named column none of whose states
+    is among them, with no card in it, is left out, as a column a board makes for itself would never be."""
     if not spec:
         return [{"label": "", "states": [k], "wip": None, "rows": rows, "n": counts.get(k, len(rows)), "other": False}
                 for k, rows in groups.items()]
+    if reach is not None:
+        spec = [c for c in spec if any(s in reach or groups.get(s) or counts.get(s) for s in c["states"])] or spec
     cols = [{"label": c["label"], "states": c["states"],
              "wip": c["wip"] if isinstance(c.get("wip"), int) and not isinstance(c["wip"], bool) and c["wip"] > 0
              else None,
@@ -701,19 +717,26 @@ def parse(source: str, catalog=None) -> View:
             widgets.append(one)
     if not widgets:
         problems.append("widget: a view needs at least one widget")
-    of, period = doc.get("of"), doc.get("period", False)
+    of, period, lead = doc.get("of"), doc.get("period", False), doc.get("lead", False)
     if of is not None and (not isinstance(of, str) or not of):
         problems.append('of: the record type the view is of, as text (of = "Account"): it opens on one of them')
         of = None
     if not isinstance(period, bool):
         problems.append("period: true or false: whether the view asks for a period (from, through)")
         period = False
+    if not isinstance(lead, bool):
+        problems.append("lead: true or false: whether the record's page opens on this view")
+        lead = False
+    elif lead and not doc.get("of"):
+        problems.append("lead: a view that leads is of one record (of = \"<type>\"): it is the first tab of that "
+                        "record's page")
+        lead = False
     if of and doc.get("nav") is True:
         problems.append("nav: a view of one record opens on that record's page, not in the sidebar (leave nav out)")
     problems += _scope_problems(widgets, of, period)
     v = View(id=vid, title=str(doc.get("title", "")), summary=str(doc.get("summary", "")).strip(),
              nav=bool(doc.get("nav", not of)), roles=list(doc.get("roles", []) or []), widgets=widgets, source=source,
-             of=of or None, period=period)
+             of=of or None, period=period, lead=lead)
     if catalog is not None:
         try:
             problems += [p for p in catalog.check_view(v) if p not in problems]
@@ -790,7 +813,7 @@ def placed(widgets: list[dict]) -> list[dict]:
 
 
 # ============================================================================================ the editor's document
-TOP = ("id", "title", "summary", "of", "period", "nav", "roles")
+TOP = ("id", "title", "summary", "of", "period", "lead", "nav", "roles")
 WIDGET_KEYS = ("kind", "title", "source", "type", "via", "workflow", "role", "status", "where", "rows", "measure", "x",
                "series", "columns", "group_by", "lanes", "stack", "days", "window", "guide", "sort", "descending", "limit",
                "links", "grid", "column", "order", "sections", "unsectioned", "quick", "start", "end")
@@ -858,9 +881,9 @@ def to_toml(doc: dict) -> str:
         if k == "nav":
             if v is False and not doc.get("of"):
                 out.append("nav = false")
-        elif k == "period":
+        elif k in ("period", "lead"):
             if v is True:
-                out.append("period = true")
+                out.append(f"{k} = true")
         elif k == "roles":
             if v:
                 out.append(f"roles = {_tv(list(v))}")
@@ -1487,15 +1510,43 @@ def scope(ctx: dict | None) -> dict:
     return {k: ctx[k] for k in ("of", "period", "me") if k in (ctx or {})}
 
 
-def _lanes(d: dict, rows: list, w: dict) -> None:
+def _reach(hub, w: dict, rows: list, ctx: dict | None) -> list[str] | None:
+    """The states a board's cards can be in or be moved to (``card_states``), when it is of a lifecycle's states; its
+    own columns for states none of them can reach are not drawn. A board of the records of the one a view is of, by
+    the field that chooses their workflow, has that record's choice too, with no card yet."""
+    rt = hub.record_type(w["type"]) if w.get("type") else None
+    if not (rt and rt.lifecycle and w["group_by"] in (rt.lifecycle["path"], rt.lifecycle.get("field"))):
+        return None
+    scope_field = schema.scope_of(rt) if rt.workflow else None
+    scope = (ctx or {}).get("of") if scope_field and w.get("via") == scope_field[0] else None
+    return card_states(hub, rt, rows, scope)
+
+
+def _lanes(d: dict, rows: list, w: dict, hub=None, member: dict | None = None) -> None:
     """A board's lanes: ``d["lanes_of"]`` is each value of the ``lanes`` field (none last) with its own columns, a
     column's rows at most ``limit``, and ``d["lane_counts"]`` how many rows each holds; ``d["groups"]`` is then what
-    is shown, a column's rows from every lane, as one column without lanes shows them."""
+    is shown, a column's rows from every lane, as one column without lanes shows them. ``d["lane_names"]``: each
+    lane's title in words, as a card shows the field's value: a member by name, a reference by its record's title
+    (the lanes are ordered by it); the lane of rows with no value is "Unassigned" for a member, else "None"."""
     by: dict = {}
     for r in rows:
         lane = by.setdefault(str(_value(r, w["lanes"]) or "none"), {})
         lane.setdefault(str(_value(r, w["group_by"]) or "none"), []).append(r)
-    order = sorted(k for k in by if k != "none") + (["none"] if "none" in by else [])
+    names: dict = {}
+    rt = hub.record_type(w["type"]) if hub is not None and w.get("type") else None
+    f = (rt.field(w["lanes"]) or next((g for g in rt.fields if g["path"] == w["lanes"]), None)) if rt else None
+    if f is not None and f["type"] in ("member", "reference", "choice") and not f.get("list"):
+        words = _words_value(hub, member or {}, w["type"])
+        for k, lane in by.items():
+            if k != "none":
+                said = words(next(iter(lane.values()))[0], w["lanes"])
+                if isinstance(said, str) and said:
+                    names[k] = said
+    if f is not None and f["type"] == "member":
+        names["none"] = "Unassigned"
+    order = sorted((k for k in by if k != "none"), key=lambda k: (names.get(k, k).casefold(), k)) + \
+        (["none"] if "none" in by else [])
+    d["lane_names"] = names
     d["lanes_of"] = {k: {c: v[: w["limit"]] for c, v in sorted(by[k].items())} for k in order}
     d["lane_counts"] = {k: sum(len(v) for v in by[k].values()) for k in order}
     shown: dict = {}
@@ -1601,7 +1652,9 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None, quick: dict[
             d["groups"] = {k: v[: w["limit"]] for k, v in sorted(groups.items())}
             d["counts"] = {k: len(v) for k, v in sorted(groups.items())}
             if w["kind"] == "board" and w.get("lanes"):
-                _lanes(d, rows, w)
+                _lanes(d, rows, w, hub, member)
+            if w["kind"] == "board" and w["source"] == "records":
+                d["reach"] = _reach(hub, w, rows, ctx)
         else:
             d["rows"] = rows[: w["limit"]]
             if w.get("sections") and rank:
