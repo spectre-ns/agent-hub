@@ -290,11 +290,17 @@ optional and off until you point Nova at a Collabora server; nothing about it is
 - Nova is the WOPI host: files stay in its database, and Collabora holds a copy only while it is open. Every call
   carries a 10-hour access token bound to the member, record, field and file, and is checked against Nova's own
   rules; WOPI proof keys are verified (RSA-SHA256, standard library) whenever Collabora's discovery publishes them.
-- Autosaves are a working copy, not a version. Closing the document, or saving it, makes a new version of the record
-  whose history names everyone who edited. A working copy left an hour (Collabora gone without a final save) becomes a
-  version as its last editor. Collabora saves with the token of whoever changed the document last, so the names are
-  the people whose changes were saved; someone who typed but whose change reached Nova in another person's save
-  is not named.
+  The `collabora/code` image publishes none until it is given a key, and its calls are then checked by their token
+  alone. To have them signed, make a key (`ssh-keygen -t rsa -N "" -m PEM -f deploy/collabora/proof_key`), let the
+  container read it (`chmod 644`) and mount it at `/etc/coolwsd/proof_key` (the line is in the compose file). Nova
+  reads discovery once an hour: restart it to have it check proofs at once.
+- Autosaves are a working copy, not a version. Closing the document, or saving it, makes a new version of the
+  record. A working copy left an hour (Collabora gone without a final save) becomes a version as its last editor.
+- Collabora does not tell Nova who typed: a save comes with one person's token and carries everyone's changes. So
+  the authors of a version are **everyone who had the document open to edit** in that sitting, until the last of
+  them leaves. The history names them, and a review that is "not by the record's editors" excludes each of them:
+  someone whose words were saved by another person still does not approve the document. **Open** shows a document
+  without making its reader an author; **Edit together** makes one.
 - A released document (a locked lifecycle state) opens read-only; Revise it first. A signed file saved again is a new
   version, which is not signed, and the page says so.
 - Licensing: Collabora Online is MPL-2.0. The `collabora/code` image is CODE, the development edition, with a welcome
