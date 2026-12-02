@@ -152,6 +152,25 @@ def test_an_issue_page_lists_its_followers_by_name(firm, web):
     assert "No one follows it yet." in page
 
 
+def test_a_record_s_side_column_sits_in_the_same_container_on_every_tab_including_a_view_s(firm, web):
+    lee = firm.member("lee")
+    epic = issue(firm, lee, project(firm, lee, "WEB"), "Customer accounts", kind="Epic")
+    tabs = {}
+    for tab in ("details", "view-projects-epic", "signatures", "links", "history", "work"):
+        code, page = call(web, "GET", f"/records/{epic}?tab={tab}", token(firm, "lee"))
+        assert code == 200, tab
+        tabs[tab] = page
+    assert 'aria-current=page>Epic<' in tabs["view-projects-epic"]  # the view's own tab, not a stand-in for Details
+    for tab, page in tabs.items():
+        assert page.count('<aside class="issue-side">') == 1, tab
+        before = page.split('<aside class="issue-side">', 1)[0]
+        assert before.rstrip().endswith("</div>") and '<div class="issue"><div>' in before, tab  # beside the main column
+        assert "issue wide" not in page, tab
+        side = page.split('<aside class="issue-side">', 1)[1].split("</aside>", 1)[0]
+        assert "<h2>Followers</h2>" in side and "<h2>Signatures</h2>" in side and "<h2>Record</h2>" in side, tab
+    assert ".issue.wide" not in assets.CSS  # no variant that lays the column out as a row
+
+
 def test_the_sprint_that_carried_an_issue_is_linked_as_carried_over_and_offers_no_new_sprint(firm, web):
     lee, kim = firm.member("lee"), firm.member("kim")
     proj = project(firm, lee, "WEB")

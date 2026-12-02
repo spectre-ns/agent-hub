@@ -699,7 +699,6 @@ color:var(--subtle)}.col>header .col-name{font-size:14px;line-height:20px;color:
 .issue{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:24px;align-items:start}
 .issue>*{min-width:0}
 .issue-side{display:flex;flex-direction:column;gap:16px;position:sticky;top:72px}
-.issue.wide{grid-template-columns:minmax(0,1fr)}.issue.wide>.issue-side{position:static;flex-direction:row;flex-wrap:wrap;gap:0 32px;order:1}
 .issue-side .status,.issue-side .side-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .details{background:var(--surface);border:1px solid var(--border);border-radius:3px;padding:4px 16px;position:sticky;top:72px}
 .issue-side .details{position:static}
@@ -905,7 +904,6 @@ fieldset.fb-chips{margin:0}fieldset.fb-chips[aria-invalid=true]{outline:2px soli
   main{padding:16px 16px 32px}
   .issue{grid-template-columns:minmax(0,1fr)}
   .issue-side,.issue>.details{order:-1;position:static}
-  .issue.wide>.issue-side{order:1}
   .details{position:static}
 }
 /* the practice calendar: a column per member per day, rows of slots; a list on a phone */
