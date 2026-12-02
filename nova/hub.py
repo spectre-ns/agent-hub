@@ -5517,11 +5517,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     # ------------------------------------------------------------------ manual order (nova/ranks.py)
     def _ranked_last(self, rt, data: dict) -> dict:
         """A new record of a type with a manual order (a field with ``rank = true``) that is given no place comes
-        last, so a list in that order has a place to drop a row beside each of them."""
+        last, so a list in that order has a place to drop a row beside each of them. The order is the chain's, not one
+        type's: a record is last among the records of every kind in the family it belongs to."""
         rf = schema.rank_field(rt)
         if rf is None or schema.first(data, rf["path"]) not in (None, "") or not isinstance(self.records, LocalRecordStore):
             return data
-        top = self.db.records.find({"type": {"$in": self.family(rt.id)}, f"data.{rf['path']}": {"$type": "string"}},
+        kin = self.family(self.root_of(rt))
+        top = self.db.records.find({"type": {"$in": kin}, f"data.{rf['path']}": {"$type": "string"}},
                                    sort=[(f"data.{rf['path']}", DESC)], limit=1, fields=["data"])
         try:
             last = schema.first(top[0]["data"], rf["path"]) if top else ""
@@ -5543,6 +5545,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         is not moved into another. Refused, in words, to someone who may not edit the record, for a type with no
         field that keeps an order, for a ``sections`` field that is not a reference, for a section the list does not
         offer, and for neighbours that do not hold an order."""
+        ref = self.resolve_ref(ref) or ref  # named by a type above its own (a list of the family): the record's own
         rtype, _, rid = ref.partition("/")
         rt = self._type(rtype)
         if not self.may_write(member, rtype):
@@ -5579,8 +5582,11 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         def neighbour(n: str | None) -> str | None:  # its rank: None when it has none (not yet placed)
             if not n:
                 return None
-            nref = n if "/" in n else f"{rtype}/{n}"
-            if nref.split("/", 1)[0] not in self.family(rtype):
+            nref = n if "/" in n else f"{self.root_of(rt)}/{n}"
+            nref = self.resolve_ref(nref) or nref  # a bare id, or one named by a type above its own: the record's
+            nrt = self.record_type(nref.split("/", 1)[0])
+            if nrt is None or not (nf := nrt.field(rf["name"])) or not nf.get("rank") or nf["path"] != rf["path"]:
+                # beside a record of the same order: one that keeps its place in the same field (kinds of a family)
                 raise Invalid(f"{nref} is not a {rt.label.lower()}, so a {rt.label.lower()} is not placed beside it")
             got = self.read_record(member, nref)  # as they may read it: a rank they may not read is none
             v = schema.first(got, rf["path"])

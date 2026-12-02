@@ -3603,7 +3603,7 @@ class RecordPages:
     def _placeable(html_: str, w, r) -> str:
         """A row or card of a widget in manual order that its reader may place: dragged to a place (``assets.py``,
         ``ranked``), by the record it is and the version the page drew."""
-        ref = f"{w['type']}/{r['id']}"
+        ref = f"{r.get('resourceType') or w['type']}/{r['id']}"  # the record's own type: a list of a family holds kinds
         ver = str((r.get("meta") or {}).get("versionId", ""))
         return re.sub(r"^<(a|div|li) ", lambda m: f'<{m.group(1)} data-place="{e(ref)}" data-version="{e(ver)}" '
                                                   f'draggable="true" ', html_, count=1)
@@ -3662,7 +3662,7 @@ class RecordPages:
 
     def _view_href(self, w, r) -> str:
         if w["source"] == "records":
-            return self.record_href(f"{w['type']}/{r['id']}")
+            return self.record_href(f"{r.get('resourceType') or w['type']}/{r['id']}")
         if w["source"] == "signatures":  # a sign-off opens the record it is on
             return self.record_href(r["record"])
         return f"/items/{r['id']}" if w["source"] == "items" else self.run_href(r)
