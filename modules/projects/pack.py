@@ -72,6 +72,17 @@ def provide_open_issues(engine, run, step, member):
     return out[:200]
 
 
+KINDS = ("epic", "story", "bug", "task", "subtask")
+
+
+def provide_kinds(engine, run, step, member):
+    """The kinds the triage may suggest for the run's issue: any, but an epic stays an epic. An epic is the parent the
+    stories hang from (it is broken down, not re-kinded), and a small model asked what an epic reads as once said story."""
+    _, rec = _issue(engine.hub, run)
+    kinds = ("epic",) if (rec or {}).get("resourceType") == "Epic" else KINDS
+    return [{"value": k, "label": k.capitalize()} for k in kinds]
+
+
 STATUS_WORDS = {"todo": "To do", "in-progress": "In progress", "in-review": "In review", "done": "Done",
                 "wont-do": "Won't do"}
 
@@ -151,7 +162,7 @@ def provide_sprint_issues(engine, run, step, member):
 
 
 PROVIDERS = {"projects-issue": provide_issue, "projects-components": provide_components, "projects-open-issues": provide_open_issues,
-             "projects-release-issues": provide_release_issues, "projects-sprints": provide_sprints,
+             "projects-kinds": provide_kinds, "projects-release-issues": provide_release_issues, "projects-sprints": provide_sprints,
              "projects-sprint-issues": provide_sprint_issues}
 
 
@@ -360,6 +371,8 @@ def standin_triage(ctx):
         "epic" if any(w in words for w in ("redesign", "rebuild", "overhaul", "programme")) else "task"
     priority = "high" if any(w in words for w in ("urgent", "asap", "outage", "cannot", "stopped")) else (
         "low" if "typo" in words else "medium")
+    offered = [k["value"] for k in c.get("provider:projects-kinds") or []]
+    kind = kind if kind in offered or not offered else offered[0]
     answer = {"kind": kind, "priority": priority, "why": f"Read as {'a' if kind != 'epic' else 'an'} {kind} from its "
                                                          f"words; {priority} because of how it is put."}
     for comp in c.get("provider:projects-components") or []:
