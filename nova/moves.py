@@ -289,6 +289,8 @@ class MovesMixin:
             for n, v in values.items():
                 after = schema.put(after, rt.field(n)["path"], v)
             after = schema.put(after, rt.lifecycle["path"], to)
+            for n, v in self.code_move_writes(rt, t, ref, after).items():  # what the move's code writes in its own write
+                after = schema.put(after, rt.field(n)["path"], v)
             why = self.move_refusal(actor, rt, ref, after, t)
             if why:
                 self.track.append(actor, "access.denied", ref, data={"what": f"move to {to}", "why": why})

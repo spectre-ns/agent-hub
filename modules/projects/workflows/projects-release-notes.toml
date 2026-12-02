@@ -10,6 +10,7 @@ record = "Release"
 [trigger]
 starters = ["project-lead"]
 where = "record.status == 'unreleased'"   # a released or archived release is offered no more notes
+one_open_per = "record"                   # not written twice at once: while one is open, a second is refused and not offered
 
 [start]
 to = "drafting"
@@ -60,7 +61,7 @@ title = "Read and keep the release's notes"
 kind = "task"
 role = "project-lead"
 persons_only = true
-review_of = "draft"
+review_of = "compose"
 due = "3d"
 context = ["record:projects", "draft", "provider:projects-release-issues"]
 instructions = """Read the draft, change what needs changing and keep it: it is written in the release's Notes. Signing

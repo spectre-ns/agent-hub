@@ -679,6 +679,20 @@ or a tool (only an import that brings a record in as it was), so it always names
 form, it is not asked for, and it is one value (not a list, not the state). The move's checks read the record as
 stamped, so a check can keep two moves apart, as above.
 
+A move can have code work out fields it writes (`writes`): `WRITES` in a pack's or module's pack.py, `fn(record, ...)`,
+given the record as it would be once moved (by its field names, as stored) and `hub`, `ref`, `today` and `record_type`
+when it takes them. It returns `{field: value}`, which the move writes in its own write, so a signature that makes it
+covers them (the projects module composes a release's kept notes again from its issues as the release is moved to
+released). It reads and never writes elsewhere; it runs for a move made by hand; a field that is not the type's, or is
+its state, is refused; code that is not loaded refuses the move.
+
+```toml
+[[lifecycle.transition]]
+from = ["unreleased"]
+to = "released"
+writes = "projects.release-notes"
+```
+
 A date the mover gives, but that is most often today, starts there on the move's screen (`today`): each is a date the
 move asks for, and it starts at the practice's today while the record holds none. The mover may change it; nothing is
 written until the move is made. qms records a management review as held this way:
@@ -1086,6 +1100,7 @@ Everything is optional. These module-level names are picked up:
 | `ACTIONS = {"name": fn(engine, run, step, params, actor)}` | deterministic actions for automation steps. What one returns is its output: `summary`, a sentence saying what it did ("Asked 2 people to read it."), is what the record's page says of it, and each record it made and names there (as a reference or a list of them, under any key) is listed under it, linked |
 | `PROVIDERS = {"name": fn(engine, run, step, member)}` | computed context (`provider:<name>`). A module's are loaded with its code, however the hub is made (an overlay that lists the module, `module install`, `serve`, `agents`, the command line). A module whose files changed after it was reviewed does not run, so its providers are not loaded: a step that reads one is refused in words ("data provider 'x' is not loaded: the m module is not running (...)"), its record page still opens and says so, and every command that opens the hub prints a warning naming the module (`nova module review`, then `module upgrade`) |
 | `GUARDS = {"skill-id": fn(values, ctxview) -> [problems]}` | extra checks on any answer for that skill, from a person or an agent. `ctxview` is what the answerer was shown (`context`, `run`, `step`, `item`), and `by`: who answers (`id`, and `kind`, `person` or `agent`), for a rule that holds an agent only. A guard that takes `hub` is given the `Hub`, to check against what the practice has on file (its rates, its settings); it reads, never writes. A prompt block is guarded by `"block:<id>"`, or by its `extends` skill's guard |
+| `WRITES = {"id": fn(record) -> {field: value}}` | what a move writes besides the fields it asks for, as code (`writes = "<id>"` on a `[[lifecycle.transition]]`): given the record as it would be once moved, it returns the fields to write in the move's own write. It takes `hub`, `ref`, `today` and `record_type` when it names them; not loaded, it refuses the move |
 | `CHECKS = {"id": fn(record) -> [problems]}` | a move's check that is code (`[[lifecycle.transition.check]] code = "<id>"`): given the record as it would be once moved (its fields, by name), it says in words what does not hold. One that takes `hub` is given the `Hub`, to read the practice's settings and what it has on file (it reads, never writes); `today`, the practice's date; `record_type`, the record's type. One not loaded refuses the move |
 | `STANDINS = {"skill-id": fn(ctx) -> {answer, escalate, reason}}` | deterministic answers, so tests and a demo's past need no model (`ModelGateway(hub, scripted=True)`). `"block:<id>"` answers a prompt block, `"mention"` an agent's reply where it is mentioned (`fn(ctx) -> {body}`; `ctx` is what it was given there: `mention`, `record`, `thread`), and `"chat"` an agent's next move in a chat (`fn(ctx) -> {text, calls: [{name, args}]}`; `ctx` has the chat's `messages`, the `tools` by name and the `system` prompt) |
 | `demo(hub)` | demo records and runs, for `init --demo`. `with hub.as_of(12, "14:30"):` sets the clock back to that time on the day 12 days ago (the practice's own), so what is written there (versions, track events, work items) is dated then and goes on from there; a demo that walks its records through the past in order makes charts that read history (history charts, ages) look real, and the track still verifies. Never nested; not forward |

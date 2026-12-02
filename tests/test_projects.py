@@ -1708,3 +1708,122 @@ def test_the_dialog_for_an_edge_confirms_with_the_edges_own_name(firm):
     assert '<button class="primary">Start the sprint</button>' in page and "Done" not in page.split("<form", 1)[1]
     item_page = app.handle("GET", f"/records/{one}", headers, b"")[2].decode()
     assert ">Start the sprint…</a>" in item_page and ">Done…</a>" not in item_page
+
+
+def _release_with_notes(firm, lee, kim, web_p):
+    """A release of two issues, a story and a bug, both open; the lead has had the notes drafted and kept them."""
+    assistant(firm)
+    rel = f"Release/{firm.create_record(lee, 'Release', {'project': {'reference': web_p}, 'name': '2.0'})['id']}"
+    story = issue(firm, lee, web_p, "Guest checkout", release={"reference": rel}, assignee="kim")
+    bug = issue(firm, lee, web_p, "Total is wrong", kind="Bug", release={"reference": rel}, assignee="kim")
+    run = start(firm, lee, "projects-release-notes", rel)
+    run_all_local(firm, log=quiet)
+    keep = item_for(firm, firm.engine.run(run["id"]), "keep")
+    notes = next(f for f in firm.engine.context(lee, keep)["fields"] if f["name"] == "notes")["default"]
+    firm.engine.complete(lee, keep, {"outcome": "kept", "notes": notes})
+    return rel, story, bug
+
+
+def test_notes_kept_while_issues_were_open_are_composed_again_when_the_release_goes_out(firm, web):
+    """The notes were kept with both issues open ("Still open"); both are done when the lead releases. Moving the
+    release to released, on its page, composes the sections again from the issues as they are, keeping the lead's
+    own wording of a line, and the signature covers what was written."""
+    from test_web import passphrase
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web_p = project(firm, lee, "WEB")
+    rel, story, bug = _release_with_notes(firm, lee, kim, web_p)
+    kept = firm.read_record(lee, rel)["notes"]
+    assert kept == "### Still open\n- WEB-1 Guest checkout (To do)\n- WEB-2 Total is wrong (To do)"
+    for x in (story, bug):
+        do(firm, kim, x, "begin", "started")
+        do(firm, kim, x, "work", "finished", note="Done")
+    tok, words = token(firm, "lee"), passphrase(firm, "lee")
+    url = f"/records/{rel}"
+    seen = re.search(r'name="_seen" value="([^"]+)"', call(web, "GET", f"{url}/move?to=released", tok)[1]).group(1)
+    code, _ = call(web, "POST", f"{url}/move", tok, form={"to": "released", "_screen": "1", "_seen": seen,
+                                                           "_sign_ok": "1", "passphrase": words})
+    assert code == 303
+    done = firm.read_record(lee, rel)
+    assert done["status"] == "released"
+    assert done["notes"] == "### New\n- WEB-1 Guest checkout\n\n### Fixed\n- WEB-2 Total is wrong"
+    assert [g["meaning"] for g in firm.signatures(lee, rel)] == [RELEASED] and firm.signatures(lee, rel)[0]["valid"]
+
+
+def test_recomposed_notes_keep_the_leads_wording_and_text_and_leave_notes_without_sections_alone(firm):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web_p = project(firm, lee, "WEB")
+    rel = f"Release/{firm.create_record(lee, 'Release', {'project': {'reference': web_p}, 'name': '2.0'})['id']}"
+    r = {"reference": rel}
+    first = issue(firm, lee, web_p, "Guest checkout", release=r, assignee="kim")
+    later = issue(firm, lee, web_p, "Search the help", release=r)
+    gift = issue(firm, lee, web_p, "Gift cards", release=r, assignee="kim")
+    dropped = issue(firm, lee, web_p, "Chat widget", kind="ProjectTask", release=r)
+    firm.update_record(lee, rel, {"notes": "Welcome to 2.0.\n\n### New\n- WEB-1 Guests pay without an account.\n\n"
+                                           "### Still open\n- WEB-2 Search the help (To do)\n- WEB-3 Gift cards (To do)\n\n"
+                                           "### Upgrade\nRun the migration."})
+    for x in (first, gift):
+        do(firm, kim, x, "begin", "started")
+        do(firm, kim, x, "work", "finished", note="Done")
+    do(firm, lee, later, "begin", "dropped", reason="later")  # won't do: in none of the sections
+    do(firm, lee, dropped, "begin", "dropped", reason="not needed")
+    firm.move_record(lee, rel, "released", signature=RELEASED)
+    assert firm.read_record(lee, rel)["notes"] == (
+        "Welcome to 2.0.\n\n### New\n- WEB-1 Guests pay without an account.\n- WEB-3 Gift cards\n\n"
+        "### Upgrade\nRun the migration.")
+    # notes with none of Nova's sections are left as they were written, and a release with none stays without
+    free = f"Release/{firm.create_record(lee, 'Release', {'project': {'reference': web_p}, 'name': '2.1', 'notes': 'Small fixes.'})['id']}"
+    bare = f"Release/{firm.create_record(lee, 'Release', {'project': {'reference': web_p}, 'name': '2.2'})['id']}"
+    for x in (free, bare):
+        firm.move_record(lee, x, "released", signature=RELEASED)
+    assert firm.read_record(lee, free)["notes"] == "Small fixes." and not firm.read_record(lee, bare).get("notes")
+
+
+def test_the_draft_the_lead_reads_is_the_composed_notes_the_keep_dialog_starts_from(firm, web):
+    """Every issue of the release is open, so the agent gave no lines; the draft panel on the release's page shows the
+    notes Nova composed (the same text the keep dialog pre-fills), not an empty list of lines, and does not say it was
+    drafted by no one."""
+    lee, kim = firm.member("lee"), firm.member("kim")
+    assistant(firm)
+    web_p = project(firm, lee, "WEB")
+    rel = f"Release/{firm.create_record(lee, 'Release', {'project': {'reference': web_p}, 'name': '2.0'})['id']}"
+    issue(firm, lee, web_p, "Guest checkout", release={"reference": rel}, assignee="kim")
+    issue(firm, lee, web_p, "Total is wrong", kind="Bug", release={"reference": rel})
+    run = start(firm, lee, "projects-release-notes", rel)
+    run_all_local(firm, log=quiet)
+    keep = firm.engine.context(lee, item_for(firm, firm.engine.run(run["id"]), "keep"))
+    notes = next(f for f in keep["fields"] if f["name"] == "notes")["default"]
+    assert notes == "### Still open\n- WEB-1 Guest checkout (To do)\n- WEB-2 Total is wrong (To do)"
+    page = html.unescape(call(web, "GET", f"/records/{rel}", token(firm, "lee"))[1])
+    assert "<h2>Draft</h2>" in page  # composed by Nova, not written by anyone: no "Draft by Unassigned"
+    panel = page.split("<h2>Draft</h2>", 1)[1].split("</table>", 1)[0]
+    assert "Still open" in panel, panel
+    assert "WEB-1 Guest checkout (To do)" in panel and "WEB-2 Total is wrong (To do)" in panel
+    assert "Lines" not in panel and "none" not in panel
+
+
+def test_a_second_run_of_a_releases_notes_is_not_offered_and_is_refused_in_words_while_one_is_open(firm, web):
+    lee = firm.member("lee")
+    assistant(firm)
+    web_p = project(firm, lee, "WEB")
+    rel = f"Release/{firm.create_record(lee, 'Release', {'project': {'reference': web_p}, 'name': '2.0'})['id']}"
+    other = f"Release/{firm.create_record(lee, 'Release', {'project': {'reference': web_p}, 'name': '3.0'})['id']}"
+    issue(firm, lee, web_p, "Guest checkout", release={"reference": rel})
+    app = App(firm, dev=False)
+    assert "/start/projects-release-notes" in app.start_buttons(lee, "Release", rel)
+    run = start(firm, lee, "projects-release-notes", rel)
+    assert "/start/projects-release-notes" not in app.start_buttons(lee, "Release", rel)  # one is open: not offered
+    assert "/start/projects-release-notes" in app.start_buttons(lee, "Release", other)  # another release is
+    tok = token(firm, "lee")
+    page = html.unescape(call(web, "GET", f"/records/{rel}", tok)[1])
+    assert 'href="/start/projects-release-notes?record=' not in page
+    assert refused(lambda: start(firm, lee, "projects-release-notes", rel), Exception)[0] == \
+        "Write a release's notes is already open for this"
+    code, form = call(web, "POST", "/start", tok, form={"_workflow": "projects-release-notes",
+                                                                              "_record": rel})
+    assert code == 409 and "already open for this" in form and "/items/" in form  # in words, with where to see it
+    assert len([r for r in firm.engine.runs(record=rel) if r["workflow_id"] == "projects-release-notes"]) == 1
+    # kept: the run is over, so notes may be written again
+    run_all_local(firm, log=quiet)
+    firm.engine.complete(lee, item_for(firm, firm.engine.run(run["id"]), "keep"), {"outcome": "kept", "notes": "Hello."})
+    assert "/start/projects-release-notes" in app.start_buttons(lee, "Release", rel)
+    assert start(firm, lee, "projects-release-notes", rel)["record"] == rel

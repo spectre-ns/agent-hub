@@ -224,6 +224,9 @@ answer that becomes a record, an engine calling the API.
                                   #   move, whoever did the step), a date to today, a time to now. Nothing else
                                   #   writes them (an import that brings a record in as it was aside); none is
                                   #   asked for, a list or the state field
+    # writes = "<module>.<writes>"   # code that works out fields the move writes, in its own write (so a signature
+                                  #   that makes it covers them): WRITES in a pack's or module's pack.py, given the
+                                  #   record as it would be once moved (a move made by hand). Not loaded, it refuses
     # today = ["amended_on"]      # dates it asks for that its screen starts at the practice's today while the
                                   #   record holds none: the mover may change them (one a mover may not: stamp)
     # by = "workflow"             # not by hand: see below
@@ -602,7 +605,7 @@ KEYS = {
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
-                   "check", "stamp", "today"},
+                   "check", "stamp", "today", "writes"},
     "check": {"when", "must", "message", "code"},
     "signature": {"meaning", "roles", "states", "moves_to", "readers", "not_by"},
     "link": {"rel", "label", "to", "many", "help", "back"},
@@ -1226,6 +1229,11 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
                 problems.append(f"{where}: today is a list of the dates it asks for that its screen starts at today, "
                                 f"e.g. today = [\"amended_on\"]")
                 today = []
+            writes = t.get("writes")
+            if writes is not None and not (isinstance(writes, str) and writes.strip()):
+                problems.append(f"{where}: writes names code in a pack's or module's pack.py (WRITES) that gives the "
+                                f"fields the move writes, e.g. writes = \"<module>.<writes>\"")
+                writes = None
             trans.append(move_row(frm, to, by=by, label=str(t.get("label") or labels.get(to) or state_words(to)),
                                   asks=asks, requires=requires,
                                   screen=t.get("screen") if isinstance(t.get("screen"), str) else None,
@@ -1234,6 +1242,7 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
                                   **({"confirm": t["confirm"]} if isinstance(t.get("confirm"), str) else {}),
                                   **({"check": t["check"]} if t.get("check") is not None else {}),
                                   **({"stamp": list(stamp)} if stamp else {}),
+                                  **({"writes": writes.strip()} if writes else {}),
                                   **({"today": list(today)} if today else {})))
         # further states a person may make a new record in, besides the initial one (a record of work already done,
         # filed after the fact), each starting whatever the type's workflow starts for it

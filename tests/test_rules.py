@@ -16241,3 +16241,43 @@ def test_a_write_that_does_not_change_its_scope_or_the_choice_made_there_reads_n
     calls.clear()
     hub.update_record(amara, strict, {"workflow": "engagement-simple"})  # the choice it makes changed: its records looked for
     assert "find" in calls
+
+
+DOSSIER_WRITES = DOSSIER.replace('label = "Close it"\n', 'label = "Close it"\nwrites = "practice.summed"\n').replace(
+    '[[field]]\nname = "status"', '[[field]]\nname = "summary"\n[[field]]\nname = "status"')
+
+
+def test_a_move_may_name_code_that_works_out_fields_it_writes_and_code_not_loaded_refuses_the_move(hub, monkeypatch):
+    """A move that names code (``writes``: ``WRITES`` in a pack's or module's pack.py) is given the record as it would
+    be once moved, the hub, its reference and its type, and what it returns is written in the move's own write. It
+    writes only fields of the type, never the state; code that is not loaded refuses the move; a record moved by an
+    edit that is not a move is not given them."""
+    rana, jo = M(hub, "rana"), M(hub, "jo")
+    _type(hub, DOSSIER_WRITES, "Dossier")
+    assert hub.record_type("Dossier").transition("open", "done")["writes"] == "practice.summed"
+    d = f"Dossier/{hub.create_record(jo, 'Dossier', {'title': 'Year end'})['id']}"
+    with pytest.raises(Invalid, match=re.escape("it cannot be moved now (practice.summed): the code that works out "
+                                                "what it writes is not running")):
+        hub.move_record(jo, d, "done")
+    assert hub.records.read(*d.split("/"))["status"] == "open"
+    seen = []
+
+    def summed(record, hub, ref, record_type):
+        seen.append((record["title"], record["status"], ref, record_type.id))
+        return {"summary": f"{record['title']} is {record['status']}"}
+
+    monkeypatch.setitem(hub.pack.writes, "practice.summed", summed)
+    moved = hub.move_record(jo, d, "done")
+    assert moved["status"] == "done" and hub.records.read(*d.split("/"))["summary"] == "Year end is done"
+    assert seen == [("Year end", "done", d, "Dossier")]
+    other = f"Dossier/{hub.create_record(jo, 'Dossier', {'title': 'Half year'})['id']}"
+    for wrong, why in (({"nope": "x"}, "practice.summed writes 'nope', which is not a field of a dossier that a move may write"),
+                       ({"status": "open"}, "practice.summed writes 'status', which is not a field of a dossier that a move may write")):
+        monkeypatch.setitem(hub.pack.writes, "practice.summed", lambda record, wrong=wrong: wrong)
+        with pytest.raises(Invalid, match=re.escape(why)):
+            hub.move_record(jo, other, "done")
+        assert hub.records.read(*other.split("/"))["status"] == "open"
+    with pytest.raises(Invalid) as e:
+        hub.propose("type", rana, DOSSIER.replace('label = "Close it"\n', 'label = "Close it"\nwrites = ""\n'))
+    assert any("lifecycle.transition to 'done': writes names code in a pack's or module's pack.py (WRITES)" in p
+               for p in e.value.problems)

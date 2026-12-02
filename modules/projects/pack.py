@@ -84,10 +84,8 @@ def release_group(kind: str, status: str) -> str | None:
     return None if status == "wont-do" else "Still open"
 
 
-def provide_release_issues(engine, run, step, member):
-    """The issues that name the run's release: each its key, kind, title, status and the group of the notes it goes in."""
-    hub = engine.hub
-    ref, _ = _issue(hub, run)
+def release_issues(hub, ref: str) -> list[dict]:
+    """The issues that name the release ``ref``: each its key, kind, title, status and the group of the notes it goes in."""
     out = []
     for t in hub.concrete(["Issue"]):
         for r in hub.records.search(t, limit=None):
@@ -97,6 +95,12 @@ def provide_release_issues(engine, run, step, member):
                             "status": status, "group": release_group(t, status),
                             "label": f"{key} {r.get('title', '')} ({STATUS_WORDS.get(status, status)})"})
     return out[:200]
+
+
+def provide_release_issues(engine, run, step, member):
+    """The issues that name the run's release (``release_issues``)."""
+    ref, _ = _issue(engine.hub, run)
+    return release_issues(engine.hub, ref) if ref else []
 
 
 def provide_issue(engine, run, step, member):
@@ -257,30 +261,83 @@ def agent_lines(lines) -> dict[str, str]:
     return out
 
 
-def release_notes(engine, run, step, params, actor):
-    """The release's notes, grouped from the issues' own states (done stories, tasks and subtasks under New, done bugs
-    under Fixed, whatever is not done under Still open; a section with nothing in it is left out, and an issue closed as
-    won't do is in none). The agent writes only what a done issue did: its line, else the issue's title."""
-    issues = provide_release_issues(engine, run, step, None)
-    said = agent_lines(params.get("lines"))
+HEADS = ("New", "Fixed", "Still open")
 
+
+def compose_notes(issues: list[dict], said: dict[str, str]) -> str:
+    """The sections of a release's notes, grouped from the issues' own states (done stories, tasks and subtasks under
+    New, done bugs under Fixed, whatever is not done under Still open; a section with nothing in it is left out, and an
+    issue closed as won't do is in none). A done issue's line is what was ``said`` for its key, else its title."""
     def number(i):
         m = re.search(r"(\d+)$", i["key"])
         return int(m.group(1)) if m else 0
     sections = []
-    for head in ("New", "Fixed", "Still open"):
+    for head in HEADS:
         group = sorted((i for i in issues if i["group"] == head), key=number)
         if group:
             sections.append(f"### {head}\n" + "\n".join(
                 f"- {i['key']} " + (said.get(i["key"]) or i["title"]) if head != "Still open"
                 else f"- {i['key']} {i['title']} ({STATUS_WORDS.get(i['status'], i['status'])})" for i in group))
-    return {"notes": "\n\n".join(sections), "issues": len(issues)}
+    return "\n\n".join(sections)
+
+
+def release_notes(engine, run, step, params, actor):
+    """The release's notes (``compose_notes``). The agent writes only what a done issue did: its line, else the
+    issue's title."""
+    issues = provide_release_issues(engine, run, step, None)
+    return {"notes": compose_notes(issues, agent_lines(params.get("lines"))), "issues": len(issues)}
+
+
+HEAD = re.compile(r"^###\s+(.*?)\s*$")
+
+
+def recompose_notes(notes: str, issues: list[dict]) -> str:
+    """Notes kept earlier, with their sections (New, Fixed, Still open) composed again from the issues as they are now.
+    The wording of a line under New or Fixed is kept for its issue wherever the issue now goes (a done issue that was
+    still open then has none, so its line is its title); text before the first section and a section of the lead's own
+    (any other ### heading) stay where they were. Notes with no section of Nova's are left as written."""
+    blocks, head = [], None  # (heading or None, lines)
+    for line in notes.splitlines():
+        m = HEAD.match(line)
+        if m:
+            head = m.group(1)
+            blocks.append((head, []))
+        elif blocks:
+            blocks[-1][1].append(line)
+        else:
+            blocks.append((None, [line]))
+    if not any(h in HEADS for h, _ in blocks):
+        return notes
+    said = {}
+    for h, lines in blocks:
+        if h in ("New", "Fixed"):
+            for k, words in agent_lines(lines).items():
+                said.setdefault(k, words)
+    composed, out = compose_notes(issues, said), []
+    for h, lines in blocks:
+        if h in HEADS:
+            out, composed = out + ([composed] if composed else []), ""  # the sections, where the first of them was
+        else:
+            out.append("\n".join(([f"### {h}"] if h is not None else []) + lines).strip("\n"))
+    return "\n\n".join(x for x in out if x)
+
+
+def release_move_writes(record, hub, ref):
+    """What moving a release to released writes: its kept notes with their sections composed again from the issues as
+    they are now, so they never still say an issue is open that was closed since they were kept. A release with no
+    notes kept is not given any."""
+    notes = record.get("notes") or ""
+    if not notes.strip():
+        return {}
+    fresh = recompose_notes(notes, release_issues(hub, ref))
+    return {"notes": fresh} if fresh != notes else {}
 
 
 ACTIONS = {"projects.triage-wanted": triage_wanted, "projects.draft-breakdown": draft_breakdown,
            "projects.release-notes": release_notes,
            "projects.assistant-can": assistant_can, "projects.close-sprint": close_sprint}
 CHECKS = {"projects.one-active-sprint": check_one_active_sprint}
+WRITES = {"projects.release-notes": release_move_writes}
 
 
 # ---------------------------------------------------------------------------------------------------------- guards

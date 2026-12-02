@@ -494,7 +494,15 @@ class RecordPages:
             for wf in (w["workflow"] for w in hub.workflows())
             if (walks is None or walking(wf) == walks)
             and rtype in hub.engine.start_on(wf) and hub.can(me, "starter", f"workflow:{wf.id}")
-            and not hub.engine.start_over_refusal(wf, ref) and not hub.engine.where_refusal(wf, ref))
+            and not hub.engine.start_over_refusal(wf, ref) and not hub.engine.where_refusal(wf, ref)
+            and not self._open_twin(wf, ref))
+
+    def _open_twin(self, wf, ref: str) -> bool:
+        """A workflow that allows one open run for each record (``trigger.one_open_per = "record"``), with one open on
+        this record already: starting another is refused, so it is not offered (its own work is on the record's page)
+        unless the trigger lets a starter confirm another."""
+        return (getattr(wf, "one_open_per", None) == "record" and not wf.allow_duplicate
+                and self.hub.engine.open_duplicate(wf, ref, {}) is not None)
 
     def record_link(self, ref: str) -> str:
         t, _, rid = ref.partition("/")

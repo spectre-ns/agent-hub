@@ -71,6 +71,7 @@ to = "released"
 label = "Release"
 sign = "I release this version: nothing open is left in it"
 stamp = ["released_by", "released_on"]
+writes = "projects.release-notes"   # notes kept earlier are composed again from the issues as they are now
 [[lifecycle.transition.check]]
 must = "count(linked.Issue.release.*, it.record.status != 'done' and it.record.status != 'wont-do') == 0"
 message = "every issue that names it is done or won't do first"
