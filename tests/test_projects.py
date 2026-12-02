@@ -56,7 +56,7 @@ def today(h):
 
 
 def project(h, who, code, flow="projects-simple", **more):
-    data = {"name": f"Project {code}", "code": code, "workflow": flow, **more}
+    data = {"name": f"Project {code}", "code": code, "workflow": flow, "lead": who["id"], **more}
     return f"Project/{h.create_record(who, 'Project', data)['id']}"
 
 
@@ -2322,3 +2322,160 @@ def test_a_second_run_of_a_releases_notes_is_not_offered_and_is_refused_in_words
     firm.engine.complete(lee, item_for(firm, firm.engine.run(run["id"]), "keep"), {"outcome": "kept", "notes": "Hello."})
     assert "/start/projects-release-notes" in app.start_buttons(lee, "Release", rel)
     assert start(firm, lee, "projects-release-notes", rel)["record"] == rel
+
+
+# ------------------------------------------------------------------------------------- who sees which project (9)
+def _ids(rows):
+    return {r["id"] for r in rows}
+
+
+def _seen(h, who, rtype="Issue"):
+    """The titles (or names) of the records of ``rtype`` that ``who`` is shown, as a list shows them."""
+    return sorted((r.get("title") or r.get("name")) for r in h.search_records(who, rtype, limit=None)
+                  if not (r.get("meta") or {}).get("withheld"))
+
+
+@pytest.fixture
+def walled(firm):
+    """Two projects: SEC is private to Lee (its lead) and Kim; OPN is open. Ana is a reader outside SEC; Pat holds
+    project-admin. Each has an issue, a component, a release and a sprint."""
+    lee, kim = firm.member("lee"), firm.member("kim")
+    firm.authz.write([("role:project-admin", "assignee", member_ref("pat"))])
+    sec = project(firm, lee, "SEC", members=["lee", "kim"], private=True)
+    opn = project(firm, lee, "OPN", members=["lee"], private=False)
+    out = {"sec": sec, "opn": opn}
+    for key, proj in (("sec", sec), ("opn", opn)):
+        out[f"{key}_issue"] = issue(firm, lee, proj, f"Issue in {key}")
+        for kind in ("Component", "Release", "Sprint"):
+            firm.create_record(lee, kind, {"project": {"reference": proj}, "name": f"{kind} in {key}"})
+    return out
+
+
+def test_a_private_project_is_seen_only_by_its_members_and_everything_in_it_with_it(firm, walled):
+    ana, kim, lee = firm.member("ana"), firm.member("kim"), firm.member("lee")
+    for who in (lee, kim):  # a member sees it and what is in it
+        assert _seen(firm, who, "Project") == ["Project OPN", "Project SEC"]
+        assert _seen(firm, who) == ["Issue in opn", "Issue in sec"]
+        for kind in ("Component", "Release", "Sprint"):
+            assert _seen(firm, who, kind) == [f"{kind} in opn", f"{kind} in sec"]
+    # a reader who is not a member sees the open project and nothing of the private one: a list, a search, a key
+    assert _seen(firm, ana, "Project") == ["Project OPN"]
+    assert _seen(firm, ana) == ["Issue in opn"]
+    for kind in ("Component", "Release", "Sprint"):
+        assert _seen(firm, ana, kind) == [f"{kind} in opn"]
+    assert [r for r in firm.search_records(ana, "Issue", "sec", limit=None) if not r["meta"].get("withheld")] == []
+    assert firm.find_key(ana, "SEC-1") is None and firm.find_key(kim, "SEC-1")["ref"] == walled["sec_issue"]
+    with pytest.raises(Denied) as e:  # by its address she is told only that she is not in it
+        firm.read_record(ana, walled["sec_issue"])
+    assert "not a member of this project" in str(e.value) and "Issue in sec" not in str(e.value)
+    assert firm.read_record(ana, walled["opn_issue"])["title"] == "Issue in opn"
+
+
+def test_an_open_project_is_seen_by_every_reader_and_so_is_one_made_before_members_were_listed(firm, walled):
+    lee, ana, pat = firm.member("lee"), firm.member("ana"), firm.member("pat")
+    assert _seen(firm, ana) == ["Issue in opn"] and _seen(firm, pat, "Project") == ["Project OPN", "Project SEC"]
+    # a project made before: no members, no private flag. It is open to everyone who reads projects, so nothing hid
+    old = firm.create_record(firm.member("lee"), "Project", {"name": "Old", "code": "OLD", "workflow": "projects-simple",
+                                                              "lead": "lee"})
+    firm.records.update("Project", old["id"], {k: v for k, v in firm.records.read("Project", old["id"]).items()
+                                                  if k not in ("members", "private")})
+    ref = f"Project/{old['id']}"
+    old_issue = issue(firm, lee, ref, "Old work")
+    assert "Old work" in _seen(firm, ana) and firm.read_record(ana, ref)["name"] == "Project OLD"
+    # making it private (and listing who is in it) closes it
+    firm.update_record(lee, ref, {"members": ["lee"], "private": True})
+    assert "Old work" not in _seen(firm, ana) and "Old work" in _seen(firm, lee)
+    assert old_issue.startswith("Story/")
+
+
+def test_a_project_admin_sees_every_project_and_the_agent_that_holds_the_role_does_too(firm, walled):
+    pat = firm.member("pat")
+    assert _seen(firm, pat, "Project") == ["Project OPN", "Project SEC"]
+    assert _seen(firm, pat) == ["Issue in opn", "Issue in sec"]
+    assert firm.read_record(pat, walled["sec_issue"])["title"] == "Issue in sec"
+    # the role grants no more than the module says: it writes projects, not issues
+    assert firm.may_read(pat, "Bug") and not firm.can(pat, "writer", "data_class:project-work")
+    lee = firm.member("lee")
+    firm._create_member(lee, {"id": "sweeper", "kind": "agent", "name": "Sweeper", "sponsor": "lee",
+                              "roles": ["project-assistant"], "profile": {"max_risk": "low", "skills": []}})
+    sweeper = firm.member("sweeper")
+    assert _seen(firm, sweeper) == ["Issue in opn"]  # an agent is a member or holds the role: not by being an agent
+    firm.authz.write([("role:project-admin", "assignee", member_ref("sweeper"))])
+    assert _seen(firm, firm.member("sweeper")) == ["Issue in opn", "Issue in sec"]
+
+
+def test_an_agent_listed_as_a_member_sees_the_private_project(firm, walled):
+    lee = firm.member("lee")
+    firm._create_member(lee, {"id": "sweeper", "kind": "agent", "name": "Sweeper", "sponsor": "lee",
+                              "roles": ["project-assistant"], "profile": {"max_risk": "low", "skills": []}})
+    assert _seen(firm, firm.member("sweeper")) == ["Issue in opn"]
+    firm.update_record(lee, walled["sec"], {"members": ["lee", "kim", "sweeper"]})
+    assert _seen(firm, firm.member("sweeper")) == ["Issue in opn", "Issue in sec"]
+
+
+def test_whoever_makes_a_project_is_a_member_of_it_and_its_lead_is_too_and_a_new_project_is_private(firm):
+    lee, kim, ana = firm.member("lee"), firm.member("kim"), firm.member("ana")
+    firm.authz.write([("role:project-lead", "assignee", member_ref("kim"))])
+    mine = firm.read_record(lee, project(firm, lee, "MIN"))
+    assert mine["lead"] == "lee" and mine["members"] == ["lee"] and mine["private"] is True
+    # Kim makes one that Lee leads: she is in it, and so is he
+    named = firm.read_record(kim, project(firm, kim, "KIM", lead="lee"))
+    assert named["lead"] == "lee" and sorted(named["members"]) == ["kim", "lee"]
+    # what was typed is kept: a project that says it is open stays open, and members named stay
+    open_ = firm.read_record(lee, project(firm, lee, "OPE", private=False, members=["lee", "ana"]))
+    assert open_["private"] is False and sorted(open_["members"]) == ["ana", "lee"]
+    # and it is private from the first: Ana, not in MIN, does not see it
+    assert "Project MIN" not in _seen(firm, ana, "Project")
+    # a project has a lead: one made with none is refused in words
+    assert any("Lead" in p for p in refused(lambda: firm.create_record(
+        lee, "Project", {"name": "No lead", "code": "NOL", "workflow": "projects-simple"})))
+
+
+def test_the_lead_is_one_of_the_members(firm, walled):
+    lee = firm.member("lee")
+    assert refused(lambda: firm.update_record(lee, walled["sec"], {"lead": "kim", "members": ["lee"]})) == [
+        "the lead is one of the members"]
+    firm.update_record(lee, walled["sec"], {"lead": "kim"})  # Kim is in it
+    assert firm.read_record(lee, walled["sec"])["lead"] == "kim"
+
+
+def test_a_member_cannot_change_who_is_a_member_but_the_lead_and_a_project_admin_can(firm, walled):
+    lee, kim, ana, pat = (firm.member(m) for m in ("lee", "kim", "ana", "pat"))
+    firm.authz.write([("role:project-lead", "assignee", member_ref("kim"))])  # may write projects, is in SEC, but is not its lead
+    said = "Members: only the lead or a project admin may change it"
+    assert refused(lambda: firm.update_record(kim, walled["sec"], {"members": ["lee", "kim", "ana"]}), Denied) == [said]
+    assert refused(lambda: firm.update_record(kim, walled["sec"], {"members": ["lee"]}), Denied) == [said]
+    assert firm.read_record(lee, walled["sec"])["members"] == ["lee", "kim"]
+    firm.update_record(kim, walled["sec"], {"description": "what it is"})  # the rest of the project she may still change
+    firm.update_record(lee, walled["sec"], {"members": ["lee", "kim", "ana"]})  # the lead adds Ana
+    assert _seen(firm, ana) == ["Issue in opn", "Issue in sec"]
+    firm.update_record(pat, walled["sec"], {"members": ["lee", "kim"]})  # a project admin takes her out again
+    assert _seen(firm, ana) == ["Issue in opn"]
+    firm.update_record(lee, walled["sec"], {"members": ["lee", "kim"], "description": "what it is for"})  # unchanged list: fine
+
+
+def test_the_demo_has_one_private_project_of_three_members_with_an_agent_and_one_open_that_everyone_sees(firm):
+    code = next(m for m in firm.pack.modules if m.id == "projects").module
+    code.demo(firm)
+    projects = {r["code"]: r for r in firm.records.search("Project", limit=None)}
+    web, ops = projects["WEB"], projects["OPS"]
+    assert ops["private"] is True and web["private"] is False
+    assert len(ops["members"]) == 3 and ops["lead"] in ops["members"] and "projects-assistant" in ops["members"]
+    assert "projects-agent" not in ops["members"]
+    people = [m["id"] for m in firm.members("person") if m["status"] == "active"]
+    outside = [p for p in people if p not in ops["members"]]
+    assert outside  # someone sees only Website refresh
+    for pid in outside:
+        shown = firm.search_records(firm.member(pid), "Issue", limit=None)
+        assert {r["meta"]["key"].split("-")[0] for r in shown} == {"WEB"}
+        assert _seen(firm, firm.member(pid), "Project") == ["Website refresh"]
+        with pytest.raises(Denied):
+            firm.read_record(firm.member(pid), next(f"{r['resourceType']}/{r['id']}" for r in firm.records.search(
+                "Epic", limit=None) if r["title"] == "Office move"))
+    for pid in ops["members"]:  # a member of OPS, person or agent, sees both
+        assert {r["meta"]["key"].split("-")[0] for r in firm.search_records(
+            firm.member(pid), "Issue", limit=None)} == {"WEB", "OPS"}
+    # the agent in OPS read its epic: the breakdown is waiting for it, and the agent outside it still triages WEB
+    assert {i["step_id"] for i in firm.db.items.find({"status": {"$in": ["open", "claimed"]}, "role": "project-assistant"})
+            } >= {"suggest", "draft"}
+    assert firm.track.verify()["ok"]
