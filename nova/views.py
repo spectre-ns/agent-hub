@@ -155,6 +155,10 @@ record's versions (``nova/views_history.py``)::
     guide = true                   # a dashed line from what stood as the window opened (else on the first day with
                                    # anything) down to zero on its last day
 
+A window's end may be several, the first that the record has set (``from = ["of.started", "of.starts"]``). With ``via``,
+``kept = "carried"`` names a list of the viewed record's own that says which records left it: they stay counted, as
+they stood when they left, so a finished stretch of work reads as it stood when it ended.
+
 A path (``group_by``, ``x``, ``series``, ``measure``) is a field by its name or path, or one reference followed to a
 field of the record it names (``customer.owner``). A date or time grouped by ``:day``, ``:week`` (Monday to Sunday), ``:month``, ``:quarter`` or ``:year``
 (``group_by = "placed_on:quarter"``), a reference followed, a measure, a series or a line are worked out in the
@@ -382,7 +386,7 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
         from .views_history import window_problems
         problems += window_problems(w, where)
     else:
-        for k in ("days", "window", "stack", "guide"):
+        for k in ("days", "window", "stack", "guide", "kept"):
             if w.get(k) is not None:
                 problems.append(f"{where}: {k} is for a history chart")
     cols = []
@@ -423,7 +427,7 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
              "lanes": w.get("lanes") if isinstance(w.get("lanes"), str) else None,
              "board_columns": own_columns, "order": order, "sections": sections,
              "sections_where": sections_where, "unsectioned": unsectioned, "quick": quick, "days": w.get("days"), "window": w.get("window"),
-             "stack": bool(w.get("stack")), "guide": bool(w.get("guide")),
+             "stack": bool(w.get("stack")), "guide": bool(w.get("guide")), "kept": w.get("kept"),
              "start": w.get("start"), "end": w.get("end")}, problems)
 
 
@@ -857,7 +861,7 @@ def placed(widgets: list[dict]) -> list[dict]:
 # ============================================================================================ the editor's document
 TOP = ("id", "title", "summary", "of", "period", "lead", "nav", "roles")
 WIDGET_KEYS = ("kind", "title", "source", "type", "via", "workflow", "role", "status", "where", "rows", "measure", "x",
-               "series", "columns", "group_by", "lanes", "stack", "days", "window", "guide", "sort", "descending", "limit",
+               "series", "columns", "group_by", "lanes", "stack", "days", "window", "kept", "guide", "sort", "descending", "limit",
                "links", "grid", "column", "order", "sections", "unsectioned", "quick", "start", "end")
 _BARE = re.compile(r"[A-Za-z0-9_-]+")
 

@@ -779,7 +779,7 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 | `measure` | `sum(path)`, `avg(path)`, `min(path)` or `max(path)` (min and max also of a date); on a number, a chart or a line; `sum(a - b)` a net of two |
 | `rows` | a table of the type (`"lines"`): a number, a chart or a line of records counts each of its rows once |
 | `x`, `series` | a line's date and what it draws a line for |
-| `days`, `window`, `stack`, `guide` | a history chart's days: the last `days` (up to 366), or `window = { from, to }`; `group_by` with `stack = true` piles its values up; `guide = true` draws a line from the total as the window opened to zero |
+| `days`, `window`, `kept`, `stack`, `guide` | a history chart's days: the last `days` (up to 366), or `window = { from, to }` (each end a day, `today`, or `of.<field>`, or a list of them: the first set); `kept` with `via` keeps counting what left the viewed record; `group_by` with `stack = true` piles its values up; `guide = true` draws a line from the total as the window opened to zero |
 | `workflow`, `role`, `status` | for work items and runs (work items are work: a notice, such as the one telling someone their work was moved, is listed only when `where` names `row.kind`) |
 | `links` | `[{ label, href }]` for `links` |
 | `grid` | `{ x, y, w, h }`; no two widgets overlap |
@@ -924,12 +924,17 @@ days = 30                     # the last 30 days, ending today
 
 The window is `days = N` (1 to 366, ending today) or `window = { from, to }`, each a day (`2026-03-01`), `today`, or
 `of.<field>` (`record.<field>` says the same): a date or time field of the record a view is of, so a view of a
-Shipment draws the days from its `starts` to its `ends`. A day after today is left empty: a line stops, a guide goes on.
+Shipment draws the days from its `starts` to its `ends`. An end may be a list, `from = ["of.started", "of.starts"]`: the
+first that the record has set is the day (a Shipment that records the day it really began is drawn from then, and from
+its plan when it does not). A day after today is left empty: a line stops, a guide goes on.
 The guide starts at the total that stood as the window opened (when nothing stood then, at the total of the first day with anything). The badge beside a chart with a `measure` is that measure's total on the last day drawn, in the field's own unit, not a count of records. In a view of one record, a record counts on the days it
 is about that one (it leaves the chart on the day it is moved to another). With `via = "<field>"` (a reference of the
 records' type that points at the viewed type: a record of any type, not only a subject) it counts on the days that field,
 as that version of the record had it, named the viewed record; a record moved from one to another counts for each on
-its own days. A reader who may not read that field is told what they need. The reader sees what they may read: a field
+its own days. `kept = "<field>"` (with `via`) names a list of references on the viewed record that says which records
+left it (a shipment's `returned`): each goes on counting, as it stood when it left, for the rest of the window, so the
+chart reads as things stood when the window ended, not as the move after it left them; a record not in the list counts
+only on its own days. A reader who may not read that field is told what they need. The reader sees what they may read: a field
 or a type they may not read says "needs access to …" in place of a chart, a value withheld is not added up, and a
 record withheld as a whole is left out, the widget saying how many.
 

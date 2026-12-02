@@ -466,3 +466,44 @@ def test_a_history_chart_with_via_is_refused_for_a_field_that_is_no_reference_to
     with pytest.raises(DefinitionError) as exc:
         viewmod.parse(src + '"shipment"\n', hub)
     assert any("points at Shipment, not at a wave" in p for p in exc.value.problems), exc.value.problems
+
+
+def test_a_window_end_may_be_several_dates_and_kept_records_go_on_counting_as_they_stood_when_they_left(hub):
+    """A window's end that lists dates reads the first the record has set; with ``kept``, a record the viewed one lists
+    as having left it counts on, as it stood when it left, for the rest of the window (not as it changes after)."""
+    w1, w2 = _waves(hub)
+    amara = M(hub, "dr-amara")
+    a = next(f"Parcel/{p['id']}" for p in hub.search_records(amara, "Parcel", limit=None) if p["name"] == "A")
+    _type(hub, WAVE + '[[field]]\nname = "began"\ntype = "date"\n[[field]]\nname = "left"\ntype = "reference"\n'
+                      'target = ["Parcel"]\nlist = true\nrel = "left"\n', "Wave")
+    src = ('id = "wave-flow"\ntitle = "Flow"\nof = "Wave"\n\n[[widget]]\nkind = "history"\ntype = "Parcel"\nvia = "wave"\n'
+           'measure = "sum(weight)"\nwindow = { from = ["of.began", "of.starts"], to = "of.ends" }\n')
+
+    def show(extra=""):
+        v = viewmod.parse(src + extra, hub)
+        assert hub.check_view(v) == []
+        return viewmod.compute(hub, amara, v, viewmod.context(hub, amara, v, w1))[0]
+    # no day recorded as the start: the planned one; the parcels as the plain chart has them
+    assert show()["history"]["days"] == ["2026-03-02", "2026-03-03", "2026-03-04"]
+    assert show()["history"]["series"][0]["values"] == [8, 5, 0]
+    hub.update_record(amara, w1, {"began": "2026-03-03"})  # it really began a day later: the window opens then
+    assert show()["history"]["days"] == ["2026-03-03", "2026-03-04"]
+    # A left for the second wave on the 3rd; the first wave lists it as left, so it counts on as it stood (3)
+    hub.update_record(amara, w1, {"left": [{"reference": a}]})
+    hub.update_record(amara, a, {"weight": 100})  # changed after it left: the first wave's chart does not move
+    _on(hub, a, 4)
+    assert show()["history"]["series"][0]["values"] == [5, 0]  # without kept: B's 5, then none
+    assert show('kept = "left"\n')["history"]["series"][0]["values"] == [8, 3]
+    assert show('kept = "left"\n')["measured"] == "3"
+
+
+def test_kept_is_refused_without_via_and_for_a_field_that_is_no_list_of_references(hub):
+    _waves(hub)
+    base = {"kind": "history", "type": "Parcel", "window": {"from": "of.starts", "to": "of.ends"}}
+    assert _problems(hub, view_of="Wave", kept="left", **base) == [
+        "widget 1: kept goes with via: it keeps counting the records that left the one the view is of"]
+    assert _problems(hub, view_of="Wave", kept="starts", via="wave", **base) == [
+        "widget 1: kept: Starts is date; it is a list of references on the record the view is of"]
+    assert _widget(kind="table", type="Parcel", kept="left")[1] == ["widget 1: kept is for a history chart"]
+    assert _problems(hub, view_of="Wave", window={"from": ["of.starts", 7], "to": "of.ends"}, kind="history",
+                     type="Parcel")[0].startswith("widget 1: window.from is a day")

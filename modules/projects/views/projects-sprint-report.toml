@@ -3,7 +3,8 @@ title = "Sprint report"
 summary = "How the sprint went: the points left each day against a straight line to zero, and the summary."
 of = "Sprint"
 
-# the days are the sprint's own, from its start to its end; a sprint with no dates says it needs them
+# the days are the sprint's own, from the day it was started (else its planned start) to its end; a sprint with no dates
+# says it needs them. What was carried over when it was completed still counts as left on the days after (kept)
 [[widget]]
 kind = "history"
 title = "Burndown: points left"
@@ -11,7 +12,8 @@ type = "Issue"
 via = "sprint"
 where = "record.status != 'done' and record.status != 'wont-do'"
 measure = "sum(points)"
-window = { from = "of.starts", to = "of.ends" }
+window = { from = ["of.started", "of.starts"], to = "of.ends" }
+kept = "carried"
 guide = true
 grid = { x = 0, y = 0, w = 12, h = 1 }
 
@@ -22,7 +24,8 @@ type = "Issue"
 via = "sprint"
 group_by = "status"
 stack = true
-window = { from = "of.starts", to = "of.ends" }
+window = { from = ["of.started", "of.starts"], to = "of.ends" }
+kept = "carried"
 grid = { x = 0, y = 1, w = 12, h = 1 }
 
 [[widget]]

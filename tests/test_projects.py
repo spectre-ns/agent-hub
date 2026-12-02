@@ -525,7 +525,9 @@ def test_the_demo_has_a_past_a_completed_sprint_and_one_part_way_that_the_report
     h = one["history"]
     assert h["days"][0] == (day - timedelta(days=21)).isoformat() and h["days"][-1] == (day - timedelta(days=8)).isoformat()
     left = h["series"][0]["values"]
-    assert left[0] == 13 and left[-1] == 0 and left == sorted(left, reverse=True) and len(set(left)) > 4
+    # what was left when it ended: Saved carts (3 points) went on to Sprint 2 and still counts as left here
+    assert left[0] == 13 and left[-1] == 3 and left == sorted(left, reverse=True) and len(set(left)) > 4
+    assert one["measured"] == "3"
     assert h["guide"]["values"][0] == 13 and h["guide"]["values"][-1] == 0  # from its scope down to zero
     h2 = two["history"]
     assert h2["guide"]["values"][0] == 13 and h2["guide"]["values"][-1] == 0
@@ -1983,3 +1985,78 @@ def test_the_status_picker_asks_the_database_by_index_and_only_about_what_the_re
     monkeypatch.setattr(firm, "may_read", lambda member, rtype: False)
     assert viewmod.list_states(firm, rt, pat) == ["todo", "in-progress", "done", "wont-do"]
     assert seen == []
+
+
+def _report(h, who, ref, title):
+    r = h.view("projects-sprint-report")
+    return next(w for w in viewmod.compute(h, who, r, viewmod.context(h, who, r, ref)) if w["title"].startswith(title))
+
+
+def test_a_completed_sprint_s_report_shows_what_was_left_when_it_ended_not_what_the_move_took_away(firm):
+    """Completing a sprint moves its unfinished issues on, but its report still counts them as left (5 points, 4 issues
+    here) from the day they went: what it carried over, as it stood then. Its velocity counts only the points done."""
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web = project(firm, lee, "WEB")
+    day = firm.engine.now().date()
+    stamp = lambda n: (day - timedelta(days=n)).isoformat()  # noqa: E731
+    with firm.as_of(4, "09:00"):
+        one = sprint(firm, lee, web, "Sprint 1", starts=stamp(3), ends=stamp(-2))
+        two = sprint(firm, lee, web, "Sprint 2", starts=stamp(-3), ends=stamp(-9))
+        a = issue(firm, lee, web, "Done", sprint={"reference": one}, assignee="kim", points=3)
+        issue(firm, lee, web, "Open one", sprint={"reference": one}, points=2)
+        issue(firm, lee, web, "Open two", sprint={"reference": one}, points=1)
+        d = issue(firm, lee, web, "Open three", sprint={"reference": one}, assignee="kim", points=2)
+        issue(firm, lee, web, "Open four", sprint={"reference": one}, points=0)
+    with firm.as_of(3, "10:00"):
+        sprint_work(firm, lee, one, "start", "started")
+    with firm.as_of(2, "10:00"):
+        do(firm, kim, a, "begin", "started")
+        do(firm, kim, a, "work", "finished", note="Done")
+    with firm.as_of(1, "10:00"):  # completed a day early, while four issues were open: they go on to Sprint 2
+        sprint_work(firm, lee, one, "complete", "completed", carry_to=two)
+    assert firm.read_record(lee, one)["carried"] and firm.read_record(lee, a)["sprint"]["reference"] == one
+    # then they move on in Sprint 2: Sprint 1's report does not follow them
+    do(firm, kim, d, "begin", "started")
+    do(firm, kim, d, "work", "finished", note="Done in Sprint 2")
+    burn = _report(firm, lee, one, "Burndown")
+    h = burn["history"]
+    assert h["days"][0] == stamp(3) and h["days"][-1] == stamp(-2)
+    # 8 points open to begin with, 5 once Done is finished (its 3 points), and still 5 after the sprint was completed
+    # and Open three was finished in Sprint 2 (not 0, as it read before)
+    assert h["series"][0]["values"][: h["drawn"]] == [8, 5, 5, 5] and h["drawn"] == 4
+    assert burn["measured"] == "5" and burn["total"] == 4  # the badge adds up 5 points, of 4 issues still left
+    status = _report(firm, lee, one, "Issues by status")["history"]
+    last = {s["name"]: s["values"][status["drawn"] - 1] for s in status["series"]}
+    assert last == {"Done": 1, "To do": 4}  # 5 issues as they stood: one done, four left (not 1 of 1)
+    # velocity: only the points done
+    velocity = next(w for w in viewmod.compute(firm, lee, firm.view("projects-reports")) if w["kind"] == "chart")
+    assert velocity["counts"]["Sprint 1"] == 3
+
+
+def test_a_sprint_started_early_or_late_is_reported_from_the_day_it_was_started(firm):
+    """A sprint's window opens on the day it was started (``Started on``, written when the lead starts it), not on the
+    day it was planned to start: one started a week early shows its days from now, not "has not begun"; one
+    started late is read from then; one that records no start day is read from its plan."""
+    lee = firm.member("lee")
+    web, ops = project(firm, lee, "WEB"), project(firm, lee, "OPS")
+    day = firm.engine.now().date()
+    early = sprint(firm, lee, web, "Sprint 3", starts=(day + timedelta(days=7)).isoformat(),
+                   ends=(day + timedelta(days=20)).isoformat())
+    issue(firm, lee, web, "Saved carts", sprint={"reference": early}, points=3)
+    assert "started" not in firm.read_record(lee, early) or not firm.read_record(lee, early)["started"]
+    before = _report(firm, lee, early, "Burndown")
+    assert before["note"] == f"the window has not begun: it starts on {(day + timedelta(days=7)).isoformat()}"
+    sprint_work(firm, lee, early, "start", "started")
+    assert firm.read_record(lee, early)["started"] == day.isoformat()  # the day it moved to active
+    burn = _report(firm, lee, early, "Burndown")
+    assert burn["note"] is None and burn["history"]["days"][0] == day.isoformat()
+    assert burn["history"]["days"][-1] == (day + timedelta(days=20)).isoformat() and burn["measured"] == "3"
+    # started late: planned five days ago, started today: the days before are not drawn
+    with firm.as_of(5, "09:00"):
+        late = sprint(firm, lee, ops, "Sprint 1", starts=(day - timedelta(days=5)).isoformat(),
+                      ends=(day + timedelta(days=5)).isoformat())
+    sprint_work(firm, lee, late, "start", "started")
+    assert _report(firm, lee, late, "Burndown")["history"]["days"][0] == day.isoformat()
+    # one that records no start day (made before the field) is drawn from its planned start
+    legacy = sprint(firm, lee, ops, "Sprint 0", starts=(day - timedelta(days=2)).isoformat(), ends=day.isoformat())
+    assert _report(firm, lee, legacy, "Burndown")["history"]["days"][0] == (day - timedelta(days=2)).isoformat()

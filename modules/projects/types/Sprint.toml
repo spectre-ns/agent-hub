@@ -45,6 +45,14 @@ name = "ends"
 label = "Ends"
 type = "date"
 
+# the day it was actually started (written by the workflow's start): a sprint started early or late is reported from
+# then, and from its planned start when it records none
+[[field]]
+name = "started"
+label = "Started on"
+type = "date"
+by = "workflow"
+
 # written by projects-sprint-summary once the lead has read and changed what the agent drafted
 [[field]]
 name = "summary"
