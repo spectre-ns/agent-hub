@@ -3146,6 +3146,10 @@ def test_a_records_activity_block_is_fetched_alone_with_an_etag_and_refused_as_i
     from test_record_page import _called_back
     ref, run = _called_back(hub)
     tok = token(hub, "dr-amara")
+    fu = follow_up_run(hub, run)
+    assert "data-live" not in _get_with(server, f"/records/{ref}/activity", tok)[2]  # only waiting for a nurse
+    step = next(iter(fu["steps"]))  # the follow-up goes on by itself: a job of its is in the queue
+    hub.db.runs.update({"_id": fu["id"]}, {"$set": {f"steps.{step}.state": "queued"}})
     code, head, frag = _get_with(server, f"/records/{ref}/activity", tok)
     assert code == 200 and frag.startswith('<section id="activity" class="rw-activity"') and "data-live" in frag
     page = call(server, "GET", f"/records/{ref}", tok)[1]
@@ -3154,7 +3158,6 @@ def test_a_records_activity_block_is_fetched_alone_with_an_etag_and_refused_as_i
     assert tag and tag.startswith('"')
     code, h304, body = _get_with(server, f"/records/{ref}/activity", tok, {"If-None-Match": tag})
     assert code == 304 and body == "" and h304.get("ETag") == tag
-    fu = follow_up_run(hub, run)
     hub.db.runs.update({"_id": fu["id"]}, {"$set": {"status": "completed"}})
     code, head2, frag2 = _get_with(server, f"/records/{ref}/activity", tok, {"If-None-Match": tag})
     assert code == 200 and head2.get("ETag") != tag and "data-live" not in frag2

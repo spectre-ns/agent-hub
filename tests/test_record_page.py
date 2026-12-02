@@ -511,12 +511,12 @@ def _block(page: str) -> str:
     return page.split('<section id="activity"', 1)[1].split("</section>", 1)[0]
 
 
-def test_a_closed_result_shows_what_its_last_move_set_going_and_keeps_it_live_while_the_follow_up_is_open(
+def test_a_closed_result_shows_what_its_last_move_set_going_and_the_follow_up_as_it_is_now(
         hub, server):
     """The block in the work section: after "Call the patient", every automation on that edge with its outcome and
     the follow-up Task as it is now (its link, its state, who holds it), and nothing of the edges not taken. The
-    result is closed, yet the section is there while the Task is open, live (``data-live``) with a Refresh link;
-    once the Task is finished it is settled: no ``data-live``, no Refresh."""
+    result is closed, yet the section is there while the Task is open. A Task only waiting for a person is theirs to
+    move on, not something the move is still doing: settled, no ``data-live``, no Refresh, before and after."""
     from test_web import addr
     ref, run = _called_back(hub)
     fu = follow_up_run(hub, run)
@@ -535,8 +535,9 @@ def test_a_closed_result_shows_what_its_last_move_set_going_and_keeps_it_live_wh
         assert gone not in said, gone  # skipped by its own when, or on an edge not taken
     assert f'href="{addr(hub, fu["record"])}"' in block  # the Task, linked to its own page
     assert "1 record started" in said
-    assert 'data-live="/records/' + ref + '/activity"' in block and ">Refresh</a>" in block
-    assert "<details class=\"ra-fold\" open>" in block  # still going on: open
+    # the Task waits for a nurse: theirs to do, nothing of this move is going on, so no notice and no Refresh
+    assert "data-live" not in block and "Refresh" not in block and "still going on" not in block
+    assert "<details class=\"ra-fold\" open>" in block  # the record's own move, just made: open
     assert not re.search(r'href="/runs/', block)
     hub.db.runs.update({"_id": fu["id"]}, {"$set": {"status": "completed"}})  # the call made and the Task done
     block = _block(call(server, "GET", f"/records/{ref}", tok)[1])

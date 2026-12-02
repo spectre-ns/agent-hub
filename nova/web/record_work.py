@@ -260,8 +260,13 @@ class RecordWork:
         data_live = f' data-live="{e(self.activity_url(ref))}"' if not settled else ""
         if any(r.get("state") in ("queued", "running") for r in ran):
             data_live += " data-busy"  # a job in the queue or under way: the script asks again sooner
-        # still going, just done, or a message it sent refused or not delivered: open, so the outcome is seen
-        opened = " open" if not settled or recent or any(r.get("message") in self.MESSAGE_BAD for r in ran) else ""
+        # still going, or a message it sent refused or not delivered: open, so the outcome is seen; just done, open
+        # too, but work about the record, not its own (a draft, a triage), folds to its one line once it is done
+        rt = hub.record_type(ref.split("/", 1)[0])
+        lead_run = hub.db.runs.get(lead["run"]) if lead.get("run") else None
+        helper = bool(rt is not None and lead_run and lead_run.get("workflow_id") not in hub.own_workflows(rt))
+        opened = " open" if not settled or (recent and not helper) \
+            or any(r.get("message") in self.MESSAGE_BAD for r in ran) else ""
         summary = ran_summary(ran)
         if lead.get("set_off"):
             summary = "Moved on by itself" + (f", {summary}" if ran else "")
