@@ -463,7 +463,7 @@ def via_rows(hub, member, w: dict, ctx: dict | None) -> tuple[list[dict], str | 
     if hidden:
         return [], f"needs access to {hidden.get('data_class')} records"
     got = hub.records.read_many(via_ids(hub, rt, f, refs))
-    return hub.redact_all(member, [r for r in got.values() if r and _names(r, f, refs)]), None
+    return hub.reachable(hub.redact_all(member, [r for r in got.values() if r and _names(r, f, refs)])), None
 
 
 def subtree_via(hub, w: dict) -> bool:
@@ -513,7 +513,7 @@ def subtree_rows(hub, member, w: dict, ctx: dict | None) -> tuple[list[dict], st
                         found.append(x["from_ref"])
         frontier = below
     got = hub.records.read_many(found[:cap])
-    return hub.redact_all(member, [got[r] for r in found[:cap] if got.get(r)]), None
+    return hub.reachable(hub.redact_all(member, [got[r] for r in found[:cap] if got.get(r)])), None
 
 
 # ============================================================================================ the pipeline
@@ -653,11 +653,15 @@ class Pipeline:
         self.coll = hub.db.records.c.name
         kin = hub.family(rt.id)
         first: dict = {"type": kin[0] if len(kin) == 1 else {"$in": kin}}
+        # what the member may reach under scopes: in the first match, so a record out of reach is never counted, and
+        # (below) in each reference followed, so one out of reach reads as a value they need access to
+        self.reach_cond = hub.reach_filter(member, kin)
+        self.hop_reach = hub.reach_filter(member, None)
         if via:  # a view of one record: the records whose field ``via`` names it (the links index says which)
             first["_id"] = {"$in": via_ids(hub, rt, via, about or [])}
         elif about:  # ... or the records about it, by its reference under any type it is
             first["subject"] = {"$in": list(about)}
-        self.stages: list[dict] = [{"$match": first}]
+        self.stages: list[dict] = [{"$match": {"$and": [first, self.reach_cond]} if self.reach_cond else first}]
         if via:  # the field is read, to be sure of what a rel shared by two fields of a type says
             held = _walk("$data", via["path"].removesuffix(".*"))
             named = {"$in": [_ref("$$v"), {"$literal": list(about or [])}]}
@@ -720,7 +724,8 @@ class Pipeline:
             (self.after if row else self.stages).extend([
                 {"$set": {f"r{i}": ref}},
                 {"$lookup": {"from": self.coll, "localField": f"r{i}", "foreignField": "_id",
-                             "pipeline": [{"$project": {"type": 1, "subject": 1, "data": 1}}], "as": f"h{i}"}},
+                             "pipeline": [*([{"$match": self.hop_reach}] if self.hop_reach else []),
+                                          {"$project": {"type": 1, "subject": 1, "data": 1}}], "as": f"h{i}"}},
                 {"$set": {f"h{i}": {"$arrayElemAt": [f"$h{i}", 0]}}}])
             self.hops[f["path"]] = i
         return self.hops[f["path"]]

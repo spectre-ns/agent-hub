@@ -10,6 +10,9 @@ order = 20
 title = "{name}"
 summary = "A part of a project that its issues are sorted by."
 
+[access]
+scope = "project"   # seen only by the members of its project, when the project is private
+
 [[field]]
 name = "project"
 label = "Project"

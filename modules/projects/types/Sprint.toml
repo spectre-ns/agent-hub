@@ -15,6 +15,9 @@ title = "{name}"
 summary = "A sprint of a project: its goal and dates, started and completed by the project lead."
 workflow = { id = "projects-sprint", when = "record.status in ['planned', 'active']" }
 
+[access]
+scope = "project"   # seen only by the members of its project, when the project is private
+
 [[field]]
 name = "project"
 label = "Project"

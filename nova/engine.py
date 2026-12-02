@@ -34,6 +34,7 @@ from . import clock
 from . import expr
 from . import schema
 from . import visibility
+from .visibility import kept_by_reach
 from . import workflows as wfmod
 from .states import ARRIVE, FAILED
 from .db import utcnow
@@ -99,12 +100,15 @@ def act_message_send(engine, run, step, params, actor):
     # a message to a role about a file whose directive keeps it from some who hold the role: each holder gets their
     # own, and those it is kept from are told only that there is one, and to open it on the hub
     raw_subject = str((step.params or {}).get("subject", "")) if step else ""
-    neutral_subject = subject if "{{" not in raw_subject else "A message about a restricted file"
+    quoted = "{{" in raw_subject
+    neutral_subject = subject if not quoted else "A message about a restricted file"
+    neutral_scope = subject if not quoted else "A message about a record you may not open here"
     base = {(hub.pack.practice if hub.pack else {}).get("message_class") or "messages"}
     ids = []
     for m, kept in split:
         if kept:
-            ids.append(put(f"member:{m['id']}", neutral_subject, NEUTRAL_BODY, base))
+            ids.append(put(f"member:{m['id']}", neutral_scope if kept == "reach" else neutral_subject,
+                           NEUTRAL_SCOPE_BODY if kept == "reach" else NEUTRAL_BODY, base))
         else:
             ids.append(put(f"member:{m['id']}", subject, body, classes, files))
     return {"message_id": ids[0] if ids else None, "message_ids": ids, "to": to}
@@ -112,18 +116,36 @@ def act_message_send(engine, run, step, params, actor):
 
 NEUTRAL_BODY = ("A message for you about someone whose file is restricted at their request. It is not sent here: "
                 "open it in Nova.")
+NEUTRAL_SCOPE_BODY = ("A message for you about a record you are not a member of the scope of. It is not sent here: "
+                      "open it in Nova.")
 
 
 def _split_for_directive(hub, run, to: str):
-    """For a message to ``role:<id>`` about a file with a subject's directive that keeps it from some of the role's
-    holders: [(holder, kept_from_them)], one per person on duty who holds it. None when nothing needs splitting."""
-    if not to.startswith("role:") or not run.get("record"):
+    """For a message to ``role:<id>`` about a file that some of the role's holders are kept from, by a subject's
+    directive or because the record is out of their reach (a scope they are not a member of): [(holder, kept)], one
+    per person on duty who holds it, ``kept`` being None, ``"directive"`` or ``"reach"``. A message to one
+    ``member:<id>`` is the same, for that one. None when nothing needs splitting."""
+    if not to.startswith(("role:", "member:")) or not run.get("record"):
         return None
     subject = hub.restrictions.subject_of_ref(run["record"])
-    if not subject or not hub.restrictions.of_subject(subject):
+    directive = bool(subject and hub.restrictions.of_subject(subject))
+    if not directive and not hub.scoped_types():
         return None
-    holders = hub.active_holders(to.split(":", 1)[1])
-    marks = [(m, hub.restrictions.withholds_from(m, subject, reaching=True)) for m in holders]
+    ref = run["record"]
+    marks = []
+    if to.startswith("member:"):  # one person, named: out of reach, it goes out as a neutral notice, as a holder's does
+        from .hub import NotFound
+        try:
+            holders = [hub.member(to.split(":", 1)[1])]
+        except NotFound:
+            return None
+    else:
+        holders = hub.active_holders(to.split(":", 1)[1])
+    for m in holders:
+        if kept_by_reach(hub, m, ref):
+            marks.append((m, "reach"))
+        else:
+            marks.append((m, "directive" if directive and hub.kept_from(m, ref, reaching=True) else None))
     if not any(k for _, k in marks):
         return None
     return marks
@@ -668,9 +690,12 @@ class Engine:
         return _plain(row)
 
     def runs(self, *, record: str | None = None, mentions: str | None = None, status: str | None = None,
-             limit: int = 100) -> list[dict]:
+             limit: int = 100, member: dict | None = None) -> list[dict]:
         """``record``: runs about that record. ``mentions``: runs about it or that carry it in their inputs or data
-        (a lab-result review is about the patient, and its input is the result)."""
+        (a lab-result review is about the patient, and its input is the result). ``member``: leave out the runs about a
+        record out of that member's reach under scopes (the one place a list of runs is limited by reach; the
+        newest ``limit`` of what they reach are returned). Without it nothing is left out: the hub's own automation
+        asks of all of them."""
         flt: dict = {}
         if record:
             flt["record"] = record
@@ -679,7 +704,27 @@ class Engine:
         order = [("created_at", -1)]
         if mentions:  # about it, or carrying it anywhere in its data: a run keeps the records it carries in ``refs``
             flt["refs"] = mentions
-        return [_plain(r) for r in self.hub.db.runs.find(flt, sort=order, limit=limit)]
+        reach = self.hub.reach(member) if member is not None else None
+        if reach is None or reach.sees_all:
+            return [_plain(r) for r in self.hub.db.runs.find(flt, sort=order, limit=limit)]
+        out: list[dict] = []
+        seen: dict[str, bool] = {}
+        chunk, skip = max(limit, 100), 0
+        while len(out) < limit:  # a page at a time, so what is left out does not shorten the answer
+            rows = self.hub.db.runs.find(flt, sort=order, limit=chunk, skip=skip)
+            for r in rows:
+                ref = r.get("record")
+                if ref and ref not in seen:
+                    seen[ref] = bool(reach.keeps_from(ref))
+                if ref and seen[ref]:
+                    continue
+                out.append(_plain(r))
+                if len(out) >= limit:
+                    break
+            if len(rows) < chunk:
+                break
+            skip += chunk
+        return out
 
     def _save(self, run: dict) -> None:
         # the people chosen, in the transition being made, for this run's work: kept on the run until that work
@@ -696,12 +741,14 @@ class Engine:
         return {"id": f"workflow:{run['workflow_id']}@v{run['version']}", "kind": "automation", "name": run["title"],
                 "status": "active"}
 
-    def _check_references(self, wf, record: str | None, values: dict) -> list[str]:
+    def _check_references(self, wf, record: str | None, values: dict, actor: dict | None = None) -> list[str]:
         """A record named on the start form exists, is of a type the input takes, and (for a workflow about a
         record, unless ``of_record = false``) is about that same record: a lab review never files another
         patient's result, a note never lands on another patient's visit. Checked before anything runs, so a
-        wrong reference never stops a signed decision halfway."""
+        wrong reference never stops a signed decision halfway. For ``actor`` (None: automation, which reaches all) a
+        record out of their reach is answered as one that is not there: the form says nothing of which ids exist."""
         hub, bad = self.hub, []
+        reach = hub.reach(actor) if actor else None
         about = None
         if record:
             rec = hub.records.read(*record.split("/", 1))
@@ -718,7 +765,7 @@ class Engine:
                     bad.append(f"{f['label']}: {val} is not a {' or '.join(allowed)}")
                     continue
             rec = hub.records.read(rtype, rid) if hub.record_type(rtype) else None
-            if not rec:
+            if not rec or (reach and reach.keeps_from(rec)):
                 bad.append(f"{f['label']}: there is no {val}")
                 continue
             if record and f.get("of_record", True) and hub.subject_of(rec) != about:
@@ -766,9 +813,13 @@ class Engine:
                         return walking[0]
             elif not record or not hub.is_a(record.split("/")[0], wf.record):
                 raise Invalid(f"{wf.title} is about a {wf.record}; say which one")
-            got = hub.records.read(*(record or subject).split("/", 1))
+            at = record or subject
+            # a run is started only on a record the starter reaches (as ``read_record`` refuses it), and one that is
+            # not there is refused the same where it falls under a scope: the call says nothing of which ids exist
+            got = hub.records.read(*at.split("/", 1)) if via_automation \
+                else hub.reached_record(actor, at, f"start work on this {hub._label_of(at.split('/')[0])}")
             if not got:
-                raise Invalid(f"there is no {record or subject}")
+                raise Invalid(f"there is no {at}")
             if record:
                 subject = hub.subject_of(got)
         given = dict(inputs or {})
@@ -785,7 +836,7 @@ class Engine:
             values = coerce([{**f, "required": False} for f in wf.inputs] if on_create else wf.inputs, given)
         except FieldError as exc:
             raise Invalid("the start form has problems", exc.problems) from None
-        bad = self._check_references(wf, record or subject, values)
+        bad = self._check_references(wf, record or subject, values, None if via_automation else actor)
         if bad:
             raise Invalid("the start form has problems", bad)
         run_id = _new_id("run")
@@ -2108,7 +2159,8 @@ class Engine:
         out, seen = [], set()
 
         def need(wid, wtitle, s, same=False):
-            n = self.assignable(wid, wtitle, s, **({"run": run, "mover": actor, "doing": step.id} if same else {}))
+            n = self.assignable(wid, wtitle, s, about=run.get("record"),
+                                **({"run": run, "mover": actor, "doing": step.id} if same else {}))
             if n and n["key"] not in seen:
                 seen.add(n["key"])
                 out.append(n)
@@ -2132,18 +2184,27 @@ class Engine:
         return out
 
     def assignable(self, wid: str, wtitle: str, s, *, run: dict | None = None, mover: dict | None = None,
-                   doing: str | None = None, rec: dict | None = None) -> dict | None:
+                   doing: str | None = None, rec: dict | None = None, about: str | None = None) -> dict | None:
         """People's work at step ``s`` of workflow ``wid`` as one to be given to a person where it is set going (see
         ``assignments_needed``), else None. ``people`` are those who hold its role; in ``run`` (the work it is set
         going in), only those its ``not_by`` does not keep off it (``not_by_bar``: ``mover`` finishing ``doing`` has
         done it; ``rec``, the record as the move leaves it), the others ``barred`` (``{"id", "name", "why"}``), so
-        no one is given work they could not take. None when no one is left: it waits for its role, and says so."""
+        no one is given work they could not take. Nor is anyone out of reach of the record the work is about (``about``,
+        else the run's): they are left out of ``people`` and not named, and kept in ``unreached`` so that a person
+        named by hand is refused in words (``pick_problems``). None when no one is left: it waits for its role, and
+        says so."""
         if s.kind not in ("task", "gate") or not s.role or s.assign_to or s.for_each:
             return None
         holders = self.hub.active_holders(s.role)
         if not holders or (s.agents_may and any(m["kind"] != "person" for m in holders)):
             return None
-        people, barred = [m for m in holders if m["kind"] == "person"], []
+        people, barred, unreached = [m for m in holders if m["kind"] == "person"], [], []
+        about = about or (run or {}).get("record")
+        if about and self.hub.scoped_types():
+            unreached = [{"id": m["id"], "name": m["name"], "word": visibility.scope_word(self.hub, m, about)}
+                         for m in people if kept_by_reach(self.hub, m, about)]
+            gone = {u["id"] for u in unreached}
+            people = [m for m in people if m["id"] not in gone]
         if run is not None and s.not_by:
             kept = []
             for m in people:
@@ -2156,7 +2217,7 @@ class Engine:
         if not people:
             return None
         return {"key": f"{wid}/{s.id}", "title": s.title, "workflow": wtitle, "role": s.role, "people": people,
-                "barred": barred}
+                "barred": barred, "unreached": unreached}
 
     def holding(self, picks: dict):
         """While a transition is made: ``picks`` (checked) are who its new work goes to (``_route``)."""
@@ -2190,6 +2251,11 @@ class Engine:
             kept = next((b for b in n.get("barred") or [] if b["id"] == who), None)
             if kept:  # the engine would not let them take it: given it, it would wait on them for ever
                 problems.append(f"“{n['title']}” may not go to {kept['name']}: {kept['why']}")
+                continue
+            gone = next((u for u in n.get("unreached") or [] if u["id"] == who), None)
+            if gone:  # in the role, but out of the scope the work is about: not offered, and refused if typed
+                problems.append(f"“{n['title']}”: {gone['name']} is not a member of this {gone['word'] or 'scope'}, "
+                                f"so cannot be given this work")
                 continue
             if who not in {m["id"] for m in n["people"]}:
                 problems.append(f"“{n['title']}” is done by someone who holds {n['role']}: {who} does not")
@@ -2586,9 +2652,11 @@ class Engine:
                     or (step.role and m["kind"] == "agent"
                         and self._agent_fits(m, step, self._agent_capability(step) or ""))):
                 assignee = m["id"]
+                if run.get("record") and kept_by_reach(self.hub, m, run["record"]):
+                    assignee = None  # out of the scope the work is about: it waits for its role instead
         role, persons_only = step.role, bool(step.persons_only) or not step.role
-        if run.get("record") and step.role and self.hub.restrictions.of_subject(
-                self.hub.restrictions.subject_of_ref(run["record"]) or ""):
+        if run.get("record") and step.role and (self.hub.scoped_types() or self.hub.restrictions.of_subject(
+                self.hub.restrictions.subject_of_ref(run["record"]) or "")):
             role, persons_only, assignee = self._directive_route(run, step, assignee)
         return {"role": role, "assignee": assignee, "persons_only": int(persons_only), "due_at": due_at,
                 "priority": step.priority}
@@ -2933,10 +3001,10 @@ class Engine:
         rows.sort(key=_queue_key)
         return rows
 
-    def eligibility(self, member: dict, item: dict) -> tuple[bool, str]:
+    def eligibility(self, member: dict, item: dict, reach=None) -> tuple[bool, str]:
         """Whether this member may take this item, and if not, why (in words a person can act on): the first of
-        ``_refusals``."""
-        for why in self._refusals(member, item):
+        ``_refusals``. ``reach``: the member's Reach, built once by a caller that asks of many items in one pass."""
+        for why in self._refusals(member, item, reach=reach):
             return False, why
         return True, ""
 
@@ -2978,10 +3046,12 @@ class Engine:
                         f"whoever did '{title}' does not also do this")
         return None
 
-    def _refusals(self, member: dict, item: dict, *, you: bool = False):
+    def _refusals(self, member: dict, item: dict, *, you: bool = False, reach=None):
         """Each reason this member may not take this item, in the order ``eligibility`` judges them. ``you``: the
-        reasons a person's own history gives (``not_by``) said to them, and only the first of those."""
+        reasons a person's own history gives (``not_by``) said to them, and only the first of those. ``reach``: the
+        member's Reach, one for all the questions this asks about the run's record (and for a caller's many items)."""
         hub = self.hub
+        reach = reach or hub.reach(member)
         if member.get("status") != "active":
             yield f"{member['name']} is not active"
             return
@@ -3039,8 +3109,15 @@ class Engine:
                 for dc in sorted(step_classes(wf, wf.step(ref))):
                     if not hub.can(member, "reader", f"data_class:{dc}"):
                         yield f"it reads '{wf.step(ref).title}', which holds {dc} data"
-        if (not is_agent and run["record"]
-                and hub.restrictions.withholds_from(member, run["record"], reaching=True)):
+        out_of_reach = bool(run["record"]) and kept_by_reach(hub, member, run["record"], reach)
+        if out_of_reach:
+            # work about a record under a scope the member is not in: no exception for whom it is assigned to (a
+            # member removed from the scope does not keep reading its records through work they were given)
+            word = visibility.scope_word(hub, member, run["record"], reach) or "scope"
+            yield (f"{member['name']} is not a member of this {word}" if is_agent
+                   else f"you are not a member of this {word}")
+        if (not is_agent and run["record"] and not out_of_reach
+                and hub.kept_from(member, run["record"], reaching=True, reach=reach)):
             # the work shows the file's content: a member a directive keeps from it takes it only in an emergency
             yield (f"what it is about is withheld from you at the {hub.subject_word()}'s request: use "
                    f"emergency access on the file first, or leave it to someone the directive allows")
@@ -3048,7 +3125,7 @@ class Engine:
             if member["kind"] == "service":
                 yield "services do not take work items"
                 return
-            if run["record"] and hub.restrictions.withholds_from(member, run["record"], reaching=True):
+            if run["record"] and not out_of_reach and hub.kept_from(member, run["record"], reaching=True, reach=reach):
                 # the subject's directive gives an agent nothing of what it withholds: the work's inputs copy it
                 yield (f"what it is about is withheld from agents at the {hub.subject_word()}'s request: "
                        f"a person must do this")
@@ -3145,31 +3222,51 @@ class Engine:
         return [s.split(":", 1)[1] for (_, _, s) in self.hub.authz.read(obj=f"role:{role}", relation="assignee")]
 
     def inbox(self, member: dict, *, include_ineligible: bool = False) -> list[dict]:
-        """Open items this member may take or is working on (and, optionally, role items it may not take, with why)."""
+        """Open items this member may take or is working on (and, optionally, role items it may not take, with why).
+        Work about a record out of their reach is not listed (a list says nothing of what it hides), unless it is
+        theirs, assigned or claimed: that is listed, with the reason they may not take it."""
         rows = self._open_items()
         out = []
+        reach = self.hub.reach(member)  # one for the whole list: what it reads of the scopes is read once
         for r in rows:
             item = self.item(r["id"])
             if item["kind"] != "notice" and not item["assignee"] and item["role"] not in member["roles"]:
                 continue
-            ok, why = self.eligibility(member, item)
+            run = self.run(item["run_id"])
+            if run["record"] and kept_by_reach(self.hub, member, run["record"], reach) and not (
+                    item["kind"] in ("task", "gate") and member["id"] in (item["assignee"], item.get("claimed_by"))):
+                continue  # about a record out of reach: not listed, but for work of theirs it holds them off from
+            ok, why = self.eligibility(member, item, reach)
             if ok or include_ineligible:
                 if item["kind"] == "notice" and not ok:
                     continue
-                run = self.run(item["run_id"])
-                item.update(eligible=ok, reason=why, run_title=self.hub.run_title(member, run), record=run["record"])
+                item.update(eligible=ok, reason=why, run_title=self.hub.run_title(member, run, reach),
+                            record=run["record"])
                 out.append(item)
         return out
 
     def queue(self, member: dict | None = None) -> list[dict]:
-        """Every open item, for the practice board (run titles name the record only for a member who may read it)."""
+        """Every open item, for the practice board (run titles name the record only for a member who may read it; work
+        about a record out of the member's reach is left out)."""
         out = []
+        reach = self.hub.reach(member) if member is not None else None  # one for the whole board
         for r in self._open_items():
             item = self.item(r["id"])
             run = self.run(item["run_id"])
-            item.update(run_title=self.hub.run_title(member, run), record=run["record"])
+            if member is not None and run["record"] and kept_by_reach(self.hub, member, run["record"], reach):
+                continue  # work about a record out of their reach is not on the board they see
+            item.update(run_title=self.hub.run_title(member, run, reach), record=run["record"])
             out.append(item)
         return out
+
+    def require_in_reach(self, member: dict, item: dict) -> None:
+        """Refuse an item about a record in a scope the member is not in, as the item's page refuses it ("this item is
+        not yours to open": no step, no scope type), whatever they asked to do with it (claim, take, pass, finish,
+        release, take over, a move on the board). Nothing for the hub's own automation or work they reach."""
+        from .hub import Denied
+        run = self.run(item["run_id"])
+        if run["record"] and kept_by_reach(self.hub, member, run["record"]):
+            raise Denied("this item is not yours to open")
 
     def _require_eligible(self, member: dict, item: dict) -> None:
         from .hub import Denied
@@ -3177,6 +3274,7 @@ class Engine:
         if not ok:
             self.hub.track.append(member, "item.refused", f"item:{item['id']}", run_id=item["run_id"],
                                   cause=item["cause"], data={"reason": why})
+            self.require_in_reach(member, item)  # out of reach, said without the step or the scope
             raise Denied(f"{member['name']} may not take '{self.what(item)}': {why}")
 
     def claim(self, member: dict, item_id: str) -> dict:
@@ -3351,6 +3449,7 @@ class Engine:
             return self.take_over_from_notice(member, item_id, note)
         with self.hub.db:
             item = self.item(item_id)
+            self.require_in_reach(member, item)
             if to:
                 if not self.may_reassign(member, item):
                     raise Denied(f"{member['name']} may not reassign this: the escalation role or a policy owner does")
@@ -3419,14 +3518,15 @@ class Engine:
         return taken
 
     def _directive_route(self, run: dict, step, assignee: str | None) -> tuple[str, bool, str | None]:
-        """Where work on a file with a subject's directive goes: (role, persons_only, assignee). An agent the
-        directive withholds the file from never gets it (its inputs copy the file), so the item goes to people:
+        """Where work on a file with a subject's directive, or a record under a scope, goes: (role, persons_only,
+        assignee). An agent the directive withholds the file from, or who is not in the record's scope, never gets it
+        (its inputs copy the file), so the item goes to people:
         the step's people_role when a person holds it, else its own role. And when some people who hold the role
         are excluded by the directive and exactly one who holds it is allowed, it is offered to that one first."""
         hub = self.hub
         rec = run["record"]
         role, persons_only = step.role, bool(step.persons_only)
-        if not persons_only and any(m["kind"] != "person" and hub.restrictions.withholds_from(m, rec, reaching=True)
+        if not persons_only and any(m["kind"] != "person" and hub.kept_from(m, rec, reaching=True)
                                     for m in hub.active_holders(step.role)):
             persons_only = True
             people_role = getattr(step, "people_role", None)
@@ -3434,7 +3534,7 @@ class Engine:
                 role = people_role
         if not assignee:
             people = hub.active_holders(role, persons_only=True)
-            allowed = [m for m in people if not hub.restrictions.withholds_from(m, rec, reaching=True)]
+            allowed = [m for m in people if not hub.kept_from(m, rec, reaching=True)]
             if len(allowed) == 1 and len(allowed) < len(people):
                 assignee = allowed[0]["id"]
         return role, persons_only, assignee
@@ -3446,27 +3546,55 @@ class Engine:
         # a run a record's type started (``type:<id>``) or a schedule started has no member as its starter
         starter = self.hub.member(run["started_by"]) if run.get("started_by") and \
             self.hub.db.members.get(run["started_by"]) else None
-        starter = starter if starter and starter["kind"] == "person" and starter["status"] == "active" else None
+        about = run.get("record")
+
+        def reaches(m) -> bool:  # work about a record goes to people in its reach: the rest could not take it
+            return not about or not kept_by_reach(self.hub, m, about)
+        starter = starter if starter and starter["kind"] == "person" and starter["status"] == "active" \
+            and reaches(starter) else None
         first = getattr(step, "people_role", None) or item["role"]
         if item["assignee"]:
             who = self.hub.member(item["assignee"])
-            if who and who["kind"] == "person" and who["status"] == "active":
+            if who and who["kind"] == "person" and who["status"] == "active" and reaches(who):
                 return first, item["assignee"]
         # people_role, then the step's own role, then the practice's escalation role: the first a person holds
         for role in dict.fromkeys(r for r in (first, item["role"], self.hub.practice.get("escalation_role")) if r):
             if starter and role in starter["roles"]:
                 return role, starter["id"]
-            if any(m and m["kind"] == "person" and m["status"] == "active"
+            if any(m and m["kind"] == "person" and m["status"] == "active" and reaches(m)
                    for m in (self.hub.member(x) for x in self._holders(role))):
                 return role, None
         if starter:
             return first, starter["id"]
         return self.hub.practice.get("escalation_role") or first, None  # no person anywhere: the practice's problem
 
-    def release_claims_of(self, mid: str, actor: dict, reason: str) -> list[str]:
+    def release_scope_work(self, mid: str, scope_ref: str, actor: dict, reason: str) -> list[str]:
+        """A member removed from the scope ``scope_ref``: the work they were doing, or was assigned to them, on that
+        scope's records (and on the scope record itself) goes back to its role with ``reason`` as its note, as
+        ``release_claims_of`` does for a member who is gone. Work on anything else is theirs still, and so is work
+        on a record they still reach (an override role keeps it). Done in the transaction of the member-list write
+        (``Hub._scope_members_changed``). The ids released."""
+        hub = self.hub
+        who = hub.db.members.find_one({"_id": mid}, fields=["name", "kind", "status"])
+        if not who:
+            return []
+        member = hub.member(mid)
+
+        def about(row: dict) -> bool:
+            ref = self.run(row["run_id"]).get("record")
+            if not ref or "/" not in str(ref):
+                return False
+            rec = hub.records.read(*str(ref).split("/", 1))
+            under = ref == scope_ref or (rec is not None and hub.reach(member).scope_of(rec) == scope_ref)
+            return under and kept_by_reach(hub, member, ref)
+
+        return self.release_claims_of(mid, actor, reason, only=about, notices=False)
+
+    def release_claims_of(self, mid: str, actor: dict, reason: str, *, only=None, notices: bool = True) -> list[str]:
         """Work a member was doing, or that was theirs alone, goes back to its role, and the role (or whoever covers
         for it) is told: work does not wait unseen on someone who is gone. Their notices are passed on the same way,
-        and approvals of an agent's held work move to someone who may approve it."""
+        and approvals of an agent's held work move to someone who may approve it. ``only``: a test of one row, for
+        the work to release (a member removed from a scope releases the work about its records)."""
         hub = self.hub
         who = hub.db.members.find_one({"_id": mid}, fields=["name"])
         name = who["name"] if who else mid
@@ -3474,6 +3602,8 @@ class Engine:
         rows = hub.db.items.find({"status": {"$in": ["open", "claimed"]}, "kind": {"$in": ["task", "gate"]},
                                   "$or": [{"claimed_by": mid}, {"assignee": mid}]}, sort="n")
         for row in rows:
+            if only is not None and not only(row):
+                continue
             if not row.get("role"):  # one person's own work (assign_to, no role): it stays theirs, and is raised
                 run = self.run(row["run_id"])
                 wf, _ = hub.workflow(run["workflow_id"], run["version"])
@@ -3494,8 +3624,8 @@ class Engine:
                        role=row["role"] if self._staffed(row["role"]) else (step.escalate_to if step else None),
                        cause=seq, priority=row["priority"])
             released.append(row["id"])
-        for row in hub.db.items.find({"status": "open", "kind": {"$in": ["notice", "hold"]}, "assignee": mid},
-                                     sort="n"):
+        for row in (hub.db.items.find({"status": "open", "kind": {"$in": ["notice", "hold"]}, "assignee": mid},
+                                      sort="n") if notices else []):
             self._pass_on(row, actor, f"{name}: {reason}")
         return released
 
@@ -3611,10 +3741,16 @@ class Engine:
         member's data classes allow), and the shape of the answer."""
         from .hub import Denied
         item = self.item(item_id)
-        self._require_eligible(member, item)
         run, wf, step = self.step_of(item)
         hub = self.hub
-        if run["record"] and hub.restrictions.withholds_from(member, run["record"], reaching=True):
+        if run["record"] and kept_by_reach(hub, member, run["record"]):
+            # work about a record in a scope the member is not in (a step, a notice, a hold: its words copy the
+            # record): refused as the item's page refuses it, saying nothing of the step or the scope
+            hub.track.append(member, "access.denied", f"item:{item_id}", run_id=run["id"],
+                             data={"relation": "reader", "what": "read the work's inputs, out of their reach"})
+            raise Denied("this item is not yours to open")
+        self._require_eligible(member, item)
+        if run["record"] and hub.kept_from(member, run["record"], reaching=True):
             # a step's inputs are copies of the file (a transcript, a result's value): never handed to an agent, or
             # to a person, the subject's directive keeps it from (MCP and the API read context through here too)
             hub.track.append(member, "access.denied", f"item:{item_id}", run_id=run["id"],
@@ -3660,8 +3796,12 @@ class Engine:
                         continue  # a stub: nothing of it was seen
                     hub.note_view(member, f"{r['resourceType']}/{r['id']}", how=f"work item {item_id}")
                 if any(visibility.withheld(r) for r in recs):  # never silently incomplete, for a person or an agent
-                    data["withheld"] = hub.restrictions.note(run["record"]) + (
-                        ": what you were given of this file is incomplete; say so in anything you write from it")
+                    if all((visibility.withheld(r) or {}).get("scope") for r in recs if visibility.withheld(r)):
+                        data["withheld"] = ("Some records are in a scope you are not a member of: what you were "
+                                            "given is incomplete; say so in anything you write from it")
+                    else:
+                        data["withheld"] = hub.restrictions.note(run["record"]) + (
+                            ": what you were given of this file is incomplete; say so in anything you write from it")
         ctx_for_choices = {**run["ctx"], **{k.replace(":", "_"): v for k, v in data.items()}}
         fields = self.fields_for(step, run)
         draft = run["ctx"].get(step.review_of) if step.review_of else None
@@ -4136,6 +4276,8 @@ class Engine:
         """An event from outside (a lab interface, a patient portal, a schedule) starts the workflows listening for it,
         when their ``trigger.when`` holds. The emitter must be a member allowed to start them."""
         from .hub import Conflict, Invalid
+        if record and "/" in record:  # an event about a record the sender does not reach is refused, as a start is
+            self.hub.reached_record(actor, record, f"send an event about this {self.hub._label_of(record.split('/')[0])}")
         seq = self.hub.track.append(actor, "event.received", record or "", data={"type": event_type, **(data or {})})
         started, refused = [], []
         rec = self.hub.records.read(*record.split("/", 1)) if record and "/" in record else None

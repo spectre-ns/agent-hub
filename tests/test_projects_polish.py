@@ -409,3 +409,54 @@ def test_a_story_and_a_bug_dragged_in_the_backlog_in_the_browser_are_placed_by_t
         assert code == 303, text
     assert titles() == ["Alpha", "Gamma", "Beta"]
     assert schema.ref_of(firm.read_record(lee, b)["sprint"]) == one
+
+
+def test_a_yes_or_no_field_may_start_a_new_form_at_yes_and_no_other_field_may():
+    """``default = true`` on a boolean field: the form (not the API) starts at Yes; a string field is refused."""
+    src = 'id = "Job"\nkey = "JOB"\ndata_class = "clinical"\n[[field]]\nname = "title"\n[[field]]\nname = "open"\ntype = "boolean"\n'
+    rt = schema.parse(src + "default = true\n")
+    assert rt.field("open")["form_default"] is True
+    assert schema.parse(src + "default = false\n").field("open")["form_default"] is False
+    for bad in (src + 'default = "yes"\n', src.replace('type = "boolean"', 'type = "string"') + "default = true\n"):
+        with pytest.raises(Exception) as why:
+            schema.parse(bad)
+        assert "a yes-or-no field (default = true or false)" in str(why.value)
+
+
+# ------------------------------------------------------------------------------------- round 7: polish after the walk
+def test_a_list_search_that_finds_nothing_says_nothing_matches_and_an_empty_list_says_none_yet(firm, web):
+    lee = firm.member("lee")
+    proj = project(firm, lee, "OPS")
+    issue(firm, lee, proj, "Office move", kind="Epic")
+    tok = token(firm, "lee")
+    code, page = call(web, "GET", "/records/Epic?q=OPS-1", tok)
+    assert code == 200 and "No epics match 'OPS-1'." in page, page
+    assert "No epics yet" not in page
+    code, page = call(web, "GET", "/records/Epic?q=Office", tok)
+    assert code == 200 and "Office move" in page and "No epics" not in page
+    code, page = call(web, "GET", "/records/Bug", tok)  # a type with no records at all, and no filter on it
+    assert "No bugs yet." in page
+
+
+def test_a_long_card_title_wraps_clear_of_the_grip_in_the_browser():
+    """Run in headless Chrome (NOVA_TEST_CHROME_LIBS=<dir>): the text of a draggable card, with and without a Move to…
+    list under it, ends left of the grip, in a wide column and a narrow one."""
+    from test_drag_in_browser import _in_chrome
+    title = "WEB-4 Write the checkout tests for every one of the coupon and shipping rules"
+    page = "".join(
+        f'<div class="board"><a class="tile" id="p{w}" draggable="true" href="/x" style="width:{w}px; display:block">'
+        f'<div class="t">{title}</div></a>'
+        f'<div class="tile movable" id="m{w}" draggable="true" style="width:{w}px">'
+        f'<a class="tile-link" href="/x" draggable="false"><div class="t">{title}</div></a></div></div>' for w in (270, 160))
+    got = _in_chrome(page, """
+    for (const id of ["p270", "p160", "m270", "m160"]) {
+      const tile = document.getElementById(id), r = document.createRange();
+      r.selectNodeContents(tile.querySelector(".t"));
+      const right = Math.max(...[...r.getClientRects()].map((x) => x.right));
+      out[id] = { text: right, grip: rect(tile).right - 16 };
+    }
+    say();
+    """)
+    for k, v in got.items():
+        if k != "posted":
+            assert v["text"] <= v["grip"], (k, got)

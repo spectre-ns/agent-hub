@@ -32,6 +32,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from . import schema
+from . import visibility
 from .db import utcnow
 
 DEFAULTS = {
@@ -234,16 +235,20 @@ class OutboxMixin:
         about such a file is split when queued, and those it is kept from get wording that says nothing), and the
         connector that carries it on a channel it was granted (it delivers the message to whom it is for; data
         classes still limit it)."""
+        about = self.message_about(row)
         if row.get("recipient") == f"member:{member.get('id')}":
-            return False
+            # addressed to them by name: a directive does not keep it from them, but a scope they are not in does
+            return visibility.kept_by_reach(self, member, about)
         if member.get("kind") == "service" and self.can(member, "sender", f"channel:{row['channel']}"):
             return False
-        return self.restrictions.withholds_from(member, self.message_about(row), reaching=True)
+        return self.kept_from(member, about, reaching=True)
 
-    def message_kept_note(self, row: dict) -> str:
+    def message_kept_note(self, row: dict, member: dict | None = None) -> str:
         """What is said in place of a message a directive keeps from the reader (``Information withheld at the
         patient's request``)."""
         about = self.message_about(row)
+        if member is not None and visibility.kept_by_reach(self, member, about):
+            return visibility.reach_note(self, member, about)
         return self.restrictions.note(self.restrictions.subject_of_ref(about) or about)
 
     def may_read_message(self, member: dict, row: dict) -> bool:
@@ -317,7 +322,7 @@ class OutboxMixin:
             out["body"] = None
             out["withheld"] = sorted(c for c in out["classes"] if not self.can(member, "reader", f"data_class:{c}"))
             if self.message_restricted(member, r):  # its subject line may quote the file too
-                out["subject"], out["restricted"] = self.message_kept_note(r), True
+                out["subject"], out["restricted"] = self.message_kept_note(r, member), True
         return out
 
     def _require_channel(self, member: dict, row: dict, what: str) -> None:

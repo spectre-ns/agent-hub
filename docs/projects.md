@@ -2,14 +2,14 @@
 
 The projects module (`modules/projects`) keeps projects and the issues in them, the way an issue tracker does. An issue
 goes from To do to Done on its own page, each move is validated and kept in its History, and the work in each state is
-in its assignee's inbox. It installs alone (`requires = []`, core 1.3) and assumes no kind of practice: a clinic, a firm
+in its assignee's inbox. It installs alone (`requires = []`, core 1.5) and assumes no kind of practice: a clinic, a firm
 and a workshop run the same module. This page says what it holds, how an issue is walked, and what is not built yet.
 
 ## What it holds
 
 | Type | Key | What it is |
 |---|---|---|
-| Project | `PRJ` | A name, a **code** (`WEB`), a lead, the **workflow** its issues walk, dates, active or archived |
+| Project | `PRJ` | A name, a **code** (`WEB`), a lead, its **members**, whether it is **private**, the **workflow** its issues walk, dates, active or archived |
 | Issue | the project's code | Abstract: it is never made, an epic, story, bug, task or subtask is |
 | Epic, Story, Bug, Task, Subtask | (the issue's) | Under Issue. Any issue may be part of any other, at any depth (a bug under a story under a task under an epic; an epic under an epic), never under itself or under one below it; a subtask is always part of one |
 | Sprint | `SPR` | A project's sprint: planned, active, completed, archived |
@@ -182,6 +182,12 @@ The module's skills say `practice_rules = false`: a practice's own rules for its
 trade, such as a clinic's "no clinical advice") are not said to them, so no trade's words turn up in notes about project
 work.
 
+An agent sees a project as a person does: it is listed as a member (a project's Members takes agents), or it holds
+`project-admin`. An agent that triages, breaks down or drafts for a **private** project must be one of its members; one that
+sweeps new issues in every project would have to hold `project-admin`, which is a role grant like any other (approved by
+its sponsor and a second policy owner, and on the track), and the module gives it to no agent. What an agent that is not
+in a project is shown of it is a stub, so it cannot copy what it never read.
+
 The demo makes two agents with no model of their own (the hub's default, a local model), sponsored by a policy owner:
 `projects-assistant` (`project-assistant`) and `projects-agent` (`project-member`), the narrowest roles that do the
 work, `max_risk = "low"`.
@@ -194,9 +200,55 @@ work, `max_risk = "low"`.
 | `project-member` | projects and issues | issues, work logs (an agent may hold it, to work issues assigned to it) |
 | `project-assistant` | projects and issues | nothing: an agent that suggests and drafts |
 | `project-lead` | projects and issues | also projects, sprints, components and releases; signs a release |
+| `project-admin` | every project and its issues, private or not | projects (who is a member); nothing of issues |
 
 An issue's assignee and a component's lead are `project-member`s; a project's lead is a `project-lead`. The assignee
 field also lets an agent be chosen (`agents = true`), for the agents phase.
+
+## Who sees which project
+
+Version 9 narrows what a reader sees to the projects they are in. The roles above still decide what a person may read
+and write; **membership decides which projects those roles apply to**, and grants nothing by itself.
+
+A project lists its **members** (people and agents) and has a **lead**, who is one of them. A project that is **private**
+is seen only by its members and by **project admins**: the project, and every issue, component, release and sprint in
+it (a work log follows its issue). Everyone else gets nothing: not in a list, a search, a board, a count, a report, the
+roadmap, an export, the assistant's tools, or a notice. If they are given its address they are told "You are not a member
+of this project, so you may not open this issue. Ask someone on the project to add you." and the attempt is on the track
+(the project's kind, never its name). A project that is not private is seen by everyone who may read projects, as before.
+
+| | Sees |
+|---|---|
+| a member of a private project | it and what is in it, if their roles let them read projects and issues |
+| someone who is not | nothing of it. Their lists and boards hold the projects they are in, and the open ones |
+| a project admin (`project-admin`) | every project, private or not; changes who is in any of them; writes projects. Nothing about issues beyond reading: working them still needs `project-member` or `project-lead` |
+| an agent | the same: it is a member, or holds `project-admin`. An agent is never given either by default |
+
+**Making a project.** Whoever makes a project is a member of it (a form starts Lead with their name, and Private at
+Yes). Ticking no one in Members is fine: the lead and the maker are added. A new project is private unless its Private
+field says otherwise. Nova's own set-up work does this (`projects-founder`): it adds, never replaces, what a person typed.
+
+**Who may change what.** Once a project exists, only its **lead** or a **project admin** may change who its members are,
+who its lead is, and whether it is private ("Members: only the lead or a project admin may change it", and the same for
+Lead and Private). The three go together on purpose: a member who could open a private project, or name themselves its
+lead, would get round the member list. Everyone who may write projects still changes the rest of the project (its name,
+workflow, dates, description). Making a project is not limited: its maker sets all three, and is its lead unless they name
+another. Changing the lead needs the current lead (or an admin), and the new one must hold `project-lead` and be a member.
+
+**Adding people.** Edit the project's Members: pick the people and agents, and save. A project needs at least one
+member. A person removed from a project stops seeing it at once, and the work of theirs still open on its issues goes
+back to the role. On a **private** project an issue's assignee, reporter and a component's lead name only members of the
+project (or project admins): the pickers offer no one else. On an **open** project any reader of projects may be picked.
+
+**A project made before version 9** has no members and is not private, so nothing is hidden by the upgrade. To close one,
+list its members and set Private to Yes (a project admin, or its lead, does it from the project's page); or import the
+lists and the flag for many at once, under the track.
+
+**The override role.** `project-admin` is an ordinary role, granted like any other and on the track. It lets its holder
+past the membership list only. Give it to the one or two people who look after all projects, and to an agent only when
+that agent's work is across projects (one that triages every new issue in every project would need it): an agent
+that works the projects it is a member of needs only to be listed. The demo gives it to nobody. Owners and member admins
+do not see private projects by being owners or admins.
 
 ## Views
 
@@ -212,19 +264,24 @@ the moves are the work's choices, not a drag between columns.
 
 ## Not here yet
 
-Per-project access (everyone with a project role sees every project), a service desk, a timer for logging time, email
+A request-access flow for a private project (a person who is not a member is not told it is there), teams as members (a
+project lists people and agents, not roles), a service desk, a timer for logging time, email
 (the outbox's connectors), dragging bars on the roadmap and a Jira import. Reopening a done issue is not built: a run
 ends at Done, and a reopened issue is raised again and linked.
 
 ## Demo
 
 `nova init --pack harbourview --demo` (or `nova module install --demo projects` on a hub that has it not) makes two
-projects: Website refresh (`WEB`, `projects-simple`, triage on) and Operations (`OPS`, `projects-review`), with
+projects: Website refresh (`WEB`, `projects-simple`, triage on, open to everyone who reads projects) and Operations
+(`OPS`, `projects-review`, **private**, with three members: its lead, a second person and the `projects-assistant` agent,
+which breaks its epic down; everyone else sees only Website refresh), with
 components, an epic with stories and a subtask, a bug past its due date, issues at every state (raised with nobody to do
 them, in progress, in review, done and won't do), hours logged, three releases (one released, two to go), four sprints
 (one completed, whose unfinished issue went on to the next, two active and one planned) and the two agents above. The
 demo is back-dated (`hub.as_of`, see `docs/packs.md`): the work began three weeks ago, Sprint 1 ran over its dates with
 points on its issues and was completed 8 days ago (9 of its 13 points done), and Sprint 2 is part-way through, so the
 burndown, the velocity and the cumulative flow have a past to draw. Work still open when the history ends (the sprint's summary asked for when Sprint 1 was completed) is live: its time allowed counts from the install, so nothing is overdue at once. The agents have work waiting: a new issue to triage, an epic to break down, a release's notes and a sprint's summary to
-draft, and an issue assigned to the agent. `nova agents run --once` lets them do it. Every person is a project member,
-and the policy owners are project leads.
+draft, and an issue assigned to the agent. `nova agents run --once` lets them do it. Every person holds the role
+`project-member`, and the policy owners hold `project-lead`; that is the roles, not the lists. Website refresh lists its lead (a policy
+owner) and the first four people of the practice, one person counted once (on harbourview Dr. Amara, Dr. Liam, Jo and
+Noor), though it is open and everyone sees it anyway; Operations lists three, as above.

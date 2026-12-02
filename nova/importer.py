@@ -594,6 +594,7 @@ def run(hub, member: dict, spec, data: bytes, *, name: str = "", dry_run: bool =
         report["records"] = len(groups)
         n = hub.db.next_seq("imports")
         cells = _Cells(hub, member)
+        reach = hub.reach(member)  # a row matches only what the importer reaches under scopes
         for nos, grp in groups:
             where = _rows_words(nos)
             prov = {"import": n, "row": nos[0] if len(nos) == 1 else f"{nos[0]}-{nos[-1]}"}
@@ -601,6 +602,9 @@ def run(hub, member: dict, spec, data: bytes, *, name: str = "", dry_run: bool =
                 with hub.db:  # a block of its own: a row refused leaves nothing, and the next row is still tried
                     rec = _build(m, cells, nos, grp)
                     there = _existing(hub, m, rec)
+                    if there is not None and reach.keeps_from(f"{there.get('resourceType') or m.rt.id}/{there['id']}"):
+                        there = None  # not theirs to see, so not a match: the row is a new record, and the write's
+                        # checks say what they say to anyone who types it ("already taken"), not that it exists
                     if there is None:
                         made = hub.create_record(member, m.rt.id, rec, imported=prov)
                         report["created"].append(f"{made.get('resourceType') or m.rt.id}/{made['id']}")

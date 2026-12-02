@@ -177,11 +177,14 @@ def test_the_record_page_of_a_sprint_with_open_work_opens_on_a_demo_served_as_se
     hub = Hub(state)
     assert not hub.module_problems, hub.module_problems
     assert {"projects-sprints", "projects-sprint-issues"} <= set(hub.pack.providers)
-    lead = next(m["id"] for m in hub.active_holders("project-lead") if m["kind"] == "person")
     sprint = next(r for r in hub.records.search("Sprint", limit=None) if r.get("status") == "active")
     ref = f"Sprint/{sprint['id']}"
     run = next(r for r in hub.engine.runs(record=ref) if r["workflow_id"] == "projects-sprint" and r["status"] == "running")
     from conftest import item_for
+    # The demo has two projects and the private one's sprint comes first: its work is assigned to that project's lead,
+    # and the lead of the other project is not in reach of it. Act as whoever the work is assigned to.
+    lead = hub.db.items.find_one({"id": item_for(hub, run, "complete")})["assignee"]
+    assert lead in {m["id"] for m in hub.active_holders("project-lead") if m["kind"] == "person"}
     ctx = hub.engine.context(M(hub, lead), item_for(hub, run, "complete"))
     assert "provider:projects-sprints" in ctx["context"]
     httpd = _open(hub, App, make_handler, Server, threading)
@@ -207,11 +210,14 @@ def test_the_record_page_of_a_sprint_whose_module_changed_opens_and_says_why(tmp
     (mods / "projects" / "pack.py").write_text((mods / "projects" / "pack.py").read_text() + "\n# changed since\n")
     hub = Hub(state)
     assert "projects" in hub.module_problems and "projects-sprints" not in hub.pack.providers
-    lead = next(m["id"] for m in hub.active_holders("project-lead") if m["kind"] == "person")
     sprint = next(r for r in hub.records.search("Sprint", limit=None) if r.get("status") == "active")
     ref = f"Sprint/{sprint['id']}"
     run = next(r for r in hub.engine.runs(record=ref) if r["workflow_id"] == "projects-sprint" and r["status"] == "running")
     from conftest import item_for
+    # The demo has two projects and the private one's sprint comes first: its work is assigned to that project's lead,
+    # and the lead of the other project is not in reach of it. Act as whoever the work is assigned to.
+    lead = hub.db.items.find_one({"id": item_for(hub, run, "complete")})["assignee"]
+    assert lead in {m["id"] for m in hub.active_holders("project-lead") if m["kind"] == "person"}
     with pytest.raises(ProviderMissing, match="data provider 'projects-sprints' is not loaded: the projects module"):
         hub.engine.context(M(hub, lead), item_for(hub, run, "complete"))
     httpd = _open(hub, App, make_handler, Server, threading)

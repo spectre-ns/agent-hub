@@ -302,8 +302,8 @@ required = true
   gets a last tab, named by its label, of the fields it adds, so its own fields are on every form). Its id, label,
   plural, slug and `abstract` are its own.
 - **It never changes what is its parent's.** Its data class, `[base]`, lifecycle, workflow, `[number]`, `reverses`,
-  `covers`, `[period]`, `[closing]`, `part_of`, `parent`, `[consent]`, `[booking]`, `standard`, `strict`, `subject`,
-  `active`, `date`, `flag` and `version` are the parent's; saying another is refused. A signature or link meaning what
+  `covers`, `[period]`, `[closing]`, `[members]`, `[access]`, `part_of`, `parent`, `[consent]`, `[booking]`, `standard`, `strict`,
+  `subject`, `active`, `date`, `flag` and `version` are the parent's; saying another is refused. A signature or link meaning what
   one of the parent's means is refused.
 - **A field named again is narrowed.** It gives only what it changes: it may make the field required, give fewer
   choices (not of the lifecycle's field), tighten `min`, `max`, `max_length` or a table's rows, let fewer roles be
@@ -403,6 +403,56 @@ workflow are two fields of one record, and a record moved to another client take
   once its work is begun it is left to the people on it.
 - **A workflow a scope lists, or a record follows, is not retired.**
 - It is for the hub's own store; a FHIR server keeps no scope's choice.
+
+### Access scoped to a record's members
+
+Reading a type is all-or-nothing by data class. A second question is often "is this *your* client?". A type that lists
+its **members** is a **scope**; a type under it (and its parts) is seen only by those members. It is the inverse of a
+subject's directive (who is kept out): here the record names who is let in. It only narrows: reading still needs the
+data class, and membership grants nothing by itself.
+
+```toml
+# types/Client.toml, the scope                 # types/Engagement.toml (abstract: the types under it share the rule)
+[members]                                      [access]
+field = "people"        # a member field,      scope = "client"    # a required reference to one scope record
+                        #   list = true
+override = ["auditor"]  # roles that reach every record of this type
+restricted = "private"  # optional boolean field: only a record with it true is limited
+```
+
+- **Who sees what.** A record under a scope is seen by the members its scope record lists (people and agents, one
+  list) and by whoever holds one of the scope type's `override` roles (a person or an agent: a role is a role). The scope
+  record itself is seen by the same. A part (`part_of`) takes its owner's scope with no `[access]` of its own, to any depth.
+  A type under a scope type is a scope too (`[members]` is its parent's, as `[access]` is); a record of a scoped type
+  that names no scope (made before the field was required) is open to its readers.
+- **Nothing hides on upgrade.** With a `restricted` field only a scope that has it true is limited, the others stay open
+  to every reader of the data class; make them limited one by one, or by an import, under the track. With none, every
+  scope is limited and an empty list means only the override roles (a type is not accepted while a record lists nobody).
+  A type's change reports in its impact who would lose sight, and gives every record its scope column in the approval.
+- **What a person who is out of reach gets.** By address (a link, the API) a refusal in words: "You are not a member of
+  this client, so you may not open this audit. Ask someone on the client to add you." (the scope's name is never given),
+  recorded as `access.denied` with the record and the scope's **type**. Everywhere else the record is a stub
+  (`meta.withheld = {whole, scope}`: type and id only, no key, no title fields, no scope), named "Audit in a client you
+  are not in"; a list, a search and a count leave it out.
+- **Writing.** A person changes only a record they reach ("<Name> may not change this audit: not a member of the
+  client."), adds to a scope they are in ("...may not add an audit to a client they are not a member of."), and moves a
+  record to another scope only with reach to both ("...may not move this audit to another client: not a member of
+  it."). The hub's own automation (a workflow step, an import, a pack upgrade) is not limited. A member field on a
+  record in a limited scope (a reviewer) names a member of the scope or an override holder. Taking the last member
+  off a limited scope is refused ("a client needs at least one member") unless the writer holds an override role.
+- **Kept in the database.** Each record of a scoped type has `scope` (its scope record; a part: its owner's, which
+  follows the owner when it moves, in the same write; a scope record: itself) and a scope record has `scope_members` and
+  `scope_closed`, written with it: a change of members is one write and no record under it is touched. `Hub.reach(member)`
+  is built for one request (nothing is kept between requests, so a removal takes effect on the next one), and
+  `.filter()` is the database condition for a query. `verify` fails if a column disagrees with its record
+  (`LocalRecordStore.give_scopes` writes them anew).
+- **Refused in words.** Both only in Nova's own store (a FHIR server cannot be filtered in the query); `field` is a
+  member field that holds a list; `override` names real roles; `[access] scope` is a required reference of one value that
+  points at scope types and nothing else; one hop only (a scope is never under a scope, a part has no `[access]`); and no
+  portal kind, upload or checklist is about a record in a scope (a person on the portal is no member).
+- **What it is not.** No team or role in the list (people and agents), no levels of membership (what a person may do is
+  roles and fields), no implicit reach for a policy owner or admin (name the role), no default reach for agents. The
+  track page is the auditor's and is not limited by it.
 
 ### Sign-off that holds
 
@@ -545,7 +595,7 @@ workflow writes").
 
 ### A field that starts a new record's form
 
-A date or member field may say what a new record's form starts it with:
+A date, member or yes-or-no field may say what a new record's form starts it with:
 
 ```toml
 [[field]]
@@ -557,12 +607,35 @@ default = "today"         # the practice's today
 name = "who"
 type = "member"
 default = "me"            # whoever is making the record, when a person
+
+[[field]]
+name = "private"
+type = "boolean"
+default = true            # the form starts at Yes (true or false)
 ```
 
 It is the form only: a record made another way (the API, a workflow, an agent) takes what it is given, an edit shows what
 the record holds, and a form shown again after a refusal keeps what was typed. A value in the address (`?who=lee`) wins.
 Anything else, or a field of another type, is refused: "default is for a date field (default = "today") or a member field
-(default = "me", ...)".
+(default = "me", ...) or a yes-or-no field (default = true or false)".
+
+### A field only some people change (`change_by`)
+
+A field may say who changes it once its record exists:
+
+```toml
+[[field]]
+name = "sharers"
+type = "member"
+list = true
+change_by = { fields = ["owner"], roles = ["physician"] }
+```
+
+A write that changes the field is refused ("Sharers: only the owner or a physician may change it") unless its writer is
+named in one of those fields **as the record stood before the write** (so a write cannot name its writer the owner and
+change the field at once) or holds one of the roles. `fields` are member fields of the record of one value. Whoever may
+write the record still changes everything else on it. A record is made with the field as its maker gives it; Nova's own
+automation, a workflow's write and a pack upgrade are not limited. A role it names must exist.
 
 ### Naming what leaving a choice empty means (`empty`)
 
@@ -976,7 +1049,7 @@ only on its own days. A reader who may not read that field is told what they nee
 or a type they may not read says "needs access to …" in place of a chart, a value withheld is not added up, and a
 record withheld as a whole is left out, the widget saying how many.
 
-It reads at most 5,000 records and 50,000 changes of them, and covers at most 366 days; past any, it draws nothing and
+It reads at most 5,000 records and 50,000 changes of them (counting only the records the reader reaches under scopes), and covers at most 366 days; past any, it draws nothing and
 says so ("a history chart covers at most 366 days; this window is 1402", "a history chart reads at most 5,000 records,
 and 6,200 are about this one"). A view with no `of` refuses a window that reads `of.<field>`; a record with no such date
 says "the window needs this shipment's ends, and it has none". Its measure is `sum(field)` of the record's own

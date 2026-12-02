@@ -72,20 +72,25 @@ class CalendarPages:
         """A booking as this member sees it: whom for and why only when they may read both its type and its subject's;
         else Busy (the time is held, nothing more)."""
         subj = b.get("subject") or ""
+        ref = f'{b["type"]}/{b["record"]["id"]}'
+        kept = self.reach_of(me).keeps_from(ref)  # out of reach (a scope they are not in): the time is held, no more
         sees = (self._may_read(me, b["type"]) and (not subj or self._may_read(me, subj.split("/", 1)[0]))
-                and not b.get("withheld"))  # a visit a patient's directive withholds is Busy to those it excludes
+                and not b.get("withheld") and not kept)  # a visit a patient's directive withholds is Busy to those it excludes
         span = self.hub.booking_span(b, self._slot())
-        out = {"ref": f'{b["type"]}/{b["record"]["id"]}', "start": span[0] if span else None,
+        # out of reach, the block is the time and the column of the member whose time it holds (so it is never free
+        # time), and nothing else: no address of the record, no priority mark, no one named beside it
+        out = {"ref": "" if kept else ref, "start": span[0] if span else None,
                "end": span[1] if span else None, "with": b["with"], "cancelled": b["cancelled"], "sees": sees,
-               "name": "Busy", "reason": "", "state": "", "kind": "", "priority": "", "mark": "", "over": ""}
+               "name": "Busy", "reason": "", "state": "", "kind": "", "priority": "", "mark": "", "over": "",
+               "kept": kept}
         rt = self.hub.record_type(b["type"])
         marked = list(((rt.booking if rt else None) or {}).get("marked") or [])
-        if b.get("priority") in marked:  # how soon is shown even as Busy: the time is the practice's to plan
+        if not kept and b.get("priority") in marked:  # how soon is shown even as Busy: the time is the practice's to plan
             out["priority"] = str(b["priority"])
             out["mark"] = "high" if b["priority"] == marked[-1] else "raised"
-        out["over"] = "yes" if b.get("overbooked") is not None and b.get("overbooked") != "" else ""
+        out["over"] = "yes" if not kept and b.get("overbooked") is not None and b.get("overbooked") != "" else ""
         if sees:
-            rec = self.hub.redact(me, self.hub.records.read(*subj.split("/", 1))) if subj else None
+            rec = self._seen(me, subj) if subj else None
             full = self.hub.short_title(rec) if rec else (subj or self.hub.record_type(b["type"]).label)
             out["name"] = re.split(r" \(| · ", full, maxsplit=1)[0].strip() or full  # its name part: the grid is narrow
             out["full"] = full
@@ -298,8 +303,9 @@ class CalendarPages:
         for d in days:
             items = sorted((x for x in shown if x["start"].date() == d and any(c["id"] in x["with"] for c in cols)),
                            key=lambda x: x["start"])
-            lis = "".join(f'<li>{self._block(x)}<span class="muted who">'
-                          f'{e(", ".join(self.member_name(m) for m in x["with"]))}</span></li>' for x in items)
+            lis = "".join(f'<li>{self._block(x)}'
+                          + ("" if x["kept"] else f'<span class="muted who">'
+                             f'{e(", ".join(self.member_name(m) for m in x["with"]))}</span>') + '</li>' for x in items)
             free = []
             hours = self._hours(d)
             if writable and hours:
@@ -544,8 +550,9 @@ class CalendarPages:
         out = []
         for ref in self._run_bookings(run_id):
             t, _, rid = ref.partition("/")
+            me = self.reader()
             rt, rec = self.hub.record_type(t), self.hub.records.read(t, rid)
-            if not rt or not rec:
+            if not rt or not rec or (me is not None and self.reach_of(me).keeps_from(ref)):
                 continue
             seen = schema.project(rt, rec, self.hub.member_types())
             try:

@@ -311,6 +311,27 @@ is kept. A type can extend one of the core's base types
 (`extends = "Subject"` for whoever the practice serves, `extends = "Booking"` for something on the calendar), so the
 core's pages and every module work with it.
 
+### Who may see a record: the members of its client
+
+A type that lists its people is a **scope**, and a type under it is seen only by them (and by a role you name). In the
+browser it is **Record types**, then the type; as files:
+
+```toml
+# types/Client.toml
+[members]
+field = "people"                 # the member field (a list) that holds who is in
+override = ["auditor"]           # a role that sees every client and all that is under them
+restricted = "private"           # a yes-or-no field: only a client marked private is limited
+
+# types/Engagement.toml
+[access]
+scope = "client"                 # a required reference to one client
+```
+
+A person must still be allowed to read the data class; being a member only narrows. A person who is not a member is
+told so if they open a record by its address, and finds nothing of it in lists, searches or counts. Without
+`restricted`, every client is limited to its people. See *Access scoped to a record's members* in `docs/packs.md`.
+
 ### A kind of another type
 
 `extends` can also name a type of the Nova install: a module's, the pack's or your own. The type is then a kind of that one:

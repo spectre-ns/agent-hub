@@ -5355,13 +5355,13 @@ def test_a_serial_traces_back_to_everything_in_it_and_a_component_lot_forward_to
     assert m2["contains"] == [{"lot": _stk(s2), "quantity": 1}, {"lot": _stk(kits)}]
     assert _part(hub, "SEN-1")["on_hand"] == 1 and _lot(hub, "DK-1")["quantity"] == 3
 
-    got = hub.reach(noor, _stk(m1), "contains", "down")     # back: what is in M1, every level
+    got = hub.graph_reach(noor, _stk(m1), "contains", "down")     # back: what is in M1, every level
     rows, hidden = got["rows"], got["hidden"]
     assert hidden == 0 and not got["more"] and {(d, ref) for d, ref, *_ in rows} == {
         (1, _stk(s1)), (1, _stk(kits)), (2, _stk(pads)), (2, _stk(_lot(hub, "SAL-10")))}
-    rows = hub.reach(noor, _stk(pads), "contains", "up")["rows"]      # forward: every unit the pads went into
+    rows = hub.graph_reach(noor, _stk(pads), "contains", "up")["rows"]      # forward: every unit the pads went into
     assert {(d, ref) for d, ref, *_ in rows} == {(1, _stk(kits)), (2, _stk(m1)), (2, _stk(m2))}
-    rows = hub.reach(noor, _stk(s1), "contains", "up")["rows"]
+    rows = hub.graph_reach(noor, _stk(s1), "contains", "up")["rows"]
     assert [ref for _, ref, *_ in rows] == [_stk(m1)]                # tied to M1: never in M2
     for lot in (s1, s2, kits, m1, m2):
         assert _inv(hub).ledger_problems(hub, _stk(lot)) == []
@@ -5500,9 +5500,9 @@ def test_stock_split_off_a_built_lot_keeps_where_it_was_built_and_traces_back_th
     assert held["built_by"] == kits["built_by"] and held["built_by"].startswith("Build/")
     rt = hub.record_type("StockItem")
     group = next(g for g in rt.graph_groups if g["down"] == "Made from")
-    got = hub.reach(rana, _stk(held), group["rels"], "down")
+    got = hub.graph_reach(rana, _stk(held), group["rels"], "down")
     assert [(d, ref) for d, ref, *_ in got["rows"]] == [(1, _stk(kits)), (2, _stk(pads)), (2, _stk(saline))]
-    up = hub.reach(rana, _stk(pads), group["rels"], "up")["rows"]
+    up = hub.graph_reach(rana, _stk(pads), group["rels"], "up")["rows"]
     assert {(d, ref) for d, ref, *_ in up} == {(1, _stk(kits)), (2, _stk(held))}
 
 
@@ -11990,11 +11990,11 @@ def test_a_graph_is_walked_both_ways_and_what_a_member_may_not_read_is_counted(h
     a = kit(hub, "KA", (d, 1), (b, 1))
     rana = M(hub, "rana")
     title = lambda rows: [(depth, hub.title(rec)) for depth, _, rec, *_ in rows]
-    got = hub.reach(rana, f"Kit/{a['id']}", "made-of", "down")
+    got = hub.graph_reach(rana, f"Kit/{a['id']}", "made-of", "down")
     assert title(got["rows"]) == [(1, "KB"), (2, "KC"), (1, "KD")] and got["hidden"] == 0 and not got["more"]
-    up = hub.reach(rana, f"Kit/{c['id']}", "made-of", "up")["rows"]
+    up = hub.graph_reach(rana, f"Kit/{c['id']}", "made-of", "up")["rows"]
     assert title(up) == [(1, "KB"), (2, "KA")]
-    got = hub.reach(M(hub, "jo"), f"Kit/{a['id']}", "made-of", "down")  # jo may not read kits
+    got = hub.graph_reach(M(hub, "jo"), f"Kit/{a['id']}", "made-of", "down")  # jo may not read kits
     assert got["rows"] == [] and got["hidden"] == 2
 
 
@@ -12033,12 +12033,12 @@ def test_a_graph_deeper_than_any_real_one_is_refused_and_a_trace_says_what_it_le
     with pytest.raises(Invalid) as exc:
         hub.update_record(rana, f"Kit/{k5['id']}", {"bom": [{"part": f"Kit/{k4['id']}", "quantity": 1}]})
     assert any("more than 3 levels deep" in p for p in exc.value.problems), exc.value.problems
-    got = hub.reach(rana, f"Kit/{k4['id']}", "made-of", "down")
+    got = hub.graph_reach(rana, f"Kit/{k4['id']}", "made-of", "down")
     assert [d for d, *_ in got["rows"]] == [1, 2, 3] and not got["more"]
-    got = hub.reach(rana, f"Kit/{k4['id']}", "made-of", "down", limit=1)
+    got = hub.graph_reach(rana, f"Kit/{k4['id']}", "made-of", "down", limit=1)
     assert len(got["rows"]) == 1 and got["more"]
     monkeypatch.setattr(type(hub), "GRAPH_DEPTH", 2)
-    got = hub.reach(rana, f"Kit/{k4['id']}", "made-of", "down")
+    got = hub.graph_reach(rana, f"Kit/{k4['id']}", "made-of", "down")
     assert [d for d, *_ in got["rows"]] == [1, 2] and got["more"]
 
 
@@ -12059,7 +12059,7 @@ def test_a_record_withheld_whole_is_counted_once_however_often_a_trace_meets_it(
             return {**rec, "meta": {"withheld": {"whole": True, "note": "withheld", "fields": []}}}
         return real(self, member, rec)
     monkeypatch.setattr(type(hub), "redact", redact)
-    got = hub.reach(rana, f"Kit/{a['id']}", "made-of", "down")
+    got = hub.graph_reach(rana, f"Kit/{a['id']}", "made-of", "down")
     assert [hub.title(r) for _, _, r, *_ in got["rows"]] == ["KB", "KC"] and got["hidden"] == 1
 
 
@@ -13762,7 +13762,7 @@ def test_a_type_under_another_keeps_its_graph_and_its_bound_above(hub):
     amara = M(hub, "dr-amara")
     root = hub.create_record(amara, "Node", {"name": "root"})
     tip = hub.create_record(amara, "Leaf", {"name": "tip", "next": f"Node/{root['id']}"})
-    up = hub.reach(amara, f"Node/{root['id']}", "leads-to", "up")
+    up = hub.graph_reach(amara, f"Node/{root['id']}", "leads-to", "up")
     assert [r for _, r, *_ in up["rows"]] == [f"Leaf/{tip['id']}"]
 
 

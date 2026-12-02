@@ -40,6 +40,18 @@ answer that becomes a record, an engine calling the API.
                                   #   changed leaves a signature on this record not current; while this record is
                                   #   locked people do not add or change its parts (its workflow still does), and while
                                   #   it is final no one does
+    [members]                     # optional: it is a scope: each of its records lists its members (people and agents) in
+    field = "members"             #   this member field (a list), and the records of the types that name it in [access] (and
+                                  #   their parts) are seen only by those members and by who holds an override role. Reading
+                                  #   still needs the data class: membership only narrows. ``override``: roles that reach every
+                                  #   record of the type. ``restricted``: a boolean field; only a record with it true is limited
+                                  #   (the others stay open to every reader), else every record is. The scope record itself is
+                                  #   seen by its members and the override roles only (a family of scope types is allowed)
+    override = ["auditor"]
+    restricted = "private"
+    [access]                      # optional, on a type that is not a scope: the required reference (one value, not a list)
+    scope = "client"              #   that names the scope record its records fall under (one hop: a scope is never itself
+                                  #   under [access], and a part takes its owner's scope with no [access] of its own)
     [period]                      # optional: its records are dated in periods a record of another type closes
     closed_by = "PeriodClose"     #   that type (it has [closing]). Once a period is closed, nothing dated on or before
                                   #   its last day is written, moved into it or out of it, by anyone
@@ -156,6 +168,10 @@ answer that becomes a record, an engine calling the API.
                                   #   practice's today) or "me" (a member field: whoever is making the record, when a
                                   #   person). The form only: a record made another way takes what it is given, and
                                   #   an edit shows what the record holds
+    # change_by = { fields = ["lead"], roles = ["admin"] }
+                                  # once the record exists, only a member named in one of these fields of the record
+                                  #   (as it stood before the write) or holding one of these roles changes this field;
+                                  #   a record made with it, a workflow's own write and Nova itself are not limited
     # empty = "As its level sets" # what leaving it empty means, where that is not "nothing": a form's empty choice
                                   #   says it (an optional choice's blank card, a yes or no left unset, a number's
                                   #   placeholder). A value something else fills in later says so here
@@ -312,7 +328,7 @@ definition is its parent's as in force, with what it says itself merged in.
     required = true
 
 - Fixed, the parent's: data_class, [base], lifecycle, workflow, [number], reverses, covers, [period], [closing],
-  part_of, parent, consent, booking, standard, strict, subject, active, date and flag. A type under it that says one
+  part_of, parent, consent, booking, standard, strict, subject, active, date, flag, [members] and [access]. A type under it that says one
   otherwise is refused. (``object_references`` is its own when it says it, else its parent's.)
 - Added to: its fields, checks, signatures (each a meaning of its own), links (each a rel of its own) and unique keys
   come after its parent's.
@@ -342,6 +358,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from . import decimals, expr, ranks
 from .workflows import NAMED_EDITORS, NAMED_MEMBERS, DefinitionError
@@ -424,6 +441,18 @@ class SchemaError(ValueError):
         self.problems = problems
 
 
+class Members(NamedTuple):
+    """``[members]`` of a scope type: the member field listing who is in a record (``field``, a list of members), the
+    roles that reach every record of the type (``override``) and the optional boolean field that limits a record
+    (``restricted``: only a record with it true is limited; None: every record is). ``path`` and ``restricted_path``:
+    where those fields are in a record."""
+    field: str
+    override: tuple = ()
+    restricted: str | None = None
+    path: str = ""
+    restricted_path: str | None = None
+
+
 @dataclass
 class RecordType:
     id: str
@@ -474,6 +503,8 @@ class RecordType:
     covers: list[str] = field(default_factory=list)  # part types a signature on it covers, and its lock reaches
     period: dict | None = None  # [period]: {closed_by, date, path, scope, scope_path}: _check_period
     closing: dict | None = None  # [closing]: {through, path, states, scope, scope_path}: what closes a period
+    members: Members | None = None  # [members]: it is a scope: its records list who is in them (_check_members)
+    access: str | None = None  # [access] scope: the reference field naming the scope record its records fall under
     checks: list[dict] = field(default_factory=list)  # [[check]]: {when, must, message, parts}: every write keeps them
     ancestors: tuple = ()  # the types above it, its parent first, up to the core base type at the root (if any)
     base: str | None = None  # the core base type at the root of its chain: what project and compose read it through
@@ -596,12 +627,12 @@ KEYS = {
          "field", "lifecycle", "summary", "signature", "abstract", "extends", "base", "title", "short_title", "screen", "parent",
          "part_of", "slug", "link", "key",
          "navigator", "layout", "standard", "consent", "booking", "workflow", "unique", "number", "reverses", "covers",
-         "period", "closing", "check", "contact", "followers", "adds"},
+         "period", "closing", "check", "contact", "followers", "adds", "members", "access"},
     "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "choices_from", "labels",
               "tones", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
               "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph",
-              "identifier", "agents", "people", "empty", "note", "key_code", "rank", "same", "default"},
+              "identifier", "agents", "people", "empty", "note", "key_code", "rank", "same", "default", "change_by"},
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
@@ -615,6 +646,8 @@ KEYS = {
     "consent": {"kind", "date", "source", "withdrawn", "lasts"},
     "number": {"field", "pattern", "date", "when", "scope"},
     "key": {"from"},
+    "members": {"field", "override", "restricted"},
+    "access": {"scope"},
     "period": {"closed_by", "date", "scope"},
     "closing": {"through", "states", "scope"},
     "booking": {"marked", "overbook", "overbook_label", "overbook_reason", "overbook_priority", "request",
@@ -708,7 +741,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
         problems += [f"{where}: {k} is said of the table, not of a column" for k in
                      ("path", "list", "data_class", "pin", "column", "min_rows", "max_rows", "live", "fact",
                       "match", "advanced", "required_unless", "with", "from_file", "identifier", "key_code", "rank", "same",
-                      "default")
+                      "default", "change_by")
                      if k in raw]
     scale = raw.get("scale")
     if typ == "decimal":
@@ -855,10 +888,15 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
         problems.append(f"{where}: a rank is not required, and no workflow or move writes it: a person's drag does "
                         f"(a record not yet placed comes last)")
     if "default" in raw and not (
-            (typ in ("date", "datetime") and raw["default"] == "today") or (typ == "member" and raw["default"] == "me")):
+            (typ in ("date", "datetime") and raw["default"] == "today") or (typ == "member" and raw["default"] == "me")
+            or (typ == "boolean" and isinstance(raw["default"], bool))):
         problems.append(f"{where}: default is for a date field (default = \"today\") or a member field "
-                        f"(default = \"me\", whoever is making the record, when a person): what a new record's form "
-                        f"starts with")
+                        f"(default = \"me\", whoever is making the record, when a person) or a yes-or-no field "
+                        f"(default = true or false): what a new record's form starts with")
+    if "change_by" in raw and not _change_by_shape(raw["change_by"]):
+        problems.append(f"{where}: change_by is a table of who may change the field once the record exists: "
+                        f"{{ fields = [\"lead\"], roles = [\"admin\"] }} (fields: member fields of the record, "
+                        f"whoever they name; roles: role ids)")
     if "same" in raw and (typ != "reference" or raw.get("list") or "*" in str(raw.get("path") or "")):
         problems.append(f"{where}: same is for a reference to one record: the field of this record that the record "
                         f"it names must share")
@@ -936,7 +974,9 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
          "agents": raw.get("agents") is True, "people": raw.get("people") is True, "rank": raw.get("rank") is True,
          "same": raw["same"].strip() if isinstance(raw.get("same"), str) and raw["same"].strip() else None,
          "empty": str(raw.get("empty") or "").strip() or None, "note": raw.get("note") is True,
-         "form_default": raw.get("default") or None}
+         "form_default": raw["default"] if raw.get("default") is not None else None,
+         "change_by": ({"fields": list(raw["change_by"].get("fields") or []), "roles": list(raw["change_by"].get("roles") or [])}
+                       if _change_by_shape(raw.get("change_by")) else None)}
     if typ == "decimal":  # its bounds, exactly
         f["min"], f["max"], f["above"] = (None if v is None else decimals.to_decimal(v)
                                           for v in (f["min"], f["max"], f["above"]))
@@ -1427,6 +1467,10 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
             problems.append("part_of: a record is not part of its own kind; for a tree, say parent")
         else:
             rt.part_of = {"field": pf["name"], "path": pf["path"], "target": list(pf["target"])}
+    if doc.get("members") is not None:
+        problems += _check_members(rt, doc["members"])
+    if doc.get("access") is not None:
+        problems += _check_access(rt, doc["access"])
     problems += _check_graphs(rt)
     rt.slug = str(doc.get("slug") or re.sub(r"[^a-z0-9]+", "-", rt.plural.lower()).strip("-"))
     if not SLUG.fullmatch(rt.slug) or rt.slug in RESERVED_SEGMENTS:
@@ -1476,6 +1520,11 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
             other, why = _one_field(rt, f["same"], "a field of one value", tuple(FIELD_TYPES - {"table"}), f"field {f['name']}: same")
             if why is None and other["name"] == f["name"]:
                 why = f"field {f['name']}: same: a field cannot share a scope with itself"
+            if why:
+                problems.append(why)
+    for f in rt.fields:
+        for name in (f.get("change_by") or {}).get("fields", []):
+            _, why = _one_field(rt, name, "a member field of one value", ("member",), f"field {f['name']}: change_by")
             if why:
                 problems.append(why)
     if sum(1 for f in rt.fields if f.get("rank")) > 1:
@@ -1644,6 +1693,60 @@ def _check_unique(rt: RecordType, raw) -> list[str]:
     return problems
 
 
+def _check_members(rt: RecordType, raw) -> list[str]:
+    """``[members]``: the type is a scope. Its records list who is in them in ``field`` (a member field that holds a
+    list); ``override`` names roles that reach every record of the type (the catalog checks they exist);
+    ``restricted`` names a boolean field: only a record with it true is limited. Sets ``rt.members`` when sound."""
+    if not isinstance(raw, dict):
+        return ['members: a table naming its field, e.g. [members] field = "members"']
+    out = _unknown("members", raw, "members")
+    f = rt.field(raw["field"]) if isinstance(raw.get("field"), str) else None
+    if f is None:
+        near = difflib.get_close_matches(str(raw.get("field")), [x["name"] for x in rt.fields], n=1)
+        out.append(f"members.field: name the field that lists its members ({raw.get('field')!r} is not one of its "
+                   f"fields" + (f'; did you mean "{near[0]}"?' if near else "") + ")")
+    elif f["type"] != "member" or not f.get("list") or "*" in f["path"]:
+        what = f"{'a list of ' if f.get('list') else ''}{f['type']}"
+        out.append(f"members.field: {f['name']} is {what}; a record lists its members in a field of type member "
+                   f"that holds a list (list = true)")
+    override = raw.get("override", [])
+    if not _strings(override) or len(set(override)) != len(override):
+        out.append('members.override: a list of the roles that reach every record of the type, each once, e.g. '
+                   '["auditor"]')
+        override = []
+    rf = None
+    if raw.get("restricted") is not None:
+        rf, why = _one_field(rt, raw["restricted"], "a yes or no (boolean) of one value", ("boolean",), "members.restricted")
+        if why:
+            out.append(why)
+    if not out:
+        rt.members = Members(f["name"], tuple(override), rf["name"] if rf else None, f["path"],
+                             rf["path"] if rf else None)
+    return out
+
+
+def _check_access(rt: RecordType, raw) -> list[str]:
+    """``[access] scope = "<field>"``: a record of the type is seen only by the members of the scope record that field
+    names (and who holds one of its type's override roles). The field is a required reference of one value; the
+    catalog checks it points at scope types (those with ``[members]``). A scope is not under another scope, and a part
+    takes its owner's scope, so says none of its own. Sets ``rt.access`` (the field's name) when sound."""
+    if not isinstance(raw, dict):
+        return ['access: a table naming the scope field, e.g. [access] scope = "client"']
+    out = _unknown("access", raw, "access")
+    f, why = _one_field(rt, raw.get("scope"), "a reference to one record", ("reference",), "access.scope")
+    if why:
+        out.append(why)
+    elif not f.get("required"):
+        out.append(f"access.scope: {f['name']} is required: a record never exists outside a scope, so it names one")
+    if rt.doc.get("members") is not None:
+        out.append("access: a scope is never itself under [access]: one hop only, no chains of scopes")
+    if rt.part_of:
+        out.append("access: a part takes its owner's scope: leave [access] to the type that owns it")
+    if not out:
+        rt.access = f["name"]
+    return out
+
+
 def _check_number(rt: RecordType, raw) -> list[str]:
     """``[number]``: the number the hub gives each record of the type once, in a series with no gaps. Sets
     ``rt.number`` when sound, and marks its field as written by no one's hand (off every form)."""
@@ -1712,6 +1815,13 @@ def plural_of(label: str) -> str:
     if re.search(r"[^aeiou]y$", label):
         return label[:-1] + "ies"
     return label + ("es" if re.search(r"(s|x|z|ch|sh)$", label) else "s")
+
+
+def _change_by_shape(v) -> bool:
+    """A field's ``change_by``: a table with ``fields`` (member fields of the record) and ``roles`` (role ids), at least
+    one of them, each a list of strings."""
+    return (isinstance(v, dict) and set(v) <= {"fields", "roles"} and any(v.get(k) for k in ("fields", "roles"))
+            and all(_strings(v[k]) for k in v))
 
 
 def _one_field(rt: RecordType, name, what: str, types: tuple, key: str) -> tuple[dict | None, str | None]:
@@ -2492,12 +2602,12 @@ MAX_CHAIN = 8  # the most types a chain runs through, the core base at its root 
 # What a type under another says of its own: each of these is its parent's, and it may not say it otherwise.
 FIXED_KEYS = ("data_class", "base", "lifecycle", "workflow", "number", "reverses", "covers", "period", "closing",
               "part_of", "parent", "consent", "booking", "standard", "strict", "subject", "active", "date", "flag",
-              "version")
+              "version", "members", "access")
 NEVER_INHERITED = ("id", "label", "plural", "slug", "abstract")
 ADDED_KEYS = ("field", "check", "signature", "link", "unique", "screen")  # the parent's, then its own
 # A field it narrows keeps these as its parent's field has them.
 FIELD_STAYS = ("type", "path", "list", "data_class", "by", "pin", "note", "rel", "with", "live", "scale", "unit",
-               "required_unless", "columns", "from_file", "graph", "identifier", "people", "key_code", "rank", "same")
+               "required_unless", "columns", "from_file", "graph", "identifier", "people", "key_code", "rank", "same", "change_by")
 
 
 def parse_all(sources: dict[str, str]) -> dict[str, RecordType]:

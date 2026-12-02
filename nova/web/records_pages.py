@@ -237,9 +237,7 @@ class RecordPages:
         if not rt or rtype in hub.member_types():
             raise NotFound(f"there is no {ref}")
         hub.require(me, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
-        rec = hub.redact(me, hub.records.read(rtype, rid))
-        if not rec:
-            raise NotFound(f"there is no {ref}")
+        rec = hub.read_record(me, ref)  # refused when out of their reach, as opening it is
         base = f"/records/{rtype}/{urllib.parse.quote(rid)}/export?format="
         hints = {"json": "This kind of record is not a FHIR resource: its fields as JSON, for another system"}
         picks = self._export_pick([(base + f, f, hints.get(f, "")) for f in exportmod.offered(hub, rtype, "record")])
@@ -274,7 +272,7 @@ class RecordPages:
                 else f'the {n} {e(self._lower(rt.plural if n != 1 else rt.label))} this list shows')
         picks = self._export_pick([(f"/records/{rtype}/export?{qs}format={f}", f, hints.get(f, "")) for f in fmts])
         if hub.is_policy_owner(me):  # a bulk export: every record of the type, for the privacy officer
-            total = hub.db.records.count({"type": rtype})
+            total = hub.count_records(me, [rtype])  # the same reach as the list
             picks += (f'<h2 class="pick-head">Every {e(self._lower(rt.label))} record ({total})</h2>'
                       f'<p class="muted">A bulk export, which a policy owner may make. It is recorded as one.</p>'
                       + self._export_pick([(f"/records/{rtype}/export?all=1&format={f}", f, hints.get(f, ""))
@@ -476,6 +474,18 @@ class RecordPages:
         local = getattr(self, "_local", None)
         return getattr(local, "me", None) if local is not None else None
 
+    def reach_of(self, me):
+        """What ``me`` may reach under scopes, built once for the request (a page that checks many records asks
+        once); never kept past it: the next request builds its own."""
+        local = getattr(self, "_local", None)
+        held = getattr(local, "reach", None) if local is not None else None
+        if held is not None and held[0] is me:
+            return held[1]
+        reach = self.hub.reach(me)
+        if local is not None:
+            local.reach = (me, reach)
+        return reach
+
     def start_buttons(self, me, rtype: str, ref: str, *, walks: bool | None = None, kind: str = "") -> str:
         """The workflows this member may start about a record of this type: one button each, opening its start
         form in the dialog with the record already chosen. Every page that offers work about a record uses these.
@@ -522,6 +532,8 @@ class RecordPages:
         me = self.reader()
         rt = self.hub.record_type(t)
         if rt and (me is None or not self.hub.may_read(me, t)):  # its title is what it holds: not for this reader
+            return f'<span class="muted">{e(rt.label)} you may not open</span>'
+        if rt and me is not None and self.reach_of(me).keeps_from(ref):  # out of their reach: no title, no link
             return f'<span class="muted">{e(rt.label)} you may not open</span>'
         rec = self.hub.records.read(t, rid) if self.hub.record_type(t) else None
         if rec:  # named by its title; the field's label says what it is
@@ -817,6 +829,7 @@ class RecordPages:
         hub = self.hub
         me = me or self.reader()
         rt = hub.record_type((rec or {}).get("resourceType", "")) if rec else None
+        reach = self.reach_of(me) if me is not None else None
 
         def resolve(target):
             if target.startswith("work:"):
@@ -830,7 +843,7 @@ class RecordPages:
             if not ref:
                 return None
             t = ref.split("/")[0]
-            if me is None or not hub.may_read(me, t):
+            if me is None or not hub.may_read(me, t) or reach.keeps_from(ref):
                 return "", target, False
             r = hub.records.read(*ref.split("/", 1))
             return (self.record_href(ref), hub.title(r), True) if r else None
@@ -985,7 +998,7 @@ class RecordPages:
             # one record, by its name: found among the records the member reads, of any type
             words = re.split(r" \(| · ", typed, maxsplit=1)[0].strip()
             found = self.hub.search_records(getattr(getattr(self, "_local", None), "me", None), None, limit=50,
-                                            text=words)
+                                            text=words)  # (a member's own: only what they reach)
             exact = [r for r in found if words.lower() == self.hub.title(r).strip().lower()]
             hits = list(dict.fromkeys(f"{r['resourceType']}/{r['id']}" for r in (exact or found)))
             if len(hits) == 1:
@@ -1006,7 +1019,10 @@ class RecordPages:
             if t == "*" or t in self.hub.member_types() or not self.hub.record_type(t):
                 continue
             words = lead(typed)  # a title as shown is searched by its name part
-            found = self.hub.search_records(None, t, limit=50, text=words)  # words seen by every reader
+            try:  # as the member (their reach is in the query); no member: what every reader sees, no stub of what is closed
+                found = self.hub.within_reach(me, self.hub.search_records(me, t, limit=50, text=words))
+            except Denied:  # a type they may not read has no record called so, for them
+                found = []
             name = lambda r: self.hub.title(r).strip().lower()
             exact = [r for r in found if r["id"] == typed or typed.lower() in (name(r), lead(name(r)))]
             hits += [f"{r.get('resourceType') or t}/{r['id']}" for r in (exact or found)]
@@ -1045,23 +1061,26 @@ class RecordPages:
                 tt = self.hub.record_type(t)
                 tsf = tt.field(f["same"]) if f.get("same") and tt else None
                 if tsf is not None and scope:  # only the records of the same scope (a crate at its own site)
-                    found = [r for r in self.hub.records.search(t, limit=None)
+                    found = [r for r in self.hub.records.search(t, limit=None, **self.hub._reach_arg(me, [t]))
                              if (schema.ref_of(schema.first(r, tsf["path"])) if tsf["type"] == "reference"
                                  else schema.first(r, tsf["path"])) == scope]
                 else:
-                    found = self.hub.records.search(t, limit=PICK + 1)
+                    found = self.hub.records.search(t, limit=PICK + 1, **self.hub._reach_arg(me, [t]))
                 many = many or len(found) > PICK
                 # no scope yet: every one, each with the record it is of, to tell them apart
                 options += [(f"{t}/{r['id']}", self._with_scope(self.hub.labelled(r), r, tsf)
                              if tsf is not None and not scope else self.hub.labelled(r)) for r in found[:PICK]]
         have = {v for v, _ in options}
 
+        reach = self.reach_of(me)
+
         def shown(r):
             t, _, rid = r.partition("/")
             if t in members:
                 m = self.hub.db.members.find_one({"_id": rid}, fields=["name"])
                 return m["name"] if m else r
-            return (self.hub.labelled(self.hub.records.read(t, rid) or {}) or r) if self._may_read(me, t) else r
+            return (self.hub.labelled(self.hub.records.read(t, rid) or {}) or r) \
+                if self._may_read(me, t) and not reach.keeps_from(r) else r
         options = [(r, shown(r)) for r in refs if r not in have] + options
         names: dict[str, int] = {}
         for _, lbl in options:
@@ -1075,7 +1094,9 @@ class RecordPages:
         if not ref or "/" not in ref:
             return label
         t, _, rid = ref.partition("/")
-        there = self.hub.records.read(t, rid) if self.hub.record_type(t) else None
+        me = self.reader()
+        there = self.hub.records.read(t, rid) if self.hub.record_type(t) and (
+            me is None or not self.reach_of(me).keeps_from(ref)) else None
         return f"{label} ({self.hub.title(there)})" if there else label
 
     def _any_record_input(self, f, name: str, refs: list[str], me) -> str:
@@ -1092,7 +1113,8 @@ class RecordPages:
         cur = ""
         if refs:
             t, _, rid = refs[0].partition("/")
-            rec = self.hub.records.read(t, rid) if self.hub.record_type(t) and self._may_read(me, t) else None
+            rec = self.hub.records.read(t, rid) if self.hub.record_type(t) and self._may_read(me, t) \
+                and not self.reach_of(me).keeps_from(refs[0]) else None
             cur = tag(rec) if rec else refs[0]
         dl = f"dl-{abs(hash(name)) % 10**8}"
         req = " required" if f.get("required") else ""
@@ -1191,7 +1213,7 @@ class RecordPages:
             if rt:
                 spec["_type"] = rt.id
             if rt and self._may_read(me, rt.id):
-                spec["_titles"] = sorted({self.hub.title(r) for r in self.hub.records.search(rt.id, limit=300)})
+                spec["_titles"] = sorted({self.hub.title(r) for r in self.hub.records.search(rt.id, limit=300, **self.hub._reach_arg(me, [rt.id]))})
         return self._field(spec, choices, val)
 
     def _new_files(self, rt, me) -> list[dict]:
@@ -1228,7 +1250,7 @@ class RecordPages:
         for g in rt.graph_groups:
             by_rel = {f["rel"]: f for f in g["fields"]}
             for way in ("down", "up"):
-                got = self.hub.reach(me, ref, g["rels"], way)
+                got = self.hub.graph_reach(me, ref, g["rels"], way)
                 rows, hidden, more = got["rows"], got["hidden"], got["more"]
                 if way == "down" and not more and not any(d > 1 for d, *_ in rows):
                     continue  # one level: the record's own fields show it already
@@ -1445,7 +1467,7 @@ class RecordPages:
             rt = rts[t]
             if not self._may_read(me, t) or rt.part_of:  # a part is reached through its owner (and so are its kinds)
                 return
-            n = hub.db.records.count({"type": {"$in": hub.family(t)}})  # what its list shows: its kinds' records too
+            n = hub.count_records(me, t)  # what its list shows (its kinds' records too), by the same reach
             kinds = ' <span class="muted">(each is one of the kinds under it)</span>' if rt.abstract else ""
             rows.append(f'<tr><td>{"&emsp;" * depth}{"↳ " if depth else ""}<a href="/records/{e(t)}">{e(rt.plural)}</a>'
                         f'{kinds}</td><td>{e(rt.summary)}</td><td class="muted">{e(rt.data_class)}</td><td>{n}</td></tr>')
@@ -1516,10 +1538,12 @@ class RecordPages:
             + (f'<td>{self._state_loz(schema.first(r, lc["path"]), rt)}</td>' if lc else "")
             + "".join(f"<td>{self._value_html(f, r) if schema.shows(rt, f, r) else ''}</td>" for f in heads)
             + "</tr>" for r in recs)
+        said_q = req["query"].get("q", "").strip()  # what was searched for: an empty result then says nothing matches it
         table = (f'<div class="tablewrap"><table><tr>' + ("<th>Key</th>" if keyed else "") + f'<th>{e(rt.label)}</th>'
                  + ("<th>Type</th>" if kinds else "") + ("<th>Status</th>" if lc else "")
                  + "".join(f"<th>{e(f['label'])}</th>" for f in heads) + f"</tr>{rows}</table></div>") if recs else (
-            f"<p class='muted'>No {e(self._lower(rt.plural))} {'match' if lst.chips else 'yet'}.</p>")
+            f"<p class='muted'>No {e(self._lower(rt.plural))} "
+            + (f"match '{e(said_q)}'" if said_q else "match" if lst.chips else "yet") + ".</p>")
         if req["query"].get("parent"):  # the old way to add under a record: its create form now has its own page
             raise self._redirect(f"/records/{rtype}/new?parent={urllib.parse.quote(req['query']['parent'])}")
         create = (f'<a class="btn primary" href="/records/{e(rtype)}/new" data-modal>Create</a>'
@@ -1553,7 +1577,7 @@ class RecordPages:
             export += f'<a class="btn secondary" href="/records/{e(rtype)}/import" data-modal>Import</a>'
 
         if linked:
-            owner = hub.short_title(hub.redact(me, hub.records.read(*linked.split("/", 1))) or {})
+            owner = hub.short_title(self._seen(me, linked) or {})
             title = f"{rt.plural} linked to {owner}"
             back = f'<p><a href="{e(self.record_href(linked))}">Back to {e(owner)}</a></p>'
             return self.layout(req, title, back + table, crumbs=[("/records", "Records"), (f"/records/{rtype}", rt.plural),
@@ -1699,21 +1723,33 @@ class RecordPages:
             raise Rendered(422, self.page_saved_filters(req, error=str(exc))) from None
         return self.page_saved_filters(req, done="Renamed." if verb == "rename" else "Deleted.")
 
+    def _seen(self, me, ref: str) -> dict | None:
+        """The record ``ref`` as the member may see it (redacted), or None: there is none, or it is out of their
+        reach under scopes (a page that names a record it reads says nothing of one that is)."""
+        if me is not None and self.reach_of(me).keeps_from(ref):
+            return None
+        rec = self.hub.redact(me, self.hub.records.read(*ref.split("/", 1)))
+        return rec if rec and self.hub.reachable([rec]) else None
+
     def _linked_records(self, me, rtype, rt, ref) -> list[dict]:
         """Every record of ``rtype`` that points at ``ref`` and that the member may read, newest first."""
         hub = self.hub
         t, _, rid = ref.partition("/")
         if not rid or not hub.record_type(t):
             raise Invalid("say which record, as Type/id")
-        if not hub.may_read(me, t) or not hub.redact(me, hub.records.read(t, rid)):
+        if not hub.may_read(me, t):
             raise NotFound(f"there is no record {ref}")
+        try:
+            hub.read_record(me, ref)  # out of their reach is refused as opening it is
+        except NotFound:
+            raise NotFound(f"there is no record {ref}") from None
         out: dict = {}
         kin = set(hub.family(rtype))
         for x in hub.linked(me, ref):
             xt, _, xid = x["ref"].partition("/")
             if xt not in kin or xid in out:
                 continue
-            r = hub.redact(me, hub.records.read(xt, xid))
+            r = self._seen(me, f"{xt}/{xid}")
             if r:
                 out[xid] = r
                 hub.note_view(me, x["ref"], how=f"linked to {ref}")
@@ -1810,7 +1846,7 @@ class RecordPages:
 
     def _seed_defaults(self, me, rt, seed: dict | None, kept: dict | None, q: dict) -> dict | None:
         """What a field says its new record's form starts with (``default``): "today", the practice's today, in a date
-        field; "me", whoever is making the record when a person, in a member field. Not on a form shown again after a
+        field; "me", whoever is making the record when a person, in a member field; true or false in a yes-or-no field. Not on a form shown again after a
         refusal (what was typed, or left empty, stays), not over a value the address or a link already gave, and not
         for a field the member may not write."""
         if kept is not None:
@@ -1818,7 +1854,7 @@ class RecordPages:
         for f in rt.fields:
             want = f.get("form_default")
             path = f["path"]
-            if (not want or not SIMPLE.fullmatch(path) or schema.first(seed or {}, path) not in (None, "")
+            if (want is None or not SIMPLE.fullmatch(path) or schema.first(seed or {}, path) not in (None, "")
                     or q.get(f["name"]) or not visibility.may_field(self.hub, me, f, write=True)):
                 continue
             if want == "today":
@@ -1827,6 +1863,8 @@ class RecordPages:
                     val = self.hub.engine.now().isoformat(timespec="minutes")
             elif want == "me" and me.get("kind") == "person":
                 val = me["id"]
+            elif isinstance(want, bool) and f["type"] == "boolean":
+                val = want
             else:
                 continue
             seed = schema.put({"resourceType": rt.id, **(seed or {})}, path, val)
@@ -2204,7 +2242,7 @@ class RecordPages:
             g = groups.setdefault(t, {"rels": set(), "recs": {}})
             g["rels"].add(x["rel"])
             if rid not in g["recs"]:
-                r = hub.redact(me, hub.records.read(t, rid))
+                r = self._seen(me, f"{t}/{rid}")
                 if r:
                     g["recs"][rid] = r
                     if not (visibility.withheld(r) or {}).get("whole"):
@@ -2267,7 +2305,7 @@ class RecordPages:
         hub = self.hub
         if not self._may_read(me, oref.split("/", 1)[0]):
             return ""
-        owner = hub.redact(me, hub.records.read(*oref.split("/", 1)))
+        owner = self._seen(me, oref)
         if not owner:
             return ""
         href = self.record_href(oref)
@@ -2294,7 +2332,7 @@ class RecordPages:
                 continue
             f = self._owner_field(rt)
             for x in hub.db.links.find({"to_ref": ref, "rel": f["rel"], "from_ref": {"$regex": f"^{re.escape(rt.id)}/"}}):
-                r = hub.redact(me, hub.records.read(*x["from_ref"].split("/", 1)))
+                r = self._seen(me, x["from_ref"])
                 if r and schema.is_active(rt, r):
                     found.append((rt, r))
         if not found:
@@ -2329,7 +2367,7 @@ class RecordPages:
                 if x["from_ref"] in seen:
                     continue
                 seen.add(x["from_ref"])
-                r = hub.redact(me, hub.records.read(*x["from_ref"].split("/", 1)))
+                r = self._seen(me, x["from_ref"])
                 if r and r.get(lc["field"]) in states:
                     out.append((rt, r, rt.state_label(r.get(lc["field"]))))
         return out
@@ -2337,7 +2375,7 @@ class RecordPages:
     def subject_banner(self, me, ref: str, *, heading: bool = False) -> str:
         """The subject's banner: their name (a link to their page), headline facts, and alerts."""
         hub = self.hub
-        p = hub.redact(me, hub.records.read(*ref.split("/", 1)))
+        p = self._seen(me, ref)
         if not p:
             return ""
         facts = "".join(f'<div><dt>{e(self.fact_label(k))}</dt><dd>{self._fact_html(v)}</dd></div>'
@@ -2358,7 +2396,7 @@ class RecordPages:
         if when:
             facts.append(("Date", e(self._day(when))))
         subs = self._subjects_of(rt, rec)
-        facts += [(lbl, f'<a href="{e(self.record_href(s))}">{e(hub.short_title(hub.records.read(*s.split("/", 1)) or {}) or s)}</a>')
+        facts += [(lbl, f'<a href="{e(self.record_href(s))}">{e(hub.short_title(self._seen(me, s) or {}) or s)}</a>')
                   for lbl, s in subs]
         dl = "".join(f'<div><dt>{e(k)}</dt><dd>{v}</dd></div>' for k, v in facts if v)
         return (f'<div class="subject-banner"><p class="name"><a href="{e(self.record_href(ref))}">'
@@ -2382,7 +2420,7 @@ class RecordPages:
         owner = self.hub.owner_of(rec)
         if not owner or not self._may_read(me, owner.split("/", 1)[0]):
             return None
-        o = self.hub.redact(me, self.hub.records.read(*owner.split("/", 1)))
+        o = self._seen(me, owner)
         if not o:
             return None
         ort = self.hub.record_type(owner.split("/", 1)[0])
@@ -2395,7 +2433,7 @@ class RecordPages:
         t = owner.split("/", 1)[0]
         if self.is_subject_type(t):
             return self.subject_banner(me, owner)
-        o = self.hub.redact(me, self.hub.records.read(*owner.split("/", 1)))
+        o = self._seen(me, owner)
         return self.record_banner(me, o) if o and self._may_read(me, t) else ""
 
     # ------------------------------------------------------------------------------------------ restrictions
@@ -2696,7 +2734,7 @@ class RecordPages:
         elif tab == "history":
             main.append(self._history_panel(me, rt, ref))
         else:
-            runs = hub.engine.runs(mentions=ref)
+            runs = hub.engine.runs(mentions=ref, member=me)
 
             def work_name(r):
                 name = e(self.hub.run_title(req["me"], r))
@@ -3021,9 +3059,10 @@ class RecordPages:
             if owner:
                 refs = [r["from_ref"] for r in hub.db.links.find(
                     {"to_ref": owner, "from_ref": {"$regex": f"^{re.escape(t)}/"}}, fields=["from_ref"])]
-                recs = [r for r in (hub.records.read(*r.split("/", 1)) for r in dict.fromkeys(refs)) if r]
+                recs = hub.within_reach(me, [r for r in (hub.records.read(*r.split("/", 1))
+                                                         for r in dict.fromkeys(refs)) if r])
             else:
-                recs = hub.records.search(t, limit=PICK)
+                recs = hub.records.search(t, limit=PICK, **hub._reach_arg(me, [t]))
             for r in recs:
                 key = f"{t}/{r['id']}"
                 if key != ref and key not in taken:

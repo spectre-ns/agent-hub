@@ -254,6 +254,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         req = {"method": method, "path": path, "query": query, "headers": headers, "body": body, "me": None}
         self._local.me = None
         self._local.activity = {}  # Hub.record_activity per (member, record), once a request (RecordWork.activity_of)
+        self._local.reach = None  # what the reader may reach under scopes, built once a request (RecordsPages.reach_of)
         try:
             if path not in self.STATIC:
                 self.hub.sync_modules()  # a module the command line installed, upgraded or removed: loaded, or taken out
@@ -438,9 +439,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             raise NotFound(f"nothing you may open has the key {key.upper()}")
         return {**found, "href": self._key_href(found)}
 
-    def may_see_item(self, me, item: dict, run: dict) -> bool:
+    def may_see_item(self, me, item: dict, run: dict, reach=None) -> bool:
         from ..visibility import may_see_item
-        return may_see_item(self.hub, me, item, run)
+        return may_see_item(self.hub, me, item, run, reach)
 
     # ================================================================================================ API
     def api_me(self, req):
@@ -486,7 +487,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
 
     def api_runs(self, req):
         q = req["query"]
-        runs = self.hub.engine.runs(record=q.get("record"), status=q.get("status"))
+        runs = self.hub.engine.runs(record=q.get("record"), status=q.get("status"), member=req["me"])
         return {"runs": [self._run_view(req["me"], r) for r in runs]}
 
     def _run_view(self, me, run):
@@ -506,6 +507,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
 
     def api_run(self, req, rid):
         run = self.hub.engine.run(rid)
+        if run.get("record"):
+            self.hub.require_reach(req["me"], run["record"])  # refused as opening the record is (no view is noted)
         self._note_run_view(req["me"], run)
         return {**self._run_view(req["me"], run), "events": Viewer(self.hub, req["me"]).events(self.hub.track.list(run_id=rid, limit=500))}
 
@@ -530,10 +533,19 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return {"events": Viewer(self.hub, req["me"]).events(evs)}
 
     def api_chain(self, req, seq):
-        if self.hub.track.get(int(seq)) and self.hub.track.get(int(seq))["action"] in Viewer.ACCESS_EVENTS \
-                and not self.hub.is_policy_owner(req["me"]):
+        return {"chain": Viewer(self.hub, req["me"]).events(self._chain_of(req["me"], seq))}
+
+    def _chain_of(self, me, seq) -> list[dict]:
+        """An event and its causes, first cause first; there is no such event (NotFound) to a member who may not see
+        it: an access event is a policy owner's, and one about a record out of reach is not theirs (only the
+        policy owner audits the whole track)."""
+        chain = self.hub.track.chain(int(seq))
+        if chain and not self.hub.is_policy_owner(me) \
+                and (chain[-1]["action"] in Viewer.ACCESS_EVENTS or not Viewer(self.hub, me).in_reach(chain[-1])):
+            chain = []
+        if not chain:
             raise NotFound(f"there is no event {seq}")
-        return {"chain": Viewer(self.hub, req["me"]).events(self.hub.track.chain(int(seq)))}
+        return chain
 
     def api_verify(self, req):
         """The track's verify, for a policy owner only: it reads every event. It checks the events since the last
@@ -1343,7 +1355,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         work = [eng.item(r["_id"]) for r in self.hub.db.items.find(
             {"run_id": {"$in": list(open_runs)}, "status": {"$in": ["open", "claimed"]},
              "kind": {"$in": ["task", "gate"]}}, fields=["_id"])]
-        work = [w for w in work if self._is_urgent(w) and self.may_see_item(me, w, open_runs[w["run_id"]])]
+        reach = self.hub.reach(me)  # one for the list
+        work = [w for w in work if self._is_urgent(w) and self.may_see_item(me, w, open_runs[w["run_id"]], reach)]
         notices = [n for n in eng.inbox(me) if n["kind"] == "notice" and n["run_id"] in open_runs]
         return self._urgent(me, work + notices)
 
@@ -1494,6 +1507,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
     def page_board(self, req):
         me, eng, q = req["me"], self.hub.engine, req["query"]
         who, group = q.get("who", ""), q.get("group", "")
+        reach = self.hub.reach(me)  # one for the board: each scope is read once, not once per card
         items = [i for i in eng.queue(req["me"]) if i["kind"] != "notice"]
         wid = q.get("workflow", "") if group == "step" else ""
         flt = {"run_id": {"$in": [r["_id"] for r in self.hub.db.runs.find({"workflow_id": wid}, fields=["_id"],
@@ -1517,10 +1531,12 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         for r in done_rows:
             it = eng.item(r["id"])
             run = run_of(it["run_id"])
-            it.update(run_title=self.hub.run_title(req["me"], run), record=run["record"])
+            if reach.keeps_from(run.get("record")):
+                continue  # work about a record out of reach is not here, and not in the count of what is kept back
+            it.update(run_title=self.hub.run_title(req["me"], run, reach), record=run["record"])
             items.append(it)
         # a card links to its item: show only those this member may open, and say how many others there are
-        shown = [i for i in items if self.may_see_item(me, i, run_of(i["run_id"]))]
+        shown = [i for i in items if self.may_see_item(me, i, run_of(i["run_id"]), reach)]
         kept_back, items = len(items) - len(shown), shown
         agents = [m for m in self.hub.members("agent") if m["status"] == "active"]
         agent_ok: dict = {}
@@ -1536,7 +1552,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             return agent_ok[it["id"]]
 
         if who == "mine":
-            items = [i for i in items if i["claimed_by"] == me["id"] or (i["status"] == "open" and eng.eligibility(me, i)[0])]
+            items = [i for i in items if i["claimed_by"] == me["id"] or (i["status"] == "open" and eng.eligibility(me, i, reach)[0])]
         elif who == "agents":
             items = [i for i in items if agent_work(i)]
         elif who == "people":
@@ -1688,6 +1704,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         item = eng.item(iid)
         try:
             if to == "done":
+                eng.require_in_reach(me, item)
                 ok, why = eng.eligibility(me, item)
                 if not ok:
                     raise Denied(why)
@@ -1716,7 +1733,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if status not in ("running", "completed", "cancelled", "any"):
             status = "running"
         # "any" is a value of its own: an empty one is dropped from the query and would read as the default
-        runs = self.hub.engine.runs(status=None if status == "any" else status, limit=300)
+        runs = self.hub.engine.runs(status=None if status == "any" else status, limit=300, member=req["me"])
         if wid:
             runs = [r for r in runs if r["workflow_id"] == wid]
         if text:
@@ -1759,7 +1776,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         def choices(rtype):
             if rtype not in records:
                 rt = hub.record_type(rtype)
-                records[rtype] = (rt, hub.records.search(rtype, limit=1) if rt and self._may_read(me, rtype) else [])
+                records[rtype] = (rt, hub.search_records(me, rtype, limit=1) if rt and self._may_read(me, rtype) else [])
             return records[rtype]
 
         if q.get("workflow"):  # one workflow's start form (the dialog loads it; without the script it is a page)
@@ -1794,7 +1811,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             want = q.get("record", "") or (kept or {}).get("_record", "")
             on = hub.engine.start_on(wf)
             fixed = (q.get("record") or (kept or {}).get("_fixed")) and want.split("/", 1)[0] in on \
-                and self._may_read(me, want.split("/", 1)[0]) and hub.records.read(*want.split("/", 1))
+                and self._may_read(me, want.split("/", 1)[0]) and not hub.kept_from(me, want) \
+                and hub.records.read(*want.split("/", 1))
             if fixed:  # opened from the record itself: it is what the work is about, shown, not asked
                 about = want
                 pick = (f'<input type="hidden" name="_record" value="{e(want)}"><input type="hidden" name="_fixed" '
@@ -1849,7 +1867,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             rt = hub.record_type(t)
             if not rt or not self._may_read(me, t):
                 continue
-            for rec in hub.records.search(t, limit=None):
+            for rec in hub.records.search(t, limit=None, **hub._reach_arg(me, [t])):
                 if hub.subject_of(rec) != about or not schema.is_active(rt, rec):
                     continue
                 label, key, under_way = self.hub.title(hub.redact(me, rec)), "", False
@@ -2698,6 +2716,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         me, hub = req["me"], self.hub
         run = hub.engine.run(rid)
         ref = run.get("record")
+        if ref and "/" in ref:
+            hub.require_reach(me, ref)  # a run about a record out of reach is refused as the record is
         if ref and "/" in ref and self._may_read(me, ref.split("/", 1)[0]):
             raise Redirect(self.run_href(run))
         self._note_run_view(me, run)
@@ -2791,7 +2811,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             rtype, rid = run["record"].split("/", 1)
             rt = hub.record_type(rtype)
             try:
-                r = hub.records.read(rtype, rid)
+                r = hub.redact(me, hub.records.read(rtype, rid))
             except HubError:
                 r = None
             field = ((rt.lifecycle or {}).get("field") if rt else None)
@@ -3400,9 +3420,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if rt is None:
             return None
         text = rt.label
-        if self._may_read(me, rtype):
+        if self._may_read(me, rtype) and not self.reach_of(me).keeps_from(v):
             try:
-                rec = self.hub.records.read(rtype, rid)
+                rec = self.hub.redact(me, self.hub.records.read(rtype, rid))
             except HubError:
                 rec = None
             if rec:
@@ -3711,7 +3731,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if rt is None:
             raise Invalid(f"there is no record type {kind}")
         rec = self._from_form(rt, f, partial=False, op="create")
-        same = [] if f.get("_different") else self.hub.duplicates(kind, rec)
+        same = [] if f.get("_different") else self.hub.duplicates(kind, rec, me)
         if same:
             body = self._register_form(me, rec, f, same, kind=kind)
             return self.layout(req, f"Register {a_an(self.subj['label'].lower())}", body)
@@ -3758,7 +3778,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                       f'Who opened or changed this file</a>')
         parts.insert(1, f'<div class="file-tools" role="group" aria-label="This file">{tools}</div>')
         parts.append(self.comments_section(me, self.hub.record_type(st), p, ref))
-        runs = self.hub.engine.runs(record=ref)
+        runs = self.hub.engine.runs(record=ref, member=me)
         parts.append(f"<h2 id='work'>Work about this {e(self.subj['label'].lower())}</h2>" + (
             "<table>" + "".join(f'<tr><td><a href="{e(self.run_href(r))}">{e(self.hub.run_title(req["me"], r))}</a></td><td>{self._loz(self.RUN_STATUS, r["status"])}</td>'
                                 f'<td class="muted">{self._at(r["created_at"])}</td></tr>' for r in runs)
@@ -3770,7 +3790,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         # below the chart, the full width: the work under way about them, as cards (finished work is in the list above)
         panel = self.work_panel(me, ref)
         # urgent work about them goes directly under the banner, at every width: never below the fold of the chart
-        about = self.hub.engine.runs(mentions=ref, status="running", limit=200)  # its results' reviews too
+        about = self.hub.engine.runs(mentions=ref, status="running", limit=200, member=me)  # its results' reviews too
         band = self._urgent_band(me, self._record_urgent(me, ref, about), here=f"/{self.subj['path']}/{pid}", about=ref,
                                  records=self.urgent_records(me, ref))
         body = parts[0] + band + tabs + "".join(parts[1:])
@@ -4878,11 +4898,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return e(self.HOW_WORDS.get(how) or self.human(how)) if how else ""
 
     def page_chain(self, req, seq):
-        chain = self.hub.track.chain(int(seq))
-        if chain and chain[-1]["action"] in Viewer.ACCESS_EVENTS and not self.hub.is_policy_owner(req["me"]):
-            chain = []
-        if not chain:
-            raise NotFound(f"there is no event {seq}")
+        chain = self._chain_of(req["me"], seq)
         last = chain[-1]
         sig = ""
         att = (last.get("data") or {}).get("attested")
@@ -4914,7 +4930,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         line nor its body, both of which may quote the file."""
         if not self.hub.message_restricted(me, r):
             return None
-        return f'<span class="muted">{e(self.hub.message_kept_note(r))}.</span>'
+        return f'<span class="muted">{e(self.hub.message_kept_note(r, me))}.</span>'
 
     OUTBOX_STATUS = {"queued": "Waiting for the connector", "sending": "Being sent", "sent": "Sent",
                      "failed": "Failed", "delivered": "Delivered by hand",
@@ -4934,9 +4950,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             except Exception:  # noqa: BLE001 - a role since removed
                 return e(to)
         if "/" in to and self.hub.record_type(to.split("/", 1)[0]) is not None \
-                and self.hub.may_read(me, to.split("/", 1)[0]):
+                and self.hub.may_read(me, to.split("/", 1)[0]) and not self.reach_of(me).keeps_from(to):
             own = self.hub.resolve_ref(to)
-            rec = self.hub.records.read(*own.split("/", 1)) if own else None
+            rec = self.hub.redact(me, self.hub.records.read(*own.split("/", 1))) if own else None
             if rec is not None:
                 return self._family_link(own, rec)
         return e(to)

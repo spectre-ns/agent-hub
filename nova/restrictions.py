@@ -407,6 +407,7 @@ class Restrictions:
         rec = hub.records.read(rtype, rid)
         if not rec:
             raise NotFound(f"there is no {ref}")
+        hub.require_reach(member, ref)  # emergency access opens a directive, never a scope they are not in
         subject = self.subject_of(rec) if self._load() else None
         ds = [d for d in self.of_subject(subject or "") if not self._allowed(member, d)]
         if not ds:
@@ -415,6 +416,20 @@ class Restrictions:
         # a short title (a name, never a card number): it travels in notice titles and lists
         title = hub.short_title(hub.records.read(*subject.split("/", 1)) or {}) or "a file"
         what = hub.short_title(rec) or "a record"
+
+        def told(o: dict) -> tuple[str, str, dict]:
+            """How a notice to this reviewer names the file and the record, and the addresses it carries: a reviewer
+            has no reach of their own to a scope (a policy owner has none implicitly), so one they are not a member
+            of is named neutrally and by no ref or title."""
+            reach = hub.reach(o)
+            t, w, at = title, what, {"about": subject, "subject_ref": subject}
+            if reach.keeps_from(subject):
+                t, at = "a file you are not a member of", {}
+            if reach.keeps_from(ref):
+                w = "a record you are not a member of"
+            else:
+                at = {**at, "record": ref}
+            return t, w, at
         start, until = _now(), _now() + OVERRIDE_WINDOW
         try:
             from . import clock
@@ -438,25 +453,28 @@ class Restrictions:
                                               "withheld from them: who opened which file and when is reviewed"})
             for o in blind:
                 # the directive keeps the file from them too: they review who opened it and when, not why
+                t, _, at = told(o)
+                at.pop("record", None)  # not which record: they review who opened which file and when
                 hub.db.items.insert(_item_doc(
                     hub, id=_new_id("item"), run_id=run_id, step_id="review", kind="notice", role=None,
                     assignee=o["id"], persons_only=1, status="open", cause=seq, priority="urgent",
-                    title=f"Review: {who} used emergency access to {title}'s withheld information",
-                    output={"summary": f"{who} used emergency access to {title}'s file, open from {window}.",
-                            "about": subject, "member": member["id"], "subject_ref": subject,
+                    title=f"Review: {who} used emergency access to {t}'s withheld information",
+                    output={"summary": f"{who} used emergency access to {t}'s file, open from {window}.",
+                            **at, "member": member["id"],
                             "from": _iso(start), "until": _iso(until), "opened by": who,
                             "why": "not shown to you: the file's directive keeps what it withholds from you too. "
                                    "Ask them, or the server holder can read it on the track"}))
             for o in owners:
                 # the notice names the file, never why it was opened (that can be the very thing withheld): the
                 # reason is on the item's page, which only the reviewer it is for may open
+                t, w, at = told(o)
                 hub.db.items.insert(_item_doc(
                     hub, id=_new_id("item"), run_id=run_id, step_id="review", kind="notice", role=None,
                     assignee=o["id"], persons_only=1, status="open", cause=seq, priority="urgent",
-                    title=f"Review: {who} used emergency access to {title}'s withheld information",
-                    output={"summary": f"{who} opened {what} in {title}'s file with emergency access, open from "
+                    title=f"Review: {who} used emergency access to {t}'s withheld information",
+                    output={"summary": f"{who} opened {w} in {t}'s file with emergency access, open from "
                                        f"{window}.",
-                            "about": subject, "record": ref, "member": member["id"], "subject_ref": subject,
+                            **at, "member": member["id"],
                             "from": _iso(start), "until": _iso(until), "reason": reason}))
         self._over.pop((member["id"], subject), None)
         return {"seq": seq, "subject": subject, "run": run_id, "until": _iso(until),

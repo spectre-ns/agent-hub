@@ -13,6 +13,9 @@ order = 30
 title = "{name}"
 summary = "A release of a project: refused while an issue naming it is open, and signed by the project lead."
 
+[access]
+scope = "project"   # seen only by the members of its project, when the project is private
+
 [[field]]
 name = "project"
 label = "Project"
