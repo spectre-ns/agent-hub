@@ -224,15 +224,21 @@ of this project, so you may not open this issue. Ask someone on the project to a
 | a project admin (`project-admin`) | every project, private or not; changes who is in any of them; writes projects. Nothing about issues beyond reading: working them still needs `project-member` or `project-lead` |
 | an agent | the same: it is a member, or holds `project-admin`. An agent is never given either by default |
 
-**Making a project.** Whoever makes a project is a member of it (a form starts Lead with their name). A new project is
-private unless its Private field says otherwise, and its lead is added to its members. Nova's own set-up work does this
-(`projects-founder`): it adds, never replaces, what a person typed.
+**Making a project.** Whoever makes a project is a member of it (a form starts Lead with their name, and Private at
+Yes). Ticking no one in Members is fine: the lead and the maker are added. A new project is private unless its Private
+field says otherwise. Nova's own set-up work does this (`projects-founder`): it adds, never replaces, what a person typed.
 
-**Adding people.** Edit the project's Members: pick the people and agents, and save. Only the project's lead or a project
-admin may change the list ("Members: only the lead or a project admin may change it"). A project needs at least one
+**Who may change what.** Once a project exists, only its **lead** or a **project admin** may change who its members are,
+who its lead is, and whether it is private ("Members: only the lead or a project admin may change it", and the same for
+Lead and Private). The three go together on purpose: a member who could open a private project, or name themselves its
+lead, would get round the member list. Everyone who may write projects still changes the rest of the project (its name,
+workflow, dates, description). Making a project is not limited: its maker sets all three, and is its lead unless they name
+another. Changing the lead needs the current lead (or an admin), and the new one must hold `project-lead` and be a member.
+
+**Adding people.** Edit the project's Members: pick the people and agents, and save. A project needs at least one
 member. A person removed from a project stops seeing it at once, and the work of theirs still open on its issues goes
-back to the role. An issue's assignee, reporter and a component's lead name only members of the project (or project
-admins): the pickers offer no one else.
+back to the role. On a **private** project an issue's assignee, reporter and a component's lead name only members of the
+project (or project admins): the pickers offer no one else. On an **open** project any reader of projects may be picked.
 
 **A project made before version 9** has no members and is not private, so nothing is hidden by the upgrade. To close one,
 list its members and set Private to Yes (a project admin, or its lead, does it from the project's page); or import the
@@ -275,5 +281,7 @@ them, in progress, in review, done and won't do), hours logged, three releases (
 demo is back-dated (`hub.as_of`, see `docs/packs.md`): the work began three weeks ago, Sprint 1 ran over its dates with
 points on its issues and was completed 8 days ago (9 of its 13 points done), and Sprint 2 is part-way through, so the
 burndown, the velocity and the cumulative flow have a past to draw. Work still open when the history ends (the sprint's summary asked for when Sprint 1 was completed) is live: its time allowed counts from the install, so nothing is overdue at once. The agents have work waiting: a new issue to triage, an epic to break down, a release's notes and a sprint's summary to
-draft, and an issue assigned to the agent. `nova agents run --once` lets them do it. Every person is a project member,
-and the policy owners are project leads.
+draft, and an issue assigned to the agent. `nova agents run --once` lets them do it. Every person holds the role
+`project-member`, and the policy owners hold `project-lead`; that is the roles, not the lists. Website refresh lists its lead (a policy
+owner) and the first four people of the practice, one person counted once (on harbourview Dr. Amara, Dr. Liam, Jo and
+Noor), though it is open and everyone sees it anyway; Operations lists three, as above.

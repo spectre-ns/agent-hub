@@ -76,3 +76,26 @@ def test_change_by_is_checked_when_the_type_is_proposed(hub):
     assert "change_by is a table" in refused(FOLDER.replace('{ fields = ["owner"], roles = ["physician"] }', '"owner"'))
     assert "change_by is a table" in refused(FOLDER.replace('{ fields = ["owner"], roles = ["physician"] }', '{}'))
     assert refused(FOLDER) == ""
+
+
+def test_the_projects_module_gives_private_and_lead_the_same_change_by_as_members(hub):
+    """Whoever may open a private project or name its lead may change who is in it: one rule on all three fields, so a
+    member cannot open the project or make themselves its lead to get round the member list. (tests/test_projects.py
+    takes the real path with people, the API and the form.)"""
+    import tomllib
+    from pathlib import Path
+    fields = {f["name"]: f for f in tomllib.loads(
+        (Path(__file__).resolve().parent.parent / "modules/projects/types/Project.toml").read_text())["field"]}
+    want = {"fields": ["lead"], "roles": ["project-admin"]}
+    assert [fields[n].get("change_by") for n in ("members", "private", "lead")] == [want] * 3
+
+    # and a type that gives two fields the one rule: a member who may write the record changes neither
+    src = FOLDER.replace('name = "sharers"', 'name = "shared"\ntype = "boolean"\nchange_by = { fields = ["owner"], roles = ["physician"] }\n'
+                         '[[field]]\nname = "sharers"')
+    _folders(hub, src)
+    ref = f"Folder/{hub.create_record(M(hub, 'jo'), 'Folder', {'name': 'a', 'owner': 'noor', 'sharers': ['jo']})['id']}"
+    jo, noor = M(hub, "jo"), M(hub, "noor")
+    for change in ({"shared": True}, {"owner": "jo", "shared": True}, {"owner": "jo", "shared": True, "sharers": ["jo", "noor"]}):
+        with pytest.raises(Denied):
+            hub.update_record(jo, ref, change)
+    hub.update_record(noor, ref, {"shared": True})

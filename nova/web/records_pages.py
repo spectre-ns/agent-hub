@@ -1841,7 +1841,7 @@ class RecordPages:
 
     def _seed_defaults(self, me, rt, seed: dict | None, kept: dict | None, q: dict) -> dict | None:
         """What a field says its new record's form starts with (``default``): "today", the practice's today, in a date
-        field; "me", whoever is making the record when a person, in a member field. Not on a form shown again after a
+        field; "me", whoever is making the record when a person, in a member field; true or false in a yes-or-no field. Not on a form shown again after a
         refusal (what was typed, or left empty, stays), not over a value the address or a link already gave, and not
         for a field the member may not write."""
         if kept is not None:
@@ -1849,7 +1849,7 @@ class RecordPages:
         for f in rt.fields:
             want = f.get("form_default")
             path = f["path"]
-            if (not want or not SIMPLE.fullmatch(path) or schema.first(seed or {}, path) not in (None, "")
+            if (want is None or not SIMPLE.fullmatch(path) or schema.first(seed or {}, path) not in (None, "")
                     or q.get(f["name"]) or not visibility.may_field(self.hub, me, f, write=True)):
                 continue
             if want == "today":
@@ -1858,6 +1858,8 @@ class RecordPages:
                     val = self.hub.engine.now().isoformat(timespec="minutes")
             elif want == "me" and me.get("kind") == "person":
                 val = me["id"]
+            elif isinstance(want, bool) and f["type"] == "boolean":
+                val = want
             else:
                 continue
             seed = schema.put({"resourceType": rt.id, **(seed or {})}, path, val)

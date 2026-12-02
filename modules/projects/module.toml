@@ -49,7 +49,7 @@
 # 9: Who sees what. A project lists its members (people and agents) and a lead who is one of them; a private project, and
 #  every issue, component, release and sprint in it, is seen only by its members and by project admins. Whoever makes a
 #  project is a member of it (and its lead, unless they name another); only the lead or a project admin changes the
-#  members. A project made before this stays open to everyone who may read projects until someone makes it private.
+#  members, who the lead is, or whether it is private. A project made before this stays open to everyone who may read projects until someone makes it private.
 [module]
 requires_core = "1.5"
 id = "projects"
@@ -58,9 +58,9 @@ version = "9"
 changes = """Who sees what: a project lists its members, people and agents, and a lead who is one of them. A private
 project, with every issue, component, release and sprint in it, is seen only by its members and by project admins (a new
 role that sees every project). Whoever makes a project is a member of it, and its lead unless they name another, and a new
-project is private unless it says otherwise. Only the project's lead or a project admin changes who is a member. A
-project made before this one has no members and is not private, so nothing is hidden when this version is approved: make
-a project private, and list who is in it, when it should be. Reading and writing still need the same roles as before;
+project is private unless it says otherwise. Only the project's lead or a project admin changes who is a member, who the
+lead is, or whether it is private. A project made before this one has no members and is not private, so nothing is
+hidden when this version is approved: make a project private, and list who is in it, when it should be. Reading and writing still need the same roles as before;
 being a member decides which projects they apply to, and grants nothing by itself.
 
 A sprint's summary is composed by Nova: what was done, dropped (Won't do) and carried over, each issue by key and

@@ -595,7 +595,7 @@ workflow writes").
 
 ### A field that starts a new record's form
 
-A date or member field may say what a new record's form starts it with:
+A date, member or yes-or-no field may say what a new record's form starts it with:
 
 ```toml
 [[field]]
@@ -607,12 +607,17 @@ default = "today"         # the practice's today
 name = "who"
 type = "member"
 default = "me"            # whoever is making the record, when a person
+
+[[field]]
+name = "private"
+type = "boolean"
+default = true            # the form starts at Yes (true or false)
 ```
 
 It is the form only: a record made another way (the API, a workflow, an agent) takes what it is given, an edit shows what
 the record holds, and a form shown again after a refusal keeps what was typed. A value in the address (`?who=lee`) wins.
 Anything else, or a field of another type, is refused: "default is for a date field (default = "today") or a member field
-(default = "me", ...)".
+(default = "me", ...) or a yes-or-no field (default = true or false)".
 
 ### A field only some people change (`change_by`)
 
