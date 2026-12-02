@@ -19,6 +19,7 @@ import threading
 import tomllib
 
 from . import expr, schema
+from . import reach as reachmod
 from . import views as viewmod
 from . import views_history, views_query
 from .pack import parse_skill
@@ -1439,6 +1440,7 @@ class CatalogMixin:
         kinds = [x for x in (now, before) if x is not None]
         if any(x.members or x.access for x in kinds):
             self.records.give_scopes()
+            self.db.set_setting("records_scoped", reachmod.plan_stamp(self))
         elif any(x.part_of for x in kinds):
             self.records.give_scopes(types={did, *self.family(did)})
 
