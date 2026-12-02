@@ -64,9 +64,6 @@ FUNCTIONS = {
                                                     "time; booked_confirmation asks reach before it says any",
     ("nova/web/journey_pages.py", "_journey_html"): "reads the version of the record the page was opened on, after "
                                                     "the route's read_record (and the journey's own require_reach)",
-    ("nova/web/live_pages.py", "api_record_title"): "compares the title with what is typed and writes through "
-                                                    "update_record, which refuses a record out of the writer's reach; "
-                                                    "nothing read is shown",
     ("nova/web/records_pages.py", "_move_page"): "the record was opened by read_record above; the raw copy is what its "
                                                  "signature covers (never shown)",
     ("nova/web/records_pages.py", "_record_moves"): "a card of a list or board already reached (search_records); the "

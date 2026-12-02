@@ -710,12 +710,14 @@ class Engine:
         return {"id": f"workflow:{run['workflow_id']}@v{run['version']}", "kind": "automation", "name": run["title"],
                 "status": "active"}
 
-    def _check_references(self, wf, record: str | None, values: dict) -> list[str]:
+    def _check_references(self, wf, record: str | None, values: dict, actor: dict | None = None) -> list[str]:
         """A record named on the start form exists, is of a type the input takes, and (for a workflow about a
         record, unless ``of_record = false``) is about that same record: a lab review never files another
         patient's result, a note never lands on another patient's visit. Checked before anything runs, so a
-        wrong reference never stops a signed decision halfway."""
+        wrong reference never stops a signed decision halfway. For ``actor`` (None: automation, which reaches all) a
+        record out of their reach is answered as one that is not there: the form says nothing of which ids exist."""
         hub, bad = self.hub, []
+        reach = hub.reach(actor) if actor else None
         about = None
         if record:
             rec = hub.records.read(*record.split("/", 1))
@@ -732,7 +734,7 @@ class Engine:
                     bad.append(f"{f['label']}: {val} is not a {' or '.join(allowed)}")
                     continue
             rec = hub.records.read(rtype, rid) if hub.record_type(rtype) else None
-            if not rec:
+            if not rec or (reach and reach.keeps_from(rec)):
                 bad.append(f"{f['label']}: there is no {val}")
                 continue
             if record and f.get("of_record", True) and hub.subject_of(rec) != about:
@@ -780,9 +782,13 @@ class Engine:
                         return walking[0]
             elif not record or not hub.is_a(record.split("/")[0], wf.record):
                 raise Invalid(f"{wf.title} is about a {wf.record}; say which one")
-            got = hub.records.read(*(record or subject).split("/", 1))
+            at = record or subject
+            # a run is started only on a record the starter reaches (as ``read_record`` refuses it), and one that is
+            # not there is refused the same where it falls under a scope: the call says nothing of which ids exist
+            got = hub.records.read(*at.split("/", 1)) if via_automation \
+                else hub.reached_record(actor, at, f"start work on this {hub._label_of(at.split('/')[0])}")
             if not got:
-                raise Invalid(f"there is no {record or subject}")
+                raise Invalid(f"there is no {at}")
             if record:
                 subject = hub.subject_of(got)
         given = dict(inputs or {})
@@ -799,7 +805,7 @@ class Engine:
             values = coerce([{**f, "required": False} for f in wf.inputs] if on_create else wf.inputs, given)
         except FieldError as exc:
             raise Invalid("the start form has problems", exc.problems) from None
-        bad = self._check_references(wf, record or subject, values)
+        bad = self._check_references(wf, record or subject, values, None if via_automation else actor)
         if bad:
             raise Invalid("the start form has problems", bad)
         run_id = _new_id("run")
@@ -4228,6 +4234,8 @@ class Engine:
         """An event from outside (a lab interface, a patient portal, a schedule) starts the workflows listening for it,
         when their ``trigger.when`` holds. The emitter must be a member allowed to start them."""
         from .hub import Conflict, Invalid
+        if record and "/" in record:  # an event about a record the sender does not reach is refused, as a start is
+            self.hub.reached_record(actor, record, f"send an event about this {self.hub._label_of(record.split('/')[0])}")
         seq = self.hub.track.append(actor, "event.received", record or "", data={"type": event_type, **(data or {})})
         started, refused = [], []
         rec = self.hub.records.read(*record.split("/", 1)) if record and "/" in record else None

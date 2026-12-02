@@ -3387,11 +3387,30 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if not reach.keeps_from(rec):
             return
         ref, rtype = f"{rec['resourceType']}/{rec['id']}", rec["resourceType"]
+        self._deny_reach(member, ref, rtype, (reach.scope_of(rec) or "").partition("/")[0], what)
+
+    def _deny_reach(self, member: dict, ref: str, rtype: str, scope_type: str, what: str) -> None:
         scope = self._scope_label(rtype)
-        scope_type = (reach.scope_of(rec) or "").partition("/")[0]
         self.track.append(member, "access.denied", ref, data={"relation": "member", "what": what, "scope": scope_type})
         raise Denied(f"You are not a member of this {scope}, so you may not {what}. Ask someone on the {scope} to "
                      f"add you.")
+
+    def reached_record(self, member: dict, ref: str, what: str) -> dict | None:
+        """The raw record a call that is not a read is about (a run started on it, a link made to it), or Denied as
+        ``read_record`` refuses it when it is out of the member's reach. Where the type falls under a scope the member
+        does not reach everywhere, a record that is not there is refused the same way (the call must not say which
+        ids exist); elsewhere a missing record is None, for the caller to say so. Automation reaches all."""
+        rtype, rid = ref.split("/", 1)
+        rec = self.records.read(rtype, rid)
+        if rec is not None:
+            self._require_reach(member, rec, what)
+            return rec
+        reach = self.reach(member)
+        plan = reachmod.plan_of(self)
+        if not reach.sees_all and rtype in plan.scoped and not reach._all_of(rtype):
+            roots = plan.falls.get(rtype) or ()
+            self._deny_reach(member, ref, rtype, roots[0] if roots else "", what)
+        return None
 
     # ------------------------------------------------------------------ restrictions (restrictions.py)
     def withheld(self, member: dict | None, subject: str) -> dict:
@@ -3949,6 +3968,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         rt = self._type(rtype)
         if member.get("kind") != "automation":
             self.require_writer(member, rt, f"link {rtype} records", run_id=run_id)
+        # both ends are in the member's reach, and one that is missing is refused as one out of reach is: a link
+        # or an unlink must not tell which records exist (nor what is linked to them)
+        self.reached_record(member, ref, f"{'link' if make else 'unlink'} this {self._label_of(rtype)}")
         x = rt.link(rel)
         if not x:
             raise Invalid(f"a {rt.label.lower()} has no link {rel!r}"
@@ -3962,6 +3984,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if not trt or ("*" not in x["to"] and ttype not in self.concrete(x["to"])):
             raise Invalid(f"a {rt.label.lower()}'s {x['label'].lower()} is a {' or '.join(self._labels(x['to']))}, "
                           f"not a {trt.label.lower() if trt else ttype}")
+        self.reached_record(member, to, f"{'link to' if make else 'unlink from'} this {self._label_of(ttype)}")
         with self.db:
             rec = self.records.read(rtype, rid)
             if not rec:
