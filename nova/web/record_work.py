@@ -64,7 +64,12 @@ class RecordWork:
         by_move = {m["to"] for m in screen["may"] if m.get("does")}
         for run, wf in self.own_runs(me, ref):
             here = next((x for x in wf.shape["states"] if x["id"] == run.get("at")), None)
-            if here and status and rt.lifecycle and run["at"] not in rt.states():  # a stop only the run keeps
+            if here and rt is not None and wf.id not in hub.own_workflows(rt):
+                # work about the record, not its own (a triage, a draft of notes): where it is stays apart from the
+                # record's status, which only the type's own workflow says
+                status.append(f'<span class="rs-item" title="{e(wf.title)}"><span class="muted">{e(wf.title)}:</span> '
+                              f'<b>{e(here.get("label") or run["at"])}</b></span>')
+            elif here and status and rt.lifecycle and run["at"] not in rt.states():  # a stop only the run keeps
                 tone = self.TONE_CLASS.get(here.get("tone") or "", "default")
                 status[0] = f'<span class="loz {tone}">{e(here.get("label") or run["at"])}</span>'
             n = self._pass_number(run)

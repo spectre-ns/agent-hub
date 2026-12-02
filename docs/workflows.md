@@ -261,6 +261,11 @@ A workflow is about a record (`record = "<Type>"`). The states form moves that r
   run knows, such as a final sign-off that moves nothing): the field stays where it was. Prefer a value: then the
   record itself says where it is. Every pack and module Nova ships lists each of its workflows' states on the
   type.
+- **The status lozenge on a record's page is the record's own**: its state field's value, or a stop only its own
+  workflow keeps (the workflow its type names, or one its scope record chooses). Work about the record that is
+  not that workflow (a companion that checks it, a draft of its notes) never takes the lozenge: its stop shows
+  beside it as that work's name and where it is ("Check the job: Being checked"), and a failed step of it as
+  stuck, on the record's page and in its side panel. Lists, boards and filters read the state field alone.
 - **A workflow about no record cannot be written as states and edges**: the moves along its edges need a record
   ("state moves the run's record; the workflow is about none"). A scheduled workflow names its records with
   `trigger.for_each` (one run per record).

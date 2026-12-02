@@ -1153,3 +1153,60 @@ def test_a_date_in_a_view_is_never_broken_across_lines(firm):
         shown = app.view_widget(req, lee, viewmod.compute(firm, lee, viewmod.View(id="t", title="T", widgets=[one]))[0],
                                 live=False)
         assert f'<span class="nobr">{day}</span>' in shown and f'<span class="nobr">{day} 08:00</span>' in shown, shown
+
+
+HELPER_FLOW = """id = "job-check"
+title = "Check the job"
+record = "Job"
+[trigger]
+starters = ["physician"]
+[start]
+to = "checking"
+[[state]]
+id = "checking"
+label = "Being checked"
+tone = "waiting"
+[[state.work]]
+id = "look"
+title = "Look the job over"
+kind = "task"
+role = "physician"
+context = ["record:clinical"]
+[[state.work.fields]]
+name = "seen"
+type = "boolean"
+[[edge]]
+id = "looked"
+from = "checking"
+to = "checked"
+[[state]]
+id = "checked"
+label = "Checked"
+tone = "done"
+"""
+
+
+def test_a_record_reads_its_own_status_while_work_about_it_shows_where_it_is_apart(hub, server):
+    """The status lozenge is the record's own: what its type's workflow (the one the type names) says. Work about the
+    record that is not that workflow (a check of it, a draft) never takes it: its stop shows as that work's name and
+    where it is, beside the status, so a record reads Open while its check waits to be looked at."""
+    _jobs(hub)
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    hub.approve_workflow(amara, "job-check", hub.propose_workflow(rana, HELPER_FLOW, "helper")["version"])
+    ref = "Job/" + hub.create_record(amara, "Job", {"title": "Fix the autoclave"})["id"]
+    helper = hub.engine.start(amara, "job-check", record=ref)
+    assert hub.engine.run(helper["id"])["at"] == "checking"  # a stop the record's own field has no value for
+    tok = token(hub, "dr-amara")
+
+    def head():
+        page = call(server, "GET", f"/records/{ref}", tok)[1]
+        status = page.split('class="rec-status"', 1)[1].split("</div>", 1)[0]
+        return re.findall(r'<span class="loz [\w ]*">([^<]*)</span>', status), html.unescape(re.sub(r"<[^>]+>", " ", status))
+    lozenges, said = head()
+    assert lozenges == ["Open"]  # the record's own status, not "Being checked"
+    assert "Check the job:" in said and "Being checked" in said  # the check, apart
+    assert hub.records.read(*ref.split("/"))["status"] == "open"
+    # the check done, nothing of it is left beside the status
+    hub.engine.complete(amara, item_for(hub, hub.engine.run(helper["id"]), "look"), {"seen": True})
+    assert hub.engine.run(helper["id"])["status"] == "completed"
+    assert head()[0] == ["Open"] and "Check the job" not in head()[1]  # the check is over: nothing of it left

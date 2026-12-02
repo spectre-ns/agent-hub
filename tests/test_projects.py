@@ -1145,3 +1145,49 @@ def test_a_board_of_issues_offers_the_workflow_s_edges_as_the_dialogs_the_issue_
 
 def open_item(h, ref):
     return h.db.items.find_one({"run_id": run_of(h, ref)["id"], "status": {"$in": ["open", "claimed"]}})["id"]
+
+
+def _status_line(page):
+    """What the record page says beside its title (its key, its status, where its work is), as text."""
+    head = page.split('class="rec-status"', 1)[1].split("</div>", 1)[0]
+    return html.unescape(re.sub(r"<[^>]+>", " ", head))
+
+
+def test_a_web_made_issue_reads_to_do_while_its_triage_waits_and_the_triage_is_shown_apart(firm, web):
+    lee = firm.member("lee")
+    assistant(firm)
+    asked = project(firm, lee, "OPS", triage=True)
+    tok = token(firm, "lee")
+    code, _ = call(web, "POST", "/records/Bug", tok, form={"title": "Login button misaligned",
+                                                           "project": asked})
+    assert code in (200, 303), _
+    ref = next(f"Bug/{r['id']}" for r in firm.records.search("Bug", limit=None))
+    triage = next(r for r in firm.engine.runs(record=ref) if r["workflow_id"] == "projects-triage")
+    assert triage["at"] == "suggesting"  # the helper run's own stop is not the issue's status
+    page = call(web, "GET", f"/records/{ref}", tok)[1]
+    status = page.split('class="rec-status"', 1)[1].split("</div>", 1)[0]
+    lozenges = re.findall(r'<span class="loz [\w ]*">([^<]*)</span>', status)
+    assert lozenges == ["To do"], status  # the issue's status: the lozenge says only that
+    assert "Being read" not in status.split("To do", 1)[0] and "Triage a new issue" in _status_line(page)
+    assert "Being read" in _status_line(page)  # the triage, apart: its name and where it is
+    run_all_local(firm, log=quiet)  # the agent drafts: the triage waits for the lead, the issue is still to do
+    page = call(web, "GET", f"/records/{ref}", tok)[1]
+    status = page.split('class="rec-status"', 1)[1].split("</div>", 1)[0]
+    assert re.findall(r'<span class="loz [\w ]*">([^<]*)</span>', status) == ["To do"], status
+    assert "Triage a new issue" in _status_line(page) and "To accept" in _status_line(page)
+    assert firm.read_record(lee, ref)["status"] == "todo"
+
+
+def test_a_release_with_a_notes_run_reads_unreleased(firm, web):
+    lee = firm.member("lee")
+    assistant(firm)
+    web_p = project(firm, lee, "WEB")
+    rel = f"Release/{firm.create_record(lee, 'Release', {'project': {'reference': web_p}, 'name': '2.0'})['id']}"
+    issue(firm, lee, web_p, "Guest checkout", release={"reference": rel}, assignee="kim")
+    run = start(firm, lee, "projects-release-notes", rel)
+    run_all_local(firm, log=quiet)
+    assert firm.engine.run(run["id"])["at"] == "to-keep"
+    page = call(web, "GET", f"/records/{rel}", token(firm, "lee"))[1]
+    status = page.split('class="rec-status"', 1)[1].split("</div>", 1)[0]
+    assert re.findall(r'<span class="loz [\w ]*">([^<]*)</span>', status) == ["Unreleased"], status
+    assert "Write a release" in _status_line(page) and "To read" in _status_line(page)
