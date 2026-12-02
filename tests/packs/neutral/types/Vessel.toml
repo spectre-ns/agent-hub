@@ -1,0 +1,33 @@
+# A boat the yard looks after: the practice's second subject, with pages of its own beside the berth holders'.
+id = "Vessel"
+label = "Vessel"
+plural = "Vessels"
+data_class = "berths"
+extends = "Subject"
+strict = true
+title = "{name}[ ({hull})]"
+
+[base]
+identifier = "hull"
+contact = false
+responsible = false
+
+[[field]]
+name = "name"
+label = "Name"
+type = "string"
+required = true
+match = true
+
+[[field]]
+name = "hull"
+label = "Hull number"
+type = "string"
+fact = true
+
+[[field]]
+name = "keeper"
+label = "Kept by"
+type = "reference"
+target = ["Holder"]
+fact = true

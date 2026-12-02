@@ -12,13 +12,23 @@ data_residency = "Canada"
 timezone = "America/Halifax"
 escalation_role = "yard-lead"
 
-[subject]
+[[subjects]]
 type = "Holder"
 label = "Berth holder"
 plural = "Berth holders"
 path = "holders"
 registered_event = "holder.joined"
 register_label = "Start a new berth holder"
+search_hint = "name or berth"
+
+# A second subject: the yard's work is about boats as much as about who keeps them.
+[[subjects]]
+type = "Vessel"
+label = "Vessel"
+plural = "Vessels"
+path = "vessels"
+icon = "records"
+registered_event = ""
 
 [[roles]]
 id = "yard-lead"
@@ -38,7 +48,7 @@ description = "Signs up berth holders, books haul-outs and agrees estimates with
 [[data_classes]]
 id = "berths"
 name = "Berth holders and haul-outs"
-record_types = ["Holder", "Haulout"]
+record_types = ["Holder", "Vessel", "Survey", "Haulout"]
 
 [[data_classes]]
 id = "yardwork"

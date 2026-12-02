@@ -869,7 +869,7 @@ def test_a_visit_is_part_of_its_patient(hub):
     side = page.split('<aside class="side"', 1)[1].split("</nav>", 1)[0]
     lit = _re.findall(r'<a class="nav on" href="([^"]+)"', side)
     assert lit == [f"/{hub.pack.subject['path']}"], lit
-    chart = app.page_subject(req(app.record_href(pat)), pat.split("/", 1)[1])
+    chart = app.page_subject(req(app.record_href(pat)), "patients", pat.split("/", 1)[1])
     assert chart.count('id="part-Encounter"') == 1 and 'id="link-Encounter"' not in chart
     assert ref.split("/", 1)[1] in chart.split('id="part-Encounter"', 1)[1]
     (note,) = [c for c in hub.records.search("Composition", limit=None)

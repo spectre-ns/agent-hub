@@ -82,15 +82,17 @@ deliver_role = "front-desk"
 task = "Reach the patient another way"
 
 # ---------------------------------------------------------------------------------------------------------- subject
-# Who the practice's work is about. A law firm would say type = "Client" (or "Matter"), an accountancy "Client".
+# Who the practice's work is about: each [[subjects]] has its own pages, and the first is the main one (the top bar
+# searches it). A law firm would have Client and Matter, a manufacturer Customer and Product; a clinic has its patients.
 
-[subject]
+[[subjects]]
 type = "Patient"
 label = "Patient"
 plural = "Patients"
 path = "patients"
 registered_event = "patient.registered"
 register_label = "Start new-patient intake"
+search_hint = "name, date of birth or health number"
 # The registration form is the Patient type's own (types/Patient.toml), which extends the core's Subject.
 
 # ------------------------------------------------------------------------------------------------------------ roles

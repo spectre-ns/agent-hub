@@ -277,7 +277,7 @@ service = "{{record.service}}"
 year = "{{enquiry.year}}"
 
 # ---------------------------------------------------------------------------------------------------------- subject
-[subject]
+[[subjects]]
 type = "Client"
 label = "Client"
 plural = "Clients"

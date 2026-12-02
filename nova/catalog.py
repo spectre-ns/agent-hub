@@ -445,8 +445,8 @@ class CatalogMixin:
         """The types work is about: those under the core's Subject (or that say ``subject = true``)."""
         rts = self.record_types()
         out = {t for t, rt in rts.items() if rt.subject or rt.is_a("Subject")}
-        if self.pack and self.pack.subject_type in rts:
-            out.add(self.pack.subject_type)
+        if self.pack:
+            out |= {sd["type"] for sd in self.pack.subjects if sd["type"] in rts}
         return out
 
     def is_a(self, tid: str, base: str) -> bool:

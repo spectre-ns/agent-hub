@@ -84,7 +84,7 @@ def test_registering_the_same_client_twice_is_noticed(firm):
     kim = {"cookie": "nova_as=kim", "content-type": "application/x-www-form-urlencoded"}
     assert app.handle("POST", "/clients", kim, b"name.0.text=H%C3%A9l%C3%A8ne+C%C3%B4t%C3%A9")[0] == 303
     code, _, body = app.handle("POST", "/clients", kim, b"name.0.text=helene+cote")
-    assert code == 200 and b"may be someone already registered" in body and len(firm.records.search("Client")) == 1
+    assert code == 200 and b"may be a client already registered" in body and len(firm.records.search("Client")) == 1
     assert app.handle("POST", "/clients", kim, b"name.0.text=helene+cote&_different=1")[0] == 303
     assert len(firm.records.search("Client")) == 2
 

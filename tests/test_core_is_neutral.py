@@ -197,7 +197,7 @@ def test_every_allowance_is_still_needed():
 
 # ---------------------------------------------------------------------------------------------- the rendered guard
 def _build(h):
-    """One of everything a page can show: a subject, two parts walked by their workflow (the agent has no answer, so
+    """One of everything a page can show: two subjects, each with a part; two parts walked by their workflow (the agent has no answer, so
     it passes its work up: one job waits on a person's estimate, the other on a decision), a booking, and members
     of each kind."""
     from nova.agents.runner import run_all_local
@@ -215,7 +215,11 @@ def _build(h):
     haul = h.create_record(mel, "Haulout", {"holder": {"reference": ref}, "start": "2026-11-27T09:00:00-04:00",
                                             "end": "2026-11-27T10:00:00-04:00", "reason": "Winter storage",
                                             "crew": [bo["id"]]})
+    vessel = h.create_record(mel, "Vessel", {"name": "Marguerite", "hull": "NS 4471", "keeper": {"reference": ref}})
+    survey = h.create_record(mel, "Survey", {"vessel": {"reference": f"Vessel/{vessel['id']}"}, "on": "2026-10-14",
+                                             "finding": "Rudder bearing worn"})
     return {"Holder": holder["id"], "Job": jobs[0]["id"], "Haulout": haul["id"], "run": runs[0]["id"],
+            "Vessel": vessel["id"], "Survey": survey["id"],
             "key": jobs[0]["meta"]["key"], "items": [open_item(r)["id"] for r in runs], "seq": h.track.list(limit=1)[0]["seq"]}
 
 
@@ -241,22 +245,24 @@ SKIP = {  # GET routes the walk does not ask for, and why
 DEFINED = {"types": "Job", "views": "yard-board", "skills": "job-estimate"}
 
 
-def _urls(pattern: str, ids: dict, subject_path: str) -> list[str]:
+def _urls(pattern: str, ids: dict, subjects: list[dict]) -> list[str]:
     """Addresses that match a route's pattern, for the records, run, items and definitions the practice has."""
     groups = re.findall(r"\(\?P<(\w+)>", pattern)
     runs = pattern.startswith(("/runs", "/api/runs"))
     pick = {"iid": ids["items"], "wid": ["yard-job"], "vid": ["yard-board"], "seq": [str(ids["seq"])],
-            "mid": ["una", "bo", "yard-agent"], "pid": [ids["Holder"]], "sp": [subject_path],
+            "mid": ["una", "bo", "yard-agent"],
             "field": ["what"], "key": [ids["key"]], "blob": ["0" * 64], "did": ["yard-board"]}
     variants = [{}]
     if "rtype" in groups:
-        variants = [{"rtype": t, "rid": ids[t]} for t in ("Holder", "Job", "Haulout")]
+        variants = [{"rtype": t, "rid": ids[t]} for t in ("Holder", "Job", "Haulout", "Vessel", "Survey")]
     elif "rid" in groups:
         variants = [{"rid": ids["run"] if runs else ids["Job"]}]
+    if "sp" in groups:   # each subject's own pages
+        variants = [{**v, "sp": sd["path"], "pid": ids[sd["type"]]} for v in variants for sd in subjects]
     if "kinds" in groups:
         variants = [{**v, "kinds": k, "did": d} for v in variants for k, d in DEFINED.items()]
     for g in groups:
-        if g in ("rtype", "rid", "kinds") or g == "did" and "kinds" in groups:
+        if g in ("rtype", "rid", "kinds", "sp", "pid") or g == "did" and "kinds" in groups:
             continue
         if g not in pick:
             return []
@@ -295,7 +301,7 @@ def test_every_page_of_a_practice_that_is_none_of_ours_says_nothing_of_ours(yard
         pattern = rx.pattern.removesuffix("/?$")
         if method != "GET" or pattern in SKIP:
             continue
-        urls = _urls(pattern, ids, hub.pack.subject["path"])
+        urls = _urls(pattern, ids, hub.pack.subjects)
         if not urls:
             unwalked.append(pattern)
         for url in urls:

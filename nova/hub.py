@@ -282,7 +282,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                   data={"error": str(exc)[:500]})
 
     # ------------------------------------------------------------------ the practice pack, under change control
-    PACK_CONFIG = ("practice", "subject", "calendar", "events", "record_labels", "roles", "data_classes", "grants",
+    PACK_CONFIG = ("practice", "subjects", "calendar", "events", "record_labels", "roles", "data_classes", "grants",
                    "portal", "models")
 
     @classmethod
@@ -2166,10 +2166,14 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def is_policy_owner(self, member: dict) -> bool:
         return self.can(member, "policy_owner", "practice:main")
 
-    def subject_word(self) -> str:
-        """The practice's own word for whom its work is about, in lower case, for sentences (the pack's
-        ``[subject] label``); "person" without a pack."""
-        label = ((self.pack.subject or {}).get("label") if self.pack else None) or "person"
+    def subject_word(self, ref: str | None = None) -> str:
+        """The practice's own word for whom its work is about, in lower case, for sentences: the ``label`` of the
+        ``[[subjects]]`` that ``ref`` (a record, or its type) is one of, else of its main subject; "person" without
+        a pack."""
+        t = str(ref or "").split("/", 1)[0]
+        decl = self.pack and (next((sd for sd in self.pack.subjects if t and self.is_a(t, sd["type"])), None)
+                              or self.pack.subject)
+        label = (decl or {}).get("label") or "person"
         return label if label[:2].isupper() else label.lower()
 
     def _create_member(self, actor: dict, m: dict, cause: int | None = None) -> dict:

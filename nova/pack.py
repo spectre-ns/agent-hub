@@ -89,7 +89,7 @@ class Pack:
     workflow_sources: dict[str, str]
     record_labels: dict[str, str]
     module: object | None = None
-    subject: dict = field(default_factory=dict)
+    subjects: list = field(default_factory=list)   # [[subjects]]: who and what its work is about; the first is the main one
     actions: dict = field(default_factory=dict)
     providers: dict = field(default_factory=dict)
     standins: dict = field(default_factory=dict)
@@ -147,10 +147,22 @@ class Pack:
         """Record types whose references name a member of the practice (``Practitioner/<member id>``)."""
         return set(self.practice.get("member_types", ["Member"])) | {"Member"}
 
-    # --- the subject: who or what the practice's work is about (a patient, a client, a matter)
+    # --- the subjects: who or what the practice's work is about (a patient; a client and a matter; a customer and a
+    # product). Each has its own pages; the first is the main one, where the top bar searches.
+    @property
+    def subject(self) -> dict:
+        """The main subject (the first ``[[subjects]]``); ``{}`` for a module, which has none of its own."""
+        return self.subjects[0] if self.subjects else {}
+
     @property
     def subject_type(self) -> str:
-        return self.subject["type"]
+        return self.subject.get("type", "")
+
+    def subject_decl(self, type_or_ref) -> dict | None:
+        """What the practice says of a subject type (its words, its path), or None when the type is not one of its
+        ``[[subjects]]`` (a type that extends Subject without being declared has the pages every record has)."""
+        t = str(type_or_ref or "").split("/", 1)[0]
+        return next((sd for sd in self.subjects if sd["type"] == t), None)
 
     def facts(self, rec: dict, today=None, is_a=None) -> dict | None:
         """The headline facts on a subject's page, when the pack's code says (``facts``); else None, and the core
@@ -393,20 +405,62 @@ def _load_module(pack_dir: Path, pack_id: str, code: dict[str, bytes] | None = N
     return mod
 
 
-def _subject(s: dict, kind: str = "practice") -> dict:
-    """Who the practice's work is about. The pack says so (``[subject] type = "Patient"``, ``"Client"``): the core
-    assumes no profession."""
-    t = s.get("type")
-    if not t and kind == "module":
-        return {}  # a module adds to a practice; the practice says who its work is about
-    if not t:
-        raise ValueError("pack.toml: [subject] type is required (the type, extending the core's Subject, that "
-                         "the practice's work is about)")
-    label = s.get("label", t)
-    return {"type": t, "label": label, "plural": s.get("plural", label + "s"),
-            "path": s.get("path", (label + "s").lower().replace(" ", "-")),
-            "registered_event": s.get("registered_event", f"{t.lower()}.registered"),
-            "register_label": s.get("register_label", f"Start {label.lower()} intake")}
+# The first part of every address the core serves: a subject's path is none of these (``/patients`` is the pack's to
+# name, ``/records`` is not). tests/test_neutral_pack.py holds this to the web app's routes.
+TOP_SEGMENTS = frozenset({
+    "", "access", "api", "blocks", "board", "create", "define", "items", "login", "logout", "me", "modules", "notices",
+    "outbox", "records", "runs", "schedule", "settings", "setup", "start", "static", "team", "track", "views",
+    "workflows", "wopi", "oidc", "mcp", "oauth", ".well-known"})
+SUBJECT_KEYS = {"type", "label", "plural", "path", "icon", "registered_event", "register_label", "search_hint"}
+SUBJECT_ICONS = ("people", "records", "list", "board", "team", "module")
+
+
+def _subjects(doc: dict, kind: str = "practice") -> list[dict]:
+    """Who and what the practice's work is about. The pack says so (``[[subjects]]``, each with ``type = "Patient"``,
+    ``"Client"``, ``"Product"``): the core assumes no profession, and not that there is only one."""
+    import difflib
+    if "subject" in doc:
+        raise ValueError("pack.toml: [subject] is written [[subjects]] (a practice may have several; the first is "
+                         "the main one)")
+    rows = doc.get("subjects", [])
+    if kind == "module":
+        if rows:
+            raise ValueError("module.toml: a module adds to a practice; the practice's [[subjects]] say who its work "
+                             "is about")
+        return []
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
+        raise ValueError("pack.toml: [[subjects]] is required: at least one, each with the type (extending the "
+                         "core's Subject) that the practice's work is about")
+    out = []
+    for s in rows:
+        t = s.get("type")
+        if not t or not isinstance(t, str):
+            raise ValueError("pack.toml: [[subjects]] type is required (a record type that extends the core's Subject)")
+        for k in sorted(set(s) - SUBJECT_KEYS):
+            near = difflib.get_close_matches(k, sorted(SUBJECT_KEYS), 1)
+            raise ValueError(f"pack.toml: [[subjects]] {t}: unknown key {k!r}"
+                             + (f" (did you mean {near[0]!r}?)" if near else ""))
+        label = str(s.get("label", t))
+        sd = {"type": t, "label": label, "plural": str(s.get("plural", label + "s")),
+              "path": str(s.get("path", (label + "s").lower().replace(" ", "-"))),
+              "icon": str(s.get("icon", "people")),
+              "registered_event": str(s.get("registered_event", f"{t.lower()}.registered")),
+              "register_label": str(s.get("register_label", f"Start {label.lower()} intake")),
+              "search_hint": str(s.get("search_hint", "name or number"))}
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", sd["path"]):
+            raise ValueError(f"pack.toml: [[subjects]] {t}: path {sd['path']!r} is lower-case letters, digits and "
+                             "dashes (it is part of an address)")
+        if sd["path"] in TOP_SEGMENTS:
+            raise ValueError(f"pack.toml: [[subjects]] {t}: /{sd['path']} is an address of the hub's own; give it "
+                             "another path")
+        if sd["icon"] not in SUBJECT_ICONS:
+            raise ValueError(f"pack.toml: [[subjects]] {t}: icon is one of {', '.join(SUBJECT_ICONS)}")
+        for other in out:
+            for k in ("type", "path"):
+                if other[k] == sd[k]:
+                    raise ValueError(f"pack.toml: [[subjects]]: two subjects have the {k} {sd[k]!r}")
+        out.append(sd)
+    return out
 
 
 def _sources(d: Path) -> dict[str, str]:
@@ -592,7 +646,7 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
     pack = Pack(id=pack_id, dir=pack_dir, practice=doc["practice"], roles=doc.get("roles", []),
                 data_classes=doc.get("data_classes", []), grants=doc.get("grants", {}), members=doc.get("members", []),
                 calendar=doc.get("calendar", {}), skills=skills, workflow_sources=workflows,
-                record_labels=doc.get("record_labels", {}), module=mod, subject=_subject(doc.get("subject", {}), kind),
+                record_labels=doc.get("record_labels", {}), module=mod, subjects=_subjects(doc, kind),
                 block_sources=blocks, type_sources={k: v for d in layers for k, v in _sources(d / "types").items()},
                 view_sources={k: v for d in layers for k, v in _sources(d / "views").items()},
                 events=list(doc.get("events", [])), version=str(doc.get("version") or doc["practice"].get("version", "0")),
