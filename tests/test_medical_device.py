@@ -1089,7 +1089,7 @@ def test_a_device_s_page_opens_its_own_record_where_its_design_transfer_and_its_
     for model, there in (("SL-100", "Design transferred</th><td>Yes"), ("SL-200", "Release for sale")):
         ref = _one(hub, "Device", model_number=model)
         pid = ref.split("/", 1)[1]
-        page = html.unescape(app.page_subject({"me": june, "query": {}, "path": f"/devices/{pid}"}, pid))
+        page = html.unescape(app.page_subject({"me": june, "query": {}, "path": f"/devices/{pid}"}, "devices", pid))
         assert f'href="/records/{ref}">Open this device\'s record</a>' in page
         assert there in app.page_record({"me": june, "query": {}, "path": f"/records/{ref}"}, "Device", pid)
 

@@ -1411,7 +1411,7 @@ def test_an_overlay_s_own_kind_of_individual_is_filed_like_any_individual(firm):
     assert "self-employed" in firm.pack.summarize(jean, is_a=firm.is_a)
     assert firm.facts(jean)["age"] >= 50
     from nova.portal import Portal
-    assert Portal(firm)._find("1970-05-05", jean["client_number"]) == ref
+    assert Portal(firm)._find(jean["client_number"], {"birth_date": "1970-05-05"}) == ref
 
 
 def _numbers(firm, who, vid):
