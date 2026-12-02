@@ -751,3 +751,13 @@ def test_a_new_type_state_that_nothing_moves_into_is_said_to_the_model(team):
         {"op": "add_edge", "id": "x"}]}))
     tool = [m for m in chat.messages(person, cid) if m["role"] == "tool"][0]
     assert tool["error"] and "use add_move" in tool["body"]
+
+
+def test_a_field_op_named_by_id_or_only_by_its_label_gets_the_labels_words_as_its_name():
+    bug = _src("type", "Bug")
+    new = config_ops.apply_ops("type", bug, [{"op": "add_field", "label": "Affected version", "type": "text"},
+                                             {"op": "add_field", "id": "found_in", "type": "text"}])
+    names = [f["name"] for f in tomllib_loads(new)["field"]]
+    assert names == ["affected_version", "found_in"]
+    with pytest.raises(config_ops.OpError, match=r"name is a short id .* not None \(you gave: label2\)"):
+        config_ops.apply_ops("type", bug, [{"op": "add_field", "label2": "x"}])

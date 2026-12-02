@@ -42,6 +42,7 @@ _INSTEAD = {("type", "add_edge"): "add_move {from: [states] or [\"*\"], to, labe
             ("type", "remove_edge"): "edits to remove a move",
             ("workflow", "add_move"): "add_edge {id, label, from, to}", ("workflow", "add_field"): "edits to change a workflow's work",
             ("workflow", "add_choice"): "edits"}
+_FIELD_OPS = ("add_field", "remove_field", "set_field", "add_choice", "remove_choice")
 TAKES = {   # the arguments each takes (besides op); a stray one is told
     "add_field": ("name", "label", "type", "required", "help", "choices", "set"),
     "remove_field": ("name",),
@@ -334,13 +335,14 @@ def _extras(op: dict, i: int, name: str, skip=()) -> dict:
 def _need(op: dict, i: int, name: str, *args: str) -> None:
     for a in args:
         if op.get(a) in (None, "", []):
-            raise OpError(f"op {i} ({name}): {a} is required")
+            raise OpError(f"op {i} ({name}): {a} is required (you gave: {', '.join(op.get('_gave') or []) or 'nothing'})")
 
 
 def _ident(op, i, name, arg="id", pattern=IDENT) -> str:
     v = op.get(arg)
     if not isinstance(v, str) or not pattern.match(v):
-        raise OpError(f"op {i} ({name}): {arg} is a short id of letters, digits, - and _ (no spaces), not {v!r}")
+        raise OpError(f"op {i} ({name}): {arg} is a short id of letters, digits, - and _ (no spaces), not {v!r}"
+                      + (f" (you gave: {', '.join(op.get('_gave') or [])})" if v is None else ""))
     return v
 
 
@@ -371,8 +373,15 @@ def apply_ops(kind: str, text: str, ops: list, notes: list | None = None) -> str
             raise OpError(f"op {i} ({name}): this changes a {' or '.join(FOR[name])}, and this is a {kind}"
                           + (f": use {_INSTEAD[(kind, name)]}" if (kind, name) in _INSTEAD else
                              ": use edits or source" if kind in ("view", "skill", "block") and name != "set_key" else ""))
+        op = {**op, "_gave": [k for k in op if k != "op"]}
+        if name in _FIELD_OPS and not op.get("name"):   # said as id, or only by its label: the name is the label's words
+            said = op.get("id") or op.get("label") or op.get("field")
+            if isinstance(said, str) and said.strip():
+                op = {**op, "name": re.sub(r"[^a-z0-9]+", "_", said.strip().lower()).strip("_")}
+                op.pop("id", None)
+                op.pop("field", None)
         takes = TAKES.get(f"{name}:{kind}") or TAKES[name]
-        stray = [k for k in op if k not in ("op", *takes) and op[k] is not None]
+        stray = [k for k in op if k not in ("op", "_gave", "_merge", *takes) and op[k] is not None]
         if stray:
             notes.append(f"op {i} ({name}): {', '.join(stray)} left out, {name} does not use them (it takes "
                          f"{', '.join(takes)})")
