@@ -49,7 +49,9 @@
 #  sends nothing to a regulator, not "the hub".
 # 6: the demo's quality engineer is Kayla Doucet, member id kayla (was Ines Doucet, ines), here, in the demo's records
 #  and in the Ironbound overlay's people; her title, roles and work are unchanged.
-version = "6"
+# 7: [subject] is written [[subjects]] (a practice may name more than one; the device is the main one). A practice
+#  installed before keeps its device as its subject on its own; the rest waits for a policy owner's upgrade.
+version = "7"
 
 [practice]
 requires_core = "1.2"

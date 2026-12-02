@@ -285,9 +285,30 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     PACK_CONFIG = ("practice", "subjects", "calendar", "events", "record_labels", "roles", "data_classes", "grants",
                    "portal", "models")
 
+    # A setting an older hub pinned under another name or shape, carried over when the new one is first pinned: the
+    # setting, the one it was, and how the old value is read as the new. Only what a policy owner already put into
+    # force is carried (never what the files on disk now say), so a hub installed before the change keeps its own.
+    PACK_CONFIG_CARRIED = {"subjects": ("subject", packmod.subjects_from_pinned)}
+
     @classmethod
     def _pack_config(cls, p: packmod.Pack) -> dict:
         return {k: getattr(p, k) for k in cls.PACK_CONFIG}
+
+    def _carry_pinned(self, cfg: dict) -> dict:
+        """The pinned settings with each one an older hub pinned in its older form carried into the new (when the new
+        is not pinned, or was pinned empty by a hub that did not know the old), and the older form no longer kept."""
+        out = dict(cfg)
+        for k, (old_key, read) in self.PACK_CONFIG_CARRIED.items():
+            if out.get(old_key) and not out.get(k):
+                try:
+                    out[k] = read(out[old_key])
+                except ValueError:
+                    continue  # not readable as the new form: left for review and upgrade
+            if out.get(k):
+                out.pop(old_key, None)
+        if out != cfg:
+            self.db.set_setting("pack_config", out)
+        return out
 
     def _pack_in_force(self) -> dict | None:
         """The practice pack as it was installed or last upgraded, from the signed track: digest and pack.py."""
@@ -321,10 +342,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 self.pack_problem = ("the practice pack's settings are not pinned and the files differ from those put "
                                      "into force: a policy owner reviews them and another upgrades")
         else:
+            signed = bool(trusted) and p.digest == trusted.get("digest") and not self.pack_problem
+            if not signed:  # files that differ from those put into force: what this hub pinned stays its own
+                cfg = self._carry_pinned(cfg)
             new_keys = [k for k in self.PACK_CONFIG if k not in cfg]
             if new_keys:  # settings put under change control by a newer hub
                 disk = self._pack_config(p)
-                if trusted and p.digest == trusted.get("digest") and not self.pack_problem:
+                if signed:
                     pinned = {k: disk[k] for k in new_keys}  # exactly the files signed into force: as they are
                 else:
                     # files that differ from those put into force (or no record of them): the new setting starts

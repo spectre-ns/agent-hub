@@ -9,6 +9,7 @@
 #  an enquiry is used for (a reply and, with consent, the firm's news) and that what clients send is worked on here
 #  ([portal] privacy and the slips notice; the rest of [portal] is the base's, copied).
 # on 1.23: the portal copies the base's new kind for signing management's representations (a review or an audit).
+# on 1.24: the portal's sign-in date of birth is written as a check ([portal.identity] check), as the base's.
 base = "accounting-office"
 
 # organisations, contacts, interactions, enquiries and consent to commercial messages: installed with the practice

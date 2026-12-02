@@ -33,14 +33,10 @@ name = "Product lifecycle"
 #  revision is verified again. A requirement's verification and its result are notes, so tracing them leaves its
 #  approval on its version. The change workflow is "Make a change", and its release signs "I release the new
 #  revisions this change order makes".
-version = "10"
-changes = """A change order's release clears the verification that ended (passed or failed) on each requirement it
-releases: it was of the revision before, and the new revision is verified again. The requirement's History says what
-was cleared, and a verification still under way at the release is kept. A requirement's Verification and Verification
-result are notes its verification workflow keeps: an approved requirement reads "1 on this version", and its approval
-"This version", while its verification is planned, run and passed. The change workflow is "Make a change", whatever it
-changes, and its release signs "I release the new revisions this change order makes". Versions approved before keep
-running as they were."""
+# 11: the data class says it holds nothing about the people the practice serves (was "No patient information"), and a
+#  change order's impact names "people already given the product", not patients.
+version = "11"
+changes = """The product data class says it holds nothing about the people the practice serves, where it said "No patient information", and a change order's Impact help says "people already given the product", not patients. Nothing else changes."""
 summary = "Change orders that take parts, their bills of materials and requirements to a new revision, and the verifications that show requirements are met."
 shortcuts = ["ChangeOrder", "Part", "Requirement", "Verification"]
 requires = ["dms", "qms", "inventory>=7"]   # inventory 7 has the bill of materials and the held part

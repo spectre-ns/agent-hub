@@ -463,6 +463,14 @@ def _subjects(doc: dict, kind: str = "practice") -> list[dict]:
     return out
 
 
+def subjects_from_pinned(old: dict) -> list[dict]:
+    """The ``[[subjects]]`` a practice's pinned ``subject`` (the one subject a hub put into force before a practice
+    could name several) reads as: the same type, words and path; what it never said is the default."""
+    if not isinstance(old, dict):
+        raise ValueError("a pinned subject is a table")
+    return _subjects({"subjects": [old]})
+
+
 def _sources(d: Path) -> dict[str, str]:
     out = {}
     for p in sorted(d.glob("*.toml")) if d.is_dir() else []:

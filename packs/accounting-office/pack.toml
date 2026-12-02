@@ -185,7 +185,10 @@
 #  signed, it is on the file, and code drafts the review engagement report in the conclusion chosen (unmodified,
 #  qualified, adverse or a disclaimer). The agent's new skill is proposed for a policy owner to approve
 #  (1.23-assurance-agent-asks). The demo reviews Chen Design's 2026 statements for its bank.
-version = "1.23"
+# 1.24: [subject] is written [[subjects]] (a practice may name more than one; the client is the main one), and the
+#  portal's sign-in date of birth is written as a check ([portal.identity] check). A practice installed before keeps
+#  its client as its subject on its own; the portal's sign-in waits for a policy owner's upgrade.
+version = "1.24"
 
 # The models off the premises the firm has decided its data may be sent to, and the agents that may use them: a
 # profile naming one for any other agent is refused, and nothing is sent unless the hub's server allows it too.

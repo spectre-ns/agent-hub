@@ -20,9 +20,9 @@ name = "Wiki"
 #  records as well as pages.
 # 7: a page's Last checked is written by its signed check alone: no form offers it, and one typed is refused.
 # 8: the demo's handbook calls the product Nova, not "the hub".
-version = "8"
-changes = """The demo's handbook calls the product Nova, not "the hub": Onboarding asks a new person to sign in to
-Nova, and IT and systems says Nova keeps every record in one database. Pages already made are not changed."""
+# 9: the data class says it holds nothing about the people the practice serves (was "No patient information").
+version = "9"
+changes = """The wiki data class says it holds nothing about the people the practice serves, where it said "No patient information". Nothing else changes."""
 summary = "Pages of formatted text in spaces and trees, linked to records and work, checked for being out of date."
 shortcuts = ["WikiPage"]
 

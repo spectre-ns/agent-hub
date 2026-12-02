@@ -35,18 +35,9 @@ name = "Inventory"
 #  result's pass and fail read in their tones in a list. A part's stock figures, a supplier's review asked and
 #  evaluation, and what a purchase order's receipts count are notes, so writing them leaves its approval on its
 #  version.
-version = "13"
-changes = """A purchase order's Received and Accepted are counted by its goods receipts and are no longer on its form:
-a write by hand, from the form, the API or an MCP tool, that sets or changes either is refused. Closing a
-nonconformance runs one automation for its disposition and says what it did ("Record the day it was closed" for scrap,
-return, use as is and not nonconforming; "Release reworked stock and close it" for rework). A nonconformance's Held
-lists only the stock it still holds: what was released, returned or written off leaves it, and reworked stock stays
-until the rework is verified. A test result's Pass reads green and Fail amber in a list, no longer as an alarm. A
-part's On hand, Available and Quarantined, and a supplier's review asked and evaluation, are notes its workflows keep:
-posting stock or asking for a review no longer takes the part's or the supplier's approval off its version. What a
-purchase order's goods receipts count (each line's Received and Accepted, and its Lines still to come) is a note too:
-a receipt no longer takes the order's approval off its version, while a line's part, quantity or price changed after
-it still does. Versions approved before keep running as they were."""
+# 14: the data class says it holds nothing about the people the practice serves (was "No patient information").
+version = "14"
+changes = """The inventory data class says it holds nothing about the people the practice serves, where it said "No patient information". Nothing else changes."""
 summary = "Parts and what they are made of, the lots that hold them, where they are kept, and the moves and builds that change them."
 requires = []
 shortcuts = ["Part", "StockMove", "Build", "PurchaseOrder", "GoodsReceipt"]

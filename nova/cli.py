@@ -136,7 +136,7 @@ def cmd_serve(args):
     from .web.server import serve
     hub = build_hub(args)
     if not hub.pack:
-        raise SystemExit("no practice here yet; run `nova init` first")
+        raise SystemExit("no practice here yet; run `nova init --pack <pack>` first")
     oidc = None
     if os.environ.get("KEYCLOAK_URL"):
         from .integrations.keycloak import HUB_CLIENT, KeycloakAuth
@@ -906,7 +906,7 @@ def cmd_openfga_init(args):
 
     local = Hub(state_dir(args))
     if not local.pack:
-        raise SystemExit("run `nova init` first; the local tuples are copied into the new store")
+        raise SystemExit("run `nova init --pack <pack>` first; the local tuples are copied into the new store")
     name = local.practice.get("id", "practice")
     store = post("/stores", {"name": f"nova-{name}"})
     model = post(f"/stores/{store['id']}/authorization-models", model_json())
