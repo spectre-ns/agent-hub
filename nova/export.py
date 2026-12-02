@@ -580,7 +580,7 @@ def trace(hub, member, ref: str, graph: str, way: str) -> Export:
     group = next((g for g in rt.graph_groups if any(graph in (f["path"], f["name"]) for f in g["fields"])), None)
     if group is None or way not in ("down", "up"):
         raise NotFound(f"{a_label(rt)} has no graph {graph!r} to trace {way}")
-    got = hub.reach(member, ref, group["rels"], way, limit=TRACE_ROWS)
+    got = hub.graph_reach(member, ref, group["rels"], way, limit=TRACE_ROWS)
     label = {f["rel"]: f["label"] for f in group["fields"]}
     header = ["level", "record", "title", "status", "reached from", "by", "with"]
     rows, refs = [], []

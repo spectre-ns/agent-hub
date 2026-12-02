@@ -101,8 +101,17 @@ class Live:
         if member is not None and f in visibility.hidden_fields(self.hub, member, rt):
             raise Denied(f"{member.get('name', 'they')} may not read {rt.label.lower()} {f['label']} "
                          f"(it is {rt.field_class(f)})")
-        self.hub.require_reach(member, ref)  # on every operation, as the grant is: a member taken out of reach stops
+        if member is not None:
+            self._reached(member, ref, f"edit this {rt.label.lower()}")
         return rt, f
+
+    def _reached(self, member: dict, ref: str, what: str) -> None:
+        """The record is in the member's reach (a scope they are in), on every operation of a session, as the grant
+        is asked on every one: a member removed from the scope is out of the session at once. Denied in words."""
+        if self.hub.scoped_types():
+            rec = self.hub.records.read(*ref.split("/", 1))
+            if rec:
+                self.hub._require_reach(member, rec, what)
 
     def _record(self, ref: str) -> dict:
         rec = self.hub.records.read(*ref.split("/", 1))
@@ -524,7 +533,7 @@ class Live:
         """The record's threads. ``file``: only those on that file (in ``field``); "": only those on its text."""
         rtype = ref.split("/", 1)[0]
         self.hub.require(member, "reader", f"data_class:{self.hub.class_of(rtype)}", f"read {rtype} records")
-        self.hub.require_reach(member, ref)
+        self._reached(member, ref, "read its comments")
         cs = self.db.live_comments.find({"ref": ref}, sort=[("at", 1)])
         if file is None:
             return cs
@@ -546,8 +555,8 @@ class Live:
         whole), with an optional ``quote`` of its words the commenter pastes or types."""
         rtype, rid = ref.split("/", 1)
         self.hub.require(member, "reader", f"data_class:{self.hub.class_of(rtype)}", f"read {rtype} records")
-        self.hub.require_reach(member, ref)
         self._record(ref)
+        self._reached(member, ref, "comment on it")
         file = (file or "").strip()
         if file:
             self._file_of(member, ref, field, file)

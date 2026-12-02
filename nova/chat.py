@@ -139,7 +139,7 @@ class Chat:
         rtype = ref.split("/", 1)[0]
         if self.hub.record_type_for_reading(rtype) is None:
             return False
-        return all(self.hub.may_read(m, rtype) and not self.hub.restrictions.withholds_from(m, ref, reaching=True)
+        return all(self.hub.may_read(m, rtype) and not self.hub.kept_from(m, ref, reaching=True)
                    for m in (person, agent))
 
     def _reach(self, person, agent, ref: str) -> None:

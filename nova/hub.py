@@ -2057,6 +2057,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         dc = self.class_or_none(rtype)
         if dc and not self.can(member, "reader", f"data_class:{dc}"):
             return base
+        if visibility.kept_by_reach(self, member, ref):  # a record out of their reach is not named to them
+            return base
         try:
             rec = self.records.read(rtype, rid)
         except Exception:  # noqa: BLE001
@@ -2076,7 +2078,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if rt is None:
             return ""
         dc = self.class_or_none(rtype)
-        if dc and not self.can(member, "reader", f"data_class:{dc}"):
+        if dc and not self.can(member, "reader", f"data_class:{dc}") or visibility.kept_by_reach(self, member, ref):
             return rt.label
         try:
             rec = self.records.read(rtype, rid)
@@ -3418,14 +3420,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         return [visibility.redact(self, member, r, reach=reach) for r in recs]
 
     # ------------------------------------------------------------------ access scoped to a record's members (reach.py)
-    def reach(self, member: dict | None, ref: str | None = None, rels=None, way: str = "down",
-              limit: int | None = None):
+    def reach(self, member: dict | None):
         """What the member may reach under scopes (``[members]`` and ``[access]``), for one request or call: build it
         where it is used and let it go; nothing is kept between requests, so a member removed from a scope loses it
-        on their next one. (With ``ref`` and ``rels`` it is a graph's walk from a record: ``graph_reach``, which this
-        name has always been.)"""
-        if ref is not None:
-            return self.graph_reach(member, ref, rels, way, limit)
+        on their next one."""
         return reachmod.Reach(self, member)
 
     def kept_from(self, member: dict | None, ref: str | None, reaching: bool = False) -> bool:
@@ -3442,8 +3440,17 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def _scope_members_changed(self, actor: dict, scope_rec: dict, removed: list[str]) -> None:
         """Members were taken off a scope record (their ids in ``removed``). Called in the transaction that writes
-        the scope record, after it is written; nothing is done here: what follows (their open work on what falls
-        under it is released, say) is the work engine's."""
+        the scope record, after it is written. Their open work on what falls under it goes back to its role, with a note
+        (``Engine.release_scope_work``); nothing else is done."""
+        ref = f"{scope_rec['resourceType']}/{scope_rec['id']}"
+        for mid in removed:
+            if self.db.members.get(mid):
+                self.engine.release_scope_work(mid, ref, actor, "removed from the " + self._scope_word(scope_rec))
+
+    def _scope_word(self, scope_rec: dict) -> str:
+        """What a scope record's type is called, in lower case: for the note on work released when a member leaves it."""
+        rt = self.record_type_for_reading(scope_rec.get("resourceType") or "")
+        return rt.label.lower() if rt is not None else "scope"
 
     def search_records(self, member: dict, rtype: str | None = None, *, text: str | None = None,
                        limit: int | None = 200, subject: str | None = None, field: str | None = None,

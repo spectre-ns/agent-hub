@@ -96,7 +96,7 @@ class ChatPages:
     def _chat_ref(self, me: dict, ref: str) -> dict:
         rtype, _, rid = ref.partition("/")
         rt = self.hub.record_type_for_reading(rtype)
-        if not rt or not self.hub.may_read(me, rtype) or self.hub.restrictions.withholds_from(me, ref, reaching=True):
+        if not rt or not self.hub.may_read(me, rtype) or self.hub.kept_from(me, ref, reaching=True):
             return {"label": ref}
         rec = self.hub.records.read(rtype, rid)
         if not rec:

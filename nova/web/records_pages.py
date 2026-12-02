@@ -1247,7 +1247,7 @@ class RecordPages:
         for g in rt.graph_groups:
             by_rel = {f["rel"]: f for f in g["fields"]}
             for way in ("down", "up"):
-                got = self.hub.reach(me, ref, g["rels"], way)
+                got = self.hub.graph_reach(me, ref, g["rels"], way)
                 rows, hidden, more = got["rows"], got["hidden"], got["more"]
                 if way == "down" and not more and not any(d > 1 for d, *_ in rows):
                     continue  # one level: the record's own fields show it already

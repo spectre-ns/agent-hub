@@ -309,10 +309,17 @@ def test_the_api_refuses_a_record_out_of_reach_and_lists_none_of_them(hub, serve
     assert code == 200 and "Alpha one" in got
     code, got = call(server, "GET", f"/api/records/{theirs[0]}", amara)
     assert code == 403 and "Bravo" not in got
-    code, got = call(server, "GET", "/api/records/Matter", amara)
+    code, got = call(server, "GET", "/api/records/Matter/$export?format=csv", amara)
     assert code == 200 and "Alpha" in got and "Bravo" not in got
-    code, got = call(server, "GET", f"/records/{theirs[0].split('/', 1)[0]}/{theirs[0].split('/', 1)[1]}", amara)
+    code, got = call(server, "GET", f"/records/{theirs[0]}", amara)  # its page, by its address
     assert code == 403 and "Bravo" not in got
+    # its key is answered as a key no record has: the same status and the same words
+    key, missing = hub.key_of(theirs[0]), "MTR-999"
+    gone = call(server, "GET", f"/api/keys/{missing}", amara)
+    out = call(server, "GET", f"/api/keys/{key}", amara)
+    assert out[0] == gone[0] == 404 and out[1].replace(key, "X") == gone[1].replace(missing, "X")
+    assert call(server, "GET", f"/api/keys/{hub.key_of(ours[0])}", amara)[0] == 200
+    assert call(server, "GET", f"/{key}", amara)[0] == 404
 
 
 # ------------------------------------------------------------------------------- links, files, history, import

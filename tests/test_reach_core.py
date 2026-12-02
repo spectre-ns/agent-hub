@@ -356,7 +356,7 @@ def test_a_directive_and_reach_both_apply_and_kept_from_asks_both(hub):
     assert not hub.kept_from(liam, refs["plain"]) and not hub.kept_from(liam, None)
     assert not hub.kept_from(AUTOMATION, refs["audit_acme"])
     assert hub.reach(None).keeps_from(refs["audit_acme"]) and not hub.reach(None).keeps_from(refs["audit_cove"])
-    assert hub.reach(liam, refs["audit_acme"], "client")  # the graph's walk keeps the name it had
+    assert hub.graph_reach(liam, refs["audit_acme"], "client")  # the graph's walk keeps the name it had
 
 
 def test_a_type_change_with_no_scope_hides_nothing_and_a_limited_scope_limits_at_once(hub):
