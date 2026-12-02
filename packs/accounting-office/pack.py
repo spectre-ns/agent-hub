@@ -5350,16 +5350,19 @@ DEMO_PEOPLE = [
     ("Fatima Haddad", "1984-09-30", "fatima.haddad@example.ca", {"marital_status": "single"}),
     ("Daniel Boudreau", "1996-01-22", "daniel.boudreau@example.ca", {"marital_status": "single"}),
     ("Robert Langille", "1960-05-05", "bob.langille@example.ca", {"marital_status": "divorced"}),
+    ("Brian Chiasson", "1968-09-14", "brian.chiasson@example.ca", {"marital_status": "married"}),
 ]
 # name, year end, email, services: each a Business
 DEMO_BUSINESSES = [
     ("Harbourview Bakery Ltd.", "12-31", "accounts@harbourviewbakery.example.ca",
      ["bookkeeping", "t2", "gst-hst", "payroll", "compilation"]),
     ("Chen Design Inc.", "06-30", "studio@chendesign.example.ca", ["bookkeeping", "t2", "gst-hst", "review"]),
+    ("Bluenose Marine Supply Ltd.", "12-31", "accounts@bluenosemarine.example.ca", ["bookkeeping", "t2", "audit"]),
 ]
 DEMO_OWNERS = [("Sarah MacNeil", "Harbourview Bakery Ltd.", "owner", 100), ("Mei Chen", "Chen Design Inc.", "owner", 100),
                ("Liam Chen", "Chen Design Inc.", "director", None), ("Liam Chen", "Mei Chen", "spouse", None),
-               ("James Okafor", "Aisha Okafor", "spouse", None)]
+               ("James Okafor", "Aisha Okafor", "spouse", None),
+               ("Brian Chiasson", "Bluenose Marine Supply Ltd.", "owner", 100)]
 
 
 def demo_foundation(hub):
@@ -5804,10 +5807,10 @@ DEMO_CHEN_JULY = [
     (31, "Payroll Check", "", "Mei Chen", "July wages", [("Wages", "6100.00"), ("RBC Chequing", "-6100.00")])]
 
 
-def chen_trial_balance(as_of: date, rows) -> bytes:
+def qbo_trial_balance(company: str, as_of: date, rows) -> bytes:
     """A trial balance as QuickBooks Online exports it: the company, the report and its day, then each account with
     its balance on its side, and the total."""
-    cells = ["Chen Design Inc.", "Trial Balance", f"As of {as_of:%B} {as_of.day}, {as_of.year}", "", ",Debit,Credit"]
+    cells = [company, "Trial Balance", f"As of {as_of:%B} {as_of.day}, {as_of.year}", "", ",Debit,Credit"]
     dr = cr = Decimal(0)
     for name, value in rows:
         v = Decimal(value)
@@ -5817,20 +5820,36 @@ def chen_trial_balance(as_of: date, rows) -> bytes:
     return ("\n".join(cells) + "\n").encode()
 
 
-def chen_journal(year: int) -> bytes:
-    """July's transactions as QuickBooks Online's Journal report exports them: a transaction's first line carries its
-    day, type, number and name; each of its lines an account and a debit or a credit; a total line closes it."""
-    cells = ["Chen Design Inc.", "Journal", f'"July 1-31, {year}"', "",
+def _csv_cell(text: str) -> str:
+    """A cell of a CSV file: in quotes when it holds a comma or a quote."""
+    return '"' + text.replace('"', '""') + '"' if any(c in text for c in ',"\n') else text
+
+
+def qbo_journal(company: str, period: str, transactions) -> bytes:
+    """Transactions as QuickBooks Online's Journal report exports them: a transaction's first line carries its day, type,
+    number and name; each of its lines an account and a debit or a credit; a total line closes it. Each transaction is
+    ``(day, type, number, name, memo, [(account, debit or -credit)])``."""
+    cells = [company, "Journal", f'"{period}"', "",
              "Date,Transaction Type,Num,Name,Memo/Description,Account,Debit,Credit"]
-    for day, kind, num, name, memo, lines in DEMO_CHEN_JULY:
+    for day, kind, num, name, memo, lines in transactions:
         total = Decimal(0)
         for i, (account, value) in enumerate(lines):
             v = Decimal(value)
             total += max(v, Decimal(0))
-            head = f"07/{day:02d}/{year},{kind},{num},{name}" if i == 0 else ",,,"
-            cells.append(f"{head},{memo},{account},{v if v > 0 else ''},{-v if v < 0 else ''}")
+            head = f"{day:%m/%d/%Y},{kind},{num},{_csv_cell(name)}" if i == 0 else ",,,"
+            cells.append(f"{head},{_csv_cell(memo)},{_csv_cell(account)},{v if v > 0 else ''},{-v if v < 0 else ''}")
         cells.append(f",,,,,,{total},{total}")
     return ("\n".join(cells) + "\n").encode()
+
+
+def chen_trial_balance(as_of: date, rows) -> bytes:
+    return qbo_trial_balance("Chen Design Inc.", as_of, rows)
+
+
+def chen_journal(year: int) -> bytes:
+    """July's transactions as QuickBooks Online's Journal report exports them."""
+    return qbo_journal("Chen Design Inc.", f"July 1-31, {year}",
+                       [(date(year, 7, day), *rest) for day, *rest in DEMO_CHEN_JULY])
 
 
 def demo_books_import(hub):
@@ -6008,7 +6027,371 @@ def demo_review(hub):
     return {"engagement_file": fref, "trial_balance": tb}
 
 
-DEMO_STEPS = [demo_foundation, demo_t1, demo_books, demo_books_import, demo_assurance, demo_reports, demo_review]
+# Bluenose Marine Supply's books, kept in QuickBooks Online (an audit client: its lender asks for audited statements).
+# Their chart, the trial balance of the year-end before the audited year and the audited year's journal, all as
+# QuickBooks exports them, made in code from the numbers here (Decimal, the same every time).
+DEMO_BLUENOSE = "Bluenose Marine Supply Ltd."
+DEMO_BLUENOSE_CHART = """Bluenose Marine Supply Ltd.
+Account List
+
+Full name,Type,Detail type,Description,Total balance
+RBC Chequing,Bank,Chequing,,
+Accounts Receivable (A/R),Accounts receivable (A/R),Accounts Receivable (A/R),,
+Inventory Asset,Other Current Assets,Inventory,,
+Warehouse Equipment,Fixed Assets,Machinery & Equipment,,
+Accumulated Amortization,Fixed Assets,Accumulated Depreciation,,
+Accounts Payable (A/P),Accounts payable (A/P),Accounts Payable (A/P),,
+GST/HST Payable,Other Current Liabilities,GST/HST Payable,,
+Payroll Liabilities,Other Current Liabilities,Other Current Liabilities,,
+Bank Loan,Long Term Liabilities,Notes Payable,,
+Due to Shareholder,Other Current Liabilities,Other Current Liabilities,,
+Share Capital,Equity,Share capital,,
+Retained Earnings,Equity,Retained Earnings,,
+Dividends,Equity,Dividend disbursed,,
+Sales,Income,Sales of Product Income,,
+Cost of Goods Sold,Cost of Goods Sold,Supplies & Materials - COGS,,
+Wages,Expenses,Payroll Expenses,,
+Rent Expense,Expenses,Rent or Lease of Buildings,,
+Insurance Expense,Expenses,Insurance,,
+Interest Expense,Expenses,Interest Paid,,
+Amortization Expense,Expenses,Depreciation,,
+Legal & Professional Fees,Expenses,Legal & Professional Fees,,
+"""
+# the year-end before the audited year, each account's balance (debit, or -credit); retained earnings balances it
+DEMO_BLUENOSE_OPENING = [
+    ("RBC Chequing", "41250.00"), ("Accounts Receivable (A/R)", "58300.00"), ("Inventory Asset", "112400.00"),
+    ("Warehouse Equipment", "84000.00"), ("Accumulated Amortization", "-31200.00"),
+    ("Accounts Payable (A/P)", "-36800.00"), ("GST/HST Payable", "-9150.00"), ("Payroll Liabilities", "-3420.00"),
+    ("Bank Loan", "-96000.00"), ("Due to Shareholder", "-20000.00"), ("Share Capital", "-100.00"),
+    ("Sales", "-642000.00"), ("Cost of Goods Sold", "396000.00"), ("Wages", "118000.00"),
+    ("Rent Expense", "36000.00"), ("Insurance Expense", "4200.00"), ("Interest Expense", "6700.00"),
+    ("Amortization Expense", "10400.00")]
+BLUENOSE_HST = Decimal("0.15")
+# the audited year's sales invoices on account: (month, day, number, customer, amount before tax)
+DEMO_BLUENOSE_SALES = [
+    (1, 14, "1801", "Peggy's Cove Boat Works", "38420.00"), (2, 11, "1802", "Lunenburg Fisheries Co-op", "41750.00"),
+    (3, 13, "1803", "Halifax Harbour Pilots", "49300.00"), (4, 15, "1804", "Digby Scallop Co.", "52860.00"),
+    (5, 13, "1805", "Sambro Boatyard", "58240.00"), (6, 11, "1806", "Lunenburg Fisheries Co-op", "61900.00"),
+    (7, 15, "1807", "Peggy's Cove Boat Works", "57480.00"), (8, 12, "1808", "Cape Breton Charters", "48150.00"),
+    (9, 16, "1809", "Digby Scallop Co.", "56720.00"), (10, 14, "1810", "Sambro Boatyard", "47310.00"),
+    (11, 12, "1811", "Lunenburg Fisheries Co-op", "45980.00"), (12, 10, "1812", "Halifax Harbour Pilots", "51640.00")]
+# when each is paid: invoice number -> (month, day); 1807's is a cheque banked at the branch on a Saturday
+DEMO_BLUENOSE_PAID = {"1801": (2, 24), "1802": (3, 20), "1803": (4, 22), "1804": (5, 22), "1805": (6, 24),
+                      "1806": (7, 24), "1807": (8, 16), "1808": (9, 18), "1809": (10, 21), "1810": (11, 18),
+                      "1811": (12, 16)}
+# inventory bought on account: (month, day, number, supplier, amount before tax)
+DEMO_BLUENOSE_BILLS = [
+    (1, 8, "B-3301", "Atlantic Marine Wholesale", "61400.00"), (2, 18, "B-3302", "Bluewater Rope & Chain", "22850.00"),
+    (4, 8, "B-3303", "Atlantic Marine Wholesale", "74200.00"), (6, 17, "B-3304", "Maritime Paint Co.", "18640.00"),
+    (7, 8, "B-3305", "Atlantic Marine Wholesale", "69300.00"), (9, 23, "B-3306", "Bluewater Rope & Chain", "27380.00"),
+    (10, 7, "B-3307", "Atlantic Marine Wholesale", "71550.00")]
+# the cost of what was sold, from the stock system, at each quarter's end
+DEMO_BLUENOSE_COST = ("91382.60", "99641.15", "95226.80", "88953.40")
+# wages before deductions, each month
+DEMO_BLUENOSE_WAGES = ("8460.00", "8460.00", "8460.00", "8460.00", "8460.00", "8910.00", "9240.00", "9180.00",
+                       "8460.00", "8460.00", "8460.00", "11380.00")
+BLUENOSE_DEDUCTIONS = Decimal("0.24")   # CPP, EI and tax withheld
+BLUENOSE_LOAN_RATE = Decimal("0.0675")
+BLUENOSE_LOAN_PRINCIPAL = Decimal("1500.00")
+
+
+def _business_day(day: date) -> date:
+    """The day, or the Friday before it when it is a Saturday or a Sunday: what the books are dated by."""
+    return day - timedelta(days=max(day.weekday() - 4, 0))
+
+
+def _on_or_after(day: date, weekday: int) -> date:
+    """The first day on or after ``day`` that is that day of the week (Monday is 0)."""
+    return day + timedelta(days=(weekday - day.weekday()) % 7)
+
+
+def _month_end(year: int, month: int) -> date:
+    return date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)
+
+
+def _round_cents(v: Decimal) -> Decimal:
+    return v.quantize(Decimal("0.01"), ROUND_HALF_UP)
+
+
+def bluenose_opening() -> list:
+    """The year-end trial balance's rows: retained earnings is what balances the others."""
+    rows = [(a, Decimal(v)) for a, v in DEMO_BLUENOSE_OPENING]
+    return rows + [("Retained Earnings", -sum((v for _, v in rows), Decimal(0)))]
+
+
+def bluenose_journal_entries(year: int) -> list:
+    """The audited year's transactions, as ``(day, type, number, name, memo, [(account, debit or -credit)])``, in date
+    order. Dates fall on business days, but two are a Saturday and a Sunday on purpose (a cheque banked at the branch,
+    an online payment), and a few amounts are round thousands (a shareholder's advance, the dividend, a part payment)."""
+    t: list = []
+
+    def add(day, kind, num, name, memo, lines):
+        assert sum((v for _, v in lines), Decimal(0)) == 0, (day, memo)
+        t.append((day, kind, num, name, memo, lines))
+
+    gross: dict = {}
+    for month, day, num, who, net in DEMO_BLUENOSE_SALES:
+        net = Decimal(net)
+        tax = _round_cents(net * BLUENOSE_HST)
+        gross[num] = (who, net + tax)
+        add(_business_day(date(year, month, day)), "Invoice", num, who, f"Marine supplies, invoice {num}",
+            [("Accounts Receivable (A/R)", net + tax), ("Sales", -net), ("GST/HST Payable", -tax)])
+    add(_business_day(date(year, 1, 22)), "Payment", "", "Various customers", "Invoices of the year before",
+        [("RBC Chequing", Decimal("58300.00")), ("Accounts Receivable (A/R)", Decimal("-58300.00"))])
+    for num, (month, day) in DEMO_BLUENOSE_PAID.items():
+        who, amount = gross[num]
+        paid = date(year, month, day)
+        paid = _on_or_after(paid, 5) if num == "1807" else _business_day(paid)
+        add(paid, "Payment", "", who, f"Invoice {num}",
+            [("RBC Chequing", amount), ("Accounts Receivable (A/R)", -amount)])
+    owed: dict = {}
+    for month, day, num, who, net in DEMO_BLUENOSE_BILLS:
+        net = Decimal(net)
+        tax = _round_cents(net * BLUENOSE_HST)
+        owed[num] = (who, net + tax)
+        add(_business_day(date(year, month, day)), "Bill", num, who, "Stock for the warehouse",
+            [("Inventory Asset", net), ("GST/HST Payable", tax), ("Accounts Payable (A/P)", -(net + tax))])
+    pays = [((1, 24), "Atlantic Marine Wholesale", Decimal("36800.00"), "Bills of the year before"),
+            ((2, 7), "Atlantic Marine Wholesale", Decimal("8000.00"), "On account, B-3301"),
+            ((3, 7), "Atlantic Marine Wholesale", owed["B-3301"][1] - Decimal("8000.00"), "B-3301, the rest"),
+            ((3, 25), *owed["B-3302"], "B-3302"), ((5, 8), *owed["B-3303"], "B-3303"),
+            ((7, 28), *owed["B-3304"], "B-3304"), ((8, 5), *owed["B-3305"], "B-3305"),
+            ((11, 21), *owed["B-3306"], "B-3306")]
+    for (month, day), who, amount, memo in pays:
+        paid = date(year, month, day)
+        paid = _on_or_after(paid, 6) if memo == "B-3305" else _business_day(paid)  # an online payment, on a Sunday
+        add(paid, "Bill Payment", "", who, memo, [("Accounts Payable (A/P)", amount), ("RBC Chequing", -amount)])
+    for q, cost in enumerate(DEMO_BLUENOSE_COST):
+        day = _business_day(_month_end(year, 3 * q + 3))
+        add(day, "Journal Entry", "", "", f"Cost of goods sold, quarter {q + 1}",
+            [("Cost of Goods Sold", Decimal(cost)), ("Inventory Asset", -Decimal(cost))])
+        add(day, "Journal Entry", "", "", f"Amortization, quarter {q + 1}",
+            [("Amortization Expense", Decimal("2600.00")), ("Accumulated Amortization", Decimal("-2600.00"))])
+    withheld: dict = {}
+    for m, wages in enumerate(DEMO_BLUENOSE_WAGES, 1):
+        wages = Decimal(wages)
+        held = _round_cents(wages * BLUENOSE_DEDUCTIONS)
+        withheld[m] = held
+        add(_business_day(_month_end(year, m)), "Payroll Check", "", "Bluenose staff", f"{date(year, m, 1):%B} payroll",
+            [("Wages", wages), ("Payroll Liabilities", -held), ("RBC Chequing", -(wages - held))])
+    for month, amount, memo in [(1, Decimal("3420.00"), "December's withholdings"),
+                                (4, sum(withheld[m] for m in (1, 2, 3)), "First quarter's withholdings"),
+                                (7, sum(withheld[m] for m in (4, 5, 6)), "Second quarter's withholdings"),
+                                (10, sum(withheld[m] for m in (7, 8, 9)), "Third quarter's withholdings")]:
+        add(_business_day(date(year, month, 15)), "Payment", "", "Receiver General", memo,
+            [("Payroll Liabilities", amount), ("RBC Chequing", -amount)])
+    for month in (1, 4, 7, 10):
+        add(_business_day(date(year, month, 5)), "Expense", "", "Harbourfront Properties", "Rent for the quarter",
+            [("Rent Expense", Decimal("9225.00")), ("RBC Chequing", Decimal("-9225.00"))])
+    for month in (2, 8):
+        add(_business_day(date(year, month, 4)), "Expense", "", "Maritime Mutual Insurance", "Premium, half a year",
+            [("Insurance Expense", Decimal("2148.00")), ("RBC Chequing", Decimal("-2148.00"))])
+    add(_business_day(date(year, 6, 4)), "Expense", "", "Harbour Law Office", "Lease review",
+        [("Legal & Professional Fees", Decimal("1850.00")), ("RBC Chequing", Decimal("-1850.00"))])
+    balance = Decimal("96000.00")
+    for month in range(1, 13):
+        interest = _round_cents(balance * BLUENOSE_LOAN_RATE / 12)
+        add(_business_day(date(year, month, 28)), "Expense", "", "RBC", "Term loan payment",
+            [("Bank Loan", BLUENOSE_LOAN_PRINCIPAL), ("Interest Expense", interest),
+             ("RBC Chequing", -(BLUENOSE_LOAN_PRINCIPAL + interest))])
+        balance -= BLUENOSE_LOAN_PRINCIPAL
+    # the tax collected less the tax paid on stock, each quarter, is sent in the month after it; December's is not yet
+    owing = {1: Decimal("9150.00")}
+    for q in (1, 2, 3):
+        got = sum(_round_cents(Decimal(net) * BLUENOSE_HST) for month, _, _, _, net in DEMO_BLUENOSE_SALES
+                  if (month - 1) // 3 == q - 1)
+        spent = sum(_round_cents(Decimal(net) * BLUENOSE_HST) for month, _, _, _, net in DEMO_BLUENOSE_BILLS
+                    if (month - 1) // 3 == q - 1)
+        owing[3 * q + 1] = got - spent
+    for month, amount in owing.items():
+        add(_business_day(date(year, month, 30 if month != 1 else 31)), "Payment", "", "Receiver General",
+            "GST/HST for the quarter", [("GST/HST Payable", amount), ("RBC Chequing", -amount)])
+    add(_business_day(date(year, 3, 17)), "Deposit", "", "Brian Chiasson", "Advance from the shareholder",
+        [("RBC Chequing", Decimal("25000.00")), ("Due to Shareholder", Decimal("-25000.00"))])
+    add(_business_day(date(year, 8, 12)), "Expense", "", "Brian Chiasson", "Repayment to the shareholder",
+        [("Due to Shareholder", Decimal("7500.00")), ("RBC Chequing", Decimal("-7500.00"))])
+    add(_business_day(date(year, 12, 12)), "Expense", "", "Brian Chiasson", "Dividend",
+        [("Dividends", Decimal("15000.00")), ("RBC Chequing", Decimal("-15000.00"))])
+    return sorted(t, key=lambda e: (e[0], e[1], e[2], e[4]))
+
+# The record types the audit's demo works on (their names in one place)
+DEMO_RISK, DEMO_CONFIRMATION = "Risk", "Confirmation"
+APPROVE_PROCEDURE_MEANING = "I reviewed this audit procedure and approve it for the library"
+RELEASE_CONFIRMATION_MEANING = "I approve sending this confirmation"
+PAPER_REVIEWED_MEANING = "I reviewed this working paper"
+
+
+def _paper_reviewed(hub, ref, conclusion):
+    """A working paper its preparer sends for review, and the reviewer (someone else) signs reviewed."""
+    wp = _read(hub, ref)
+    hub.move_record(hub.member(wp["preparer"]), ref, "review", {"conclusion": conclusion})
+    _agents_work(hub)
+    hub.move_record(hub.member(wp["reviewer"]), ref, "reviewed", signature=PAPER_REVIEWED_MEANING)
+    _agents_work(hub)
+
+
+def _paper_of(hub, fref, code):
+    got = [w for w in hub.records.search("WorkingPaper", limit=None) if _ref(w.get("file")) == fref
+           and w.get("ref") == code]
+    return (f"WorkingPaper/{got[0]['id']}", got[0]) if got else (None, None)
+
+
+def demo_audit(hub):
+    """Bluenose Marine Supply's last year, audited (CAS) for its lender: its books are kept in QuickBooks Online, and
+    Colleen (bookkeeper) imported its chart, the trial balance of the year-end before and the year's journal, each
+    signed. Anne (partner) wrote an adjusting entry after the year end, and Rob (manager) approved it. Sophie (admin)
+    made the engagement, Anne its engagement partner, Priya (senior) on the team, and Nicole (a second partner, off
+    the team) its quality reviewer; each declared their independence, Anne accepted it and Brian signed the letter on
+    the portal. The assurance agent drafted the understanding memo and the memo on internal control; Rob and Nicole
+    approved the library's procedures the plan links, Priya answered each risk with them, and the plan papers were
+    reviewed. Rob planned materiality at five per cent of income before taxes, and moved the file to the work; Colleen
+    made the year's trial balance and Rob made it final. The file took the year: code made the sample for each
+    procedure that selects one, the paper of journal entries it picked out, and the requests to confirm the bank and
+    the loan. The bank's was named, approved and released, signed by Rob, and sent through the outbox; the lender's
+    waits for Rob's release. Priya tested the revenue sample and one item differed: the misstatement is open, and the
+    paper waits for its review. The reply and the rest of the work wait for people."""
+    year = hub.engine.now().year - 1
+    name = DEMO_BLUENOSE
+    cref = DEMO_CLIENTS[name]
+    sophie, anne, rob, priya, colleen, nicole, portal = (hub.member(m) for m in (
+        "sophie", "anne", "rob", "priya", "colleen", "nicole", "client-portal"))
+
+    # the books, kept in QuickBooks Online: their chart, the year-end before and the year's journal imported
+    eng = hub.create_record(sophie, "Engagement", {"client": cref, "client_name": name, "service": "bookkeeping",
+                                                   "year": year + 1, "fee": 2400, "status": "acceptance",
+                                                   "books_kept": "quickbooks-online"})
+    eref = f"Engagement/{eng['id']}"
+    hub.move_record(anne, eref, "drafting", {"acceptance_note": "Year-end review of the books they keep in "
+                                             "QuickBooks Online, which the audit reads; no conflicts."},
+                    signature=ACCEPT_MEANING)
+    _agents_work(hub)
+    hub.engine.start(portal, "client-sign", record=cref, inputs={"about": eref, "answer": "approve"})
+    _agents_work(hub)
+    before = date(year - 1, 12, 31)
+    files = [(f"{name[:-1]}_Account List.csv", DEMO_BLUENOSE_CHART.encode()),
+             (f"{name[:-1]}_Trial Balance_{before:%Y-%m-%d}.csv", qbo_trial_balance(name, before, bluenose_opening())),
+             (f"{name[:-1]}_Journal_{year}.csv", qbo_journal(name, f"January 1-December 31, {year}",
+                                                             bluenose_journal_entries(year)))]
+    for fname, data in files:
+        f = hub.add_file(colleen, "BooksImport", data, fname, "text/csv")
+        ref = "BooksImport/" + hub.create_record(colleen, "BooksImport", {
+            "client": cref, "file": f, "status": "received"})["id"]
+        _agents_work(hub)
+        hub.move_record(colleen, ref, "importing", signature=BOOKS_IMPORT_MEANING)
+        _agents_work(hub)
+
+    # after the year end Anne wrote an adjusting entry (stock written down); Rob, who did not write it, approved it
+    accounts = {a.get("name"): f"Account/{a['id']}" for a in _client_records(hub, cref, "Account")}
+    adj = "JournalEntry/" + hub.create_record(anne, "JournalEntry", {
+        "client": cref, "date": f"{year}-12-31", "kind": "adjusting", "source": "hand", "status": "draft",
+        "description": "Write down slow-moving stock to what it will sell for (the year-end count)",
+        "lines": [{"account": accounts["Cost of Goods Sold"], "debit": Decimal("3000.00")},
+                  {"account": accounts["Inventory Asset"], "credit": Decimal("3000.00")}]})["id"]
+    _agents_work(hub)
+    hub.move_record(rob, adj, "posted", signature="I approve this entry")
+    _agents_work(hub)
+
+    # the audit engagement: its team and quality reviewer declare, Anne accepts it, the client signs, the file opens
+    eref = "Engagement/" + hub.create_record(sophie, "Engagement", {
+        "client": cref, "client_name": name, "service": "audit", "year": year, "status": "acceptance",
+        "fee": 14500, "engagement_partner": "anne", "team": ["anne", "priya"], "quality_reviewer": "nicole",
+        "basis": "aspe", "intended_use": "Its lender, which asks for audited statements under the term loan"})["id"]
+    hub.move_record(anne, eref, "independence")
+    _agents_work(hub)
+    for d in _client_records(hub, cref, "Independence"):
+        if _ref(d.get("engagement")) == eref:
+            hub.move_record(hub.member(d["member"]), f"Independence/{d['id']}", "declared",
+                            signature="I declare that I am independent of this client")
+    hub.move_record(anne, eref, "drafting", {"acceptance_note": "An audit for the lender. We review their books but "
+                                             "do not keep them; the team and the quality reviewer declared their "
+                                             "independence."}, signature=ACCEPT_MEANING)
+    _agents_work(hub)
+    hub.engine.start(portal, "client-sign", record=cref, inputs={"about": eref, "answer": "approve"})
+    _agents_work(hub)
+    fref = _ref(_read(hub, eref).get("work"))
+
+    # planning: the library's procedures approved, each risk answered, the papers reviewed
+    code = {p["code"]: f"AuditProcedure/{p['id']}" for p in hub.records.search("AuditProcedure", limit=None)}
+    for who, codes in ((rob, ("REV-1", "CASH-1", "DEBT-1", "INV-1", "EXP-1")), (nicole, ("JE-1", "MGT-1"))):
+        for c in codes:
+            hub.move_record(who, code[c], "approved", signature=APPROVE_PROCEDURE_MEANING)
+    risks = {r.get("presumed"): f"{DEMO_RISK}/{r['id']}" for r in hub.records.search(DEMO_RISK, limit=None)
+             if _ref(r.get("file")) == fref and r.get("presumed")}
+    hub.move_record(priya, risks["revenue"], "responded", {
+        "response": "Vouch every sale to its invoice and the cash received, and test cut-off at the year end.",
+        "procedures": [code["REV-1"]]})
+    hub.move_record(priya, risks["override"], "responded", {
+        "response": "Test the journal entries code picks out, and review estimates and unusual transactions for bias.",
+        "procedures": [code["JE-1"], code["MGT-1"]]})
+    _agents_work(hub)
+    for area, assertions, text, inherent, response, proc in [
+            ("cash", ["existence"], "The bank balance is overstated.", "moderate",
+             "Confirm the balance with the bank.", "CASH-1"),
+            ("debt", ["existence", "presentation"], "The term loan and its covenants are not as the lender has them.",
+             "moderate", "Confirm the loan with the lender, and test the covenants.", "DEBT-1"),
+            ("inventory", ["existence", "valuation"], "Stock is overstated: slow-moving items are carried at cost.",
+             "high", "Attend the count, and test the costing and the write-down.", "INV-1"),
+            ("expenses", ["occurrence", "accuracy"], "Expenses are recorded that are not the business's.", "low",
+             "Vouch a sample of expenses to invoices.", "EXP-1")]:
+        r = hub.create_record(priya, DEMO_RISK, {"file": fref, "area": area, "assertions": assertions,
+                                                 "description": text, "inherent": inherent, "status": "identified"})
+        hub.move_record(priya, f"{DEMO_RISK}/{r['id']}", "responded", {"response": response,
+                                                                      "procedures": [code[proc]]})
+    _agents_work(hub)
+    for paper, words in (("A-1", "Understood: an audit of the year on ASPE, for the lender under its term loan."),
+                         ("A-2", "Read their controls over sales, stock and payroll: those over journal entries and "
+                                 "the stock count are weak."),
+                         ("A-3", "The plan lists each risk and the procedures we answer it with.")):
+        _paper_reviewed(hub, _paper_of(hub, fref, paper)[0], words)
+    hub.update_record(rob, fref, {**_read(hub, fref), "materiality_benchmark": "pre-tax-income",
+                                  "materiality_percent": Decimal("5")})
+    hub.move_record(rob, fref, "fieldwork")
+    _agents_work(hub)
+
+    # the year's trial balance, made from the books imported, and final: the file takes it
+    tb = "TrialBalance/" + hub.create_record(colleen, "TrialBalance", {
+        "client": cref, "as_of": f"{year}-12-31", "year_from": f"{year}-01-01", "status": "adjusting"})["id"]
+    _agents_work(hub)
+    hub.move_record(colleen, tb, "taking")
+    _agents_work(hub)
+    hub.move_record(rob, tb, "final", signature="I reviewed the year's trial balance and make it final")
+    _agents_work(hub)
+
+    # the requests to confirm: the bank's named and approved by Priya, and released signed by Rob; the lender's waits
+    bank = loan = None
+    for c in hub.records.search(DEMO_CONFIRMATION, limit=None):
+        if _ref(c.get("file")) == fref:  # the shareholder's loan has a request drafted too: the team will see to it
+            ref = f"{DEMO_CONFIRMATION}/{c['id']}"
+            if c.get("kind") == "bank":
+                bank = ref
+            elif "Bank Loan" in str(c.get("account")):
+                loan = ref
+    hub.move_record(priya, bank, "approval", {"send_how": "email", "email": "confirmations@rbc.example"})
+    hub.move_record(priya, loan, "approval", {"send_how": "paper"})
+    _agents_work(hub)
+    hub.move_record(rob, bank, "sent", signature=RELEASE_CONFIRMATION_MEANING)
+    _agents_work(hub)
+
+    # Priya tested each sale: one differs (two units were back-ordered and shipped in January): a misstatement
+    rev, paper = _paper_of(hub, fref, "E-REV-1")
+    rows = []
+    for i, row in enumerate(paper["sample"]):
+        if i == 0:
+            amount = _dec(row["amount"])
+            rows.append({**row, "result": "differs", "difference": (amount / 50).quantize(Decimal("0.01")),
+                         "comment": "Two of the units invoiced were back-ordered and shipped in January: the sale is "
+                                    "overstated by their price."})
+        else:
+            rows.append({**row, "result": "agrees"})
+    hub.update_record(priya, rev, {**_read(hub, rev), "sample": rows})
+    hub.move_record(priya, rev, "review", {"conclusion": "One exception: a part of the first invoice was not shipped "
+                                                         "in the year."})
+    _agents_work(hub)
+    return {"engagement_file": fref, "trial_balance": tb}
+
+
+DEMO_STEPS = [demo_foundation, demo_t1, demo_books, demo_books_import, demo_assurance, demo_reports, demo_review,
+              demo_audit]
 
 
 def demo(hub):
