@@ -8,6 +8,7 @@ key = "PRJ"
 label = "Project"
 plural = "Projects"
 data_class = "projects"
+object_references = true
 order = 10
 title = "{name}"
 summary = "A project: its code starts its issues' keys, and its workflow is the one they walk."

@@ -569,6 +569,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     raise Invalid(f"{r['resourceType']}/{r['id']} is {x.state_label(st).lower()}: nothing changes "
                                   f"it, so it keeps its type and is not converted")
             body = schema.exact(rt, {k: v for k, v in data.items() if k not in ("resourceType", "meta")})
+            body = schema.with_references_held(rt, body)
             body["id"] = new_id
             if numbered:  # moved within its family: the same series, so the same number
                 body = schema.put(body, rt.number["path"], numbered)
@@ -5036,6 +5037,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if member.get("kind") != "automation":
             self.require_writer(member, rt, f"write {rtype} records", run_id=run_id)
         data = schema.exact(rt, dict(data))  # its decimals exact, at their places
+        data = schema.with_references_held(rt, data)  # its references held as {reference}, whoever wrote them
         data = self._fill_from_files(rt, None, data, self._file_words(rt, data))
         lc = rt.lifecycle
         if lc:
@@ -5280,6 +5282,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             after = {**before, **{k: v for k, v in data.items() if k not in ("resourceType", "id", "meta")}}
             after = {k: v for k, v in after.items() if v is not None}  # None clears a field
             after = schema.exact(rt, after)
+            after = schema.with_references_held(rt, after)
             after = self._fill_from_files(rt, before, after, words)
             self._check_number_kept(rt, before, after)
             self._check_stamps_kept(rt, before, after)

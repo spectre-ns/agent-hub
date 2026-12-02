@@ -7,6 +7,7 @@ key = "SPR"
 label = "Sprint"
 plural = "Sprints"
 data_class = "projects"
+object_references = true
 date = "starts"
 flag = "status"
 order = 25

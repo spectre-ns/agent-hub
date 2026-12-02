@@ -5,6 +5,7 @@ key = "WLOG"
 label = "Work log"
 plural = "Work logs"
 data_class = "project-work"
+object_references = true
 part_of = "issue"
 date = "on"
 order = 50

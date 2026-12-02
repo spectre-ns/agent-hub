@@ -553,6 +553,20 @@ site". When the write changed the field they share and kept the reference, it sa
 is not of the same site as this parcel: clear crate or choose a crate of its own site" (the record's form clears the
 reference and changes the field in one save). A `[[check]]` reads only its own record, so it cannot say this.
 
+### How a reference is held
+
+A reference field holds `{ reference = "Type/id" }` (with `display`, `version` and `sha256` beside it when it has
+them) or the plain text `"Type/id"`: a form sends the text, a workflow step, an import and most packs' demos the
+object. A type that says `object_references = true` holds the object whoever wrote it: a write that gives the text is
+held as the object, for a field, each item of a list of references and a table's column alike, and the type's records
+under it (`extends`) do the same. What reads such a type's references (`{{record.client.reference}}`, a link
+pre-filled on a form, a comparison) reads one shape. A type that does not say it keeps a reference as it was given, so a
+pack's code that reads the text keeps working (the inventory module's, say).
+
+Either shape reads through `.reference` in a placeholder or a condition: a record that holds the text answers
+`{{record.client.reference}}` with the same `Type/id`. A record written before a type said `object_references` is held
+as the object the next time it is saved.
+
 ### Checks
 
 A type's `[[check]]` is a rule every write of its records keeps, whoever writes (a person, the API, MCP, a workflow,

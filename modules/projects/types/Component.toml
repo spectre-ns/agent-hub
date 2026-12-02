@@ -5,6 +5,7 @@ key = "COMP"
 label = "Component"
 plural = "Components"
 data_class = "projects"
+object_references = true
 order = 20
 title = "{name}"
 summary = "A part of a project that its issues are sorted by."

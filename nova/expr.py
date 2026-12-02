@@ -203,11 +203,19 @@ class Parser:
         return ("call", name, args)
 
 
+def _plain_reference(v, part: str) -> bool:
+    """A reference held plainly (``"Type/id"``, as a record written before references were held as ``{reference}``
+    may have it) read as its own ``.reference``, so ``record.client.reference`` is the same for either."""
+    return part == "reference" and isinstance(v, str) and "/" in v
+
+
 def lookup(ctx: dict, path: str):
     cur = ctx
     for part in path.split("."):
         if isinstance(cur, dict) and part in cur:
             cur = cur[part]
+        elif _plain_reference(cur, part):
+            continue
         else:
             return None
     return cur
@@ -225,6 +233,8 @@ def gather(ctx: dict, path: str) -> list:
                     nxt.extend(v)
             elif isinstance(v, dict) and part in v:
                 nxt.append(v[part])
+            elif _plain_reference(v, part):
+                nxt.append(v)
             elif isinstance(v, list) and part.isdigit() and int(part) < len(v):
                 nxt.append(v[int(part)])
         cur = nxt

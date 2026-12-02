@@ -273,6 +273,44 @@ def _modules(hub, server):
     return rana
 
 
+def test_a_reference_is_held_the_same_whether_a_form_a_call_or_a_workflow_wrote_it(hub, server):
+    """A type that says ``object_references`` holds a reference as ``{"reference": "Type/id"}`` however it was
+    written: typed on the form, given plainly by a call (the CLI, the API), or given as an object. A placeholder's
+    ``.reference`` and a pre-filled link read it one way; a record written before this, holding ``"Type/id"``, reads the
+    same through ``.reference``. A type that does not say it holds a reference as it was given."""
+    from nova import expr
+    from test_rules import _type
+    for tid, more in (("Chit", ""), ("Slip", "object_references = true\n"), ("Plain", "")):
+        target = "" if tid == "Chit" else (
+            '[[field]]\nname = "chit"\ntype = "reference"\ntarget = ["Chit"]\n'
+            '[[field]]\nname = "more"\ntype = "reference"\ntarget = ["Chit"]\nlist = true\n')
+        _type(hub, f'id = "{tid}"\nkey = "{tid[:3].upper()}"\ndata_class = "clinical"\n{more}'
+                   f'[[field]]\nname = "title"\n{target}', tid)
+    amara, tok = M(hub, "dr-amara"), token(hub, "dr-amara")
+    chit = f"Chit/{hub.create_record(amara, 'Chit', {'title': 'Origin'})['id']}"
+    other = f"Chit/{hub.create_record(amara, 'Chit', {'title': 'Second'})['id']}"
+    held = {"reference": chit}
+    code, body = call(server, "POST", "/records/Slip", tok, form={"title": "By form", "chit": chit, "more": chit})
+    assert code == 303, body
+    hub.create_record(amara, "Slip", {"title": "By call", "chit": chit, "more": [chit]})
+    hub.create_record(amara, "Slip", {"title": "By object", "chit": {"reference": chit}, "more": [{"reference": chit}]})
+    got = {r["title"]: (r["chit"], r["more"]) for r in hub.records.search("Slip")}
+    assert got == {t: (held, [held]) for t in ("By form", "By call", "By object")}
+    # an edit, on its form or by a call, keeps the same shape
+    plain = next(r for r in hub.records.search("Slip") if r["title"] == "By call")
+    hub.update_record(amara, f"Slip/{plain['id']}", {"chit": other})
+    assert hub.records.read("Slip", plain["id"])["chit"] == {"reference": other}
+    code, _ = call(server, "POST", f"/records/Slip/{plain['id']}/edit", tok, form={"chit": chit})
+    assert code == 303 and hub.records.read("Slip", plain["id"])["chit"] == held
+    # a type that does not say it keeps what it was given
+    hub.create_record(amara, "Plain", {"title": "As given", "chit": chit, "more": [{"reference": chit}]})
+    assert [(r["chit"], r["more"]) for r in hub.records.search("Plain")] == [(chit, [held])]
+    # and a record that holds the plain text reads through .reference as the others do
+    assert expr.lookup({"record": {"chit": chit}}, "record.chit.reference") == chit
+    assert expr.lookup({"record": {"chit": held}}, "record.chit.reference") == chit
+    assert expr.gather({"record": {"more": [chit]}}, "record.more.*.reference") == [chit]
+
+
 def test_a_policy_owner_installs_modules_from_the_modules_page(hub, server):
     assert "install dms first" in call(server, "GET", "/modules", token(hub, "rana"))[1]
     code, _ = call(server, "POST", "/modules", token(hub, "jo", by="jo"), form={"name": "dms"})

@@ -54,6 +54,8 @@ answer that becomes a record, an engine calling the API.
     data_class = "clinical"       # who may read and write it (grants are per data class)
     subject = false               # true: work is about records of this type (Patient, Client, Matter)
     strict = true                 # refuse top-level keys no field declares
+    # object_references = true    # its references are held as {"reference": "Type/id"} whoever wrote them (a form
+                                  #   sends the plain text); a placeholder's {{record.client.reference}} reads one shape
     date = "effectiveDateTime"    # the path that dates a record (charts and lists sort by it, newest first)
     flag = "interpretation.0.text"  # a path whose value is shown as a flag beside a record in a list (abnormal,
                                   #   high, overdue...): a choice in the tone its field's ``tones`` give it
@@ -304,7 +306,7 @@ definition is its parent's as in force, with what it says itself merged in.
 
 - Fixed, the parent's: data_class, [base], lifecycle, workflow, [number], reverses, covers, [period], [closing],
   part_of, parent, consent, booking, standard, strict, subject, active, date and flag. A type under it that says one
-  otherwise is refused.
+  otherwise is refused. (``object_references`` is its own when it says it, else its parent's.)
 - Added to: its fields, checks, signatures (each a meaning of its own), links (each a rel of its own) and unique keys
   come after its parent's.
 - Narrowed: a field named as one of its parent's says only what it changes. It may make it required, give fewer
@@ -424,6 +426,7 @@ class RecordType:
     fields: list[dict] = field(default_factory=list)
     subject: bool = False
     strict: bool = True
+    object_references: bool = False  # its references are held as {"reference": "Type/id"}, whoever writes them
     date: str | None = None
     flag: str | None = None
     version: str | None = None  # the path of the field its readers number its versions by (a document's revision)
@@ -581,7 +584,7 @@ RESERVED_SEGMENTS = frozenset({"new", "export", "edit", "move", "sign", "attach"
 
 # Every key each table of a record type may hold: anything else is a typo, said so rather than quietly ignored.
 KEYS = {
-    "": {"id", "label", "plural", "data_class", "subject", "strict", "date", "flag", "version", "alert", "active",
+    "": {"id", "label", "plural", "data_class", "subject", "strict", "object_references", "date", "flag", "version", "alert", "active",
          "order",
          "field", "lifecycle", "summary", "signature", "abstract", "extends", "base", "title", "short_title", "screen", "parent",
          "part_of", "slug", "link", "key",
@@ -1051,7 +1054,7 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
     tid = str(doc.get("id", ""))
     if not TYPE_ID.fullmatch(tid) or tid.lower() == "new":
         problems.append("id: give the record type an id of letters, digits and dashes, starting with a letter")
-    for k in ("subject", "strict", "alert", "abstract"):
+    for k in ("subject", "strict", "alert", "abstract", "object_references"):
         if k in doc and not isinstance(doc[k], bool):
             problems.append(f"{k}: true or false, not {doc[k]!r}")
     for k in ("label", "plural", "summary", "data_class", "title", "short_title", "active", "date", "flag", "version",
@@ -1347,6 +1350,7 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
     rt = RecordType(id=tid, label=label, plural=str(doc.get("plural") or plural_of(label)),
                     data_class=str(doc.get("data_class", "")), fields=fields, subject=doc.get("subject") is True,
                     strict=doc.get("strict", True) is not False, date=doc.get("date"), flag=doc.get("flag"),
+                    object_references=doc.get("object_references") is True,
                     version=doc.get("version"),
                     alert=doc.get("alert") is True, active=active, order=order,
                     lifecycle=lc, summary=str(doc.get("summary", "")), source=source, signatures=sigs,
@@ -3064,6 +3068,28 @@ def exact(rt: RecordType | None, rec: dict) -> dict:
         fix = one(f["scale"])
         _map_at(rec, f["path"].split("."), lambda v, fix=fix, many=f.get("list"):
                 [fix(x) for x in v] if many and isinstance(v, list) else fix(v))
+    return rec
+
+
+def with_references_held(rt: RecordType | None, rec: dict) -> dict:
+    """``rec`` with every reference held the one way a record keeps it: ``{"reference": "Type/id"}``, for a type that
+    says ``object_references = true``. A form, an import, a workflow step and a person's API call may each give
+    ``"Type/id"``; the record holds the same shape whichever did, so what reads it (a placeholder's ``.reference``, a
+    pre-filled link, a comparison) need not know which. A type that does not say it holds a reference as it was
+    given (a pack's code that reads the plain text keeps working). Fields, items of a list of references and table columns alike; a reference that already is an object
+    (a pin's version and hash, a display) is kept as it is, and a value that is not a reference is left for
+    ``validate`` to refuse. A record of a type with no references is returned as it is; else a copy."""
+    fs = [f for f in (rt.fields + rt.cells() if rt and rt.object_references else []) if f["type"] == "reference"]
+    if not fs or not isinstance(rec, dict):
+        return rec
+    import copy
+    rec = copy.deepcopy(rec)
+
+    def held(v):
+        return {"reference": v.strip()} if isinstance(v, str) and ref_of(v.strip()) else v
+
+    for f in fs:
+        _map_at(rec, f["path"].split("."), lambda v: [held(x) for x in v] if isinstance(v, list) else held(v))
     return rec
 
 

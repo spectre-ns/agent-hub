@@ -18,6 +18,7 @@ label = "Issue"
 plural = "Issues"
 key = { from = "project.code" }
 data_class = "project-work"
+object_references = true
 date = "due"
 flag = "priority"
 parent = "parent"
