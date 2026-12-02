@@ -19,6 +19,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import blocks as blockmod
+from . import clock
 from . import filetext
 from . import markup
 from . import schema
@@ -1205,6 +1206,16 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         for m in p.modules:
             if demo and m.id not in replaced and m.module is not None and hasattr(m.module, "demo"):
                 m.module.demo(self)
+
+    def as_of(self, days_ago: int, at: str = "09:00"):
+        """For a demo's setup: within ``with hub.as_of(12, "14:30"):`` the clock reads that time on the day ``days_ago``
+        days before today (the practice's own day and clock), so what is written there has the history a practice
+        that had used it for a while would. It goes on from there; the track chains and verifies as ever."""
+        from datetime import datetime, time, timedelta, timezone
+        hour, minute = (int(x) for x in at.split(":"))
+        zone, real = self.engine.zone(), datetime.now(timezone.utc)   # the real clock, though one is set back already
+        day = real.astimezone(zone).date() - timedelta(days=days_ago)
+        return clock.back_dated(min(clock.utc(datetime.combine(day, time(hour, minute)), zone), real))
 
     def is_demo(self) -> bool:
         """Whether this hub was set up as a demo (``init --demo``), as its signed track says. A hub set up for use

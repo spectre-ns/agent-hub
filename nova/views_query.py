@@ -1036,6 +1036,10 @@ def finish(hub, w: dict, cols: dict, groups: list[dict], labels, *, truncated: b
             v = value_of(fn, mc, accs.get(k))
             out["counts"][names[k]] = v
             out["texts"][names[k]] = text_of(v, unit)
+        if fn == "sum":  # the badge beside a total says the total of the bars, not how many records they hold
+            got = sum((Decimal(decimals.number(v) or 0) for v in out["counts"].values()), Decimal(0))
+            out["measured"] = text_of(_exact(got, (mc.field or {}).get("scale")) if mc.type == "decimal"
+                                      else int(got) if got == got.to_integral_value() else float(got), unit)
     else:
         xc, sc = cols["x"], cols["s"]
         dropped = sum(g["n"] for g in groups if g["_id"]["x"] is None)

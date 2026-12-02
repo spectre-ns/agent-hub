@@ -12,6 +12,7 @@ that day (in the practice's time zone) left it.
     days = 30                                         # the last 30 days, up to today
     window = { from = "of.starts", to = "of.ends" }   # or: the days a view's record gives (a day, or ``today``)
     guide = true                                      # a straight line from what stood as the window opened to zero
+                                                      # (the first day's, when nothing stood as it opened)
 
 The window is the last ``days`` days, or from ``window.from`` to ``window.to`` (a day written 2026-03-01,
 ``today``, or ``of.<field>``: a date field of the record a view is of; ``record.<field>`` says the same). It covers at
@@ -351,6 +352,9 @@ def history_numbers(hub, member, w: dict, ctx: dict | None = None) -> tuple[dict
     guide = None
     if w.get("guide"):
         top = start_m if fn else start_n
+        if not top:  # nothing stood as the window opened (the records came after it began): what stood first
+            src = dm if fn else dn
+            top = next((t for t in (sum((_at(src, k, i) for k in src), Decimal(0)) for i in range(drawn)) if t), 0)
         step = span - 1 or 1
         vals = [round(float(top) * (1 - i / step), 2) if span > 1 else float(top) for i in range(span)]
         if mc is not None and mc.type == "decimal":
@@ -359,9 +363,14 @@ def history_numbers(hub, member, w: dict, ctx: dict | None = None) -> tuple[dict
             vals = [int(v) for v in vals]
         guide = {"name": "Guide", "values": vals, "texts": texts(vals)}
     wide = first.year != last.year
-    total = sum(_at(dn, key, drawn - 1) for key in dn)
-    out = {"computed": True, "note": None, "total": total, "rows": [], "counts": {}, "texts": {}, "stat": None,
-           "line": None, "aside": None,
+    total = sum(_at(dn, key, drawn - 1) for key in dn)  # the records that stood on the last day
+    measured = None  # what the badge shows beside a measure: its total on the last day, not how many records
+    if fn:
+        got = sum((_at(dm, key, drawn - 1) for key in dm), Decimal(0))
+        measured = text_of(_exact(got, (mc.field or {}).get("scale")) if mc.type == "decimal"
+                           else int(got) if got == got.to_integral_value() else float(got), unit)
+    out = {"computed": True, "note": None, "total": total, "measured": measured, "rows": [], "counts": {},
+           "texts": {}, "stat": None, "line": None, "aside": None,
            "history": {"days": [(first + timedelta(days=i)).isoformat() for i in range(span)],
                        "x": [_label(first + timedelta(days=i), wide) for i in range(span)],
                        "series": out_series, "unit": unit, "measure": measure, "stack": bool(w.get("stack")),
