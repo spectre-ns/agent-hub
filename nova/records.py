@@ -113,6 +113,9 @@ class RecordStore(Protocol):
         ...
 
 
+_SCOPE_COLUMNS = ("scope", "scope_members", "scope_closed")
+
+
 class LocalRecordStore:
     """Records in the hub's own database: the ``records`` collection, one document per record (``_id`` "Type/id"),
     the record itself in ``data`` and, beside it, its subject, version and ``search``, the record folded (no accents,
@@ -131,6 +134,9 @@ class LocalRecordStore:
         # and this: a record's own number, for a type that numbers its records ([number]), and the type whose series
         # it is in (the one that numbers them: a type under it numbers in its series), kept beside it, unique there
         self.number_fn = lambda rtype, rec: None
+        # and this: what a record's row keeps for scopes (nova/reach.py ``columns``): its scope ref and, for a scope
+        # record, its members and whether it is limited; nothing for a record of a type that has no scope
+        self.scope_fn = lambda rec: {}
 
     def _indexed(self, rec: dict) -> dict:
         parts, stamp = self.parts_fn(rec)
@@ -164,7 +170,7 @@ class LocalRecordStore:
             rec["meta"]["key"] = f"{code}-{kn}"
         self.db.records.insert({"_id": f"{rtype}/{rec['id']}", "type": rtype, "id": rec["id"],
                                 "key": rec["meta"].get("key"), "kn": kn, **({"workflow": workflow} if workflow else {}),
-                                **self._numbered(rtype, rec),
+                                **self._numbered(rtype, rec), **self.scope_fn(rec),
                                 "subject": self.subject_fn(rec), "data": rec, "version": 1,
                                 "updated_at": stamped(), **self._indexed(rec)})
         return rec
@@ -187,6 +193,45 @@ class LocalRecordStore:
             self.db.records.set(row["_id"], self._numbered(row["type"], row["data"]))
             n += 1
         return n
+
+    def give_scopes(self, chunk: int = 500) -> int:
+        """Give every record of a scoped type its scope columns (``scope``, and a scope record's ``scope_members`` and
+        ``scope_closed``), in chunks, and take them off a record of a type that no longer has them. Scope records come
+        before what falls under them, and a part after its owner. Returns how many rows were written."""
+        n = 0
+
+        def put(row):
+            nonlocal n
+            want = self.scope_fn(row["data"])
+            have = {k: row[k] for k in _SCOPE_COLUMNS if k in row}
+            if want != have:
+                gone = {k: "" for k in have if k not in want}
+                self.db.records.update({"_id": row["_id"]}, {**({"$set": want} if want else {}),
+                                                              **({"$unset": gone} if gone else {})})
+                n += 1
+        last = ""
+        while True:  # in the order of the ids: no chunk is read twice and none holds the whole collection
+            rows = self.db.records.find({"_id": {"$gt": last}}, sort=[("_id", 1)], limit=chunk,
+                                        fields=["type", "data", *_SCOPE_COLUMNS])
+            if not rows:
+                return n
+            for row in rows:
+                put(row)
+            last = rows[-1]["_id"]
+
+    def scope_disagreements(self, chunk: int = 500) -> list[str]:
+        """The refs of records whose scope columns say something other than their record does (``verify``)."""
+        out, last = [], ""
+        while True:
+            rows = self.db.records.find({"_id": {"$gt": last}}, sort=[("_id", 1)], limit=chunk,
+                                        fields=["type", "data", *_SCOPE_COLUMNS])
+            if not rows:
+                return out
+            for row in rows:
+                want = self.scope_fn(row["data"])
+                if want != {k: row[k] for k in _SCOPE_COLUMNS if k in row}:
+                    out.append(row["_id"])
+            last = rows[-1]["_id"]
 
     def by_key(self, key: str) -> dict | None:
         """The record with this key (T1-12), or None."""
@@ -238,7 +283,7 @@ class LocalRecordStore:
             self.db.records.set(row["_id"], {"data": rec, "subject": self.subject_fn(rec), "version": version,
                                              **({"key": key, "kn": int(key.rsplit("-", 1)[1])} if key else {}),
                                              **({"workflow": follows} if follows else {}),
-                                             **self._numbered(rtype, rec),
+                                             **self._numbered(rtype, rec), **self.scope_fn(rec),
                                              "updated_at": stamped(), **self._indexed(rec)})
             return rec
 
