@@ -98,7 +98,7 @@ rel = "answers"
 name = "impact"
 label = "Impact"
 type = "markdown"
-help = "what else it touches: stock on hand, assemblies the parts are used in, training, suppliers, patients already given the product"
+help = "what else it touches: stock on hand, assemblies the parts are used in, training, suppliers, people already given the product"
 
 [[field]]
 name = "decision"

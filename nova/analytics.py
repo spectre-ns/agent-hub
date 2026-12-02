@@ -182,7 +182,7 @@ def report(hub, member, *, days: int = DEFAULT_DAYS, now: datetime | None = None
             f["deadline_missed"] += 1
 
     known_items = {it["_id"] for it in items}
-    visits = []  # (item, step, began, first taken, done, due, escalations, open, handed up)
+    spells = []  # (item, step, began, first taken, done, due, escalations, open, handed up)
     for it in items:
         subj = f"item:{it['_id']}"
         # a step's time from the item's step history: each step a person did on this item (a child's step is counted
@@ -194,12 +194,12 @@ def report(hub, member, *, days: int = DEFAULT_DAYS, now: datetime | None = None
                 continue
             hsub = f"item:{h.get('item') or it['_id']}"
             ended = h.get("done_at") if h.get("outcome") not in (None, "cancelled") else None
-            visits.append((it, h["step"], h.get("started_at"), h.get("taken_at") or claimed_at.get(hsub)
+            spells.append((it, h["step"], h.get("started_at"), h.get("taken_at") or claimed_at.get(hsub)
                            if hsub != subj else h.get("taken_at"), ended, h.get("due_at"),
                            int(h.get("escalated") or 0), not h.get("done_at") and it["status"] in OPEN_STATES,
                            handed_up.get((subj, h["step"]), 0) + (handed_up.get((hsub, None), 0)
                                                                    if hsub != subj else 0)))
-    for it, sid, began, taken, ended, due_at, escalated, still_open, handed in visits:
+    for it, sid, began, taken, ended, due_at, escalated, still_open, handed in spells:
         run = by_run.get(it["run_id"])
         if not run:
             continue

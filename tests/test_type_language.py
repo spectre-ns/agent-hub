@@ -41,6 +41,24 @@ def test_every_shipped_type_still_parses():
     assert unknown == []
 
 
+def test_a_type_says_how_its_own_flag_codes_read():
+    """A flag reads by the words any trade uses (critical, urgent, overdue; normal, routine), and a type whose flag
+    is a code says which codes are which: the core knows no laboratory's."""
+    plain = ok(HEAD + 'flag = "level"\n[[field]]\nname = "level"\n')
+    assert [schema.flag_tone(plain, v) for v in ("Critical", "overdue", "routine", "HH", "odd")] == \
+        ["critical", "critical", "normal", "abnormal", "abnormal"]
+    coded = ok(HEAD + 'flag = "level"\nflag_tones = { critical = ["HH", "LL"], normal = ["N"] }\n'
+               '[[field]]\nname = "level"\n')
+    assert [schema.flag_tone(coded, v) for v in ("hh", "LL", "N", "H", "urgent")] == \
+        ["critical", "critical", "normal", "abnormal", "critical"]
+    for src, want in ((HEAD + 'flag_tones = { critical = ["X"] }\n', "on a type that has a flag"),
+                      (HEAD + 'flag = "level"\nflag_tones = { loud = ["X"] }\n[[field]]\nname = "level"\n',
+                       "'loud' is not one of critical, normal, abnormal")):
+        with pytest.raises(DefinitionError) as exc:
+            schema.parse(src)
+        assert any(want in p for p in exc.value.problems), exc.value.problems
+
+
 @pytest.mark.parametrize("src, want", [
     (HEAD + 'sumary = "x"\n', 'top level: unknown key "sumary" (did you mean "summary"?)'),
     (HEAD + 'lable = "x"\n', 'top level: unknown key "lable" (did you mean "label"?)'),

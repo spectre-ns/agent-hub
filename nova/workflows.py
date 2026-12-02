@@ -516,7 +516,7 @@ def parse(source: str, catalog=None) -> Workflow:
         if kind == "wait" and not timed:
             problems.append(f"{where}: a wait needs until, the condition it waits for, e.g. "
                             f"\"each_record.status == 'approved'\"; or for, how long it waits, e.g. \"3d\"; or at, "
-                            f"when it ends, e.g. \"{{{{input.appointment}}}} - 1d\"")
+                            f"when it ends, e.g. \"{{{{input.starts}}}} - 1d\"")
         if len(timed) > 1:
             problems.append(f"{where}: a wait waits for one of until, for or at; it has {' and '.join(timed)}")
         for k, v in (("until", step.until), ("for", step.wait_for), ("at", step.at), ("timeout", step.timeout)):
@@ -534,7 +534,7 @@ def parse(source: str, catalog=None) -> Workflow:
             m = AT.fullmatch(str(step.at))
             if not m or not TEMPLATE.fullmatch(m.group(1)):
                 problems.append(f"{where}: at is one placeholder giving a date or a time, optionally moved by a "
-                                f"duration, e.g. \"{{{{input.appointment}}}} - 1d\" or \"{{{{record.due}}}} + 2h\"")
+                                f"duration, e.g. \"{{{{input.starts}}}} - 1d\" or \"{{{{record.due}}}} + 2h\"")
         if kind == "wait" and step.for_each and not step.until:
             problems.append(f"{where}: for_each is for a wait on until (over each item)")
         if kind == "wait" and (step.action or step.block or step.fields or step.skill):
@@ -662,7 +662,7 @@ def parse(source: str, catalog=None) -> Workflow:
     on_cancel = _on_cancel(doc.get("on_cancel"), ids, problems)
     cancel_by = doc.get("cancel_by") or []
     if not isinstance(cancel_by, list) or not all(isinstance(r, str) and r for r in cancel_by):
-        problems.append("cancel_by: a list of roles, e.g. [\"physician\"]: once a step for one of them is claimed, "
+        problems.append("cancel_by: a list of roles, e.g. [\"supervisor\"]: once a step for one of them is claimed, "
                         "only that role or a policy owner may cancel the run")
         cancel_by = []
     for r in cancel_by:
@@ -691,7 +691,7 @@ def parse(source: str, catalog=None) -> Workflow:
         # cycles
         state: dict[str, int] = {}
 
-        def visit(sid, trail):
+        def walk(sid, trail):
             if state.get(sid) == 1:
                 problems.append(f"steps {' -> '.join(trail + [sid])} wait on each other in a loop")
                 return
@@ -699,11 +699,11 @@ def parse(source: str, catalog=None) -> Workflow:
                 return
             state[sid] = 1
             for a in by_id[sid].after:
-                visit(a, trail + [sid])
+                walk(a, trail + [sid])
             state[sid] = 2
 
         for s in steps:
-            visit(s.id, [])
+            walk(s.id, [])
     wf = Workflow(id=wid, title=str(doc.get("title", "")), summary=str(doc.get("summary", "")).strip(),
                   record=doc.get("record"), starters=list(trig.get("starters", []) or []), event=trig.get("event"),
                   inputs=inputs, steps=steps, source=source, when=trig.get("when"), schedule=trig.get("schedule"),

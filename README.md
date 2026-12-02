@@ -34,7 +34,7 @@ docker run -d --name nova-mongo -p 127.0.0.1:27017:27017 mongo:7.0 --replSet rs0
 docker exec nova-mongo mongosh --quiet --eval \
   'rs.initiate({_id: "rs0", members: [{_id: 0, host: "localhost:27017"}]})'
 
-nova init --demo          # a demo practice, in ./state, with demo records and open work
+nova init --pack harbourview --demo   # a demo practice, in ./state, with demo records and open work
 nova agents run --once    # the agents work their inboxes, on a local model through Ollama
 nova serve --dev --agents # http://127.0.0.1:8200/  (dev: sign in as anyone, local only;
                                  # --agents: agents take new work as soon as it appears)

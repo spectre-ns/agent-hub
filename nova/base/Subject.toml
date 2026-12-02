@@ -19,7 +19,7 @@ help = "what people call it: a person's name, a lot number with its product"
 name = "identifier"
 label = "Identifier"
 type = "string"
-help = "a number it is looked up by: a health card, a lot or serial number, a file number"
+help = "a number it is looked up by: a membership number, a lot or serial number, a file number"
 
 [[field]]
 name = "contact"

@@ -1308,7 +1308,7 @@ class Portal:
         hub = self.hub
         channel = self.cfg["code"]["channel"]
         practice = (hub.pack.practice or {}) if hub.pack else {}
-        cls = practice.get("message_class") or "messages"
+        cls = hub.message_class
         name = self.cfg.get("title") or practice.get("name") or "the practice"
         oid = hub.db.next_seq("outbox")
         hub.db.outbox.insert({"_id": oid, "id": oid, "at": _stamp(datetime.now(timezone.utc)), "channel": channel,

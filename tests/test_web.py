@@ -604,7 +604,7 @@ def test_the_privacy_officer_reports_who_accessed_a_file(hub, server):
     as a page and as CSV; only a policy owner runs it, and running it is recorded."""
     subject = hub.records.search("Observation")[0]["subject"]["reference"]
     amara = M(hub, "dr-amara")
-    chart = hub.chart(amara, subject)
+    chart = hub.file_of(amara, subject)
     shown = [f"{r['resourceType']}/{r['id']}" for recs in chart["classes"].values() for r in recs]
     assert shown, "the demo patient has records"
     rana = token(hub, "rana")
@@ -671,7 +671,7 @@ def e_(s):
 
 def test_who_opened_what_is_hidden_from_everyone_but_the_privacy_officer(hub, server):
     pat = hub.records.search("Observation")[0]["subject"]["reference"]
-    hub.chart(M(hub, "dr-amara"), pat)
+    hub.file_of(M(hub, "dr-amara"), pat)
     view = hub.db.events.find_one({"action": "record.viewed"}, sort=[("seq", -1)])["seq"]
     jo, rana = token(hub, "jo"), token(hub, "rana")
     for tok, sees in ((jo, False), (rana, True)):
@@ -2317,7 +2317,7 @@ def test_a_record_exports_from_the_api_and_its_page(server, hub):
     assert f'href="{addr(hub, "MedicationRequest/" + rec["id"])}/export" data-modal>Export</a>' in page
     st, dlg = call(server, "GET", f"/records/MedicationRequest/{rec['id']}/export", tok)
     assert st == 200 and "data-modal-body" in dlg and 'type="radio"' not in dlg
-    for words in ("FHIR (for another clinic&#x27;s system)", "Document (.odt)", "Print / save as PDF"):
+    for words in ("FHIR (for another system that reads it)", "Document (.odt)", "Print / save as PDF"):
         assert words in dlg
     reads = [x for x in hub.db.events.find({"action": "record.viewed", "subject": f"MedicationRequest/{rec['id']}"})
              if (x.get("data") or {}).get("how") == "export"]

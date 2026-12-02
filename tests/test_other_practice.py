@@ -38,7 +38,7 @@ def test_an_accounting_practice_files_a_return(firm):
     assert not firm.engine.eligibility(firm.member("prep-agent"), firm.engine.item(sign))[0]
     firm.engine.decide(lee, sign, "file", "")
     assert firm.records.search("Invoice")[0]["subject"]["reference"] == f"Client/{client['id']}"
-    assert firm.chart(lee, f"Client/{client['id']}")["classes"].keys() >= {"tax", "billing"}
+    assert firm.file_of(lee, f"Client/{client['id']}")["classes"].keys() >= {"tax", "billing"}
     assert firm.track.verify()["ok"]
 
 

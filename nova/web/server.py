@@ -150,7 +150,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         R("PATCH", r"/api/records/(?P<rtype>[A-Za-z]+)/(?P<rid>[\w.-]+)", self.api_update_record)
         R("GET", r"/api/records/(?P<rtype>[A-Za-z]+)/(?P<rid>[\w.-]+)/links", self.api_hand_links)
         R("POST", r"/api/records/(?P<rtype>[A-Za-z]+)/(?P<rid>[\w.-]+)/(?P<verb>link|unlink)", self.api_link)
-        R("GET", r"/api/chart/(?P<rtype>[A-Za-z]+)/(?P<rid>[\w.-]+)", self.api_chart)
+        R("GET", r"/api/file/(?P<rtype>[A-Za-z]+)/(?P<rid>[\w.-]+)", self.api_file)
         R("GET", r"/api/workflows", self.api_workflows)
         R("POST", r"/api/workflows", self.api_propose)
         R("POST", r"/api/workflows/check", self.api_check_workflow)
@@ -607,9 +607,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
     def api_create_record(self, req, rtype):
         return self.hub.create_record(req["me"], rtype, self.body_json(req))
 
-    def api_chart(self, req, rtype, rid):
+    def api_file(self, req, rtype, rid):
         ref = f"{rtype}/{rid}"
-        return {"record": self.hub.read_record(req["me"], ref), **self.hub.chart(req["me"], ref)}
+        return {"record": self.hub.read_record(req["me"], ref), **self.hub.file_of(req["me"], ref)}
 
     def api_workflows(self, req):
         return {"workflows": [{"id": w["workflow"].id, "title": w["workflow"].title, "version": w["row"]["version"],
@@ -757,7 +757,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                   ("/access", "Access report", "who may read and write what", "access"),
                   ("/settings/analytics", "Process analytics", "where time goes in each workflow", "board")]
                  if owner else [])
-        if me and (owner or self.hub.can(me, "reader", "data_class:correspondence")):
+        if me and (owner or self.hub.can(me, "reader", f"data_class:{self.hub.message_class}")):
             audit.append(("/outbox", "Outbox", "messages waiting to go and those sent", "outbox"))
         # who does not own policy changes none of the rest at once (a policy owner installs and approves): they are
         # listed apart, marked view only, so each page does not have to say so; the team stays readable to all
@@ -1996,9 +1996,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 self.hub.note_view(me, run["record"], how=f"work item {iid}")
                 rec = self.subject_link(run["record"], self.hub.title(subj))
                 dl.append((self.subj["label"], rec))
-                facts = self.hub.facts(subj)
-                reach = next((v for k, v in facts.items() if v and any(w in str(k).lower() for w in ("contact", "phone"))
-                              and "emergency" not in str(k).lower()), None)
+                reach = self.hub.project(subj).get("contact")  # the field its type says holds the Subject's contact
                 if reach:
                     dl.append(("Contact", e(str(reach))))
             else:
@@ -2914,6 +2912,21 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
     def page_workflow_new(self, req):
         return self.page_workflow_edit(req, None)
 
+    def _new_workflow(self, me) -> str:
+        """The workflow a new one starts from, in this practice's words: about its subject, started and done by a
+        role the author holds, approved by the role that hears when work is stuck, reading the subject's data
+        class."""
+        hub = self.hub
+        mine = hub.roles_of(me["id"])
+        starter = mine[0] if mine else next((r["id"] for r in hub.roles()), "everyone")
+        approver = hub.practice.get("escalation_role") or starter
+        rt = hub.record_types().get(self.subj["type"])
+        source = NEW_WORKFLOW
+        for word, value in (("SUBJECT", self.subj["type"]), ("STARTER", starter), ("APPROVER", approver),
+                            ("CLASS", rt.data_class if rt else "")):
+            source = source.replace(word, value)
+        return source if rt else source.replace('"record:", ', "")
+
     def page_workflow_edit(self, req, wid, *, source=None, note="", problems=None):
         if source is None:
             if wid:
@@ -2925,7 +2938,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 except NotFound:
                     source = versions[0]["source"]
             else:
-                source = NEW_WORKFLOW.replace('record = "SUBJECT"', f'record = "{self.subj["type"]}"')
+                source = self._new_workflow(req["me"])
         if req["query"].get("plain"):
             return self.layout(req, "Edit workflow", self._propose_form(source, note, problems))
         try:
@@ -3760,7 +3773,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             return self.layout(req, f"{shown.title}: {self.hub.short_title(p)}", body, heading=False,
                                crumbs=[(f"/{self.subj['path']}", self.subj["plural"]),
                                        (here, self.hub.short_title(p)), (None, shown.title)])
-        chart = self.hub.chart(me, ref)  # the view of the whole file, as the access report counts it
+        chart = self.hub.file_of(me, ref)  # the view of the whole file, as the access report counts it
         sections, rail, hidden = self.owner_sections(me, ref)
         parts = [self.subject_banner(me, ref, heading=True), self.upcoming_section(me, ref), sections]
         if not sections:
@@ -4867,7 +4880,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 f'<th scope="col">Event</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>')
 
     HOW_WORDS = {"opened": "Opened it", "file": "Opened its file", "history": "Read its history",
-                 "chart": "Opened the chart", "export": "Exported it", "office": "Opened its file to edit",
+                 "whole file": "Opened the whole file", "chart": "Opened the chart",  # (older events)
+                 "export": "Exported it", "office": "Opened its file to edit",
                  "withheld": "Opened it (withheld)", "chat": "In a chat", "mcp": "Through a connection (MCP)",
                  "key": "Found it by its key"}
 
@@ -4884,9 +4898,10 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             run = self.hub.db.runs.get(m.group(1))
             title = (run or {}).get("title") or "a piece of work"
             return f'In the work <a href="{e(self.run_href(m.group(1)))}">{e(title)}</a>'
-        m = re.fullmatch(r"(linked to|part of|chart of) (\S+/\S+)", how)
+        m = re.fullmatch(r"(linked to|part of|whole file of|chart of) (\S+/\S+)", how)
         if m:
-            said = {"linked to": "Linked from", "part of": "Part of", "chart of": "In the chart of"}[m.group(1)]
+            said = {"linked to": "Linked from", "part of": "Part of", "whole file of": "In the whole file of",
+                    "chart of": "In the chart of"}[m.group(1)]
             link = self._ref_html(me, m.group(2)) if me is not None else None
             return f"{said} {link or e(self._type_label(m.group(2).split('/', 1)[0]))}"
         m = re.fullmatch(r"outbox message (\S+)", how)
@@ -4919,7 +4934,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return next((d.get("name") or cid for d in dcs if d["id"] == cid), cid).lower()
 
     def _may_open_outbox(self, me) -> bool:
-        return self.hub.is_policy_owner(me) or self.hub.can(me, "reader", "data_class:correspondence")
+        return self.hub.is_policy_owner(me) or self.hub.can(me, "reader", f"data_class:{self.hub.message_class}")
 
     def _message_about(self, r) -> str | None:
         """Whose message it is (a patient's record), for the record of who saw their information."""
@@ -5012,7 +5027,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         me = req["me"]
         if not self._may_open_outbox(me):
             raise Denied(f"the outbox holds messages to {self.subj['plural'].lower()}: it is read by members who read "
-                         f"correspondence")
+                         f"{self._class_name(self.hub.message_class)}")
         rows = self.hub.db.outbox.find({}, sort=[("id", -1)], limit=200)
         flash = ""
         q = req.get("query") or {}
@@ -5062,7 +5077,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
     def post_outbox_delivered(self, req, oid):
         me = req["me"]
         if not self._may_open_outbox(me):
-            raise Denied("the outbox is read by members who read correspondence")
+            raise Denied(f"the outbox is read by members who read {self._class_name(self.hub.message_class)}")
         try:
             self.hub.outbox_delivered_by_hand(me, oid, str(self.form(req).get("note", "")))
         except Invalid:
@@ -5092,7 +5107,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         me = req["me"]
         if not self._may_open_outbox(me):
             raise Denied(f"the outbox holds messages to {self.subj['plural'].lower()}: it is read by members who read "
-                         f"correspondence")
+                         f"{self._class_name(self.hub.message_class)}")
         return file_response(*self.hub.outbox_file(me, oid, blob))
 
     def api_outbox_verb(self, req, oid, verb):
@@ -5178,13 +5193,14 @@ required = true
 """,
 }
 
+# A workflow to start from. SUBJECT, STARTER, APPROVER and CLASS are the practice's own (App._new_workflow).
 NEW_WORKFLOW = '''id = "my-workflow"
 title = "My workflow"
 record = "SUBJECT"
 summary = """What this workflow is for, in a sentence or two."""
 
 [trigger]
-starters = ["front-desk"]
+starters = ["STARTER"]
 
 [[input]]
 name = "reason"
@@ -5201,8 +5217,8 @@ label = "Being done"
 id = "do-it"
 title = "Do the work"
 kind = "task"
-role = "front-desk"
-context = ["record:demographics", "input.reason"]
+role = "STARTER"
+context = ["record:CLASS", "input.reason"]
 [[state.work.fields]]
 name = "notes"
 type = "text"
@@ -5221,7 +5237,7 @@ label = "Waiting for approval"
 id = "approve"
 title = "Approve"
 kind = "gate"
-role = "practice-manager"
+role = "APPROVER"
 signer = "person"
 meaning = "I approve this"
 

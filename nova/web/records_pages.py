@@ -239,7 +239,7 @@ class RecordPages:
         hub.require(me, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
         rec = hub.read_record(me, ref)  # refused when out of their reach, as opening it is
         base = f"/records/{rtype}/{urllib.parse.quote(rid)}/export?format="
-        hints = {"json": "This kind of record is not a FHIR resource: its fields as JSON, for another system"}
+        hints = {"json": "Its fields as JSON, for another system"}
         picks = self._export_pick([(base + f, f, hints.get(f, "")) for f in exportmod.offered(hub, rtype, "record")])
         return self._export_page(req, "Export", f"Export <b>{e(hub.short_title(rec))}</b> ({e(self._lower(rt.label))}):",
                                  picks, [("/records", "Records"), (f"/records/{rtype}", rt.plural),
@@ -267,7 +267,7 @@ class RecordPages:
         n = len(hub.search_records(me, rtype, limit=SHOWN, text=text))
         qs = f"q={urllib.parse.quote(text)}&" if text else ""
         fmts = exportmod.offered(hub, rtype, "list")
-        hints = {"ndjson": "One FHIR resource a line, for another clinic's system (FHIR Bulk Data)"}
+        hints = {"ndjson": "One FHIR resource a line, for another system (FHIR Bulk Data)"}
         what = (f'the {n} {e(self._lower(rt.plural if n != 1 else rt.label))} matching “{e(text)}”' if text
                 else f'the {n} {e(self._lower(rt.plural if n != 1 else rt.label))} this list shows')
         picks = self._export_pick([(f"/records/{rtype}/export?{qs}format={f}", f, hints.get(f, "")) for f in fmts])
@@ -403,7 +403,7 @@ class RecordPages:
         word = self.subj["label"].lower()
         base = f"/{self.subj['path']}/{urllib.parse.quote(pid)}/export?format="
         others = sum(1 for r in recs if not exportmod.is_fhir(hub.record_type(r["resourceType"])))
-        hints = {"fhir": f"A FHIR Bundle of the whole file, for the clinic taking over care"
+        hints = {"fhir": f"A FHIR Bundle of the whole file, for whoever takes it over"
                          + (f" ({others} record{'s' if others != 1 else ''} of other kinds go in the document only)"
                             if others else ""),
                  "odt": "Every record's fields as a labelled table, to give to the person who asked",
@@ -1030,8 +1030,8 @@ class RecordPages:
         if len(hits) == 1:
             return hits[0]
         raise Invalid(f"{f['label']}: " + (f"no record is called {typed!r}" if not hits else
-                                           f"{len(hits)} records are called {typed!r}: type more of it (a date of "
-                                           f"birth or number), or open the one you mean and link it from there"))
+                                           f"{len(hits)} records are called {typed!r}: type more of it (a date "
+                                           f"or number), or open the one you mean and link it from there"))
 
     def _ref_options(self, f, refs: list[str], me, rec: dict | None = None) -> tuple[list[tuple[str, str]], bool]:
         """The records a reference field may be set to, as (Type/id, key and title), and whether there are too many to
@@ -2161,9 +2161,7 @@ class RecordPages:
         choice = f is not None and f["type"] == "choice"
         words = self._choice_label(f, v) if choice else str(v)
         if not (choice and str(v) in (f.get("tones") or {})):
-            s = str(v).lower()
-            tone = ("critical" if s in ("critical", "high", "hh", "ll", "urgent", "overdue") else
-                    "normal" if s in ("normal", "low", "n", "routine") else None if choice else "abnormal")
+            tone = schema.flag_tone(rt, v, None if choice else "abnormal")
             if tone:
                 return f'<span class="flag flag-{tone}">{e(words)}</span>'
         return f'<span class="loz {self._choice_tone(f, v)}">{e(words)}</span>'
@@ -3871,8 +3869,8 @@ class RecordPages:
         warn = (f'<div class="card error" role="alert"><b>The practice pack</b>: {e(hub.pack_problem)}</div>'
                 if hub.pack_problem and may else "")
         body = (warn + "<p class='muted'>A module adds roles, record types, workflows and views, and may add fields to "
-                "types another module owns (shown with +). Modules build on each other: a CAPA in Quality points at "
-                "controlled documents in Document control, and its workflow sends them for review there.</p>"
+                "types another module owns (shown with +). Modules build on each other: one module's records can point "
+                "at another's, and its workflow can send them there for review.</p>"
                 "<div class='tablewrap'><table><thead><tr><th scope='col'>Module</th><th scope='col'>What it adds</th>"
                 "<th scope='col'>Types</th><th scope='col'>Builds on</th><th scope='col'><span class='visually-hidden'>"
                 "Status</span></th></tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>")

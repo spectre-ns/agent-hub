@@ -63,7 +63,7 @@ description = "Runs verifications of requirements and records their results and 
 [[data_classes]]
 id = "products"
 name = "Product changes"
-description = "Change orders and requirements: the changes made to parts and their documents, and what the products must do. No patient information."
+description = "Change orders and requirements: the changes made to parts and their documents, and what the products must do. Nothing about the people the practice serves."
 
 [[data_classes]]
 id = "verification"

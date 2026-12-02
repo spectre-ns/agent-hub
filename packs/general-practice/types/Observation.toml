@@ -9,6 +9,7 @@ standard = "fhir-r4"
 strict = true
 date = "effectiveDateTime"
 flag = "interpretation.0.text"
+flag_tones = { critical = ["HH", "LL"], normal = ["N"] }   # the lab's codes; its words (critical, normal) read as they say
 active = "not record.status in ['cancelled', 'entered-in-error']"
 order = 40
 # A lab result is part of its patient: reached through their chart (Patient > Lab results > Lab result), listed

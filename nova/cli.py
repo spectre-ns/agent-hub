@@ -955,7 +955,8 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("init", help="set up a practice from a pack")
-    p.add_argument("--pack", default="general-practice")
+    p.add_argument("--pack", required=True, help="the practice pack or overlay to set up: a name under packs/ or a "
+                                                 "directory")
     p.add_argument("--demo", action="store_true", help="add the pack's demo records and start some work")
     p.add_argument("--force", action="store_true",
                    help="replace an existing practice: drops its database and sets its track's anchors aside")
@@ -1147,7 +1148,7 @@ def main(argv=None):
     p = pk.add_parser("upgrade", help="put the reviewed practice pack on disk into force")
     p.add_argument("--as", dest="as_member", required=True)
     p.set_defaults(fn=cmd_pack_upgrade)
-    mo = sub.add_parser("module", help="document control, quality and other modules").add_subparsers(dest="sub",
+    mo = sub.add_parser("module", help="modules that add to a practice: list, install, upgrade, remove").add_subparsers(dest="sub",
                                                                                                    required=True)
     p = mo.add_parser("list", help="the modules Nova can install")
     p.set_defaults(fn=cmd_module_list)

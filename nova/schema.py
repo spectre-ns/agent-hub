@@ -71,6 +71,8 @@ answer that becomes a record, an engine calling the API.
     date = "effectiveDateTime"    # the path that dates a record (charts and lists sort by it, newest first)
     flag = "interpretation.0.text"  # a path whose value is shown as a flag beside a record in a list (abnormal,
                                   #   high, overdue...): a choice in the tone its field's ``tones`` give it
+    flag_tones = { critical = ["HH"], normal = ["N"] }   # how a flag's own codes read (a flag that is not a choice):
+                                  #   critical | normal | abnormal; the words any trade uses read as they say
     version = "revision"          # the field (a number or text of one value) its readers number its versions by: a
                                   #   record that pins one names the version it keeps by it ("revision 4"), not by the
                                   #   hub's own count of its writes
@@ -465,6 +467,7 @@ class RecordType:
     object_references: bool = False  # its references are held as {"reference": "Type/id"}, whoever writes them
     date: str | None = None
     flag: str | None = None
+    flag_tones: dict = field(default_factory=dict)  # a flag's value (lower case) -> critical | normal | abnormal
     version: str | None = None  # the path of the field its readers number its versions by (a document's revision)
     alert: bool = False
     active: str | None = None
@@ -622,7 +625,7 @@ RESERVED_SEGMENTS = frozenset({"new", "export", "edit", "move", "sign", "attach"
 
 # Every key each table of a record type may hold: anything else is a typo, said so rather than quietly ignored.
 KEYS = {
-    "": {"id", "label", "plural", "data_class", "subject", "strict", "object_references", "date", "flag", "version", "alert", "active",
+    "": {"id", "label", "plural", "data_class", "subject", "strict", "object_references", "date", "flag", "flag_tones", "version", "alert", "active",
          "order",
          "field", "lifecycle", "summary", "signature", "abstract", "extends", "base", "title", "short_title", "screen", "parent",
          "part_of", "slug", "link", "key",
@@ -842,7 +845,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     labels = raw.get("labels")
     if labels is not None:
         if not isinstance(labels, dict) or not all(isinstance(v, str) and v.strip() for v in labels.values()):
-            problems.append(f"{where}: labels is a table of choice = its words, e.g. {{ AMB = \"In clinic\" }}")
+            problems.append(f"{where}: labels is a table of choice = its words, e.g. {{ wip = \"In progress\" }}")
         elif not choices:
             problems.append(f"{where}: labels are the words of its choices; it has none")
         else:
@@ -1354,6 +1357,7 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
         lc = {"field": lf, "path": (fd or {}).get("path", lf), "states": states, "initial": initial, "tones": tones,
               "starts": list(starts), "transition": trans, "locked": locked, "final": final, "abandoned": abandoned,
               "in_use": in_use, "revising": revising, "labels": labels}
+    flag_tones = _flag_tones(doc.get("flag_tones"), bool(doc.get("flag")), problems)
     for key in ("date", "flag", "version"):
         p = doc.get(key)
         if p and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\.([A-Za-z0-9_]+))*", str(p)):
@@ -1410,6 +1414,7 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
     rt = RecordType(id=tid, label=label, plural=str(doc.get("plural") or plural_of(label)),
                     data_class=str(doc.get("data_class", "")), fields=fields, subject=doc.get("subject") is True,
                     strict=doc.get("strict", True) is not False, date=doc.get("date"), flag=doc.get("flag"),
+                    flag_tones=flag_tones,
                     object_references=doc.get("object_references") is True,
                     version=doc.get("version"),
                     alert=doc.get("alert") is True, active=active, order=order,
@@ -2517,6 +2522,37 @@ def opens_at(rt: "RecordType", t: dict, rec: dict):
     return at + timedelta(minutes=o["minutes"]) if at else None
 
 
+FLAG_TONES = ("critical", "normal", "abnormal")
+# how a flag reads when its type does not say: the words any trade uses. Anything else reads as out of the ordinary.
+FLAG_WORDS = {"critical": "critical", "high": "critical", "urgent": "critical", "overdue": "critical",
+              "normal": "normal", "low": "normal", "routine": "normal"}
+
+
+def _flag_tones(value, has_flag: bool, problems: list) -> dict:
+    """``flag_tones``: how the type's own flag values read at a glance, where they are codes and not the words
+    above (``flag_tones = { critical = ["HH", "LL"], normal = ["N"] }``). Case does not matter."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or not has_flag:
+        problems.append("flag_tones: a table of " + " | ".join(FLAG_TONES) + " = [values], on a type that has a flag")
+        return {}
+    out = {}
+    for tone, values in value.items():
+        if tone not in FLAG_TONES:
+            problems.append(f"flag_tones: {tone!r} is not one of {', '.join(FLAG_TONES)}")
+        elif not isinstance(values, list) or not all(isinstance(v, str) and v for v in values):
+            problems.append(f"flag_tones.{tone}: a list of the flag's values")
+        else:
+            out.update({v.lower(): tone for v in values})
+    return out
+
+
+def flag_tone(rt, value, default: str | None = "abnormal") -> str | None:
+    """How a record's flag reads: as its type says, else by the general words, else ``default``."""
+    s = str(value).lower()
+    return rt.flag_tones.get(s) or FLAG_WORDS.get(s, default)
+
+
 def _lifecycle_tones(value, states: list, problems: list) -> dict:
     """``tones``: how each state reads at a glance, declared by the type rather than guessed from its words: waiting
     (nobody has to act yet), active (work under way), attention (someone must act), done, ended (stopped, undone)."""
@@ -2601,7 +2637,7 @@ def _inherit(base: RecordType, fields: list[dict], spec: dict) -> tuple[list[dic
 MAX_CHAIN = 8  # the most types a chain runs through, the core base at its root aside
 # What a type under another says of its own: each of these is its parent's, and it may not say it otherwise.
 FIXED_KEYS = ("data_class", "base", "lifecycle", "workflow", "number", "reverses", "covers", "period", "closing",
-              "part_of", "parent", "consent", "booking", "standard", "strict", "subject", "active", "date", "flag",
+              "part_of", "parent", "consent", "booking", "standard", "strict", "subject", "active", "date", "flag", "flag_tones",
               "version", "members", "access")
 NEVER_INHERITED = ("id", "label", "plural", "slug", "abstract")
 ADDED_KEYS = ("field", "check", "signature", "link", "unique", "screen")  # the parent's, then its own

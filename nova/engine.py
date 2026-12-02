@@ -103,7 +103,7 @@ def act_message_send(engine, run, step, params, actor):
     quoted = "{{" in raw_subject
     neutral_subject = subject if not quoted else "A message about a restricted file"
     neutral_scope = subject if not quoted else "A message about a record you may not open here"
-    base = {(hub.pack.practice if hub.pack else {}).get("message_class") or "messages"}
+    base = {hub.message_class}
     ids = []
     for m, kept in split:
         if kept:
@@ -159,7 +159,7 @@ def message_classes(hub, run, step) -> set[str]:
     wording is its ``message_class``."""
     import re
     practice = (hub.pack.practice if hub.pack else {}) or {}
-    base = practice.get("message_class") or "messages"          # the class of a message as such
+    base = hub.message_class                                     # the class of a message as such
     sensitive = practice.get("free_text_class") or base           # what free text may hold
     wf, _ = hub.workflow(run["workflow_id"], run["version"])
     steps = {s.id: s for s in wf.steps}

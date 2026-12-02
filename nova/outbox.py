@@ -206,6 +206,12 @@ class OutboxMixin:
         out["urgent"] = bool(out.get("urgent"))
         return out
 
+    @property
+    def message_class(self) -> str:
+        """The data class a message of fixed wording is read under (``[practice] message_class``): who reads it
+        reads the outbox."""
+        return (self.pack.practice if self.pack else {}).get("message_class") or "messages"
+
     def message_classes_of(self, row: dict) -> list[str]:
         """The data classes a message's words come from (``engine.message_classes``): never none."""
         return list(row["classes"])

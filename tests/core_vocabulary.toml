@@ -55,56 +55,6 @@ reason = "a word people may type to find the editor's link command"
 # Leaks known on 2026-11-24, when this guard was written. Each is taken out by the step of the plan it names
 # ("one core, many businesses", phase 1); this table is empty when phase 1 is done, and then it goes.
 [[known]]
-step = "1.2 small leaks"
-file = "analytics.py"
-words = ["visits"]
-
-[[known]]
-step = "1.2 small leaks"
-file = "base/Subject.toml"
-words = ["health"]
-
-[[known]]
-step = "1.2 small leaks"
-file = "cli.py"
-words = ["general-practice", "quality"]
-
-[[known]]
-step = "1.2 small leaks"
-file = "export.py"
-words = ["clinic", "health"]
-
-[[known]]
-step = "1.2 small leaks"
-file = "schema.py"
-words = ["clinic"]
-
-[[known]]
-step = "1.2 small leaks"
-file = "web/assets.py"
-words = ["appointment", "the lab"]
-
-[[known]]
-step = "1.2 small leaks"
-file = "web/definitions_pages.py"
-words = ["StockItem", "visit", "visits"]
-
-[[known]]
-step = "1.2 small leaks"
-file = "web/records_pages.py"
-words = ["CAPA", "clinic", "date of birth", "quality"]
-
-[[known]]
-step = "1.2 small leaks"
-file = "web/server.py"
-words = ["correspondence", "demographics", "front-desk", "practice-manager"]
-
-[[known]]
-step = "1.2 small leaks"
-file = "workflows.py"
-words = ["appointment", "physician", "visit"]
-
-[[known]]
 step = "1.4 portal identity"
 file = "portal.py"
 words = ["date of birth"]
@@ -151,10 +101,4 @@ words = ["emergency access", "privacy officer"]
 
 # Words a page of the neutral practice still shows, and the step that takes each out.
 [rendered]
-CAPA = "1.2 small leaks"
-StockItem = "1.2 small leaks"
-correspondence = "1.2 small leaks"
-quality = "1.2 small leaks"
-visit = "1.2 small leaks"
-visits = "1.2 small leaks"
 "privacy officer" = "1.7 restrictions"

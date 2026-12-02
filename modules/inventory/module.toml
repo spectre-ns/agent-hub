@@ -74,7 +74,7 @@ description = "Approves parts and suppliers for use, renews or suspends a suppli
 [[data_classes]]
 id = "inventory"
 name = "Inventory"
-description = "Parts and their tests, storage locations, suppliers, purchase orders, goods receipts, test results, nonconformances, stock moves, builds and the inventory policy. No patient information."
+description = "Parts and their tests, storage locations, suppliers, purchase orders, goods receipts, test results, nonconformances, stock moves, builds and the inventory policy. Nothing about the people the practice serves."
 
 [[data_classes]]
 id = "stock-ledger"

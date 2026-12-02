@@ -86,7 +86,7 @@ def test_the_scheduling_agent_never_reads_clinical_records(worked):
     note = next(n for n in hub.records.search("MedicationRequest", limit=None) if n["subject"]["reference"] in visited)
     with pytest.raises(Denied):
         hub.read_record(agent, f"MedicationRequest/{note['id']}")
-    chart = hub.chart(agent, note["subject"]["reference"])
+    chart = hub.file_of(agent, note["subject"]["reference"])
     # a visit is the booking, so the scheduler reads visits (their time and people), never what is clinical in them
     assert set(chart["classes"]) <= {"demographics", "visits"} and chart["hidden"] > 0
     visits = chart["classes"].get("visits") or []
@@ -2039,7 +2039,7 @@ def test_who_viewed_a_chart_is_recorded_once_per_visit(hub):
     ref = f"Patient/{pid}"
     hub.read_record(liam, ref)
     hub.read_record(liam, ref)  # the same visit
-    hub.chart(liam, ref)
+    hub.file_of(liam, ref)
     views = hub.views_of(amara, ref)
     assert [v["actor"] for v in views] == ["dr-liam"]
     with pytest.raises(Denied):  # only a policy owner reads who viewed what
@@ -3452,10 +3452,10 @@ def test_a_forced_reinstall_sets_the_dropped_tracks_anchors_aside(tmp_path, monk
     monkeypatch.delenv("NOVA_ANCHORS", raising=False)
     state = tmp_path / "state"
     anchors = state / "track.anchors"
-    cli.main(["--state", str(state), "init"])
+    cli.main(["--state", str(state), "init", "--pack", "general-practice"])
     Hub(state).track.anchor()  # as serve and verify do
     old = anchors.read_text()
-    cli.main(["--state", str(state), "init", "--force"])
+    cli.main(["--state", str(state), "init", "--pack", "general-practice", "--force"])
     kept = list(state.glob("track.anchors.replaced-*"))
     assert len(kept) == 1 and kept[0].read_text() == old and not anchors.exists()
     assert f"kept in {kept[0]}" in capsys.readouterr().out
@@ -3468,7 +3468,7 @@ def test_a_forced_reinstall_sets_the_dropped_tracks_anchors_aside(tmp_path, monk
     # the same state folder, another database: these anchors are not its track's, so they stay and still hold
     mine = anchors.read_text()
     monkeypatch.setenv("NOVA_DATABASE_NAME", "nova_0a1b2c3d4e5f")
-    cli.main(["--state", str(state), "init", "--force"])
+    cli.main(["--state", str(state), "init", "--pack", "general-practice", "--force"])
     assert anchors.read_text() == mine and len(list(state.glob("track.anchors.replaced-*"))) == 1
     assert "will not verify against them" in capsys.readouterr().out
     v = Hub(state).verify()
@@ -7476,9 +7476,9 @@ def test_what_a_directive_withholds_is_a_stub_that_says_so_for_everyone_it_does_
     assert hub.title(hub.records.read(*obs.split("/"))) == "Lab result, restricted at the patient's request"
     assert "valueQuantity" not in hub.read_record(liam, obs)
     assert hub.read_record(amara, obs)["valueQuantity"]["value"] == 5.9  # she is named: she still sees it
-    chart = hub.chart(noor, ref)
+    chart = hub.file_of(noor, ref)
     assert chart["withheld"] >= 1 and chart["withheld_note"]
-    assert "withheld_note" not in hub.chart(amara, ref)
+    assert "withheld_note" not in hub.file_of(amara, ref)
     assert hub.db.events.find_one({"action": "record.viewed", "actor": "dr-liam", "subject": obs,
                                    "data.how": "withheld"}), "the track says what they were shown: a stub"
 

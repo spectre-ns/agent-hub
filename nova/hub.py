@@ -6638,12 +6638,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         linked += moved
         return f"{said}, before {_and(linked)}" if linked else elsewhere if around else f"{said}, before a later change"
 
-    def chart(self, member: dict, subject: str) -> dict:
+    def file_of(self, member: dict, subject: str) -> dict:
         """Every record about a subject the member may read, grouped by data class; what they may not read is
         counted, not shown. What a restriction withholds from them is there as a stub that says so (``withheld``
         counts them): the file is never shown as if it were complete."""
         out, hidden, withheld = {}, 0, 0
-        self.note_view(member, subject, how="chart")
+        self.note_view(member, subject, how="whole file")
         # what is out of the member's reach under scopes is left out in the query: never shown, never counted
         for rec in self.records.search(subject=subject, limit=None, **self._reach_arg(member, None)):
             if rec.get("resourceType") == subject.split("/")[0] and f"{rec['resourceType']}/{rec['id']}" == subject:
@@ -6661,7 +6661,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 if gone and gone.get("whole"):
                     withheld += 1
                     continue
-                self.note_view(member, f"{rec['resourceType']}/{rec['id']}", how=f"chart of {subject}")
+                self.note_view(member, f"{rec['resourceType']}/{rec['id']}", how=f"whole file of {subject}")
             else:
                 hidden += 1
         rest = self.withheld(member, subject)

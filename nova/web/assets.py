@@ -2479,7 +2479,7 @@ function editor(root) {
     put(heading(null, "Where a record enters"),
       select("Enters in", st, "to", stateOptions(), { blank: "no state: it only runs its automations", rebuild: true,
         help: "the state a new record starts in, and one the workflow starts on again" }),
-      text("Called", st, "label", { placeholder: "Filed", help: "what the record's history calls its arrival, e.g. Filed by the lab" }),
+      text("Called", st, "label", { placeholder: "Filed", help: "what the record's history calls its arrival, e.g. Received by post" }),
       el("p", {}, el("button", { type: "button", class: "secondary", onclick: () => addDo(st) }, "+ Automation on the way in")),
       el("p", { class: "muted" }, "Its automations run as the record enters. Select one on the left to change it."));
   }
@@ -2542,7 +2542,7 @@ function editor(root) {
         el("small", { class: "muted" }, "Fill in one of the first three."),
         text("Until this holds", s, "until", { placeholder: "e.g. record.status in ['approved']", says: true, help: "checked whenever a record changes, and by the clock" }),
         text("Or for", s, "for", { placeholder: "e.g. 3d", help: "a duration: 30m, 4h, 3d or 1w" }),
-        text("Or until", s, "at", { placeholder: "e.g. {{book.appointment}} - 1d", help: "a date or time from the run, moved by + or - a duration if you like" }),
+        text("Or until", s, "at", { placeholder: "e.g. {{book.start}} - 1d", help: "a date or time from the run, moved by + or - a duration if you like" }),
         text("Give up after", s, "timeout", { placeholder: "e.g. 2d", help: "with Until only: then it ends as timed out, which a way out's condition can read" })));
     }
     if (kind === "task" || kind === "gate") {
@@ -2582,7 +2582,7 @@ function editor(root) {
         checks("Context", s, "context", ctxOpts, { help: "data classes travel with data: whoever takes this work must be allowed to read all of it. To pass one field only, type it below." }),
         csv("Single fields", { get v() { return (s.context || []).filter((c) => !ctxOpts.some(([v]) => v === c)); },
           set v(x) { s.context = (s.context || []).filter((c) => ctxOpts.some(([v]) => v === c)).concat(x); } }, "v",
-          { placeholder: "e.g. edit.diagnosis_codes" })));
+          { placeholder: "e.g. edit.reference_codes" })));
     } else if (kind === "automation" && !blk) {
       const params = el("textarea", { rows: 8, class: "code", spellcheck: "false",
         oninput: (ev) => { try { s.params = JSON.parse(ev.target.value || "{}"); ev.target.classList.remove("bad-json"); changed(false); }
@@ -2621,7 +2621,7 @@ function editor(root) {
       text("Summary", wf, "summary", { area: true, rows: 3 }),
       el("fieldset", {}, el("legend", {}, "How it starts"),
         checks("Roles that may start it", wf.trigger, "starters", roles),
-        text("Or when this event happens", wf.trigger, "event", { placeholder: "e.g. lab.result-received" }),
+        text("Or when this event happens", wf.trigger, "event", { placeholder: "e.g. order.received" }),
         text("Or on a schedule", wf.trigger, "schedule", { placeholder: "e.g. weekdays 07:00", help: "hourly, every 15m, daily 07:00, weekdays 07:00, weekly mon,wed,fri 08:00, monthly 1 09:00 or monthly last 17:00" })),
       el("fieldset", {}, el("legend", {}, "Deadline"),
         text("Done within", deadlineOf(), "within", { placeholder: "e.g. 5d", help: "a run still open after this is flagged, once" }),
