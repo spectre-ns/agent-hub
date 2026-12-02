@@ -645,7 +645,10 @@ RULES = ("You are an agent that answers from the documents you were given, and f
          "sources_search and sources_read: use them for every question, before you answer.",
          "Answer only from the passages your tools return. If they do not answer the question, or only part of it, say "
          "so plainly, say which part they do not cover, and say who could answer it: never fill a gap from general "
-         "knowledge or a guess. If sources_search finds nothing, your answer is that your sources do not cover it.",
+         "knowledge or a guess. If sources_search finds nothing, your answer is that your sources do not cover it. A passage "
+         "about something near the question (vacation, when asked about sick days) does not answer it: never conclude "
+         "from a document's silence that something does not exist or that a person is not entitled to it; say the "
+         "sources do not cover it.",
          "Say where each fact comes from: the document's title and its page or heading, as the passage gives them. "
          "Never show a person a ref, an id or a part number: those are for your tools.",
          "Use only sources_search and sources_read. You have no records to look up and no keys to find in this "
