@@ -1145,3 +1145,60 @@ def test_a_board_of_issues_offers_the_workflow_s_edges_as_the_dialogs_the_issue_
 
 def open_item(h, ref):
     return h.db.items.find_one({"run_id": run_of(h, ref)["id"], "status": {"$in": ["open", "claimed"]}})["id"]
+
+
+def made_ref(firm, kind, title):
+    r = next(x for x in firm.records.search(kind) if x.get("title") == title)
+    return f"{kind}/{r['id']}"
+
+
+def test_a_work_log_made_on_its_form_adds_its_hours_to_an_issue_made_on_its_form(firm, web):
+    """Whoever makes a record, a reference is held the same way, so the workflow that reads it finds it: the issue's
+    Logged is the logs' total, made in the browser as well as by the demo."""
+    lee = firm.member("lee")
+    proj = project(firm, lee, "WEB")
+    tok = token(firm, "lee")
+    code, page = call(web, "POST", "/records/Story", tok, form={"title": "Pay by card", "project": proj})
+    assert code == 303, page
+    a = made_ref(firm, "Story", "Pay by card")
+    assert firm.read_record(lee, a)["project"] == {"reference": proj}  # held as {reference}, not as typed
+    code, page = call(web, "POST", "/records/WorkLog", tok,
+                      form={"issue": a, "hours": "1.50", "on": today(firm), "who": "lee"})
+    assert code == 303, page
+    code, page = call(web, "POST", "/records/WorkLog", tok,
+                      form={"issue": a, "hours": "2.25", "on": today(firm), "who": "lee"})
+    assert code == 303, page
+    assert str(firm.read_record(lee, a)["logged"]) == "3.75"
+    assert all(r["status"] == "completed" for r in firm.engine.runs() if r["workflow_id"] == "projects-log-hours")
+
+
+def test_an_epic_made_on_its_form_is_broken_into_stories_in_its_project(firm, web):
+    lee = firm.member("lee")
+    assistant(firm)
+    proj = project(firm, lee, "WEB")
+    tok = token(firm, "lee")
+    code, page = call(web, "POST", "/records/Epic", tok, form={
+        "title": "New checkout", "project": proj,
+        "description": "A guest can pay without an account. A saved cart is kept for a week."})
+    assert code == 303, page
+    epic = made_ref(firm, "Epic", "New checkout")
+    run = start(firm, lee, "projects-breakdown", epic)
+    run_all_local(firm, log=quiet)
+    firm.engine.complete(lee, item_for(firm, firm.engine.run(run["id"]), "approve"), {"outcome": "approved"})
+    stories = firm.search_records(lee, "Story", limit=None)
+    assert sorted(r["title"] for r in stories) == ["A guest can pay without an account",
+                                                   "A saved cart is kept for a week"]
+    assert all(r["parent"]["reference"] == epic and r["project"]["reference"] == proj for r in stories)
+    assert firm.engine.run(run["id"])["status"] == "completed"
+
+
+def test_adding_a_task_under_an_issue_made_on_its_form_fills_in_its_project(firm, web):
+    lee = firm.member("lee")
+    proj = project(firm, lee, "WEB")
+    tok = token(firm, "lee")
+    code, page = call(web, "POST", "/records/Story", tok, form={"title": "Pay by card", "project": proj})
+    assert code == 303, page
+    story = made_ref(firm, "Story", "Pay by card")
+    code, form = call(web, "GET", f"/records/ProjectTask/new?parent={urllib.parse.quote(story)}", tok)
+    assert code == 200
+    assert re.search(rf'<option value="{proj}"[^>]*selected', form) or f'name="project" value="{proj}"' in form, form

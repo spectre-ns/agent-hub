@@ -75,7 +75,9 @@ names it is done or won't do first". A released release is locked; it can then b
 ## Work logs and the due sweep
 
 - **A work log adds its hours to its issue** (`projects-log-hours`: making a log increments the issue's Logged by its
-  hours, exact to the hundredth).
+  hours, exact to the hundredth). It does so for a log, and an issue, made on a form as for one the demo made: a
+  reference is held as `{reference}` whoever writes it (its types say `object_references`; docs/packs.md, "How a reference is held"), which is what the
+  workflows' `{{record.issue.reference}}`, an epic's breakdown into its project and "Add … under this one" read.
 - **A daily sweep** (`projects-due`, 07:00) marks an open issue whose due date has passed with Overdue since that date
   (`overdue_on`). It only marks: the issue never moves. A due date moved on leaves the mark behind and the issue stops
   showing it; the next date to pass is marked again.

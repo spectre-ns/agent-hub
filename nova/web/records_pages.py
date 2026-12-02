@@ -1740,8 +1740,7 @@ class RecordPages:
         if not seed:
             return seed
         refs = [f for f in rt.fields if f["type"] == "reference" and not f["path"].endswith(".*")]
-        linked = [str((schema.first(seed, f["path"]) or {}).get("reference") or "") for f in refs
-                  if isinstance(schema.first(seed, f["path"]), dict)]
+        linked = [schema.ref_of(schema.first(seed, f["path"])) or "" for f in refs]  # held plainly or as {reference}
         for f in refs:
             if schema.first(seed, f["path"]) or (kept or {}).get(f["path"]):
                 continue
@@ -1752,8 +1751,7 @@ class RecordPages:
                     other = self.hub.read_record(me, ref)
                 except HubError:
                     continue
-                got = schema.first(other, f["path"])
-                got = got.get("reference") if isinstance(got, dict) else None
+                got = schema.ref_of(schema.first(other, f["path"]))
                 if isinstance(got, str) and got.split("/", 1)[0] in self.hub.concrete(f["target"]):
                     seed = schema.put(seed, f["path"], {"reference": got})
                     break

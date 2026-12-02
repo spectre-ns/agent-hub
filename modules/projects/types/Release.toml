@@ -6,6 +6,7 @@ key = "RLS"
 label = "Release"
 plural = "Releases"
 data_class = "projects"
+object_references = true
 date = "on"
 flag = "status"
 order = 30
