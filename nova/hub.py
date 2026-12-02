@@ -3506,30 +3506,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         that is not Nova's own). AND it into every query a member's list, count, search or export is made of."""
         if member is None or not hasattr(self.records, "reindex"):
             return None
-        frag = self.reach(member).filter(list(types) if types else None)
-        return self._indexed_form(frag, types) if frag and types else frag
-
-    @staticmethod
-    def _indexed_form(frag: dict, types) -> dict:
-        """``frag`` (``Reach.filter``) for a query on ``types`` as the database reads it by the index on ``(scope,
-        updated_at)``: the branch that lets through the types that are not scoped can never hold when every type asked
-        for is, and an ``$or`` that has it makes the planner read the index on type and filter, which for a member
-        of a few scopes is a walk down every record of the type. Left as it is for any other form."""
-        try:
-            ors = frag["$or"]
-            limited = set(ors[0]["type"]["$nin"])
-        except (KeyError, IndexError, TypeError):
-            return frag
-        if not set(types) <= limited:
-            return frag
-        rest = ors[1:]
-        if len(rest) == 1:
-            return rest[0]
-        nulls = [b for b in rest if b == {"scope": None}]
-        ins = [b for b in rest if isinstance(b.get("scope"), dict) and set(b["scope"]) == {"$in"}]
-        if len(nulls) == 1 and len(ins) == 1 and len(rest) == 2:  # a record under no scope is open: null is in the set
-            return {"scope": {"$in": [None, *ins[0]["scope"]["$in"]]}}
-        return {"$or": rest}
+        return self.reach(member).filter(list(types) if types else None)
 
     def count_records(self, member: dict | None, rtype=None, *, subject: str | None = None) -> int:
         """How many records :meth:`search_records` would list for the member (a type and those under it, or every
@@ -4626,15 +4603,18 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         walk(ref, 1, frozenset({ref}))
         return {"rows": out, "hidden": len(hidden), "more": more}
 
-    def _check_unique(self, rt: schema.RecordType, rec: dict, before: dict | None = None) -> None:
+    def _check_unique(self, rt: schema.RecordType, rec: dict, before: dict | None = None,
+                      member: dict | None = None) -> None:
         """No two records of a type share one of its ``unique`` keys (a part's code; a serial within its part). Called
         inside the write's transaction, so the check and the write are one step (the store has one writer at a time).
         A key is checked when every field of it is filled in and, on a change, when one of them changed: two records
         that already shared one before the type said unique are not stopped from being edited otherwise. Text is
         compared as a search compares it (no case, no accents, no surrounding spaces); a reference by the record it
         names, whatever else it carries (a display, a pin). A key is the type's that names it first (the top of the
-        chain that has it): it is checked across that type's records and those of every type under it. Records
-        carried over by a pack upgrade are taken as they were."""
+        chain that has it): it is checked across that type's records and those of every type under it. The other
+        record is named (its title) only to a ``member`` who may reach it: one out of their reach (a scope they are not
+        in, a directive) is only said to hold the value, with no title and no link. Records carried over by a pack
+        upgrade are taken as they were."""
         if not rt.unique or getattr(self, "_upgrading", False):
             return
         problems = []
@@ -4650,7 +4630,11 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 shown = ", ".join(v["reference"] if isinstance(v, dict) and "reference" in v else str(v)
                                   for v in values)
                 kind = (self.record_type(self._unique_home(rt, key)) or rt).label.lower()
-                named = self.title(other) or f"{other.get('resourceType', rt.id)}/{other.get('id')}"
+                ref = f"{other.get('resourceType', rt.id)}/{other.get('id')}"
+                if member is not None and self.kept_from(member, ref):
+                    problems.append(f"{labels}: {shown} is already taken")  # what it is taken by, they may not see
+                    continue
+                named = self.title(other) or ref
                 problems.append(f"{labels}: another {kind} already has {shown} ({named})")
         if problems:
             raise Invalid(f"the {rt.label.lower()} is not unique", problems)
@@ -5373,7 +5357,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self._check_reversal(rt, None, {"resourceType": rtype, **data})
             self._check_part_lock(rt, None, data, member, run_id)
             self._check_period(rt, None, {"resourceType": rtype, **data})
-            self._check_unique(rt, {"resourceType": rtype, **data})
+            self._check_unique(rt, {"resourceType": rtype, **data}, None, member)
             if rt.code_field and not data.get("id") and schema.first(data, rt.code_field["path"]):
                 data = {**data, "id": new_id()}  # the claim on its code names the record that will hold it
             self._check_key_code(rt, {"resourceType": rtype, **data})
@@ -5671,7 +5655,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self._check_reversal(rt, before, after)
             self._check_part_lock(rt, before, after, member, run_id)
             self._check_period(rt, before, after)
-            self._check_unique(rt, after, before)
+            self._check_unique(rt, after, before, member)
             self._check_key_code(rt, after, before)
             rekey = self._rekeyed(rt, before, after)
             if rt.is_a("Booking") and held != now_held:  # only a change of time, members or state can make a clash

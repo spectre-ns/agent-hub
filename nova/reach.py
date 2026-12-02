@@ -309,7 +309,10 @@ class Reach:
         mine, theirs = self._scopes(tuple(r for r in roots if not self.overrides(r))) \
             if any(not self.overrides(r) for r in roots) else ([], None)
         # every row of an unscoped type has no ``scope`` (and a scoped record that names none has None): both are open,
-        # so the whole condition is on the one indexed column, ``(scope, updated_at)``
+        # so the whole condition is on the one indexed column, ``(scope, updated_at)``, and None is in the set: one
+        # ``$in`` (no ``$or`` of null and the rest, which the planner answers by the index on type and a filter, a walk
+        # down every record of the type)
         if theirs is not None and len(theirs) < len(mine):
             return {"scope": {"$nin": theirs}} if theirs else None  # none closed that they are not in: all is theirs
-        return {"$or": [{"scope": None}, *ranged, {"scope": {"$in": mine}}]}
+        found = {"scope": {"$in": [None, *mine]}}
+        return {"$or": [found, *ranged]} if ranged else found

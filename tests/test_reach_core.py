@@ -3,6 +3,7 @@
 A client lists its people (``[members]``); an engagement is under a client (``[access] scope``) and a memo is part of
 an audit, so it takes its owner's scope. Each test names the rule it holds the hub to."""
 
+import json
 import types
 
 import pytest
@@ -216,6 +217,18 @@ def test_the_filter_keeps_exactly_what_the_record_check_keeps(hub):
     in_reach = {r["_id"] for r in hub.db.records.find({"$and": [liam, {"type": {"$in": ["Client", "Audit", "Memo"]}}]})}
     assert in_reach == {refs["bolt"], refs["cove"], refs["audit_bolt"], refs["audit_cove"]}
     assert hub.reach(M(hub, "dr-liam")).filter(["Plain"]) is None  # a query about an unscoped type is not limited
+
+
+def test_the_filter_is_one_condition_on_the_scope_column(hub):
+    """The filter is made in the form the database answers by the index on (scope, updated_at): null (no scope) and the
+    scopes the member is in, in one ``$in``, with no ``$or`` of null and the rest (the planner reads the index on type
+    and filters, a walk down every record of the type), and none on type."""
+    refs = _world(hub)
+    flt = hub.reach(M(hub, "dr-liam")).filter(["Audit"])
+    assert set(flt) == {"scope"} and set(flt["scope"]) == {"$in"}, flt
+    assert flt["scope"]["$in"][0] is None and {refs["bolt"], refs["cove"]} <= set(flt["scope"]["$in"])
+    assert refs["acme"] not in flt["scope"]["$in"]
+    assert "type" not in json.dumps(hub.reach(M(hub, "dr-liam")).filter())
 
 
 def test_the_filter_names_the_scopes_not_in_when_they_are_fewer(hub):
@@ -505,3 +518,47 @@ def test_without_a_restricted_field_every_scope_is_limited_and_none_may_list_nob
     assert problem.startswith("members: without a field that says which are limited (restricted), every client is "
                               "limited to its members; 1 of them list none (Client/")
     assert problem.endswith(") and would be seen only by an override role: give them members first")
+
+
+TICKET = """id = "Ticket"
+label = "Ticket"
+data_class = "clinical"
+title = "{code}: {summary}"
+unique = ["code"]
+[access]
+scope = "client"
+[[field]]
+name = "code"
+required = true
+[[field]]
+name = "summary"
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = "Client"
+required = true
+"""
+
+
+def test_a_clash_on_a_unique_value_names_the_other_record_only_to_who_reaches_it(hub):
+    """A unique key that another record of a scope the writer is not in already holds says only that the value is taken:
+    no title and no link (the other record is out of reach). One they reach is named as before."""
+    refs = _world(hub)
+    _in_force(hub, TICKET)
+    amara, liam = M(hub, "dr-amara"), M(hub, "dr-liam")
+    hub.create_record(amara, "Ticket", {"code": "T-1", "summary": "Hush money", "client": {"reference": refs["acme"]}})
+    with pytest.raises(Invalid, match="not unique") as e:
+        hub.create_record(liam, "Ticket", {"code": "t-1 ", "client": {"reference": refs["bolt"]}})
+    assert e.value.problems == ["Code: t-1  is already taken"], e.value.problems
+    assert "Hush" not in json.dumps(e.value.problems) and "Ticket/" not in json.dumps(e.value.problems)
+    own = hub.create_record(liam, "Ticket", {"code": "T-2", "client": {"reference": refs["bolt"]}})
+    with pytest.raises(Invalid) as e:  # a change to a value the other holds is told alike
+        hub.update_record(liam, f"Ticket/{own['id']}", {"code": "T-1"})
+    assert e.value.problems == ["Code: T-1 is already taken"], e.value.problems
+    with pytest.raises(Invalid) as e:  # who reaches it is told what has it
+        hub.create_record(amara, "Ticket", {"code": "T-1", "client": {"reference": refs["cove"]}})
+    assert e.value.problems == ["Code: another ticket already has T-1 (T-1: Hush money)"], e.value.problems
+    with pytest.raises(Invalid) as e:  # the hub's own automation is not limited
+        hub.create_record(AUTOMATION, "Ticket", {"code": "T-1", "client": {"reference": refs["bolt"]}})
+    assert "(T-1: Hush money)" in e.value.problems[0]
