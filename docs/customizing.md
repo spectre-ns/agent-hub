@@ -255,15 +255,26 @@ back under it, and the panel lists every record the conversation used. The track
 message, but never what either of you said. A conversation is yours: nobody else lists or reads it, and nothing in it
 changes the agent. To change how an agent behaves, change its profile or skills, which are reviewed and approved.
 
-**The full window.** The panel has an "Open in full window" link, and the sidebar has **Chat**: the same conversations
-on a page of their own (`/chat`, and `/chat/<id>` for one, which can be bookmarked). Your conversations are on the
-left, grouped by agent and searchable; the conversation is in the middle, with the message box at the bottom (Enter
-sends, Shift and Enter start a new line); on the right, **Details** shows what the agent is, what it may do and which
-records the conversation used. Starting a new conversation lists the agents you may talk with, each marked by what it
-is for (configuration, documents, internet) with a line on what it does. Policy owners also see **New agent** on the
-left. An answer may carry more than words: a drafted change to the practice's setup is drawn as a card with its
-difference, and only you can **Propose** it, in your own name; the sources an answer used are listed under it. The
-panel and the page are drawn by one script, so both show the same.
+### The full-window chat
+
+The panel has an "Open in full window" link, and the sidebar has **Chat**: the same conversations on a page of their own
+(`/chat`, and `/chat/<id>` for one, which can be bookmarked). Your conversations are on the left, grouped by agent and
+searchable; the conversation is in the middle, with the message box at the bottom (Enter sends, Shift and Enter start a
+new line); on the right, **Details** shows what the agent is, what it may do and which records the conversation used. For
+an agent that answers from documents, Details lists the sources you may read, and says how many more there are that you
+may not (never their titles). Starting a new conversation lists the agents you may talk with, each marked by what it is
+(**Configuration**, **Documents**, **Internet**: Nova reads this from the agent itself, not from a guess) with a line on
+what it does. Policy owners also see **New agent** and **Document agents** at the foot of the left column.
+
+An answer may carry more than words, and the panel and the page draw it with one script, so both show the same. A
+drafted change to the practice's set-up (see below) is a card on the line that drafted it, with its difference, any
+problems, and, only for you, **Propose** (with your own note, which is required) and **Discard**. The sources an answer
+used (see below) are listed under the answer.
+
+An agent is one of three kinds, and a kind decides what it may do. A *configuration* agent drafts and writes nothing. A
+*document* agent answers from the documents it was given and writes nothing. An *internet* agent reads the web and writes
+nothing. An agent that only answers (a document agent or an internet agent) is **never** given configuration to draft,
+and a configuration agent is never one of those.
 
 ### Configuration by prompt: an agent drafts a change to how the practice is set up
 
@@ -380,6 +391,16 @@ headings, markdown, plain text), split into passages of about a page, kept in Mo
 headings above it) and rebuilt when a document's content changes. Passages are ranked by BM25, here, with no other
 service and no embedding model (`nova/sources.py` leaves one place to add a vector score). A document with no words
 here (a scan, a picture) is said so.
+
+**Where it is, and who changes it.** Its page is `/agents/<id>` (the page of the member, `/team/<id>`, links to it): its
+instructions, its sources and who may talk with it are changed there and nowhere else. A configuration draft for such an
+agent (a change to its profile) is refused with a pointer to its page: the configuration assistant does not touch it. Only
+policy owners propose or approve it, and an approver must be able to read every source (a source an approver may not read
+cannot be approved by them: another policy owner who can must). Once it is approved its page has **Talk with it**, which
+opens a new conversation with it. In the OpenTeams demo (`nova init --pack openteams --demo`) the **Wiki helper** is such an
+agent over every wiki page, proposed by one director and approved by the other through these same steps, which anyone who
+works there may talk with.
+
 
 **Who is shown what is decided when the question is asked, never by the index**: a passage goes to a conversation only
 if the person asking may read its source then (the record's type, their scopes and any directive, the fields their

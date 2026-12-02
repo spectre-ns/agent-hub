@@ -103,6 +103,11 @@ timezone = "America/Toronto"
 nova init --pack northside --demo
 ```
 
+Some changes can also be asked for in the full-window **Chat**: a policy owner describes a change to a configuration
+assistant, which drafts it for them to file (a second policy owner still approves it), and a policy owner makes an
+agent that answers only from documents they choose, under **Settings, Document agents**. An agent with internet access
+reads the web and writes nothing. See "Talking to an agent" in the guide.
+
 Whichever way you choose, a change is a proposal that a second policy owner approves, and the rules below are not
 configurable: a pack decides what is high risk and who signs, never whether those rules apply.
 
