@@ -1019,7 +1019,10 @@ class RecordPages:
             if t == "*" or t in self.hub.member_types() or not self.hub.record_type(t):
                 continue
             words = lead(typed)  # a title as shown is searched by its name part
-            found = self.hub.within_reach(me, self.hub.search_records(None, t, limit=50, text=words))  # words seen by every reader
+            try:  # as the member (their reach is in the query); no member: what every reader sees, no stub of what is closed
+                found = self.hub.within_reach(me, self.hub.search_records(me, t, limit=50, text=words))
+            except Denied:  # a type they may not read has no record called so, for them
+                found = []
             name = lambda r: self.hub.title(r).strip().lower()
             exact = [r for r in found if r["id"] == typed or typed.lower() in (name(r), lead(name(r)))]
             hits += [f"{r.get('resourceType') or t}/{r['id']}" for r in (exact or found)]

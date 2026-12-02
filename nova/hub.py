@@ -3511,9 +3511,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if not text:
             recs = self.redact_all(member, self.records.search(kin, subject=subject, limit=limit, field=field,
                                                                since=since, until=until, offset=offset, **listed))
+            if member is None:
+                recs = self.reachable(recs)  # no member reaches nothing closed: a stub of it says it is there
             return self._readable_only(member, recs) if checked and not rtype else recs
         recs = self._search_words(member, kin, text=text, limit=limit, subject=subject, field=field,
                                   since=since, until=until, offset=offset, listed=listed)
+        if member is None:
+            recs = self.reachable(recs)
         if checked and not rtype:
             recs = self._readable_only(member, recs)
         if not self.restrictions.any():
@@ -6575,7 +6579,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         counts them): the file is never shown as if it were complete."""
         out, hidden, withheld = {}, 0, 0
         self.note_view(member, subject, how="chart")
-        for rec in self.records.search(subject=subject, limit=None):
+        # what is out of the member's reach under scopes is left out in the query: never shown, never counted
+        for rec in self.records.search(subject=subject, limit=None, **self._reach_arg(member, None)):
             if rec.get("resourceType") == subject.split("/")[0] and f"{rec['resourceType']}/{rec['id']}" == subject:
                 continue
             rt = self.record_type(rec["resourceType"])
@@ -6584,8 +6589,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             dc = rt.data_class
             if self.can(member, "reader", f"data_class:{dc}"):
                 shown = self.redact(member, rec)
-                out.setdefault(dc, []).append(shown)
                 gone = visibility.withheld(shown)
+                if gone and gone.get("scope"):
+                    continue  # out of reach (the query leaves these out already): not listed, not counted
+                out.setdefault(dc, []).append(shown)
                 if gone and gone.get("whole"):
                     withheld += 1
                     continue

@@ -81,8 +81,17 @@ class Mentions:
 
     def candidates(self, member: dict, ref: str, q: str = "") -> list[dict]:
         """Whom ``member`` may mention on ``ref``: active people and agents, each with whether they may read it. A
-        member out of reach of ``ref`` (not in the scope it is under) is not offered at all."""
+        member out of reach of ``ref`` (not in the scope it is under) is refused, in the words opening it is refused
+        in, and a ref of a scoped type that is no record is refused in the same ones: the answer never says whether
+        a record is there."""
         self.hub.require(member, "reader", f"data_class:{self._class(ref)}", "read this record")
+        reach = self.hub.reach(member)
+        t = ref.partition("/")[0]
+        if not reach.sees_all and t in reach.plan.scoped and not reach._all_of(t):
+            if self.hub.db.records.get(ref) is None or reach.keeps_from(ref):
+                scope = self.hub._scope_label(t)
+                raise Denied(f"You are not a member of this {scope}, so you may not mention anyone on it. Ask someone "
+                             f"on the {scope} to add you.")
         q = (q or "").casefold()
         out = []
         for m in self.hub.members():

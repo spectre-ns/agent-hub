@@ -123,9 +123,9 @@ NEUTRAL_SCOPE_BODY = ("A message for you about a record you are not a member of 
 def _split_for_directive(hub, run, to: str):
     """For a message to ``role:<id>`` about a file that some of the role's holders are kept from, by a subject's
     directive or because the record is out of their reach (a scope they are not a member of): [(holder, kept)], one
-    per person on duty who holds it, ``kept`` being None, ``"directive"`` or ``"reach"``. None when nothing needs
-    splitting."""
-    if not to.startswith("role:") or not run.get("record"):
+    per person on duty who holds it, ``kept`` being None, ``"directive"`` or ``"reach"``. A message to one
+    ``member:<id>`` is the same, for that one. None when nothing needs splitting."""
+    if not to.startswith(("role:", "member:")) or not run.get("record"):
         return None
     subject = hub.restrictions.subject_of_ref(run["record"])
     directive = bool(subject and hub.restrictions.of_subject(subject))
@@ -133,7 +133,15 @@ def _split_for_directive(hub, run, to: str):
         return None
     ref = run["record"]
     marks = []
-    for m in hub.active_holders(to.split(":", 1)[1]):
+    if to.startswith("member:"):  # one person, named: out of reach, it goes out as a neutral notice, as a holder's does
+        from .hub import NotFound
+        try:
+            holders = [hub.member(to.split(":", 1)[1])]
+        except NotFound:
+            return None
+    else:
+        holders = hub.active_holders(to.split(":", 1)[1])
+    for m in holders:
         if kept_by_reach(hub, m, ref):
             marks.append((m, "reach"))
         else:

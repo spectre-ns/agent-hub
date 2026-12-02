@@ -3715,7 +3715,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if rt is None:
             raise Invalid(f"there is no record type {kind}")
         rec = self._from_form(rt, f, partial=False, op="create")
-        same = [] if f.get("_different") else self.hub.duplicates(kind, rec)
+        same = [] if f.get("_different") else self.hub.duplicates(kind, rec, me)
         if same:
             body = self._register_form(me, rec, f, same, kind=kind)
             return self.layout(req, f"Register {a_an(self.subj['label'].lower())}", body)
