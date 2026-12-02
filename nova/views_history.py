@@ -19,7 +19,7 @@ that day (in the practice's time zone) left it.
 The window is the last ``days`` days, or from ``window.from`` to ``window.to`` (a day written 2026-03-01,
 ``today``, or ``of.<field>``: a date field of the record a view is of; ``record.<field>`` says the same). It covers at
 most 366 days, and the chart reads at most 5000 records and 50000 changes of them; past either it says so in words and
-draws nothing. A day after today is left empty (a line stops there, a guide goes on). The records are those the reader
+draws nothing (what it counts is what the reader reaches under scopes). A day after today is left empty (a line stops there, a guide goes on). The records are those the reader
 may read; a record withheld from them as a whole is not counted (the widget says how many), and a value withheld is
 not added up. In a view of one record, a record counts on the days it is about that one, or, with ``via``, on the
 days its field of that name named it (a record that moves from one to another counts for each in its own days).
@@ -258,13 +258,25 @@ def _read_rows(coll, flt: dict, limit: int) -> list[dict]:
         return list(coll.c.find(flt, limit=limit, session=coll.store.session()))
 
 
+def _reached(hub, kin: list[str], frag: dict, ids: list[str] | None = None) -> list[str]:
+    """The ids of the records of these types the member reaches (``frag``: ``Hub.reach_filter``), of ``ids`` when
+    given."""
+    flt = {"type": {"$in": kin}, **({"id": {"$in": ids}} if ids is not None else {})}
+    return [r["id"] for r in hub.db.records.find({"$and": [flt, frag]}, fields=["id"])]
+
+
 def _versions(hub, kin: list[str], bounds: list[str], about: list[str] | None, member=None):
     """Each record's versions that matter, ``{id: [row, ...]}`` oldest first: the latest before the window (one) and
     those written in it; with ``about``, every version of each record that ever named it, up to the window's end.
-    Raises ValueError, in words, past the limits."""
+    Raises ValueError, in words, past the limits. The limits count what the member reaches: the records, and the changes
+    of them, that fall under a scope they are not in are never read, so are not counted (``record_versions`` has no
+    scope of its own: the records the member reaches are asked of ``records``, and their ids go into each query)."""
     vs, t = hub.db.record_versions, {"$in": kin}
+    frag = hub.reach_filter(member, kin)
     if about:
         ids = vs.distinct("id", {"type": t, "refs": {"$in": about}})
+        if frag and ids:
+            ids = _reached(hub, kin, frag, ids)
         if len(ids) > MAX_RECORDS:
             raise ValueError(f"a history chart reads at most {MAX_RECORDS:,} records, and {len(ids):,} are about this "
                              f"one")
@@ -275,9 +287,10 @@ def _versions(hub, kin: list[str], bounds: list[str], about: list[str] | None, m
         if count > MAX_RECORDS:
             raise ValueError(f"a history chart reads at most {MAX_RECORDS:,} records, and there are {count:,} of "
                              f"these")
-        rows = _read_rows(vs, {"type": t, "at": {"$gte": bounds[0], "$lt": bounds[-1]}}, MAX_CHANGES + 1)
+        only = {"id": {"$in": _reached(hub, kin, frag)}} if frag else {}  # (at most MAX_RECORDS: counted above)
+        rows = _read_rows(vs, {"type": t, **only, "at": {"$gte": bounds[0], "$lt": bounds[-1]}}, MAX_CHANGES + 1)
         if len(rows) <= MAX_CHANGES:  # and the latest of each before it, by its index on type and at
-            before = vs.aggregate([{"$match": {"type": t, "at": {"$lt": bounds[0]}}},
+            before = vs.aggregate([{"$match": {"type": t, **only, "at": {"$lt": bounds[0]}}},
                                    {"$group": {"_id": "$id", "last": {"$max": {"$concat": ["$at", "|", "$_id"]}}}}])
             if len(before) > MAX_RECORDS:
                 raise ValueError(f"a history chart reads at most {MAX_RECORDS:,} records, and {len(before):,} stood "

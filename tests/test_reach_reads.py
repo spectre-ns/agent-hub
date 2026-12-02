@@ -382,6 +382,34 @@ def test_an_import_matches_only_what_the_importer_reaches(hub):
     assert "Bravo" not in json.dumps(got)
 
 
+def test_a_history_chart_counts_the_changes_it_reads_of_what_the_member_reaches_only(hub, monkeypatch):
+    """The limits of a history chart (changes read, records that stood before the window) count only the records the
+    member reaches: a scope they are not in adds nothing to the count, so neither the message nor the chart tells how
+    much lies out of reach (``record_versions`` has no scope column: the reached records' ids go into the query)."""
+    from nova import views_history
+    _set_up(hub, mine=3, theirs=4)
+    amara, liam, noor = M(hub, "dr-amara"), M(hub, "dr-liam"), M(hub, "noor")
+    one, wrong = viewmod.widget({"kind": "history", "type": "Matter", "days": 3}, 0)
+    assert not wrong, wrong
+    view = viewmod.View(id="t", title="T", widgets=[one])
+
+    def note(who):
+        return viewmod.compute(hub, who, view)[0].get("note")
+    monkeypatch.setattr(views_history, "MAX_CHANGES", 3)  # three changes of her own, four of his, seven in all
+    assert note(amara) is None
+    assert note(liam) == "a history chart reads at most 3 changes, and this window holds more"
+    assert note(noor) == "a history chart reads at most 3 changes, and this window holds more"  # the override role: all
+    monkeypatch.setattr(views_history, "MAX_CHANGES", 50000)
+    hub.db.record_versions.c.update_many({"type": "Matter"}, {"$set": {"at": "2020-01-01T00:00:00Z"}})  # all before it
+    monkeypatch.setattr(views_history, "MAX_RECORDS", 3)
+    assert note(amara) is None
+    assert note(liam) == "a history chart reads at most 3 records, and there are 4 of these"  # his four, not seven
+    assert note(noor) == "a history chart reads at most 3 records, and there are 7 of these"  # the override role: all
+    monkeypatch.setattr(views_history, "MAX_RECORDS", 5)  # five fit all of hers and his, not all seven that stood
+    assert note(amara) is None and note(liam) is None
+    assert note(noor) == "a history chart reads at most 5 records, and there are 7 of these"
+
+
 # ---------------------------------------------------------------------------------------- the plan of a query
 def test_a_list_of_a_member_is_read_by_the_index_on_scope_and_time(hub):
     """Plan rule 15: the query a list is made of is answered by the index on (scope, updated_at): one read of each scope

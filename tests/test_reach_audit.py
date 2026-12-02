@@ -44,6 +44,8 @@ MODULES = {
 
 # (module, function) -> why that raw read is right.
 FUNCTIONS = {
+    ("nova/views_history.py", "_reached"): "the query carries the member's own reach condition (Hub.reach_filter); "
+                                           "only ids come back, to limit the versions read to the records they reach",
     ("nova/mentions.py", "_send"): "the mentioned member was checked for reach by resolve/check before this; the "
                                    "title is of a record they reach",
     ("nova/live.py", "_record"): "its callers check the data class and, through _field and _reached, the "

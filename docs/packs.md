@@ -1044,7 +1044,7 @@ only on its own days. A reader who may not read that field is told what they nee
 or a type they may not read says "needs access to …" in place of a chart, a value withheld is not added up, and a
 record withheld as a whole is left out, the widget saying how many.
 
-It reads at most 5,000 records and 50,000 changes of them, and covers at most 366 days; past any, it draws nothing and
+It reads at most 5,000 records and 50,000 changes of them (counting only the records the reader reaches under scopes), and covers at most 366 days; past any, it draws nothing and
 says so ("a history chart covers at most 366 days; this window is 1402", "a history chart reads at most 5,000 records,
 and 6,200 are about this one"). A view with no `of` refuses a window that reads `of.<field>`; a record with no such date
 says "the window needs this shipment's ends, and it has none". Its measure is `sum(field)` of the record's own

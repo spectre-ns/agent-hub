@@ -134,20 +134,22 @@ def withheld(rec: dict | None) -> dict | None:
     return ((rec or {}).get("meta") or {}).get("withheld") if isinstance(rec, dict) else None
 
 
-def kept_by_reach(hub, member: dict | None, ref: str | None) -> bool:
+def kept_by_reach(hub, member: dict | None, ref: str | None, reach=None) -> bool:
     """Whether the record ``ref`` is out of the member's reach: it falls under a scope whose members do not include
-    them (``nova/reach.py``). Apart from a subject's directive, which ``Hub.kept_from`` asks of together with this."""
-    return bool(ref) and "/" in str(ref) and bool(hub.reach(member).keeps_from(ref))
+    them (``nova/reach.py``). Apart from a subject's directive, which ``Hub.kept_from`` asks of together with this.
+    ``reach``: the member's :class:`Reach` already built, for a caller that asks of many records in one pass (one
+    Reach, and what it has read of the scopes, serves them all); it is for that member and that call only."""
+    return bool(ref) and "/" in str(ref) and bool((reach or hub.reach(member)).keeps_from(ref))
 
 
-def scope_word(hub, member: dict | None, ref: str | None) -> str:
+def scope_word(hub, member: dict | None, ref: str | None, reach=None) -> str:
     """What the scope type of the record ``ref`` is called, in lower case (``team``), for a sentence said to a
     member who is not in it; "" when the record, or its scope, cannot be found. Only for words that go to someone
     already refused: it never names the scope itself."""
     try:
         rtype, _, rid = str(ref or "").partition("/")
         rec = hub.records.read(rtype, rid) if rid else None
-        scope = hub.reach(member).scope_of(rec) if rec else None
+        scope = (reach or hub.reach(member)).scope_of(rec) if rec else None
         rt = hub.record_type_for_reading(scope.split("/", 1)[0]) if scope else None
         return rt.label.lower() if rt is not None else ""
     except Exception:  # noqa: BLE001 - words for a refusal: never the reason for another
@@ -275,13 +277,14 @@ def workflow_classes(wf: Workflow) -> set[str]:
     return {c[7:] for s in wf.steps for c in s.context if c.startswith("record:")}
 
 
-def may_see_item(hub, me: dict, item: dict, run: dict) -> bool:
+def may_see_item(hub, me: dict, item: dict, run: dict, reach=None) -> bool:
     """Whether a member may see a work item: a notice only whom (or whose role) it is for; a step only who may see
     that step on its run's page; neither past a subject's directive on the record it is about, except for whom the
     item is (urgent work on a lockboxed file is not a dead end: its page shows the directive's note in place of the
     content, and points to emergency access). Work about a record out of the member's reach (under a scope they are not
     a member of) is not seen by anyone out of it, the one it is assigned to included."""
-    if run.get("record") and kept_by_reach(hub, me, run["record"]):
+    reach = reach or hub.reach(me)
+    if run.get("record") and kept_by_reach(hub, me, run["record"], reach):
         return False  # work about a record out of reach is not theirs to see, even where it is addressed to them
     if item["kind"] == "notice":
         ok = item.get("assignee") == me.get("id") or (item.get("role") or None) in (me.get("roles") or [])
@@ -294,7 +297,7 @@ def may_see_item(hub, me: dict, item: dict, run: dict) -> bool:
         return True  # told by name (a break-glass review goes to whom it is for)
     if item.get("assignee") == me.get("id") or (ok and item.get("role") and item["role"] in (me.get("roles") or [])):
         return True
-    return ok and not hub.kept_from(me, run.get("record"))
+    return ok and not hub.kept_from(me, run.get("record"), reach=reach)
 
 
 class Viewer:
