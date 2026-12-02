@@ -3866,7 +3866,7 @@ class Engine:
                     raise Invalid("the answer does not pass the step's checks", problems)
             refused = self._refused_move(run, step, values, member)
             if refused:  # finished, its move would fail after it: the record would stay where it is
-                first, _, rest = step.title.partition(" ")  # "Start the sprint" -> "start the sprint"; "CAPA review" stays
+                first, _, rest = step.title.partition(" ")  # "Send it on" -> "send it on"; "CAPA review" stays
                 lead = first if len(first) > 1 and first.isupper() else first[:1].lower() + first[1:]
                 raise Invalid(f"Can't {lead} {rest}".rstrip() + f": {refused}" + ("" if refused[-1:] in ".!?" else "."))
             self._require_links(run, step)
