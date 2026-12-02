@@ -403,7 +403,10 @@ physicians", "Ask a nurse to call the patient"):
   made while it ran, never one it only names. Automations on edges not taken, and those skipped by their own `when`,
   are not listed. The block stays on a closed record while what it started is open, refreshes itself while anything is
   still going on (`GET /records/<Type>/<id>/activity`, with a Refresh link without JavaScript), and folds to one line
-  once settled.
+  once settled. What is going on is what happens without anyone here: a job in the queue or under way, a message not
+  yet sent, work an agent may take or has taken. A record it started whose work only waits for a person is theirs to
+  move on, so the move is settled though that work is open. A move of work about the record rather than its own
+  workflow (a draft, a triage) folds as soon as it is settled; the record's own move stays open for ten minutes.
 - **History** tells the record's whole journey, nested (`Hub.record_journey`, `nova/journey.py`). Across
   the top are the stages it has been in, in order: a stop its own workflow keeps is one, but another workflow's
   stop is where that run is, not the record (a record another workflow has filed elsewhere is still where it was),

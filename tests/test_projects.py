@@ -1772,3 +1772,59 @@ def test_the_dialog_for_an_edge_confirms_with_the_edges_own_name(firm):
     assert '<button class="primary">Start the sprint</button>' in page and "Done" not in page.split("<form", 1)[1]
     item_page = app.handle("GET", f"/records/{one}", headers, b"")[2].decode()
     assert ">Start the sprint…</a>" in item_page and ">Done…</a>" not in item_page
+
+
+def _drafted_epic(firm, web):
+    """An epic whose breakdown the agent has drafted, as the lead sees it, and the lead's token."""
+    lee = firm.member("lee")
+    assistant(firm)
+    proj = project(firm, lee, "WEB", triage=True)
+    epic = issue(firm, lee, proj, "New checkout", kind="Epic",
+                 description="A guest can pay without an account. A saved cart is kept for a week.")
+    run = start(firm, lee, "projects-breakdown", epic)
+    run_all_local(firm, log=quiet)
+    return epic, run, token(firm, "lee")
+
+
+def _activity_block(page):
+    return page.split('<section id="activity"', 1)[1].split("</section>", 1)[0]
+
+
+def test_approving_a_breakdown_leaves_no_still_going_on_notice_while_the_stories_wait_for_people(firm, web):
+    """The stories it made wait for the project members: nothing more is going on, so the page says so at once,
+    through the approving form's own redirect, and does not offer to refresh."""
+    epic, run, tok = _drafted_epic(firm, web)
+    item = firm.db.items.find_one({"run_id": run["id"], "status": {"$in": ["open", "claimed"]}})["id"]
+    code, _ = call(web, "POST", f"/items/{item}/complete", tok, form={"outcome": "approved", "_back": f"/records/{epic}"})
+    assert code == 303
+    assert firm.engine.run(run["id"])["status"] == "completed"
+    page = call(web, "GET", f"/records/{epic}", tok)[1]
+    block = _activity_block(page)
+    assert "After “Make the stories”" in html.unescape(block) and "2 records started" in block
+    assert "still going on" not in block and "data-live" not in block and "Refresh" not in block
+    code, alone = call(web, "GET", f"/records/{epic}/activity", tok)  # what the page's script would fetch
+    assert code == 200 and "data-live" not in alone and "still going on" not in alone
+
+
+def test_a_started_record_whose_work_an_agent_may_take_keeps_the_notice_until_it_is_taken_and_done(firm, web):
+    """What is still going on is what happens without anyone here: a story's triage by the agent is, a story waiting
+    for a member is not."""
+    epic, run, tok = _drafted_epic(firm, web)
+    story = issue(firm, firm.member("lee"), firm.read_record(firm.member("lee"), epic)["project"]["reference"],
+                  "Pay by card", kind="Story")
+    waiting = run_of(firm, story)
+    assert firm._goes_by_itself(waiting["id"]) is False  # a member's step: theirs to move on
+    triage = next(r for r in firm.engine.runs(record=story) if r["workflow_id"] == "projects-triage")
+    assert firm._goes_by_itself(triage["id"]) is True  # the agent's drafting is still to come
+    run_all_local(firm, log=quiet)
+    assert firm._goes_by_itself(triage["id"]) is False  # drafted: now the lead's to accept
+
+
+def test_work_about_a_record_folds_to_one_line_once_it_is_done_but_stays_open_while_it_goes_on(firm, web):
+    epic, run, tok = _drafted_epic(firm, web)
+    page = call(web, "GET", f"/records/{epic}", tok)[1]
+    block = _activity_block(page)
+    assert "After “Drafted”" in html.unescape(block)
+    assert '<details class="ra-fold">' in block  # done: the one line, though it was only just done
+    assert "1 automation ran" in block
+    assert "Keep, change or drop the drafted stories" in html.unescape(page)  # what waits on the viewer is open

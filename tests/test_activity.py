@@ -43,7 +43,7 @@ def test_needs_a_call_lists_its_edges_automations_and_the_follow_up_it_started(h
     started = [s for r in m["ran"] for s in r["started"]]
     assert started == [{"ref": fu["record"], "run": fu["id"], "readable": True}]
     assert fu["record"].startswith("Task/")
-    assert m["settled"] is False  # the call is still to be made
+    assert m["settled"] is True  # the call is still to be made, by a nurse: theirs to do, nothing of this move is going on
     # where the follow-up came from: the move that set it going
     assert fu["ctx"]["run"]["origin"] == {"step": "follow-up", "edge": "call-patient"}
     ev = hub.db.events.find_one({"action": "run.started", "run_id": fu["id"]})
