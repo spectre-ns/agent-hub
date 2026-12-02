@@ -42,12 +42,14 @@
 #  calibration date, and a calibration's result reads in words and in its tone (In tolerance, Out of tolerance). The
 #  complaint triage tells its model what each field means and to answer rather than hand over; a triage that decides
 #  reportability in any words is refused, quoting them. The demo's documents are owned by their authors (June Pyke
-#  and Ines Doucet, not Omar Haddad), its CAPA names the document it affects as it is investigated, and it has dated
+#  and Kayla Doucet, not Omar Haddad), its CAPA names the document it affects as it is investigated, and it has dated
 #  records for document control's morning checks (a review due, a reading overdue). Needs dms 10, qms 10 (a CAPA's
 #  investigation names the documents it affects), inventory 13 and plm 10.
 # 5: the product is called Nova: the adverse event report's help and confirmation and the reporting workflows say Nova
 #  sends nothing to a regulator, not "the hub".
-version = "5"
+# 6: the demo's quality engineer is Kayla Doucet, member id kayla (was Ines Doucet, ines), here, in the demo's records
+#  and in the Ironbound overlay's people; her title, roles and work are unchanged.
+version = "6"
 
 [practice]
 requires_core = "1.2"
@@ -203,8 +205,8 @@ title = "Production lead"
 roles = ["production", "stock-keeper", "purchaser"]
 
 [[members]]
-id = "ines"
-name = "Ines Doucet"
+id = "kayla"
+name = "Kayla Doucet"
 title = "Quality engineer"
 roles = ["quality-manager", "complaint-handler", "stock-quality", "inventory-manager", "document-author"]
 

@@ -86,10 +86,10 @@ by a nonconformance found from that complaint.
 
 The demo's controlled documents came over from the old quality system, each due for review a year after it came into
 force, and each owned by a document author, so its revision and its periodic review go to its owner by name: June the
-SL-100's design and production documents and the Mini's design inputs, Ines the quality procedures. Two have dates
+SL-100's design and production documents and the Mini's design inputs, Kayla the quality procedures. Two have dates
 that have already come, so document control's morning checks find work on the first day:
-SOP-120 Receiving inspection is due for its periodic review (its owner, Ines, is asked), and Ken has not read QN-031,
-a quality notice Production had 30 days to read (Ines is told it is overdue, and Ken is reminded).
+SOP-120 Receiving inspection is due for its periodic review (its owner, Kayla, is asked), and Ken has not read QN-031,
+a quality notice Production had 30 days to read (Kayla is told it is overdue, and Ken is reminded).
 
 ## ISO 13485:2016 and 21 CFR 820
 
