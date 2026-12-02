@@ -48,7 +48,7 @@ type = "reference"
 target = ["Project"]
 required = true
 rel = "project"
-help = "moving it to another project gives it that project's key and workflow"
+help = "moving it to another project gives it that project's key and workflow: clear its sprint, component, release and parent in the same save"
 
 [[field]]
 name = "priority"
@@ -84,7 +84,8 @@ label = "Component"
 type = "reference"
 target = ["Component"]
 rel = "component"
-help = "the part of the project it belongs to"
+same = "project"    # a component of its own project
+help = "the part of the project it belongs to: one of its project's"
 
 [[field]]
 name = "release"
@@ -92,7 +93,8 @@ label = "Release"
 type = "reference"
 target = ["Release"]
 rel = "release"
-help = "the release it goes out in: that release is signed only when it is done"
+same = "project"    # a release of its own project
+help = "the release it goes out in, one of its project's: that release is signed only when it is done"
 
 [[field]]
 name = "parent"
@@ -100,7 +102,8 @@ label = "Parent"
 type = "reference"
 target = ["Issue"]
 rel = "parent"
-help = "the issue it is part of: any kind, at any depth"
+same = "project"    # an issue of its own project: moving a parent leaves its children first
+help = "the issue it is part of in its project: any kind, at any depth"
 
 [[field]]
 name = "sprint"

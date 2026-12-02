@@ -103,6 +103,14 @@ An issue's **place** (Place, not shown on its form) is kept by dragging. A new i
   the list offers no other project's sprint and no completed one; a drop into one it does not offer is refused. An issue's
   Sprint must be one of its own project's (`same = "project"`): another project's is refused on every write, and an issue
   moved to another project leaves its sprint first.
+  An issue's Component, Release and Parent are held to its own project the same way (`same = "project"`): moving an
+  issue to another project is refused while it keeps ones of the old project ("Component: Checkout is not of the same
+  project as this story: clear component or choose a component of its own project"), and the same save that clears them
+  (or names ones of the new project) moves and rekeys it. The edit form's pickers each start with an empty choice for that.
+  Moving a parent does not carry its children: while issues of the old project still have it as their Parent, the move
+  is refused naming them ("Project: WEB-2 Kid 1, WEB-3 Kid 2 have this epic as their parent, in its old project: clear
+  parent on them first"). The same holds for a sprint, component or release moved to another project while issues
+  name it.
 - `projects-sprint` (a tab on a sprint): its issues by status, a row for each assignee, in the same order, with how many
   are left and how many points.
 - `projects-sprint-report` (a tab on a sprint): the burndown, points left each day from the sprint's own start to its

@@ -898,6 +898,91 @@ def test_the_record_form_moves_an_issue_to_another_project_and_clears_its_sprint
     assert schema_ref(firm.read_record(lee, b)["project"]) == web_p and schema_ref(firm.read_record(lee, b)["sprint"]) == old
 
 
+def test_the_record_form_refuses_a_move_that_keeps_a_component_release_or_parent_of_the_old_project(firm, web):
+    """Moving an issue keeps no component, release or parent of its old project: each is refused in words, and the
+    same save that clears them (or names ones of the new project) moves and rekeys it."""
+    lee = firm.member("lee")
+    web_p, ops = project(firm, lee, "WEB"), project(firm, lee, "OPS")
+    comp = f"Component/{firm.create_record(lee, 'Component', {'project': {'reference': web_p}, 'name': 'Checkout'})['id']}"
+    rel = f"Release/{firm.create_record(lee, 'Release', {'project': {'reference': web_p}, 'name': '2.0'})['id']}"
+    ops_comp = f"Component/{firm.create_record(lee, 'Component', {'project': {'reference': ops}, 'name': 'Payroll'})['id']}"
+    ops_rel = f"Release/{firm.create_record(lee, 'Release', {'project': {'reference': ops}, 'name': '1.0'})['id']}"
+    epic = issue(firm, lee, web_p, "New checkout", "Epic")
+    a = issue(firm, lee, web_p, "Alpha", component={"reference": comp}, release={"reference": rel},
+              parent={"reference": epic})
+    tok = token(firm, "lee")
+    url = f"/records/{a}"
+
+    def save(**form):
+        ver = str(firm.records.read(*a.split("/"))["meta"]["versionId"])
+        return call(web, "POST", f"{url}/edit", tok, form={"_version": ver, **form})
+
+    def said(page):
+        return html.unescape(page)
+    keep = {"component": comp, "release": rel, "parent": epic}
+    for field, words in (
+            ("component", "Component: Checkout is not of the same project as this story: clear component or choose "
+                          "a component of its own project"),
+            ("release", "Release: 2.0 is not of the same project as this story: clear release or choose a release "
+                        "of its own project"),
+            ("parent", "Parent: New checkout is not of the same project as this story: clear parent or choose an "
+                       "issue of its own project")):
+        form = {"project": ops, **{k: ("" if k != field else v) for k, v in keep.items()}}
+        code, page = save(**form)  # only this one is kept: only this one is said
+        assert code == 422 and words in said(page), page
+        assert schema_ref(firm.read_record(lee, a)["project"]) == web_p
+    code, page = save(project=ops, **keep)  # all three kept: each is said
+    for name in ("Component: Checkout", "Release: 2.0", "Parent: New checkout"):
+        assert name in said(page)
+    assert code == 422 and schema_ref(firm.read_record(lee, a)["project"]) == web_p
+    code, page = save(project=ops, component="", release="", parent="")  # cleared in the same save: it moves
+    assert code == 303, page
+    rec = firm.read_record(lee, a)
+    assert schema_ref(rec["project"]) == ops and rec["meta"]["key"].startswith("OPS-")
+    assert not (rec.get("component") or rec.get("release") or rec.get("parent"))
+    assert firm.find_key(lee, "WEB-2")["ref"] == a  # its old key still finds it
+    code, _ = save(component=ops_comp, release=ops_rel)  # ones of the new project's are taken
+    assert code == 303 and schema_ref(firm.read_record(lee, a)["component"]) == ops_comp
+    b = issue(firm, lee, ops, "Beta", component={"reference": ops_comp})
+    ver = str(firm.records.read(*b.split("/"))["meta"]["versionId"])
+    code, _ = call(web, "POST", f"/records/{b}/edit", tok, form={"_version": ver, "project": web_p, "component": comp})
+    assert code == 303 and schema_ref(firm.read_record(lee, b)["component"]) == comp  # the new project's own
+
+
+def test_an_issue_with_children_in_its_project_does_not_move_until_they_are_taken_from_under_it(firm, web):
+    """Children stay where they are (a move does not carry them): a parent moved while they are under it is refused,
+    naming them, and moves once their parent is cleared. The same holds for a sprint with issues in it."""
+    lee = firm.member("lee")
+    web_p, ops = project(firm, lee, "WEB"), project(firm, lee, "OPS")
+    top = issue(firm, lee, web_p, "Top", "Epic")
+    kids = [issue(firm, lee, web_p, f"Kid {n}", parent={"reference": top}) for n in range(4)]
+    tok = token(firm, "lee")
+
+    def save(ref, **form):
+        ver = str(firm.records.read(*ref.split("/"))["meta"]["versionId"])
+        return call(web, "POST", f"/records/{ref}/edit", tok, form={"_version": ver, **form})
+    code, page = save(top, project=ops)
+    said = html.unescape(page)
+    assert code == 422 and ("Project: WEB-2 Kid 0, WEB-3 Kid 1, WEB-4 Kid 2 and 1 more have this epic as their parent, "
+                            "in its old project: clear parent on them first") in said, said
+    assert schema_ref(firm.read_record(lee, top)["project"]) == web_p
+    for kid in kids[:3]:  # taken from under it: cleared, or moved with no parent (a parent of the old project is refused)
+        assert save(kid, parent="")[0] == 303
+    code, page = save(top, project=ops)
+    assert code == 422 and ("Project: WEB-5 Kid 3 has this epic as its parent, in its old project: clear parent on "
+                            "it first") in html.unescape(page)
+    code, page = save(kids[3], project=ops, parent=top)  # moved after its parent? the parent is still the old project's
+    assert code == 422 and "Parent: Top is not of the same project as this story" in html.unescape(page)
+    assert save(kids[3], parent="")[0] == 303
+    assert save(top, project=ops)[0] == 303
+    assert schema_ref(firm.read_record(lee, top)["project"]) == ops and firm.key_of(top).startswith("OPS-")
+    # a sprint moved to another project with issues in it is held to the same rule
+    one = sprint(firm, lee, web_p, "Sprint 1")
+    issue(firm, lee, web_p, "In it", sprint={"reference": one})
+    why = refused(lambda: firm.update_record(lee, one, {"project": {"reference": ops}}))
+    assert why == ["Project: WEB-6 In it has this sprint as its sprint, in its old project: clear sprint on it first"]
+
+
 def test_the_sprint_board_has_a_row_for_each_assignee_and_the_report_draws_its_burndown(firm):
     lee, kim = firm.member("lee"), firm.member("kim")
     web = project(firm, lee, "WEB")

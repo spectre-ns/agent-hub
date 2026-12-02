@@ -609,6 +609,25 @@ def test_a_reference_that_must_share_a_scope_names_a_record_of_the_same_scope(hu
     assert hub.records.read(*carton.split("/"))["name"] == "a2"
 
 
+def test_a_record_others_name_by_a_shared_scope_does_not_change_it_while_they_keep_the_old_one(hub):
+    amara, one, two, bins, carton = _depots(hub)
+    hub.update_record(amara, carton, {"bin": {"reference": bins["north"]}})
+    other = f"Carton/{hub.create_record(amara, 'Carton', {'name': 'b', 'depot': {'reference': one}, 'bin': {'reference': bins['north']}})['id']}"
+    saw = _versions(hub, bins["north"])
+    with pytest.raises(Invalid) as no:  # the bin moves to another depot while two cartons of the first still name it
+        hub.update_record(amara, bins["north"], {"depot": {"reference": two}})
+    assert no.value.problems == ["Depot: CAR-1 a, CAR-2 b have this bin as their bin, in its old depot: "
+                                 "clear bin on them first"]
+    assert _versions(hub, bins["north"]) == saw
+    hub.update_record(amara, carton, {"bin": None})
+    with pytest.raises(Invalid) as no:
+        hub.update_record(amara, bins["north"], {"depot": {"reference": two}})
+    assert no.value.problems == ["Depot: CAR-2 b has this bin as its bin, in its old depot: clear bin on it first"]
+    hub.update_record(amara, other, {"bin": None})
+    hub.update_record(amara, bins["north"], {"depot": {"reference": two}})  # no one is left in the old depot
+    hub.update_record(amara, other, {"depot": {"reference": two}, "bin": {"reference": bins["north"]}})  # and follows it
+
+
 def test_a_field_that_must_share_a_scope_names_one_the_type_and_its_targets_have(hub):
     _types(hub, DEPOT, BIN)
     amara, rana = M(hub, "dr-amara"), M(hub, "rana")
