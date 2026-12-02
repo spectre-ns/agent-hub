@@ -797,6 +797,30 @@ def test_triage_is_given_the_issue_s_words_and_no_person_and_its_why_names_only_
     assert firm.engine.run(run["id"])["ctx"]["suggest"]["duplicates"] == [same]
 
 
+def test_triage_of_an_epic_is_offered_only_epic_and_a_story_is_refused(firm):
+    """A small model once suggested a story for a new epic: the kind offered an epic is epic alone."""
+    lee = firm.member("lee")
+    agent = assistant(firm)
+    asked = project(firm, lee, "WEB", triage=True)
+    epic = issue(firm, lee, asked, "Redesign the whole checkout", kind="Epic", description="A programme of work.")
+    bug = issue(firm, lee, asked, "Total is wrong", kind="Bug")
+    run = next(r for r in firm.engine.runs(record=epic) if r["workflow_id"] == "projects-triage")
+    item = item_for(firm, run, "suggest")
+    offered = [k["value"] for k in firm.engine.context(agent, item)["context"]["provider:projects-kinds"]]
+    assert offered == ["epic"]
+    assert firm.engine.context(agent, item)["schema"]["properties"]["kind"]["enum"] == ["epic"]  # what the model is shown
+    assert refused(lambda: firm.engine.complete(agent, item, {"kind": "story", "priority": "medium", "why": "It reads like one."}))
+    run_all_local(firm, log=quiet)  # the stand-in model, which reads "redesign" as an epic and is held to what is offered
+    assert firm.engine.run(run["id"])["ctx"]["suggest"]["kind"] == "epic"
+    other = next(r for r in firm.engine.runs(record=bug) if r["workflow_id"] == "projects-triage")
+    assert firm.engine.run(other["id"])["ctx"]["suggest"]["kind"] == "bug"
+    # any other issue is still offered every kind
+    third = issue(firm, lee, asked, "A chore", kind="Story")
+    run3 = next(r for r in firm.engine.runs(record=third) if r["workflow_id"] == "projects-triage")
+    assert [k["value"] for k in firm.engine.context(agent, item_for(firm, run3, "suggest"))["context"]["provider:projects-kinds"]] \
+        == ["epic", "story", "bug", "task", "subtask"]
+
+
 def test_the_breakdown_is_given_the_epic_s_words_and_refused_a_story_that_is_the_epic_itself(firm):
     lee = firm.member("lee")
     agent = assistant(firm)

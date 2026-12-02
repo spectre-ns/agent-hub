@@ -43,7 +43,8 @@ risk = "low"
 due = "1d"
 escalate_to = "project-lead"
 people_role = "project-lead"
-context = ["provider:projects-issue", "provider:projects-components", "provider:projects-open-issues"]
+context = ["provider:projects-issue", "provider:projects-components", "provider:projects-open-issues",
+           "provider:projects-kinds"]
 instructions = """Read the issue and suggest its kind, its priority, the component it belongs to and the open issues it
 may repeat, saying why. You only suggest: the project lead accepts or changes it."""
 
