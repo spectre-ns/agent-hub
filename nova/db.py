@@ -74,7 +74,7 @@ SHAPES = {
     "counters": ("the sequence's name", "n holder"),
     "locks": ('"writer": the lease of the one writer (store.py)', "owner until host pid"),
     # members, roles and what they may do
-    "members": ("id", "id kind name title email sponsor status profile prefs created_at"),
+    "members": ("id", "id kind name title email sponsor status profile prefs created_at answers_from"),
     "roles": ("id", "id name description module"),
     "data_classes": ("id", "id name description module"),
     "tuples": ('"object#relation@subject"', "object relation subject"),

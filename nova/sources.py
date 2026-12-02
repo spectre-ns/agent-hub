@@ -54,6 +54,7 @@ KEEP = 0.30              # and this share of the best passage's score
 LIMIT = 10000            # characters of one tool result, with its frame
 READ_LIMIT = 4500
 RETIRED = frozenset({"archived", "obsolete", "retired", "withdrawn", "superseded", "deleted"})
+ANSWERS_FROM = "documents"  # the mark on a member row: it answers from documents (``Hub.is_document_agent``)
 TALK = "agent.sources"  # the track's word for one use of the sources (a document agent may write this and its reply)
 ALLOWED = (web_access.ALLOWED_ACTIONS - {"agent.internet"}) | {TALK}  # what a document agent may write on the track
 WHY = ("an agent that answers from documents writes nothing in Nova but its reply in the chat, and is given no work")
@@ -369,6 +370,35 @@ def check_sources(hub, actor: dict, raw) -> list[dict]:
     return specs
 
 
+def spec_readable(hub, person: dict, spec: dict, memo: dict | None = None, reach=None) -> bool:
+    """Whether ``person`` may read, now, everything one source names: the record or type itself, and every document it
+    resolves to (the checks ``check_sources`` makes of a person who adds it). A source that is gone is read by nobody."""
+    memo = {} if memo is None else memo
+    if spec["kind"] == "type":
+        if hub.record_type(spec["type"]) is None or not hub.may_read(person, spec["type"]):
+            return False
+    else:
+        ref = hub.resolve_ref(spec["ref"]) or spec["ref"]
+        t = ref.split("/", 1)[0]
+        if (_record(hub, ref) is None or hub.record_type(t) is None or not hub.may_read(person, t)
+                or hub.kept_from(person, ref, reaching=True)):
+            return False
+    try:
+        docs = resolve(hub, [spec], memo)
+    except SourceError:
+        return True  # too many to list: the access of the whole is the type's or the record's, read above
+    reach = hub.reach(person) if reach is None else reach
+    return all(readable(hub, person, d, memo, reach) for d in docs)
+
+
+def unreadable(hub, person: dict, specs: list[dict]) -> list[str]:
+    """The ids of the sources ``person`` may not read now (``type:Name``, ``record:Type/id``): what an approver is told,
+    by kind and ref, never by what is in them."""
+    memo: dict = {}
+    reach = hub.reach(person)
+    return [source_id(s) for s in specs if not spec_readable(hub, person, s, memo, reach)]
+
+
 # ------------------------------------------------------------------------------------------------ the index
 def _blocks(hub, d: dict):
     """A document's blocks, or (None, why) for a file with no words here."""
@@ -519,35 +549,39 @@ def read(hub, person: dict, aid: str, key: str, part: int) -> dict | None:
 
 
 # ------------------------------------------------------------------------------------------------ what a page says of them
-def describe(hub, member: dict, spec: dict, *, reveal: bool = False) -> dict:
+def describe(hub, member: dict, spec: dict) -> dict:
     """One source as a page shows it: ``{id, kind, kind_word, label, href, documents, readable}``. ``readable``: whether
-    ``member`` may read what it names now. Its title is given only to someone who may read it, unless ``reveal`` (the
-    review page a policy owner approves from shows the whole list, and never a word of what is in it)."""
+    ``member`` may read everything it names now. Its title is given only to someone who may read it: to anyone else (an
+    approver too) it is its kind and its ref, "A Story you may not read", and no count of what is in it."""
     kind_word = {"record": "A record, with its files", "files": "The files on a record",
                  "tree": "A record and everything under it", "type": "Every record of a type"}[spec["kind"]]
     base = {"id": source_id(spec), "kind": spec["kind"], "kind_word": kind_word}
+    ok = spec_readable(hub, member, spec)
     if spec["kind"] == "type":
         rt = hub.record_type(spec["type"])
-        ok = rt is not None and hub.may_read(member, spec["type"])
+        if not ok:
+            return {**base, "label": f"Every record of the type {spec['type']}, which you may not read", "href": "",
+                    "documents": None, "readable": False}
         try:
             n = len(resolve(hub, [spec])) if rt else 0
         except SourceError:
             n = MAX_DOCS
         return {**base, "label": f"All {rt.plural.lower()}" if rt else spec["type"], "href": "", "documents": n,
-                "readable": ok}
+                "readable": True}
     ref = spec["ref"]
     t = ref.split("/", 1)[0]
     rt = hub.record_type_for_reading(t)
     rec = _record(hub, ref)
-    ok = bool(rec is not None and rt is not None and hub.may_read(member, t) and not hub.kept_from(member, ref, reaching=True))
-    title = (hub.title(rec) if rec is not None else "") if (ok or reveal) else ""
-    label = f"{rt.label if rt else t}: {title}" if title else f"{rt.label if rt else t} you may not read" if rec else \
-        f"{ref} (gone)"
+    if not ok:
+        label = f"{ref} (gone)" if rec is None else f"A {rt.label if rt else t} you may not read"
+        return {**base, "label": label, "href": "", "documents": None, "readable": False}
+    title = hub.title(rec) if rec is not None else ""
     try:
-        n = len(resolve(hub, [spec])) if rec is not None else 0
+        n = len(resolve(hub, [spec]))
     except SourceError:
         n = MAX_DOCS
-    return {**base, "label": label, "href": href_of(hub, ref) if ok else "", "documents": n, "readable": ok}
+    return {**base, "label": f"{rt.label if rt else t}: {title}" if title else (rt.label if rt else t),
+            "href": href_of(hub, ref), "documents": n, "readable": True}
 
 
 # ------------------------------------------------------------------------------------------------ what the model is told

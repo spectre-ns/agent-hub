@@ -228,7 +228,8 @@ def test_the_creator_adds_only_what_they_may_read_and_the_approver_still_sees_th
     app = App(h)
     st, _, body = app.handle("GET", f"/agents/{ok['agent_id']}", {"authorization": f"Bearer {token(h, DANIEL)}"}, b"")
     page_ = body.decode()
-    assert st == 200 and ref in page_ and "Approve" in page_  # Daniel, who may not read it, still sees it listed
+    assert st == 200 and ref in page_  # Daniel, who may not read it, sees it listed: by its kind and ref
+    assert "Approve version" not in page_ and "cannot approve this agent" in page_  # and cannot approve it
     assert "marmalade" not in page_  # and never its words
 
 
@@ -284,7 +285,7 @@ def test_the_approver_sees_the_whole_source_list_and_never_its_words(team):
     row = propose(h, [f"record:{ref}", "type:WikiPage"], by=SOPHIE)
     app = App(h)
     st, page_ = _get(app, f"/agents/{row['agent_id']}", DANIEL, h)  # Daniel is not on the Lakeshore project
-    assert st == 200 and f"record:{ref}" in page_ and "you may not read it" in page_ and "All wiki pages" in page_
+    assert st == 200 and f"record:{ref}" in page_ and "A Story you may not read" in page_ and "All wiki pages" in page_
     assert "marmalade" not in page_ and "Lakeshore cutover" not in page_
 
 
@@ -318,7 +319,7 @@ def test_a_passage_reaches_a_conversation_only_if_the_person_asking_may_read_its
     h = team
     ref, proj = lake_story(h)
     open_page = page(h, "Delivery habits", "Every team keeps a delivery log. The log is reviewed on Mondays.")
-    aid = made(h, [f"record:{ref}", f"record:{open_page}"])  # Sophie proposes, Daniel approves
+    aid = made_by(h, [f"record:{ref}", f"record:{open_page}"], approver=a_third_policy_owner(h))  # Sophie proposes, a reader approves
     h.records.read(*ref.split("/"))
     sources.warm(h, sources.active_version(h, aid)["sources"])  # the index is built, with the private words in it
     assert h.db.source_passages.count({"ref": ref}) >= 1
@@ -554,3 +555,136 @@ def test_what_an_answer_carries_as_its_sources_is_what_it_names_and_nothing_when
     assert got("Twenty days.") == ["A#f", "B#body"]  # names none, and does not say it found nothing: all it consulted
     assert got("Your sources do not cover a sabbatical policy.") == [] and got("I could not find that.") == []
     assert got("") == ["A#f", "B#body"] and sources.merge([], "x") == []
+
+
+
+# ----------------------------------------------------------------------------------------------- review follow-ups
+def a_third_policy_owner(h, who="priya"):
+    """Priya, who is on the private Lakeshore project, made a policy owner as the practice would make one."""
+    roles = list(h.member(who)["roles"]) + ["director"]
+    h.set_roles(h.member(SOPHIE), who, roles)
+    h.approve_roles(h.member(DANIEL), who)
+    assert h.is_policy_owner(h.member(who))
+    return who
+
+
+def test_an_approver_who_may_not_read_a_source_is_shown_its_kind_and_ref_never_its_title_and_cannot_approve(team):
+    h = team
+    ref, proj = lake_story(h)
+    title = h.title(h.records.read(*ref.split("/")))
+    assert title and len(title) > 8
+    row = propose(h, [f"record:{ref}", "type:Story"], by=SOPHIE)
+    aid = row["agent_id"]
+    app = App(h)
+    for path in (f"/agents/{aid}", "/agents"):
+        st, pg = _get(app, path, DANIEL, h)
+        assert st == 200 and title not in pg and "marmalade" not in pg, path
+    st, pg = _get(app, f"/agents/{aid}", DANIEL, h)
+    assert "A Story you may not read" in pg and f"record:{ref}" in pg and "type:Story" in pg
+    assert "Approve version" not in pg and "a policy owner who can read them must approve it" in pg
+    assert "Decline" in pg  # declining it needs no reading
+    st, pg = _get(app, f"/agents/{aid}", SOPHIE, h)  # the proposer, who may read it, sees its title
+    assert title in pg
+    with pytest.raises(Denied) as err:
+        approve(h, aid)
+    msg = str(err.value)
+    assert ref in msg and "type:Story" in msg and title not in msg and "must approve" in msg
+    st, hd, out = _post(app, f"/agents/{aid}/approve", DANIEL, h, {"version": "1"})
+    assert st == 403 and title not in out
+    assert not h.db.members.exists({"_id": aid})
+    # a policy owner who can read every source approves it
+    who = a_third_policy_owner(h)
+    st, pg = _get(app, f"/agents/{aid}", who, h)
+    assert "Approve version 1" in pg and title in pg
+    approve(h, aid, by=who)
+    assert h.is_document_agent(h.member(aid))
+    # the list a person talking with it is shown: what they may read, and the rest counted
+    st, got = _get(app, f"/api/agents/{aid}/sources", CHLOE, h)  # Chloe is not on the project
+    assert st == 200 and title not in got and json.loads(got)["hidden"] >= 1
+
+
+def test_a_later_version_over_a_source_the_approver_may_not_read_waits_for_one_who_may(team):
+    h = team
+    ref, proj = lake_story(h)
+    who = a_third_policy_owner(h)
+    aid = made_by(h, [f"record:{ref}"], approver=who)
+    row = h.propose_custom_agent(h.member(SOPHIE), {"name": "Handbook helper", "instructions": PURPOSE + " Be brief.",
+                                                    "sources": [f"record:{ref}"], "talk_roles": ["everyone"]},
+                                 "brief", agent_id=aid)
+    with pytest.raises(Denied, match="must approve"):
+        h.approve_custom_agent(h.member(DANIEL), aid, row["version"])
+    h.approve_custom_agent(h.member(who), aid, row["version"])
+
+
+def made_by(hub, srcs, approver=DANIEL, **kw):
+    row = propose(hub, srcs, **kw)
+    hub.approve_custom_agent(hub.member(approver), row["agent_id"], 1)
+    return row["agent_id"]
+
+
+def test_the_mark_is_on_the_member_row_set_only_at_approval_and_a_waiting_proposal_marks_no_one(team, monkeypatch):
+    h = team
+    a = page(h, "Vacation", "Every employee gets twenty days of paid vacation a year.")
+    row = propose(h, [f"record:{a}"])
+    aid = row["agent_id"]
+    assert not h.db.members.exists({"_id": aid})  # before approval there is no member to guard
+    # a proposal waiting under the id of an agent the pack made (the proposal refuses it; a row put there by hand)
+    pack_agent = h.member("projects-agent")
+    h.db.agent_source_versions.insert({**{k: v for k, v in h.db.agent_source_versions.find_one({"agent_id": aid}).items()
+                                          if k != "_id"}, "_id": "projects-agent@1", "agent_id": "projects-agent"})
+    assert not h.is_document_agent(pack_agent) and not h.is_answer_only(pack_agent)
+    assert not h.is_document_agent({"id": "projects-agent", "kind": "agent"})  # a bare id is looked up on the row
+    assert h.can(arm(h, "projects-agent"), "writer", "data_class:project-work")
+    # approving puts the mark on the row, and no profile proposal sets or clears it
+    approve(h, aid)
+    assert h.db.members.get(aid)["answers_from"] == sources.ANSWERS_FROM
+    assert h.is_document_agent(h.member(aid)) and h.is_document_agent({"id": aid, "kind": "agent"})
+    p = h.propose_agent_profile(h.member(SOPHIE), aid, {"max_risk": "medium"})
+    h.approve_agent_profile(h.member(DANIEL), aid, p["version"])
+    assert h.is_document_agent(h.member(aid))
+    with pytest.raises(Invalid):
+        h.propose_agent_profile(h.member(SOPHIE), aid, {"model": "standin", "answers_from": ""})
+    # an ordinary agent's check reads no collection: it answers from the row in hand
+    def boom(*a, **k):
+        raise AssertionError("the hot path asked the database")
+    row_in_hand = h.member("projects-agent")
+    for coll in ("members", "agent_source_versions"):
+        monkeypatch.setattr(h.db[coll], "get", boom)
+        monkeypatch.setattr(h.db[coll], "exists", boom)
+        monkeypatch.setattr(h.db[coll], "find_one", boom)
+    assert h.is_document_agent(row_in_hand) is False
+
+
+def test_a_document_agent_is_not_given_the_config_drafting_key(team):
+    h = team
+    a = page(h, "Vacation", "Every employee gets twenty days of paid vacation a year.")
+    aid = made(h, [f"record:{a}"])
+    with pytest.raises(Invalid, match="answers from documents"):
+        h._check_profile({"model": "standin", "max_risk": "low", "skills": [], "drafts_config": True}, aid)
+    assert h._check_profile({"model": "standin", "max_risk": "low", "skills": []}, aid)["model"] == "standin"
+
+
+def test_the_picker_adds_finds_and_removes_sources_and_keeps_what_was_typed(team):
+    h = team
+    app = App(h)
+    a, b = page(h, "Onboarding guide", "Welcome words for new people."), page(h, "Expenses guide", "Receipts in thirty days.")
+    st, body = _get(app, "/agents/new", SOPHIE, h)
+    assert "Chosen sources" in body and "Nothing chosen yet" in body and "Add documents" in body
+    assert "Add every record of a type" in body and "Advanced" in body and 'class="primary"' in body
+    base = {"name": "Picker", "instructions": "x" * 30}
+    st, hd, out = _post(app, "/agents/new", SOPHIE, h, {**base, "action": "find", "q": "onboarding"})
+    assert st == 200 and "Onboarding guide" in out and 'name="pick"' in out and "Expenses guide" not in out
+    assert 'value="Picker"' in out
+    st, hd, out = _post(app, "/agents/new", SOPHIE, h, {**base, "action": "add", "q": "onboarding", "pick": [f"record:{a}"]})
+    assert st == 200 and f'name="src" value="record:{a}"' in out and "Onboarding guide" in out and "Remove" in out
+    assert "Nothing chosen yet" not in out
+    st, hd, out = _post(app, "/agents/new", SOPHIE, h, {**base, "action": "add", "src": [f"record:{a}"], "extra": f"record:{b}\ntype:WikiPage"})
+    assert out.count('name="src"') == 3 and "Expenses guide" in out
+    st, hd, out = _post(app, "/agents/new", SOPHIE, h, {**base, "remove": f"record:{a}", "src": [f"record:{a}", f"record:{b}"]})
+    assert f'name="src" value="record:{a}"' not in out and f'name="src" value="record:{b}"' in out
+    st, hd, out = _post(app, "/agents/new", SOPHIE, h, {**base, "action": "add", "extra": "nonsense"})
+    assert st == 200 and "role=\"alert\"" in out and "nonsense" in out  # said, and what was typed is kept
+    st, hd, out = _post(app, "/agents/new", SOPHIE, h, {**base, "action": "propose", "src": [f"record:{b}"],
+                                                         "pick": [f"record:{a}"], "roles": ["everyone"], "model": "standin"})
+    assert st in (302, 303)  # what was ticked and not yet added goes in too
+    assert {s["ref"] for s in h.custom_agent_versions(h.custom_agents()[0])[0]["sources"]} == {a, b}

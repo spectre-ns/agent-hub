@@ -26,7 +26,19 @@ STYLE = ("<style>.ab-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:0}"
          "gap:4px 16px;margin:0 0 12px}.ab-facts dt{font-weight:600}.ab-facts dd{margin:0;overflow-wrap:anywhere}"
          ".ab-find{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}.ab-find label{flex:1 1 220px}"
          ".ab-find button{flex:0 0 auto}.ab-diff-del{background:var(--danger-bg)}.ab-diff-add{background:var(--success-bg)}"
-         "@media (max-width:640px){.ab-facts{grid-template-columns:1fr}.ab-facts dt{margin-top:8px}}</style>")
+         ".ab-chosen,.ab-results{list-style:none;margin:0;padding:0;border:1px solid var(--border);border-radius:4px}"
+         ".ab-chosen li,.ab-results li{display:flex;gap:12px;align-items:center;justify-content:space-between;"
+         "padding:8px 12px;border-bottom:1px solid var(--border)}.ab-chosen li:last-child,.ab-results li:last-child"
+         "{border-bottom:0}.ab-chosen .what,.ab-results label{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;margin:0}"
+         ".ab-chosen button,.ab-results input{flex:0 0 auto}.ab-results input{width:auto;min-height:0;margin:0 8px 0 0}"
+         ".ab-results label{display:flex;align-items:center}.ab-empty{margin:0;padding:12px;border:1px dashed "
+         "var(--border);border-radius:4px}.ab-row{display:flex;gap:8px;align-items:center}.ab-row input,.ab-row select"
+         "{flex:1 1 auto;min-width:0;margin:0}.ab-row button{flex:0 0 auto}.ab-actions{display:flex;gap:8px;"
+         "flex-wrap:wrap;align-items:center}.ab-actions form{margin:0}.ab-default{position:absolute;left:-9999px;"
+         "width:1px;height:1px;overflow:hidden}.ab-block{display:flex;flex-direction:column;gap:8px}"
+         ".ab-block>h3,.ab-block>h4{margin:0}"
+         "@media (max-width:640px){.ab-facts{grid-template-columns:1fr}.ab-facts dt{margin-top:8px}"
+         ".ab-chosen li{flex-wrap:wrap}.ab-row{flex-wrap:wrap}}</style>")
 
 
 class AgentBuilderPages:
@@ -84,13 +96,23 @@ class AgentBuilderPages:
             out.append(current)
         return out
 
-    def _chosen(self, me: dict, f: dict, fixed: list[dict] | None = None) -> list[str]:
-        many = lambda k: f.get(k, []) if isinstance(f.get(k), list) else ([f[k]] if f.get(k) else [])  # noqa: E731
-        typed = [ln.strip() for ln in str(f.get("extra", "")).splitlines() if ln.strip()]
-        out = [source_id for source_id in (many("src") + typed)]
-        if fixed is not None and not out and "src" not in f:
+    @staticmethod
+    def _ab_many(f: dict, k: str) -> list:
+        return f.get(k, []) if isinstance(f.get(k), list) else ([f[k]] if f.get(k) else [])
+
+    def _chosen(self, f: dict, fixed: list[dict] | None = None, *, pending: bool = True) -> list[str]:
+        """The sources chosen: those kept in the form, and (``pending``) what was ticked, picked or typed but not yet
+        added; a change form not yet touched starts from what is in force."""
+        out = list(self._ab_many(f, "src"))
+        if pending:
+            out += self._ab_many(f, "pick") + self._ab_typed(f) + ([str(f["add_type"])] if f.get("add_type") else [])
+        if fixed is not None and not f:
             out = [sources.source_id(x) for x in fixed]
         return list(dict.fromkeys(out))
+
+    @staticmethod
+    def _ab_typed(f: dict) -> list[str]:
+        return [ln.strip() for ln in str(f.get("extra", "")).splitlines() if ln.strip()]
 
     def _found(self, me: dict, q: str) -> list[dict]:
         """Records a person may read that hold words or files, matching ``q`` (as the search box finds them)."""
@@ -117,24 +139,33 @@ class AgentBuilderPages:
     def _form(self, req, *, action: str, f: dict, error: str = "", aid: str = "", fixed_model: str = "") -> str:
         me, hub = req["me"], self.hub
         base = hub.db.agent_source_versions.find_one({"agent_id": aid, "status": "active"}) if aid else None
-        chosen = self._chosen(me, f, base["sources"] if base else None)
+        chosen = self._chosen(f, base["sources"] if base else None, pending=False)
         found = self._found(me, str(f.get("q", "")))
         rows = []
         for sid in chosen:
             try:
-                d = sources.describe(hub, me, sources.parse_source(sid), reveal=True)
+                d = sources.describe(hub, me, sources.parse_source(sid))
             except sources.SourceError:
-                d = {"id": sid, "label": sid + " (not a source)", "readable": False, "documents": 0, "kind_word": ""}
+                d = {"id": sid, "label": sid + " (not a source)", "readable": False, "documents": None, "kind_word": ""}
             warn = "" if d["readable"] else ' <span class="badge">you may not read this</span>'
-            rows.append(f'<label class="ab-src"><input type="checkbox" name="src" value="{e(sid)}" checked>'
-                        f'<span>{e(d["label"])} <small class="muted">({e(d["kind_word"])}; {d["documents"]} '
-                        f'document{"" if d["documents"] == 1 else "s"})</small>{warn}</span></label>')
+            n = "" if d["documents"] is None else f'; {d["documents"]} document{"" if d["documents"] == 1 else "s"}'
+            rows.append(f'<li><span class="what"><input type="hidden" name="src" value="{e(sid)}">{e(d["label"])} '
+                        f'<small class="muted">({e(d["kind_word"])}{n})</small>{warn}</span>'
+                        f'<button name="remove" value="{e(sid)}" class="secondary" formnovalidate '
+                        f'aria-label="Remove {e(d["label"])}">Remove</button></li>')
+        chosen_html = (f'<ul class="ab-chosen">{"".join(rows)}</ul>' if rows else
+                       '<p class="ab-empty muted">Nothing chosen yet. Add documents below.</p>')
+        hits = []
         for r in found:
             for sid, word in ((f"record:{r['ref']}", ""), (f"tree:{r['ref']}", " and everything under it")):
                 if sid in chosen or (word and not r["tree"]):
                     continue
-                rows.append(f'<label class="ab-src"><input type="checkbox" name="src" value="{e(sid)}">'
-                            f'<span>{e(r["type"])}: {e(r["title"])}{e(word)}</span></label>')
+                hits.append(f'<li><label><input type="checkbox" name="pick" value="{e(sid)}">'
+                            f'<span>{e(r["type"])}: {e(r["title"])}{e(word)}</span></label></li>')
+        q = str(f.get("q", "")).strip()
+        results = (f'<ul class="ab-results">{"".join(hits)}</ul><div><button name="action" value="add" '
+                   f'class="secondary" formnovalidate>Add ticked</button></div>' if hits else
+                   (f'<p class="muted">No record you may read matches &ldquo;{e(q)}&rdquo;.</p>' if q else ""))
         types = [t for t in self._types_offered(me) if f"type:{t['id']}" not in chosen]
         every = "".join(f'<option value="type:{e(t["id"])}">All {e(t["label"].lower())}</option>' for t in types)
         talk = list(f.get("roles", [])) if isinstance(f.get("roles"), list) else ([f["roles"]] if f.get("roles") else [])
@@ -157,6 +188,8 @@ class AgentBuilderPages:
         err = f'<div class="flash error" role="alert"><p>{e(error)}</p></div>' if error else ""
         what = "Propose the change" if aid else "Propose the agent"
         return (STYLE + err + f'<form method="post" action="{e(action)}" class="card stack">'
+                f'<button name="action" value="find" class="ab-default" tabindex="-1" aria-hidden="true" '
+                f'formnovalidate>Find</button>'
                 f'<div class="field"><label>Name *<input name="name" required maxlength="80" '
                 f'value="{e(str(f.get("name", base["name"] if base else "")))}"></label></div>'
                 f'<div class="field"><label>One line about it<input name="title" maxlength="120" '
@@ -165,24 +198,27 @@ class AgentBuilderPages:
                 f'minlength="20" maxlength="6000">{e(str(f.get("instructions", base["instructions"] if base else "")))}'
                 f'</textarea></label><small class="help">It is told this, and the policy owner who approves it reads '
                 f'it. It always answers only from its sources and says when they do not cover a question.</small></div>'
-                f'<fieldset class="choices options"><legend>Sources</legend>'
-                f'<p class="muted">What it reads: records (a page, a controlled document: their words and their '
-                f'files), the files on a record, a record and all under it, or every record of a type. You may add '
-                f'only what you may read. Each person who asks sees only the passages of sources they may read '
-                f'themselves.</p>{"".join(rows) or "<p class=muted>None chosen yet.</p>"}'
-                f'<div class="ab-find"><label>Find records by their words<input type="search" name="q" '
-                f'value="{e(str(f.get("q", "")))}" placeholder="handbook, onboarding, policy"></label>'
-                f'<button name="action" value="find" class="secondary" formnovalidate>Find</button></div>'
-                f'<div class="field"><label>Add every record of a type<select name="add_type"><option value="">'
-                f'None</option>{every}</select></label></div>'
-                f'<div class="field"><label>Or type sources, one on each line<textarea name="extra" rows="2" '
-                f'class="mono" placeholder="record:Type/&hellip;">{e(str(f.get("extra", "")))}</textarea></label>'
-                f'<small class="help">record:Type/id, files:Type/id, tree:Type/id or type:Type</small></div></fieldset>'
+                f'<div class="ab-block"><h3>Chosen sources</h3><p class="muted">What it reads: only these, and only '
+                f'what you may read. Each person who asks sees only the passages of sources they may read '
+                f'themselves.</p>{chosen_html}</div>'
+                f'<div class="ab-block"><h3>Add documents</h3><div class="ab-row"><input type="search" name="q" '
+                f'aria-label="Find records by their words" value="{e(q)}" placeholder="Find a page or document by its '
+                f'words: handbook, onboarding, policy"><button name="action" value="find" class="secondary" '
+                f'formnovalidate>Find</button></div>{results}</div>'
+                f'<div class="ab-block"><h3>Add every record of a type</h3><div class="ab-row"><select name="add_type" '
+                f'aria-label="A type of record"><option value="">Choose a type</option>{every}</select>'
+                f'<button name="action" value="add" class="secondary" formnovalidate>Add</button></div></div>'
+                f'<details class="advanced"><summary>Advanced: type sources by reference</summary><div class="field">'
+                f'<label>One on each line<textarea name="extra" rows="3" class="mono" '
+                f'placeholder="record:Type/&hellip;">{e(str(f.get("extra", "")))}</textarea></label>'
+                f'<small class="help">record:Type/id, files:Type/id, tree:Type/id or type:Type. Press Add (above) to '
+                f'put them in the list.</small><button name="action" value="add" class="secondary" '
+                f'formnovalidate>Add</button></div></details>'
                 f'<fieldset class="choices options"><legend>Who may talk with it</legend>{boxes}</fieldset>'
                 f'{model_field}'
                 f'<div class="field"><label>Why (for the reviewer)<input name="note" maxlength="300" '
                 f'value="{e(str(f.get("note", "")))}"></label></div>'
-                f'<button name="action" value="propose">{what}</button></form>')
+                f'<div><button name="action" value="propose" class="primary">{what}</button></div></form>')
 
     def page_agent_new(self, req, f=None, error: str = ""):
         self._owner(req, "makes agents that answer from documents")
@@ -191,23 +227,37 @@ class AgentBuilderPages:
         return self.layout(req, "New agent", body, crumbs=[("/agents", "Document agents"), (None, "New agent")])
 
     def _spec(self, f: dict, req) -> dict:
-        many = lambda k: f.get(k, []) if isinstance(f.get(k), list) else ([f[k]] if f.get(k) else [])  # noqa: E731
-        chosen = self._chosen(req["me"], f)
-        if f.get("add_type"):
-            chosen.append(str(f["add_type"]))
         return {"name": f.get("name", ""), "title": f.get("title", ""), "instructions": f.get("instructions", ""),
-                "sources": list(dict.fromkeys(chosen)), "talk_roles": many("roles"), "model": f.get("model") or ""}
+                "sources": self._chosen(f), "talk_roles": self._ab_many(f, "roles"), "model": f.get("model") or ""}
 
     def _post_form(self, req, aid: str = ""):
         from .server import Rendered, Redirect
         me, hub = self._owner(req, "proposes agents that answer from documents"), self.hub
         f = self.form(req)
         again = (lambda msg="": self.page_agent_edit(req, aid, f, msg) if aid else self.page_agent_new(req, f, msg))
-        if f.get("action") == "find" or (f.get("add_type") and f.get("action") != "propose"):
-            if f.get("add_type"):
-                f["extra"] = (str(f.get("extra", "")) + "\n" + f["add_type"]).strip()
-                f.pop("add_type")
-            return again()
+        act = f.get("action")
+        if "remove" in f or act in ("find", "add"):
+            chosen = self._chosen(f, pending=False)
+            problem = ""
+            if "remove" in f:
+                chosen = [c for c in chosen if c != f["remove"]]
+            elif act == "add":
+                for sid in self._ab_many(f, "pick") + self._ab_typed(f) + ([str(f["add_type"])] if f.get("add_type") else []):
+                    try:
+                        sources.parse_source(sid)
+                    except sources.SourceError as exc:
+                        problem = str(exc)
+                        continue
+                    chosen.append(sid)
+                if not problem:
+                    for k in ("pick", "extra", "add_type"):
+                        f.pop(k, None)
+                else:
+                    f.pop("pick", None)
+                    f.pop("add_type", None)
+            f.pop("remove", None)
+            f["src"] = list(dict.fromkeys(chosen))
+            return again(problem)
         try:
             row = hub.propose_custom_agent(me, self._spec(f, req), str(f.get("note", "")), agent_id=aid or None)
         except (Denied, Invalid, NotFound, sources.SourceError) as exc:
@@ -245,16 +295,16 @@ class AgentBuilderPages:
         return ", ".join(e(names.get(r, r)) for r in ids) or "nobody"
 
     def _source_table(self, me: dict, specs: list[dict], diff: list[dict] | None = None) -> str:
-        """The whole source list: what each names and how many documents, with who may not read it marked. For a
-        reviewer, never a word of what is in them."""
+        """The whole source list: what each names and how many documents. One the viewer may not read is shown by its
+        kind and ref alone (no title, no count): never a word of what is in them."""
         rows, old = [], {sources.source_id(x) for x in diff or []}
         for spec in specs:
-            d = sources.describe(self.hub, me, spec, reveal=True)
+            d = sources.describe(self.hub, me, spec)
             mark = "" if diff is None or d["id"] in old else ' <span class="badge proposed">added</span>'
             note = "" if d["readable"] else ' <span class="badge">you may not read it</span>'
             rows.append(f'<tr><td data-label="Source">{e(d["label"])}{mark}{note}</td>'
                         f'<td data-label="What it takes">{e(d["kind_word"])}</td>'
-                        f'<td data-label="Documents" class="num">{d["documents"]}</td>'
+                        f'<td data-label="Documents" class="num">{"" if d["documents"] is None else d["documents"]}</td>'
                         f'<td data-label="Ref"><code>{e(d["id"])}</code></td></tr>')
         for sid in sorted(old - {sources.source_id(x) for x in specs}):
             rows.append(f'<tr class="ab-diff-del"><td data-label="Source">{e(sid)} <span class="badge">taken away'
@@ -290,12 +340,18 @@ class AgentBuilderPages:
         member = hub.db.members.get(aid)
         out = [STYLE]
         if prop:
-            btns = ""
+            btns, cannot = "", ""
             if prop["author"] != me["id"]:
-                btns += (f'<form method="post" action="/agents/{e(aid)}/approve" class="inline"><input type="hidden" '
-                         f'name="version" value="{prop["version"]}"><button data-confirm="Approve this agent? You sign '
-                         f'it, and it will answer from every source listed here.">Approve version {prop["version"]}'
-                         f'</button></form>')
+                hidden = sources.unreadable(hub, me, prop["sources"])
+                if hidden:
+                    them = "it" if len(hidden) == 1 else "them"
+                    cannot = (f'<p class="flash error" role="alert">You may not read {e(", ".join(hidden))}, so you '
+                              f'cannot approve this agent: a policy owner who can read {them} must approve it.</p>')
+                else:
+                    btns += (f'<form method="post" action="/agents/{e(aid)}/approve" class="inline"><input '
+                             f'type="hidden" name="version" value="{prop["version"]}"><button class="primary" '
+                             f'data-confirm="Approve this agent? You sign it, and it will answer from every source '
+                             f'listed here.">Approve version {prop["version"]}</button></form>')
             btns += (f'<form method="post" action="/agents/{e(aid)}/withdraw" class="inline"><input type="hidden" '
                      f'name="version" value="{prop["version"]}"><button class="secondary">'
                      f'{"Withdraw" if prop["author"] == me["id"] else "Decline"}</button></form>')
@@ -307,7 +363,7 @@ class AgentBuilderPages:
                           "What is in force stays so until then. ")
                        + 'Read everything below: its instructions, its model, who may talk with it, and every source '
                          'it will read.</p>' + self._version_view(me, prop, base=cur)
-                       + f'<div class="actions">{btns}</div></div>')
+                       + f'{cannot}<div class="ab-actions">{btns}</div></div>')
         if cur:
             may = ""
             if member and member["status"] == "active":
