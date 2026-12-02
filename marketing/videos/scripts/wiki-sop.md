@@ -52,7 +52,7 @@
   - the three workflows: modules/wiki-sop/workflows/wiki-sop-file.toml (filed); modules/dms/workflows/dms-review.toml (draft, in-review, approved); modules/dms/workflows/dms-training.toml (assigned "To read", completed "Read and understood")
   - who acts: wiki-sop-file `[[start.do]]` "File a PDF of the page in document control" (an automation); dms-review work `approve` (`role = "document-controller"`, `signer = "person"`); dms-training work `read` (`assign_to = "{{record.trainee}}"`, completed by the transition signed "I have read and understood this document")
   - approved like any procedure: modules/dms/types/Document.toml (`workflow = { id = "dms-review", … }` walks every Document)
-  - no step of the three names a skill, so no agent takes one: the workflow pages read "Agents may do: nothing" (practicehub/web/server.py `page_workflow`)
+  - no step of the three names a skill, so no agent takes one: the workflow pages read "Agents may do: nothing" (nova/web/server.py `page_workflow`)
 
 ## Scene 4: One move files it
 
@@ -71,7 +71,7 @@
 - backed by:
   - the page is right, checked and signed: WikiPage.toml field `checked` ("Last checked") and `[[signature]]` "I have checked this page is current", from the check made before scene 2 (wiki-check.toml)
   - still a wiki page: modules/wiki/module.toml lines 4-5 ("Nothing in the wiki is controlled"); modules/wiki-sop/module.toml lines 1-2 ("when the practice wants what a page says to be approved, released and signed"); that this how-to now has to be controlled is the story's premise
-  - a document author gets the button: modules/wiki-sop/workflows/wiki-sop-file.toml (`starters = ["document-author"]`); practicehub/web/records_pages.py `start_buttons`; Kayla holds document-author, Ken and Omar do not (packs/ironbound/pack.toml `[[members]]`)
+  - a document author gets the button: modules/wiki-sop/workflows/wiki-sop-file.toml (`starters = ["document-author"]`); nova/web/records_pages.py `start_buttons`; Kayla holds document-author, Ken and Omar do not (packs/ironbound/pack.toml `[[members]]`)
   - a number and nothing else: wiki-sop-file.toml (`[[input]]` "Document number", required; "Title": "leave it empty to use the page's title")
   - the hub files a PDF of the page as it stands: wiki-sop-file.toml `[[start.do]]` "File a PDF of the page in document control"; modules/wiki-sop/pack.py `file_page` (renders the page's text at its version, attaches it to a new Document in its first state, a draft, and refuses a number "already the number of a document in use")
   - the draft is hers, in her work, with a due date: `file_page` (`owner` is whoever started it); modules/dms/workflows/dms-review.toml work "Write the revision and send it for review" (`assign_to = "{{record.owner}}"`, `due = "14d"`, `escalate_to = "document-controller"`)
@@ -92,7 +92,7 @@
 - backed by:
   - the copy counts, and it is fixed: modules/wiki-sop/module.toml lines 2-4 ("what is controlled is a fixed copy of it (a PDF)"); modules/wiki-sop/pack.py `file_page` (the body: "The controlled text is the PDF under File; the wiki page is not controlled and may change after this"; the footer: "A printed copy is not controlled: check document control for the revision in force")
   - which version, and on what day: `file_page` (`version` is the page's `meta.versionId` when it was filed; "(version …) on" the day); on the walk, version 5
-  - each links to the other: the document's body links the page (`[[WikiPage/…|Line clearance]]`) and its page says "Started by Line clearance" (practicehub/web/work_panel.py); the page lists it under "Started from this wiki page" and on its Linked tab (modules/wiki-sop/module.toml line 4)
+  - each links to the other: the document's body links the page (`[[WikiPage/…|Line clearance]]`) and its page says "Started by Line clearance" (nova/web/work_panel.py); the page lists it under "Started from this wiki page" and on its Linked tab (modules/wiki-sop/module.toml line 4)
   - the wiki page can go on changing: wiki-sop-file.toml lines 8-10 ("The page is not changed and stays uncontrolled")
 
 ## Scene 6: Who must read it, and who approves
@@ -113,8 +113,8 @@
 - backed by:
   - a procedure says who must read it: modules/dms/types/Document.toml field `trainees` ("Who must read it": roles and people; "each active person among them is asked to read every revision once it is in force"); modules/wiki/types/WikiPage.toml has no such field
   - production, and quality: the roles production (Ken Boudreau) and quality-manager (Kayla Doucet, Omar Haddad): packs/ironbound/pack.toml `[[members]]`
-  - sent to a named document controller: Document.toml transition "Send for review"; dms-review.toml edge "Send for review" and work "Approve the document for use" (`role = "document-controller"`, `due = "3d"`); the picker: practicehub/web/server.py `_assign_selects`; Omar is the one document controller (packs/ironbound/pack.toml)
-  - locked, so what is reviewed is what is approved: Document.toml (`locked = ["in-review", "approved", "retiring", "obsolete"]`, "what was reviewed is what gets approved"); the page's line: practicehub/web/records_pages.py
+  - sent to a named document controller: Document.toml transition "Send for review"; dms-review.toml edge "Send for review" and work "Approve the document for use" (`role = "document-controller"`, `due = "3d"`); the picker: nova/web/server.py `_assign_selects`; Omar is the one document controller (packs/ironbound/pack.toml)
+  - locked, so what is reviewed is what is approved: Document.toml (`locked = ["in-review", "approved", "retiring", "obsolete"]`, "what was reviewed is what gets approved"); the page's line: nova/web/records_pages.py
 
 ## Scene 7: Approved
 
@@ -132,8 +132,8 @@
 - narration: "It's already in Omar's list, with its due date. Approval is a signed decision, and never the author's. Kayla wrote this document... so it comes to a controller who didn't. Before he signs, Nova shows what his signature will set off. He types his passphrase... and approves."
 - backed by:
   - in his list, with its due date: dms-review.toml work "Approve the document for use" (`role = "document-controller"`, `due = "3d"`, `escalate_to = "document-controller"`), given to the person Kayla picked
-  - a signed decision, never the author's: dms-review.toml (`kind = "gate"`, `signer = "person"`, `not_by = ["record.editors"]`, "an author never approves their own document", `meaning = "I approve this document for use"`); practicehub/engine.py `Engine.eligibility`; practicehub/hub.py `Hub.not_by_refusal`, `Hub.revision_authors`; Omar wrote nothing in the document
-  - the hub shows what his signature will set off: practicehub/web/server.py `page_decide` (the "What follows" list is the approve edge's automations and its move, from dms-review.toml)
+  - a signed decision, never the author's: dms-review.toml (`kind = "gate"`, `signer = "person"`, `not_by = ["record.editors"]`, "an author never approves their own document", `meaning = "I approve this document for use"`); nova/engine.py `Engine.eligibility`; nova/hub.py `Hub.not_by_refusal`, `Hub.revision_authors`; Omar wrote nothing in the document
+  - the hub shows what his signature will set off: nova/web/server.py `page_decide` (the "What follows" list is the approve edge's automations and its move, from dms-review.toml)
   - his passphrase: `_sign_prompt`, `_confirm_signer` (every signature asks for the passphrase again; an agent never signs)
 
 ## Scene 8: What one signature sets off
@@ -177,7 +177,7 @@
   - thirty days: modules/dms/pack.py `ask` (`due_on` is the day it came into force plus the days allowed, 30 unless the document says)
   - he signs that he read and understood it: modules/dms/types/TrainingRecord.toml transition "Read and understood" (`sign = "I have read and understood this document"`, `stamp = ["completed_by", "completed_on"]`, `confirm = "Sign only once you have read this revision of the document in full."`)
   - nobody else's signature is taken: the transition's check (`record.completed_by == record.trainee`: "only the person asked to read it signs their own training record: nobody signs for another"); tests/test_dms_training.py `test_only_the_trainee_completes_their_training_and_only_by_their_own_signature`
-  - final: TrainingRecord.toml (`final = ["completed", "withdrawn"]`); practicehub/hub.py `Hub._sealed_write`
+  - final: TrainingRecord.toml (`final = ["completed", "withdrawn"]`); nova/hub.py `Hub._sealed_write`
 
 ## Scene 10: The record wrote itself
 
@@ -193,9 +193,9 @@
   - [Rule] "Each entry chained to the one before" on the banner "The track verifies"
 - narration: "And nobody wrote any of this down. The procedure's history shows where it came from, every move, and what Nova did by itself. It even shows who opened the file, and when. All on one audit trail, each entry chained to the one before."
 - backed by:
-  - the history: practicehub/journey.py `Hub.record_journey` (the stages, the work done in each, each move with its automations nested under it); docs/workflows.md "What the record page shows of a move"
-  - who opened the file: a person's view of a record, and of its file, is written on the track (`record.viewed`: practicehub/hub.py `Hub.note_view`, `Hub.read_file`) and listed on the History tab for a policy owner (practicehub/web/records_pages.py `_history_panel`, "Who viewed it")
-  - one audit trail, each entry chained: practicehub/track.py (`append`: each event's hash covers the one before; `verify`)
+  - the history: nova/journey.py `Hub.record_journey` (the stages, the work done in each, each move with its automations nested under it); docs/workflows.md "What the record page shows of a move"
+  - who opened the file: a person's view of a record, and of its file, is written on the track (`record.viewed`: nova/hub.py `Hub.note_view`, `Hub.read_file`) and listed on the History tab for a policy owner (nova/web/records_pages.py `_history_panel`, "Who viewed it")
+  - one audit trail, each entry chained: nova/track.py (`append`: each event's hash covers the one before; `verify`)
 
 ## Scene 11: Who did what
 

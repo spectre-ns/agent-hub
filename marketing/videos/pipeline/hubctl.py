@@ -7,7 +7,7 @@ product's runtime (pymongo); the video tooling never imports the product into it
     .venv/bin/python marketing/videos/pipeline/hubctl.py --state DIR clock
     .venv/bin/python marketing/videos/pipeline/hubctl.py --state DIR drop
 
-Each prints one JSON value. The database is the one PRACTICEHUB_DATABASE_NAME names, which the build sets to the
+Each prints one JSON value. The database is the one NOVA_DATABASE_NAME names, which the build sets to the
 video's own scratch database (scratch_video_<slug>, a rehearsal's scratch_rehearse_<slug>, or a test's
 scratch_pipe_*); every command refuses any other name.
 """
@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 
 
 def hub(state: str):
-    from practicehub.hub import Hub
+    from nova.hub import Hub
     return Hub(Path(state))
 
 
@@ -32,12 +32,12 @@ def main():
     ap.add_argument("cmd", choices=["owner", "ack", "record", "models", "clock", "drop"])
     ap.add_argument("args", nargs="*")
     a = ap.parse_args()
-    name = os.environ.get("PRACTICEHUB_DATABASE_NAME", "")
+    name = os.environ.get("NOVA_DATABASE_NAME", "")
     if not name.startswith(("scratch_video_", "scratch_rehearse_", "scratch_pipe_")):
         raise SystemExit(f"refusing: {name!r} is not a video scratch database (scratch_video_*, scratch_rehearse_*, "
                          "scratch_pipe_*)")
     if a.cmd == "drop":
-        from practicehub.db import open_database
+        from nova.db import open_database
         store = open_database()
         try:
             store.drop_database()
@@ -71,7 +71,7 @@ def main():
     elif a.cmd == "clock":
         # The practice's clock and each schedule against it: why a tick started nothing (a schedule fires once in
         # its slot, a day for a daily one, at or after its time on the practice's wall clock).
-        from practicehub.engine import _slot
+        from nova.engine import _slot
         now = h.engine.now()
         last = h.db.get_setting("schedule_last", {}) or {}
         rows = []

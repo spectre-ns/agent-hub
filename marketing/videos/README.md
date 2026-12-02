@@ -1,4 +1,4 @@
-# Practice Hub videos
+# Nova videos
 
 This folder makes the narrated marketing videos: an overview of one piece of work, then one video for the medical
 device pack and one for each module. STORY.md sets out the series (storyboard.md was its first plan). The scripts
@@ -54,7 +54,7 @@ $VV review_kit.py dms
 2. It takes each scene's voice from the speech cache (`out/tts-scenes`), where `sweep.py` put it, with each
    sentence's start and end. A final build (or a `--voiced` rehearsal) that finds a scene not yet spoken stops at
    once and lists them. A silent rehearsal times those as the voice speaks instead. A final build then takes one of
-   the build slots (`PH_BUILD_SLOTS`, 4 unless set) and shares the GPU lock with other builds, never with narration
+   the build slots (`NOVA_BUILD_SLOTS`, 4 unless set) and shares the GPU lock with other builds, never with narration
    (see "The GPU"). A rehearsal takes no lock.
    Each scene is then laid on its timeline (`pipeline/pace.py`): a short lead, the voice at its own speed with any
    hold the director asks for, a short tail. Every sentence's start comes from that, never from the screen.
@@ -62,7 +62,7 @@ $VV review_kit.py dms
    `scratch_rehearse_<slug>`, with its state in `~/.cache/practicehub-video/rehearse/<slug>/`), and serves it in dev
    mode on the first free port from 8340.
 4. It runs the agents where the directions say so. In a final build these are the real agents: their profiles name
-   the local Ollama model, the build only connects to Ollama as a client, and `PRACTICEHUB_DEFAULT_MODEL` must be
+   the local Ollama model, the build only connects to Ollama as a client, and `NOVA_DEFAULT_MODEL` must be
    unset. A rehearsal's agents answer with the stand-in, and an `expect` the stand-in doesn't meet is reported, not
    failed.
 5. It records each scene, its steps starting as their sentences start on the timeline, then fits the recording to
@@ -172,9 +172,9 @@ Narration runs on the GPU alone. `pipeline/gpu.py` keeps a lock, `~/.cache/pract
   `ab.py` when they have a Chatterbox sentence to speak) holds it exclusively until it ends. `kokoro_voice.py` run by
   a sweep uses the sweep's hold.
 - A final build holds it shared: it loads neither model, but its agents use Ollama on the same GPU. At most
-  `PH_BUILD_SLOTS` final builds run at once, 4 when it is not set (`build-slot-1.lock` to `build-slot-N.lock` beside
+  `NOVA_BUILD_SLOTS` final builds run at once, 4 when it is not set (`build-slot-1.lock` to `build-slot-N.lock` beside
   it). A build waits while that many are running, counting builds started with a higher setting, so
-  `PH_BUILD_SLOTS=2` drops back to two as the builds already running finish. Each final's report says how much its
+  `NOVA_BUILD_SLOTS=2` drops back to two as the builds already running finish. Each final's report says how much its
   recording had to be conformed, beside its slot and the load (`capture`).
 - A rehearsal takes no lock.
 - Narration goes first: while a sweep waits for the lock, builds that haven't started yet wait behind it.

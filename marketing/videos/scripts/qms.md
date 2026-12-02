@@ -38,7 +38,7 @@
 - backed by:
   - `modules/qms/workflows/qms-capa.toml`: states open, actions, verification, closed; edge `plan-agreed` with its two `[[edge.do]]`, `record-plan` "Write the plan into the CAPA" and `revise-documents` "Open the affected documents for revision"; state `actions`, whose only work is a wait.
   - states hold work, edges carry automations: `docs/workflows.md` "States and edges" ("Edge automations ... run as the record moves along the edge").
-  - the page's diagram and its "automated" mark: `practicehub/web/server.py` `page_workflow`, `practicehub/web/flowmap.py`. Seen on the scratch hub: Open, "Plan agreed" with both automations, Actions "automated", Verification with "Did the action work?", all in one frame at 1920x1080.
+  - the page's diagram and its "automated" mark: `nova/web/server.py` `page_workflow`, `nova/web/flowmap.py`. Seen on the scratch hub: Open, "Plan agreed" with both automations, Actions "automated", Verification with "Did the action work?", all in one frame at 1920x1080.
 
 ## Scene 3: Three workflows, one thread
 
@@ -52,7 +52,7 @@
 - backed by:
   - the chain: closing an audit opens its CAPAs (`qms-audit.toml` edge `close`, `open-capas`); a review counts the period's CAPAs and audits (`qms-management-review.toml` `[[start.do]]` `count`; `modules/qms/pack.py` `_capa_rows`, `_audit_rows`).
   - people do the work and sign: every piece of work in the three workflows is a task or a gate with a `role` (prepare, fieldwork, report; investigate, verify; prepare, approve), and each gate is `signer = "person"`.
-  - no AI in this one: no work in `modules/qms/workflows/*.toml` names a `skill`, and an agent is refused any step with no skill (`practicehub/engine.py` `Engine._refusals`); each workflow's page says "Agents may do: nothing" (`page_workflow`).
+  - no AI in this one: no work in `modules/qms/workflows/*.toml` names a `skill`, and an agent is refused any step with no skill (`nova/engine.py` `Engine._refusals`); each workflow's page says "Agents may do: nothing" (`page_workflow`).
   - the legwork: the automations boxed in scenes 6, 9, 10, 14 and 15, and the engine's routing (`Engine._route`).
 
 ## Scene 4: Planned: Create starts the audit
@@ -73,7 +73,7 @@
   - Omar may plan an audit: quality managers write quality records (`modules/qms/module.toml` `[grants.quality-manager]`; `packs/medical-device/pack.toml` member omar).
   - what an audit names: `modules/qms/types/Audit.toml` fields `scope`, `criteria` ("Document audited against"), `planned`, `lead_auditor`, `auditee`, `next_audit`.
   - Create starts its workflow: `Audit.toml` `workflow = { id = "qms-audit", ... }`; `qms-audit.toml` `[start]` to = "planned".
-  - its first job is Paul's, unsent: work `prepare` "Prepare the audit" (role internal-auditor, `assign_to = "{{record.lead_auditor}}"`); the named member gets it when they hold the role (`practicehub/engine.py` `Engine._route`); Paul holds internal-auditor (`pack.toml` member paul).
+  - its first job is Paul's, unsent: work `prepare` "Prepare the audit" (role internal-auditor, `assign_to = "{{record.lead_auditor}}"`); the named member gets it when they hold the role (`nova/engine.py` `Engine._route`); Paul holds internal-auditor (`pack.toml` member paul).
   - seen on the scratch hub (walk.md, move 1): AUD-3, Planned, at "Prepare the audit", "Paul LeBlanc given, not yet taken"; Paul's Ready for you lists it.
 
 ## Scene 5: Fieldwork: the lead auditor, never the auditee
@@ -93,8 +93,8 @@
 - narration: "Paul starts the audit. Suppose he names himself as the auditee too... Nova refuses: auditors don't audit their own work, whoever writes the record. With Ken as the auditee, fieldwork begins, with a month on the clock. Paul writes up two findings: one nonconformity, one observation... and reports them."
 - backed by:
   - starting it on its page: `Audit.toml` transition "Start the audit" (asks and requires `lead_auditor`, `auditee`); `qms-audit.toml` work `prepare`, `moves = ["in-progress", "cancelled"]`.
-  - the refusal: `Audit.toml` `[[check]]` (`must = "record.lead_auditor != record.auditee"`, "the lead auditor is not the auditee: auditors do not audit their own work"); it holds whoever writes: `practicehub/hub.py` `Hub._check_record` (a type's checks are kept by every write).
-  - a month on the clock: work `fieldwork` "Carry out the audit and record its findings" (`due = "30d"`, `escalate_to = "quality-manager"`, given to the lead auditor). The badge counts whole days left, so it reads "Due in 29d" (`practicehub/web/server.py` `_urgency`).
+  - the refusal: `Audit.toml` `[[check]]` (`must = "record.lead_auditor != record.auditee"`, "the lead auditor is not the auditee: auditors do not audit their own work"); it holds whoever writes: `nova/hub.py` `Hub._check_record` (a type's checks are kept by every write).
+  - a month on the clock: work `fieldwork` "Carry out the audit and record its findings" (`due = "30d"`, `escalate_to = "quality-manager"`, given to the lead auditor). The badge counts whole days left, so it reads "Due in 29d" (`nova/web/server.py` `_urgency`).
   - findings and grades: `Audit.toml` field `findings` (No., Clause, Finding, Grade: major, minor, observation, opportunity).
   - reporting them: transition "Report the findings" (requires `summary`); state `reporting`, label "Report".
   - seen on the scratch hub (walk.md, moves 2 to 5): the dialog answered 422 with that banner and AUD-3 stayed Planned; then Fieldwork with "Due in 29d"; then Report.
@@ -116,8 +116,8 @@
 - narration: "The report is Paul's to sign: he led the audit, and the auditee never signs it. Now watch what his signature sets off. Nova opens a corrective action for the nonconformity... and none for the observation. And it plans next year's audit of the same line. Nobody retyped a finding into a tracker."
 - backed by:
   - Paul's to sign: `qms-audit.toml` work `report` "Sign the audit report" (gate, role internal-auditor, `assign_to = "{{record.lead_auditor}}"`, `signer = "person"`, meaning "I report the findings of this audit", `due = "14d"`, `escalate_to = "quality-manager"`).
-  - never the auditee: the same work's `not_by = ["record.auditee"]` (`practicehub/hub.py` `Hub.not_by_refusal`; `practicehub/engine.py` `Engine.eligibility`).
-  - his signature, with his passphrase: `practicehub/web/server.py` `_sign_prompt`, `_confirm_signer` (every signature asks for the passphrase again; agents never sign); what he signs is the audit as reported (`Audit.toml` lifecycle `locked = ["reporting", "closed", "cancelled"]`).
+  - never the auditee: the same work's `not_by = ["record.auditee"]` (`nova/hub.py` `Hub.not_by_refusal`; `nova/engine.py` `Engine.eligibility`).
+  - his signature, with his passphrase: `nova/web/server.py` `_sign_prompt`, `_confirm_signer` (every signature asks for the passphrase again; agents never sign); what he signs is the audit as reported (`Audit.toml` lifecycle `locked = ["reporting", "closed", "cancelled"]`).
   - a corrective action for the nonconformity, none for the observation: edge `close`, `open-capas` (`for_each = "{{record.findings}}"`, `where = "each.grade in ['major', 'minor']"`; a CAPA, kind corrective, `source = "{{run.record}}"`).
   - next year's audit: `plan-next` "Plan the next audit of the same scope" (`when = "record.next_audit != null"`: same title, scope, criteria and auditee, planned for that date, `previous` this audit).
   - seen on the scratch hub (walk.md, move 6): "2 automations ran, 2 records started"; CAPA-2 Open, "waiting for someone in Quality manager", "Due in 4d"; AUD-4 Planned for a year on, Auditee Ken Boudreau, "Follows" AUD-3.
@@ -171,8 +171,8 @@
 - backed by:
   - two automations on the move: `qms-capa.toml` edge `plan-agreed`: `record-plan` "Write the plan into the CAPA" (the root cause, the plan, and a line under "Actions taken"), `revise-documents` "Open the affected documents for revision" (`for_each = "{{record.documents}}"`, `where = "each_record.status == 'approved'"`, the document's status set to draft).
   - document control carries the rewrite: `modules/dms/workflows/dms-review.toml` edge `revised` ("Number the new revision": revision 3 becomes 4, and the next run walks it), work `revise` "Write the revision and send it for review" (role document-author, `assign_to = "{{record.owner}}"`, `due = "14d"`, `escalate_to = "document-controller"`). WI-210's owner, Omar, is not a document author, so it is the authors' (`Engine._route`: the named member only when they hold the step's role); Kayla is one (`pack.toml` member kayla).
-  - the CAPA waits by itself: state `actions`, work `documents-approved` "Wait until every affected document is approved" (`kind = "wait"`, `for_each = "{{record.documents}}"`, `until = "each_record.status == 'approved' or each_record.status == 'obsolete'"`); its page lists each document with where it is and who holds it (`practicehub/web/record_work.py` `record_work`); the document controller gets a notice of what it waits for (the wait's `role`).
-  - sending it to be approved: `dms-review.toml` work `revise`, `moves = ["in-review", "retiring"]`; the required "Who does “Approve the document for use”" choice (`docs/workflows.md` "Work goes to a person, chosen where it is set going"; `practicehub/web/server.py` `_assign_fields`); Omar is the only document controller (`pack.toml`).
+  - the CAPA waits by itself: state `actions`, work `documents-approved` "Wait until every affected document is approved" (`kind = "wait"`, `for_each = "{{record.documents}}"`, `until = "each_record.status == 'approved' or each_record.status == 'obsolete'"`); its page lists each document with where it is and who holds it (`nova/web/record_work.py` `record_work`); the document controller gets a notice of what it waits for (the wait's `role`).
+  - sending it to be approved: `dms-review.toml` work `revise`, `moves = ["in-review", "retiring"]`; the required "Who does “Approve the document for use”" choice (`docs/workflows.md` "Work goes to a person, chosen where it is set going"; `nova/web/server.py` `_assign_fields`); Omar is the only document controller (`pack.toml`).
   - seen on the scratch hub (walk.md, moves 9 to 12): the block; the line reading Draft "with Document author", then In review "with Omar Haddad".
 
 ## Scene 10: The revision is approved
@@ -209,7 +209,7 @@
   - [Rule] "Never checked by whoever investigated" on Kayla's line "Effective: you did 'Investigate the root cause and plan the action'"
 - narration: "It moved on... by itself. It was waiting for that approval, so the same save that approved the document sent it on to verification. Did the action work? That question goes to quality... but not to Kayla. She investigated, so Nova won't take her answer."
 - backed by:
-  - moved by itself, in the same save: a wait's `until` is checked whenever a record changes (`docs/workflows.md` "wait"); `practicehub/engine.py` `Engine.on_record` calls `recheck_waits` for the record that changed, inside the write that changed it; `qms-capa.toml` edge `ready` "Ready for verification". Seen on the scratch hub's track (walk.md, "When the CAPA moved"): Omar's signature, the document's move to Approved and the CAPA's move to Verification are in the same second, each event caused by the one before, with no clock tick between.
+  - moved by itself, in the same save: a wait's `until` is checked whenever a record changes (`docs/workflows.md` "wait"); `nova/engine.py` `Engine.on_record` calls `recheck_waits` for the record that changed, inside the write that changed it; `qms-capa.toml` edge `ready` "Ready for verification". Seen on the scratch hub's track (walk.md, "When the CAPA moved"): Omar's signature, the document's move to Approved and the CAPA's move to Verification are in the same second, each event caused by the one before, with no clock tick between.
   - the question goes to quality: work `verify` "Did the action work?" (gate, role quality-manager, `due = "30d"`, `escalate_to = "quality-manager"`).
   - not to Kayla: `not_by = ["investigate", "act"]` (whoever investigated or acted, in this pass or an earlier one); `Engine.eligibility`; the page's "What you may not do here, and why" (`Hub.not_by_refusal`). Seen: in Kayla's Your work the CAPA is under "Work in your roles that you cannot take", "Not for you: whoever did 'Investigate the root cause and plan the action' does not also do this".
 
@@ -227,7 +227,7 @@
 - narration: "So it comes to Omar. He has a month to see whether the fix holds. For this walk-through, he checks it today. He signs that the action was effective... and the CAPA closes. Nobody forwarded anything."
 - backed by:
   - it comes to Omar: he and Kayla are the two quality managers (`pack.toml` members), and she is kept off it (scene 11).
-  - a month: work `verify`, `due = "30d"`; late, quality managers are told (`escalate_to`; `practicehub/engine.py` `Engine._tick`).
+  - a month: work `verify`, `due = "30d"`; late, quality managers are told (`escalate_to`; `nova/engine.py` `Engine._tick`).
   - he checks it today: the walk does every step on one day, and says so; the CAPA's History shows each stage's real length (scene 17).
   - he signs that it was effective: `signer = "person"`, meaning "I have checked this action and found it effective"; edge `effective` to closed; `_sign_prompt`, `_confirm_signer`.
   - nobody forwarded anything: each hand-over from scene 6 to here was an edge's automation or the engine's routing (walk.md, "Counts": 10 steps put in a list, 7 moves made by a workflow).
@@ -304,7 +304,7 @@
   - in Ruth's list, with two weeks: work `approve`, `due = "14d"`, `escalate_to = "quality-manager"`; given to the person picked in scene 15. The badge reads "Due in 13d".
   - the approval is hers: role top-management; Ruth Comeau, President (`pack.toml` member ruth).
   - what she signs: the gate's instructions ("Check the inputs, the figures and the outputs as they are written on the review: they are what you sign"), meaning "I approve the outputs of this management review"; her own passphrase (`_sign_prompt`, `_confirm_signer`).
-  - nobody edits it: `ManagementReview.toml` lifecycle `locked = ["held", "approved", "cancelled"]`; the signature is on the track with the version it covers (`practicehub/track.py` `append`).
+  - nobody edits it: `ManagementReview.toml` lifecycle `locked = ["held", "approved", "cancelled"]`; the signature is on the track with the version it covers (`nova/track.py` `append`).
   - seen on the scratch hub (walk.md, move 19): Approved; Signatures: Ruth Comeau, that meaning, "This version", her comment, and its track event.
 
 ## Scene 17: The tracker nobody keeps
@@ -321,9 +321,9 @@
   - [Rule] "Each event chained to the one before" on the banner, "The track verifies"
 - narration: "And the tracker? Here it is: every corrective action, where it stands, and the audit that raised it. Nobody keeps this page. Each record carries its own history... on an audit trail where each entry is chained to the one before."
 - backed by:
-  - the view: `modules/qms/views/qms-capas.toml` (the board "By status"; the table "Raised from another record": title, source, opened, status), worked out from the records each time it is read (`practicehub/views.py`).
-  - each record's history: `practicehub/journey.py` (`Hub.record_journey`: the stages, the work done in each, each move and its automations, each marked by who did it).
-  - chained: `practicehub/track.py` (`append`: each event's hash covers the one before; `verify` checks the chain and every signature).
+  - the view: `modules/qms/views/qms-capas.toml` (the board "By status"; the table "Raised from another record": title, source, opened, status), worked out from the records each time it is read (`nova/views.py`).
+  - each record's history: `nova/journey.py` (`Hub.record_journey`: the stages, the work done in each, each move and its automations, each marked by who did it).
+  - chained: `nova/track.py` (`append`: each event's hash covers the one before; `verify` checks the chain and every signature).
   - seen on the scratch hub (walk.md, "The proof"): the view's two rows; the History as described; "The track verifies: 1201 events, each chained to the one before, every signature valid."
 
 ## Scene 18: Who did what

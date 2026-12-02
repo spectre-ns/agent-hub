@@ -37,9 +37,9 @@
 - backed by:
   - a wiki inside the hub: packs/ironbound/pack.toml (`modules = ["wiki", "wiki-sop"]`); modules/wiki/views/wiki-home.toml ("Spaces and pages", "Pages waiting for a check")
   - anyone can write on a page: packs/medical-device/pack.py `_wiki()` (every active person is given wiki-editor); modules/wiki/module.toml `[grants.wiki-editor]` (`write = ["wiki"]`); modules/wiki/types/WikiPage.toml (`layout = "page"`; the Page field's `live = true`)
-  - an agent answers questions from it: packs/ironbound/pack.toml member `wiki-agent` ("answers a person who mentions it in a comment on a wiki page, from what the page says"); the line under the box: practicehub/web/live_pages.py ("an agent answers here (… may read this page)")
+  - an agent answers questions from it: packs/ironbound/pack.toml member `wiki-agent` ("answers a person who mentions it in a comment on a wiki page, from what the page says"); the line under the box: nova/web/live_pages.py ("an agent answers here (… may read this page)")
   - a workflow gets it checked: modules/wiki/types/WikiPage.toml (transition "Flag as out of date"; `workflow = { id = "wiki-check", when = "record.status == 'needs-check'" }`); modules/wiki/workflows/wiki-check.toml
-  - by a named person, who signs: wiki-check.toml work "Check the page is current" (`kind = "gate"`, `role = "wiki-owner"`, `signer = "person"`); practicehub/web/server.py `_assign_selects` ("It goes to this person, not to everyone who holds …")
+  - by a named person, who signs: wiki-check.toml work "Check the page is current" (`kind = "gate"`, `role = "wiki-owner"`, `signer = "person"`); nova/web/server.py `_assign_selects` ("It goes to this person, not to everyone who holds …")
 
 ## Scene 3: Ken asks the wiki agent
 
@@ -52,7 +52,7 @@
 - callouts:
 - narration: "Ken runs the line, and this page is how it clears a bench. He has a question... so he asks the wiki agent, right on the page."
 - backed by:
-  - Ken asks on the page: packs/ironbound/pack.toml lines 18-21 and member `wiki-agent`; practicehub/mentions.py `Mentions.answerers`; the mention list: practicehub/web/live_pages.py
+  - Ken asks on the page: packs/ironbound/pack.toml lines 18-21 and member `wiki-agent`; nova/mentions.py `Mentions.answerers`; the mention list: nova/web/live_pages.py
   - the question is the earlier script's, which the real model answered from step 4 of the page (out/v3/wiki/walk.md)
 
 ## Scene 4: It answers from the page
@@ -68,8 +68,8 @@
   - [Rule] "It reads the wiki, and nothing else" on the line under the comment box, "an agent answers here"
 - narration: "It answers in the thread, from what the page says. It reads the wiki and nothing else. So its answer is only as good as the page."
 - backed by:
-  - the agent answers in the thread: practicehub/mentions.py `Mentions.reply`; practicehub/agents/runner.py `AgentRunner.answer_mention`
-  - from what the page says: practicehub/mentions.py `Mentions.context` (it is given the record and the thread, read again as itself); practicehub/models.py `REPLY_SYSTEM` ("Never invent facts that are not in the context"; "You only reply. You change no record, you never sign")
+  - the agent answers in the thread: nova/mentions.py `Mentions.reply`; nova/agents/runner.py `AgentRunner.answer_mention`
+  - from what the page says: nova/mentions.py `Mentions.context` (it is given the record and the thread, read again as itself); nova/models.py `REPLY_SYSTEM` ("Never invent facts that are not in the context"; "You only reply. You change no record, you never sign")
   - it reads the wiki and nothing else: its one role is wiki-reader (packs/ironbound/pack.toml), whose grant is `read = ["wiki"]` (modules/wiki/module.toml `[grants.wiki-reader]`); tests/test_medical_device.py `test_the_company_s_wiki_agent_answers_a_person_who_mentions_it_on_a_page_and_reads_nothing_else`
   - only as good as the page: the same context; the page as installed names only the flow calibrator (packs/medical-device/pack.py `_wiki()`)
   - on the stand-in model the reply is the runner's own "I can't answer this" line; the final recording uses the real model, and the script never quotes it
@@ -89,9 +89,9 @@
 - backed by:
   - the page is behind: the story's premise; the demo's line does use a torque driver (packs/medical-device/pack.py `demo`: equipment "Torque driver", used for "WI-210 housing screws") and the page as installed names only the flow calibrator (`_wiki()`)
   - flagging starts its check: modules/wiki/types/WikiPage.toml (transition "Flag as out of date"; `workflow = { id = "wiki-check", when = "record.status == 'needs-check'" }`); modules/wiki/workflows/wiki-check.toml `[start]` to = "needs-check"
-  - Ken picks the wiki owner: wiki-check.toml work "Check the page is current" (`role = "wiki-owner"`); docs/workflows.md "Work goes to a person, chosen where it is set going"; practicehub/web/server.py `_assign_selects`; the wiki owners are the policy owners, Omar and Ruth (packs/medical-device/pack.py `_wiki()`)
-  - no AI in it: the work names no skill, and the workflow page reads "Agents may do: nothing" (practicehub/web/server.py `page_workflow`)
-  - with a due date: wiki-check.toml (`due = "7d"`); practicehub/engine.py `Engine._route`, `Engine._due_by`; late, someone other than its holder is told (`Engine.tick`, `Engine.alert`)
+  - Ken picks the wiki owner: wiki-check.toml work "Check the page is current" (`role = "wiki-owner"`); docs/workflows.md "Work goes to a person, chosen where it is set going"; nova/web/server.py `_assign_selects`; the wiki owners are the policy owners, Omar and Ruth (packs/medical-device/pack.py `_wiki()`)
+  - no AI in it: the work names no skill, and the workflow page reads "Agents may do: nothing" (nova/web/server.py `page_workflow`)
+  - with a due date: wiki-check.toml (`due = "7d"`); nova/engine.py `Engine._route`, `Engine._due_by`; late, someone other than its holder is told (`Engine.tick`, `Engine.alert`)
 
 ## Scene 6: A fix isn't a check
 
@@ -105,7 +105,7 @@
   - [Rule] "Still flagged: a fix isn't a check" on the status, "Needs a check" (its label below the line, clear of the strip)
 - narration: "Ken knows the bench, so he fixes the step himself: here, everyone can write on a page. But look at the status... his fix doesn't clear the flag. Only a wiki owner's check does."
 - backed by:
-  - he writes on the page, saved as he types: modules/wiki/types/WikiPage.toml (`layout = "page"`; the Page field's `live = true`); practicehub/web/live_pages.py `live_routes`; practicehub/web/assets.py (the editor's "Saved as you type, for everyone in the page"; Update: "Save a version now and stop editing")
+  - he writes on the page, saved as he types: modules/wiki/types/WikiPage.toml (`layout = "page"`; the Page field's `live = true`); nova/web/live_pages.py `live_routes`; nova/web/assets.py (the editor's "Saved as you type, for everyone in the page"; Update: "Save a version now and stop editing")
   - here, everyone can write on a page: packs/medical-device/pack.py `_wiki()` (every active person is given wiki-editor); modules/wiki/module.toml `[grants.wiki-editor]` (`write = ["wiki"]`)
   - his fix doesn't clear the flag; only the check does: modules/wiki/types/WikiPage.toml lines 81-82 ("A flagged page is put back or archived only by its check, a wiki owner's signed decision"); tests/test_module_workflows.py `test_a_flagged_page_is_walked_by_its_check_and_each_flag_is_one_pass`
 
@@ -124,10 +124,10 @@
   - [Automation] "Nova noted when it was checked" on the block "After “Confirm it is current”"
 - narration: "Nobody had to tell Omar: the check is already in his list, with its due date. He reads the page, with Ken's fix. He could archive it... it's right, so he confirms it, and signs with his passphrase. The move carries its own automation: Nova notes the day it was checked. Now the page says it's current... and who says so."
 - backed by:
-  - already in his list, with its due date: wiki-check.toml (work `check`: `role = "wiki-owner"`, `due = "7d"`), given to the person Ken picked (practicehub/engine.py `Engine._route`)
+  - already in his list, with its due date: wiki-check.toml (work `check`: `role = "wiki-owner"`, `due = "7d"`), given to the person Ken picked (nova/engine.py `Engine._route`)
   - confirm or archive: wiki-check.toml (edges "Confirm it is current" to published and "Archive" to archived; the work's `instructions`)
-  - his signature, with his passphrase: wiki-check.toml (`kind = "gate"`, `signer = "person"`, `meaning = "I have checked this page is current"`); practicehub/web/server.py `page_decide` ("What follows", "… sign and decide"), `_sign_prompt`, `_confirm_signer`
-  - the move carries its own automation: wiki-check.toml edge "Confirm it is current", `[[edge.do]]` "Note when it was checked" (`checked = "{{run.today}}"`); the block is practicehub/activity.py `Hub.record_activity`
+  - his signature, with his passphrase: wiki-check.toml (`kind = "gate"`, `signer = "person"`, `meaning = "I have checked this page is current"`); nova/web/server.py `page_decide` ("What follows", "… sign and decide"), `_sign_prompt`, `_confirm_signer`
+  - the move carries its own automation: wiki-check.toml edge "Confirm it is current", `[[edge.do]]` "Note when it was checked" (`checked = "{{run.today}}"`); the block is nova/activity.py `Hub.record_activity`
   - the page says it's current, and who says so: WikiPage.toml field `checked` ("Last checked"); its `[[signature]]` "I have checked this page is current"
 
 ## Scene 8: The page says so itself
@@ -149,11 +149,11 @@
 - narration: "So is the page right? It says so itself: checked today, and signed by Omar. The next time it falls behind, anyone can flag it... and Nova sends it round again. Nobody keeps a list of pages to review."
 - backed by:
   - checked today: WikiPage.toml field `checked` ("Last checked"), written by wiki-check.toml edge "Confirm it is current", `[[edge.do]]` "Note when it was checked" (`checked = "{{run.today}}"`)
-  - signed by Omar: the History lists the decision with its signer and "signed" (practicehub/journey.py `Hub.record_journey`; practicehub/web/journey_pages.py), and the Signatures tab the signature itself; WikiPage.toml `[[signature]]` "I have checked this page is current"; wiki-check.toml (`signer = "person"`)
+  - signed by Omar: the History lists the decision with its signer and "signed" (nova/journey.py `Hub.record_journey`; nova/web/journey_pages.py), and the Signatures tab the signature itself; WikiPage.toml `[[signature]]` "I have checked this page is current"; wiki-check.toml (`signer = "person"`)
   - anyone can flag it: WikiPage.toml transition "Flag as out of date" names no role (whoever may change the page); every active person is a wiki-editor (packs/medical-device/pack.py `_wiki()`); on the History, Ken (a wiki editor, not an owner) made the flag, by hand
   - the hub sends it round again: WikiPage.toml (`workflow = { id = "wiki-check", when = "record.status == 'needs-check'" }`: each flag starts the check again); the History's "“Check a wiki page” began" under the flag; tests/test_module_workflows.py `test_a_flagged_page_is_walked_by_its_check_and_each_flag_is_one_pass`
   - nobody keeps a list: modules/wiki/views/wiki-home.toml ("Pages waiting for a check": the wiki-check work open or claimed); the work itself is in the owner's list, with its date (wiki-check.toml `due = "7d"`)
-  - the audit trail: practicehub/track.py (`append`: each event's hash covers the one before; `verify`)
+  - the audit trail: nova/track.py (`append`: each event's hash covers the one before; `verify`)
 
 ## Scene 9: Who did what
 
@@ -188,7 +188,7 @@
 - narration: "One more thing. The medical device pack doesn't come with a wiki. This company added it, in its own pack file... and the shared pack didn't change for anyone else. One core, a pack, and modules on top."
 - backed by:
   - the medical device pack doesn't come with a wiki: packs/medical-device/pack.toml (`requires = ["dms>=9", "qms>=9", "inventory>=12", "plm>=9"]`: no wiki); its demo writes the wiki pages only where the WikiPage type is installed (packs/medical-device/pack.py `_wiki()`: `if not hub.record_type("WikiPage"): return`)
-  - this company added it, in its own pack file: packs/ironbound/pack.toml (`base = "medical-device"`, `modules = ["wiki", "wiki-sop"]`); shown by practicehub/web/server.py `page_practice` ("Its modules, and why each is here", from practicehub/pack.py `module_reasons`) and `_pack_facts` ("a custom overlay on the medical-device pack"); tests/test_medical_device.py `test_the_practice_says_it_is_an_overlay_on_its_pack_and_why_each_module_is_here`
+  - this company added it, in its own pack file: packs/ironbound/pack.toml (`base = "medical-device"`, `modules = ["wiki", "wiki-sop"]`); shown by nova/web/server.py `page_practice` ("Its modules, and why each is here", from nova/pack.py `module_reasons`) and `_pack_facts` ("a custom overlay on the medical-device pack"); tests/test_medical_device.py `test_the_practice_says_it_is_an_overlay_on_its_pack_and_why_each_module_is_here`
   - the shared pack didn't change: packs/ironbound/pack.toml lines 1-4 ("A custom overlay: it changes only what it says here"); docs/customizing.md, "2. Your own practice on a shipped pack: an overlay"
   - one core, a pack, modules on top: docs/customizing.md, sections 2 and "5. A capability any practice can install: a module"; modules/wiki/module.toml and modules/wiki-sop/module.toml (an overlay module "knows nothing about any one practice")
 

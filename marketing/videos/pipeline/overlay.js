@@ -1,5 +1,5 @@
 // Callouts, a cursor and title cards for the recording only. Added to each page by the recorder (an init script):
-// nothing here is part of Practice Hub, and nothing here changes what a page does. The layer is a manual popover so
+// nothing here is part of Nova, and nothing here changes what a page does. The layer is a manual popover so
 // it sits in the top layer, above an open <dialog>; it takes no pointer events.
 (() => {
   if (window.__phv) return;

@@ -4,7 +4,7 @@
   lock exclusively until it ends.
 - A final build holds it shared. It loads neither model (every sentence is spoken before it starts), but its agents
   use Ollama on the same GPU: builds may share it with each other, never with narration.
-- At most PH_BUILD_SLOTS final builds run at once (4 when it is not set): build-slot-1.lock to build-slot-N.lock
+- At most NOVA_BUILD_SLOTS final builds run at once (4 when it is not set): build-slot-1.lock to build-slot-N.lock
   beside it. A build waits while that many are running, counting any started with a higher setting, so lowering it
   takes effect as soon as the builds already running have dropped below it.
 - Rehearsals take no lock: they use neither the GPU nor the real model.
@@ -27,7 +27,7 @@ CACHE = Path.home() / ".cache" / "practicehub-video"
 LOCK = CACHE / "gpu.lock"
 HOLDERS = CACHE / "gpu-holders"
 WAITING = CACHE / "gpu-waiting"  # runs waiting for the lock exclusively: new shared holders let them go first
-SLOTS = 4  # final builds at once, when PH_BUILD_SLOTS is not set (slots())
+SLOTS = 4  # final builds at once, when NOVA_BUILD_SLOTS is not set (slots())
 _held: dict[str, tuple[int, str]] = {}  # what this process holds: {"gpu" or "slot-N": (fd, mode)}
 _said: list[str] = []
 
@@ -118,13 +118,13 @@ def take(mode: str, what: str, log=print, poll: float = 5.0):
 
 
 def slots() -> int:
-    """How many final builds may run at once: PH_BUILD_SLOTS, or SLOTS when it is not set. Read when a build asks
+    """How many final builds may run at once: NOVA_BUILD_SLOTS, or SLOTS when it is not set. Read when a build asks
     for its slot, so a sweep never trips over it."""
-    raw = os.environ.get("PH_BUILD_SLOTS", "").strip()
+    raw = os.environ.get("NOVA_BUILD_SLOTS", "").strip()
     if not raw:
         return SLOTS
     if not raw.isdigit() or int(raw) < 1:
-        raise SystemExit(f"PH_BUILD_SLOTS={raw!r}: the number of final builds that may run at once, 1 or more")
+        raise SystemExit(f"NOVA_BUILD_SLOTS={raw!r}: the number of final builds that may run at once, 1 or more")
     return int(raw)
 
 
@@ -151,7 +151,7 @@ def slots_held() -> list[int]:
 
 def build_slot(what: str, log=print, poll: float = 5.0) -> int:
     """One of the slots() final-build slots (the first free one), held until this process ends; waits while slots()
-    builds are running, counting builds started with a higher PH_BUILD_SLOTS."""
+    builds are running, counting builds started with a higher NOVA_BUILD_SLOTS."""
     for name in _held:
         if name.startswith("slot-"):
             return int(name.split("-")[1])
@@ -165,7 +165,7 @@ def build_slot(what: str, log=print, poll: float = 5.0) -> int:
                         log(f"[gpu] build slot {n} taken")
                     return n
         if not told:
-            log(f"[gpu] waiting for a build slot: {cap} final builds at once (PH_BUILD_SLOTS), held: "
+            log(f"[gpu] waiting for a build slot: {cap} final builds at once (NOVA_BUILD_SLOTS), held: "
                 f"{'; '.join(holders()) or 'by other runs'}")
             told = True
         time.sleep(poll)

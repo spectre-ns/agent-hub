@@ -41,7 +41,7 @@ by an inset= target), switch (a member: a cut to them, signed in, on the page `t
 cut (a list of actions done off camera, quickly: the video cuts from before them to after them), stage (a chip of the
 stage strip lit, the ones before it ticked; it stays across pages), track (a new strip, named by track_name; true:
 the top-level one; []: taken down; one step may give track and stage together), tick (true: the hub's schedules run
-once, as cron runs them, `practicehub tick`; in a prep or a cut), attach (a file from the video's files folder,
+once, as cron runs them, `nova tick`; in a prep or a cut), attach (a file from the video's files folder,
 out/v3/<slug>/files/, put on a form's file box: into, else the page's or the open dialog's).
 
 A scene with no directions signs in as its member, opens its page's /path, and boxes its callouts in turn as its

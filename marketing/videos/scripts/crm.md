@@ -38,7 +38,7 @@
 - backed by:
   - an accounting firm in Nova Scotia: packs/accounting-office/pack.toml `[practice]` (`name = "Tidewater Chartered Professional Accountants"`, `jurisdiction = "Nova Scotia, Canada"`); packs/tidewater-crm/pack.toml (`base = "accounting-office"`, `modules = ["crm"]`)
   - five stages, from New to Won: modules/crm/workflows/crm-enquiry.toml states `new`, `to-answer`, `contacted`, `qualified`, `won` (its two side states, `not-sent` and `lost`, are drawn too and are not on this walk's path)
-  - an agent reads each one first: state `new`, work `read` (`role = "enquiry-reader"`, `skill = "crm-enquiry-read"`); the page marks it AI and lists it under "Agents may do" (practicehub/web/server.py `page_workflow`)
+  - an agent reads each one first: state `new`, work `read` (`role = "enquiry-reader"`, `skill = "crm-enquiry-read"`); the page marks it AI and lists it under "Agents may do" (nova/web/server.py `page_workflow`)
   - people answer, and decide: works `reply`, `answer`, `qualify` and `win` are `persons_only = true`, role relationship-manager
   - every move carries its own automations, in plain words: each `[[edge.do]]` has a `title` ("Note what was read in it", "Note who owns it", "Email the reply", "Note its estimated value", "Open what it became"); docs/workflows.md "States and edges" (states hold work, edges carry automations)
 
@@ -55,7 +55,7 @@
   - [Rule] "Sam chooses what the firm may email" on the "What we may email you" field
 - narration: "It starts where Sam is: on the firm's portal. He says who he is, and what he needs. Then the form asks what the firm may email him: only a reply... or its news as well. He chooses only a reply... and sends it."
 - backed by:
-  - he asks on the firm's portal, without signing in: modules/crm/module.toml `[portal.asks.enquiry]` ("Ask about our services"; its fields, and `done`, the words of the Sent page); practicehub/portal.py `Portal.ask`; docs/portal.md "What anyone may ask"; tests/test_crm.py `test_the_portal_s_pages_offer_the_enquiry_form_and_send_it`
+  - he asks on the firm's portal, without signing in: modules/crm/module.toml `[portal.asks.enquiry]` ("Ask about our services"; its fields, and `done`, the words of the Sent page); nova/portal.py `Portal.ask`; docs/portal.md "What anyone may ask"; tests/test_crm.py `test_the_portal_s_pages_offer_the_enquiry_form_and_send_it`
   - what the firm may email him: the ask's consent field (label "What we may email you", choices `implied = "Only a reply to this"`, `express = "A reply, and the practice's news (you can stop it at any time)"`, and its own help); only those two may be picked: tests/test_crm.py `test_the_portal_s_enquiry_form_files_an_enquiry_with_their_consent_once_its_member_may`
   - the footer under the form is the overlay's own privacy line (packs/tidewater-crm/pack.toml `[portal] privacy`), so it may show
 
@@ -76,7 +76,7 @@
   - the portal filed it as an enquiry: `[portal.asks.enquiry]` (`type = "Enquiry"`; `[portal.asks.enquiry.values]` gives its title and `source = "The portal's enquiry form"`); written as the portal's own member, which the demo gives the enquiry-intake role (modules/crm/pack.py `demo()`); its History reads "created by Client portal"
   - with his consent on the record: the ask's `today = ["received", "consent_date"]` and `consent_source = "They asked through the portal's enquiry form on {{today}}"`; modules/crm/types/Enquiry.toml fields consent ("A reply only"), consent_date, consent_source and its `[consent]`
   - its workflow has started: Enquiry.toml `workflow = { id = "crm-enquiry", when = "record.status == 'new'" }`; crm-enquiry.toml `[start]` to = "new"
-  - the first step has a due date, and it isn't a person's: work `read` (`due = "1d"`, role enquiry-reader, which only the Enquiry agent holds: modules/crm/pack.py `demo()`); the badge: practicehub/web/server.py `_urgency`
+  - the first step has a due date, and it isn't a person's: work `read` (`due = "1d"`, role enquiry-reader, which only the Enquiry agent holds: modules/crm/pack.py `demo()`); the badge: nova/web/server.py `_urgency`
   - the board: modules/crm/views/crm-pipeline.toml (a board of Enquiry grouped by status)
 
 ## Scene 5: The agent reads it first
@@ -98,7 +98,7 @@
   - they read in words: Enquiry.toml `service` (`choices_from = "crm-services"`) and the labels of `kind` and `urgency`; tests/test_crm.py `test_what_an_enquiry_is_about_is_said_in_words_wherever_it_shows`
   - it can't promise a price or a date: modules/crm/pack.py `guard_enquiry_read`, in `GUARDS` (a draft that names a price, a date, a day or a time, promises an outcome, or says something was sent is refused); tests/test_crm.py `test_a_draft_reply_promising_a_price_a_date_or_an_outcome_or_saying_it_was_sent_is_refused`
   - it can't send a thing: modules/crm/module.toml role enquiry-reader ("Reads; writes nothing, sends nothing") and `[grants.enquiry-reader]` (read only); the step that sends is a person's (`persons_only = true`); tests/test_crm.py `test_the_guard_refuses_an_agent_s_reading_and_the_agent_never_decides_lost_or_won`
-  - the firm's own model, in Canada: packs/tidewater-crm/pack.toml `[models] hosted = []` ("every agent works on the firm's own model, in Canada, and a profile naming a model off the premises is refused"); the sidebar's line: practicehub/web/server.py `_residency_line`; tests/test_crm.py `test_tidewater_crm_s_hub_says_its_data_stays_in_canada`
+  - the firm's own model, in Canada: packs/tidewater-crm/pack.toml `[models] hosted = []` ("every agent works on the firm's own model, in Canada, and a profile naming a model off the premises is refused"); the sidebar's line: nova/web/server.py `_residency_line`; tests/test_crm.py `test_tidewater_crm_s_hub_says_its_data_stays_in_canada`
   - that's all it may do (the callout: suggestions only): Enquiry.toml (`by = "workflow"` on kind, urgency, spam, spam_reason, match: "a suggestion only"); the reply step reads the draft and a person changes it (`review_of = "read"`)
 
 ## Scene 6: To answer: Anne owns it, and replies
@@ -119,11 +119,11 @@
   - [Automation] "Owner noted, reply queued" on the block "After “Send the reply by email”"
 - narration: "By the time Anne looks, the enquiry is in her list, with a due date. She's a partner, and a relationship manager. She chooses to send the reply... and before she commits, Nova shows what that move will set off. She makes herself the owner... adds what the agent couldn't, when she'll call... and sends it. So Nova notes the owner. It checks that Sam may be written to: he asked for a reply. And it puts the email in the outbox."
 - backed by:
-  - in her list, with a due date: crm-enquiry.toml state `to-answer`, work `reply` (role relationship-manager, `assign_to = "{{record.owner}}"`: its owner when it has one, else anyone with the role; `due = "2d"`, `escalate_to = "relationship-manager"`); the demo gives the role to Anne and Rob (modules/crm/pack.py `demo()`); practicehub/engine.py `Engine._route`
-  - the hub shows what the move will set off: the dialog's "What follows" (practicehub/web/server.py `page_answer`, from `Engine.outcome_follows`): the automations of edge `send` and the work it leads to
+  - in her list, with a due date: crm-enquiry.toml state `to-answer`, work `reply` (role relationship-manager, `assign_to = "{{record.owner}}"`: its owner when it has one, else anyone with the role; `due = "2d"`, `escalate_to = "relationship-manager"`); the demo gives the role to Anne and Rob (modules/crm/pack.py `demo()`); nova/engine.py `Engine._route`
+  - the hub shows what the move will set off: the dialog's "What follows" (nova/web/server.py `page_answer`, from `Engine.outcome_follows`): the automations of edge `send` and the work it leads to
   - she makes herself the owner: work `reply`, field `owner` (`type = "member"`, `roles = ["relationship-manager"]`, `required = true`); edge `send`, `owned` ("Note who owns it"); every later step is `assign_to = "{{record.owner}}"`
   - adds what the agent couldn't: `review_of = "read"` (Subject and Body start from the draft); the guard on the agent's draft is scene 5's; a person's own reply is hers to word
-  - it checks that Sam may be written to: edge `send`, `email` (`action = "message.send"`, `purpose = "commercial"`, to the enquiry, `on_fail = "not-sent"`); practicehub/outbox.py `Hub.consent_problem`, asked when the message is queued (practicehub/engine.py `act_message_send`); Enquiry.toml `contact = "email"` and `[consent]` (`lasts = { express = "", implied = "6m" }`); tests/test_crm.py `test_the_reply_goes_through_the_outbox_only_if_they_may_be_written_to`
+  - it checks that Sam may be written to: edge `send`, `email` (`action = "message.send"`, `purpose = "commercial"`, to the enquiry, `on_fail = "not-sent"`); nova/outbox.py `Hub.consent_problem`, asked when the message is queued (nova/engine.py `act_message_send`); Enquiry.toml `contact = "email"` and `[consent]` (`lasts = { express = "", implied = "6m" }`); tests/test_crm.py `test_the_reply_goes_through_the_outbox_only_if_they_may_be_written_to`
   - it puts the email in the outbox: the page says "waiting to be sent" and links the message; the demo has no mail connector, so nothing leaves (the lower third says so)
 
 ## Scene 7: Contacted, Qualified, Won
@@ -187,7 +187,7 @@
 - backed by:
   - a partner's decision, and a signed one: engagement.toml summary ("A partner accepts it for the firm first, signed ... no letter goes out before") and work `accept`; Engagement.toml `[[signature]]` (`meaning = "I accept this engagement for the firm"`, `roles = ["partner"]`) and the transition "Accept the engagement" (`sign`, `asks`/`requires = ["acceptance_note"]`, `stamp = ["accepted_by", "accepted_on"]`)
   - Anne's a partner: packs/accounting-office/pack.toml member anne (`title = "Partner"`, `roles = ["partner"]`), the firm's only one
-  - signs with her passphrase: practicehub/web/server.py `_sign_prompt` and `_confirm_signer` (every signature asks for the passphrase again; agents never sign); practicehub/track.py `append(signed=…)`
+  - signs with her passphrase: nova/web/server.py `_sign_prompt` and `_confirm_signer` (every signature asks for the passphrase again; agents never sign); nova/track.py `append(signed=…)`
   - started by Won: the page's own line (docs/workflows.md "What the record page shows of a move": a started record's page says "Started by “<edge label>” on <record>")
   - a workflow of its own: engagement.toml (drafting: the documents agent writes the letter; proposed: the client signs on the portal; signed, active, closed). This video walks none of it past the acceptance
 
@@ -204,8 +204,8 @@
   - [Rule] "Each entry chained to the one before" on the track's banner, "The track verifies"
 - narration: "And nobody wrote any of this down. Sam's enquiry carries its own history: the portal that filed it, the agent that read it, each move Anne made, and every automation that ran... each entry chained to the one before."
 - backed by:
-  - the enquiry carries its own history: practicehub/journey.py `Hub.record_journey` (the stages across the top; each stage's work, marked by who did it; each move with its automations under it); docs/workflows.md "What the record page shows of a move"; the portal that filed it: the History's first line, "created by Client portal" (the portal's own member)
-  - every entry is chained to the one before: practicehub/track.py (`append`: each event's hash covers the one before; `verify` checks the chain and the signatures); the Track page's banner (practicehub/web/server.py `page_track`)
+  - the enquiry carries its own history: nova/journey.py `Hub.record_journey` (the stages across the top; each stage's work, marked by who did it; each move with its automations under it); docs/workflows.md "What the record page shows of a move"; the portal that filed it: the History's first line, "created by Client portal" (the portal's own member)
+  - every entry is chained to the one before: nova/track.py (`append`: each event's hash covers the one before; `verify` checks the chain and the signatures); the Track page's banner (nova/web/server.py `page_track`)
 
 ## Scene 11: Who did what
 

@@ -268,7 +268,7 @@ page with the strip up, `tools/page_shot.py ... --track "Received,Triage,Closed"
   In a rehearsal the agents are the stand-in, which answers otherwise (it set Harm to None and May be reportable to
   No where the real model said True). There an `expect` it doesn't meet is reported, under `stand_in_answers`, and
   the rehearsal goes on; a record that isn't there at all still fails it.
-- `tick`: run the hub's schedules once, as cron runs them (`practicehub tick`): the scheduled workflows that are due
+- `tick`: run the hub's schedules once, as cron runs them (`nova tick`): the scheduled workflows that are due
   start, and overdue work is flagged. In prep, or in a cut with a `reload` after it so the page shows what it
   started. The agent steps of the runs it starts need an `agents` pass after it.
   `prep = [{tick = true}, {agents = true}]`, or `{at = 2, cut = [{tick = true}, {reload = true}]}`
@@ -288,7 +288,7 @@ is a fresh demo whose schedules have never fired, and its own clock is off: noth
 - A tick made before 07:00 practice time starts nothing from the 07:00 schedules, and before 06:00 nothing at all.
   A recording that ticks has to wait until its ticks fall between 07:00 and midnight practice time: on this
   machine's clock, after 07:00 for the Halifax demos and after 08:00 for ironbound. After midnight the day turns over
-  and a tick waits for the times again. The pipeline never moves the hub's clock: `practicehub tick` takes no time to
+  and a tick waits for the times again. The pipeline never moves the hub's clock: `nova tick` takes no time to
   run at, and a recording doesn't fake one.
 - Each schedule fires once a day, so a second tick in the same video starts nothing from it. Every build and
   rehearsal starts a fresh demo, so each can tick once. On your own scratch hub, restore a snapshot made before the
@@ -573,8 +573,8 @@ Narration has the GPU to itself (`pipeline/gpu.py`, `~/.cache/practicehub-video/
 
 - A sweep holds the GPU alone while it runs (Kokoro, or Chatterbox, then Whisper). It loads the voice once for all
   its scenes.
-- A final build shares the GPU with other final builds (their agents use Ollama), at most `PH_BUILD_SLOTS` at a time
-  (4 when it is not set; `PH_BUILD_SLOTS=2 $VV build.py ...` drops back to two once fewer than two are running).
+- A final build shares the GPU with other final builds (their agents use Ollama), at most `NOVA_BUILD_SLOTS` at a time
+  (4 when it is not set; `NOVA_BUILD_SLOTS=2 $VV build.py ...` drops back to two once fewer than two are running).
 - A final's report has `capture`: its build slot of how many, the final builds running and the load as its
   recording started and as it ended, the seconds recorded against the seconds on the timeline, and what the conform
   had to do (`sped_up`, `sped_up_seconds` taken out, `fastest`, `cuts`, `cut_seconds`, pieces `behind`). The log

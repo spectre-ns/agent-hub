@@ -11,7 +11,7 @@ A final build, in order:
    once, with the list ("run sweep.py first"). It lays each scene on its timeline (pipeline/pace.py): a lead, the
    voice at its own speed with the director's holds, a tail; the video's pace (1.5 by default) divides all that isn't
    speech. Then it takes one of the build slots and the GPU lock, shared (pipeline/gpu.py): it waits while narration
-   has the GPU, or while PH_BUILD_SLOTS final builds are running (4 unless set), and says for whom.
+   has the GPU, or while NOVA_BUILD_SLOTS final builds are running (4 unless set), and says for whom.
 3. Sets up the video's own hub: a fresh demo of the script's pack in the database scratch_video_<slug>, served in dev
    mode on the first free port from 8340 (or, with `dev = false` in the directions, as it is used: people sign in
    with their passphrase; and the portal beside it, for a scene on the portal). Every person's passphrase is set as a
@@ -290,7 +290,7 @@ def main():
         log(f"{len(recorded) - len(missing)} of {len(recorded)} sentences spoken already; {len(missing)} timed "
             + (f"at words / {N.MAX_WPS} + 0.3 s" if live else "as the voice would speak them"))
     capture = None
-    if not a.rehearse:  # a final build: one of PH_BUILD_SLOTS at once (4 unless set), sharing the GPU (its agents'
+    if not a.rehearse:  # a final build: one of NOVA_BUILD_SLOTS at once (4 unless set), sharing the GPU (its agents'
         # Ollama) with builds only (pipeline/gpu.py)
         slot = G.build_slot(f"build.py {slug}", log=log)
         G.take("shared", f"build.py {slug}", log=log)

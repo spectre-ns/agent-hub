@@ -39,9 +39,9 @@
   - an accounting firm in Nova Scotia: packs/accounting-office/pack.toml `[practice]` (`name = "Tidewater Chartered Professional Accountants"`, `jurisdiction = "Nova Scotia, Canada"`); packs/tidewater-crm/pack.toml (`base = "accounting-office"`, `modules = ["crm"]`)
   - a workflow here too: modules/crm/workflows/crm-follow-up.toml (states `logged`, `follow-up`, `to-send`, `not-sent`); docs/workflows.md "States and edges"
   - a follow-up waits for its date: state `logged`, work `due` (`kind = "wait"`, "Wait for the follow-up date")
-  - an agent drafts it: state `follow-up`, work `draft` (`role = "follow-up-drafter"`, `skill = "crm-follow-up-draft"`); the page marks it AI and lists it under "Agents may do" (practicehub/web/server.py `page_workflow`)
+  - an agent drafts it: state `follow-up`, work `draft` (`role = "follow-up-drafter"`, `skill = "crm-follow-up-draft"`); the page marks it AI and lists it under "Agents may do" (nova/web/server.py `page_workflow`)
   - a person sends it: state `to-send`, work `send` (`persons_only = true`, role relationship-manager)
-  - if the hub agrees they may be written to: edge `emailed`, `email` (`action = "message.send"`, `purpose = "commercial"`, `on_fail = "not-sent"`); practicehub/outbox.py `Hub.consent_problem`; the workflow's own summary on the page ("A commercial message goes only to a contact whose consent to it holds (CASL): the hub refuses it otherwise, and the follow-up is then Not sent until its owner follows it up another way or says it is not needed")
+  - if the hub agrees they may be written to: edge `emailed`, `email` (`action = "message.send"`, `purpose = "commercial"`, `on_fail = "not-sent"`); nova/outbox.py `Hub.consent_problem`; the workflow's own summary on the page ("A commercial message goes only to a contact whose consent to it holds (CASL): the hub refuses it otherwise, and the follow-up is then Not sent until its owner follows it up another way or says it is not needed")
 
 ## Scene 3: Logged: a follow-up waits for its date
 
@@ -62,7 +62,7 @@
 ## Scene 4: The date comes round
 
 - sign in as: anne (Anne Saulnier, CPA, Partner)
-- page: INTR-1, after the morning's check (the recording is cut while the hub's clock is run once: `practicehub tick`)
+- page: INTR-1, after the morning's check (the recording is cut while the hub's clock is run once: `nova tick`)
 - shots:
   1. INTR-1: BEING FOLLOWED UP at "Draft the follow-up", "Waiting for Follow-up drafter", and its due badge ("Due in 1d"). The strip lights Being followed up.
   2. One block, the move the hub made by itself: "After “Follow up”", by automation (the gear, not a person), "Moved on by itself, 2 automations ran". Under its header the sentence on the wait that ended, not boxed: "“Wait for the follow-up date” was over when it was changed by “Follow-up dates that have come”." Then its two lines, each as it is named: "Note the date it is followed up for: ✓ done", "Find the owner and whom to write to: ✓ Anne Saulnier, CPA follows it up with Ines Arsenault · Member services manager." (the contact a link). The run that noted the date ("The follow-up date came", "Note that the follow-up was asked for") is in the History tab, scene 8.
@@ -72,11 +72,11 @@
   - [Agent at work] "The draft goes to the relationship agent" on the status line ("Draft the follow-up", "Waiting for Follow-up drafter")
 - narration: "Each morning, Nova checks which dates have come. This one has. So it finds who owns the relationship, and whom to write to... and hands the relationship agent a note to draft. It moved on by itself... and no person started any of it."
 - backed by:
-  - each morning: modules/crm/workflows/crm-follow-up-due.toml (`schedule = "daily 07:00"`, `for_each = "Interaction"`, where the follow-up date has come and is not marked; `[start]` "The follow-up date came", `asked`: "Note that the follow-up was asked for"); a daily schedule fires once a day, at the first tick after its time by the practice's clock: practicehub/engine.py `Engine.tick`, `_slot`
+  - each morning: modules/crm/workflows/crm-follow-up-due.toml (`schedule = "daily 07:00"`, `for_each = "Interaction"`, where the follow-up date has come and is not marked; `[start]` "The follow-up date came", `asked`: "Note that the follow-up was asked for"); a daily schedule fires once a day, at the first tick after its time by the practice's clock: nova/engine.py `Engine.tick`, `_slot`
   - this one has: the demo's date is the day before the install, so the date is real on any recording day (STORY.md: shown from demo records whose dates have already come)
   - who owns the relationship, and whom to write to: crm-follow-up.toml edge `asked` (`taken`: "Note the date it is followed up for"; `who`: `action = "crm.follow-up-who"`, "Find the owner and whom to write to"); modules/crm/pack.py `follow_up_who` (the owner of whom it was with, else who logged it; the person spoken with, else the contact)
   - hands the relationship agent a note to draft: state `follow-up`, work `draft` (`role = "follow-up-drafter"`, `skill = "crm-follow-up-draft"`, `risk = "low"`, `due = "1d"`); the Relationship agent in modules/crm/pack.py `demo()`
-  - it moved on by itself, and no person started any of it: the block is headed by "automation" and says "Moved on by itself, 2 automations ran" (practicehub/activity.py `record_activity`; practicehub/web/record_work.py `_activity_html`; a move the hub makes when a wait ends heads its own block); the run the morning's check started is "Follow-up dates that have come", by the hub (History)
+  - it moved on by itself, and no person started any of it: the block is headed by "automation" and says "Moved on by itself, 2 automations ran" (nova/activity.py `record_activity`; nova/web/record_work.py `_activity_html`; a move the hub makes when a wait ends heads its own block); the run the morning's check started is "Follow-up dates that have come", by the hub (History)
 
 ## Scene 5: A draft, then a person
 
@@ -119,7 +119,7 @@
 - narration: "The next one's to Dana [DAY-nuh], at the same credit union. Same kind of draft, same click. But this time Nova says no. Nobody ever recorded Dana's consent, so the email is never queued. And the follow-up isn't lost: it comes straight back to Anne, as Not sent, with the reason. So she phones Dana instead... and says so."
 - backed by:
   - nobody ever recorded Dana's consent: Dana Comeau has no consent fields in modules/crm/pack.py `demo()` ("Dana has no consent on record, anywhere"); tests/test_crm.py `test_the_demo_s_refused_follow_up_is_to_someone_with_no_consent_anywhere`
-  - the hub says no, and the email is never queued: practicehub/outbox.py `Hub.consent_problem` ("… has no consent to commercial messages on record"), asked by `message.send` before anything is queued; tests/test_crm.py `test_a_follow_up_to_a_contact_without_consent_is_refused_and_the_person_told` (no outbox row; the reason in words, with no action's name)
+  - the hub says no, and the email is never queued: nova/outbox.py `Hub.consent_problem` ("… has no consent to commercial messages on record"), asked by `message.send` before anything is queued; tests/test_crm.py `test_a_follow_up_to_a_contact_without_consent_is_refused_and_the_person_told` (no outbox row; the reason in words, with no action's name)
   - it comes straight back to Anne, as Not sent, with the reason: crm-follow-up.toml edge `emailed`, `email` (`on_fail = "not-sent"`); state `not-sent`, work `answer` ("The follow-up email was not sent", `assign_to = "{{who.owner}}"`, `persons_only = true`, `due = "2d"`); docs/workflows.md "A failure that must not move the record on"; she is also sent a notice that says why
   - she phones Dana instead, and says so: edge `another-way-instead` ("Followed up another way": `done-instead`, "Mark it followed up"; to `logged`); the other way out is `not-needed-instead` ("No follow-up needed")
 
@@ -163,10 +163,10 @@
   - [Rule] "Each entry chained to the one before" on the track's banner, "The track verifies"
 - narration: "And nobody wrote any of this down. Each follow-up carries its own history: the date that came round, the agent's draft, what Anne sent. The refused email is on record too, with the reason. Consent is checked twice: when a message is queued, and again when it's delivered. And every entry is chained to the one before."
 - backed by:
-  - each follow-up carries its own history: practicehub/journey.py `Hub.record_journey` (the stages across the top; each stage's work, marked by who did it; each move with its automations under it); docs/workflows.md "What the record page shows of a move"
+  - each follow-up carries its own history: nova/journey.py `Hub.record_journey` (the stages across the top; each stage's work, marked by who did it; each move with its automations under it); docs/workflows.md "What the record page shows of a move"
   - the refused email is on record, with the reason: the same History on the interaction ("A move that did not go through stays in the stage it was tried from, with what went wrong")
-  - consent is checked twice: practicehub/outbox.py, its header ("checked when the message is queued and again when it is delivered, so a withdrawal in between stops it") and `_refuse_if_no_consent`; tests/test_crm.py `test_a_follow_up_email_refused_at_delivery_shows_on_the_interaction_linked_to_the_outbox`. The second check is said and boxed on the Outbox's own sentence, not acted out
-  - every entry is chained to the one before: practicehub/track.py (`append`: each event's hash covers the one before; `verify` checks the chain and the signatures); the Track page's banner (practicehub/web/server.py `page_track`)
+  - consent is checked twice: nova/outbox.py, its header ("checked when the message is queued and again when it is delivered, so a withdrawal in between stops it") and `_refuse_if_no_consent`; tests/test_crm.py `test_a_follow_up_email_refused_at_delivery_shows_on_the_interaction_linked_to_the_outbox`. The second check is said and boxed on the Outbox's own sentence, not acted out
+  - every entry is chained to the one before: nova/track.py (`append`: each event's hash covers the one before; `verify` checks the chain and the signatures); the Track page's banner (nova/web/server.py `page_track`)
 
 ## Scene 9: Who did what
 

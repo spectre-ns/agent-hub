@@ -14,7 +14,7 @@
   127.0.0.1 only), or as it is used (``dev=False``: people sign in with their passphrase), with the portal beside it
   when a scene is on the portal.
 - People's passphrases are set as a demo's are (``member set-passphrase --every-person``, the words in
-  PRACTICEHUB_PASSPHRASE for that command only): made for the recording, kept in its memory, never printed. Agents use the model their profiles name (the local Ollama default): PRACTICEHUB_DEFAULT_MODEL is
+  NOVA_PASSPHRASE for that command only): made for the recording, kept in its memory, never printed. Agents use the model their profiles name (the local Ollama default): NOVA_DEFAULT_MODEL is
   removed from the hub's environment, so a stand-in model cannot be set by accident. A rehearsal asks for the stand-in
   (``model="standin"``): its demo's agents are made with it, so nothing reaches Ollama or the GPU.
 """
@@ -105,11 +105,11 @@ class ScratchHub:
         if port is not None and not reserve(port):
             raise SystemExit(f"port {port} is held by another build or rehearsal")
         self.python = str(ROOT / ".venv" / "bin" / "python")
-        env = {k: v for k, v in os.environ.items() if k not in ("PRACTICEHUB_DEFAULT_MODEL", "PYTHONPATH")}
-        env.setdefault("PRACTICEHUB_DATABASE", DEFAULT_DB)
-        env.update(PRACTICEHUB_DATABASE_NAME=self.db_name, PYTHONUNBUFFERED="1")
+        env = {k: v for k, v in os.environ.items() if k not in ("NOVA_DEFAULT_MODEL", "PYTHONPATH")}
+        env.setdefault("NOVA_DATABASE", DEFAULT_DB)
+        env.update(NOVA_DATABASE_NAME=self.db_name, PYTHONUNBUFFERED="1")
         if model:
-            env["PRACTICEHUB_DEFAULT_MODEL"] = model
+            env["NOVA_DEFAULT_MODEL"] = model
         self.env = env
         self.proc: subprocess.Popen | None = None
         self.portal_proc: subprocess.Popen | None = None
@@ -126,10 +126,10 @@ class ScratchHub:
         return f"http://127.0.0.1:{self.port}"
 
     def _cli(self, *args: str, timeout: float | None = None) -> str:
-        p = subprocess.run([self.python, "-m", "practicehub.cli", "--state", str(self.state), *args], cwd=ROOT,
+        p = subprocess.run([self.python, "-m", "nova.cli", "--state", str(self.state), *args], cwd=ROOT,
                            env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout)
         if p.returncode:
-            raise RuntimeError(f"practicehub {' '.join(args)} failed:\n{p.stdout[-3000:]}")
+            raise RuntimeError(f"nova {' '.join(args)} failed:\n{p.stdout[-3000:]}")
         return p.stdout
 
     def ctl(self, cmd: str, *args: str):
@@ -165,9 +165,9 @@ class ScratchHub:
         recording only. The words go to that one command in its environment and come back to the build's memory."""
         words = passphrase(members)
         owner = self.ctl("owner")
-        p = subprocess.run([self.python, "-m", "practicehub.cli", "--state", str(self.state), "member",
+        p = subprocess.run([self.python, "-m", "nova.cli", "--state", str(self.state), "member",
                             "set-passphrase", "--every-person", "--as", owner], cwd=ROOT,
-                           env=dict(self.env, PRACTICEHUB_PASSPHRASE=words), stdin=subprocess.DEVNULL,
+                           env=dict(self.env, NOVA_PASSPHRASE=words), stdin=subprocess.DEVNULL,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if p.returncode:
             raise RuntimeError("member set-passphrase failed:\n" + p.stdout[-2000:].replace(words, "…"))
@@ -179,7 +179,7 @@ class ScratchHub:
             port = port_of()
             if port in NEVER:
                 raise SystemExit(f"port {port} is not ours to use")
-            proc = subprocess.Popen([self.python, "-m", "practicehub.cli", *args(port)], cwd=ROOT, env=self.env,
+            proc = subprocess.Popen([self.python, "-m", "nova.cli", *args(port)], cwd=ROOT, env=self.env,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             ready = threading.Event()
 
@@ -206,7 +206,7 @@ class ScratchHub:
         self.proc, self.port = self._start(
             lambda port: ["--state", str(self.state), "serve", *(["--dev"] if dev else []), "--port", str(port),
                           "--tick-interval", "0"],
-            "Practice Hub on http://", "hub", lambda: self.want_port or free_port())
+            "Nova on http://", "hub", lambda: self.want_port or free_port())
         self.log(f"[hub] serving on {self.base}" + ("" if dev else " (no dev sign-in: passphrases)"))
 
     def serve_portal(self, member: str, issuer: str):
@@ -230,7 +230,7 @@ class ScratchHub:
         return out
 
     def tick(self) -> dict:
-        """The hub's schedules and timers, run once as cron runs them (`practicehub tick`; the served hub's own clock
+        """The hub's schedules and timers, run once as cron runs them (`nova tick`; the served hub's own clock
         is off in a recording): {started, flagged, line}, the counts None if its line reads otherwise."""
         out = self._cli("tick", timeout=1800)
         line = (out.strip().splitlines() or [""])[-1]

@@ -11,7 +11,7 @@ anchors in the state folder must match the database, or the track no longer veri
 runs keeps writing, and holds its anchors in memory (save and restore refuse while a hub runs on that state folder).
 
 Only scratch_v3_*, scratch_rehearse_* and scratch_pipe_* databases are saved, restored or dropped. Run it with the
-project's .venv (it has pymongo); the database is PRACTICEHUB_DATABASE's, or the local replica set.
+project's .venv (it has pymongo); the database is NOVA_DATABASE's, or the local replica set.
 """
 import argparse
 import os
@@ -23,7 +23,7 @@ from pathlib import Path
 from pymongo import MongoClient
 
 ALLOWED = re.compile(r"(scratch_v3_|scratch_rehearse_|scratch_pipe_)[a-z0-9_]+")
-URL = os.environ.get("PRACTICEHUB_DATABASE", "mongodb://127.0.0.1:27118/?replicaSet=rs0&directConnection=true")
+URL = os.environ.get("NOVA_DATABASE", "mongodb://127.0.0.1:27118/?replicaSet=rs0&directConnection=true")
 
 
 def copy_db(c: MongoClient, src: str, dst: str) -> int:

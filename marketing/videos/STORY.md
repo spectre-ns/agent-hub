@@ -15,12 +15,12 @@ still gives the script's shape, and the accuracy rules in README.md still hold.
 For marketing, the platform is called **Nova** (the owner's decision, 2026-11-30; it was "Schooner" for a few hours that day). Everything a viewer hears or
 reads that we wrote says Nova: the narration, the callout labels, the cards, the titles. The product's own pages
 still say what they say ("The hub sends nothing to a regulator"), and the code, the commands and these working files
-still say Practice Hub and "the hub"; a script's shots and "backed by" entries may too.
+still say "the hub" (the product was Practice Hub until 2026-12-01, and its package and commands are now `nova`); a script's shots and "backed by" entries may too.
 
 ## What the series says
 
 At a small regulated business, the work between the decisions is done by people: forwarding, chasing, copying,
-remembering dates, building the proof afterwards. In Practice Hub the workflow does that work. Its automation is not
+remembering dates, building the proof afterwards. In Nova the workflow does that work. Its automation is not
 an add-on, an integration or a script someone maintains: every move in a workflow carries its own automations, written
 in the workflow in words anyone can read. Agents take the steps that are reading and drafting. People keep the
 decisions and the signatures.
@@ -38,7 +38,7 @@ the audit trail.
 | # | Beat | What it does | How it is shown | Length |
 |---|---|---|---|---|
 | 1 | **The problem** | One concrete moment in the customer's world, the job it sets off, and what that job costs today. Ends on the question the video answers. | A problem card (graphics). No hub page. | 15-25 s |
-| 2 | **The turn** | "Here's the same job in Practice Hub." One sentence on how: the workflow carries the work. | Cut to the hub. | 5-10 s |
+| 2 | **The turn** | "Here's the same job in Nova." One sentence on how: the workflow carries the work. | Cut to the hub. | 5-10 s |
 | 3 | **The map** | The workflow's stages, and who does each: an agent, a person, or the hub. | The hub's own workflow page, or a map card. The stage strip comes up and stays. | 10-20 s |
 | 4 | **The walk** | Every state, in order, on the real interface. See "The walk" below. | Hub pages, with callouts and the stage strip. | most of it |
 | 5 | **The proof** | The record wrote itself: History, signatures, the track. | The record's History or Signatures tab, or a view. | 10-15 s |
@@ -187,7 +187,7 @@ workflow's own rules (a 30-day deadline).
 
 - **One fresh install per video.** A walk uses its records up. Script order is recording order.
 - **Real model for the final recording.** Agent steps run on the hub's real local model, and the recording cuts while
-  it works. Rehearsals use the stand-in model (`PRACTICEHUB_DEFAULT_MODEL=standin`).
+  it works. Rehearsals use the stand-in model (`NOVA_DEFAULT_MODEL=standin`).
 - **Type fast or cut.** A long form is typed at speed (`cps`) or filled in a `cut`. The viewer sees it filled, and sees
   the click that moves the work.
 - **Sign on camera.** Each signature is the person's own, with their demo passphrase (set by the CLI, never shown).
@@ -202,7 +202,7 @@ Each brief gives the problem to open on, the workflows to walk from first state 
 visible. The script's author walks it on a scratch hub first and writes what the hub really does.
 
 ### 1. overview: one complaint, start to finish
-- **For:** an owner or operations lead at a small regulated business, first time seeing Practice Hub.
+- **For:** an owner or operations lead at a small regulated business, first time seeing Nova.
 - **Problem:** a therapist is burned by a device and calls its maker. A clock starts: write it down, work out how
   serious it is, decide whether the regulator is told, file within thirty days. Today that is four inboxes, a
   spreadsheet and whoever remembers to chase.

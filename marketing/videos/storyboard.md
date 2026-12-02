@@ -1,8 +1,8 @@
-# Practice Hub videos: storyboard
+# Nova videos: storyboard
 
 Eight narrated videos. The first follows one piece of work through the hub from start to finish. The second shows
 the medical device pack as a whole. The other six each go into one module. Every video is recorded on a real
-Practice Hub running the script's pack (the medical device pack, Ironbound's overlay on it for the wiki, or
+Nova running the script's pack (the medical device pack, Ironbound's overlay on it for the wiki, or
 Tidewater's CRM overlay on the accounting office pack), in its own scratch database, and is driven in a browser. The narration
 is paced to what is on screen, and callouts are drawn on the page during the recording only.
 
@@ -20,7 +20,7 @@ and person in them is made up.
 
 | # | Video | Script | Length | Where agents come in |
 |---|---|---|---|---|
-| 1 | Practice Hub: one piece of work, start to finish | scripts/overview.md | 188 s | the workflow marks the steps an agent may do (2); the complaint agent reads and sorts (4); its sponsor is told (5); the agent drafts the reports and lists what it doesn't know (7) |
+| 1 | Nova: one piece of work, start to finish | scripts/overview.md | 188 s | the workflow marks the steps an agent may do (2); the complaint agent reads and sorts (4); its sponsor is told (5); the agent drafts the reports and lists what it doesn't know (7) |
 | 2 | A quality system for medical devices, on one platform | scripts/medical-device.md | 121 s | the complaint agent reads (3); it drafts and lists what it doesn't know (4); who decides what (6) |
 | 3 | Design inputs you can trace (PLM) | scripts/plm.md | 112 s | none, on purpose: scene 1 says so ("No step here is open to an agent") |
 | 4 | One module, three levels (inventory) | scripts/inventory.md | 118 s | the complaint agent triaged the complaint that puts a lot on hold (4); scene 2 says the supplier work is people's |
@@ -53,7 +53,7 @@ closed:
 9. **One core, packs and modules.** The pack says what kind of business this is, and modules add the parts it needs.
 10. **Cards.** The pack is written to ISO 13485 and 21 CFR 820 (not regulatory advice), and the same core runs an
     accounting office.
-11. **Close.** "Practice Hub" / "Agents prepare. People decide.", with a blank line kept for the call to action.
+11. **Close.** "Nova" / "Agents prepare. People decide.", with a blank line kept for the call to action.
 
 ## 2. Medical device pack
 
