@@ -457,6 +457,8 @@ class Chat:
         out += [{k: t[k] for k in ("name", "description", "schema")} for t in offer.web.values()]
         for ext in CHAT_EXTENSIONS:
             out.extend(ext.tools(self, offer))
+        if self.hub.is_document_agent(offer.agent):  # it answers from its documents: no record to look up
+            out = [t for t in out if t["name"] in sources.NAMES]
         return out
 
     def call(self, person: dict, agent: dict, offer: Offer, cid: str, call: dict, cause: int) -> dict:
