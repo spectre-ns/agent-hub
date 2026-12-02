@@ -40,7 +40,7 @@ class WorkPanel:
         from ..engine import refs_in
         viewer = Viewer(self.hub, me)
         out = []
-        for run in self.hub.engine.runs(mentions=ref, status="running", limit=200):
+        for run in self.hub.engine.runs(mentions=ref, status="running", limit=200, member=me):
             if ref not in (run.get("record"), run.get("subject")) \
                     and ref not in refs_in((run.get("ctx") or {}).get("input")):
                 continue

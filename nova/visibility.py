@@ -316,6 +316,12 @@ class Viewer:
         self._withheld_subject: str | None = None
         self._withheld_ref: str | None = None
         self._run_record: dict[str, str | None] = {}
+        self._reach = None  # one Reach for this page's worth of events
+
+    def reach(self):
+        if self._reach is None:
+            self._reach = self.hub.reach(self.me)
+        return self._reach
 
     def reads(self, dc: str) -> bool:
         if dc not in self._reads:
@@ -550,9 +556,39 @@ class Viewer:
 
     ACCESS_EVENTS = frozenset({"record.viewed", "records.exported", "records.listed", "access.reported"})
 
+    # keys of an event's data that name a record, besides the event's own subject
+    EVENT_REF_KEYS = ("subject", "ref", "record", "child", "parent")
+
+    def event_refs(self, ev: dict) -> list[str]:
+        """The records an event is about: its subject, the records its data names, and its run's record."""
+        data = ev.get("data") or {}
+        refs = [v for v in (ev.get("subject"), *(data.get(k) for k in self.EVENT_REF_KEYS))
+                if isinstance(v, str) and "/" in v and ":" not in v.split("/", 1)[0]]
+        rid = ev.get("run_id")
+        if rid:
+            if rid not in self._run_record:
+                try:
+                    self._run_record[rid] = self.hub.engine.run(rid).get("record")
+                except Exception:  # noqa: BLE001
+                    self._run_record[rid] = None
+            if self._run_record[rid]:
+                refs.append(self._run_record[rid])
+        return refs
+
+    def in_reach(self, ev: dict) -> bool:
+        """Whether none of the records the event is about is out of the member's reach under scopes (an event
+        about a record they cannot reach is not shown at all: its subject, who and when are the record's)."""
+        reach = self.reach()
+        if reach.sees_all:
+            return True
+        return not any(reach.keeps_from(ref) for ref in self.event_refs(ev))
+
     def events(self, evs: list[dict]) -> list[dict]:
         """What the member may see of these events. Who opened which file is itself personal health information:
-        only a policy owner (the privacy officer) sees views and access reports, wherever events are listed."""
+        only a policy owner (the privacy officer) sees views and access reports, wherever events are listed. An
+        event about a record out of the member's reach (a scope they are not in) is left out, not stubbed; the
+        policy owner, who audits the whole track, is shown them all (their content is withheld all the same)."""
         if self._owner is None:
             self._owner = bool(self.me) and self.hub.is_policy_owner(self.me)
-        return [self.event(e) for e in evs if self._owner or e["action"] not in self.ACCESS_EVENTS]
+        return [self.event(e) for e in evs
+                if self._owner or (e["action"] not in self.ACCESS_EVENTS and self.in_reach(e))]
