@@ -179,7 +179,7 @@ class SourceError(ValueError):
 
 
 def parse_source(raw) -> dict:
-    """One source, as the form or a caller gives it (``record:WikiPage/ab12``, or ``{"kind", "ref"}``), as
+    """One source, as the form or a caller gives it (``record:Type/ab12``, or ``{"kind", "ref"}``), as
     ``{"kind", "ref"}`` or ``{"kind": "type", "type"}``."""
     if isinstance(raw, str):
         kind, _, rest = raw.strip().partition(":")
@@ -191,7 +191,7 @@ def parse_source(raw) -> dict:
     if kind == "type":
         t = str(raw.get("type") or "").strip()
         if not re.fullmatch(r"[A-Z][A-Za-z0-9]*", t):
-            raise SourceError("type: names a record type, like WikiPage")
+            raise SourceError("type: names a record type, as type:Name")
         return {"kind": "type", "type": t}
     ref = str(raw.get("ref") or "").strip()
     if not re.fullmatch(r"[A-Z][A-Za-z0-9]*/[A-Za-z0-9_.-]+", ref):

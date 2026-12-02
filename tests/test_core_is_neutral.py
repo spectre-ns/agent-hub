@@ -252,7 +252,8 @@ def _urls(pattern: str, ids: dict, subjects: list[dict]) -> list[str]:
     runs = pattern.startswith(("/runs", "/api/runs"))
     pick = {"iid": ids["items"], "wid": ["yard-job"], "vid": ["yard-board"], "seq": [str(ids["seq"])],
             "mid": ["una", "bo", "yard-agent"],
-            "field": ["what"], "key": [ids["key"]], "blob": ["0" * 64], "did": ["yard-board"]}
+            "field": ["what"], "key": [ids["key"]], "blob": ["0" * 64], "did": ["yard-board"],
+            "aid": ["docs-nobody"]}  # no agent answers from documents here: each page says so
     variants = [{}]
     if "rtype" in groups:
         variants = [{"rtype": t, "rid": ids[t]} for t in ("Holder", "Job", "Haulout", "Vessel", "Survey")]
