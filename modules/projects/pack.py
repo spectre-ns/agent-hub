@@ -197,6 +197,30 @@ def assistant_can(engine, run, step, params, actor):
     return {"can": _agent_can(engine.hub, str(params.get("skill") or ""))}
 
 
+def found_project(engine, run, step, params, actor):
+    """A new project: whoever made it is a member (a person or an agent, not Nova's own automation), its lead is a member,
+    and it is private unless it said otherwise. A lead or a member it already names is kept, only added to."""
+    hub = engine.hub
+    ref = run["record"]
+    rec = hub.records.read(*ref.split("/", 1))
+    if rec is None:
+        return {"added": []}
+    members = [str(m).removeprefix("member:") for m in rec.get("members") or []]
+    maker = str(run.get("started_by") or "")
+    row = hub.db.members.get(maker) if maker else None
+    lead = str(rec.get("lead") or "").removeprefix("member:")
+    joining = [m for m in (maker if row and row.get("kind") in ("person", "agent") else "", lead)
+               if m and m not in members]
+    change = {}
+    if joining:
+        change["members"] = members + list(dict.fromkeys(joining))
+    if rec.get("private") is None:
+        change["private"] = True
+    if change:
+        hub.update_record(actor, ref, change, run_id=run["id"])
+    return {"added": joining}
+
+
 def close_sprint(engine, run, step, params, actor):
     """The sprint's unfinished issues go to the sprint chosen (``carry_to``: a planned sprint of the project), or back to
     the backlog; the issues done or won't do stay with the sprint, which is what its summary and its velocity count."""
@@ -377,7 +401,8 @@ def sprint_summary(engine, run, step, params, actor):
 
 ACTIONS = {"projects.triage-wanted": triage_wanted, "projects.draft-breakdown": draft_breakdown,
            "projects.release-notes": release_notes, "projects.sprint-summary": sprint_summary,
-           "projects.assistant-can": assistant_can, "projects.close-sprint": close_sprint}
+           "projects.assistant-can": assistant_can, "projects.close-sprint": close_sprint,
+           "projects.found": found_project}
 CHECKS = {"projects.one-active-sprint": check_one_active_sprint}
 WRITES = {"projects.release-notes": release_move_writes}
 
@@ -600,7 +625,9 @@ def _count_open_work_from_now(hub) -> None:
 
 def demo(hub) -> None:
     """Demo only: every person is a project member and the policy owners lead projects. Two projects, Website refresh
-    (WEB) on the simple workflow and Operations (OPS) on the one with a review, with their components, and issues at
+    (WEB) on the simple workflow, open to everyone who may read projects, and Operations (OPS) on the one with a review,
+    private to three members (its lead, a second person and the project assistant agent: everyone else sees only WEB),
+    with their components, and issues at
     every state: raised with nobody to do them yet, assigned, in progress, in review, done, closed as won't do, one
     past its due date, an epic with stories and a subtask under it. WEB has a release that went out and one still to.
     It is back-dated (``hub.as_of``): the work began three weeks ago, and its sprints have the history, and the points, of a
@@ -623,6 +650,9 @@ def demo(hub) -> None:
         return next((p for p in (ids[(n + k) % len(ids)] for k in range(len(ids))) if p not in kept), None)
 
     boss, other = owners[0]["id"], owners[-1]["id"]
+    mate = else_than(1, other, boss)  # the one other person in OPS, who reviews its lead's work and is reviewed by them
+    p0, p1 = other, mate or other     # (none when there is only one person: nothing is then sent for review)
+    ops_members = list(dict.fromkeys([other, boss, *([mate] if mate else []), "projects-assistant"]))
     for mid, row in (("projects-assistant", {"name": "Project assistant", "roles": ["project-assistant"],
                                              "profile": {"max_risk": "low", "skills": [
                                                  "projects-triage", "projects-breakdown", "projects-release-notes",
@@ -671,21 +701,24 @@ def demo(hub) -> None:
     # issues move on over the days after, so the sprint's burndown and the cumulative flow have a past to draw
     with at(22, "09:00"):
         web = make("Project", {"name": "Website refresh", "code": "WEB", "lead": boss, "workflow": "projects-simple",
-                               "starts": earlier(40), "ends": later(60), "status": "active",
+                               "starts": earlier(40), "ends": later(60), "status": "active", "private": False,
+                               "members": list(dict.fromkeys([boss, who(0), who(1), who(2), who(3)])),
                                "description": "Rebuild the public website: a faster checkout and tidier content."})
         ops = make("Project", {"name": "Operations", "code": "OPS", "lead": other, "workflow": "projects-review",
-                               "starts": earlier(20), "ends": later(90), "status": "active",
-                               "description": "The office's own improvements. Each piece of work is reviewed by "
-                                              "someone other than whoever did it."})
+                               "starts": earlier(20), "ends": later(90), "status": "active", "private": True,
+                               "members": ops_members,
+                               "description": "The office's own improvements, seen only by its members. Each piece of "
+                                              "work is reviewed by someone other than whoever did it."})
         checkout = make("Component", {"project": ref(web), "name": "Checkout", "lead": who(1)})
         content = make("Component", {"project": ref(web), "name": "Content", "lead": who(2)})
-        supplies = make("Component", {"project": ref(ops), "name": "Supplies", "lead": who(2)})
+        supplies = make("Component", {"project": ref(ops), "name": "Supplies", "lead": p1})
         first = make("Release", {"project": ref(web), "name": "1.0", "on": earlier(14)})
         second = make("Release", {"project": ref(web), "name": "2.0", "on": later(30)})
         spring = make("Release", {"project": ref(ops), "name": "Spring", "on": later(45)})
 
         def issue(kind, project, title, **kw):
-            return make(kind, {"title": title, "project": ref(project), "reporter": who(0), **kw})
+            return make(kind, {"title": title, "project": ref(project), "reporter": p0 if project == ops else who(0),
+                               **kw})
 
         # Website refresh (simple): an epic with stories under it, a bug past its due date, work done and work dropped
         epic = issue("Epic", web, "New checkout", priority="high", starts=earlier(30), due=later(30),
@@ -778,11 +811,11 @@ def demo(hub) -> None:
                          description="Move the office to the new floor. Order and fit the shelving. Update the signs "
                                      "and the address on the website.")
         shelving = issue("ProjectTask", ops, "Order new shelving", component=ref(supplies), release=ref(spring),
-                         assignee=who(2), estimate="6.50", points=3)
-        sensor = issue("Bug", ops, "Door sensor stopped logging", priority="high", assignee=who(1), points=2)
+                         assignee=p1, estimate="6.50", points=3)
+        sensor = issue("Bug", ops, "Door sensor stopped logging", priority="high", assignee=p0, points=2)
         switch = issue("Story", ops, "Switch to the new supplier", priority="medium", component=ref(supplies),
-                       assignee=who(0), points=5)
-        issue("ProjectTask", ops, "Draft the move checklist", priority="medium", due=later(20), assignee=who(2))
+                       assignee=p1, points=5)
+        issue("ProjectTask", ops, "Draft the move checklist", priority="medium", due=later(20), assignee=p0)
         ops_sprint = make("Sprint", {"project": ref(ops), "name": "Sprint 1",
                                      "goal": "Order the shelving and fix the sensor.",
                                      "starts": earlier(5), "ends": later(9)})
@@ -795,23 +828,22 @@ def demo(hub) -> None:
         step(bug, "started", assignee=who(2))
     with at(4):
         step(shipping, "started", assignee=who(2))
-        step(shelving, "started", assignee=who(2))
-        step(sensor, "started", assignee=who(1))
-        step(switch, "started", assignee=who(0))
+        step(shelving, "started", assignee=p1)
+        step(sensor, "started", assignee=p0)
+        step(switch, "started", assignee=p1)
     with at(4, "15:00"):
         step(badge, "finished", note="The badge counts what is in the cart.")
     with at(3):
         step(agent_task, "started", assignee="projects-agent")
     with at(3, "14:00"):
-        if else_than(0, who(1)) and else_than(0, who(0)):  # a review needs a second person
-            step(sensor, "finished", review_by=else_than(0, who(1)), note="Replaced the battery; it logged again.")
-            step(switch, "finished", review_by=else_than(1, who(0)),
-                 note="New account opened and the standing order moved.")
+        if p0 != p1:  # a review needs a second person
+            step(sensor, "finished", review_by=p1, note="Replaced the battery; it logged again.")
+            step(switch, "finished", review_by=p0, note="New account opened and the standing order moved.")
     with at(3, "16:00"):
         make("WorkLog", {"issue": ref(guest), "hours": "3.50", "on": earlier(3), "who": who(1),
                          "note": "Sketched the flow"})
     with at(2, "11:00"):
-        if else_than(0, who(1)) and else_than(0, who(0)):
+        if p0 != p1:
             step(switch, "approved", comment="Checked the first delivery against the order.")
     with at(2, "15:00"):
         step(shipping, "finished", note="The new rates are on the page.")

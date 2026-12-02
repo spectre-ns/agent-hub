@@ -776,6 +776,9 @@ class CatalogMixin:
             if f["type"] == "member" and [r for r in f.get("roles") or [] if r not in roles]:
                 problems.append(f"field {f['name']}: there is no role "
                                 f"{', '.join(repr(r) for r in f['roles'] if r not in roles)}")
+            if [r for r in (f.get("change_by") or {}).get("roles", []) if r not in roles]:
+                problems.append(f"field {f['name']}: change_by: there is no role "
+                                f"{', '.join(repr(r) for r in f['change_by']['roles'] if r not in roles)}")
             name = f.get("choices_from")
             if name and self.pack and name not in self.pack.providers:
                 problems.append(f"field {f['name']}: choices_from: there is no provider {name!r} (a pack's pack.py "

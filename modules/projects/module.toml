@@ -46,12 +46,24 @@
 # 8: Release notes stay true. Moving a release to released composes the kept notes' sections again from the issues as they
 #  are then (a line's wording is kept, a done issue's line is its title); a release's notes are not written twice at once;
 #  the draft the lead reads is the composed notes.
+# 9: Who sees what. A project lists its members (people and agents) and a lead who is one of them; a private project, and
+#  every issue, component, release and sprint in it, is seen only by its members and by project admins. Whoever makes a
+#  project is a member of it (and its lead, unless they name another); only the lead or a project admin changes the
+#  members. A project made before this stays open to everyone who may read projects until someone makes it private.
 [module]
-requires_core = "1.4"
+requires_core = "1.5"
 id = "projects"
 name = "Projects"
-version = "8"
-changes = """A sprint's summary is composed by Nova: what was done, dropped (Won't do) and carried over, each issue by key and
+version = "9"
+changes = """Who sees what: a project lists its members, people and agents, and a lead who is one of them. A private
+project, with every issue, component, release and sprint in it, is seen only by its members and by project admins (a new
+role that sees every project). Whoever makes a project is a member of it, and its lead unless they name another, and a new
+project is private unless it says otherwise. Only the project's lead or a project admin changes who is a member. A
+project made before this one has no members and is not private, so nothing is hidden when this version is approved: make
+a project private, and list who is in it, when it should be. Reading and writing still need the same roles as before;
+being a member decides which projects they apply to, and grants nothing by itself.
+
+A sprint's summary is composed by Nova: what was done, dropped (Won't do) and carried over, each issue by key and
 title, from the issues' own states, with the agent's two or three sentences on how the sprint went above them.
 
 An agent that does an issue's work finishes it only with what it wrote, kept on the issue; work that needs a change
@@ -80,6 +92,11 @@ shortcuts = ["Project", "Sprint", "Epic", "Story", "Bug", "ProjectTask", "Releas
 id = "project-lead"
 name = "Project lead"
 description = "Keeps projects, components and releases, and signs a release once nothing in it is open. Also works issues when the person holds project-member too."
+
+[[roles]]
+id = "project-admin"
+name = "Project admin"
+description = "Sees every project, private or not, with its issues, and changes who is a member of any project. Grants nothing else: reading and writing issues still need project-member or project-lead. An agent that must read every project (one that triages across them) may hold it; give it to few."
 
 [[roles]]
 id = "project-member"
@@ -111,6 +128,10 @@ write = ["project-work"]
 [grants.project-lead]
 read = ["projects", "project-work"]
 write = ["projects", "project-work"]
+
+[grants.project-admin]   # reads every project, and changes who is in it; the project's own work is project-member's
+read = ["projects", "project-work"]
+write = ["projects"]
 
 [grants.project-assistant]   # reads what it suggests from; holds no write, so an agent with it changes no record
 read = ["projects", "project-work"]
