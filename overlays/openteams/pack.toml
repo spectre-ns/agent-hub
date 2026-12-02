@@ -207,6 +207,6 @@ id = "projects-researcher"
 kind = "agent"
 name = "Project researcher"
 title = "Researches on the web"
-sponsor = "daniel"
+sponsor = "jacob"   # a sponsor reaches as far as the agent does: the client directory and relationships are jacob's too
 roles = ["projects-researcher"]
 profile = { model = "ollama/qwen3.5:4b", max_risk = "low", skills = ["projects-researcher"] }

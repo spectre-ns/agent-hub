@@ -14,6 +14,11 @@ keeps from the person is refused before it is made; a write sets only fields bot
 redacted for the person as well, and a search hit the person would not find is dropped. The model sees only what
 both may see.
 
+An agent the pack gives internet access (``nova/web_access.py``, a web agent) is given the read tools and, only when the
+server allows it too, ``web_search``, ``web_fetch`` and the tools of the outside MCP servers approved for it; never a
+write. What those bring back is framed as untrusted, and each call is on the track (``agent.internet``). No other agent
+is given an internet tool.
+
 A chat is its person's: nobody else reads it. It keeps which records it used (``resources``: listed, read, created,
 updated, moved or started), and the track has each step: ``chat.started`` and ``chat.asked`` (the person), each tool
 as ``mcp.called`` with how ``chat``, caused by the question it answers, and ``chat.answered`` or ``chat.failed`` (the

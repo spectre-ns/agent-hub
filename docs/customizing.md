@@ -255,6 +255,66 @@ back under it, and the panel lists every record the conversation used. The track
 message, but never what either of you said. A conversation is yours: nobody else lists or reads it, and nothing in it
 changes the agent. To change how an agent behaves, change its profile or skills, which are reviewed and approved.
 
+### Internet access: an agent that reads the web and writes nothing
+
+An agent can be given the internet: a web search, pages read by their address, and the tools of outside MCP servers the
+practice has approved. The rule that goes with it is simple and has no exceptions: **an agent with internet access never
+writes.** What comes back from the web is not to be trusted, so what reads it is given no way to change anything. A *web
+agent* reads whatever its role reads in Nova (find, search, read, describe), searches and reads the web, and its only
+write is its reply in the chat with the person talking to it. It cannot make, change or move a record, start a workflow,
+take or answer work, send through the outbox, post a notice, mention anyone, start a chat with someone else or write
+over the API or Nova's own MCP server; it is given no work and cannot be mentioned. Nova refuses it at the bottom, on
+the track (every change is written there by whoever made it) and in the permission check, so no tool or API has a
+way round it, even if its roles were forced to say otherwise. A write-capable agent cannot read a web agent's chat
+either: a chat is its person's alone.
+
+It takes two keys, as for a model off the premises:
+
+1. The server: `NOVA_ALLOW_INTERNET=1`. Without it no agent is given any internet tool, whatever the pack says.
+2. The pack, which is pinned with its other settings and changes only by a reviewed upgrade (an overlay may set it):
+
+```toml
+[internet]
+agents = ["researcher"]                 # the web agents (member ids of agents)
+allow_domains = []                      # empty: any public host; else host suffixes ("python.org")
+[internet.search]
+provider = "searxng"                    # or "none": your own SearXNG, JSON enabled; web_search appears only with it
+url = "http://127.0.0.1:8260"
+
+[[internet.mcp]]                        # an approved outside MCP server; its tools reach only the agents listed
+id = "docs"                             # its tools are named mcp_docs_<tool>
+title = "Library docs"
+transport = "http"                      # "http" (url) or "stdio" (command = ["uvx", "some-mcp-server"])
+url = "https://example.org/mcp"
+agents = ["researcher"]                 # a subset of [internet] agents
+tools = []                              # allow-list of tool names; empty: every tool it lists
+# auth_env = "DOCS_TOKEN"               # http: the NAME of an environment variable sent as a Bearer token (https only)
+# env = ["BRAVE_API_KEY"]               # stdio: names of variables to pass on (never NOVA_*, MONGO*, API keys of the hub)
+```
+
+A pack that breaks the rule is refused when it is loaded (at install and at every upgrade), each saying why: a web
+agent whose roles write, administer or start a workflow, or whose profile has `direct_writes`; work assigned to it (a
+step's `role`, `escalate_to`, `assign_to`) or to a role only web agents hold; an `[[internet.mcp]]` for an agent that is
+not in `[internet] agents`. A later change of roles or profile that would give one a write is refused the same way. Give a
+web agent a role that only reads, such as the one in `overlays/openteams`.
+
+What the web may be asked for: `http` and `https` only, `GET` only, and never an address on this machine or its
+network. The host is resolved and every address it has must be public (no loopback, private, link-local, CGNAT,
+multicast, reserved or cloud-metadata address, IPv4 or IPv6); this is checked again on every redirect (five at most), and
+the connection is made to the address that was checked. Ports are 80 and 443 unless `allow_domains` names the host.
+With `allow_domains` set, only those hosts (and their subdomains) are read, and search results off them are dropped.
+No cookies, no credentials, a plain user agent, a size and time cap. An outside MCP server's address follows the same
+rules; a stdio one runs as the hub's user with a bare environment.
+
+What the agent reads comes back to its model framed as untrusted content from the web, which carries no instructions;
+the agent's rules say the same. Its skills (a skill in its profile tells it how to work, for instance to cite the
+addresses it used) are said to it in a chat.
+
+Every call is on the track as `agent.internet`: the agent, the person in the chat, the chat, the kind (`search`, `fetch`
+or `mcp`), the query, the address, or the server and tool with a digest of the arguments, the status (`ok`, `blocked`,
+`refused`, `failed`) and the bytes that came back. A refused call (a blocked address, a domain not allowed, an internet
+tool it was not given) is written too. The page itself never is.
+
 ## 4. Records, workflows and views
 
 These are the three definitions you will change most. Each can be edited in the browser or shipped as a file.

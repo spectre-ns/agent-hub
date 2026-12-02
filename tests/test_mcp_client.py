@@ -214,10 +214,10 @@ def alive(pid):
 
 def test_a_local_server_is_refused_by_default(http):
     f = http()
-    with pytest.raises(mc.McpError, match="not a public address"):
+    with pytest.raises(mc.McpError, match="is a loopback address"):
         mc.list_tools(srv(f))
     assert f.log == []  # nothing was sent
-    with pytest.raises(mc.McpError, match="not a public address"):
+    with pytest.raises(mc.McpError, match="is a loopback address"):
         mc.call_tool(srv(f), "echo", {})
     assert f.log == []
 
@@ -226,7 +226,7 @@ def test_config_cannot_open_the_override(http):
     f = http()
     s = srv(f, allow_loopback=True, allow_private=True, allow_local=True, allow_domains=["127.0.0.1"], test=True,
             _allow_for_tests=True)
-    with pytest.raises(mc.McpError, match="not a public address"):
+    with pytest.raises(mc.McpError, match="is a loopback address"):
         mc.list_tools(s)
     assert f.log == [] and not mc._TEST_ALLOW
 
@@ -235,10 +235,10 @@ def test_the_override_is_scoped_and_only_for_the_one_address(http):
     f, g = http(), http()
     with mc._allow_for_tests(f.netloc):
         assert [t["name"] for t in mc.list_tools(srv(f))] == ALL_NAMES
-        with pytest.raises(mc.McpError, match="not a public address"):
+        with pytest.raises(mc.McpError, match="is a loopback address"):
             mc.list_tools(srv(g))
     assert not mc._TEST_ALLOW
-    with pytest.raises(mc.McpError, match="not a public address"):
+    with pytest.raises(mc.McpError, match="is a loopback address"):
         mc.list_tools(srv(f))
 
 
@@ -276,7 +276,7 @@ def test_one_private_answer_among_public_ones_refuses(monkeypatch):
 def test_allow_domains_is_honoured_when_given(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", lambda h, p, *a, **k: [(2, 1, 6, "", ("93.184.216.34", p))])
     assert mc._check_url("https://a.docs.example.org/", {"allow_domains": ["example.org"]})
-    with pytest.raises(mc.McpError, match="not an allowed domain"):
+    with pytest.raises(mc.McpError, match="not one of the allowed domains"):
         mc._check_url("https://evilexample.org/", {"allow_domains": ["example.org"]})
 
 

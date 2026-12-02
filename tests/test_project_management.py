@@ -102,14 +102,23 @@ def test_the_overlay_is_the_pack_with_the_modules_its_company_runs_and_its_own_n
     assert [m.id for m in p.modules] == ["projects", "wiki", "dms", "crm"]
     assert p.id == BASE and p.version == base.version  # the base's: an upgrade of it is what ships new versions
     assert p.practice["name"] == "OpenTeams" and p.practice["timezone"] == "America/Toronto"
-    assert p.practice["escalation_role"] == "director" and p.roles == base.roles and p.grants == base.grants
+    # the base's roles and grants, written again in the overlay with the one more: the web agent's read-only role
+    assert p.practice["escalation_role"] == "director"
+    assert p.roles[:len(base.roles)] == base.roles and [r["id"] for r in p.roles[len(base.roles):]] == [
+        "projects-researcher"]
+    assert {k: v for k, v in p.grants.items() if k != "projects-researcher"} == base.grants
+    assert not p.grants["projects-researcher"].get("write") and p.internet["agents"] == ["projects-researcher"]
     # its people replace the base's whole: two directors who are policy owners, one owner, every agent sponsored
     people = [m for m in p.members if m.get("kind", "person") == "person"]
     assert sum(1 for m in people if "director" in m["roles"]) == 2 and sum(1 for m in p.members if m.get("owner")) == 1
     agents = [m for m in p.members if m.get("kind") == "agent"]
-    assert sorted(a["id"] for a in agents) == ["projects-agent", "projects-assistant"]
-    assert all(a["sponsor"] in {m["id"] for m in people} and "model" not in a["profile"] for a in agents)  # default model
-    assert only_project_roles(agents)
+    assert sorted(a["id"] for a in agents) == ["projects-agent", "projects-assistant", "projects-researcher"]
+    # the projects module's two are on the default model; the researcher, the one with internet access, names a local one
+    works = [a for a in agents if a["id"] != "projects-researcher"]
+    assert all(a["sponsor"] in {m["id"] for m in people} for a in agents)
+    assert all("model" not in a["profile"] for a in works) and only_project_roles(works)
+    (web,) = [a for a in agents if a["id"] == "projects-researcher"]
+    assert web["profile"]["model"] == "ollama/qwen3.5:4b" and web["roles"] == ["projects-researcher"]
     assert len({m["id"] for m in p.members}) == len(p.members)
     assert not (ROOT / "overlays" / OVERLAY / "pack.py").exists()  # an overlay brings no code
 

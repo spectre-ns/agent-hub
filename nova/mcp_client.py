@@ -108,12 +108,16 @@ _TEST_ALLOW: set[str] = set()
 def _allow_for_tests(*netlocs: str):
     """TESTS ONLY: let ``host:port`` (a local fake server) through the address rules. Nothing in the hub, the pack or a
     server table reaches this: it is a Python function, not a setting."""
+    from . import internet
     added = [n for n in netlocs if n not in _TEST_ALLOW]
     _TEST_ALLOW.update(added)
+    saved = internet._TEST_REACHABLE  # the one address rule is internet's: its own test hook is set with this one
+    internet._TEST_REACHABLE = saved | {(n.rsplit(":", 1)[0], int(n.rsplit(":", 1)[1])) for n in netlocs}
     try:
         yield
     finally:
         _TEST_ALLOW.difference_update(added)
+        internet._TEST_REACHABLE = saved
 
 
 def _public(addr: str) -> bool:
@@ -130,37 +134,20 @@ def _public(addr: str) -> bool:
 
 
 def _check_url(url: str, cfg: dict | None = None) -> tuple[str, list[str]]:
-    """The address rules for an HTTP MCP server: ``(host, addresses)`` or ``_Blocked``. Same shape as
-    ``internet.check_url(url, cfg)``; ``cfg`` may carry ``allow_domains`` (host suffixes)."""
+    """The address rules for an HTTP MCP server: ``(host, addresses)`` or ``_Blocked``. There is one implementation of
+    them, ``internet.check_url`` (the web agent's page fetch uses it too). The url is the pack's, reviewed, not a
+    model's, so its port is the pack's choice (``allow_domains`` names its host, which waives only the port rule);
+    ``cfg``'s ``allow_domains`` still limit which hosts."""
+    from . import internet
+    host = (urllib.parse.urlsplit(url).hostname or "").rstrip(".").lower()
+    cfg = dict(cfg or {})
+    allow = [d for d in cfg.get("allow_domains") or []]
     try:
-        parts = urllib.parse.urlsplit(url)
-        port = parts.port
+        return internet.check_url(url, {**cfg, "allow_domains": allow or [host]} if host else cfg)
+    except internet.InternetError as exc:
+        raise _Blocked(str(exc)) from None
     except ValueError:
         raise _Blocked("not a usable URL") from None
-    if parts.scheme not in ("http", "https"):
-        raise _Blocked(f"scheme {parts.scheme!r} is not allowed (http and https only)")
-    host = (parts.hostname or "").rstrip(".").lower()
-    if not host:
-        raise _Blocked("no host in the URL")
-    if parts.username or parts.password:
-        raise _Blocked("credentials in a URL are not allowed")
-    allow = [d.lower().lstrip(".") for d in ((cfg or {}).get("allow_domains") or [])]
-    if allow and not any(host == d or host.endswith("." + d) for d in allow):
-        raise _Blocked(f"host {host} is not an allowed domain")
-    port = port or (443 if parts.scheme == "https" else 80)
-    try:
-        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except OSError as exc:
-        raise _Blocked(f"cannot resolve {host}: {exc}") from None
-    addrs = list(dict.fromkeys(i[4][0] for i in infos))
-    if not addrs:
-        raise _Blocked(f"cannot resolve {host}")
-    if f"{host}:{port}" in _TEST_ALLOW:
-        return host, addrs
-    for a in addrs:
-        if not _public(a):
-            raise _Blocked(f"{host} resolves to {a}, not a public address")
-    return host, addrs
 
 
 # ------------------------------------------------------------------------------------------------ helpers
