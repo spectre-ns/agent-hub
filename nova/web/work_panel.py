@@ -240,7 +240,8 @@ class WorkPanel:
     def _family_link(self, ref: str, rec: dict | None = None) -> str:
         """A link to a parent or sub-record this member was checked for already, named by its title."""
         rec = rec if rec is not None else self.hub.records.read(*ref.split("/", 1))
-        return f'<a href="{e(self.record_href(ref))}">{e(self.hub.short_title(rec) if rec else ref)}</a>'
+        name = self.hub.short_title(rec) if rec else ref
+        return f'{self.key_tag_of(rec, name)}<a href="{e(self.record_href(ref))}">{e(name)}</a>'
 
     def _holder(self, item: dict) -> str:
         """Who holds a piece of work, in words: the member who took it or it was given to, else its role."""

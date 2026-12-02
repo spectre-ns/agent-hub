@@ -221,6 +221,13 @@ With `scope`, each record the scope names has a series of its own: an account's 
 on, and so are another account's. A numbered record keeps its scope. A number is then unique only within its scope,
 so it does not find a record alone; the record's key does.
 
+### What a tree's page offers to add
+
+A record of a tree type (one with a `parent`) lists what is under it, with an "Add a ... under this one" button for each
+kind that may sit there, in a row under the heading. They come in the order of `adds`, a list of type ids the type puts
+first (`adds = ["Page", "Procedure", "Note"]`); a kind it does not name follows, by label. Without `adds`, all
+follow by label. A name that is no kind of the tree is skipped.
+
 ### Following a record
 
 A person follows a record with the Follow button on its page (and stops with Unfollow), and whoever comments on a

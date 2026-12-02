@@ -4,4 +4,5 @@ id = "ProjectTask"
 extends = "Issue"
 label = "Task"
 plural = "Tasks"
+adds = ["Subtask", "Bug"]   # the kinds its page offers to add under it, usual first
 summary = "A piece of work that is neither a story nor a bug."
