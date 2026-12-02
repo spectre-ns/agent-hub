@@ -428,7 +428,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         found = self.hub.find_key(req["me"], key)
         if not found:
             raise NotFound(f"nothing you may open has the key {key.upper()}")
-        more = urllib.parse.urlencode(req["query"])
+        more = urllib.parse.urlencode(req.get("query") or {})
         raise Redirect(self._key_href(found) + (f"?{more}" if more else ""))
 
     def api_key(self, req, key):

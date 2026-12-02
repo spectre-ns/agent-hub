@@ -12765,7 +12765,9 @@ def test_a_type_whose_check_only_a_workflow_meets_is_offered_to_nobody_by_hand(h
     and does not hold without them refuses every record made by hand, so only a workflow makes one
     (``schema.made_only_by_workflow``). Nothing offers anyone New for it (``Hub.may_create``): not its list's Create,
     not New on the page of the record it names, not Create's pick nor MCP's create tool; its create form says who makes
-    one instead of showing an empty form. A check that reads a field a person gives leaves New offered."""
+    one instead of showing an empty form. A check that reads a field a person gives leaves New offered (on the list, in Create's pick, in MCP; New under
+    "Linked here" on the page of the record it names is offered only through a reference field a person writes, which
+    Handout's workflow-written ``patient`` is not)."""
     from nova import mcp
     from nova.web.server import App
     src = '''id = "Handout"
@@ -12806,7 +12808,9 @@ message = "a handout names who it is for: the intake workflow makes it"
     assert hub.may_create(amara, "Handout")
     assert 'href="/records/Handout/new"' in app.page_records({"me": amara, "query": {}, "path": "/records/Handout"},
                                                              "Handout")
-    assert "New handout" in app.page_record({"me": amara, "query": {}, "path": f"/records/{pref}"}, "Patient", pat["id"])
+    # the Patient page offers New under "Linked here" only through a field a person writes (Handout's patient is the
+    # workflow's), so it stays without one: a New link pre-fills that field and a person could not write it
+    assert "New handout" not in app.page_record({"me": amara, "query": {}, "path": f"/records/{pref}"}, "Patient", pat["id"])
     assert "Create a handout" in app.page_record_new({"me": amara, "query": {}, "path": "/records/Handout/new"},
                                                      "Handout")
     assert "create_handout" in {t["name"] for sv in mcp.servers(hub) if not sv.get("unavailable")
