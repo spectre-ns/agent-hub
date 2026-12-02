@@ -255,6 +255,16 @@ back under it, and the panel lists every record the conversation used. The track
 message, but never what either of you said. A conversation is yours: nobody else lists or reads it, and nothing in it
 changes the agent. To change how an agent behaves, change its profile or skills, which are reviewed and approved.
 
+**The full window.** The panel has an "Open in full window" link, and the sidebar has **Chat**: the same conversations
+on a page of their own (`/chat`, and `/chat/<id>` for one, which can be bookmarked). Your conversations are on the
+left, grouped by agent and searchable; the conversation is in the middle, with the message box at the bottom (Enter
+sends, Shift and Enter start a new line); on the right, **Details** shows what the agent is, what it may do and which
+records the conversation used. Starting a new conversation lists the agents you may talk with, each marked by what it
+is for (configuration, documents, internet) with a line on what it does. Policy owners also see **New agent** on the
+left. An answer may carry more than words: a drafted change to the practice's setup is drawn as a card with its
+difference, and only you can **Propose** it, in your own name; the sources an answer used are listed under it. The
+panel and the page are drawn by one script, so both show the same.
+
 ### Internet access: an agent that reads the web and writes nothing
 
 An agent can be given the internet: a web search, pages read by their address, and the tools of outside MCP servers the
