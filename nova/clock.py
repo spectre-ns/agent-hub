@@ -16,6 +16,8 @@ A practice whose zone is unknown, or a machine without tz data, fails when the h
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -47,9 +49,36 @@ def local(t: datetime, tz: ZoneInfo) -> datetime:
     return t.astimezone(tz).replace(tzinfo=None) if t.tzinfo else t
 
 
+_BACK: ContextVar = ContextVar("clock_back", default=None)  # how far behind the real clock the code in a ``back_dated`` is
+
+
+def instant() -> datetime:
+    """Now as an aware UTC instant: the real clock, less what a ``back_dated`` in force sets it back."""
+    t = datetime.now(timezone.utc)
+    back = _BACK.get()
+    return t - back if back else t
+
+
+@contextmanager
+def back_dated(then: datetime):
+    """Within, the clock reads ``then`` (an aware instant, in the past) and goes on from there: what is written (a
+    version, a track event, a work item) is dated then, in the order it is written. For setting up demo data whose
+    history is real, and shows on the charts that read it; the track still chains and verifies."""
+    if then.tzinfo is None:
+        raise ValueError("back_dated: a time with its zone")
+    real = datetime.now(timezone.utc)
+    if then > real:
+        raise ValueError("back_dated: the clock is set back, not forward")
+    token = _BACK.set(real - then)
+    try:
+        yield
+    finally:
+        _BACK.reset(token)
+
+
 def now(tz: ZoneInfo) -> datetime:
     """The practice's wall time now, without an offset (as its calendar and records keep times)."""
-    return datetime.now(tz).replace(tzinfo=None)
+    return instant().astimezone(tz).replace(tzinfo=None)
 
 
 def utc(t: datetime, tz: ZoneInfo) -> datetime:

@@ -4,6 +4,7 @@ signed by the project lead, work logs, the daily due sweep and the demo. Issues 
 review; each project picks."""
 
 import os
+from datetime import timedelta
 from pathlib import Path
 
 import html
@@ -501,6 +502,42 @@ def test_the_demo_has_two_projects_on_different_workflows_issues_at_every_state_
     assert firm.read_record(lee, f"Project/{projects['WEB']['id']}")["triage"] is True
     assert firm.track.verify()["ok"]
     assert code.summarize({"resourceType": "Bug", "title": "Alpha", "status": "todo"}) == "Bug: Alpha (todo)"
+
+
+def test_the_demo_has_a_past_a_completed_sprint_and_one_part_way_that_the_reports_draw(firm):
+    """The demo is back-dated: Sprint 1 ran over past days and is completed, Sprint 2 is part-way through, so the
+    burndown, the velocity and the cumulative flow have days to draw, and the track still verifies."""
+    code = next(m for m in firm.pack.modules if m.id == "projects").module
+    code.demo(firm)
+    lee = firm.member("lee")
+    assert firm.track.verify()["ok"]
+    day = firm.engine.now().date()
+    r = firm.view("projects-sprint-report")
+
+    web = next(f"Project/{p['id']}" for p in firm.records.search("Project", limit=None) if p["code"] == "WEB")
+
+    def burndown(name):
+        ref = next(f"Sprint/{s['id']}" for s in firm.records.search("Sprint", limit=None)
+                   if s["name"] == name and schema.ref_of(s["project"]) == web)
+        ctx = viewmod.context(firm, lee, r, ref)
+        return next(w for w in viewmod.compute(firm, lee, r, ctx) if w["title"].startswith("Burndown"))
+    one, two = burndown("Sprint 1"), burndown("Sprint 2")
+    h = one["history"]
+    assert h["days"][0] == (day - timedelta(days=21)).isoformat() and h["days"][-1] == (day - timedelta(days=8)).isoformat()
+    left = h["series"][0]["values"]
+    assert left[0] == 13 and left[-1] == 0 and left == sorted(left, reverse=True) and len(set(left)) > 4
+    assert h["guide"]["values"][0] == 13 and h["guide"]["values"][-1] == 0  # from its scope down to zero
+    h2 = two["history"]
+    assert h2["guide"]["values"][0] == 13 and h2["guide"]["values"][-1] == 0
+    assert h2["series"][0]["values"][:h2["drawn"]][0] == 13 and h2["series"][0]["values"][h2["drawn"] - 1] == 8
+    assert two["measured"] == "8" and h2["measure"] == "Total of story points"  # the badge and the board's points left
+    # the velocity: the points of what was done in each sprint
+    velocity = next(w for w in viewmod.compute(firm, lee, firm.view("projects-reports")) if w["kind"] == "chart")
+    assert list(velocity["counts"].values()).count(9) == 1 and 5 in velocity["counts"].values()
+    assert velocity["measured"] == "19" and velocity["total"] == 7  # the badge: 9 + 5 + 5 points, of 7 issues
+    flow = next(w for w in viewmod.compute(firm, lee, firm.view("projects-reports")) if w["kind"] == "history")
+    done = next(s["values"] for s in flow["history"]["series"] if s["name"] == "Done")
+    assert done[-30 + 7] < done[-1] and len(set(done)) > 4  # issues finished over the days, not all on the last
 
 
 def test_the_dialog_that_starts_work_offers_the_projects_agent_and_in_review_s_never_does(firm):
@@ -1004,7 +1041,9 @@ def test_the_sprint_board_has_a_row_for_each_assignee_and_the_report_draws_its_b
     burn = next(w for w in viewmod.compute(firm, lee, r, ctx) if w["title"].startswith("Burndown"))
     assert burn["kind"] == "history" and burn["note"] is None
     assert burn["history"]["days"] == [day] and burn["history"]["series"][0]["values"] == [10]
-    assert burn["history"]["guide"]["values"] == [0.0]
+    assert burn["history"]["guide"]["values"] == [10.0]  # a one-day sprint: its scope, which was put in that day
+    assert burn["measured"] == "10" and burn["total"] == 3  # the badge counts points, not issues
+    assert burn["history"]["measure"] == "Total of story points"
     # a sprint with no dates says it needs them
     undated = sprint(firm, lee, web, "Undated")
     burn = next(w for w in viewmod.compute(firm, lee, r, viewmod.context(firm, lee, r, undated))
@@ -1013,6 +1052,22 @@ def test_the_sprint_board_has_a_row_for_each_assignee_and_the_report_draws_its_b
     reports = viewmod.compute(firm, lee, firm.view("projects-reports"))
     assert [w["title"] for w in reports] == ["Velocity: points done, by sprint",
                                              "Cumulative flow: issues by status, the last 30 days"]
+
+
+def test_the_velocity_of_a_completed_sprint_is_the_points_of_its_done_issues(firm):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web = project(firm, lee, "WEB")
+    one, two = sprint(firm, lee, web, "Sprint 1"), sprint(firm, lee, web, "Sprint 2")
+    a = issue(firm, lee, web, "Alpha", sprint={"reference": one}, assignee="kim", points=3)
+    b = issue(firm, lee, web, "Beta", sprint={"reference": one}, assignee="kim", points=2)
+    issue(firm, lee, web, "Gamma", sprint={"reference": one}, points=5)  # not finished: it goes on, and counts there
+    sprint_work(firm, lee, one, "start", "started")
+    for r in (a, b):
+        do(firm, kim, r, "begin", "started")
+        do(firm, kim, r, "work", "finished", note="Done")
+    sprint_work(firm, lee, one, "complete", "completed", carry_to=two)
+    velocity = next(w for w in viewmod.compute(firm, lee, firm.view("projects-reports")) if w["kind"] == "chart")
+    assert velocity["counts"] == {"Sprint 1": 5}  # 3 + 2: the points of the issues done in it, not Gamma's
 
 
 def test_a_sprint_that_is_completed_is_summarised_by_an_agent_when_there_is_one(firm):

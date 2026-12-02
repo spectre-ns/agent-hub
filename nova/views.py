@@ -152,7 +152,8 @@ record's versions (``nova/views_history.py``)::
     group_by = "status"            # optional: a band or line per value; with stack = true, piled up (cumulative flow)
     days = 30                      # the last 30 days (1 to 366), or window = { from = "of.starts", to = "of.ends" }:
                                    # a day, today, or a date of the record a view is of
-    guide = true                   # a dashed line from what stood as the window opened down to zero on its last day
+    guide = true                   # a dashed line from what stood as the window opened (else on the first day with
+                                   # anything) down to zero on its last day
 
 A path (``group_by``, ``x``, ``series``, ``measure``) is a field by its name or path, or one reference followed to a
 field of the record it names (``customer.owner``). A date or time grouped by ``:day``, ``:week`` (Monday to Sunday), ``:month``, ``:quarter`` or ``:year``

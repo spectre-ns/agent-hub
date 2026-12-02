@@ -312,7 +312,9 @@ def demo(hub) -> None:
     """Demo only: every person is a project member and the policy owners lead projects. Two projects, Website refresh
     (WEB) on the simple workflow and Operations (OPS) on the one with a review, with their components, and issues at
     every state: raised with nobody to do them yet, assigned, in progress, in review, done, closed as won't do, one
-    past its due date, an epic with stories and a subtask under it. WEB has a release that went out and one still to."""
+    past its due date, an epic with stories and a subtask under it. WEB has a release that went out and one still to.
+    It is back-dated (``hub.as_of``): the work began three weeks ago, and its sprints have the history, and the points, of a
+    team that had worked them: one completed, one part-way through."""
     from nova.hub import member_ref
 
     people = [m for m in hub.members("person") if m.get("status") == "active"]
@@ -371,76 +373,59 @@ def demo(hub) -> None:
         hub.engine.complete(actor, item["id"], {"outcome": outcome, **({"assignee": assignee} if assignee else {}),
                                                 **answer}, assign=pick, assign_required=bool(pick))
 
-    web = make("Project", {"name": "Website refresh", "code": "WEB", "lead": boss, "workflow": "projects-simple",
-                           "starts": earlier(40), "ends": later(60), "status": "active",
-                           "description": "Rebuild the public website: a faster checkout and tidier content."})
-    ops = make("Project", {"name": "Operations", "code": "OPS", "lead": other, "workflow": "projects-review",
-                           "starts": earlier(20), "ends": later(90), "status": "active",
-                           "description": "The office's own improvements. Each piece of work is reviewed by someone "
-                                          "other than whoever did it."})
-    checkout = make("Component", {"project": ref(web), "name": "Checkout", "lead": who(1)})
-    content = make("Component", {"project": ref(web), "name": "Content", "lead": who(2)})
-    supplies = make("Component", {"project": ref(ops), "name": "Supplies", "lead": who(2)})
-    first = make("Release", {"project": ref(web), "name": "1.0", "on": earlier(14)})
-    second = make("Release", {"project": ref(web), "name": "2.0", "on": later(30)})
-    spring = make("Release", {"project": ref(ops), "name": "Spring", "on": later(45)})
+    def at(days_ago, when="10:00"):
+        """The clock set back to that day, so what is written has the history a team that had worked a while would."""
+        return hub.as_of(days_ago, when)
 
-    def issue(kind, project, title, **kw):
-        return make(kind, {"title": title, "project": ref(project), "reporter": who(0), **kw})
+    # the work began three weeks ago: the projects, their sprints and the first backlog are entered then, and the
+    # issues move on over the days after, so the sprint's burndown and the cumulative flow have a past to draw
+    with at(22, "09:00"):
+        web = make("Project", {"name": "Website refresh", "code": "WEB", "lead": boss, "workflow": "projects-simple",
+                               "starts": earlier(40), "ends": later(60), "status": "active",
+                               "description": "Rebuild the public website: a faster checkout and tidier content."})
+        ops = make("Project", {"name": "Operations", "code": "OPS", "lead": other, "workflow": "projects-review",
+                               "starts": earlier(20), "ends": later(90), "status": "active",
+                               "description": "The office's own improvements. Each piece of work is reviewed by "
+                                              "someone other than whoever did it."})
+        checkout = make("Component", {"project": ref(web), "name": "Checkout", "lead": who(1)})
+        content = make("Component", {"project": ref(web), "name": "Content", "lead": who(2)})
+        supplies = make("Component", {"project": ref(ops), "name": "Supplies", "lead": who(2)})
+        first = make("Release", {"project": ref(web), "name": "1.0", "on": earlier(14)})
+        second = make("Release", {"project": ref(web), "name": "2.0", "on": later(30)})
+        spring = make("Release", {"project": ref(ops), "name": "Spring", "on": later(45)})
 
-    # Website refresh (simple): an epic with stories under it, a bug past its due date, work done and work dropped
-    epic = issue("Epic", web, "New checkout", priority="high", starts=earlier(30), due=later(30),
-                 release=ref(second), assignee=who(0))
-    step(epic, "started", assignee=who(0))
-    guest = issue("Story", web, "Guest checkout", parent=ref(epic), priority="high", points=5, component=ref(checkout),
-                  release=ref(second), due=later(10), estimate="12.00", assignee=who(1),
-                  description="A visitor can pay without making an account.")
-    step(guest, "started", assignee=who(1))
-    saved_carts = issue("Story", web, "Saved carts", parent=ref(epic), points=3, component=ref(checkout),
-                        release=ref(second), description="A cart is kept for a returning visitor.")  # nobody yet
-    tests = issue("Subtask", web, "Write the checkout tests", parent=ref(guest), assignee=who(1), priority="medium")
-    step(tests, "started", assignee=who(1))
-    bug = issue("Bug", web, "Total is wrong with two coupons", priority="highest", component=ref(checkout),
-                due=earlier(3), assignee=who(2), release=ref(second),
-                description="Two coupons in one cart take the discount twice.")
-    step(bug, "started", assignee=who(2))
-    for r, hours, when, note, by in ((guest, "3.50", 3, "Sketched the flow", 1), (guest, "2.25", 2, "Built the form", 1),
-                                     (tests, "1.00", 1, "First tests", 1), (bug, "0.75", 1, "Found the cause", 2)):
-        make("WorkLog", {"issue": ref(r), "hours": hours, "on": earlier(when), "who": who(by), "note": note})
-    done = issue("ProjectTask", web, "Update the footer links", priority="low", component=ref(content),
-                 release=ref(first), assignee=who(3))
-    step(done, "started", assignee=who(3))
-    step(done, "finished", note="Links checked and fixed.")
-    dropped = issue("ProjectTask", web, "Retire the old blog", priority="lowest", component=ref(content),
-                    assignee=who(3))
-    step(dropped, "dropped", reason="The new site keeps it, so there is nothing to retire.")
+        def issue(kind, project, title, **kw):
+            return make(kind, {"title": title, "project": ref(project), "reporter": who(0), **kw})
 
-    # an agent as an issue's assignee does the work in progress; and the project now asks for triage of what is raised
-    agent_task = issue("ProjectTask", web, "Update the copyright year in the footer", priority="low",
-                       component=ref(content), assignee="projects-agent")
-    step(agent_task, "started", assignee="projects-agent")
-    hub.update_record(hub.member(boss), web, {"triage": True})
-    issue("Bug", web, "Product photos load slowly on the checkout page", priority=None,
-          description="The photos on the checkout page take several seconds to appear.")
-
-    # Operations (with a review): the work is done by one person and reviewed by another
-    ops_epic = issue("Epic", ops, "Office move", priority="medium", starts=earlier(5), due=later(60),
-                     description="Move the office to the new floor. Order and fit the shelving. Update the signs and "
-                                 "the address on the website.")
-    shelving = issue("ProjectTask", ops, "Order new shelving", component=ref(supplies), release=ref(spring),
-                     assignee=who(2), estimate="6.50")
-    step(shelving, "started", assignee=who(2))
-    sensor = issue("Bug", ops, "Door sensor stopped logging", priority="high", assignee=who(1))
-    step(sensor, "started", assignee=who(1))
-    switch = issue("Story", ops, "Switch to the new supplier", priority="medium", component=ref(supplies),
-                   assignee=who(0))
-    step(switch, "started", assignee=who(0))
-    if else_than(0, who(1)) and else_than(0, who(0)):  # a review needs a second person
-        step(sensor, "finished", review_by=else_than(0, who(1)), note="Replaced the battery; it logged again.")
-        reviewer = else_than(1, who(0))
-        step(switch, "finished", review_by=reviewer, note="New account opened and the standing order moved.")
-        step(switch, "approved", comment="Checked the first delivery against the order.")
-    issue("ProjectTask", ops, "Draft the move checklist", priority="medium", due=later(20), assignee=who(2))
+        # Website refresh (simple): an epic with stories under it, a bug past its due date, work done and work dropped
+        epic = issue("Epic", web, "New checkout", priority="high", starts=earlier(30), due=later(30),
+                     release=ref(second), assignee=who(0))
+        guest = issue("Story", web, "Guest checkout", parent=ref(epic), priority="high", points=5,
+                      component=ref(checkout), release=ref(second), due=later(10), estimate="12.00", assignee=who(1),
+                      description="A visitor can pay without making an account.")
+        saved_carts = issue("Story", web, "Saved carts", parent=ref(epic), points=3, component=ref(checkout),
+                            release=ref(second), description="A cart is kept for a returning visitor.")  # nobody yet
+        tests = issue("Subtask", web, "Write the checkout tests", parent=ref(guest), assignee=who(1),
+                      priority="medium")
+        bug = issue("Bug", web, "Total is wrong with two coupons", priority="highest", component=ref(checkout),
+                    due=earlier(3), assignee=who(2), release=ref(second),
+                    description="Two coupons in one cart take the discount twice.")
+        done = issue("ProjectTask", web, "Update the footer links", priority="low", points=2, component=ref(content),
+                     release=ref(first), assignee=who(3))
+        dropped = issue("ProjectTask", web, "Retire the old blog", priority="lowest", points=1, component=ref(content),
+                        assignee=who(3))
+        agent_task = issue("ProjectTask", web, "Update the copyright year in the footer", priority="low",
+                           component=ref(content), assignee="projects-agent")
+        contact = issue("ProjectTask", web, "Fix the contact form", priority="medium", points=3,
+                        component=ref(content), assignee=who(1))
+        copy = issue("ProjectTask", web, "Tidy the home page copy", priority="low", points=2, component=ref(content),
+                     assignee=who(2))
+        hero = issue("ProjectTask", web, "Compress the hero image", priority="low", points=2, component=ref(content),
+                     assignee=who(3))
+        badge = issue("Bug", web, "Cart badge shows the wrong count", priority="medium", points=2,
+                      component=ref(checkout), assignee=who(1))
+        shipping = issue("ProjectTask", web, "Update the shipping page", priority="low", points=3,
+                         component=ref(content), assignee=who(2))
 
     # sprints: WEB's first is completed (what it did not finish went to the second, which is active) and a third is
     # planned; OPS has one active. The issues are in order: the backlog is what is in no sprint
@@ -452,26 +437,108 @@ def demo(hub) -> None:
         for i in issues:
             hub.update_record(hub.member(boss), i, {"sprint": ref(sprint_ref)})
 
-    sprint1 = make("Sprint", {"project": ref(web), "name": "Sprint 1", "goal": "Tidy the content and fix the footer.",
-                              "starts": earlier(21), "ends": earlier(8)})
-    sprint2 = make("Sprint", {"project": ref(web), "name": "Sprint 2", "goal": "Guest checkout, with its tests.",
-                              "starts": earlier(7), "ends": later(6)})
-    make("Sprint", {"project": ref(web), "name": "Sprint 3", "goal": "Saved carts and the coupon fix.",
-                    "starts": later(7), "ends": later(20)})
-    in_sprint(sprint1, done, dropped, saved_carts)
-    sprint_step(sprint1, "started")
-    sprint_step(sprint1, "completed", carry_to=sprint2)  # the saved carts were not finished: they go on to Sprint 2
-    in_sprint(sprint2, guest, tests, bug, agent_task)
-    sprint_step(sprint2, "started")
-    ops_sprint = make("Sprint", {"project": ref(ops), "name": "Sprint 1", "goal": "Order the shelving and fix the sensor.",
-                                 "starts": earlier(5), "ends": later(9)})
-    in_sprint(ops_sprint, shelving, sensor, switch)
-    sprint_step(ops_sprint, "started")
+    with at(22, "09:30"):
+        sprint1 = make("Sprint", {"project": ref(web), "name": "Sprint 1",
+                                  "goal": "Tidy the content and fix the footer.",
+                                  "starts": earlier(21), "ends": earlier(8)})
+        sprint2 = make("Sprint", {"project": ref(web), "name": "Sprint 2", "goal": "Guest checkout, with its tests.",
+                                  "starts": earlier(7), "ends": later(6)})
+        make("Sprint", {"project": ref(web), "name": "Sprint 3", "goal": "Saved carts and the coupon fix.",
+                        "starts": later(7), "ends": later(20)})
+    with at(22, "16:00"):
+        in_sprint(sprint1, done, dropped, saved_carts, contact, copy, hero)
+    with at(21, "09:00"):
+        sprint_step(sprint1, "started")
+    with at(20):
+        step(epic, "started", assignee=who(0))
+    with at(19):
+        step(done, "started", assignee=who(3))
+    with at(18):
+        step(contact, "started", assignee=who(1))
+    with at(17):
+        step(dropped, "dropped", reason="The new site keeps it, so there is nothing to retire.")
+    with at(16, "15:00"):
+        step(done, "finished", note="Links checked and fixed.")
+    with at(14):
+        step(copy, "started", assignee=who(2))
+    with at(14, "16:00"):  # a release goes out only once what names it is done, signed by a project lead
+        hub.move_record(hub.member(boss), first, "released",
+                        signature="I release this version: nothing open is left in it")
+    with at(13, "15:00"):
+        step(contact, "finished", note="The form sends again.")
+    with at(12):
+        step(hero, "started", assignee=who(3))
+    with at(11, "15:00"):
+        step(copy, "finished", note="Shorter, and in the same voice.")
+    with at(9, "15:00"):
+        step(hero, "finished", note="Down to a fifth of its size.")
+    with at(8, "17:00"):
+        sprint_step(sprint1, "completed", carry_to=sprint2)  # the saved carts were not finished: they go on to Sprint 2
+    with at(8, "17:30"):
+        in_sprint(sprint2, guest, tests, bug, agent_task, badge, shipping)
+    with at(7, "09:00"):
+        sprint_step(sprint2, "started")
+    with at(6):
+        step(guest, "started", assignee=who(1))
+        step(badge, "started", assignee=who(1))
+
+    # Operations (with a review): the work is done by one person and reviewed by another
+    with at(6, "11:00"):
+        ops_epic = issue("Epic", ops, "Office move", priority="medium", starts=earlier(5), due=later(60),
+                         description="Move the office to the new floor. Order and fit the shelving. Update the signs "
+                                     "and the address on the website.")
+        shelving = issue("ProjectTask", ops, "Order new shelving", component=ref(supplies), release=ref(spring),
+                         assignee=who(2), estimate="6.50", points=3)
+        sensor = issue("Bug", ops, "Door sensor stopped logging", priority="high", assignee=who(1), points=2)
+        switch = issue("Story", ops, "Switch to the new supplier", priority="medium", component=ref(supplies),
+                       assignee=who(0), points=5)
+        issue("ProjectTask", ops, "Draft the move checklist", priority="medium", due=later(20), assignee=who(2))
+        ops_sprint = make("Sprint", {"project": ref(ops), "name": "Sprint 1",
+                                     "goal": "Order the shelving and fix the sensor.",
+                                     "starts": earlier(5), "ends": later(9)})
+    with at(6, "16:00"):
+        in_sprint(ops_sprint, shelving, sensor, switch)
+    with at(5, "09:00"):
+        sprint_step(ops_sprint, "started")
+    with at(5):
+        step(tests, "started", assignee=who(1))
+        step(bug, "started", assignee=who(2))
+    with at(4):
+        step(shipping, "started", assignee=who(2))
+        step(shelving, "started", assignee=who(2))
+        step(sensor, "started", assignee=who(1))
+        step(switch, "started", assignee=who(0))
+    with at(4, "15:00"):
+        step(badge, "finished", note="The badge counts what is in the cart.")
+    with at(3):
+        step(agent_task, "started", assignee="projects-agent")
+    with at(3, "14:00"):
+        if else_than(0, who(1)) and else_than(0, who(0)):  # a review needs a second person
+            step(sensor, "finished", review_by=else_than(0, who(1)), note="Replaced the battery; it logged again.")
+            step(switch, "finished", review_by=else_than(1, who(0)),
+                 note="New account opened and the standing order moved.")
+    with at(3, "16:00"):
+        make("WorkLog", {"issue": ref(guest), "hours": "3.50", "on": earlier(3), "who": who(1),
+                         "note": "Sketched the flow"})
+    with at(2, "11:00"):
+        if else_than(0, who(1)) and else_than(0, who(0)):
+            step(switch, "approved", comment="Checked the first delivery against the order.")
+    with at(2, "15:00"):
+        step(shipping, "finished", note="The new rates are on the page.")
+    with at(2, "16:00"):
+        make("WorkLog", {"issue": ref(guest), "hours": "2.25", "on": earlier(2), "who": who(1),
+                         "note": "Built the form"})
+    with at(1, "16:00"):
+        make("WorkLog", {"issue": ref(tests), "hours": "1.00", "on": earlier(1), "who": who(1),
+                         "note": "First tests"})
+        make("WorkLog", {"issue": ref(bug), "hours": "0.75", "on": earlier(1), "who": who(2),
+                         "note": "Found the cause"})
+
+    # the project now asks for triage of what is raised
+    hub.update_record(hub.member(boss), web, {"triage": True})
+    issue("Bug", web, "Product photos load slowly on the checkout page", priority=None,
+          description="The photos on the checkout page take several seconds to appear.")
 
     # a lead asks for an epic to be broken down and a release's notes to be drafted: the agent drafts, the lead decides
     hub.engine.start(hub.member(boss), "projects-breakdown", record=ops_epic)
     hub.engine.start(hub.member(boss), "projects-release-notes", record=second)
-
-    # a release goes out only once what names it is done, signed by a project lead
-    hub.move_record(hub.member(boss), first, "released",
-                    signature="I release this version: nothing open is left in it")

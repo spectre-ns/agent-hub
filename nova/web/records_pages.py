@@ -3366,7 +3366,7 @@ class RecordPages:
         """One computed widget (``views.compute``) as HTML."""
         from .. import views as viewmod
         hub = self.hub
-        head = f"<h2>{e(w['title'] or fallback)} <span class='badge'>{w['total']}</span></h2>"
+        head = f"<h2>{e(w['title'] or fallback)} <span class='badge'>{e(str(w.get('measured') or w['total']))}</span></h2>"
         if w["note"]:
             return f"<div class='section'>{head}<p class='muted'>Not shown: {e(w['note'])}.</p></div>"
         if w["kind"] == "links":

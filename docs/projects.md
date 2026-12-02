@@ -119,8 +119,11 @@ An issue's **place** (Place, not shown on its form) is kept by dragging. A new i
   are left and how many points.
 - `projects-sprint-report` (a tab on a sprint): the burndown, points left each day from the sprint's own start to its
   end against a straight line to zero, the issues by status each day, and the points by status. A sprint with no dates
-  says it needs them.
-- `projects-reports`: velocity (points done, by sprint) and a cumulative flow of the last 30 days.
+  says it needs them. The burndown's badge is the points left on the last day drawn (the board's "points left"), not a
+  count of issues. The guide runs from the sprint's scope as it opened (when nothing stood as the sprint's first day
+  began, from the first day with any) down to zero on its last day.
+- `projects-reports`: velocity (the points of the issues done in each sprint; an issue with no points adds none) and a
+  cumulative flow of the last 30 days.
 
 ## Finding and following
 
@@ -193,6 +196,8 @@ projects: Website refresh (`WEB`, `projects-simple`, triage on) and Operations (
 components, an epic with stories and a subtask, a bug past its due date, issues at every state (raised with nobody to do
 them, in progress, in review, done and won't do), hours logged, three releases (one released, two to go), four sprints
 (one completed, whose unfinished issue went on to the next, two active and one planned) and the two agents above. The
-agents have work waiting: a new issue to triage, an epic to break down, a release's notes and a sprint's summary to
+demo is back-dated (`hub.as_of`, see `docs/packs.md`): the work began three weeks ago, Sprint 1 ran over its dates with
+points on its issues and was completed 8 days ago (9 of its 13 points done), and Sprint 2 is part-way through, so the
+burndown, the velocity and the cumulative flow have a past to draw. The agents have work waiting: a new issue to triage, an epic to break down, a release's notes and a sprint's summary to
 draft, and an issue assigned to the agent. `nova agents run --once` lets them do it. Every person is a project member,
 and the policy owners are project leads.

@@ -173,6 +173,37 @@ def test_a_day_after_today_is_left_empty_and_the_guide_runs_on_to_zero(hub):
     assert wt["history"]["guide"]["values"] == [11, 8.25, 5.5, 2.75, 0]  # 3 + 1 + 7 at the start
 
 
+def test_the_badge_is_the_measure_on_the_last_day_and_the_guide_starts_from_what_first_stood(hub):
+    _fixture(hub)
+    assert _show(hub, days=3, where=OPEN)["measured"] is None  # how many, with no measure: the badge counts
+    w = _show(hub, days=3, where=OPEN, measure="sum(weight)")
+    assert w["measured"] == "21" and w["total"] == 3  # the total of the field is the badge, not the count
+    assert _show(hub, days=3, where=OPEN, measure="sum(cost)")["measured"] == "210.25 CAD"
+    # a window that opens before the records came (nothing stood as it opened): the guide runs from what stood on
+    # the first day with anything, down to zero on the last, not flat at zero
+    w = _show(hub, window={"from": "2026-02-26", "to": "2026-03-06"}, where=OPEN, measure="sum(weight)", guide=True)
+    h = w["history"]
+    assert h["series"][0]["values"][:4] == [0, 0, 0, 11]
+    assert h["guide"]["values"][0] == 11 and h["guide"]["values"][-1] == 0
+    assert h["guide"]["values"] == sorted(h["guide"]["values"], reverse=True) and h["guide"]["values"][0] > 0
+
+
+def test_a_demo_can_write_records_dated_in_the_past_and_the_track_still_verifies(hub):
+    from datetime import datetime, timedelta, timezone
+    _type(hub, SHIPMENT, "Shipment")
+    amara = M(hub, "dr-amara")
+    with hub.as_of(5, "10:00"):
+        old = hub.create_record(amara, "Shipment", {"name": "Old"})
+        hub.update_record(amara, f"Shipment/{old['id']}", {"name": "Older"})
+    new = hub.create_record(amara, "Shipment", {"name": "New"})
+    at = {r["version"]: r["at"] for r in hub.db.record_versions.find({"type": "Shipment", "id": old["id"]})}
+    then = datetime.fromisoformat(at[1].replace("Z", "+00:00"))
+    assert timedelta(days=4) < datetime.now(timezone.utc) - then < timedelta(days=6) and at[2] >= at[1]
+    assert hub.db.record_versions.find_one({"type": "Shipment", "id": new["id"]})["at"] > at[2]  # the clock came back
+    assert any(e["at"] == at[1] for e in hub.db.events.find({}))  # the track's events are dated then too
+    assert hub.track.verify()["ok"]
+
+
 def test_a_view_of_one_record_takes_its_window_from_its_dates_and_counts_what_is_about_it(hub):
     s, s2, _ = _fixture(hub)
     amara = M(hub, "dr-amara")
