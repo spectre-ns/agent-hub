@@ -888,10 +888,11 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
         problems.append(f"{where}: a rank is not required, and no workflow or move writes it: a person's drag does "
                         f"(a record not yet placed comes last)")
     if "default" in raw and not (
-            (typ in ("date", "datetime") and raw["default"] == "today") or (typ == "member" and raw["default"] == "me")):
+            (typ in ("date", "datetime") and raw["default"] == "today") or (typ == "member" and raw["default"] == "me")
+            or (typ == "boolean" and isinstance(raw["default"], bool))):
         problems.append(f"{where}: default is for a date field (default = \"today\") or a member field "
-                        f"(default = \"me\", whoever is making the record, when a person): what a new record's form "
-                        f"starts with")
+                        f"(default = \"me\", whoever is making the record, when a person) or a yes-or-no field "
+                        f"(default = true or false): what a new record's form starts with")
     if "change_by" in raw and not _change_by_shape(raw["change_by"]):
         problems.append(f"{where}: change_by is a table of who may change the field once the record exists: "
                         f"{{ fields = [\"lead\"], roles = [\"admin\"] }} (fields: member fields of the record, "
@@ -973,7 +974,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
          "agents": raw.get("agents") is True, "people": raw.get("people") is True, "rank": raw.get("rank") is True,
          "same": raw["same"].strip() if isinstance(raw.get("same"), str) and raw["same"].strip() else None,
          "empty": str(raw.get("empty") or "").strip() or None, "note": raw.get("note") is True,
-         "form_default": raw.get("default") or None,
+         "form_default": raw["default"] if raw.get("default") is not None else None,
          "change_by": ({"fields": list(raw["change_by"].get("fields") or []), "roles": list(raw["change_by"].get("roles") or [])}
                        if _change_by_shape(raw.get("change_by")) else None)}
     if typ == "decimal":  # its bounds, exactly

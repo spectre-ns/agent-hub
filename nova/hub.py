@@ -255,6 +255,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if self.pack and pack is None:
             self._search_ready(self.db.records.distinct("type"))  # a type's classes may have changed while it was down
             self._keys_ready()
+            self._scopes_ready()
         from .models import ModelGateway
         self.models = models or ModelGateway(self)
         from .engine import Engine
@@ -446,6 +447,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     proposed.append({"kind": kind, "id": did, **self._propose(
                         kind, actor, did, src, f"The practice pack {p.version} changes this", module=None)})
             self._defs_reset()
+            self._scopes_ready()
             reach = self.reach_sweep(actor, f"the practice pack {p.version} changed what roles reach")
         # what this process's pack.py can do now (the new one runs after the restart), in batches of their own: the
         # upgrade stands whether or not they finish here, and what they did not finish goes on at the next start
@@ -952,6 +954,22 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 self.records.give_series()
                 self.db.set_setting("records_series", 1)
 
+    def _scopes_ready(self) -> None:
+        """Every row of a scoped type has its scope columns before anyone is served from them. A list is filtered on
+        the ``scope`` column (``Reach.filter``), and a row that lacks it reads as open, so a type put in force by any
+        way that does not go through ``approve`` (a module installed or upgraded, a pack upgrade, a start after the
+        types changed under a stopped hub) must have its rows given theirs first: ``give_scopes``, in the caller's
+        transaction. The plan the columns were last written for is kept (``records_scoped``), so this is one setting
+        read when nothing changed."""
+        if not hasattr(self.records, "give_scopes"):
+            return
+        stamp = reachmod.plan_stamp(self)
+        if (self.db.get_setting("records_scoped") or "") == stamp:
+            return
+        with self.db:
+            self.records.give_scopes()
+            self.db.set_setting("records_scoped", stamp)
+
     def resolve_ref(self, ref: str | None) -> str | None:
         """The record a reference names, as ``Type/id`` of its own type: one naming a type above it (``Party/7f3a``
         for a person) finds the record of that id in the type's family. None: there is none."""
@@ -1347,6 +1365,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 self._defs_reset()
                 self._install_definitions(actor, m, m.id, root)
                 self._install_extensions(actor, m, root)
+                self._defs_reset()
+                self._scopes_ready()
                 self._modules_changed()
                 reach = self.reach_sweep(actor, f"the {m.id} module was installed")
         except Exception:
@@ -1667,6 +1687,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                          **self._propose(kind, actor, did, src, note,
                                                          module=None if (kind, did) in new.extensions else new.id)})
                 self.module_problems.pop(new.id, None)
+                self._defs_reset()
+                self._scopes_ready()
                 self._modules_changed()
                 reach = self.reach_sweep(actor, f"the {new.id} module was upgraded")
         except Exception:

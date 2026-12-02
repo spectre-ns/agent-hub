@@ -6,7 +6,7 @@
 #
 # It is also the scope of who sees what (version 9): a project lists its members, and a private one, with every issue,
 # component, release and sprint in it, is seen only by them and by project admins. Its lead is one of its members and
-# answers for it; only the lead or a project admin changes the members. A project made before version 9 has no one on
+# answers for it; only the lead or a project admin changes the members, who the lead is, or whether it is private. A project made before version 9 has no one on
 # its list and is not private, so it stays open to everyone who may read projects until someone switches it on.
 id = "Project"
 key = "PRJ"
@@ -38,7 +38,8 @@ type = "member"
 roles = ["project-lead"]
 required = true
 default = "me"
-help = "the project lead, who answers for it: one of its members"
+change_by = { fields = ["lead"], roles = ["project-admin"] }
+help = "the project lead, who answers for it: one of its members. Only the lead or a project admin names another"
 
 [[field]]
 name = "members"
@@ -53,7 +54,9 @@ help = "who works in the project and sees it: the lead is one, and so is whoever
 name = "private"
 label = "Private"
 type = "boolean"
-help = "a private project is seen only by its members and by project admins, issues and all; one that is not is seen by everyone who may read projects. Left blank, a new project is made private"
+default = true
+change_by = { fields = ["lead"], roles = ["project-admin"] }
+help = "a private project is seen only by its members and by project admins, issues and all; one that is not is seen by everyone who may read projects. Left blank, a new project is made private. Only the lead or a project admin changes it"
 
 [[field]]
 name = "workflow"
@@ -97,7 +100,7 @@ override = ["project-admin"]
 restricted = "private"
 
 [[check]]
-when = "record.members != null"
+when = "record.members"
 must = "record.lead in record.members"
 message = "the lead is one of the members"
 

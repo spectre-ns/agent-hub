@@ -61,6 +61,20 @@ def plan_of(hub) -> Plan:
     return got
 
 
+def plan_stamp(hub) -> str:
+    """What the plan says about where scope columns are written, as a short string: kept with the columns
+    (``Hub._scopes_ready``) so a hub knows whether the rows were given them for the types now in force. Empty when no
+    type is scoped."""
+    import hashlib
+    import json
+    p = plan_of(hub)
+    if not p.scoped:
+        return ""
+    body = {"scoped": p.scoped, "access": p.access,
+            "scopes": {t: [m.field, m.path, m.restricted_path] for t, m in p.scopes.items()}}
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
+
+
 def _plan(rts: dict) -> Plan:
     p = Plan()
     for t, rt in rts.items():
@@ -271,8 +285,11 @@ class Reach:
 
     # ------------------------------------------------------------------ the database
     def _scopes(self, roots: tuple) -> tuple[list[str], list[str] | None]:
-        """(the scope records of these roots the member is in or that are open, the closed ones they are not in): one
-        indexed query over the scope types; the second is read only when the first is long (None: not read)."""
+        """(the scope records of these roots the member is in or that are open, the ones they are kept from): one
+        indexed query over the scope types; the second is read only when the first is long (None: not read). It holds
+        the closed scopes they are not in, and the scopes some record still names that are no longer there (a scope row
+        gone): a record under one is out of reach, as ``reaches`` says and as the ``$in`` form of ``filter`` leaves it
+        (the scopes named are the distinct values of the indexed column, a walk down the index by value, not by record)."""
         if roots not in self._lists:
             types = sorted({t for r in roots for t in self.plan.groups.get(r, ())})
             mine = [r["_id"] for r in self.hub.db.records.find(
@@ -283,6 +300,9 @@ class Reach:
                 theirs = [r["_id"] for r in self.hub.db.records.find(
                     {"type": {"$in": types}, "scope_closed": True, "scope_members": {"$ne": self._id}},
                     fields=["_id"])]
+                named = {v for v in self.hub.db.records.distinct("scope")
+                         if isinstance(v, str) and v.partition("/")[0] in types}
+                theirs += sorted(named - set(mine) - set(theirs))
             self._lists[roots] = (mine, theirs)
         return self._lists[roots]
 

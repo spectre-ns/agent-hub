@@ -624,7 +624,7 @@ def _count_open_work_from_now(hub) -> None:
 
 
 def demo(hub) -> None:
-    """Demo only: every person is a project member and the policy owners lead projects. Two projects, Website refresh
+    """Demo only: every person holds project-member and the policy owners project-lead. Two projects, Website refresh
     (WEB) on the simple workflow, open to everyone who may read projects, and Operations (OPS) on the one with a review,
     private to three members (its lead, a second person and the project assistant agent: everyone else sees only WEB),
     with their components, and issues at
