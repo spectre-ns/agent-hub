@@ -622,11 +622,12 @@ class CatalogMixin:
         return {bf["label"]: seen.get(bf["name"]) for bf in (base.fields if base else [])
                 if bf["name"] in ("identifier", "contact")}
 
-    def duplicates(self, rtype: str, rec: dict) -> list[dict]:
+    def duplicates(self, rtype: str, rec: dict, member: dict | None = None) -> list[dict]:
         """Subjects that may be this one already: the same identifier, or the same name and the same values in
         every ``match = true`` field both have. Accents and case aside (Côté is Cote). They are looked for among the
         records of its family (the types from the top of its chain down: a business may be the client an individual
-        was filed as)."""
+        was filed as). ``member``: whoever is registering; what is out of their reach under scopes is not looked for
+        (the page lists each match by its title, and a title out of reach is not theirs to read)."""
         rt = self.record_type(rtype)
         if rt is None or not rt.base:
             return []
@@ -635,11 +636,13 @@ class CatalogMixin:
         if not name and not ident:
             return []
         matchers = [f for f in rt.fields if f.get("match")]
+        family = self.family(self.root_of(rt))
+        reach = self._reach_arg(member, family)
         out = []
         # by identifier, a text search finds them; by name, every one of the family is read (accents are spelled many
         # ways, so no text search finds Côté from cote). Registration is rare; the family's records are not many.
         for word in ([ident] if ident else []) + ([None] if name else []):
-            for other in self.records.search(self.family(self.root_of(rt)), limit=None, text=word):
+            for other in self.records.search(family, limit=None, text=word, **reach):
                 if other.get("id") == rec.get("id") or any(o.get("id") == other.get("id") for o in out):
                     continue
                 theirs = schema.project(self.record_type(other.get("resourceType") or rtype) or rt, other,
