@@ -63,9 +63,7 @@ answer that becomes a record, an engine calling the API.
     title = "{name}[ (born {birthDate})]"   # how a record is named: field (or base field) values; [...] is optional
     short_title = "{name}"        # how it is named where a name travels on screen (tab title, breadcrumbs, headings,
                                   #   tooltips, notices): leave out an identifier that belongs only on the record itself
-    parent = "parent"             # a reference field to the same type: its records form a tree (pages under pages, folders).
-                                  #   Under an abstract type, each type under it may narrow the field to a sibling (one
-                                  #   family, one tree: a child of one kind under another)
+    parent = "parent"             # a reference field to the same type: its records form a tree (pages under pages, folders)
     part_of = "subject"           # a reference field (or base field) naming the one record that owns it: an allergy or
                                   #   a visit is part of its patient, a visit note part of its visit. It is reached only
                                   #   through its owner (no list or create of its own). A record that merely refers to
@@ -1387,16 +1385,9 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
                 problems.append(f"{key}: {{{n}}} is not one of its fields" + (f" (did you mean {{{near[0]}}}?)"
                                                                            if near else ""))
     kin = {tid, *rt.ancestors}  # its own kind: itself and the types above it
-    top = next((a for a in reversed(rt.ancestors) if a not in bases()), tid)  # the top of its family chain
     if doc.get("parent"):
         pf = rt.field(str(doc["parent"]))
-        # a record's parent is of its own kind or of its family: under one abstract type, a type's parent field may be
-        # narrowed to a sibling (the type above it already has the tree; ``_narrowed`` keeps the narrowing under its
-        # target), or a type of the family names a sibling's type (the catalog knows the family)
-        fits = bool(pf) and (bool(kin & set(pf["target"])) or (parent is not None and parent.parent == pf["path"])
-                             or (catalog is not None and top != tid
-                                 and any(catalog.is_a(t, top) for t in pf["target"])))
-        if not pf or pf["type"] != "reference" or pf.get("list") or "*" in pf["path"] or not fits:
+        if not pf or pf["type"] != "reference" or pf.get("list") or "*" in pf["path"] or not kin & set(pf["target"]):
             problems.append(f"parent: {doc['parent']!r} is not a field that refers to one other {tid}")
         else:
             rt.parent = pf["path"]
@@ -2577,12 +2568,11 @@ def _narrowed(parent: RecordType, own: dict, fields: list[dict], doc: dict, cata
         if n not in written:
             out.append(f"field {n}: it is {parent.base}'s, as {parent.id} has it: a type under it does not change it")
         elif f is not None:
-            out += _narrows(pf, f, parent.id, lf, catalog, str(doc.get("id", "")) if {parent.id, *parent.ancestors}
-                            & set(pf["target"]) else "")  # a type may narrow to its own kind
+            out += _narrows(pf, f, parent.id, lf, catalog)
     return out
 
 
-def _narrows(pf: dict, f: dict, who: str, lf: str | None, catalog, mine: str = "") -> list[str]:
+def _narrows(pf: dict, f: dict, who: str, lf: str | None, catalog) -> list[str]:
     """What field ``f`` changes of ``pf``, its parent's field of the same name, beyond narrowing it: required, fewer
     choices or roles, tighter bounds, a target under the parent's, and its own label and help."""
     where = f"field {f['name']}"
@@ -2606,7 +2596,7 @@ def _narrows(pf: dict, f: dict, who: str, lf: str | None, catalog, mine: str = "
                    f"of them")
     if f["target"] != pf["target"] and catalog is not None:
         wider = [t for t in f["target"]
-                 if t != mine and not any(t == o or o in ("*", ROOT) or catalog.is_a(t, o) for o in pf["target"])]
+                 if not any(t == o or o in ("*", ROOT) or catalog.is_a(t, o) for o in pf["target"])]
         if wider:
             out.append(f"{where}: {who}'s refers to a {' or '.join(pf['target'])}: a type under it refers to the "
                        f"types under that, and {', '.join(wider)} is not one")

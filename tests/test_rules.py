@@ -13590,50 +13590,6 @@ def test_a_subtype_never_changes_what_is_its_parent_s(hub):
     assert any("Patient is not one" in p for p in problems), problems
 
 
-def test_a_tree_runs_across_the_types_of_one_family_whose_parent_field_is_narrowed_to_a_sibling(hub):
-    """Under one abstract type with ``parent = "up"``, a type narrows the field to a sibling: a Leaf sits under a
-    Branch, a Twig under a Leaf. The tree, the records above a record and the records under it run across the types;
-    a type of the family may be its own tree; a parent field that reaches a type outside the family is refused."""
-    top = ('id = "Growth"\nabstract = true\ndata_class = "clinical"\ntitle = "{name}"\nparent = "up"\n[navigator]\ntops = "Trees"\n'
-           '[[field]]\nname = "name"\nrequired = true\n[[field]]\nname = "up"\ntype = "reference"\n'
-           'target = ["Growth"]\nrel = "up"\n')
-    _in_force(hub, top)
-    under = 'extends = "Growth"\n[[field]]\nname = "up"\ntarget = ["%s"]\n'
-    for tid, above in (("Branch", "Branch"), ("Leaf", "Branch"), ("Twig", "Leaf")):
-        rt = _in_force(hub, f'id = "{tid}"\n' + under % above)
-        assert rt.parent == "up" and rt.field("up")["target"] == [above]
-    assert hub.tree_types("Twig")[0] == "Twig" and set(hub.tree_types("Twig")) == {"Branch", "Leaf", "Twig"}
-    amara = M(hub, "dr-amara")
-    ref = lambda r: f"{r['resourceType']}/{r['id']}"
-    branch = hub.create_record(amara, "Branch", {"name": "Branch"})
-    leaf = hub.create_record(amara, "Leaf", {"name": "Leaf", "up": {"reference": ref(branch)}})
-    twig = hub.create_record(amara, "Twig", {"name": "Twig", "up": {"reference": ref(leaf)}})
-    other = hub.create_record(amara, "Branch", {"name": "Other branch"})
-    assert [(d, r["name"]) for d, r in hub.tree(amara, "Leaf")] == [  # each level by title
-        (0, "Branch"), (1, "Leaf"), (2, "Twig"), (0, "Other branch")]
-    assert [a["name"] for a in hub.ancestors(amara, ref(twig))] == ["Branch", "Leaf"]
-    assert [k["name"] for k in hub.children(amara, ref(branch))] == ["Leaf"]
-    assert [k["name"] for k in hub.children(amara, ref(leaf))] == ["Twig"]
-    assert hub.children(amara, ref(twig)) == [] and hub.children(amara, ref(other)) == []
-    nav = hub.navigator(amara, "Twig", ref(twig))  # opened from any type in the tree: one navigator
-    assert nav and sorted(r["name"] for r in nav["tops"]) == ["Branch", "Other branch"]
-    with pytest.raises(Invalid) as e:  # a twig is under a leaf, never a branch
-        hub.create_record(amara, "Twig", {"name": "Bare", "up": {"reference": ref(branch)}})
-    assert any("is not a Leaf" in p for p in e.value.problems), e.value.problems
-    with pytest.raises(Invalid) as e:  # nor under its own twig
-        hub.update_record(amara, ref(branch), {"up": {"reference": ref(branch)}})
-    assert any("cannot sit under itself" in p for p in e.value.problems), e.value.problems
-    # unrelated types are refused: a parent field that reaches a type of another family
-    _in_force(hub, 'id = "Stone"\ndata_class = "clinical"\n[[field]]\nname = "name"\n')
-    problems = _refused(hub, 'id = "Moss"\nextends = "Growth"\n[[field]]\nname = "up"\ntarget = ["Stone"]\n')
-    assert any("Stone is not one" in p for p in problems), problems
-    alone = ('id = "Fern"\ndata_class = "clinical"\nparent = "up"\n[[field]]\nname = "up"\ntype = "reference"\n'
-             'target = ["Stone"]\n')
-    assert any("parent: 'up' is not a field that refers to one other Fern" in p for p in _refused(hub, alone))
-    assert any("parent: 'up' is not a field that refers to one other Fern" in p
-               for p in _refused(hub, alone.replace('target = ["Stone"]', 'target = ["Growth"]')))
-
-
 def test_a_type_under_another_keeps_its_graph_and_its_bound_above(hub):
     """A graph (a reference to the type's own records, traced both ways) is inherited: a type under it points at the
     family's records, and the trace follows its records too. Its words are the parent's; a bound above, as min, is
