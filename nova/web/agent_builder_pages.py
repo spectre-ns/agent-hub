@@ -358,7 +358,7 @@ class AgentBuilderPages:
             who = "You proposed" if prop["author"] == me["id"] else f'{self.member_name(prop["author"])} proposed'
             out.append(f'<div class="card" id="proposed"><p><b>Waiting for a second policy owner.</b> {e(who)} '
                        f'{"this agent" if cur is None else "a change to this agent"}'
-                       f'{": " + e(prop["note"]) if prop["note"] else ""}. '
+                       f'{": " + e(prop["note"].rstrip(". ")) if prop["note"] else ""}. '
                        + ("Nobody can talk with it until it is approved. " if cur is None else
                           "What is in force stays so until then. ")
                        + 'Read everything below: its instructions, its model, who may talk with it, and every source '
