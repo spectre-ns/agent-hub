@@ -15,7 +15,7 @@ import urllib.parse
 
 import pytest
 
-from conftest import M
+from conftest import UNTIL_JS, M
 from nova import views as viewmod
 from nova.web import assets
 from nova.web.server import App
@@ -56,7 +56,7 @@ to = "todo"
 '''
 
 # what the page records of a drag: the posts it makes, never answered
-CATCH = """
+CATCH = UNTIL_JS + """
 const out = {}, posted = [];
 window.requestAnimationFrame = (f) => setTimeout(f, 0);  // headless Chrome draws no frames: the script's rAF runs now
 window.fetch = (url, opts) => { posted.push({ url: String(url), body: String(opts.body) }); return new Promise(() => {}); };
@@ -65,12 +65,13 @@ const say = () => { out.posted = posted; document.getElementById("out").textCont
 const drag = (card, target, y, then) => {   // dragstart on the card, then drop on the target at height y
   const dt = new DataTransfer();
   card.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }));
-  setTimeout(() => {
+  // the script marks the card as dragged a moment later (a frame): wait for that, not for a time
+  until(() => card.classList.contains("dragging"), "the dragged card to be marked").then(() => {
     target.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt, clientY: y }));
     target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt, clientY: y }));
     card.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: dt }));
     then();
-  }, 400);
+  }).catch((e) => { out.error = e.message; say(); });
 };
 """
 
@@ -98,7 +99,9 @@ def _in_chrome(fragment: str, script: str) -> dict:
             pytest.skip(f"Chrome did not run: {exc}")
     if ran.returncode != 0 or '<pre id="out">' not in ran.stdout:
         pytest.skip("Chrome did not run: " + ran.stderr[-300:])
-    return json.loads(htmllib.unescape(ran.stdout.split('<pre id="out">', 1)[1].split("</pre>", 1)[0]))
+    got = json.loads(htmllib.unescape(ran.stdout.split('<pre id="out">', 1)[1].split("</pre>", 1)[0]))
+    assert "error" not in got, got["error"]
+    return got
 
 
 def _form(post: dict) -> dict:
