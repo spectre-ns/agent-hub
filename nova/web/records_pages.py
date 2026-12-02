@@ -1001,7 +1001,7 @@ class RecordPages:
         """The records a reference field may be set to, as (Type/id, key and title), and whether there are too many to
         list (then a name is typed). What it points at now (``refs``) is always one, even beyond the list or not
         readable by this member: saving the form never drops a link the member did not touch. A field with ``same``
-        offers only the records that share that field's value with ``rec`` (a sprint of the issue's own project);
+        offers only the records that share that field's value with ``rec`` (a parcel's crate at its own site);
         while ``rec`` has none yet, all of them are offered, told apart, and saving refuses one that is not of its
         own. Records that still share a name are told apart."""
         options, many = [], False
@@ -1024,7 +1024,7 @@ class RecordPages:
             elif t != "*" and self.hub.record_type(t) and self._may_read(me, t):
                 tt = self.hub.record_type(t)
                 tsf = tt.field(f["same"]) if f.get("same") and tt else None
-                if tsf is not None and scope:  # only the records of the same scope (a sprint of its own project)
+                if tsf is not None and scope:  # only the records of the same scope (a crate at its own site)
                     found = [r for r in self.hub.records.search(t, limit=None)
                              if (schema.ref_of(schema.first(r, tsf["path"])) if tsf["type"] == "reference"
                                  else schema.first(r, tsf["path"])) == scope]
@@ -1050,7 +1050,7 @@ class RecordPages:
         return [(v, f"{lbl} · {v.split('/', 1)[1][-6:]}" if names[lbl] > 1 else lbl) for v, lbl in options], many
 
     def _with_scope(self, label: str, r: dict, sf: dict) -> str:
-        """A record's label with the record it is of (``same``): Sprint 1 (Website refresh)."""
+        """A record's label with the record it is of (``same``): Crate 1 (North site)."""
         ref = schema.ref_of(schema.first(r, sf["path"])) if sf["type"] == "reference" else None
         if not ref or "/" not in ref:
             return label
