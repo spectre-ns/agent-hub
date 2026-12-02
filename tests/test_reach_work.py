@@ -189,7 +189,7 @@ def test_work_about_a_record_out_of_reach_is_not_a_member_s_to_take_and_the_reas
     held = [i for i in hub.engine.inbox(liam, include_ineligible=True) if i["id"] == item["id"]]
     assert held and held[0]["reason"] == "you are not a member of this team" and not held[0]["eligible"]
     hub.db.items.set(item["id"], {"assignee": None})
-    with pytest.raises(Denied, match="you are not a member of this team"):
+    with pytest.raises(Denied, match="this item is not yours to open"):  # claim: the item page's words, no step or scope
         hub.engine.claim(liam, item["id"])
     assert [i["id"] for i in hub.engine.inbox(kim) if i["run_id"] == run["id"]] == [item["id"]]
     assert hub.engine.claim(kim, item["id"])["claimed_by"] == "kim"
@@ -526,6 +526,36 @@ def test_a_list_of_work_reads_each_scope_once_not_once_per_item(hub, monkeypatch
     assert len(reads) >= len(items), reads
 
 
+def test_emergency_access_to_a_record_out_of_reach_is_refused_and_its_notice_names_it_only_to_a_reviewer_in_reach(hub):
+    """Opening a record with emergency access is not a way past a scope (it opens a directive, never reach): a
+    physician who is not on the team is refused. The notice a reviewer gets names the record, by title and address,
+    only when the reviewer reaches it: the privacy officer is on no team and has no implicit reach, so for a job on a
+    team she is not on she is told only that a record she is not a member of was opened, and by whom."""
+    w = _world(hub)
+    amara, noor, rana, liam = M(hub, "dr-amara"), M(hub, "noor"), M(hub, "rana"), M(hub, "dr-liam")
+    ellen = max((f"Patient/{p['id']}" for p in hub.records.search("Patient")),
+                key=lambda ref: len(hub.records.search(subject=ref, limit=None)))
+    hub.create_record(rana, "Consent", {"patient": {"reference": ellen}, "status": "active", "received": "2026-11-01",
+                                        "request": "Keep my file from everyone.", "withhold_classes": ["clinical"]})
+    job = hub.create_record(amara, "Job", {"title": "Visit Ellen secretly", "team": {"reference": w["beta"]},
+                                           "patient": {"reference": ellen}})
+    ref = f"Job/{job['id']}"
+    with pytest.raises(Denied):  # a physician (who may break the glass) on the other team: not past a scope
+        hub.break_glass(liam, ref, "Collapsed in the waiting room; need the file now")
+    assert not [i for i in hub.db.items.find({"kind": "notice"}) if "used emergency access" in i["title"]]  # nothing was opened
+    got = hub.break_glass(noor, ref, "Collapsed in the waiting room; need the file now")  # the nurse holds override
+    assert hub.reach(rana).keeps_from(ref) and "rana" in got["told"]
+    mine = hub.db.items.find_one({"run_id": got["run"], "assignee": "rana", "kind": "notice"})
+    assert "secretly" not in str(mine) and ref not in str(mine) and "Job/" not in str(mine)
+    assert "a record you are not a member of" in mine["output"]["summary"] and "record" not in mine["output"]
+    assert mine["output"]["reason"].startswith("Collapsed")  # the review itself is whole
+    # a reviewer who reaches it is told as before (the nurse is not a reviewer here: the privacy officer joins the team)
+    hub.update_record(amara, w["beta"], {"members": ["kim", "rana"]})
+    got = hub.break_glass(noor, ref, "Collapsed in the waiting room; need the file now again")
+    seen = hub.db.items.find_one({"run_id": got["run"], "assignee": "rana", "kind": "notice"})
+    assert "a record you are not a member of" not in seen["output"]["summary"] and seen["output"]["record"] == ref
+
+
 # ------------------------------------------------------------------------------- G7 (c): writes that must check reach
 LINKED = JOB + '''
 [[link]]
@@ -845,3 +875,27 @@ def test_the_item_context_api_refuses_work_out_of_reach_as_the_item_page_does(hu
     assert any(e["subject"] == f"item:{item['id']}" for e in hub.track.list(actor="dr-liam", limit=50)
                if e["action"] == "access.denied")
     assert call(server, "GET", f"/api/items/{item['id']}/context", kim)[0] == 200  # a member of the team
+
+
+def test_claim_complete_and_take_over_of_work_out_of_reach_say_nothing_of_the_step_or_the_scope(hub):
+    """Every write on an item that asks if the member may do it (claim, finish, take over) about a record in a scope the member is not in
+    refuses in the item page's words, "this item is not yours to open": not the step's title nor the scope type. Work
+    about a record they reach is claimed as before, and refused for another reason in that reason's words."""
+    w = _world(hub)
+    liam, amara, kim = M(hub, "dr-liam"), M(hub, "dr-amara"), M(hub, "kim")
+    _, item = _item(hub, amara, w["b"])  # a job of Beta, which Dr. Liam is not in
+    hub.db.items.set(item["id"], {"assignee": "dr-liam"})  # even work given to him by name
+    for act in (lambda: hub.engine.claim(liam, item["id"]),
+                lambda: hub.engine.complete(liam, item["id"], {"note": "done"}),
+                lambda: hub.engine.take_over(liam, item["id"], "mine now", to="dr-liam")):
+        with pytest.raises(Denied) as e:
+            act()
+        assert str(e.value) == "this item is not yours to open", str(e.value)
+    assert hub.engine.item(item["id"])["status"] == "open"
+    hub.db.items.set(item["id"], {"assignee": None})
+    assert hub.engine.claim(kim, item["id"])["claimed_by"] == "kim"  # a member of Beta takes it
+    _, mine = _item(hub, amara, w["a"])
+    assert hub.engine.claim(liam, mine["id"])["claimed_by"] == "dr-liam"
+    with pytest.raises(Denied) as e:  # a refusal that is not about reach keeps its own words
+        hub.engine.claim(amara, mine["id"])  # she reaches it (override role) but does not hold its role
+    assert "may not take 'Plan the job'" in str(e.value)

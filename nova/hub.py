@@ -582,7 +582,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if numbered:  # moved within its family: the same series, so the same number
                 body = schema.put(body, rt.number["path"], numbered)
                 self._check_number_kept(rt, before, body)
-            self._check_record(rt, {"resourceType": rtype, **body})
+            self._check_record(rt, {"resourceType": rtype, **body}, member=actor)
             key = (before.get("meta") or {}).get("key")
             code = self.scope_code(rt, body) if rt.key_from else rt.key
             kept = key if kin and key and code and key.rsplit("-", 1)[0] == code else None
@@ -590,7 +590,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 self._scoped_key(rt, body)
             self.db.records.delete({"_id": ref})  # first: what the new record keeps (its id, key, number) is free
             if not into:
-                self._check_id_free(rt, new_id)
+                self._check_id_free(rt, new_id, actor)
             follows = self._chosen_workflow(rt, {"resourceType": rtype, **body})
             pin = {"workflow": follows} if follows else {}
             rec = self.records.update(rtype, new_id, body, **pin) if into else \
@@ -3284,11 +3284,14 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                           + (f" ({', '.join(under)})" if under else " (it has none yet)"))
         return rt
 
-    def _check_id_free(self, rt: schema.RecordType, rid: str) -> None:
+    def _check_id_free(self, rt: schema.RecordType, rid: str, member: dict | None = None) -> None:
         """A record's id is its own in its family (the types from the top of its chain down): a ref naming a type
-        above it (``Client/7f3a``) finds one record."""
+        above it (``Client/7f3a``) finds one record. The one that has it is named (its type) only to a ``member`` who
+        reaches it: for one out of their reach the id is only said to be taken."""
         for t in self.family(self.root_of(rt)):
             if self.records.read(t, rid) is not None:
+                if self._out_of_writers_reach(member, f"{t}/{rid}"):
+                    raise Invalid(f"the id {rid} is already taken")
                 raise Invalid(f"there is a {t}/{rid} already: no two records of {self.root_of(rt)}'s types share "
                               f"an id")
 
@@ -3477,6 +3480,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         Reach already built (for one pass over many refs; ``self.reach(member)`` is made once and given to each)."""
         return bool(ref) and (self.restrictions.withholds_from(member, ref, reaching)
                               or (reach or self.reach(member)).keeps_from(ref))
+
+    def _out_of_writers_reach(self, member: dict | None, ref: str | None) -> bool:
+        """Whether a record a write check is about to name is out of the writer's reach (a scope they are not in, a
+        directive): the check then says only what the writer's own value clashes with, never a title, key or ref of
+        it. No member (a check run for the hub itself, a pack upgrade) and automation reach all of it."""
+        return member is not None and self.kept_from(member, ref)
 
     def _scope_columns(self, rec: dict, strict: bool = False) -> dict:
         """What the record store keeps for scopes with a record (``nova/reach.py``, ``columns``); ``strict``: worked
@@ -4368,12 +4377,14 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                            + (f"clear {label.lower()} or " if kept else "") + f"choose {schema.with_article(one)} of its own {scope}")
         return out
 
-    def _same_held_problems(self, rt: schema.RecordType, rec: dict, before: dict | None) -> list[str]:
+    def _same_held_problems(self, rt: schema.RecordType, rec: dict, before: dict | None,
+                            member: dict | None = None) -> list[str]:
         """The other way round from ``_same_problems``: a record that others name through a reference with ``same``
         (a crate its parcels are in) does not change the field it shares (its site) while any of them is left at
         the old value, for they would then name one that is no longer of their own. Refused in words, naming the
         first few and what to do: clear the reference on them first. Checked when a write changes the shared field
-        of a record that already is; a pack upgrade is taken as it was."""
+        of a record that already is; a pack upgrade is taken as it was. One of them out of the ``member``'s reach (a scope
+        they are not in) is not named, only counted: "a record you are not a member of"."""
         if not before or not rec.get("id") or getattr(self, "_upgrading", False):
             return []
         me, out = f"{rt.id}/{rec['id']}", []
@@ -4391,17 +4402,27 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 sf, osf = rt.field(f["same"]), ot.field(f["same"])
                 if sf is None or osf is None or value(rec, sf) == value(before, sf):
                     continue
-                mine, stale = value(rec, sf), []
+                mine, stale, apart = value(rec, sf), [], 0
                 for row in self.db.links.find({"to_ref": me, "rel": f["rel"] or f["name"],
                                                "from_ref": {"$regex": f"^{re.escape(ot.id)}/"}}):
                     other = self.records.read(*row["from_ref"].split("/", 1))
                     if other and value(other, osf) != mine:
+                        if self._out_of_writers_reach(member, row["from_ref"]):
+                            apart += 1
+                            continue
                         key = (other.get("meta") or {}).get("key")
                         stale.append(f"{key} {self.title(other)}" if key else self.title(other))
-                if stale:
+                if apart and not stale:  # nothing of them said: not their type, nor the field that names this one
+                    out.append(f"{sf['label']}: {'a record' if apart == 1 else f'{apart} records'} you are not a member "
+                               f"of {'has' if apart == 1 else 'have'} this {rt.label.lower()} in its old "
+                               f"{sf['label'].lower()}, so it cannot change until {'that one' if apart == 1 else 'they'} "
+                               f"{'is' if apart == 1 else 'are'} cleared by a member")
+                elif stale:
                     stale.sort()
                     shown = ", ".join(stale[:3]) + (f" and {len(stale) - 3} more" if len(stale) > 3 else "")
-                    many = len(stale) > 1
+                    if apart:
+                        shown += f" and {'a record' if apart == 1 else f'{apart} records'} you are not a member of"
+                    many = len(stale) + apart > 1
                     out.append(f"{sf['label']}: {shown} {'have' if many else 'has'} this {rt.label.lower()} as "
                                f"{'their' if many else 'its'} {f['label'].lower()}, in its old {sf['label'].lower()}: "
                                f"clear {f['label'].lower()} on {'them' if many else 'it'} first")
@@ -4504,10 +4525,14 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 (self.role(r)["name"] if self._role_known(r) else r).lower() for r in by["roles"]]
             raise Denied(f"{f['label']}: only the {' or a '.join(who)} may change it")
 
-    def _check_record(self, rt: schema.RecordType, rec: dict, before: dict | None = None) -> None:
+    def _check_record(self, rt: schema.RecordType, rec: dict, before: dict | None = None,
+                      member: dict | None = None) -> None:
+        """The record as it would be written is valid. ``member``: who writes it, so what a check says of other records
+        (those a reference change would leave stale, the ones on a loop) names only those they reach."""
         problems = schema.validate(rt, rec, members=self._member_ids(), is_a=self.is_a)
         problems += self._role_problems(rt, rec, before) + schema.provided_problems(rt, rec, before) \
-            + self._same_problems(rt, rec, before) + self._same_held_problems(rt, rec, before) if not problems else []
+            + self._same_problems(rt, rec, before) + self._same_held_problems(rt, rec, before, member) \
+            if not problems else []
         for a in _files_in(rec):  # a file is added first (``add_file``); a record names only one the hub has
             if self.db.file_meta(a["blob"]) is None:
                 problems.append(f"{rt.label}: no file {a['blob'][:12]}… was added to this practice")
@@ -4530,7 +4555,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             art = self._rt_of(above) if above else None  # each record above is read by its own type's parent field
             up, hops = (self.parent_of(art, above) if art else None), hops + 1
         for g in rt.graph_groups if rec.get("id") and not problems else []:  # a new record: nothing points at it yet
-            problem = self._graph_problem(rt, g, rec, before)
+            problem = self._graph_problem(rt, g, rec, before, member)
             if problem:
                 problems.append(problem)
         if rt.is_a("Restriction") and not problems:
@@ -4546,13 +4571,15 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     GRAPH_DEPTH = 50  # how far a graph reference is followed: past any real part made of parts
     TRACE_ROWS = 500  # the rows a record's page shows of a trace; the rest are counted, and the export has them all
 
-    def _graph_problem(self, rt: schema.RecordType, g: dict, rec: dict, before: dict | None) -> str | None:
+    def _graph_problem(self, rt: schema.RecordType, g: dict, rec: dict, before: dict | None,
+                       member: dict | None = None) -> str | None:
         """Why the record, as it would be written, may not be: a reference it adds through a graph (``g``, one of
         ``graph_groups``) leads back round to it (each record's title on the way, from it round to it again), or
         leads more than ``GRAPH_DEPTH`` levels down. None when neither. Only what the write adds is walked: a loop
         through the record must leave it by one of its references, and one it already had was checked when it was
         added. Breadth first, one read of the links a level; what the others point at is read from the links they
-        made, never the record's own stored ones (reaching it ends the walk)."""
+        made, never the record's own stored ones (reaching it ends the walk). A record on the loop that is out of the
+        ``member``'s reach is named only as "a record you are not a member of"."""
         me = f"{rt.id}/{rec['id']}"
 
         def refs(r) -> set:
@@ -4567,6 +4594,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 way.append(came[way[-1]])
             way = way[::-1] + [me]    # from it, down the way it came, round to it again
             titles = {x: self.title(rec) if x == me else
+                      "a record you are not a member of" if self._out_of_writers_reach(member, x) else
                       self.title(self.records.read(*x.split("/", 1)) or {}) or x for x in way}
             return f"{rt.label}: {g['down']} would lead back to itself: " + " → ".join(titles[x] for x in way)
 
@@ -4684,7 +4712,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                   for v in values)
                 kind = (self.record_type(self._unique_home(rt, key)) or rt).label.lower()
                 ref = f"{other.get('resourceType', rt.id)}/{other.get('id')}"
-                if member is not None and self.kept_from(member, ref):
+                if self._out_of_writers_reach(member, ref):
                     problems.append(f"{labels}: {shown} is already taken")  # what it is taken by, they may not see
                     continue
                 named = self.title(other) or ref
@@ -4692,13 +4720,15 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if problems:
             raise Invalid(f"the {rt.label.lower()} is not unique", problems)
 
-    def _check_key_code(self, rt: schema.RecordType, rec: dict, before: dict | None = None) -> None:
+    def _check_key_code(self, rt: schema.RecordType, rec: dict, before: dict | None = None,
+                        member: dict | None = None) -> None:
         """The code a record holds in a field marked ``key_code`` (``WEB``: it starts the keys of the records keyed
         from it) is one to eight capital letters and digits, starting with a letter; no two records share one, and it
         is never a type's key (one a type has or had) nor the practice's code. Writing one claims it at once (the
         counter ``key:WEB``, at 0, which ``type_keys`` lists), in the write's own transaction, and gives up the code it
         replaces. It changes only while no record is keyed by it: once one is (``WEB-1``), it stays. Records carried
-        over by a pack upgrade are taken as they were."""
+        over by a pack upgrade are taken as they were. A code held by a record out of the ``member``'s reach (a private
+        scope) is only said to be taken: no title, and no word of what starts its keys."""
         f = rt.code_field
         code = schema.first(rec, f["path"]) if f else None
         if not isinstance(code, str) or not code:
@@ -4706,7 +4736,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         old = schema.first(before, f["path"]) if before else None
         ref = f"{rt.id}/{rec['id']}" if rec.get("id") else None
         if code == old:
-            self._claim_code(rt, f, code, ref, refuse=False)  # a field made a code later: claimed at its next write
+            self._claim_code(rt, f, code, ref, refuse=False, member=member)  # a field made a code later: claimed at its next write
             return
         if not getattr(self, "_upgrading", False):
             problems, label = [], f["label"]
@@ -4723,20 +4753,25 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 other = self.code_holder(code, skip=ref)
                 typed = next((o for o in self.record_types().values() if o.key == code), None)
                 used = self.db.counters.get(f"key:{code}")
-                if other:
+                if other and self._out_of_writers_reach(member, other[1]):
+                    problems.append(f"{label}: {code} is already taken")
+                elif other:
                     problems.append(f"{label}: {other[0]} already has the code {code}")
                 elif typed:
                     problems.append(f"{label}: {code} is the key of {typed.label} records ({code}-12); choose another")
-                elif used and used.get("n"):
-                    problems.append(f"{label}: {code} already starts the keys of other records ({code}-1...); "
+                elif used and used.get("n"):  # keys were made from it, and nothing holds it now: whose, not said
+                    problems.append(f"{label}: {code} is already taken; choose another" if member is not None
+                                    and member.get("kind") != "automation" else
+                                    f"{label}: {code} already starts the keys of other records ({code}-1...); "
                                     f"choose another")
             if problems:
                 raise Invalid(f"the {rt.label.lower()} cannot have that code", problems)
-        self._claim_code(rt, f, code, ref, refuse=not getattr(self, "_upgrading", False))
+        self._claim_code(rt, f, code, ref, refuse=not getattr(self, "_upgrading", False), member=member)
         if old:
             self.db.counters.delete({"_id": f"key:{old}", "n": 0})
 
-    def _claim_code(self, rt: schema.RecordType, f: dict, code: str, ref: str | None, *, refuse: bool) -> None:
+    def _claim_code(self, rt: schema.RecordType, f: dict, code: str, ref: str | None, *, refuse: bool,
+                    member: dict | None = None) -> None:
         """Take the code for the record ``ref``: the counter ``key:<code>`` is inserted naming its holder, in one
         operation, so the claim itself is the guard (not the read before it): a second record claiming the same code
         finds the first's, in this transaction or, were the two concurrent, as a write conflict that runs the write
@@ -4757,6 +4792,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             cf = crt.code_field if crt else None
             if row and cf and schema.first(row["data"], cf["path"]) == code:  # its holder still holds it
                 if refuse:
+                    if self._out_of_writers_reach(member, holder):  # a record they do not reach: taken, by whom not said
+                        raise Invalid(f"the {rt.label.lower()} cannot have that code", [f"{f['label']}: {code} is already taken"])
                     raise Invalid(f"the {rt.label.lower()} cannot have that code", [
                         f"{f['label']}: the {crt.label.lower()} {self.title(row['data'])} already has the code {code}"])
                 return
@@ -5401,7 +5438,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         self._check_reach_create(member, rt, data)
         self._check_refs_readable(member, rt, {"resourceType": rtype, **data}, None)
         self._check_people_named(member, rt, data, None, run_id)
-        self._check_record(rt, {"resourceType": rtype, **data})
+        self._check_record(rt, {"resourceType": rtype, **data}, member=member)
         named = self._check_files_named(member, data, None)
         with self.db:  # the clash check and the write are one step: two people booking one time are never both told yes
             data = self._take_number(rt, None, data)
@@ -5413,10 +5450,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self._check_unique(rt, {"resourceType": rtype, **data}, None, member)
             if rt.code_field and not data.get("id") and schema.first(data, rt.code_field["path"]):
                 data = {**data, "id": new_id()}  # the claim on its code names the record that will hold it
-            self._check_key_code(rt, {"resourceType": rtype, **data})
+            self._check_key_code(rt, {"resourceType": rtype, **data}, None, member)
             self._scoped_key(rt, data)
             if data.get("id"):
-                self._check_id_free(rt, str(data["id"]))
+                self._check_id_free(rt, str(data["id"]), member)
             clashes = self._check_clashes(rt, {"resourceType": rtype, **data}, member, over)
             follows = self._chosen_workflow(rt, {"resourceType": rtype, **data})  # its scope's choice, kept with it
             rec = self.records.create(rtype, data, **({"workflow": follows} if follows else {}))
@@ -5703,13 +5740,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self._check_refs_readable(member, rt, after, before)
             self._check_people_named(member, rt, after, before, run_id)
             self._check_change_by(member, rt, after, before, run_id)
-            self._check_record(rt, after, before)
+            self._check_record(rt, after, before, member)
             named = self._check_files_named(member, after, before, _files)
             self._check_reversal(rt, before, after)
             self._check_part_lock(rt, before, after, member, run_id)
             self._check_period(rt, before, after)
             self._check_unique(rt, after, before, member)
-            self._check_key_code(rt, after, before)
+            self._check_key_code(rt, after, before, member)
             rekey = self._rekeyed(rt, before, after)
             if rt.is_a("Booking") and held != now_held:  # only a change of time, members or state can make a clash
                 clashes = self._check_clashes(rt, after, member, over)

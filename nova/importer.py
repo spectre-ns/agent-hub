@@ -602,13 +602,14 @@ def run(hub, member: dict, spec, data: bytes, *, name: str = "", dry_run: bool =
                 with hub.db:  # a block of its own: a row refused leaves nothing, and the next row is still tried
                     rec = _build(m, cells, nos, grp)
                     there = _existing(hub, m, rec)
+                    if there is not None and reach.keeps_from(f"{there.get('resourceType') or m.rt.id}/{there['id']}"):
+                        there = None  # not theirs to see, so not a match: the row is a new record, and the write's
+                        # checks say what they say to anyone who types it ("already taken"), not that it exists
                     if there is None:
                         made = hub.create_record(member, m.rt.id, rec, imported=prov)
                         report["created"].append(f"{made.get('resourceType') or m.rt.id}/{made['id']}")
                         continue
                     ref = f"{there.get('resourceType') or m.rt.id}/{there['id']}"
-                    if reach.keeps_from(ref):  # not theirs to see, so not theirs to match: refused as the write is
-                        hub.require_reach(member, ref)
                     if m.on_match == "refuse":
                         raise Invalid(f"there is a {m.rt.label.lower()} with that "
                                       f"{' and '.join(m.rt.field(k)['label'] if k != 'id' else 'id' for k in m.match)}"

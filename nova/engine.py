@@ -3259,12 +3259,22 @@ class Engine:
             out.append(item)
         return out
 
+    def require_in_reach(self, member: dict, item: dict) -> None:
+        """Refuse an item about a record in a scope the member is not in, as the item's page refuses it ("this item is
+        not yours to open": no step, no scope type), whatever they asked to do with it (claim, take, pass, finish,
+        release, take over, a move on the board). Nothing for the hub's own automation or work they reach."""
+        from .hub import Denied
+        run = self.run(item["run_id"])
+        if run["record"] and kept_by_reach(self.hub, member, run["record"]):
+            raise Denied("this item is not yours to open")
+
     def _require_eligible(self, member: dict, item: dict) -> None:
         from .hub import Denied
         ok, why = self.eligibility(member, item)
         if not ok:
             self.hub.track.append(member, "item.refused", f"item:{item['id']}", run_id=item["run_id"],
                                   cause=item["cause"], data={"reason": why})
+            self.require_in_reach(member, item)  # out of reach, said without the step or the scope
             raise Denied(f"{member['name']} may not take '{self.what(item)}': {why}")
 
     def claim(self, member: dict, item_id: str) -> dict:
@@ -3439,6 +3449,7 @@ class Engine:
             return self.take_over_from_notice(member, item_id, note)
         with self.hub.db:
             item = self.item(item_id)
+            self.require_in_reach(member, item)
             if to:
                 if not self.may_reassign(member, item):
                     raise Denied(f"{member['name']} may not reassign this: the escalation role or a policy owner does")

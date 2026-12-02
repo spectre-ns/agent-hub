@@ -1704,6 +1704,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         item = eng.item(iid)
         try:
             if to == "done":
+                eng.require_in_reach(me, item)
                 ok, why = eng.eligibility(me, item)
                 if not ok:
                     raise Denied(why)
