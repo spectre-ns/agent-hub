@@ -6262,20 +6262,99 @@ CHAT_JS = r"""
     p.scrollTop = end ? p.scrollHeight : top;
     d.addEventListener("toggle", () => { if (d.open) p.scrollTop = p.scrollHeight; });
   }
+  // ---- an agent's words, drawn as the text it wrote: paragraphs, lists, code, tables, bold, italic, links. Built from
+  // nodes with textContent only, so nothing the model says is ever markup; a link is only ever http or https.
+  const INLINE = /(`+)([^`\n]+?)\1|\*\*([^*\n]+?)\*\*|\*([^*\s][^*\n]*?)\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"])/g;
+  function inline(into, words) {
+    let at = 0, m;
+    const re = new RegExp(INLINE.source, "g");  // its own, as a bold run is drawn by this function again
+    while ((m = re.exec(words))) {
+      if (m.index > at) into.append(document.createTextNode(words.slice(at, m.index)));
+      at = re.lastIndex;
+      if (m[2] != null) into.append(node("code", "", m[2]));
+      else if (m[3] != null) { const b = node("strong"); inline(b, m[3]); into.append(b); }
+      else if (m[4] != null) { const i = node("em"); inline(i, m[4]); into.append(i); }
+      else {
+        const a = node("a", "", m[5] != null ? null : m[7]);
+        if (m[5] != null) inline(a, m[5]);
+        a.href = m[6] || m[7]; a.target = "_blank"; a.rel = "noopener noreferrer";
+        into.append(a);
+      }
+    }
+    if (at < words.length) into.append(document.createTextNode(words.slice(at)));
+  }
+  const ROW = /^\s*\|?(\s*:?-{2,}:?\s*\|)*\s*:?-{2,}:?\s*\|?\s*$/;
+  const cells = (l) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+  const BULLET = /^\s*[-*+]\s+(.*)$/, NUMBER = /^\s*\d+[.)]\s+(.*)$/, FENCE = /^\s*(```|~~~)/;
+  const HEAD = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/, RULE = /^\s*([-*_])(\s*\1){2,}\s*$/, QUOTE = /^\s*>\s?(.*)$/;
+  function rich(words) {
+    const out = node("div", "chat-text chat-rich"), lines = String(words).replace(/\r\n?/g, "\n").split("\n");
+    const starts = (l, next) => FENCE.test(l) || HEAD.test(l) || BULLET.test(l) || NUMBER.test(l) || RULE.test(l)
+      || QUOTE.test(l) || (l.includes("|") && next != null && ROW.test(next) && next.includes("-") && next.includes("|"));
+    let i = 0;
+    while (i < lines.length) {
+      const l = lines[i];
+      let m;
+      if (!l.trim()) { i++; continue; }
+      if ((m = FENCE.exec(l))) {  // code, to the closing fence (or the end)
+        const code = []; i++;
+        while (i < lines.length && !lines[i].trim().startsWith(m[1])) code.push(lines[i++]);
+        i++;
+        const pre = node("pre", "chat-code"); pre.append(node("code", "", code.join("\n"))); out.append(pre);
+      } else if ((m = HEAD.exec(l))) {
+        const h = node("p", "chat-h"); inline(h, m[1]); out.append(h); i++;
+      } else if (l.includes("|") && ROW.test(lines[i + 1] || "") && (lines[i + 1] || "").includes("-")) {
+        const wrap = node("div", "chat-table-wrap"), t = node("table", "chat-table");
+        const head = node("thead"), tb = node("tbody"), hr = node("tr");
+        for (const c of cells(l)) { const th = node("th"); inline(th, c); hr.append(th); }
+        head.append(hr); t.append(head, tb);
+        i += 2;
+        while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+          const tr = node("tr");
+          for (const c of cells(lines[i])) { const td = node("td"); inline(td, c); tr.append(td); }
+          tb.append(tr); i++;
+        }
+        wrap.append(t); out.append(wrap);
+      } else if (BULLET.test(l) || NUMBER.test(l)) {
+        const ol = NUMBER.test(l) && !BULLET.test(l), list = node(ol ? "ol" : "ul", "chat-list-in");
+        let li = null;
+        while (i < lines.length && lines[i].trim()) {
+          const b = (ol ? NUMBER : BULLET).exec(lines[i]);
+          if (b) { li = node("li"); inline(li, b[1]); list.append(li); }
+          else if (li && !starts(lines[i], lines[i + 1])) { li.append(document.createTextNode(" ")); inline(li, lines[i].trim()); }
+          else break;
+          i++;
+        }
+        out.append(list);
+      } else if (RULE.test(l)) { out.append(node("hr")); i++; }
+      else if (QUOTE.test(l)) {
+        const q = node("blockquote"), got = [];
+        while (i < lines.length && (m = QUOTE.exec(lines[i]))) { got.push(m[1]); i++; }
+        inline(q, got.join("\n")); out.append(q);
+      } else {  // a paragraph: to the next blank line or the next kind of block
+        const got = [l]; i++;
+        while (i < lines.length && lines[i].trim() && !starts(lines[i], lines[i + 1])) got.push(lines[i++]);
+        const p = node("p"); inline(p, got.join("\n")); out.append(p);
+      }
+    }
+    return out;
+  }
   function line(m, c) {
-    const li = node("li", "chat-msg " + m.role + (m.error ? " error" : ""));
+    const li = node("li", "chat-msg " + m.role + (m.error ? " failed" : ""));
     if (m.role === "tool") {
       const d = node("details", "chat-tool");
       d.append(node("summary", "", m.line || m.tool));
+      const links = node("p", "chat-links");
       for (const l of m.links || []) {
-        const a = node("a", "", l.ref); a.href = l.href; d.append(a, document.createTextNode(" "));
+        const a = node("a", "", l.ref); a.href = l.href; links.append(a);
       }
+      if (links.childNodes.length) d.append(links);
       d.append(node("pre", "", m.body || ""));
       li.append(d);
     } else {
       li.append(node("span", "chat-who", m.role === "person" ? "You" : c.agent_name));
       if (m.thinking) li.append(thought(m.thinking, false));
-      li.append(node("div", "chat-text", m.body));
+      li.append(m.role === "agent" && !m.error ? rich(m.body || "") : node("div", "chat-text", m.body));
     }
     if (m.role === "tool" && m.thinking) li.prepend(thought(m.thinking, false));
     log.append(li);
@@ -6330,61 +6409,105 @@ CHAT_JS = r"""
 JS = JS + CHAT_JS
 
 CHAT_CSS = r"""
-/* ---- talking to an agent: the button bottom right and its panel */
+/* ---- talking to an agent: the button bottom right and its panel.
+   Everything in the panel may shrink (min-width:0 down the flex chain) and breaks where it must (overflow-wrap:anywhere),
+   so a long word, link or record id wraps inside its box; code wraps, a table fits its column; nothing scrolls sideways. */
 .chat-dock{position:fixed;right:16px;bottom:16px;z-index:45;display:flex;flex-direction:column;align-items:flex-end;gap:8px}
 .chat-fab{width:48px;height:48px;border-radius:50%;border:0;display:grid;place-items:center;cursor:pointer;
 background:var(--brand);color:var(--brand-fg);box-shadow:var(--shadow-overlay)}
 .chat-fab:hover{background:var(--brand-hover)}
 .chat-fab:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .chat-fab[aria-expanded=true]{background:var(--brand-pressed)}
-.chat-panel{order:-1;width:min(400px,calc(100vw - 32px));height:min(600px,calc(100vh - 96px));display:flex;
-flex-direction:column;background:var(--overlay);color:var(--fg);border-radius:8px;box-shadow:var(--shadow-overlay);overflow:hidden}
+.chat-panel{order:-1;width:min(440px,calc(100vw - 32px));height:min(680px,calc(100vh - 140px));height:min(680px,calc(100dvh - 140px));
+display:flex;flex-direction:column;min-width:0;background:var(--overlay);color:var(--fg);border-radius:8px;
+box-shadow:var(--shadow-overlay);overflow:hidden}
 .chat-panel[hidden]{display:none}
-.chat-top{display:flex;align-items:center;gap:4px;padding:8px 8px 8px 16px;border-bottom:1px solid var(--border)}
-.chat-top h2{font-size:15px;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.chat-top .spacer{flex:1}
+.chat-top{display:flex;align-items:center;gap:4px;min-width:0;padding:8px 8px 8px 16px;border-bottom:1px solid var(--border)}
+.chat-top h2{flex:0 1 auto;min-width:0;font-size:15px;line-height:20px;margin:0 0 0 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-top .spacer{flex:1 0 0}
+.chat-top .chat-back{flex:none}
 .chat-top .chat-back[hidden]{display:none}
-.chat-body{flex:1;overflow:auto;padding:12px 16px;font-size:14px}
-.chat-body h3{font-size:13px;margin:12px 0 6px;color:var(--subtle)}
+.chat-body{flex:1;min-height:0;min-width:0;overflow-x:hidden;overflow-y:auto;overflow-wrap:anywhere;padding:16px;font-size:14px;line-height:20px}
+.chat-body h3{font-size:12px;line-height:16px;margin:20px 0 8px;color:var(--subtle);font-weight:600}
 .chat-body h3:first-child{margin-top:0}
-.chat-quiet{color:var(--subtlest);font-size:12px}
-.chat-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
-.chat-pick{width:100%;text-align:left;display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-radius:4px;
-border:1px solid var(--border);background:var(--surface);color:var(--fg);cursor:pointer;font:inherit}
-.chat-pick:hover{background:var(--raised-hover)}
+.chat-quiet{color:var(--subtlest);font-size:12px;line-height:16px}
+.chat-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.chat-list>li{min-width:0}
+.chat-pick{width:100%;height:auto;min-height:0;min-width:0;align-items:flex-start;justify-content:flex-start;text-align:left;
+white-space:normal;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:6px;
+border:1px solid var(--border);box-shadow:none;background:var(--surface);color:var(--fg);cursor:pointer;font:inherit;font-weight:400}
+.chat-pick strong{display:block;max-width:100%;font-weight:600;font-size:14px;line-height:20px}
+.chat-pick:hover{background:var(--raised-hover);color:var(--fg)}
 .chat-pick:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
-.chat-log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
-.chat-msg{max-width:92%}
-.chat-msg .chat-who{display:block;font-size:11px;font-weight:600;color:var(--subtle);margin-bottom:2px}
-.chat-msg .chat-text{white-space:pre-wrap;overflow-wrap:anywhere;padding:8px 10px;border-radius:8px;background:var(--sunken)}
-.chat-msg.person{align-self:flex-end}
+.chat-log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:16px;min-width:0}
+.chat-msg{min-width:0;max-width:100%;align-self:flex-start;overflow-wrap:anywhere}
+.chat-msg.person{align-self:flex-end;max-width:88%}
+.chat-msg.agent{width:100%}
+.chat-msg .chat-who{display:block;font-size:12px;line-height:16px;font-weight:600;color:var(--subtle);margin:0 0 4px}
 .chat-msg.person .chat-who{text-align:right}
-.chat-msg.person .chat-text{background:var(--selected-bg);color:var(--selected-fg)}
-.chat-msg.error .chat-text{background:var(--danger-bg);color:var(--danger-fg)}
-.chat-msg.tool{max-width:100%;font-size:12px;color:var(--subtle)}
-.chat-tool summary{cursor:pointer}
-.chat-tool pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto;margin:4px 0 0;padding:6px;
-background:var(--sunken);border-radius:3px;font-size:11px}
-.chat-msg.tool.error summary{color:var(--danger-fg)}
+.chat-msg .chat-text{min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;padding:10px 12px;border-radius:12px 12px 12px 4px;
+background:var(--sunken);box-shadow:inset 0 0 0 1px var(--neutral-hover)}
+.chat-msg.person .chat-text{border-radius:12px 12px 4px 12px;background:var(--selected-bg);color:var(--selected-fg);box-shadow:none}
+.chat-msg.failed .chat-text{background:var(--danger-bg);color:var(--danger-fg);box-shadow:none}
+/* what an agent wrote, drawn: block by block, each fitting the bubble */
+.chat-msg .chat-rich{white-space:normal}
+.chat-rich>*{margin:0 0 8px;min-width:0;max-width:100%}
+.chat-rich>:last-child{margin-bottom:0}
+.chat-rich p{white-space:pre-line}
+.chat-rich .chat-h{font-weight:600;white-space:normal;margin-top:4px}
+.chat-rich>.chat-h:first-child{margin-top:0}
+.chat-rich ul,.chat-rich ol{padding-left:20px}
+.chat-rich li{margin:2px 0;padding-left:2px}
+.chat-rich li::marker{color:var(--subtlest)}
+.chat-rich blockquote{padding:0 0 0 10px;border-left:3px solid var(--border);color:var(--subtle);white-space:pre-line}
+.chat-rich hr{border:0;border-top:1px solid var(--border);margin:12px 0}
+.chat-rich code{font-size:12px;line-height:16px;overflow-wrap:anywhere}
+.chat-rich pre.chat-code{margin:0 0 8px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:hidden;
+background:var(--neutral);border-radius:6px;font-size:12px;line-height:16px}
+.chat-rich pre.chat-code code{display:block;padding:0;background:none;border-radius:0;white-space:inherit;overflow-wrap:inherit}
+/* a table takes the bubble's width and wraps its cells (none narrower than six characters); one of very many columns
+   scrolls inside its own box, never the page */
+.chat-rich .chat-table-wrap{overflow-x:auto}
+.chat-rich table.chat-table{display:table;white-space:normal;width:100%;margin:0;font-size:12px;line-height:16px;border-collapse:collapse;overflow-wrap:anywhere}
+.chat-rich .chat-table th,.chat-rich .chat-table td{min-width:6ch;padding:4px 8px 4px 0;text-align:left;vertical-align:top;
+border-bottom:1px solid var(--neutral-hover)}
+.chat-rich .chat-table th{color:var(--subtle);border-bottom:1px solid var(--border)}
+.chat-rich .chat-table tr:last-child td{border-bottom:0}
+.chat-rich .chat-table th:last-child,.chat-rich .chat-table td:last-child{padding-right:0}
+/* a tool call: one quiet line, kept close to the line before it */
+.chat-msg.tool{max-width:100%;margin-top:-8px;font-size:12px;line-height:16px;color:var(--subtle)}
+.chat-msg.tool:first-child{margin-top:0}
+.chat-tool summary{cursor:pointer;padding:2px 0;overflow-wrap:anywhere}
+.chat-tool[open]{padding-bottom:4px}
+.chat-links{margin:2px 0 0;font-size:12px}.chat-links a{display:inline-block;margin-right:8px;max-width:100%;overflow-wrap:anywhere}
+.chat-tool pre{white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:hidden;max-height:200px;overflow-y:auto;margin:4px 0 0;padding:8px 10px;
+background:var(--sunken);border-radius:6px;font-size:11px;line-height:16px}
+.chat-msg.tool.failed summary{color:var(--danger-fg)}
 .chat-working:empty{display:none}
-.chat-think{margin:0 0 4px;font-size:12px;color:var(--subtle)}
-.chat-think summary{cursor:pointer}
+.chat-working{margin:12px 0 0}
+.chat-think{margin:0 0 6px;font-size:12px;line-height:16px;color:var(--subtle);overflow-wrap:anywhere}
+.chat-think summary{cursor:pointer;padding:2px 0}
 .chat-think.going summary{color:var(--brand);font-weight:600}.chat-think.looped summary{color:var(--danger-fg)}
-.chat-think pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;margin:4px 0 0;padding:6px 8px;
-background:var(--sunken);border-radius:3px;font-size:11px;line-height:1.45}
-.chat-live:empty{display:none}.chat-live{margin-top:4px}
-.chat-used{margin-top:12px;border-top:1px solid var(--border);padding-top:8px;font-size:13px}
+.chat-think pre{white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:hidden;max-height:240px;overflow-y:auto;margin:4px 0 0;padding:8px 10px;
+background:var(--sunken);border-radius:6px;font-size:11px;line-height:16px}
+.chat-live:empty{display:none}.chat-live{margin-top:8px}
+.chat-used{margin-top:16px;border-top:1px solid var(--border);padding-top:12px;font-size:13px;line-height:20px;min-width:0}
 .chat-used[hidden]{display:none}
 .chat-used summary{cursor:pointer;font-weight:600}
-.chat-used ul{margin:6px 0 0;padding-left:18px}
-.chat-problem{color:var(--danger-fg);background:var(--danger-bg);padding:6px 8px;border-radius:3px}
-.chat-say{display:flex;gap:8px;align-items:flex-end;padding:8px 12px;border-top:1px solid var(--border)}
+.chat-used ul{margin:8px 0 0;padding-left:18px}
+.chat-used li{margin:2px 0;overflow-wrap:anywhere}
+.chat-problem{color:var(--danger-fg);background:var(--danger-bg);padding:8px 12px;border-radius:6px;margin:8px 0 0;overflow-wrap:anywhere}
+.chat-say{display:flex;gap:8px;align-items:flex-end;min-width:0;padding:12px;border-top:1px solid var(--border)}
 .chat-say[hidden]{display:none}
-.chat-say textarea{flex:1;resize:none;font:inherit;padding:6px 8px;border-radius:3px;border:1px solid var(--input-border);
-background:var(--input-bg);color:var(--fg)}
+.chat-say textarea{flex:1 1 0;min-width:0;width:auto;margin:0;resize:none;min-height:40px;max-height:120px;padding:9px 12px;
+border:1px solid var(--input-border);border-radius:6px;overflow-wrap:anywhere}
+.chat-say textarea:focus{border-color:var(--focus);box-shadow:0 0 0 1px var(--focus)}
+.chat-say .btn{flex:none;height:40px;padding:0 16px;border-radius:6px}
 @media (max-width:640px){
   .chat-panel{position:fixed;inset:0;width:auto;height:auto;border-radius:0}
   .chat-dock:has(.chat-panel:not([hidden])) .chat-fab{display:none}
+  .chat-body{padding:12px}
+  .chat-msg.person{max-width:92%}
 }
 @media print{.chat-dock{display:none}}
 """
