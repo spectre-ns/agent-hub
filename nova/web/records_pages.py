@@ -1895,18 +1895,18 @@ class RecordPages:
         """What the member may add, the practice's shortcuts first; each opens its create screen in the dialog."""
         hub = self.hub
         short = self.shortcuts(me)
-        rest = [t for t, rt in sorted(hub.record_types().items(), key=lambda kv: (kv[1].order, kv[0]))
+        rest = [(t, rt) for t, rt in sorted(hub.record_types().items(), key=lambda kv: (kv[1].order, kv[0]))
                 if t not in short and t not in hub.member_types() and not rt.abstract and not self.is_subject_type(t)
                 and not rt.part_of and self._may_create(me, t)]
 
-        def li(t):
-            rt = hub.record_type(t)
+        def li(t, rt):
             return (f'<li><a href="/records/{e(t)}/new" data-modal><b>{e(rt.label)}</b>'
                     f'<span class="muted">{e(rt.summary)}</span></a></li>')
-        short = [t for t in short if self._may_create(me, t) and not hub.record_type(t).part_of]
-        return ((f'<ul class="pick">{"".join(li(t) for t in short)}</ul>' if short else "")
+        read = {t: hub.record_type(t) for t in short}  # each read once
+        short = [t for t in short if read[t] is not None and self._may_create(me, t) and not read[t].part_of]
+        return ((f'<ul class="pick">{"".join(li(t, read[t]) for t in short)}</ul>' if short else "")
                 + (f'<details{" open" if not short else ""}><summary>Everything else</summary><ul class="pick">'
-                   f'{"".join(li(t) for t in rest)}</ul></details>' if rest else ""))
+                   f'{"".join(li(t, rt) for t, rt in rest)}</ul></details>' if rest else ""))
 
     def page_create(self, req):
         """Create: the same choice as Start work (a record type, then its create screen in the same dialog)."""
@@ -1928,8 +1928,12 @@ class RecordPages:
     def shortcuts(self, me) -> list[str]:
         """The record types the practice works in most, as the pack and the modules installed name them
         (``shortcuts`` in pack.toml or module.toml): the Practice section's links. Only those the member may read."""
-        return [t for t in self._shortcut_entries() if not t.startswith("start:")
-                and self.hub.record_type(t) and not self.hub.record_type(t).part_of and self._may_read(me, t)]
+        out = []
+        for t in self._shortcut_entries():
+            rt = None if t.startswith("start:") else self.hub.record_type(t)  # read once: it may change between reads
+            if rt is not None and not rt.part_of and self._may_read(me, t):
+                out.append(t)
+        return out
 
     def quick_starts(self, me) -> list:
         """Workflows the pack or a module puts on the top bar (``shortcuts = ["start:<workflow>"]``), that this
