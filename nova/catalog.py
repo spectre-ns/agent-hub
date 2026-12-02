@@ -954,11 +954,11 @@ class CatalogMixin:
 
     def workflow_scope_problems(self, wf) -> list[str]:
         """What a workflow about a type whose workflow a scope record chooses (``workflow.from``) would break in that
-        type's check (``_from_problems``) once a scope lists it: a state its state field lacks. The type's own default
-        workflow takes its states into the type, so it cannot. Asked before a workflow is proposed (a draft): once it
-        is approved, every later change to the type or to the scope fails on it."""
+        type's check (``_from_problems``): a state its state field lacks, which the type's own states list does not take
+        from the workflow, the default included. Asked before a workflow is proposed (a draft): once it is approved,
+        every later change to the type or to the scope fails on it."""
         rt = self.record_type(wf.record) if wf.record else None
-        if rt is None or not rt.lifecycle or not schema.scope_of(rt) or (rt.workflow or {}).get("id") == wf.id:
+        if rt is None or not rt.lifecycle or not schema.scope_of(rt):
             return []
         return [f"workflow {wf.id} {p}: add the state to the type first, or in the same change"
                 for p in self.stray_states(rt, wf)]

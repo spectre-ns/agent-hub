@@ -41,7 +41,6 @@ import tomllib
 from . import blocks as blockmod
 from . import config_ops, mcp, schema
 from .catalog import DEFINITIONS
-from .chat import CHAT_EXTENSIONS
 from .db import utcnow
 from .hub import PROPOSED_VIA, Denied, HubError, Invalid, NotFound
 from .workflows import DefinitionError
@@ -621,7 +620,8 @@ EXTENSION = ConfigChat()
 
 
 def install() -> None:
-    """Add the extension to the chat (``nova.chat.CHAT_EXTENSIONS``), once."""
+    """Add the extension to the chat (``nova.chat.CHAT_EXTENSIONS``), once (the chat calls this when it is loaded)."""
+    from .chat import CHAT_EXTENSIONS
     if EXTENSION not in CHAT_EXTENSIONS:
         CHAT_EXTENSIONS.append(EXTENSION)
 
