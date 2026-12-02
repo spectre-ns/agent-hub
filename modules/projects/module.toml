@@ -36,12 +36,21 @@
 # 5: The roadmap: epics (now with a start date), sprints and releases drawn over time, a band for each project. An issue
 #  may be part of any other issue, at any depth (the one tree of its family, as a wiki's pages are): a bug under a story
 #  under a task under an epic, an epic under an epic; never under itself or under one below it. A subtask still has one.
+# 6: Calmer to use. A reference is held as {reference} whoever writes it, so hours, breakdowns and "add under this one" work
+#  on an issue made in the browser. An issue's lozenge is its own status; helper work (triage, notes) shows apart. Keys
+#  show on cards, trees, lists and pickers; a move keeps no component, release or parent of the old project; boards name
+#  their lanes and fit the page; lists filter by a project's name or key; the burndown has a guide and back-dated demo
+#  history; dialogs confirm in the step's own words; triage, breakdown and release notes are checked and grouped by Nova.
 [module]
 requires_core = "1.3"
 id = "projects"
 name = "Projects"
-version = "5"
-changes = """Finding and following: the reporter and the assignee follow an issue, and the boards have quick filters (mine,
+version = "6"
+changes = """Calmer to use: a reference is held the same way whoever writes it, an issue's status shows apart from the helper work
+about it, keys show on cards, trees, lists and pickers, boards name their lanes, lists filter by project name, release
+notes are grouped by Nova, and a sprint is completed to the person who started it.
+
+Finding and following: the reporter and the assignee follow an issue, and the boards have quick filters (mine,
 unassigned, bugs, overdue). The roadmap draws epics, sprints and releases over time, a band for each project. An epic
 has a start date. Any issue may be part of any other, at any depth. Versions approved before keep running as they were."""
 summary = "Projects and their issues: keys per project, a workflow each project picks, sprints, releases, work logs and agents that triage and draft."
