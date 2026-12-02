@@ -151,13 +151,15 @@ def provide_sprint_issues(engine, run, step, member):
             if schema.ref_of(r.get("sprint")) == ref or here in carried:
                 key, status = (r.get("meta") or {}).get("key", ""), r.get("status", "")
                 if here in carried:  # not finished when it was completed: where it went, not where it is now
-                    status, state = "carried", f"Carried over to {where} when the sprint was completed"
+                    status, state, group = "carried", f"Carried over to {where} when the sprint was completed", "Carried over"
                 elif status in ("done", "wont-do"):
-                    state = STATUS_WORDS[status]
+                    state, group = STATUS_WORDS[status], STATUS_WORDS[status]
                 else:
                     state = "Not finished" if over else STATUS_WORDS.get(status, status)
+                    group = "Not finished"
                 out.append({"value": here, "key": key, "kind": t, "title": r.get("title", ""), "status": status,
-                            "state": state, "label": f"{key} {r.get('title', '')} ({state})"})
+                            "state": state, "group": group, "where": where, "points": r.get("points"),
+                            "label": f"{key} {r.get('title', '')} ({state})"})
     return out[:300]
 
 
@@ -288,8 +290,36 @@ def release_notes(engine, run, step, params, actor):
     return {"notes": "\n\n".join(sections), "issues": len(issues)}
 
 
+def _points(v) -> str:
+    """An issue's story points as the pages show them (3, 2.5), or nothing when it has none."""
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return ""
+    return f" ({n:g} point{'' if n == 1 else 's'})"
+
+
+def sprint_summary(engine, run, step, params, actor):
+    """The sprint's summary: the agent's short narrative (how it went against its goal), then what Nova knows from the
+    issues themselves: Done, Won't do, and Carried over to where they went (or Not finished, for a sprint not yet
+    completed), each issue its key, title and points. A section with nothing in it is left out, and the agent names no
+    issue, so it cannot get one's outcome wrong."""
+    issues = provide_sprint_issues(engine, run, step, None)
+
+    def number(i):
+        m = re.search(r"(\d+)$", i["key"])
+        return int(m.group(1)) if m else 0
+    parts = [" ".join(str(params.get("narrative") or "").split())]
+    for group in ("Done", "Won't do", "Carried over", "Not finished"):
+        rows = sorted((i for i in issues if i["group"] == group), key=number)
+        if rows:
+            head = f"Carried over to {rows[0]['where']}" if group == "Carried over" else group
+            parts.append(f"### {head}\n" + "\n".join(f"- {i['key']} {i['title']}{_points(i.get('points'))}" for i in rows))
+    return {"summary": "\n\n".join(p for p in parts if p), "issues": len(issues)}
+
+
 ACTIONS = {"projects.triage-wanted": triage_wanted, "projects.draft-breakdown": draft_breakdown,
-           "projects.release-notes": release_notes,
+           "projects.release-notes": release_notes, "projects.sprint-summary": sprint_summary,
            "projects.assistant-can": assistant_can, "projects.close-sprint": close_sprint}
 CHECKS = {"projects.one-active-sprint": check_one_active_sprint}
 
@@ -349,8 +379,26 @@ def guard_release_notes(values, ctx):
     return problems + [f"{x[:60]!r} does not start with an issue's key: write KEY | what it did" for x in lost]
 
 
+def guard_sprint_summary(values, ctx):
+    """The narrative lists no issue: no key (Nova lists them, with the right outcome), no bullets, at most four sentences."""
+    c = ctx.get("context") or {}
+    text = str(values.get("narrative") or "").strip()
+    mine = {i.get("key") for i in c.get("provider:projects-sprint-issues") or []}
+    codes = {k.rsplit("-", 1)[0] for k in mine if k and "-" in k}
+    named = [m.group(0) for m in KEY.finditer(text) if m.group(1) in codes]
+    problems = []
+    if named:
+        problems.append(f"narrative names {', '.join(dict.fromkeys(named))}: name no issue, Nova lists them under Done, "
+                        f"Won't do and Carried over")
+    if re.search(r"^\s*(?:[-*\u2022#]|\d+[.)])\s", text, re.M):
+        problems.append("narrative is a list: write two or three plain sentences, not a list")
+    elif len([x for x in re.split(r"(?<=[.!?])\s+", text) if x.strip()]) > 4:
+        problems.append("narrative is longer than four sentences: write two or three")
+    return problems
+
+
 GUARDS = {"projects-triage": guard_triage, "projects-breakdown": guard_breakdown,
-          "projects-release-notes": guard_release_notes}
+          "projects-release-notes": guard_release_notes, "projects-sprint-summary": guard_sprint_summary}
 
 
 # ------------------------------------------------------------------------------------------------------ stand-ins
@@ -422,17 +470,16 @@ def standin_work(ctx):
 
 
 def standin_sprint_summary(ctx):
+    """The stand-in model's narrative: how many were done, said against the goal, naming no issue."""
     c = ctx.get("context") or {}
     issues = c.get("provider:projects-sprint-issues") or []
-    done = [i for i in issues if i.get("status") == "done"]
-    dropped = [i for i in issues if i.get("status") == "wont-do"]
-    left = [i for i in issues if i.get("status") not in ("done", "wont-do")]
-    text = f"{len(done)} of {len(issues)} issues were done."
-    if dropped:
-        text += " Won't do: " + ", ".join(i["key"] for i in dropped) + "."
-    if left:
-        text += " When the sprint was completed: " + "; ".join(f"{i['key']}: {i['state']}" for i in left) + "."
-    return {"answer": {"summary": text}, "reason": "counted from the sprint's issues"}
+    goal = next((r.get("goal") for r in c.get("record:projects") or [] if isinstance(r, dict) and r.get("goal")), "")
+    done = len([i for i in issues if i.get("status") == "done"])
+    text = f"{done} of {len(issues)} issues were done"
+    text += f" against the goal: {str(goal).rstrip('.')}." if goal else "."
+    if len(issues) > done:
+        text += " The rest were dropped or carried on."
+    return {"answer": {"narrative": text}, "reason": "counted from the sprint's issues"}
 
 
 STANDINS = {"projects-triage": standin_triage, "projects-breakdown": standin_breakdown,
