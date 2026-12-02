@@ -106,7 +106,7 @@ def test_a_project_s_page_opens_on_its_board_and_its_details_are_the_next_tab(fi
     assert tabs[0][1] and not tabs[1][1]  # the board is the one open
     first = page.index("Issues by status")
     assert first < page.index("Alpha") and "<table class='kv'>" not in page and "Rebuild the public website" not in page
-    assert '<div class="issue">' in page and 'issue wide' not in page  # the side column sits at its right, as on Details
+    assert '<div class="issue wide">' in page  # it has the page's width; the side column is below it
     code, details = call(web, "GET", f"/records/{proj}?tab=details", tok)
     assert "<table class='kv'>" in details and "Issues by status" not in details
     code, edit = call(web, "GET", f"/records/{proj}?edit=1", tok)  # Edit still opens the form

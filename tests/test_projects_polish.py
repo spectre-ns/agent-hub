@@ -152,23 +152,26 @@ def test_an_issue_page_lists_its_followers_by_name(firm, web):
     assert "No one follows it yet." in page
 
 
-def test_a_record_s_side_column_sits_in_the_same_container_on_every_tab_including_a_view_s(firm, web):
+def test_a_view_s_tab_keeps_the_page_wide_with_the_side_column_as_a_row_of_cards_and_details_keeps_it_at_the_right(firm, web):
     lee = firm.member("lee")
     epic = issue(firm, lee, project(firm, lee, "WEB"), "Customer accounts", kind="Epic")
-    tabs = {}
+    pages = {}
     for tab in ("details", "view-projects-epic", "signatures", "links", "history", "work"):
-        code, page = call(web, "GET", f"/records/{epic}?tab={tab}", token(firm, "lee"))
+        code, pages[tab] = call(web, "GET", f"/records/{epic}?tab={tab}", token(firm, "lee"))
         assert code == 200, tab
-        tabs[tab] = page
-    assert 'aria-current=page>Epic<' in tabs["view-projects-epic"]  # the view's own tab, not a stand-in for Details
-    for tab, page in tabs.items():
+    assert 'aria-current=page>Epic<' in pages["view-projects-epic"]  # the view's own tab
+    assert '<div class="issue wide"><div>' in pages["view-projects-epic"]  # a view has the page's width
+    for tab in ("details", "signatures", "links", "history", "work"):
+        assert '<div class="issue"><div>' in pages[tab] and "issue wide" not in pages[tab], tab  # the column at the right
+    for tab, page in pages.items():
         assert page.count('<aside class="issue-side">') == 1, tab
-        before = page.split('<aside class="issue-side">', 1)[0]
-        assert before.rstrip().endswith("</div>") and '<div class="issue"><div>' in before, tab  # beside the main column
-        assert "issue wide" not in page, tab
         side = page.split('<aside class="issue-side">', 1)[1].split("</aside>", 1)[0]
-        assert "<h2>Followers</h2>" in side and "<h2>Signatures</h2>" in side and "<h2>Record</h2>" in side, tab
-    assert ".issue.wide" not in assets.CSS  # no variant that lays the column out as a row
+        for head, value in (("Followers", "<"), ("Signatures", "<p>0 on this version"), ("Record", '<p class="muted">Epic')):
+            block = re.search(r'<section class="side-block">(?:(?!</section>).)*?<h2>%s</h2>(?:(?!</section>).)*</section>' % head, side)
+            assert block and value in block.group(0), (tab, head)  # a block's heading and its value are together
+            assert block.group(0).count("<h2>") == 1, (tab, head)  # and no other block's
+    css = assets.CSS
+    assert ".issue.wide>.issue-side{" in css and "repeat(auto-fit,minmax(220px,1fr))" in css  # even cards, top aligned
 
 
 def test_the_sprint_that_carried_an_issue_is_linked_as_carried_over_and_offers_no_new_sprint(firm, web):

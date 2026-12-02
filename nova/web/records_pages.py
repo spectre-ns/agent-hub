@@ -2723,24 +2723,24 @@ class RecordPages:
         # signatures at a glance
         side = [self.work_panel(me, ref, own=False)]
         if lc:  # its lifecycle, drawn; what only its workflow moves it to
-            side.insert(0, f'<p class="wp-lifecycle"><a href="{url}/workflow" data-modal>View workflow</a>'
+            side.insert(0, f'<section class="side-block"><p class="wp-lifecycle"><a href="{url}/workflow" data-modal>View workflow</a>'
                         + (f'<br><span class="muted small">Its workflow moves it to '
                            f'{e(", ".join(rt.state_label(t["to"]) for t in auto))}.</span>' if auto else "")
-                        + "</p>")
-        side.append(self._followers_html(ref, rec))
-        side.append(f"<h2>Signatures</h2><p>{len(cur)} on this version"
-                    + (f", {len(sigs) - len(cur)} on earlier ones" if len(sigs) > len(cur) else "") + "</p>")
-        side.append(f'<h2>Record</h2><p class="muted">{e(rt.label)}, kept with {e(self._class_name(rt.data_class))}<br>version '
-                    f'{e(str(rec.get("meta", {}).get("versionId", "")))} · {self._at(rec.get("meta", {}).get("lastUpdated", ""))}</p>')
+                        + "</p></section>")
+        side.append('<section class="side-block">' + self._followers_html(ref, rec) + "</section>")
+        side.append(f'<section class="side-block"><h2>Signatures</h2><p>{len(cur)} on this version'
+                    + (f", {len(sigs) - len(cur)} on earlier ones" if len(sigs) > len(cur) else "") + "</p></section>")
+        side.append(f'<section class="side-block"><h2>Record</h2><p class="muted">{e(rt.label)}, kept with {e(self._class_name(rt.data_class))}<br>version '
+                    f'{e(str(rec.get("meta", {}).get("versionId", "")))} · {self._at(rec.get("meta", {}).get("lastUpdated", ""))}</p></section>')
         from .. import markup
         heads = [h for f in prose for v in schema.get(rec, f["path"]) if isinstance(v, str)
                  for h in markup.headings(v)]
         if len(heads) >= 3 and tab == "details":
-            side.insert(0, "<h2>On this page</h2><ul class='plain toc'>" + "".join(
+            side.insert(0, "<section class='side-block'><h2>On this page</h2><ul class='plain toc'>" + "".join(
                 f'<li class="l{lvl}"><a href="#{e(anchor)}">{e(words)}</a></li>' for lvl, words, anchor in heads)
-                + "</ul>")
+                + "</ul></section>")
         body = ((work if not editing else "")
-                + f'<div class="issue"><div>{"".join(main)}</div><aside class="issue-side">{"".join(side)}'
+                + f'<div class="issue{" wide" if tab in of_views else ""}"><div>{"".join(main)}</div><aside class="issue-side">{"".join(side)}'
                 f'</aside></div>')
         above = [(self.record_href(f"{a['resourceType']}/{a['id']}"), hub.short_title(a)) for a in hub.ancestors(me, ref)]
         return self.layout(req, title, body, crumbs=part_crumbs or [("/records", "Records"), (f"/records/{rtype}", rt.plural),
