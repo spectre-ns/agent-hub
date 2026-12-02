@@ -51,7 +51,7 @@ NOUN = {"type": "record type", "view": "view", "skill": "skill", "workflow": "wo
         "agent_profile": "agent's profile"}
 HREF = {"type": "/define/types/{id}", "view": "/define/views/{id}", "skill": "/define/skills/{id}",
         "workflow": "/workflows/{id}", "block": "/blocks/{id}", "agent_profile": "/team/{id}"}
-DRAFTING_SKILLS = ("config-drafting",)   # the words on how to draft: given to the agent only for a person who may propose
+DRAFTING_SUFFIX = "-drafting"   # a skill so named is the words on how to draft: given only for a person who may propose
 TOOLS = ("list_definitions", "read_definition", "draft_change")
 # a name the model might try for what it may not do: it is refused, and on the track
 AUTHORITY = re.compile(r"propos|approv|sign|force|activat|publish|apply|install|retire|withdraw|decline|grant|role|"
@@ -416,7 +416,7 @@ class ConfigChat:
         lines = []
         proposer = may_propose(hub, person)
         for sid in (agent.get("profile") or {}).get("skills") or []:
-            if sid in DRAFTING_SKILLS and not proposer:   # how to draft is said only to one who has the tool
+            if sid.endswith(DRAFTING_SUFFIX) and not proposer:   # how to draft is said only to one who has the tool
                 continue
             sk = hub.skill(sid)
             if sk is not None and sk.instructions.strip():
