@@ -1040,6 +1040,7 @@ class Engine:
                                  {"$set": {"status": "cancelled", "updated_at": utcnow()}}, many=True)
         self.hub.track.append(actor, "run.stopped", run["record"] or "", run_id=run_id, cause=cause,
                               data={"reason": why})
+        self.close_overdue_notices(actor, cause, run_id=run_id)
 
     def follow_let_through(self, actor: dict, run_id: str, new_state: str, cause: int | None,
                            companion: bool = False) -> bool:
@@ -2275,6 +2276,7 @@ class Engine:
                                      {"$set": {"status": "cancelled", "updated_at": utcnow()}}, many=True)
             seq = self.hub.track.append(actor, "run.cancelled", run["record"] or "", run_id=run_id,
                                         data={"reason": reason})
+            self.close_overdue_notices(actor, seq, run_id=run_id)
             self._on_cancel(run, actor, reason, seq)
             self._abandon(run, seq)
 
@@ -4064,6 +4066,7 @@ class Engine:
                 **({"attested": attested} if attested else {})}
         seq = hub.track.append(member, action, f"item:{item['id']}", run_id=run["id"], cause=cause or item["cause"],
                                data=data, signed=signed)
+        self.close_overdue_notices(member, seq, item_id=item["id"])  # told it was late: it is done now, by whoever
         run = self.run(run["id"])
         # ``by_name``: who did it as their name then, for text a later step writes ("2026-11-30, Paul Mercer: approved")
         answer = {**values, "by": member["id"], "by_kind": member["kind"], "by_name": member.get("name") or member["id"],
@@ -4217,6 +4220,27 @@ class Engine:
                                   data={"why": why})
         return [row["_id"] for row in rows]
 
+    def close_overdue_notices(self, actor: dict, cause: int | None, *, run_id: str | None = None,
+                              item_id: str | None = None) -> list[str]:
+        """The overdue notices (``escalates``) about work that is no longer open at the step they name (done by
+        anyone, cancelled, or the item moved on) are done: nothing is left to take over. Each closing is on the
+        track. ``run_id`` / ``item_id`` narrow it to a run's notices or one item's; neither looks at all of them."""
+        where = {"kind": "notice", "status": {"$in": ["open", "claimed"]}, "escalates": {"$ne": None}}
+        if run_id:
+            where["run_id"] = run_id
+        if item_id:
+            where["escalates"] = item_id
+        closed = []
+        for row in self.hub.db.items.find(where, fields=["run_id", "escalates", "step_id"]):
+            late = self.hub.db.items.get(row["escalates"])
+            if late and late["status"] in ("open", "claimed") and late.get("step_id") == row.get("step_id"):
+                continue  # still late, and still at that step
+            self.hub.db.items.set(row["_id"], {"status": "done", "updated_at": utcnow()})
+            self.hub.track.append(actor, "notice.closed", f"item:{row['_id']}", run_id=row.get("run_id"), cause=cause,
+                                  data={"why": "the work it was about is no longer open"})
+            closed.append(row["_id"])
+        return closed
+
     def automation_actor_for(self, wf) -> dict:
         return {"id": f"trigger:{wf.id}", "kind": "automation", "name": wf.title, "status": "active"}
 
@@ -4278,6 +4302,8 @@ class Engine:
                 except Exception as exc:  # noqa: BLE001
                     hub.track.append(actor, "trigger.failed", f"workflow:{wf.id}", cause=seq,
                                      data={"error": str(exc)})
+        with hub.db:  # told it was late, and no longer: whatever ended the work without finishing it
+            self.close_overdue_notices({"id": "clock", "kind": "automation"}, None)
         for item in hub.db.items.find({"status": {"$in": ["open", "claimed"]},
                                        "due_at": {"$ne": None, "$lt": clock.stamp(now_utc, tz)},
                                        "kind": {"$ne": "notice"}}, sort="n"):

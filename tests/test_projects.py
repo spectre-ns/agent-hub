@@ -540,6 +540,24 @@ def test_the_demo_has_a_past_a_completed_sprint_and_one_part_way_that_the_report
     assert done[-30 + 7] < done[-1] and len(set(done)) > 4  # issues finished over the days, not all on the last
 
 
+def test_the_back_dated_demo_leaves_no_open_work_overdue_and_the_clock_tells_nobody_it_is(firm):
+    """The sprint that was completed days ago asked for its summary then, but the work to draft it is open now: its
+    time allowed counts from the install, so the first tick finds nothing overdue and sends no notice. When the agent
+    has drafted it, the next step's time counts from then."""
+    from datetime import datetime, timezone
+    code = next(m for m in firm.pack.modules if m.id == "projects").module
+    code.demo(firm)
+    now = datetime.now(timezone.utc)
+    draft = next(i for i in firm.db.items.find({"step_id": "draft", "status": {"$in": ["open", "claimed"]}}))
+    due = datetime.fromisoformat(draft["due_at"].replace("Z", "+00:00"))
+    assert timedelta(hours=23) < due - now < timedelta(hours=25)       # "1d", from now
+    assert [i for i in firm.db.items.find({"status": {"$in": ["open", "claimed"]}, "kind": {"$ne": "notice"}})
+            if i.get("due_at") and i["due_at"] < now.isoformat().replace("+00:00", "Z")] == []
+    assert firm.engine.tick(now)["overdue"] == []
+    assert firm.db.items.find({"kind": "notice", "title": {"$regex": "^(Overdue|Still)"}}) == []
+    assert firm.track.verify()["ok"]
+
+
 def test_the_dialog_that_starts_work_offers_the_projects_agent_and_in_review_s_never_does(firm):
     """The assignee a work field picks says ``agents = true`` (fields.normalize keeps it): the dialog that starts an
     issue lists the agent that could do the work in progress beside the project members; the dialog that sends it for

@@ -450,6 +450,23 @@ def _open_item(hub, ref: str) -> dict | None:
     return None
 
 
+def _count_open_work_from_now(hub) -> None:
+    """Work still open when the demo's back-dated history ends (a sprint's summary asked for when the sprint was
+    completed, days ago) is live: its time allowed counts from now, so nothing is overdue the moment the demo is
+    installed (and nobody is told it is). What was done in the past keeps its dates."""
+    from datetime import datetime, timezone
+
+    from nova import clock
+    zone, real = hub.engine.zone(), datetime.now(timezone.utc)
+    for row in hub.db.items.find({"status": {"$in": ["open", "claimed"]}, "kind": {"$ne": "notice"},
+                                  "due_at": {"$ne": None, "$lt": clock.stamp(real, zone)}}):
+        began = datetime.fromisoformat((row.get("step_started_at") or row["created_at"]).replace("Z", "+00:00"))
+        due = datetime.fromisoformat(row["due_at"].replace("Z", "+00:00"))
+        hub.db.items.set(row["id"], {"due_at": clock.stamp(real + (due - began), zone), "escalated": 0,
+                                     "escalate_next": None})
+        hub.engine._hist_update(row["id"], row["step_id"], due_at=clock.stamp(real + (due - began), zone))
+
+
 def demo(hub) -> None:
     """Demo only: every person is a project member and the policy owners lead projects. Two projects, Website refresh
     (WEB) on the simple workflow and Operations (OPS) on the one with a review, with their components, and issues at
@@ -684,3 +701,4 @@ def demo(hub) -> None:
     # a lead asks for an epic to be broken down and a release's notes to be drafted: the agent drafts, the lead decides
     hub.engine.start(hub.member(boss), "projects-breakdown", record=ops_epic)
     hub.engine.start(hub.member(boss), "projects-release-notes", record=second)
+    _count_open_work_from_now(hub)

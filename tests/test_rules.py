@@ -6069,6 +6069,73 @@ def test_a_resting_wait_is_rechecked_only_by_its_own_record_is_not_open_work_and
     assert all(hub.engine.run(r["id"])["status"] == "cancelled" for r in runs)
 
 
+def _late_clinician_item(hub):
+    """A nurse's question left past its due time, and the notices the clock sent about it."""
+    from datetime import datetime, timezone
+    run = hub.engine.start(M(hub, "jo"), "patient-question", record=_patient(hub),
+                           inputs={"question": "My knee hurts"})
+    iid = item_for(hub, run, "clinician")
+    hub.db.items.set(iid, {"due_at": "2000-01-01T01:00:00Z", "created_at": "2000-01-01T00:00:00Z"})
+    assert iid in hub.engine.tick(datetime.now(timezone.utc))["overdue"]
+    return run, iid
+
+
+def _open_overdue_notices(hub, run):
+    return hub.db.items.find({"kind": "notice", "run_id": run["id"], "title": {"$regex": "^(Overdue|Still)"},
+                              "status": {"$in": ["open", "claimed"]}})
+
+
+def test_an_overdue_notice_is_closed_once_the_work_it_is_about_is_done_by_whoever_does_it(hub):
+    """Rule: telling someone work is overdue is not left standing once that work is done, by anyone (the person who
+    held it, or one who took it over): the notices about it are done, each closing on the track, and nobody's inbox
+    offers them any more."""
+    run, iid = _late_clinician_item(hub)
+    notes = _open_overdue_notices(hub, run)
+    assert notes and all("You may take it over" in n["title"] for n in notes)
+    told = [m for m in ("rana", "dr-amara", "dr-liam") if any(
+        n["id"] in [i["id"] for i in hub.engine.inbox(M(hub, m))] for n in notes)]
+    assert told
+    hub.engine.complete(M(hub, "noor"), iid, {"answer": "Rest it, and come in Tuesday."})
+    assert not _open_overdue_notices(hub, run)
+    for m in told:
+        assert not [i for i in hub.engine.inbox(M(hub, m)) if i["id"] in [n["id"] for n in notes]]
+    closed = hub.track.trusted({"action": "notice.closed"}, limit=None)
+    assert {f"item:{n['id']}" for n in notes} <= {e["subject"] for e in closed}
+    assert hub.track.verify()["ok"]
+
+
+def test_an_overdue_notice_goes_when_someone_who_took_the_work_over_does_it(hub):
+    from nova.hub import member_ref
+    hub.authz.write([("role:nurse", "assignee", member_ref("dr-amara"))])
+    run, iid = _late_clinician_item(hub)
+    note = next(n for n in _open_overdue_notices(hub, run) if hub.engine.escalated_item(M(hub, "dr-amara"), n))
+    hub.engine.take_over_from_notice(M(hub, "dr-amara"), note["id"], "I have it")
+    assert hub.engine.item(note["id"])["status"] == "done"          # acknowledged by the one who took it over
+    others = _open_overdue_notices(hub, run)                        # the rest wait: it is still not done
+    assert others
+    hub.engine.complete(M(hub, "dr-amara"), iid, {"answer": "Rest it."})
+    assert not _open_overdue_notices(hub, run)
+
+
+def test_an_overdue_notice_goes_when_the_run_it_is_about_is_cancelled(hub):
+    run, iid = _late_clinician_item(hub)
+    assert _open_overdue_notices(hub, run)
+    hub.engine.cancel(M(hub, "rana"), run["id"], "asked twice")
+    assert hub.engine.item(iid)["status"] == "cancelled"
+    assert not _open_overdue_notices(hub, run)
+
+
+def test_the_clock_closes_an_overdue_notice_whose_work_ended_by_another_way(hub):
+    """Work that ends without being finished (changed in the database by an operator, say) leaves its notices
+    standing; the next tick closes them rather than leave a "take it over" for work that is not there."""
+    from datetime import datetime, timezone
+    run, iid = _late_clinician_item(hub)
+    assert _open_overdue_notices(hub, run)
+    hub.db.items.set(iid, {"status": "cancelled"})
+    hub.engine.tick(datetime.now(timezone.utc))
+    assert not _open_overdue_notices(hub, run)
+
+
 def test_unclaimed_overdue_work_reaches_its_escalate_to_role_even_someone_who_also_holds_the_step_s_role(hub):
     """Rule: an item no one claimed, past its due time, goes to the step's ``escalate_to`` role: no one is "late" on
     work they never took, so a holder of that role who also holds the step's own role is told all the same (the

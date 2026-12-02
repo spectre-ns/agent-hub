@@ -794,6 +794,11 @@ due on the 26th is reviewed by the 24th and filed by the 26th, not "in 2 days").
 as any may: `due = "{{record.consent_date + 2y}} - 1d"` is due by the end of the last day an implied consent given
 then still holds. A record with no date there gives the work no due time.
 
+The overdue notice ("Overdue: ... You may take it over.") is about that work at that step. Once the work is done, by
+whoever does it, or cancelled with its run, or the item has moved on to another step, the notice is done too (on the
+track as `notice.closed`), and the next tick closes any whose work ended another way. A due time counts from when the
+work opens, in real time.
+
 ```toml
 [deadline]
 within = "5d"                    # a run still open after this is late
