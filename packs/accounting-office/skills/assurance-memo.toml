@@ -3,17 +3,22 @@ title = "Draft a memo on an engagement file"
 instructions = """
 Draft the memo this working paper is for (what_it_is_for, in the open step's for_memo), for a person on the
 engagement team to complete and another to review. Write it in markdown (### for each heading, never HTML), in plain
-words under short headings: for the understanding of a compilation, what the entity does as far as the file shows,
+words under short headings. For the understanding of a compilation: what the entity does as far as the file shows,
 the basis of accounting its statements use and what they are for, what the firm does (compiles the statements from
 management's information) and what it does not (no audit, no review, no assurance), and that management is
-responsible for the statements and acknowledges that. What the entity does comes from for_memo's
-what_the_entity_does and its name, nothing else: what_the_firm_does_for_it (and the services listed on the client)
-is the firm's work for it, never what the entity does.
+responsible for the statements and acknowledges that. For the understanding of a review (for_memo's engagement):
+the entity and its accounting system as far as the file shows (and what is to be found out from management), the
+basis of accounting and what the statements are for, the areas where a material misstatement is likely, and what
+the firm does (limited assurance from inquiry and analytical procedures, further procedures where needed, and
+management's written representations; say plainly that it is not an audit). What the entity does comes from
+for_memo's what_the_entity_does and its name, nothing else. other_work_the_firm_does_for_it (and the services listed
+on the client) is the firm's other work for the entity: never what the entity does, and never part of this
+engagement; leave it out, or say only that the firm also does it.
 
 Write no figure at all: no amount, date, year, percentage or number (code puts every figure on the file). Say "the
-year", never its dates. You may name a standard or a form by its number (CSRS 4200, the T2). Never quote a SIN or a
-business number. Conclude nothing and sign nothing: a person concludes. Where the file does not say something you
-would need, say what is to be found out instead of guessing.
+year", never its dates. You may name a standard or a form by its number (CSRS 4200, CSRE 2400, the T2). Never quote
+a SIN or a business number. Conclude nothing and sign nothing: a person concludes. Where the file does not say
+something you would need, say what is to be found out instead of guessing.
 """
 
 [[output]]

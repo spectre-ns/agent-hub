@@ -4,7 +4,8 @@
 # person completes a checklist or a procedure. Whoever prepared it does not review it (CAS 220, CSQM 1): the reviewer
 # signs it reviewed, or raises review notes (ReviewNote) and sends it back. Reviewed, it is locked; reopened, it is
 # prepared and reviewed again. Once its file is archived it is not reopened: a paper added after that is an addendum,
-# dated.
+# dated. A review's analytical procedures (1.23) are code's figures and ratios; the agent words a question for each
+# flag (no figure in it), asked of the client, and a flag the answer does not explain gets a paper of its own.
 id = "WorkingPaper"
 key = "WP"
 label = "Working paper"
@@ -91,7 +92,7 @@ help = "Who reviews it, someone who does not prepare it: code names the engageme
 name = "status"
 label = "Status"
 type = "choice"
-choices = ["preparing", "drafting", "review", "reviewed"]
+choices = ["preparing", "drafting", "asking", "review", "reviewed"]
 required = true
 
 [[field]]
@@ -144,6 +145,56 @@ scale = 2
 name = "flag"
 label = "Look at"
 type = "string"
+
+[[field]]
+name = "ratios"
+label = "Ratios"
+type = "table"
+by = "workflow"
+help = """Worked out in code from the file's trial balance: each ratio this year and last, flagged when it moved by a \
+fifth"""
+[[field.column]]
+name = "ratio"
+label = "Ratio"
+type = "string"
+[[field.column]]
+name = "current"
+label = "This year"
+type = "decimal"
+scale = 2
+[[field.column]]
+name = "prior"
+label = "Last year"
+type = "decimal"
+scale = 2
+[[field.column]]
+name = "flag"
+label = "Look at"
+type = "string"
+
+[[field]]
+name = "inquiries"
+label = "Inquiries of management"
+type = "table"
+help = """A question for each flag, asked of the client on the portal; the preparer records each answer and whether it \
+explains the flag"""
+[[field.column]]
+name = "about"
+label = "About"
+type = "string"
+[[field.column]]
+name = "question"
+label = "Question"
+type = "text"
+[[field.column]]
+name = "answer"
+label = "Management's answer"
+type = "text"
+[[field.column]]
+name = "explained"
+label = "Explains it"
+type = "choice"
+choices = ["yes", "no"]
 
 [[field]]
 name = "checklist"
@@ -231,7 +282,7 @@ field = "status"
 initial = "preparing"
 # what the reviewer signs is what is on file: reopened to change it
 locked = ["review", "reviewed"]
-abandoned = { drafting = "preparing" }
+abandoned = { drafting = "preparing", asking = "preparing" }
 
 [[lifecycle.transition]]
 from = ["preparing"]
@@ -251,6 +302,10 @@ message = "each checklist item is answered first (yes, no, or not applicable)"
 when = "record.checklist != null"
 must = "count(record.checklist.*, it.answer == 'no' and it.comment == null) == 0"
 message = "a checklist item answered no says why, in its comment"
+[[lifecycle.transition.check]]
+when = "record.inquiries != null"
+must = "count(record.inquiries.*, it.answer == null or it.explained == null) == 0"
+message = "each inquiry has management's answer first, and says whether it explains the flag"
 
 [[lifecycle.transition]]
 from = ["review"]

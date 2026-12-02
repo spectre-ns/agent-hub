@@ -174,7 +174,18 @@
 #  ([practice.crm] won). Without crm, nothing changes.
 # 1.22: the product is called Nova: the practice's notes, the types' help and confirmations, the workflows, the tax
 #  agent's skill and the T1 and T2 files say Nova, not "the hub" (Nova sends nothing to the CRA).
-version = "1.22"
+# 1.23: a review (CSRE 2400). In planning the manager chooses materiality's benchmark and share, and code works it out
+#  from the year's figures; the agent drafts the understanding memo (where a material misstatement is likely). Once the
+#  year is final, code makes the analytical procedures (each account and ratio this year and last, flagged against
+#  materiality) and the inquiries of management (going concern, related parties, subsequent events, commitments,
+#  fraud and the rest, a checklist). The agent words a question for each flag (assurance-inquiries: no figure in it),
+#  and code sends them to the client on the portal with each flag's figures; the preparer records the answers, and
+#  a flag one does not explain gets a paper of further procedures. The work done, management's representation letter
+#  (RepresentationLetter, representation-letter) goes to the client to sign on the portal (sign-representations);
+#  signed, it is on the file, and code drafts the review engagement report in the conclusion chosen (unmodified,
+#  qualified, adverse or a disclaimer). The agent's new skill is proposed for a policy owner to approve
+#  (1.23-assurance-agent-asks). The demo reviews Chen Design's 2026 statements for its bank.
+version = "1.23"
 
 # The models off the premises the firm has decided its data may be sent to, and the agents that may use them: a
 # profile naming one for any other agent is refused, and nothing is sent unless the hub's server allows it too.
@@ -572,6 +583,25 @@ input = "answer"
 label = "Your answer"
 choices = { approve = "I have read the financial statements and approve them", question = "I have a question first" }
 
+[portal.kinds.sign-representations]
+label = "Sign management's representations"
+description = """
+The letter in which management confirms in writing what it told us during our review or audit of your financial statements (attached to our message). Signing it is the last step before our report."""
+mode = "request"
+slot = "none"
+workflow = "client-sign"
+max_upcoming = 3
+
+[portal.kinds.sign-representations.about]
+type = "RepresentationLetter"
+when = "record.status in ['with-client', 'overdue'] and record.client_signed_on == null"
+input = "about"
+
+[[portal.kinds.sign-representations.questions]]
+input = "answer"
+label = "Your answer"
+choices = { approve = "I have read the representation letter and sign it for management", question = "I have a question first" }
+
 # The questions about the client's year that the return needs beyond their slips: answered once a year, for a return
 # still gathering. Each is a choice, a figure or a date (nothing in their own words, so nothing to screen); what they
 # do not know they leave blank, and the office asks.
@@ -748,8 +778,9 @@ profile = { max_risk = "medium", skills = ["statement-categorise", "receipt-cate
 
 # ASSURANCE agents
 
-# drafts the memos on an engagement file (its words: code puts every figure there); the senior, who would write a memo
-# by hand and does not review it, answers for it. It runs on the hub's own model, on the premises
+# drafts the memos on an engagement file, and a review's questions for management (its words: code puts every figure
+# there); the senior, who would write them by hand and does not review them, answers for it. It runs on the hub's own
+# model, on the premises
 [[members]]
 id = "assurance-agent"
 kind = "agent"
@@ -757,7 +788,7 @@ name = "Assurance agent"
 title = "Drafts the memos on an engagement file"
 sponsor = "priya"
 roles = ["assurance-assistant"]
-profile = { max_risk = "low", skills = ["assurance-memo"] }
+profile = { max_risk = "low", skills = ["assurance-memo", "assurance-inquiries"] }
 
 # T2 agents: none yet.
 

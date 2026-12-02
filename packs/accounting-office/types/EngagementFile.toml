@@ -4,7 +4,9 @@
 # and intended use are copied from it. It is planned, its work is done and reviewed paper by paper, it is completed
 # (no review note left open, management's acknowledgement of the statements on file) and the engagement partner signs
 # its report, which goes to the client with the statements. Within 60 days of the report (CAS 230, CSQM 1) a manager
-# assembles and archives it: it is final, and a working paper added after that is a dated addendum.
+# assembles and archives it: it is final, and a working paper added after that is a dated addendum. A review (1.23)
+# plans its materiality (code works it out from the benchmark and share the manager chooses), has management's
+# written representations signed (RepresentationLetter), and its report says the conclusion chosen at completion.
 id = "EngagementFile"
 key = "FILE"
 label = "Engagement file"
@@ -99,6 +101,37 @@ label = "Engagement quality reviewer"
 type = "member"
 
 [[field]]
+name = "materiality_benchmark"
+label = "Materiality benchmark"
+type = "choice"
+choices = ["revenue", "expenses", "total-assets", "pre-tax-income", "equity"]
+labels = { revenue = "Revenue", expenses = "Total expenses", total-assets = "Total assets", pre-tax-income = "Income before income taxes", equity = "Equity" }
+help = "What materiality is a share of, chosen in planning (a review or an audit)"
+
+[[field]]
+name = "materiality_percent"
+label = "Materiality, its share of the benchmark (%)"
+type = "decimal"
+scale = 2
+help = "For example 5 of income before income taxes, or 0.5 to 2 of revenue or total assets"
+
+[[field]]
+name = "materiality_base"
+label = "The benchmark for the year"
+type = "decimal"
+scale = 2
+by = "workflow"
+help = "Worked out in code from the year's trial balance (the final one, once the file takes it)"
+
+[[field]]
+name = "materiality"
+label = "Materiality"
+type = "decimal"
+scale = 2
+by = "workflow"
+help = "Worked out in code: the benchmark for the year times its share"
+
+[[field]]
 name = "trial_balance"
 label = "The year's trial balance"
 type = "reference"
@@ -127,6 +160,34 @@ label = "How management acknowledged them"
 type = "choice"
 choices = ["portal", "paper", "email"]
 labels = { portal = "On the portal", paper = "On paper", email = "Signed copy by email" }
+
+[[field]]
+name = "represented_on"
+label = "Management's representations signed on"
+type = "date"
+help = "The day management signed the representation letter (a review or an audit)"
+
+[[field]]
+name = "represented_how"
+label = "How management signed them"
+type = "choice"
+choices = ["portal", "paper", "email"]
+labels = { portal = "On the portal", paper = "On paper", email = "Signed copy by email" }
+
+[[field]]
+name = "conclusion"
+label = "The conclusion"
+type = "choice"
+choices = ["unmodified", "qualified", "qualified-scope", "adverse", "disclaimer"]
+labels = { unmodified = "Unmodified", qualified = "Qualified: a material misstatement", qualified-scope = "Qualified: evidence not obtained", adverse = "Adverse", disclaimer = "Disclaimer of conclusion" }
+help = "What the work supports (a review), chosen at completion: the report is drafted in its words"
+
+[[field]]
+name = "modification_basis"
+label = "Basis for the modified conclusion"
+type = "text"
+max_length = 2000
+help = "What the matter is and its effect, in the words of the report's basis paragraph"
 
 [[field]]
 name = "report"
@@ -180,6 +241,16 @@ message = "the year starts on or before its last day"
 must = "record.team != null and record.engagement_partner in record.team"
 message = "the engagement partner is one of the team"
 
+[[check]]
+when = "record.materiality_percent != null"
+must = "record.materiality_percent > 0 and record.materiality_percent <= 10"
+message = "materiality is a share of its benchmark above 0% and at most 10%"
+
+[[check]]
+when = "record.conclusion != null and record.conclusion != 'unmodified'"
+must = "record.modification_basis != null"
+message = "a modified conclusion says what the matter is: write the basis for it"
+
 [[signature]]
 meaning = "I sign this report for the firm"
 roles = ["partner"]
@@ -202,6 +273,10 @@ message = "the planning papers are on the file first"
 [[lifecycle.transition.check]]
 must = "count(parts.WorkingPaper.*, it.record.area == 'planning' and it.record.status != 'reviewed') == 0"
 message = "each planning paper is reviewed first"
+[[lifecycle.transition.check]]
+when = "record.kind != 'compilation'"
+must = "record.materiality_benchmark != null and record.materiality_percent != null"
+message = "materiality is planned first: its benchmark and its share (a review or an audit)"
 
 [[lifecycle.transition]]
 from = ["fieldwork"]
@@ -227,6 +302,14 @@ message = "every review note is cleared first"
 [[lifecycle.transition.check]]
 must = "record.acknowledged_on != null"
 message = "management acknowledges the final statements first (the client approves them)"
+[[lifecycle.transition.check]]
+when = "record.kind != 'compilation'"
+must = "record.represented_on != null"
+message = "management's written representations are on file first (the representation letter, signed)"
+[[lifecycle.transition.check]]
+when = "record.kind != 'compilation'"
+must = "record.conclusion != null"
+message = "the conclusion the work supports is chosen on the file first"
 
 [[lifecycle.transition]]
 from = ["report"]

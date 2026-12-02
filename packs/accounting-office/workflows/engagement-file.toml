@@ -6,11 +6,14 @@ One compilation, review or audit, from planning to the archived file. Opened whe
 the planning papers on it (for a compilation, the understanding memo the assurance agent drafts). Once the year's
 trial balance is final, the file takes it (pinned) and the statements made from it, and code makes the lead sheets
 and the papers the work needs. Each paper is prepared and reviewed on its own page, by someone who did not prepare
-it; a reviewer's question is a review note the preparer answers.
+it; a reviewer's question is a review note the preparer answers. A review plans its materiality (code works it out
+from the benchmark and share the manager chooses, and again from the final trial balance), and its analytical
+procedures and inquiries of management are put on the file with the lead sheets; once its work is done, code writes
+management's representation letter and sends it to the client to sign.
 
 The work done and reviewed, the file is completed: every review note cleared, and management's acknowledgement of
-the statements on file (the client approving them on the portal). Code then drafts the report from its standard's
-wording; the engagement partner signs it, and it goes to the client with the statements. Within 60 days a manager
+the statements on file (the client approving them on the portal); for a review, management's representations signed
+and the conclusion chosen. Code then drafts the report from its standard's wording (a review's, in its conclusion's); the engagement partner signs it, and it goes to the client with the statements. Within 60 days a manager
 assembles and archives the file: it is final, and a paper added after that is a dated addendum.
 """
 
@@ -55,8 +58,9 @@ due = "2w"
 escalate_to = "partner"
 context = ["plan"]
 instructions = """The planning papers are on the file's page: each is prepared and reviewed on its own page (the
-assurance agent drafts the understanding memo; someone on the team reviews it). Once each is reviewed, move the file
-on to the work on its page."""
+assurance agent drafts the understanding memo; someone on the team reviews it). For a review, choose materiality's
+benchmark and its share on the file's page (code works out the amount). Once each is reviewed, move the file on to
+the work on its page."""
 [[state.work.fields]]
 name = "plan_note"
 label = "What you planned"
@@ -67,6 +71,11 @@ id = "planned"
 label = "Planning done"
 from = "planning"
 to = "fieldwork"
+
+[[edge.do]]
+id = "materiality"
+title = "Work out materiality, and take the year if its trial balance is final"
+action = "assurance.materiality"
 
 [[state]]
 id = "fieldwork"
@@ -97,6 +106,11 @@ label = "The work is done"
 from = "fieldwork"
 to = "completion"
 
+[[edge.do]]
+id = "representations"
+title = "Send management the representation letter to sign (a review or an audit)"
+action = "assurance.representations"
+
 [[state]]
 id = "completion"
 label = "Completion"
@@ -113,9 +127,10 @@ moves = ["fieldwork"]
 due = "3w"
 escalate_to = "partner"
 instructions = """Clear every review note on the file, and see that management acknowledged the final statements
-(the client approved them on the portal, or their approval on paper is recorded on the statements' page). Then move
-the file on for its report on its page: the report is drafted from its standard's wording. If more work is needed,
-send it back to the work, saying what."""
+(the client approved them on the portal, or their approval on paper is recorded on the statements' page). For a
+review, see that management signed the representation letter, and choose on the file's page the conclusion the work
+supports (a modified one says its basis). Then move the file on for its report on its page: the report is drafted
+from its standard's wording. If more work is needed, send it back to the work, saying what."""
 [[state.work.fields]]
 name = "complete_note"
 label = "What you completed"

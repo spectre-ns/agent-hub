@@ -579,6 +579,16 @@ def test_the_demo_has_every_t1_state_and_work_in_each_person_s_inbox(monkeypatch
     assert hub.records.search("PeriodClose", subject=chen, limit=None) == []
     july = {r["id"] for r in hub.db.runs.find({"record": f"BooksImport/{imports[-1]['id']}"})}
     assert any(i["run_id"] in july and i["step_id"] == "confirm" for i in open_items)
+    # Chen's year reviewed for its bank: materiality planned at 5% of income before taxes, the year final; the
+    # analytical procedures flagged six things, and the client was asked about each on the portal
+    (cfile,) = hub.records.search("EngagementFile", subject=chen, limit=None)
+    assert (cfile["status"], cfile["kind"], cfile["materiality_base"], cfile["materiality"]) == (
+        "fieldwork", "review", Decimal("41880.00"), Decimal("2094.00"))
+    (analytic,) = [w for w in hub.records.search("WorkingPaper", subject=chen, limit=None) if w["ref"] == "C-1"]
+    assert (analytic["status"], len(analytic["inquiries"])) == ("preparing", 6)
+    assert {a["about"] for a in analytic["inquiries"]} >= {"Net margin (%)", "Current ratio (times)"}
+    assert any(c["subject"] == f"Questions from our review: the year ended June 30, {year + 1}"
+               for c in hub.records.search("Communication", subject=chen, limit=None))
 
 
 def test_a_return_is_keyed_once_and_all_its_work_and_a_reopen_show_that_key(firm):

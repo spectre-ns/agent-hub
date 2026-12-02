@@ -191,13 +191,16 @@ CLIENT_SIGNS = {
     "Engagement": (("proposed", "overdue"), "client_signed_on", "the engagement letter", "engagement"),
     "FinancialStatements": (("with-client", "approval-overdue"), "client_signed_on", "the financial statements",
                             "financial statements"),
+    "RepresentationLetter": (("with-client", "overdue"), "client_signed_on", "the representation letter",
+                             "representation letter"),
 }
 
 
 def act_client_sign(engine, run, step, params, actor):
     """client.sign: the client answered on the portal about one record of theirs, the one they read and chose
-    (``about``): the return waiting for their T183, the engagement letter waiting for their signature, or the
-    financial statements waiting for their approval. An approval is recorded on that record alone (its date and how),
+    (``about``): the return waiting for their T183, the engagement letter waiting for their signature, the
+    financial statements waiting for their approval, or management's representation letter waiting for its signature.
+    An approval is recorded on that record alone (its date and how),
     which its own workflow, waiting for it, then moves on (client-signed, signed): this run never moves another's
     record. Nothing is written, and the answer is for the office, unless the record is the client's, waits for them now
     and is not signed yet. ``signed`` says whether it was recorded."""
@@ -5246,6 +5249,25 @@ def upgrade_assurance_agent(hub, actor):
     return {"agents_added": 1, "profiles_proposed": 1}
 
 
+def upgrade_assurance_agent_asks(hub, actor):
+    """1.23: on a review, the assurance agent words a question for management about each flag code's analytical
+    procedures raised (``assurance-inquiries``: no figure in them; code adds each flag's figures when they are sent).
+    Proposed for a policy owner to approve, beside the skills it has (or a proposal waiting gives it), where the agent
+    is here and lacks it. Until then the questions go in code's own words."""
+    row = hub.db.members.get("assurance-agent")
+    if row is None or hub.pack.skills.get("assurance-inquiries") is None:
+        return {"profiles_proposed": 0}
+    waiting = (hub.agent_profile_proposal("assurance-agent") or {}).get("profile") or {}
+    skills = list(waiting.get("skills") or (row.get("profile") or {}).get("skills") or [])
+    if "assurance-inquiries" in skills:
+        return {"profiles_proposed": 0}
+    hub.propose_agent_profile(actor, "assurance-agent", {**waiting, "skills": [*skills, "assurance-inquiries"]},
+                              "Accounting office 1.23: on a review, the assurance agent words a question for "
+                              "management about each flag of the analytical procedures, with no figure in it (code "
+                              "adds the figures); a person records the answers and decides whether they explain it")
+    return {"profiles_proposed": 1}
+
+
 UPGRADES = {"1.7-rates-are-records": upgrade_rates_are_records, "1.8-clients-by-kind": upgrade_clients_by_kind,
             "1.9-documents-agent-sees": upgrade_documents_agent_sees,
             "1.10-documents-agent-reads": upgrade_documents_agent_reads,
@@ -5258,7 +5280,8 @@ UPGRADES = {"1.7-rates-are-records": upgrade_rates_are_records, "1.8-clients-by-
             "1.17-books-in-the-hub": upgrade_books_in_the_hub,
             "1.18-bookkeeping-agent-maps-accounts": upgrade_bookkeeping_agent_maps_accounts,
             "1.19-bookkeeping-agent-reports": upgrade_bookkeeping_agent_reports,
-            "1.20-assurance-agent": upgrade_assurance_agent}
+            "1.20-assurance-agent": upgrade_assurance_agent,
+            "1.23-assurance-agent-asks": upgrade_assurance_agent_asks}
 
 
 def summarize(rec: dict, is_a=None) -> str | None:
@@ -5317,7 +5340,7 @@ DEMO_PEOPLE = [
 DEMO_BUSINESSES = [
     ("Harbourview Bakery Ltd.", "12-31", "accounts@harbourviewbakery.example.ca",
      ["bookkeeping", "t2", "gst-hst", "payroll", "compilation"]),
-    ("Chen Design Inc.", "06-30", "studio@chendesign.example.ca", ["bookkeeping", "t2", "gst-hst"]),
+    ("Chen Design Inc.", "06-30", "studio@chendesign.example.ca", ["bookkeeping", "t2", "gst-hst", "review"]),
 ]
 DEMO_OWNERS = [("Sarah MacNeil", "Harbourview Bakery Ltd.", "owner", 100), ("Mei Chen", "Chen Design Inc.", "owner", 100),
                ("Liam Chen", "Chen Design Inc.", "director", None), ("Liam Chen", "Mei Chen", "spouse", None),
@@ -5918,7 +5941,59 @@ def demo_reports(hub):
     return {"trial_balance": tb}
 
 
-DEMO_STEPS = [demo_foundation, demo_t1, demo_books, demo_books_import, demo_assurance, demo_reports]
+def demo_review(hub):
+    """Chen Design's year to June, reviewed (CSRE 2400) for its bank. Sophie (admin) made the engagement, Anne
+    (partner) its engagement partner, with Priya (senior) on the team; each declared their independence, Anne accepted
+    it, and Mei signed the letter on the portal. The assurance agent drafted the understanding memo, Priya prepared it
+    and Anne reviewed it; Rob (manager) planned materiality at five per cent of income before taxes and moved the file
+    on to the work. Colleen made the year's trial balance from the books imported from QuickBooks Online, and Rob made
+    it final: the file took it, code made the lead sheets and the analytical procedures, and the questions the agent
+    worded about each flag went to Mei on the portal. The inquiries of management wait for Priya."""
+    year = hub.engine.now().year
+    name = "Chen Design Inc."
+    cref = DEMO_CLIENTS[name]
+    sophie, anne, priya, rob, colleen, portal = (hub.member(m) for m in ("sophie", "anne", "priya", "rob", "colleen",
+                                                                          "client-portal"))
+    eref = "Engagement/" + hub.create_record(sophie, "Engagement", {
+        "client": cref, "client_name": name, "service": "review", "year": year, "status": "acceptance",
+        "engagement_partner": "anne", "team": ["anne", "priya"], "basis": "aspe",
+        "intended_use": "Its bank, which asks for reviewed statements for its operating line"})["id"]
+    hub.move_record(anne, eref, "independence")
+    _agents_work(hub)
+    for d in _client_records(hub, cref, "Independence"):
+        if _ref(d.get("engagement")) == eref:
+            hub.move_record(hub.member(d["member"]), f"Independence/{d['id']}", "declared",
+                            signature="I declare that I am independent of this client")
+    hub.move_record(anne, eref, "drafting", {"acceptance_note": "A review for Chen Design's bank. We keep no books for "
+                                             "it beyond the year-end review; the team declared their independence."},
+                    signature=ACCEPT_MEANING)
+    _agents_work(hub)
+    hub.engine.start(portal, "client-sign", record=cref, inputs={"about": eref, "answer": "approve"})
+    _agents_work(hub)
+    fref = _ref(_read(hub, eref).get("work"))
+    memo = next(w for w in _client_records(hub, cref, "WorkingPaper")
+                if _ref(w.get("file")) == fref and w.get("ref") == "A-1")
+    a1 = f"WorkingPaper/{memo['id']}"
+    hub.move_record(priya, a1, "review", {"conclusion": "Understood: a review of the studio's year, on ASPE, for its "
+                                                        "bank. Revenue cut-off and the shareholder loan to ask about."})
+    _agents_work(hub)
+    hub.move_record(anne, a1, "reviewed", signature="I reviewed this working paper")
+    _agents_work(hub)
+    hub.update_record(rob, fref, {**_read(hub, fref), "materiality_benchmark": "pre-tax-income",
+                                  "materiality_percent": Decimal("5")})
+    hub.move_record(rob, fref, "fieldwork")
+    _agents_work(hub)
+    tb = "TrialBalance/" + hub.create_record(colleen, "TrialBalance", {
+        "client": cref, "as_of": f"{year}-06-30", "year_from": f"{year - 1}-07-01", "status": "adjusting"})["id"]
+    _agents_work(hub)
+    hub.move_record(colleen, tb, "taking")
+    _agents_work(hub)
+    hub.move_record(rob, tb, "final", signature="I reviewed the year's trial balance and make it final")
+    _agents_work(hub)
+    return {"engagement_file": fref, "trial_balance": tb}
+
+
+DEMO_STEPS = [demo_foundation, demo_t1, demo_books, demo_books_import, demo_assurance, demo_reports, demo_review]
 
 
 def demo(hub):
