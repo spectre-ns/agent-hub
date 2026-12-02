@@ -29,7 +29,6 @@ foot_at = 9
 
 [scene.2]
 # June's Requirements list: the four design inputs, each a record with a key and a status.
-min = 13
 prep = [{switch = "june", to = "/records/Requirement"}]
 steps = [
   {at = 2, point = "css=main table tbody tr >> nth=0"},
@@ -45,13 +44,12 @@ stages = [
   {name = "Verify", who = "person", does = "one runs it, another signs"},
   {name = "Trace", who = "hub", does = "kept as the work is done"},
 ]
-between = "Schooner routes each step, numbers the revision and keeps the trace."
+between = "Nova routes each step, numbers the revision and keeps the trace."
 reveal = [1, 1, 1, 5]
 between_at = 5
 
 [scene.4]
 # June writes REQ-5: title, statement and acceptance typed; the rest filled in cuts; Create; Send for review to Omar.
-min = 28
 prep = [{goto = "/records/Requirement/new"}]
 steps = [
   {at = 1, track = true, stage = "Draft"},
@@ -69,8 +67,8 @@ steps = [
   {at = 4, cut = [
     {select = "SL-200 SpiroLite Mini", into = "css=main form select[name=product]"},
     {fill = "DP-1", into = "css=main form input[name=of]"},
-    {click = "css=main form label.radio.multi:has(input[name=satisfied_by]):has(span:text-is('SL-200 SpiroLite Mini'))"},
-    {click = "css=main form label.radio.multi:has(input[name=satisfied_by]):has(span:text-is('SPEC-301 SpiroLite Mini SL-200: device specification'))"},
+    # "Satisfies it" is a list box now (several may be picked), so both go in one select
+    {select = ["SL-200 SpiroLite Mini", "SPEC-301 SpiroLite Mini SL-200: device specification"], into = "css=main form select[name=satisfied_by]"},
     {select = "June Pyke", into = "css=main form select[name=owner]"},
     {click = "css=main form button:text-is('Create')", nav = true},
   ]},
@@ -87,7 +85,6 @@ steps = [
 [scene.5]
 # Omar: REQ-5 in his list; Approve…, his comment and passphrase; approved, numbered revision 1, and locked.
 # (The script's Signatures tab shot is left out: the scene has no sentence for it.)
-min = 28
 prep = [{goto = "/"}]
 steps = [
   {at = 1, box = 1, on = "REQ-5 && Approve a requirement: Runs a day of visits on one charge"},
@@ -108,7 +105,6 @@ steps = [
 
 [scene.6]
 # June plans VER-2: the verification's strip; title typed, the rest in a cut; Create; its page; the Trace row.
-min = 27
 prep = [{goto = "/records/Verification/new"}]
 steps = [
   {at = 1, track = ["Planned", "Executed", "Passed"], track_name = "Verification", stage = "Planned"},
@@ -135,7 +131,6 @@ steps = [
 
 [scene.7]
 # June records the result: Pass, what she found; Paul the only reviewer offered; "Not June Pyke"; Executed.
-min = 26
 prep = [{goto = "/VER-2"}]
 steps = [
   {at = 1, point = "Record the result…"},
@@ -158,7 +153,6 @@ steps = [
 
 [scene.8]
 # Paul: VER-2 in his list; Passed…, signed; three automations; the requirement under Verified on the board.
-min = 24
 prep = [{goto = "/"}]
 steps = [
   {at = 1, box = 1, on = "VER-2 && Verify requirements: Count tests on one charge, five prototypes"},
@@ -186,7 +180,6 @@ steps = [
 # The proof: REQ-5 under Verified; its Trace row (scrolled up, clear of the chat button); Omar's approval on REQ-5's
 # Signatures tab (the view has no approval sign-offs); VER-2 run by June, signed off by Paul; the Trace again. The
 # strip comes down.
-min = 30
 prep = [{switch = "june", to = "/views/plm-requirements"}]
 steps = [
   {at = 1, point = "css=section.col[data-col=verified] .tile:has-text('Runs a day of visits on one charge')"},
@@ -230,7 +223,7 @@ title = "One design input, written to verified"
 columns = [
   {who = "person", head = "People", items = ["1 engineer, 2 reviewers", "2 signatures"]},
   {who = "agent", head = "Agents", items = ["None in this one"]},
-  {who = "hub", head = "Schooner", items = ["Routed 3 steps, each with a due date", "Numbered the approved revision", "Wrote the test onto the requirement", "Kept the trace"]},
+  {who = "hub", head = "Nova", items = ["Routed 3 steps, each with a due date", "Numbered the approved revision", "Wrote the test onto the requirement", "Kept the trace"]},
 ]
 line = "The matrix was never built. It was just there."
 reveal = [2, 4, 5]

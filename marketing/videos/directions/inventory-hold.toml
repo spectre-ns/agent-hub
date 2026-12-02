@@ -1,9 +1,9 @@
 # What the browser does in "Inventory: one bad lot, held and accounted for" (scripts/inventory-hold.md);
-# pipeline/directions.py gives the format. Recorded on a fresh medical-device demo, in script order: Ines rejects GR-2
+# pipeline/directions.py gives the format. Recorded on a fresh medical-device demo, in script order: Kayla rejects GR-2
 # (BM-2411) first, then NC-1 walks Open, Disposition (Omar signs), Verification, Closed. Walked on a scratch hub by
 # out/v3/inventory-hold/walk_hold.py (walk-run.txt).
 
-sign = ["ines", "omar"]
+sign = ["kayla", "omar"]
 track = ["Open", "Disposition", "Verification", "Closed"]
 track_name = "Nonconformance"
 
@@ -52,9 +52,8 @@ between = "No AI. The automation is the workflow itself."
 reveal = [1, 1, 1, 2]
 between_at = 3
 
-# ---- 4. Ines rejects GR-2 at inspection; the hub holds BM-2411 and opens NC-2
+# ---- 4. Kayla rejects GR-2 at inspection; the hub holds BM-2411 and opens NC-2
 [scene.4]
-min = 34
 prep = [{goto = "/views/inventory-quality"}]
 steps = [
   {at = 1, track = ["Draft", "In inspection", "Rejected"], track_name = "Delivery", stage = "In inspection"},
@@ -69,7 +68,7 @@ steps = [
     {fill = "No certificate of conformance came with lot BM-2411.", into = "css=dialog[open] textarea[name=comment]"},
   ]},
   {at = 4, box = 2, on = "Deciding is your electronic signature"},
-  {at = 4, passphrase = "ines"},
+  {at = 4, passphrase = "kayla"},
   {at = 4, wait = 0.4},
   {at = 4, unbox = "all"},
   {at = 4, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
@@ -88,9 +87,8 @@ steps = [
   {at = "end", unbox = "all"},
 ]
 
-# ---- 5. NC-1: Ines proposes scrap; the signature can only go to someone else
+# ---- 5. NC-1: Kayla proposes scrap; the signature can only go to someone else
 [scene.5]
-min = 30
 prep = [{goto = "/views/inventory-quality"}]
 steps = [
   {at = 1, point = "css=.section:has(h2:has-text('Open nonconformances')) tr:has(td:text-is('Complaint')) a"},
@@ -101,7 +99,7 @@ steps = [
   {at = 2, type = "Ten pieces measured 0.92 to 1.05 mm at the wall: under the 1.1 mm limit.", into = "css=dialog[open] textarea[name=investigation]", cps = 50},
   {at = 3, click = "exact=Scrap"},
   {at = 4, point = "row=Who does"},
-  {at = 5, box = 1, on = "Not Ines Doucet"},
+  {at = 5, box = 1, on = "Not Kayla Doucet"},
   {at = 6, select = "Omar Haddad", into = "css=dialog[open] select[name^='assign:']"},
   {at = 6, after = true, unbox = "all"},
   {at = 6, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
@@ -113,14 +111,16 @@ steps = [
 
 # ---- 6. Omar signs the disposition; the hub posts the write-off
 [scene.6]
-min = 31
 prep = [{goto = "/"}]
 steps = [
   {at = 1, point = "NC-1 && Nonconforming stock"},
   {at = 1, cut = [{click = "Nonconforming stock: Nonconformance of SL-120, found in complaint", nav = true}]},
   {at = 1, point = "row=Investigation"},
   {at = 1, after = true, top = true},
-  {at = 1, after = true, cut = [{click = "Approve the disposition…", dialog = true}]},
+  {at = 1, after = true, cut = [
+    {click = "Approve the disposition…", dialog = true},
+    {select = "Kayla Doucet", into = "css=dialog[open] select[name^='assign:']"},
+  ]},
   {at = 2, box = 1, on = "Deciding is your electronic signature"},
   {at = 2, passphrase = "omar"},
   {at = 2, wait = 0.4},
@@ -137,9 +137,8 @@ steps = [
   {at = "end", unbox = "all"},
 ]
 
-# ---- 7. Ines verifies and closes NC-1; the two signatures
+# ---- 7. Kayla verifies and closes NC-1; the two signatures
 [scene.7]
-min = 25
 prep = [{goto = "/"}]
 steps = [
   {at = 1, point = "NC-1 && Nonconforming stock"},
@@ -148,9 +147,8 @@ steps = [
   {at = 2, point = "row=Stock move"},
   {at = 2, after = true, top = true},
   {at = 2, after = true, click = "exact=Close…", dialog = true},
-  {at = 3, cut = [{select = "Ines Doucet", into = "css=dialog[open] select[name^='assign:']"}]},
   {at = 3, box = 1, on = "Deciding is your electronic signature"},
-  {at = 3, passphrase = "ines"},
+  {at = 3, passphrase = "kayla"},
   {at = 3, wait = 0.4},
   {at = 3, unbox = "all"},
   {at = 3, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
@@ -158,18 +156,17 @@ steps = [
   {at = 4, point = "exact=Signatures"},
   {at = 4, cut = [{click = "exact=Signatures", nav = true}]},
   {at = 4, point = "Omar Haddad && I approve this disposition"},
-  {at = 5, point = "Ines Doucet && I verified this nonconformance"},
+  {at = 5, point = "Kayla Doucet && I verified this nonconformance"},
 ]
 
 # ---- 8. Ask again: NC-1's History; Stock quality; the track, as Omar
 [scene.8]
-min = 30
 prep = [{goto = "/NC-1"}, {click = "exact=History"}]
 steps = [
   {at = 1, track = []},
-  {at = 1, point = "Reported && Ines Doucet"},
+  {at = 1, point = "Reported && Kayla Doucet"},
   {at = 2, box = 1, on = "Approve the disposition && Omar Haddad"},
-  {at = 3, box = 2, on = "Close && Ines Doucet"},
+  {at = 3, box = 2, on = "Close && Kayla Doucet"},
   {at = 4, unbox = "all"},
   {at = 4, cut = [{goto = "/views/inventory-quality"}]},
   {at = 4, point = "SUP-1 Bay Moulding Ltd && No certificate of conformance came"},
@@ -187,7 +184,7 @@ title = "One bad lot, held and accounted for"
 columns = [
   {who = "person", head = "People", items = ["2 people", "3 decisions, each signed"]},
   {who = "agent", head = "Agents", items = ["None in this one"]},
-  {who = "hub", head = "Schooner", items = ["Held each lot when it was reported", "Opened 1 nonconformance", "Checked 1 disposition", "Posted 1 write-off", "Kept every step on the record"]},
+  {who = "hub", head = "Nova", items = ["Held each lot when it was reported", "Opened 1 nonconformance", "Checked 1 disposition", "Posted 1 write-off", "Kept every step on the record"]},
 ]
 line = "Nobody had to remember to stop anyone."
 reveal = [2, 3, 4]

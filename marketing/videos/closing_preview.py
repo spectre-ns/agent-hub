@@ -2,10 +2,15 @@
 
     <video-venv>/bin/python marketing/videos/closing_preview.py [--no-video] [--cta TEXT]
 
-Writes to out/v3/cards-preview/: closing.html (the page), closing-t<seconds>.png at 0.5, 1.5, 3, 5 and 8 s with the
-steps revealed in turn about a second apart, closing-all.png (a fresh page, everything shown at once, at 6 s),
-closing-seam-*.png (each layer of swell alone, a loop apart: the pairs must be the same picture) and, unless
---no-video, closing.mp4: eight seconds at 30 frames a second.
+Writes to out/v3/cards-preview/ (and nothing else there is touched):
+
+    closing-nova.html               the page
+    closing-nova-t<s>.png           at 0.5, 1.5, 3, 5 and 8 s, the steps revealed in turn about a second apart
+    closing-nova-strip.png          those five side by side
+    closing-nova-all.png            a fresh page, everything shown at once (reveal(1e9)), at 8 s: the same picture
+    closing-nova-long.png           a two-line title, three long beats and a call to action, everything shown, at 8 s
+    closing-nova-seam-*.png         each loop alone, at a time and one period later: the pairs must be the same picture
+    closing-nova.mp4                unless --no-video: eight seconds at 30 frames a second
 
 The page's clock is held: every animation is paused and set to the time wanted before each still, and a step's
 fades are timed from when reveal() was called on that clock. So a still is the frame the recording would hold at
@@ -30,6 +35,11 @@ OUT = VIDEOS / "out" / "v3" / "cards-preview"
 LIBS = Path.home() / ".cache" / "practicehub-video" / "chromelibs" / "lib"
 STILLS = [0.5, 1.5, 3, 5, 8]
 FPS, SECONDS = 30, 8
+NAME = "closing-nova"
+LONG = {"title": f"{C.NAME} Practice Platform",
+        "beats": ["Agents draft every return and reconciliation.", "People review, decide and sign.",
+                  f"{C.NAME} files, follows up and keeps the record."],
+        "cta": "Book a walkthrough at nova.example: thirty minutes, your own workflows."}
 
 # The page's clock, held. Every animation the page has made is paused and set to `t`; one made by a reveal() is
 # timed from the clock's time when that was called (__clock.at), the rest from the page's opening.
@@ -54,6 +64,26 @@ CLOCK = """
 }
 """
 
+# what moves, and what to hide to see one loop alone
+ALONE = {
+    "breath": ".content,.stars,.shell,.gather,.point,.flash,.bloom{display:none}",
+    "twinkle": ".content,.nova{display:none}",
+}
+
+
+def shot(page, path=None) -> bytes:
+    """A screenshot once the page has settled: taken again until two in a row are the same picture (a filter or a
+    mask can paint a frame late after a long seek)."""
+    last = page.screenshot()
+    for _ in range(6):
+        now = page.screenshot()
+        if now == last:
+            break
+        last = now
+    if path:
+        Path(path).write_bytes(last)
+    return last
+
 
 def reveals(steps: int) -> list[tuple[float, int]]:
     """(the clock's time, step): the steps in turn, a second or a little less apart, from 0.7 s."""
@@ -67,11 +97,15 @@ def main():
     ap.add_argument("--out", type=Path, default=OUT)
     a = ap.parse_args()
     from playwright.sync_api import sync_playwright
+    import imageio_ffmpeg
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
 
     spec = {"cta": a.cta} if a.cta else {}
     a.out.mkdir(parents=True, exist_ok=True)
-    page_file = a.out / "closing.html"
+    page_file = a.out / f"{NAME}.html"
     page_file.write_text(C.html(spec))
+    long_file = Path(tempfile.mkdtemp(prefix="closing-long-")) / "long.html"
+    long_file.write_text(C.html(LONG))
     marked = []
 
     env = None
@@ -83,28 +117,31 @@ def main():
         ctx = browser.new_context(viewport={"width": C.W, "height": C.H}, device_scale_factor=1,
                                   reduced_motion="no-preference")
 
-        def opened():
+        def opened(file=page_file, style=""):
             page = ctx.new_page()
-            page.goto(page_file.as_uri())
+            page.goto(file.as_uri())
+            if style:
+                page.add_style_tag(content=style)
             page.evaluate(CLOCK)
             return page
 
-        def audit(page, when, t):
+        def audit(page, when):
             m = page.evaluate("() => window.audit()")
             if m["smallest"] and m["smallest"] < C.SMALLEST:
                 marked.append(f"{when}: type at {m['smallest']} px")
-            outside = [w for w in m["outside"] if w != "the ship" or t >= C.SAIL_IN_S]   # it sails in from the edge
-            if outside:
-                marked.append(f"{when}: outside the margin: {'; '.join(outside)}")
-            if m["lowest"] > C.CAPTIONS:
+            if m["outside"]:
+                marked.append(f"{when}: outside the margin: {'; '.join(m['outside'])}")
+            if m["lowest"] > C.CAPTIONS - 100:
                 marked.append(f"{when}: words down to y = {m['lowest']}")
-            if m["ship"]["bottom"] > C.CAPTIONS:
-                marked.append(f"{when}: the ship down to y = {m['ship']['bottom']}")
+            if m["nova"]["bottom"] > C.CAPTIONS:
+                marked.append(f"{when}: the nova down to y = {m['nova']['bottom']}")
+            if m["right"] > C.NOVA_X - C.SHELL_TO - 10:
+                marked.append(f"{when}: the words reach x = {m['right']}, into the nova's shell")
             return m
 
-        def run(times, shoot):
+        def run(times, shoot, file=page_file):
             """The page from its opening, the steps revealed in turn, shoot(page, t) at each of `times`."""
-            page = opened()
+            page = opened(file)
             steps = page.evaluate("() => window.STEPS")
             due = reveals(steps)
             for t in times:
@@ -122,64 +159,104 @@ def main():
 
         # the stills, the steps in turn
         def still(page, t):
-            name = f"closing-t{t:g}.png"
-            page.screenshot(path=str(a.out / name))
-            m = audit(page, f"{t:g} s", t)
-            print(f"{name}: step {m['step']} of {m['steps']}, ship x {m['ship']['left']}-{m['ship']['right']}, "
-                  f"y {m['ship']['top']}-{m['ship']['bottom']}, words to y = {m['lowest']}")
+            name = f"{NAME}-t{t:g}.png"
+            shot(page, a.out / name)
+            m = audit(page, f"{t:g} s")
+            print(f"{name}: step {m['step']} of {m['steps']}, shell r {m['shell']['r']:.0f} px at "
+                  f"{m['shell']['opacity']:.2f}, words to x {m['right']}, y {m['lowest']}")
         steps = run(STILLS, still)
+        subprocess.run([ffmpeg, "-y", "-loglevel", "error"]
+                       + sum((["-i", str(a.out / f"{NAME}-t{t:g}.png")] for t in STILLS), [])
+                       + ["-filter_complex", "".join(f"[{i}]scale=640:-1[s{i}];" for i in range(len(STILLS)))
+                          + "".join(f"[s{i}]" for i in range(len(STILLS))) + f"hstack={len(STILLS)}",
+                          str(a.out / f"{NAME}-strip.png")], check=True)
 
-        # everything at once, on a fresh page
+        # the flash is over, and the motion slow, by the time the coordinator asked
+        page = opened()
+        lit = []
+        for t in (2.5, 2.6):
+            page.evaluate("t => window.__seek(t)", t)
+            lit.append(page.evaluate("() => ['.gather','.point','.flash','.bloom'].map(s => "
+                                     "+getComputedStyle(document.querySelector(s)).opacity)"))
+        r = []
+        for t in (3, 3.1, 5, 5.1, 8, 8.1, 14, 20):
+            page.evaluate("t => window.__seek(t)", t)
+            r.append(page.evaluate("() => parseFloat(getComputedStyle(document.querySelector('.shell .edge')).r)"))
+        page.close()
+        print(f"flash, bloom, gather, point at 2.5 s: {lit[0]}; at 2.6 s: {lit[1]}")
+        print(f"shell spreads {10 * (r[1] - r[0]):.0f} px/s at 3 s, {10 * (r[3] - r[2]):.0f} at 5 s, "
+              f"{10 * (r[5] - r[4]):.0f} at 8 s; r {r[6]:.1f} at 14 s, {r[7]:.1f} at 20 s")
+        if max(lit[1]) > 0.004:
+            marked.append(f"the flash is still lit at 2.6 s: {lit[1]}")
+
+        # everything at once, on a fresh page: at the last still's time, the same picture
         page = opened()
         page.evaluate("() => window.__reveal(1e9, 0)")
-        page.evaluate("t => window.__seek(t)", 6)
-        page.screenshot(path=str(a.out / "closing-all.png"))
-        m = audit(page, "all", 6)
-        print(f"closing-all.png: step {m['step']} of {m['steps']}, type from {m['smallest']} px, scale {m['scale']}")
-        page.evaluate("t => window.__seek(t)", STILLS[-1])   # and at the last still's time: the same picture
-        if page.screenshot() != (a.out / f"closing-t{STILLS[-1]:g}.png").read_bytes():
+        page.evaluate("t => window.__seek(t)", STILLS[-1])
+        picture = shot(page, a.out / f"{NAME}-all.png")
+        m = audit(page, "all")
+        print(f"{NAME}-all.png: step {m['step']} of {m['steps']}, type from {m['smallest']} px, scale {m['scale']}, "
+              f"nova x {m['nova']['left']}-{m['nova']['right']}, y {m['nova']['top']}-{m['nova']['bottom']}")
+        same = picture == (a.out / f"{NAME}-t{STILLS[-1]:g}.png").read_bytes()
+        print(f"reveal(1e9) on a fresh page at {STILLS[-1]:g} s: {'the same picture' if same else 'DIFFERENT'}")
+        if not same:
             marked.append(f"reveal(1e9) on a fresh page is not, at {STILLS[-1]:g} s, the steps' picture")
         page.close()
 
-        # the seams: each layer of swell alone, at a time and one loop later
-        for key, _, _, secs, _, _ in C.SEA:
-            page = opened()
-            page.add_style_tag(content=f".ship,.content,.sea:not(.{key}){{display:none}}")
-            page.evaluate(CLOCK)
-            shots = []
-            for t in (1.25, 1.25 + secs):
-                page.evaluate("t => window.__seek(t)", t)
-                shots.append(page.screenshot(path=str(a.out / f"closing-seam-{key}-{t:g}.png")))
-            print(f"seam, {key}: {secs:g} s apart, {'the same picture' if shots[0] == shots[1] else 'DIFFERENT'}")
-            if shots[0] != shots[1]:
-                marked.append(f"the {key} layer is not the same picture a loop apart")
-            page.close()
+        # a long title (two lines), long beats and a call to action: everything shown, at 8 s
+        page = opened(long_file)
+        page.evaluate("() => window.__reveal(1e9, 0)")
+        page.evaluate("t => window.__seek(t)", 8)
+        shot(page, a.out / f"{NAME}-long.png")
+        m = audit(page, "long")
+        lines = page.evaluate("() => Math.round(document.querySelector('h1').getBoundingClientRect().height / "
+                              "parseFloat(getComputedStyle(document.querySelector('h1')).lineHeight))")
+        print(f"{NAME}-long.png: title in {lines} lines, type from {m['smallest']} px, scale {m['scale']}, "
+              f"words to x {m['right']}, y {m['lowest']}")
+        page.close()
 
-        # the ship's ride, a period apart
+        # the seams: each loop alone, everything shown and the shell spread, at a time and one period later
+        periods = C.loops()
+        for key, style in ALONE.items():
+            period = max(v for k, v in periods.items() if k.startswith("nebula" if key == "breath" else "twinkle"))
+            page = opened(style=style)
+            page.evaluate("() => window.__reveal(1e9, 0)")
+            shots = []
+            for t in (20.0, 20.0 + period):
+                page.evaluate("t => window.__seek(t)", t)
+                shots.append(shot(page, a.out / f"{NAME}-seam-{key}-{t:g}.png"))
+            page.evaluate("t => window.__seek(t)", 20.0 + period / 4)
+            moved = shot(page) != shots[0]
+            print(f"seam, {key}: {period:g} s apart, {'the same picture' if shots[0] == shots[1] else 'DIFFERENT'}"
+                  f"{'' if moved else ' (but nothing moved a quarter period on)'}")
+            if shots[0] != shots[1] or not moved:
+                marked.append(f"the {key} loop is not seamless (or does not move)")
+            page.close()
+        # and the whole page, a common period apart
         page = opened()
-        page.add_style_tag(content=".sea,.content{display:none}")
-        page.evaluate(CLOCK)
-        period = C.loops()["ride (heave and pitch)"]
+        page.evaluate("() => window.__reveal(1e9, 0)")
+        whole = 2 * C.BREATH
         shots = []
-        for t in (3.0 + period, 3.0 + 2 * period):
+        for t in (20.0, 20.0 + whole):
             page.evaluate("t => window.__seek(t)", t)
-            shots.append(page.screenshot())
-        print(f"ride: {period:g} s apart, {'the same picture' if shots[0] == shots[1] else 'DIFFERENT'}")
+            shots.append(shot(page))
+        print(f"the whole page, {whole:g} s apart: {'the same picture' if shots[0] == shots[1] else 'DIFFERENT'}")
+        if shots[0] != shots[1]:
+            marked.append("the whole page is not the same picture a breath apart")
         page.close()
 
         if not a.no_video:
             frames = Path(tempfile.mkdtemp(prefix="closing-frames-"))
             times = [i / FPS for i in range(FPS * SECONDS)]
-            run(times, lambda page, t: page.screenshot(path=str(frames / f"{round(t * FPS):04d}.png")))
-            import imageio_ffmpeg
-            ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
-            video = a.out / "closing.mp4"
+            run(times, lambda page, t: shot(page, frames / f"{round(t * FPS):04d}.png"))
+            video = a.out / f"{NAME}.mp4"
             subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-framerate", str(FPS), "-i",
                             str(frames / "%04d.png"), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16",
                             "-preset", "slow", str(video)], check=True)
             shutil.rmtree(frames)
             print(f"{video.name}: {SECONDS} s at {FPS} frames a second")
         browser.close()
+    shutil.rmtree(long_file.parent)
 
     print(f"{steps} steps; plan for the spoken close (4 sentences): {C.plan(spec, 4)}")
     for what, secs in C.loops().items():

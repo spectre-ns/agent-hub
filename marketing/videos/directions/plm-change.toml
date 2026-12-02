@@ -31,18 +31,7 @@ foot_at = 6
 
 [scene.2]
 # Off camera: the first half (scripts/plm.md, scenes 4 to 8). On camera: REQ-5, verified, and its lock box.
-min = 8
 prep = [
-  # TEMPORARY: remove once packs/medical-device gives Paul LeBlanc product-owner. Until then nobody may release
-  # ECO-2 (scene 8), and Omar sees "Nobody may take this" on it (scene 7). So Paul is given the role here, off
-  # camera, by the hub's own role change: Ruth asks, Omar approves. Here, not later, so every scene sees what the
-  # fixed pack will give it.
-  {switch = "ruth", to = "/team/paul"},
-  {check = "css=main form label.radio:has(input[value=product-owner])"},  # check, not click: never takes it away
-  {click = "css=main form[action='/team/paul/roles'] button", nav = true},
-  {switch = "omar", to = "/team/paul"},
-  {click = "css=main button:text-is('Approve these roles')", nav = true},
-  # end of TEMPORARY
   # the first half, as its walk made it: June writes REQ-5 and sends it to Omar
   {switch = "june", to = "/records/Requirement/new"},
   {fill = "Runs a day of visits on one charge", into = "css=main form input[name=title]"},
@@ -54,8 +43,7 @@ prep = [
   {click = "css=main form label.radio:has(input[name=method][value=test])"},
   {select = "SL-200 SpiroLite Mini", into = "css=main form select[name=product]"},
   {fill = "DP-1", into = "css=main form input[name=of]"},
-  {click = "css=main form label.radio.multi:has(input[name=satisfied_by]):has(span:text-is('SL-200 SpiroLite Mini'))"},
-  {click = "css=main form label.radio.multi:has(input[name=satisfied_by]):has(span:text-is('SPEC-301 SpiroLite Mini SL-200: device specification'))"},
+  {select = ["SL-200 SpiroLite Mini", "SPEC-301 SpiroLite Mini SL-200: device specification"], into = "css=main form select[name=satisfied_by]"},
   {select = "June Pyke", into = "css=main form select[name=owner]"},
   {click = "css=main form button:text-is('Create')", nav = true},
   {click = "Send for review…", dialog = true},
@@ -111,13 +99,12 @@ stages = [
   {name = "Release", who = "person", does = "someone who did neither signs"},
   {name = "Verify", who = "person", does = "tested again, at the new revision"},
 ]
-between = "Schooner routes each step, moves the change on and numbers each revision."
+between = "Nova routes each step, moves the change on and numbers each revision."
 reveal = [1, 3, 4, 4, 5, 5]
 between_at = 7
 
 [scene.4]
 # June raises ECO-2: title and Why typed, the requirement and DI-301 ticked; the rest in a cut; Create; to Ruth.
-min = 28
 prep = [{expect = {key = "REQ-5", field = "status", value = "verified"}}, {goto = "/records/ChangeOrder/new"}]
 steps = [
   {at = 1, track = ["Draft", "Review", "Approved", "To release", "Implemented"], track_name = "Change order", stage = "Draft"},
@@ -145,7 +132,6 @@ steps = [
 # Ruth on ECO-2: Approve…, signed; the four automations (the block, boxed twice: the hold, then the reopened
 # document); the change order waiting on DI-301. (The script's first shot, her Your work, and its last, Linked
 # here, are left out: the sentences have no room for them.)
-min = 27
 prep = [{goto = "/ECO-2"}]
 steps = [
   {at = 1, point = "Approve…"},
@@ -168,7 +154,6 @@ steps = [
 [scene.6]
 # June: REQ-5's edit form (30 becomes 40; the acceptance in a cut); DOC-6 in her list, revision 2; her line and
 # What changed added in a cut; sent to Omar. DI-301's text is never held on.
-min = 25
 prep = [{goto = "/REQ-5"}, {click = "exact=Edit", nav = true}]
 steps = [
   {at = 1, box = 1, on = "css=main form div.md-field:has(textarea[name=statement])"},
@@ -210,7 +195,6 @@ steps = [
 [scene.7]
 # Omar: DOC-6 in his list; what changed since the version in use; Approve…, signed; in force, review in a year;
 # ECO-2 moved on to To release by itself.
-min = 26
 prep = [{goto = "/"}]
 steps = [
   {at = 1, point = "DOC-6 && Control a document: DI-301"},
@@ -223,9 +207,10 @@ steps = [
     {click = "Approve…", dialog = true},
     {fill = "Matches the change order.", into = "css=dialog[open] textarea[name=comment]"},
   ]},
-  # "He signs it." is 1.5 s: the passphrase typed fast so it and the box fit (at 30 cps it held the next by 1.2 s)
-  {at = 2, passphrase = "omar", cps = 70},
+  # "He signs it." is 1.5 s: the box goes up first and reads while the passphrase is typed fast, so the signing is
+  # done as the sentence ends (box after passphrase left the publish 1.2 s behind the voice)
   {at = 2, box = 2, on = "Deciding is your electronic signature"},
+  {at = 2, passphrase = "omar", cps = 70},
   {at = 2, after = true, unbox = "all"},
   {at = 2, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
   {at = 3, stage = "Approved"},
@@ -239,23 +224,23 @@ steps = [
 
 [scene.8]
 # June on ECO-2: why she may not release it; Paul: ECO-2 in his list, Release…, signed; REQ-5 back to Approved at
-# revision 2 on the board (the card, not its Trace row, which still names VER-2's result).
-min = 30
-prep = [{switch = "june", to = "/ECO-2"}]  # Paul holds product-owner: see scene 2's TEMPORARY prep
+# revision 2 on the board (the card; its Trace row below has empty Verification and Result cells now, P11).
+prep = [{switch = "june", to = "/ECO-2"}]  # the pack gives Paul product-owner: the only one who did neither
 steps = [
   {at = 1, click = "What you may not do here, and why"},
   {at = 1, box = 1, on = "css=details.rw-not li:has-text('Release:')"},
   {at = 4, unbox = "all"},
   {at = 4, switch = "paul", to = "/"},
-  {at = 4, point = "ECO-2 && Change parts: Raise the Mini's battery life to 40 tests"},
-  {at = 4, after = true, cut = [{click = "Change parts: Raise the Mini's battery life to 40 tests", nav = true}]},
+  {at = 4, point = "ECO-2 && Make a change: Raise the Mini's battery life to 40 tests"},
+  {at = 4, after = true, cut = [{click = "Make a change: Raise the Mini's battery life to 40 tests", nav = true}]},
   {at = 5, point = "Release…"},
   {at = 5, cut = [
     {click = "Release…", dialog = true},
     {fill = "The requirement and DI-301 agree at the new revision.", into = "css=dialog[open] textarea[name=comment]"},
   ]},
-  {at = 5, passphrase = "paul", cps = 30},
+  # the box first, read while the passphrase is typed (box after passphrase left the release 1.8 s behind the voice)
   {at = 5, box = 2, on = "Deciding is your electronic signature"},
+  {at = 5, passphrase = "paul", cps = 70},
   {at = 5, after = true, unbox = "all"},
   {at = 5, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
   {at = 6, stage = "Implemented"},
@@ -269,7 +254,6 @@ steps = [
 
 [scene.9]
 # In cuts: June plans VER-3 (40 this time), records Pass and picks Paul; Paul passes it; REQ-5 verified again.
-min = 14
 prep = [{goto = "/records/Verification/new"}]
 steps = [
   {at = 1, track = ["Planned", "Executed", "Passed"], track_name = "Verification"},
@@ -313,7 +297,6 @@ steps = [
 [scene.10]
 # The proof: ECO-2's History (who raised, approved and released it, and the automations between); then REQ-5's Trace
 # row at revision 2, verified again (scrolled up, clear of the chat button). The strip comes down.
-min = 26
 prep = [{switch = "june", to = "/ECO-2"}, {click = "exact=History", nav = true}]
 steps = [
   {at = 1, track = ["Draft", "Review", "Approved", "To release", "Implemented"], track_name = "Change order", stage = "Implemented"},
@@ -339,7 +322,7 @@ title = "One change, start to finish"
 columns = [
   {who = "person", head = "People", items = ["1 engineer, 3 reviewers", "4 signatures"]},
   {who = "agent", head = "Agents", items = ["None in this one"]},
-  {who = "hub", head = "Schooner", items = ["Routed 6 steps, each with a due date", "Held 1 requirement, reopened 1 document", "Moved the change on by itself", "Numbered 2 revisions"]},
+  {who = "hub", head = "Nova", items = ["Routed 6 steps, each with a due date", "Held 1 requirement, reopened 1 document", "Moved the change on by itself", "Numbered 2 revisions"]},
 ]
 line = "One change. Nothing out of step."
 reveal = [2, 5, 6]

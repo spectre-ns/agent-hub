@@ -5,7 +5,7 @@ device pack and one for each module. STORY.md sets out the series (storyboard.md
 follow the series format (FORMAT.md), and each video's directions (`directions/<slug>.toml`) say how it is filmed:
 DIRECTIONS.md is their cookbook. One command builds one video from its script, against a real hub driven in a browser.
 
-In the videos the platform is called Schooner: the cards, the close and the scripts' narration say so. The name is
+In the videos the platform is called Nova: the cards, the close and the scripts' narration say so. The name is
 one setting, `NAME` in `pipeline/brand.py`. The product's own pages, its code and this repository keep their names.
 
 Nothing here is part of the product. The tools run in venvs of their own and never in the project's `.venv`, whose
@@ -72,7 +72,7 @@ $VV review_kit.py dms
    the gaps the pace sets, except a director's hold. The callouts are drawn over the page and exist only in the
    recording; a callout stays up at least its reading time. Card scenes are recorded as `cards.py` records them, so a
    video and its cards agree: a story card (`pipeline/storycards.py`) from the scene's `card` in the directions, else
-   a draft card from its first quoted shot. The close is the schooner sailing in over a wave (`pipeline/closing.py`),
+   a draft card from its first quoted shot. The close is a quiet supernova (`pipeline/closing.py`),
    at least 7 s long at any pace and never sped up. A scene on the portal's public pages is filmed from the portal,
    signed in as the member the directions name.
 6. It writes the outputs to `out/<slug>/`:
@@ -116,9 +116,9 @@ Its options:
   at -16 LUFS;
 - `cards/sceneNN*.mp4` and `.srt` for every card scene (no one signs in). A story card is drawn from the scene's
   `card` in the directions (DIRECTIONS.md, "Story cards"). Each video's close is the story card of kind "close"
-  ("Schooner" / "Agents prepare. People decide. Schooner does the rest.", with the call-to-action line kept blank
-  until it is supplied), with or without a `card` in the directions. `pipeline/closing.py` draws it as a schooner
-  sailing in over a wave; without that file, `pipeline/storycards.py` draws it. A card scene with no `card` in the
+  ("Nova" / "Agents prepare. People decide. Nova does the rest.", with the call-to-action line kept blank
+  until it is supplied), with or without a `card` in the directions. `pipeline/closing.py` draws it as a quiet supernova;
+  without that file, `pipeline/storycards.py` draws it. A card scene with no `card` in the
   directions gets a draft card from its first quoted shot;
 - `timeline.json` and `timeline.md`: each scene's sentences on its timeline, and its words a second against the
   video's own. A scene more than 10 % off is flagged: that is how even the pace is. The close is left out of the

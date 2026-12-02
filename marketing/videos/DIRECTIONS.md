@@ -334,7 +334,7 @@ stages = [
   {name = "Reportability", who = "person", does = "decides, and signs"},
   {name = "Reporting", who = "agent", does = "drafts; a person files"},
 ]
-between = "Schooner routes each step, opens its records and sets its deadline."
+between = "Nova routes each step, opens its records and sets its deadline."
 reveal = "sentences"    # a stage a sentence, then the line between
 
 [scene.6]
@@ -346,7 +346,7 @@ title = "One complaint, start to finish"
 columns = [
   {who = "person", head = "People", items = ["3 decisions", "4 signatures"]},
   {who = "agent", head = "The agent", items = ["1 reading", "2 drafts"]},
-  {who = "hub", head = "Schooner", items = ["Routed 7 steps", "Opened 3 records", "Set 6 deadlines"]},
+  {who = "hub", head = "Nova", items = ["Routed 7 steps", "Opened 3 records", "Set 6 deadlines"]},
 ]
 line = "Nobody chased anything."
 reveal = "sentences"
@@ -357,9 +357,9 @@ title = "One core, many packs"
 lines = ["Medical devices", ["Accounting offices", "small"]]   # a line, or [text, "small"]
 ```
 
-`who` is `agent`, `person` or `hub`, in the callout colours. The hub is labelled "Schooner" on cards (the map's
+`who` is `agent`, `person` or `hub`, in the callout colours. The hub is labelled "Nova" on cards (the map's
 legend, a recap's column with no `head`): the marketing name, one setting (`NAME` in `pipeline/brand.py`), while `who =
-"hub"` stays the key. A map's legend names only the kinds its stages use (and Schooner when it has a `between` line),
+"hub"` stays the key. A map's legend names only the kinds its stages use (and Nova when it has a `between` line),
 so a map with no agent's stage shows no "An agent". A chapter's `from` and
 `to` draw the hand-over from one workflow to the next.
 
@@ -373,8 +373,8 @@ For a card that quotes someone or sets two things side by side:
   last, as `line` does (`between_at` or `line_at`); with more or fewer than two columns it goes under them.
 - `who` may be any other word (`"other"`): drawn plain, in slate with a dot, for something that is none of the three.
 
-**The close needs no card.** A scene whose page line is `a story card (close)` gets the series' close: a schooner
-sails in over a wave (`pipeline/closing.py`), then "Schooner", then "Agents prepare." / "People decide." / "Schooner
+**The close needs no card.** A scene whose page line is `a story card (close)` gets the series' close: a quiet supernova
+brightens and leaves a slow shell of light (`pipeline/closing.py`), then "Nova", then "Agents prepare." / "People decide." / "Nova
 does the rest.", a beat on each of the scene's last three sentences, over a call-to-action line kept blank. Each line
 starts to come up 0.2 s before its sentence (`pace.REVEAL_AHEAD`), so it is there as its words are said. It lasts at
 least 7 s at any pace (the animation runs on after the last word) and is never sped up. Give it a `[scene.N.card]`

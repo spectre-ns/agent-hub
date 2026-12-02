@@ -781,7 +781,7 @@ if __name__ == "__main__":
             ({**card, "reveal": "sentences", "foot_at": 9}, 10, {1: 1, 2: 2, 3: 3, 4: 4, 9: 5}),
             (card, 10, {1: 1, 3: 2, 5: 3, 7: 4, 9: 5}),                                # no reveal: spread over them
             ({**card, "foot_at": 7}, 10, {1: 1, 2: 2, 4: 3, 5: 4, 7: 5}),              # spread over the ones before it
-            ({"kind": "close"}, 4, {2: 1, 3: 2, 4: 3}),                                # "Schooner.", then the beats
+            ({"kind": "close"}, 4, {2: 1, 3: 2, 4: 3}),                                # "Nova.", then the beats
             ({"kind": "close", "reveal": "sentences"}, 4, {1: 1, 2: 2, 3: 3}),
             ({"kind": "recap", "columns": ["a", "b"], "between": "c", "reveal": [2, 3], "line_at": 4}, 4,
              {2: 1, 3: 2, 4: 3}),                                                       # the line between ends it

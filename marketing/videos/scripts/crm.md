@@ -34,7 +34,7 @@
   - [Agent at work] "An agent may do this step" on the New state box ("Read the enquiry", marked AI)
   - [Person decides] "Every other step is a person's" on the To answer state box ("Answer the enquiry")
   - [Automation] "Automations, written into the move" on the box "Email the reply" under "Send the reply by email"
-- narration: "Here's the same job in Schooner, at Tidewater, an accounting firm in Nova Scotia. An enquiry is a workflow you can read: five stages, from New to Won. An agent reads each one first. People answer, and decide. And every move carries its own automations... written right here, in plain words."
+- narration: "Here's the same job in Nova, at Tidewater, an accounting firm in Nova Scotia. An enquiry is a workflow you can read: five stages, from New to Won. An agent reads each one first. People answer, and decide. And every move carries its own automations... written right here, in plain words."
 - backed by:
   - an accounting firm in Nova Scotia: packs/accounting-office/pack.toml `[practice]` (`name = "Tidewater Chartered Professional Accountants"`, `jurisdiction = "Nova Scotia, Canada"`); packs/tidewater-crm/pack.toml (`base = "accounting-office"`, `modules = ["crm"]`)
   - five stages, from New to Won: modules/crm/workflows/crm-enquiry.toml states `new`, `to-answer`, `contacted`, `qualified`, `won` (its two side states, `not-sent` and `lost`, are drawn too and are not on this walk's path)
@@ -110,14 +110,14 @@
   2. Open it. Click "Send the reply by email…". The dialog: "What follows", then "Note who owns it", "Email the reply", "Move to Contacted", "Qualify the enquiry". Hold on the list.
   3. Owner: she picks herself from the list (it offers only the relationship managers, Anne Saulnier, CPA and Rob MacIntyre, CPA; the list is the browser's own, so it is not drawn open).
   4. Subject and Body hold the agent's draft. At the end of the body she types her name, and under it: "P.S. I'll call you tomorrow morning."
-  5. Click "Send the reply by email: done". ENQ-7: CONTACTED at "Qualify the enquiry", Anne Saulnier, CPA. The block "After “Send the reply by email”": "Note who owns it", done; "Email the reply", waiting to be sent. The strip lights Contacted. Lower third from the click to the end of the scene: "Demonstration. No email leaves Schooner."
+  5. Click "Send the reply by email: done". ENQ-7: CONTACTED at "Qualify the enquiry", Anne Saulnier, CPA. The block "After “Send the reply by email”": "Note who owns it", done; "Email the reply", waiting to be sent. The strip lights Contacted. Lower third from the click to the end of the scene: "Demonstration. No email leaves Nova."
 - callouts:
   - [Automation] "Already in her list, due date set" on the ENQ-7 row in "Ready for you"
   - [Automation] "What this move will set off" on the dialog's "What follows" list
   - [Rule] "Only a relationship manager can own it" on the "Owner" list
   - [Person decides] "Anne owns it, and sends the reply" on the button "Send the reply by email: done"
   - [Automation] "Owner noted, reply queued" on the block "After “Send the reply by email”"
-- narration: "By the time Anne looks, the enquiry is in her list, with a due date. She's a partner, and a relationship manager. She chooses to send the reply... and before she commits, Schooner shows what that move will set off. She makes herself the owner... adds what the agent couldn't, when she'll call... and sends it. So Schooner notes the owner. It checks that Sam may be written to: he asked for a reply. And it puts the email in the outbox."
+- narration: "By the time Anne looks, the enquiry is in her list, with a due date. She's a partner, and a relationship manager. She chooses to send the reply... and before she commits, Nova shows what that move will set off. She makes herself the owner... adds what the agent couldn't, when she'll call... and sends it. So Nova notes the owner. It checks that Sam may be written to: he asked for a reply. And it puts the email in the outbox."
 - backed by:
   - in her list, with a due date: crm-enquiry.toml state `to-answer`, work `reply` (role relationship-manager, `assign_to = "{{record.owner}}"`: its owner when it has one, else anyone with the role; `due = "2d"`, `escalate_to = "relationship-manager"`); the demo gives the role to Anne and Rob (modules/crm/pack.py `demo()`); practicehub/engine.py `Engine._route`
   - the hub shows what the move will set off: the dialog's "What follows" (practicehub/web/server.py `page_answer`, from `Engine.outcome_follows`): the automations of edge `send` and the work it leads to
@@ -139,7 +139,7 @@
   - [Person decides] "Anne says it's worth taking on" on the "Estimated value" field
   - [Rule] "Lost has to say why" on the LOST state, in the enquiry's diagram (shot 4)
   - [Person decides] "Won is a person's call" on the dialog's button "Won"
-- narration: "She calls Sam, as promised. It's work the firm can take on... so she marks it qualified, with what it's worth in a year. Then Sam says yes. One click: Won. If he'd said no, Schooner would have asked her why."
+- narration: "She calls Sam, as promised. It's work the firm can take on... so she marks it qualified, with what it's worth in a year. Then Sam says yes. One click: Won. If he'd said no, Nova would have asked her why."
 - backed by:
   - qualified, with what it's worth: crm-enquiry.toml state `contacted`, work `qualify` (field `value`, "Estimated value"), edge `qualified` (`valued`: "Note its estimated value"); Enquiry.toml `value` (a decimal, kept to the cent)
   - one click, Won: Enquiry.toml `[[lifecycle.transition]]` to won (`from = ["qualified"]`, `screen = "won"`); crm-enquiry.toml work `win` (`persons_only = true`) and edge `won`
@@ -157,11 +157,11 @@
   5. At the right: "Started by “Won” on Enquiry from Sam Doucette".
 - callouts:
   - [Automation] "Won opened what the firm set up" on the block "After “Won”"
-  - [Automation] "A client, numbered by Schooner" on the client's head ("Client number", "Email", "Services")
+  - [Automation] "A client, numbered by Nova" on the client's head ("Client number", "Email", "Services")
   - [Automation] "Its engagement, opened with it" on the row "Bookkeeping 2026 · Doucette Fisheries"
   - [Automation] "Sent to a partner, with a due date" on the engagement's status line ("Accept the engagement", "Waiting for Partner (CPA)" and its due badge)
   - [Automation] "Started by Won, on Sam's enquiry" on "Started by “Won” on Enquiry from Sam Doucette"
-- narration: "Now watch what that click set off. Schooner opened Sam's business as a client: its own number, his email, the service he asked about. Nothing was typed twice. It opened this year's bookkeeping engagement. And it sent that to the partners to accept, with a due date. What Won opens is the firm's own setting."
+- narration: "Now watch what that click set off. Nova opened Sam's business as a client: its own number, his email, the service he asked about. Nothing was typed twice. It opened this year's bookkeeping engagement. And it sent that to the partners to accept, with a due date. What Won opens is the firm's own setting."
 - backed by:
   - the hub opened Sam's business as a client, from what the enquiry knew: crm-enquiry.toml edge `won`, `opened` (`action = "crm.won"`, "Open what it became"); modules/crm/pack.py `won` (in `ACTIONS`); packs/accounting-office/pack.toml `[[practice.crm.won]]` id client (a Business named for `record.organisation`, with its email, phone, services and a note of the enquiry and their consent); Became points at it; tests/test_crm.py `test_won_opens_the_client_and_the_engagement_the_practice_sets_up`
   - its own number: packs/accounting-office/types/Client.toml `[number]` (`field = "client_number"`, `pattern = "TW-{seq:04}"`: given once by the hub, never written by hand)
@@ -215,7 +215,7 @@
   1. Recap card. Title: "From a first question to a client". Three columns build in turn. People: "1 question", "4 decisions", "1 signature". The agent: "1 enquiry read", "1 reply drafted". The hub: "Filed the enquiry", "Routed 6 steps", "Checked consent on 1 email", "Opened the client and its engagement".
   2. The line under them: "Nothing was typed twice."
 - callouts:
-- narration: "So, who did what? Sam asked one question. Anne made the decisions that were hers: the reply, qualified, won, and accepting the client... and signed that one. An agent read the enquiry, and drafted the reply. And Schooner did the rest: it filed the enquiry, routed every step, checked Sam's consent, and opened the client and its engagement. Nothing sat in an inbox. Nothing was typed twice."
+- narration: "So, who did what? Sam asked one question. Anne made the decisions that were hers: the reply, qualified, won, and accepting the client... and signed that one. An agent read the enquiry, and drafted the reply. And Nova did the rest: it filed the enquiry, routed every step, checked Sam's consent, and opened the client and its engagement. Nothing sat in an inbox. Nothing was typed twice."
 - backed by:
   - every number is counted from the walk as recorded, by marketing/videos/out/v3/crm/count.py, from the hub's own track and runs, on the enquiry's run and the engagement's (this half has no tick, so the follow-ups' and the consent's runs have done nothing); the card's numbers are counted again from the final recording's hub
   - 1 question: Sam's enquiry, created by the portal's member. 4 decisions: the steps a person finished (`item.completed` by a person): Answer the enquiry (the reply), Qualify the enquiry, Win the enquiry, Accept the engagement, all Anne's. 1 signature: the acceptance ("I accept this engagement for the firm")
@@ -228,9 +228,9 @@
 - sign in as: none (end card)
 - page: a story card (close)
 - shots:
-  1. End card: "Schooner" / "Agents prepare. People decide. Schooner does the rest." Under it: [CTA line: owner supplies; blank until then]
+  1. End card: "Nova" / "Agents prepare. People decide. Nova does the rest." Under it: [CTA line: owner supplies; blank until then]
 - callouts:
-- narration: "Schooner. Agents prepare. People decide... Schooner does the rest."
+- narration: "Nova. Agents prepare. People decide... Nova does the rest."
 - backed by: the series' close; no new claim.
 
 ## UI gaps

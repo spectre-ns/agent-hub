@@ -9,7 +9,7 @@ Every scene must be spoken first (sweep.py SCRIPT.md). For each script, under ou
   narration/<slug>-narration.wav: the whole video's narration, scene after scene (BETWEEN / pace apart), -16 LUFS.
 - cards/sceneNN.mp4, sceneNN-captioned.mp4 and sceneNN.srt: every card scene, recorded with its narration as
   build.py records it (Recorder.timed, then the conform). A story card (pipeline/storycards.py) is drawn from the
-  scene's `card` in the directions, and builds step by step as storycards.plan() times it; the close is the schooner
+  scene's `card` in the directions, and builds step by step as storycards.plan() times it; the close is the supernova
   (pipeline/closing.py), at least pace.CLOSE_LEAST long; it keeps a line for the call to action (CTA), blank until
   the owner gives one. A card scene with no `card` in the directions shows a draft card from its first quoted shot.
 - timeline.json and timeline.md: each scene's sentences on its timeline, its words a second against the video's (a
@@ -35,7 +35,7 @@ from pipeline import script as S  # noqa: E402
 from pipeline import storycards as SC  # noqa: E402
 from pipeline.recorder import Recorder, cards_html  # noqa: E402
 
-try:  # the close's schooner (pipeline/closing.py), when it is there; else storycards' close draws it
+try:  # the close's supernova (pipeline/closing.py), when it is there; else storycards' close draws it
     from pipeline import closing as CL  # noqa: E402
 except ImportError:
     CL = None
@@ -315,8 +315,8 @@ def one_live(path: str, rec: Recorder | None):
 
 def story_card(directions: dict, s: S.Scene) -> dict | None:
     """A card scene's story card (pipeline/storycards.py): the directions' `[scene.N] card = {...}`; else, for a scene
-    whose page line is "a story card (close)", the series' close ("Schooner" / "Agents prepare. People decide.
-    Schooner does the rest.", its call to action's line kept, blank until CTA is given; drawn by pipeline/closing.py
+    whose page line is "a story card (close)", the series' close ("Nova" / "Agents prepare. People decide.
+    Nova does the rest.", its call to action's line kept, blank until CTA is given; drawn by pipeline/closing.py
     when it is there). None: the scene shows a draft card from its first quoted shot (card_shots). A spec on a scene
     that isn't a card, or of no known kind, stops the build before anything is recorded."""
     spec = ((directions.get("scene") or {}).get(str(s.n)) or {}).get("card")
@@ -357,7 +357,7 @@ def is_close(spec: dict | None) -> bool:
 
 
 def drawn_by(spec: dict):
-    """What draws a story card: the close is pipeline/closing.py's schooner when that is there; the rest, and the
+    """What draws a story card: the close is pipeline/closing.py's supernova when that is there; the rest, and the
     close without it, pipeline/storycards.py. Both give html(spec), plan(spec, n), window.STEPS and window.reveal."""
     return CL if is_close(spec) and CL is not None else SC
 
@@ -370,7 +370,7 @@ def pace_of(directions: dict, given: float | None = None, live: bool = False) ->
 def scene_plan(s: S.Scene, items: list[N.Sentence], directions: dict, pace: float, voice: N.Voice,
                spec: dict | None = None) -> P.Plan:
     """A scene on the timeline (pipeline/pace.py): its voice as spoken, its lead and tail (a card's, or a page's) and
-    the director's holds at the pace, and the close's floor (the schooner runs on after its last word)."""
+    the director's holds at the pace, and the close's floor (the supernova goes on after its last word)."""
     card = s.member is None and not s.portal
     lead, tail = (P.CARD_LEAD, P.CARD_TAIL) if card else (P.HUB_LEAD, P.HUB_TAIL)
     holds = {k: P.gap(v, pace) for k, v in D.holds(directions, s, len(items)).items()}
@@ -399,7 +399,7 @@ def card_scene(rec: Recorder, slug: str, s: S.Scene, durs: list[float] | None = 
                gaps: list[float] | None = None, spec: dict | None = None, plan: P.Plan | None = None):
     """Record one card scene: (the shot, what it showed). On the timeline (`plan`, a pace.Plan: Recorder.timed), or
     on --live paced to its sentences (durs and gaps: Recorder.scene). A story card (`spec`, from story_card()) builds
-    step by step as its drawing's plan() times it (drawn_by: the close is the schooner); a card scene without one
+    step by step as its drawing's plan() times it (drawn_by: the close is the supernova); a card scene without one
     shows a draft card from its first quoted shot (card_shots)."""
     name = f"scene{s.n:02d}"
     n = len(plan.starts) if plan is not None else len(durs or [])

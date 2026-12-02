@@ -1,7 +1,7 @@
 # Keeping in touch: follow-ups and consent that look after themselves
 
 - slug: crm-followups
-- length: 246 s by the build's own count (tools/sentences.py: words / 2.5 + 0.3 s a sentence, with its pauses; the words alone about 212 s); the clean loose rehearsal of 2026-11-30 ran 345 s, 81 s of it page loads on a loaded machine
+- length: 183 s (3:03) on the timeline (tools/sentences.py, the voice's own timing: Kokoro af_heart, pace 1.5, holds included), well under 6:00
 - pack: tidewater-crm (the overlay in packs/tidewater-crm: accounting-office with the crm module; Tidewater Chartered Professional Accountants and its relationships demo)
 - audience: partners and office managers at a small accounting firm who keep follow-ups in a spreadsheet, and worry about Canada's anti-spam law
 - promise: nothing about keeping in touch depends on someone remembering: a follow-up comes round on its date with a draft ready, a named person sends it, no marketing email is queued without consent, a refusal comes straight back to a person with the reason, and a consent about to lapse is flagged while there is time to renew it.
@@ -16,7 +16,7 @@
   1. Problem card. Title: "Keeping in touch." Four lines build as they are named: "Who to call back, and when: a spreadsheet." "A date is missed. Nobody notices." "A marketing email, to someone who never agreed to one." "It can break Canada's anti-spam law."
   2. The foot line comes up under them, on the last sentence: "A spreadsheet. Whoever remembers."
 - callouts:
-- narration: "Most of a small firm's work comes from people it already knows. So keeping in touch matters... and it usually lives in a spreadsheet: who to call back, and when. Miss a date, and nobody notices. And there's a second trap. Send a marketing email to someone who never agreed to one... and you can break Canada's anti-spam law. What if Schooner kept the dates... and checked the consent?"
+- narration: "Most of a small firm's work comes from people it already knows. So keeping in touch matters... and it usually lives in a spreadsheet: who to call back, and when. Miss a date, and nobody notices. And there's a second trap. Send a marketing email to someone who never agreed to one... and you can break Canada's anti-spam law. What if Nova kept the dates... and checked the consent?"
 - backed by:
   - the spreadsheet and the missed date are the series brief's (STORY.md, video 8), the series' framing of work done by hand; each is answered by a part of the walk: the dates by scenes 3 to 5 (the hub waits for the date, and brings it round), the consent by scenes 6 and 7 (the refusal, and the consent renewed before it lapses)
   - the anti-spam law: modules/crm/module.toml, its header ("A commercial message to a contact goes only with recorded consent (Canada's anti-spam law, CASL)"). "Can break", not "breaks": the video says what the hub checks, and gives no legal advice
@@ -34,7 +34,7 @@
   - [Agent at work] "An agent may draft it" on the Being followed up state box ("Draft the follow-up", marked AI)
   - [Person decides] "A person sends it" on the To send state box ("Send the follow-up")
   - [Rule] "No consent: it comes back, not sent" on the Not sent state box
-- narration: "This is Tidewater, an accounting firm in Nova Scotia, on Schooner. Keeping in touch is a workflow here too. A follow-up waits for its date. An agent drafts it. And a person sends it... if Schooner agrees they may be written to."
+- narration: "This is Tidewater, an accounting firm in Nova Scotia, on Nova. Keeping in touch is a workflow here too. A follow-up waits for its date. An agent drafts it. And a person sends it... if Nova agrees they may be written to."
 - backed by:
   - an accounting firm in Nova Scotia: packs/accounting-office/pack.toml `[practice]` (`name = "Tidewater Chartered Professional Accountants"`, `jurisdiction = "Nova Scotia, Canada"`); packs/tidewater-crm/pack.toml (`base = "accounting-office"`, `modules = ["crm"]`)
   - a workflow here too: modules/crm/workflows/crm-follow-up.toml (states `logged`, `follow-up`, `to-send`, `not-sent`); docs/workflows.md "States and edges"
@@ -52,8 +52,8 @@
   2. Click the meeting's date. INTR-1, the meeting "Annual partnership review…": LOGGED at "Wait for the follow-up date". Details: "When" (a Monday two weeks back), "Spoke with Ines Arsenault · Member services manager", "Follow up on" (the day before).
 - callouts:
   - [Rule] "The date is kept on the meeting" on the row "Follow up on"
-  - [Automation] "Schooner waits for the date" on "Wait for the follow-up date"
-- narration: "Two weeks ago, Anne met a credit union the firm works with... and set a date to follow up. Not in a calendar. The date's on the meeting itself, and Schooner is watching it."
+  - [Automation] "Nova waits for the date" on "Wait for the follow-up date"
+- narration: "Two weeks ago, Anne met a credit union the firm works with... and set a date to follow up. Not in a calendar. The date's on the meeting itself, and Nova is watching it."
 - backed by:
   - the meeting, two weeks ago, with a date to follow up: modules/crm/pack.py `demo()` (a meeting with Harbour Community Credit Union, a partner organisation, 14 days back, spoke with Ines Arsenault, `follow_up` the day before the install, logged by the lead); modules/crm/types/Interaction.toml (`part_of = "with"`; field `follow_up`, "Follow up on")
   - the hub is watching it: modules/crm/workflows/crm-follow-up.toml `[start]` to = "logged"; state `logged`, work `due` (`kind = "wait"`, "Wait for the follow-up date", until the date is marked as asked for)
@@ -64,19 +64,19 @@
 - sign in as: anne (Anne Saulnier, CPA, Partner)
 - page: INTR-1, after the morning's check (the recording is cut while the hub's clock is run once: `practicehub tick`)
 - shots:
-  1. INTR-1: BEING FOLLOWED UP at "Draft the follow-up", "Waiting for Follow-up drafter", and its due badge. The strip lights Being followed up.
-  2. The block "After “The follow-up date came”", by automation (the gear, not a person): "Note that the follow-up was asked for"; then, "Follow up": "Note the date it is followed up for", "Find the owner and whom to write to". Hold on each as it is named.
+  1. INTR-1: BEING FOLLOWED UP at "Draft the follow-up", "Waiting for Follow-up drafter", and its due badge ("Due in 1d"). The strip lights Being followed up.
+  2. One block, the move the hub made by itself: "After “Follow up”", by automation (the gear, not a person), "Moved on by itself, 2 automations ran". Under its header the sentence on the wait that ended, not boxed: "“Wait for the follow-up date” was over when it was changed by “Follow-up dates that have come”." Then its two lines, each as it is named: "Note the date it is followed up for: ✓ done", "Find the owner and whom to write to: ✓ Anne Saulnier, CPA follows it up with Ines Arsenault · Member services manager." (the contact a link). The run that noted the date ("The follow-up date came", "Note that the follow-up was asked for") is in the History tab, scene 8.
 - callouts:
-  - [Automation] "Each morning, by Schooner itself" on the block "After “The follow-up date came”"
+  - [Automation] "Each morning, by Nova itself" on the block's header line, "After “Follow up”" … "Moved on by itself, 2 automations ran"
   - [Automation] "It found the owner, and the recipient" on "Find the owner and whom to write to"
   - [Agent at work] "The draft goes to the relationship agent" on the status line ("Draft the follow-up", "Waiting for Follow-up drafter")
-- narration: "Each morning, Schooner checks which dates have come. This one has. So it finds who owns the relationship, and whom to write to... and hands the relationship agent a note to draft. Three automations... and no person started any of them."
+- narration: "Each morning, Nova checks which dates have come. This one has. So it finds who owns the relationship, and whom to write to... and hands the relationship agent a note to draft. It moved on by itself... and no person started any of it."
 - backed by:
   - each morning: modules/crm/workflows/crm-follow-up-due.toml (`schedule = "daily 07:00"`, `for_each = "Interaction"`, where the follow-up date has come and is not marked; `[start]` "The follow-up date came", `asked`: "Note that the follow-up was asked for"); a daily schedule fires once a day, at the first tick after its time by the practice's clock: practicehub/engine.py `Engine.tick`, `_slot`
   - this one has: the demo's date is the day before the install, so the date is real on any recording day (STORY.md: shown from demo records whose dates have already come)
   - who owns the relationship, and whom to write to: crm-follow-up.toml edge `asked` (`taken`: "Note the date it is followed up for"; `who`: `action = "crm.follow-up-who"`, "Find the owner and whom to write to"); modules/crm/pack.py `follow_up_who` (the owner of whom it was with, else who logged it; the person spoken with, else the contact)
   - hands the relationship agent a note to draft: state `follow-up`, work `draft` (`role = "follow-up-drafter"`, `skill = "crm-follow-up-draft"`, `risk = "low"`, `due = "1d"`); the Relationship agent in modules/crm/pack.py `demo()`
-  - three automations, no person: the block is headed by "automation" and lists them (practicehub/activity.py `record_activity`; practicehub/web/record_work.py `_activity_html`)
+  - it moved on by itself, and no person started any of it: the block is headed by "automation" and says "Moved on by itself, 2 automations ran" (practicehub/activity.py `record_activity`; practicehub/web/record_work.py `_activity_html`; a move the hub makes when a wait ends heads its own block); the run the morning's check started is "Follow-up dates that have come", by the hub (History)
 
 ## Scene 5: A draft, then a person
 
@@ -85,8 +85,8 @@
 - shots:
   1. Anne's Your work, Ready for you: INTR-1 and INTR-2, each "Follow up an interaction", its due badge, Anne Saulnier, CPA, "given, not yet taken". The strip lights To send.
   2. Open INTR-1: TO SEND at "Send the follow-up". "Draft by Relationship agent": a subject and a body, in frame and not held to read.
-  3. Click "Send it by email…". The dialog: "What follows", then "Email the contact", "Mark it followed up", "Move to Logged", "Wait for the follow-up date". At the end of the body she types her name. Click "Send it by email: done". Lower third to the end of the scene: "Demonstration. No email leaves Schooner."
-  4. On "Her contact gave consent on a signed form": click "Ines Arsenault · Member services manager" (Spoke with). Her page: "Consent to commercial messages Express", "How consent was given Signed partner form".
+  3. Click "Send it by email…". The dialog: "What follows", then "Email the contact", "Mark it followed up", "Move to Logged", "Wait for the follow-up date". At the end of the body she types her name. Click "Send it by email: done". Lower third from Your work to the end of the scene, so it is read before the send: "Demonstration. No email leaves Nova."
+  4. As the send's sentence ends, click "Ines Arsenault · Member services manager" (Spoke with), so "Her contact gave consent on a signed form" is said over her page: "Consent to commercial messages Express", "How consent was given Signed partner form".
   5. Back to INTR-1: LOGGED, "Follow up an interaction, 2nd time", at "Wait for the follow-up date". The block "After “Send it by email”": "Email the contact", waiting to be sent; "Mark it followed up", done. The strip lights Logged again (from the click): the follow-up is back where it began.
 - callouts:
   - [Automation] "In her list by name, draft ready" on the INTR-1 row in "Ready for you"
@@ -94,7 +94,7 @@
   - [Person decides] "Anne reads it, and sends it" on the button "Send it by email: done"
   - [Rule] "Consent on record: a signed form" on Ines Arsenault's row "How consent was given"
   - [Automation] "Queued, marked done, waiting again" on the block "After “Send it by email”"
-- narration: "When Anne opens her list, it's there, with a draft ready. She reads it, adds her name, and sends it. Her contact gave consent on a signed form... so Schooner queues the email, marks the follow-up done, and waits for the next date."
+- narration: "When Anne opens her list, it's there, with a draft ready. She reads it, adds her name, and sends it. Her contact gave consent on a signed form... so Nova queues the email, marks the follow-up done, and waits for the next date."
 - backed by:
   - in her list: crm-follow-up.toml state `to-send`, work `send` (`assign_to = "{{who.owner}}"`, `persons_only = true`, `due = "2d"`, `escalate_to = "relationship-manager"`); the owner is Harbour Community Credit Union's (`account_owner`, the lead: modules/crm/pack.py `demo()`)
   - with a draft ready: work `draft` and edge `drafted`; `review_of = "draft"` (Subject and Body start from it); modules/crm/skills/crm-follow-up-draft.toml ("A person reads, edits and sends it; you do not send anything"); tests/test_crm.py `test_a_due_follow_up_goes_to_the_owner_an_agent_drafts_and_a_person_sends`
@@ -108,7 +108,7 @@
 - shots:
   1. INTR-2, the call "Asked about a referral card for new members.": TO SEND, "Spoke with Dana Comeau · Branch lead". Click "Send it by email…", then "Send it by email: done".
   2. INTR-2: NOT SENT at "The follow-up email was not sent", Anne Saulnier, CPA. The block "After “Send it by email”": "Email the contact", did not go through, and the reason beside it, "Dana Comeau · Branch lead has no consent to commercial messages on record". The strip lights Not sent. Hold.
-  3. In Details, click "Dana Comeau · Branch lead" (Spoke with). Her page, for a moment: "Not filled in Consent to commercial messages, Consent given on, How consent was given, Consent withdrawn on". Back to INTR-2.
+  3. As "says no." ends, click "Dana Comeau · Branch lead" (Spoke with) in Details. Her page, for "Nobody ever recorded Dana's consent": "Not filled in Consent to commercial messages, Consent given on, How consent was given, Consent withdrawn on". Back to INTR-2.
   4. Under the block: "Followed up another way…" and "No follow-up needed…". Click "Followed up another way…". The dialog: "What follows", then "Mark it followed up", "Move to Logged", "Wait for the follow-up date". Click "Followed up another way: done".
   5. INTR-2: LOGGED at "Wait for the follow-up date". The block "After “Followed up another way”": "Mark it followed up", done. The strip lights Logged.
 - callouts:
@@ -116,7 +116,7 @@
   - [Automation] "Back with Anne, as Not sent" on the status line (NOT SENT, "The follow-up email was not sent", Anne Saulnier, CPA)
   - [Person decides] "Anne follows up another way" on the button "Followed up another way: done"
   - [Automation] "Marked done, and waiting again" on the block "After “Followed up another way”"
-- narration: "The next one's to Dana [DAY-nuh], at the same credit union. Same kind of draft, same click. But this time Schooner says no. Nobody ever recorded Dana's consent, so the email is never queued. And the follow-up isn't lost: it comes straight back to Anne, as Not sent, with the reason. So she phones Dana instead... and says so."
+- narration: "The next one's to Dana [DAY-nuh], at the same credit union. Same kind of draft, same click. But this time Nova says no. Nobody ever recorded Dana's consent, so the email is never queued. And the follow-up isn't lost: it comes straight back to Anne, as Not sent, with the reason. So she phones Dana instead... and says so."
 - backed by:
   - nobody ever recorded Dana's consent: Dana Comeau has no consent fields in modules/crm/pack.py `demo()` ("Dana has no consent on record, anywhere"); tests/test_crm.py `test_the_demo_s_refused_follow_up_is_to_someone_with_no_consent_anywhere`
   - the hub says no, and the email is never queued: practicehub/outbox.py `Hub.consent_problem` ("… has no consent to commercial messages on record"), asked by `message.send` before anything is queued; tests/test_crm.py `test_a_follow_up_to_a_contact_without_consent_is_refused_and_the_person_told` (no outbox row; the reason in words, with no action's name)
@@ -134,12 +134,12 @@
   4. The block "After “Express: they said yes”": "Record the consent", done. Details: "Consent to commercial messages Express", the day, "Said yes on a call with Anne". The strip lights Renewed.
   5. "Let it lapse" is no longer offered on Raj's page, so the last sentence cuts to the workflow's own page (Settings > Workflows > Implied consent lapsing, /workflows/crm-consent-expiry): its summary, "… Once it lapses, the hub refuses commercial messages to them.", and the diagram's "Let it lapse" to Left to lapse.
 - callouts:
-  - [Automation] "Flagged this morning, by Schooner" on the block "After “Flagged”"
+  - [Automation] "Flagged this morning, by Nova" on the block "After “Flagged”"
   - [Rule] "Implied consent lasts two years" on the row "implied consent lapses"
   - [Person decides] "Anne records that he said yes" on the button "Express: they said yes: done"
   - [Automation] "His record now says express" on the block "After “Express: they said yes”"
-  - [Rule] "Lapsed: Schooner refuses" on the workflow's summary, "Once it lapses, the hub refuses commercial messages to them"
-- narration: "And Schooner looks ahead. Raj's [Rahj's] consent is the implied kind: it came with a sponsorship agreement, nearly two years ago... and it's about to lapse. This morning Schooner flagged it, and put it in Anne's list. She asks him. He says yes. So she records it: express consent, the date, and how he gave it. Let it lapse, and Schooner would refuse the next marketing email."
+  - [Rule] "Lapsed: Nova refuses" on the workflow's summary, "Once it lapses, the hub refuses commercial messages to them"
+- narration: "And Nova looks ahead. Raj's [Rahj's] consent is the implied kind: it came with a sponsorship agreement, nearly two years ago... and it's about to lapse. This morning Nova flagged it, and put it in Anne's list. She asks him. He says yes. So she records it: express consent, the date, and how he gave it. Let it lapse, and Nova would refuse the next marketing email."
 - backed by:
   - the implied kind, from a sponsorship agreement, nearly two years ago, about to lapse: modules/crm/pack.py `demo()` (Raj Pillai: `consent = "implied"`, given two years less 18 days before the install, `consent_source = "Sponsorship agreement"`); modules/crm/types/Person.toml `[consent]` (`lasts = { express = "", implied = "2y" }`)
   - this morning the hub flagged it, and put it in Anne's list: modules/crm/workflows/crm-consent-expiry.toml (`schedule = "daily 07:00"`, `for_each = "Person"`, implied consent that lapses within 30 days; `[start]` "Flagged", `flag`: "Flag the contact"; state `to-renew`, work `renew`: "Renew consent, or let it lapse", `assign_to = "{{record.account_owner}}"`, `persons_only = true`); tests/test_crm.py `test_implied_consent_lapsing_within_30_days_is_flagged_for_its_owner`
@@ -176,7 +176,7 @@
   1. Recap card. Title: "Keeping in touch". Three columns build in turn. Anne: "1 follow-up sent", "1 phone call instead", "1 consent renewed". The agent: "2 drafts". The hub: "Brought 3 dates round", "Found each owner", "Checked consent on 2 emails", "Refused 1 it couldn't send".
   2. The line under them: "None of it depended on anyone remembering."
 - callouts:
-- narration: "So, who did what? Anne sent one follow-up, made a phone call instead of the other, and renewed one consent. An agent drafted both messages. And Schooner did the rest: it brought the dates round, found who owned each relationship, checked consent on every email... and refused the one it couldn't send. None of it depended on anyone remembering."
+- narration: "So, who did what? Anne sent one follow-up, made a phone call instead of the other, and renewed one consent. An agent drafted both messages. And Nova did the rest: it brought the dates round, found who owned each relationship, checked consent on every email... and refused the one it couldn't send. None of it depended on anyone remembering."
 - backed by:
   - every number is counted from the walk as recorded, by marketing/videos/out/v3/crm/count.py, from the hub's own track and runs, on the meeting's, the call's and Raj Pillai's runs (this half has no enquiry); the card's numbers are counted again from the final recording's hub
   - Anne: the steps a person finished (`item.completed` by a person): "Send the follow-up" on the meeting ("Send it by email"), "The follow-up email was not sent" on the call ("Followed up another way"), "Renew consent, or let it lapse" on Raj Pillai ("Express: they said yes"). Her first move on the call, "Send it by email", is the one the hub refused; it is not counted as a follow-up sent
@@ -189,26 +189,21 @@
 - sign in as: none (end card)
 - page: a story card (close)
 - shots:
-  1. End card: "Schooner" / "Agents prepare. People decide. Schooner does the rest." Under it: [CTA line: owner supplies; blank until then]
+  1. End card: "Nova" / "Agents prepare. People decide. Nova does the rest." Under it: [CTA line: owner supplies; blank until then]
 - callouts:
-- narration: "Schooner. Agents prepare. People decide... Schooner does the rest."
+- narration: "Nova. Agents prepare. People decide... Nova does the rest."
 - backed by: the series' close; no new claim.
 
 ## UI gaps
 
-Seen on a scratch tidewater-crm install (crm 10, accounting-office 1.21) on 2026-11-30, each walked in a browser; out/v3/crm/walk.md gives the steps. None blocks the walk: every workflow reaches its last state. The coordinator has these in hand: the shots box blocks and rows, not words that will change.
+Seen again on the fixed build (crm 12, commit 6b1f626) on 2026-11-30, on a fresh scratch tidewater-crm install and in the voiced rehearsals. Fixed since Part A, and filmed as they now read: the due badge counts full days ("Due in 1d", "Due in 2d"); Raj's renewal is due the day his consent lapses ("Due in 17d"); both renewals ask for the date and how it was given; the Not sent step no longer sends Anne to the Outbox; the titles read "Meeting: …" and "Call: …"; "Due now" keeps each date on one line; Your work names the step that is waiting.
 
-- The due badge counts whole days down (scenes 4 and 5): a one-day step reads "Due in 23h", a two-day step "Due in 1d". Being fixed in the core. The narration names no number.
-- The consent work is due after the consent lapses (scene 7): "Due in 29d" beside "implied consent lapses" eighteen days on. Being fixed (crm 11, FIX-CRM.md d): its due will be the day it lapses. The shots box the flag and the row, not the badge.
-- "Express: they said yes" can be finished with nothing recorded (scene 7; not on camera). Being fixed (crm 11, FIX-CRM.md c): both fields required on the two renewals. The video fills both.
-- The Not sent step says the outbox gives the reason (scene 6, kept out of frame): "(the outbox says which)", though a message refused when it is queued has no Outbox row. Being fixed (crm 11, FIX-CRM.md i).
-- An interaction's title starts with its kind in lower case ("meeting: Annual partnership review…", "call: Asked about…"): its heading and every row that names it, scenes 3 to 6. Being fixed (crm 11, FIX-CRM.md j: "Meeting: …"). The shots quote the titles without their kind.
-- "Follow-ups due", "Due now": the date breaks across two lines beside a long summary (scene 3). Being fixed (crm 11, FIX-CRM.md j).
-- Your work names the workflow, not the step that is waiting (scenes 5 and 7: "Follow up an interaction", "Implied consent lapsing"). The shots quote the rows as they read.
+- Scene 4: "Find the owner and whom to write to: ✓" was followed by the meeting's summary, not what it found. Fixed (crm 12, commit 6b1f626): it reads "✓ Anne Saulnier, CPA follows it up with Ines Arsenault · Member services manager.", here and in the History. The box goes round the step's bold words only.
+- Scene 4: under the block's header, the wait's sentence now names the daily run that ended it (commit fd086ab): "“Wait for the follow-up date” was over when it was changed by “Follow-up dates that have come”." Not boxed: the box goes round the header line and the two automations.
 - A contact has no stage of its own, so "To renew" and "Renewed" show only in its History; the stage strip carries them in scene 7.
 
 ## Open questions
 
-- The morning's tick. Scene 4's prep runs it (`tick = true`); a take after 07:00 Atlantic time starts the three runs.
+- The morning's tick. Scene 4's prep runs it (`tick = true`); a take after 07:00 Atlantic time, installed the same day, starts the three runs. Not on the 1st of a month after 09:00: the accounting office's monthly "Open last month's close" would come round too, for the demo's bookkeeping client ("started 4 scheduled run(s)").
 - "Consent is checked twice" is said in scene 8 and boxed on the Outbox's own sentence, not acted out: one refusal is acted out (Dana's), as STORY.md asks.
 - The recap card's numbers are 2026-11-30's walk on the stand-in model, counted for this half alone. They are counted again by out/v3/crm/count.py from the final recording's hub.

@@ -10,6 +10,13 @@ still gives the script's shape, and the accuracy rules in README.md still hold.
    is skipped; typing and waiting are sped up or cut.
 4. **Use graphics between the screen scenes where they guide the story.**
 
+## The platform's name
+
+For marketing, the platform is called **Nova** (the owner's decision, 2026-11-30; it was "Schooner" for a few hours that day). Everything a viewer hears or
+reads that we wrote says Nova: the narration, the callout labels, the cards, the titles. The product's own pages
+still say what they say ("The hub sends nothing to a regulator"), and the code, the commands and these working files
+still say Practice Hub and "the hub"; a script's shots and "backed by" entries may too.
+
 ## What the series says
 
 At a small regulated business, the work between the decisions is done by people: forwarding, chasing, copying,
@@ -20,7 +27,7 @@ decisions and the signatures.
 
 The series' closing line says it in three beats, one for each actor:
 
-> Agents prepare. People decide. The hub does the rest.
+> Agents prepare. People decide. Nova does the rest.
 
 "The rest" is what the videos must make visible: routing each step to a named person, opening the records the next
 step needs, working out deadlines, holding stock, asking readers, counting figures, chasing what is late, and writing
@@ -64,13 +71,13 @@ never by pretending the time passed.
 - **A story has "so" and "but", not "and then".** Each sentence either moves the work on or lands a point about it.
 - **Lead with what the hub does, not with what it forbids.** The earlier scripts were lists of rules ("Ken can't: he
   isn't quality, and he wrote it"). Keep the rules that matter, as the reason a step goes where it goes ("so it goes
-  to Ines, who didn't write it"). At most one refusal is acted out per video.
+  to Kayla, who didn't write it"). At most one refusal is acted out per video.
 - **Don't open a module with "no step here is open to an agent".** Where no agent acts, say what does the legwork:
   "There's no AI in this one. The automation is the workflow itself." Say it once, where it helps.
 - **Name the automation in plain words**: "the hub opened", "set the deadline", "sent it to", "asked everyone who must
   read it", "held the lot". Use the word "automation" a few times a video, where the page shows its "automations ran"
   list, so the viewer learns what to look for.
-- **One protagonist, one job.** Use the demo's people by first name and what they do ("Ines, in quality"). Don't
+- **One protagonist, one job.** Use the demo's people by first name and what they do ("Kayla, in quality"). Don't
   introduce a person the story doesn't need.
 - **For the ear.** Short sentences, contractions, "you". An ellipsis where a speaker would pause. Don't read the
   screen aloud; say why it matters. Never quote what an agent wrote: its words change from take to take.
@@ -79,7 +86,8 @@ never by pretending the time passed.
   script's open questions and propose a split.
 - **Claims.** Every claim keeps its "backed by" entry. "Written to ISO 13485 and 21 CFR 820"; never compliant,
   certified, validated or approved. Agents never sign. Fictional names only. Nothing is regulatory advice.
-- **Spoken forms** go in brackets the first time, as FORMAT.md says. "Ines" is spoken [ee-NESS].
+- **Spoken forms** go in brackets the first time, as FORMAT.md says. How the voice says a word is the
+  pipeline's to settle (its word list); a name it keeps getting wrong is replaced, not respelt.
 
 The voice to match is the overview's narration (scripts/overview.md): read it before writing.
 
@@ -163,7 +171,7 @@ reveal = "sentences"
 - **chapter**: a short card at a hand-over between workflows: `{kind = "chapter", title = "...", line = "..."}`.
 - **recap**: three columns, people, agents and the hub, with what each did in the walk just shown. Every number on it
   is counted from the walk as recorded, and the script's "backed by" says how it was counted.
-- **close**: the shared end card: "Practice Hub" / "Agents prepare. People decide. The hub does the rest." It keeps a
+- **close**: the shared end card: "Nova" / "Agents prepare. People decide. Nova does the rest." It keeps a
   blank line for the call to action.
 
 Cards are plain: dark ground, the series' type, the callout colours for who acts. No stock pictures, no icons that

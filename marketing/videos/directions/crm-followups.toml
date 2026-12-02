@@ -53,13 +53,15 @@ prep = [
   {goto = "/INTR-1"},
 ]
 steps = [
+  # one block since the fix batch: After "Follow up", by automation, its two lines. The box goes round its header
+  # line and the two automations, never the "was over" sentence under the header (its words are changing).
   {at = 1, stage = "Being followed up"},
-  {at = 1, box = 1, on = "css=details.ra-fold", place = "below"},
-  {at = 2, point = "Note that the follow-up was asked for"},
-  {at = 3, box = 2, on = "Find the owner and whom to write to"},
+  {at = 1, box = 1, on = "css=details.ra-fold > summary", place = "above"},
+  {at = 2, point = "css=details.ra-fold li:has-text('Note the date it is followed up for') b"},
+  {at = 3, box = 2, on = "css=details.ra-fold li:has-text('Find the owner and whom to write to') b"},
   {at = 4, unbox = 2},
   {at = 4, box = 3, on = "css=.rec-status"},
-  {at = 5, point = "automations ran"},
+  {at = 5, point = "css=details.ra-fold .ra-sum"},
   {at = "end", unbox = "all"},
 ]
 
@@ -71,10 +73,15 @@ prep = [
 ]
 steps = [
   {at = 1, stage = "To send"},
+  # up with the list: read while Anne opens it, so sentence 2 has only the draft's box and the send's to read
+  {at = 1, lower = "Demonstration. No email leaves Nova."},
   {at = 1, box = 1, on = "INTR-1 && Follow up an interaction"},
   {at = 1, after = true, unbox = "all"},
   {at = 1, after = true, click = "css=tr:has(span.key:text-is('INTR-1')) td:nth-child(2) a", nav = true},
   {at = 1, after = true, box = 2, on = "css=div.section:has(> h2:has-text('Draft by'))"},
+  # the record's page loads in the gap, and box 2 is read (1.5 s) before sentence 2 takes it down: a beat, so
+  # "She reads it" starts on the draft
+  {at = 1, hold = 2},
   {at = 2, unbox = "all"},
   {at = 2, click = "Send it by email…", dialog = true},
   {at = 2, type = "\nAnne", into = "css=dialog[open] textarea[name=body]", end = true, newline = true},
@@ -82,8 +89,10 @@ steps = [
   {at = 2, after = true, unbox = "all"},
   {at = 2, after = true, click = "css=dialog[open] button.primary", nav = true},
   {at = 2, after = true, stage = "Logged"},
-  {at = 2, after = true, lower = "Demonstration. No email leaves Schooner."},
-  {at = 3, click = "Ines Arsenault · Member services manager", nav = true},
+  # Ines's page loads in the gap too: clicked at 3, it came up only as "Her contact gave consent" ended. Box 3 is
+  # read (1.7 s) before the send, then two page loads: held, so sentence 3 is said over her consent
+  {at = 2, after = true, click = "Ines Arsenault · Member services manager", nav = true},
+  {at = 2, hold = 4},
   {at = 3, box = 4, on = "row=How consent was given"},
   {at = 4, unbox = "all"},
   {at = 4, cut = [{goto = "/INTR-1"}]},
@@ -99,10 +108,15 @@ steps = [
   {at = 1, point = "row=Spoke with"},
   {at = 2, click = "Send it by email…", dialog = true},
   {at = 2, after = true, click = "css=dialog[open] button.primary", nav = true},
+  # the refusal's page load: a beat after "same click"
+  {at = 2, hold = 1},
   {at = 3, stage = "Not sent"},
   {at = 3, box = 1, on = "css=details.ra-fold"},
-  {at = 4, unbox = "all"},
-  {at = 4, click = "Dana Comeau · Branch lead", nav = true},
+  # Dana's page loads in the gap after "says no.", so "Nobody ever recorded Dana's consent" is said over her empty
+  # consent row (clicked at 4, her page came up only as the sentence ended)
+  {at = 3, after = true, unbox = "all"},
+  {at = 3, after = true, click = "Dana Comeau · Branch lead", nav = true},
+  {at = 3, hold = 2},
   {at = 4, point = "row=Not filled in"},
   {at = 5, cut = [{goto = "/INTR-2"}]},
   {at = 5, box = 2, on = "css=.rec-status"},
@@ -113,8 +127,9 @@ steps = [
   {at = 7, click = "css=dialog[open] button.primary", nav = true},
   {at = 7, stage = "Logged"},
   {at = 7, box = 4, on = "css=details.ra-fold"},
-  # "and says so." is shorter than the move's page load: held, so the box is read rather than flashed
-  {at = "end", wait = 2.0},
+  # "and says so." is shorter than the move's page load, and boxes 3 and 4 need 3 s of reading between them:
+  # held, so the box is read rather than flashed
+  {at = "end", hold = 3},
   {at = "end", unbox = "all"},
 ]
 
@@ -124,6 +139,8 @@ steps = [
   {at = 1, track = ["To renew", "Renewed"], stage = "To renew"},
   {at = 1, point = "CON-2 && Implied consent lapsing"},
   {at = 1, after = true, click = "css=tr:has(span.key:text-is('CON-2')) td:nth-child(2) a", nav = true},
+  # the consent's page loads in the gap: a beat after "looks ahead" (hold 1 left "Raj's" said over the list, 0.6 s)
+  {at = 1, hold = 2},
   {at = 2, point = "row=Consent to commercial messages"},
   {at = 2, wait = 1.2},
   {at = 2, point = "row=How consent was given"},
@@ -142,6 +159,9 @@ steps = [
   {at = 7, after = true, click = "css=dialog[open] button.primary", nav = true},
   {at = 7, after = true, stage = "Renewed"},
   {at = 7, after = true, box = 4, on = "css=details.ra-fold"},
+  # the save's page load and box 4 (read 1.5 s): a beat, so "Let it lapse" isn't said over the renewal (hold 1 left
+  # it 0.6 s behind, box 4 still up)
+  {at = 7, hold = 2},
   {at = 8, unbox = "all"},
   # the lower third would cover the lapse path on the diagram, so it goes before the cut
   {at = 8, lower = ""},
@@ -184,7 +204,7 @@ title = "Keeping in touch"
 columns = [
   {who = "person", head = "Anne", items = ["1 follow-up sent", "1 phone call instead", "1 consent renewed"]},
   {who = "agent", head = "The agent", items = ["2 drafts"]},
-  {who = "hub", head = "Schooner", items = ["Brought 3 dates round", "Found each owner", "Checked consent on 2 emails", "Refused 1 it couldn't send"]},
+  {who = "hub", head = "Nova", items = ["Brought 3 dates round", "Found each owner", "Checked consent on 2 emails", "Refused 1 it couldn't send"]},
 ]
 line = "None of it depended on anyone remembering."
 reveal = [2, 3, 4]

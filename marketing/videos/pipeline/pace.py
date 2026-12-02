@@ -44,7 +44,7 @@ SENTENCE, LONG = N.PAUSE_SENTENCE, N.PAUSE_LONG  # the sentence-by-sentence voic
 HUB_LEAD, HUB_TAIL = 0.6, 1.0  # a hub scene's silence before its first word and after its last
 CARD_LEAD, CARD_TAIL = 0.8, 1.2  # a card scene's
 BETWEEN = 1.0  # between scenes on a narration track of their own (cards.py)
-CLOSE_LEAST = 7.0  # seconds: the close (the schooner sailing in) is at least this long at any pace, never sped up
+CLOSE_LEAST = 7.0  # seconds: the close (the supernova) is at least this long at any pace, never sped up
 # seconds: each of the close's lines starts to come up this long before its sentence. A line fades in over 0.6 s
 # (pipeline/closing.py), and called as its sentence started it read about half a second after its caption.
 REVEAL_AHEAD = 0.2

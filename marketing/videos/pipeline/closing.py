@@ -1,20 +1,22 @@
-"""The series' closing panel: a schooner riding a calm swell, the name and the three beats at its left.
+"""The series' closing panel: a star going nova at the right, quietly, the name and the three beats at its left.
 
     html(spec) -> str                    the whole page (1920x1080, inline SVG and CSS; nothing is loaded from outside)
     plan(spec, n_sentences) -> {k: n}    as sentence k (1-based) starts, call window.reveal(n) on that page
 
 A spec has three fields, each optional:
 
-    title     the name, large at the left ("Schooner")
-    beats     the three beats (words, or {who, text}), tinted agent violet, person teal and Schooner blue
+    title     the name, large at the left (brand.NAME)
+    beats     the three beats (words, or {who, text}), tinted agent violet, person teal and platform blue
     cta       a line under them; without one its line's height is kept blank, so the card never moves
 
 How it builds, in steps (the page's interface is the story cards', pipeline/storycards.py):
 
-    0   the sea, and the ship sailing in from the left edge (2.5 s, easing out): there when the page opens
+    0   the night, a few faint stars, and one star at the right: its light gathers in for a moment, it brightens once
+        to a small clean flash, and a thin shell of light leaves it, spreading slowly and fading; a soft glow stays
+        where it was (over by 2.5 s; there when the page opens)
     1   the title
-    2-4 the beats, one a step; as each comes in, one sail takes a soft wash of its colour and keeps it: the headsails
-        the first's, the foresail the second's, the mainsail the third's
+    2-4 the beats, one a step; as each comes in, the glow takes a faint light of its colour and keeps it, so that
+        after the third the three sit together as one quiet nebula
     5   the call to action, when there is one
 
     window.STEPS       the last step's number
@@ -22,12 +24,11 @@ How it builds, in steps (the page's interface is the story cards', pipeline/stor
                        call come 0.3 s apart; past the last step (reveal(1e9)) the finished card comes at once. It
                        returns the milliseconds the build takes to settle (0 when nothing changed).
     window.audit()     what a still of it measures (the smallest type, what is outside the frame's margin, how low
-                       the words and the ship go), as the story cards' audit does
+                       and how far right the words go, the nova's box), as the story cards' audit does
 
-Its motion never stops: three layers of swell move to the left in seamless loops (the nearer ones faster), and the
-ship, once in place, rides the middle one: it rises and falls with the crest under it and pitches with its slope.
-Every frame of it reads as a still. Words and ship stay above y = 800 (the burned-in captions' band); only the sea
-goes below it, and only the sea runs off the frame.
+After the flash nothing moves fast: the shell slows as it spreads, the nebula breathes (16 s a breath) and a few
+stars twinkle, each in a seamless loop; every frame of it reads as a still. Nothing is drawn below y = 800 (the
+burned-in captions' band) but the faint stars of an empty sky, and nothing outside the frame's margin.
 
     python3 marketing/videos/pipeline/closing.py     plan()'s examples, and the loops' periods
 """
@@ -37,203 +38,181 @@ import math
 import re
 from html import escape
 
+try:
+    from .brand import NAME
+except ImportError:  # run as a script (its checks, below): brand.py is beside it
+    from brand import NAME
+
 W, H = 1920, 1080
-MARGIN = 0.05           # of the frame, each side: nothing but the sea is drawn outside it
-SMALLEST = 30           # px: no type under this
-CAPTIONS = 800          # px from the top: words and ship end here; the burned-in captions' box starts at 836
+MARGIN = 0.05           # of the frame, each side: nothing is drawn outside it
+SMALLEST = 38           # px: no type under this
+CAPTIONS = 800          # px from the top: words and the nova end here; the burned-in captions' box starts at 836
 GROUND = "#0f1b2d"
 
 # The series' three, as the story cards tint them (pipeline/storycards.py, ACTORS): `tint` for type, `fill` for a mark
-# (here, the wash a sail takes).
+# (here, the light each beat gives the nebula).
 ACTORS = {
     "agent": {"fill": "#7c3aed", "tint": "#a78bfa"},
     "person": {"fill": "#0d9488", "tint": "#14b8a6"},
     "hub": {"fill": "#3b82f6", "tint": "#7dd3fc"},
     "other": {"fill": "#475569", "tint": "#cbd5e1"},
 }
-BEATS = [("agent", "Agents prepare."), ("person", "People decide."), ("hub", "Schooner does the rest.")]
-SAILS = ["head", "fore", "main"]   # the sail each beat washes, in the beats' order
+BEATS = [("agent", "Agents prepare."), ("person", "People decide."), ("hub", f"{NAME} does the rest.")]
 
-# ------------------------------------------------------------------------------------------------------- the sea
-# Each layer is a curve that repeats every `length` px (a sum of sines whose wavelengths divide it), filled to the
-# frame's foot and moved left by exactly one `length` a loop, so the loop has no seam. Nearer layers sit lower, swell
-# higher and move faster. Their colours are opaque: each is its blue laid over the layer behind it (#1d4ed8 at 30 %
-# over #16304f, then #3b82f6 at 18 % over that), so the hull under the middle one is hidden and nothing bands.
-# (key, mean y, length px, seconds a loop, [(harmonic, amplitude px, phase)], colour)
-SEA = [
-    ("far", 738, 720, 12.0, [(3, 3.2, 0.4), (2, 2.4, 1.9), (5, 0.9, 0.2)], "#16304f"),
-    ("mid", 777, 960, 9.6, [(2, 7.0, 0.0), (1, 2.6, 2.2), (3, 1.8, 4.1)], None),
-    ("near", 872, 1440, 11.0, [(2, 11.0, 1.3), (1, 5.0, 0.3), (3, 3.0, 2.6)], None),
+# ------------------------------------------------------------------------------------------------------- the nova
+# Where the star is, and the square every bit of its light is drawn in (centred on it): x 1120-1800, y 60-740, inside
+# the frame's margin, above the captions, and right of the widest the words go (180 + 960 = 1140) but for the
+# square's transparent corner.
+NOVA_X, NOVA_Y = 1460, 400
+BOX = 680
+
+# Its time, in seconds from the page's opening: the light gathers in to GATHER, peaks at PEAK, is settled by SETTLED.
+GATHER, PEAK, SETTLED = 1.24, 1.38, 2.5
+SHELL_FROM, SHELL_TO, SHELL_S = 14, 286, 12.0   # the shell's radius (px) from the flash, and how long it spreads
+SHELL_POWER = 0.45   # it spreads as (1 - (1 - u)^2)^0.45 of the way: a burst at the flash (a blast wave goes as
+#                      t^0.4), under 40 px a second by 3 s, under 10 by 8 s, and to rest at the end
+SHELL_FADE = [(0, 0), (0.35, .55), (1.6, .3), (4.0, .17), (6.6, .1), (SHELL_S, .05)]   # opacity, s from the flash
+WITHIN = 70          # px: the gas fades out over this much inside the shell (it never runs ahead of it)
+BREATH = 8.0         # s each way: the nebula's breath (in, out: 16 s)
+
+# The light each beat gives: a soft ellipse of its colour about the centre, (dx, dy, width, height, rotation, the
+# seed of its cloud), the first up and to the left, the second down and to the right, the third up and to the right.
+# Its cloud: the ellipse pushed about by a slow noise and thinned by a finer one, so it reads as gas, not a disc.
+GLOWS = [(-50, -18, 440, 330, -24, 3), (46, 42, 410, 320, 32, 11), (28, -46, 400, 350, 74, 7)]
+
+# The faint stars: (x, y, radius px, opacity, seconds each way it twinkles or 0, its phase). None where the words
+# go (x 180-1140, y 64-700) or within 330 px of the nova; the twinkles' periods divide the breath's, so the page as a
+# whole repeats every 16 s.
+STARS = [
+    (128, 300, 1.2, .38, 0, 0), (116, 556, 1.0, .30, 8, -3), (1236, 92, 1.3, .42, 4, -1),
+    (1590, 70, 1.0, .32, 0, 0), (1792, 118, 1.5, .50, 8, -6), (1810, 590, 1.2, .40, 4, -3),
+    (1716, 762, 1.0, .30, 0, 0), (1178, 746, 1.4, .44, 8, -1), (1388, 812, 1.0, .28, 0, 0),
+    (1040, 770, 1.1, .34, 4, -2), (848, 818, 1.0, .26, 0, 0), (540, 758, 1.3, .40, 8, -4),
+    (250, 792, 1.0, .30, 0, 0), (330, 930, 1.2, .32, 0, 0), (770, 984, 1.0, .26, 8, -5),
+    (1130, 902, 1.3, .36, 0, 0), (1540, 992, 1.1, .30, 4, 0), (1760, 958, 1.0, .26, 0, 0),
 ]
-RIDE = "mid"        # the layer the ship rides
-RIDE_HARMONIC = 2   # the component of it the ship follows: its period is the ride's (9.6 s / 2 = 4.8 s)
-HEAVE = 5.0         # px the ship rises and falls each way
-PITCH = 1.4         # degrees it pitches each way
-
-# Where the ship is: the middle of its waterline, once it has sailed in. Its drawing is 560 px from the main boom's
-# end to the bowsprit's tip, with that middle 250 px from the boom's end.
-SHIP_X, SHIP_Y = 1450, 776
-SAIL_IN = 1790      # px it sails in from: wholly out of the frame, its bowsprit just past the left edge
-SAIL_IN_S = 2.5
 
 
-def _mix(top: str, under: str, alpha: float) -> str:
-    t = [int(top[i:i + 2], 16) for i in (1, 3, 5)]
-    u = [int(under[i:i + 2], 16) for i in (1, 3, 5)]
-    return "#" + "".join(f"{round(alpha * a + (1 - alpha) * b):02x}" for a, b in zip(t, u))
+def _rgba(hexc: str, alpha: float) -> str:
+    r, g, b = (int(hexc[i:i + 2], 16) for i in (1, 3, 5))
+    return f"rgba({r},{g},{b},{alpha:g})"
 
 
-SEA_COLOURS = {"far": "#16304f"}
-SEA_COLOURS["mid"] = _mix("#1d4ed8", SEA_COLOURS["far"], 0.30)
-SEA_COLOURS["near"] = _mix("#3b82f6", SEA_COLOURS["mid"], 0.18)
-CREST = "#93c5fd"   # the nearest layer's crest line, thin and faint
+def _keys(name: str, total: float, stops) -> str:
+    """@keyframes from (seconds, css) stops over an animation `total` seconds long that starts with the page."""
+    return f"@keyframes {name}{{" + "".join(f"{100 * t / total:.3f}%{{{css}}}" for t, css in stops) + "}"
 
 
-def _surface(length: float, waves, mean: float, u: float) -> float:
-    return mean + sum(a * math.sin(2 * math.pi * k * u / length + p) for k, a, p in waves)
+def _mark(cls: str, size: int, extra: str = "", dx: float = 0, dy: float = 0, w: int | None = None) -> str:
+    """A glow, a box of `size` px (or w x size) centred on the star, moved dx, dy."""
+    w = w or size
+    left, top = BOX / 2 + dx - w / 2, BOX / 2 + dy - size / 2
+    return f'<div class="mark {cls}" style="left:{left:g}px;top:{top:g}px;width:{w}px;height:{size}px{extra}"></div>'
 
 
-def _layer(key: str, mean: float, length: int, seconds: float, waves, _colour) -> str:
-    """One layer of swell: an SVG as wide as the frame and one length more, its curve sampled every 3 px (the
-    samples repeat with the curve, so the loop's two ends are the same picture), moved left one length a loop."""
-    left, span = -40, W + length + 80
-    step = length / round(length / 3)
-    xs = [left + i * step for i in range(int(span / step) + 2)]
-    pts = " ".join(f"{x:.2f},{_surface(length, waves, mean, x):.2f}" for x in xs)
-    end = xs[-1]
-    fill = f'<path d="M{pts} L{end:.2f},{H + 20} L{left},{H + 20} Z" fill="{SEA_COLOURS[key]}"/>'
-    crest = (f'<path d="M{pts}" fill="none" stroke="{CREST}" stroke-opacity=".38" stroke-width="2" '
-             f'stroke-linejoin="round"/>' if key == "near" else "")
-    return (f'<div class="sea {key}" style="--len:{-length}px;--loop:{seconds:g}s">'
-            f'<svg width="{span}" height="{H + 20}" viewBox="{left} 0 {span} {H + 20}" aria-hidden="true">'
-            f'{fill}{crest}</svg></div>')
+def _svg(cls: str, inner: str, step: str = "") -> str:
+    return (f'<svg{step} class="mark {cls}" width="{BOX}" height="{BOX}" viewBox="0 0 {BOX} {BOX}" '
+            f'aria-hidden="true">{inner}</svg>')
 
 
-def _ride_keyframes() -> str:
-    """The ship's heave and pitch, sampled from the swell under it: up as the crest of the ride's main component
-    passes under its middle, and tilted with that crest's slope (bow up as it rises). One period of that component,
-    in 48 stops (between them the motion is a straight line, a fiftieth of a pixel from the curve at most)."""
-    key, mean, length, seconds, waves, _ = next(x for x in SEA if x[0] == RIDE)
-    k, a, p = next(w for w in waves if w[0] == RIDE_HARMONIC)
-    period = seconds / k
-    v = length / seconds
+def _nova(beats) -> str:
+    c = BOX / 2
+    defs = ""
+    glows = ""
+    for k, (dx, dy, w, h, rot, seed) in enumerate(GLOWS):   # each with its beat's step (none for a beat not given)
+        if k >= len(beats):
+            continue
+        fill = ACTORS[beats[k][0]]["fill"]
+        defs += (f'<radialGradient id="glow{k}"><stop offset="0" stop-color="{fill}" stop-opacity=".62"/>'
+                 f'<stop offset=".4" stop-color="{fill}" stop-opacity=".36"/>'
+                 f'<stop offset=".72" stop-color="{fill}" stop-opacity=".1"/>'
+                 f'<stop offset="1" stop-color="{fill}" stop-opacity="0"/></radialGradient>'
+                 f'<filter id="cloud{k}" x="-30%" y="-30%" width="160%" height="160%" '
+                 f'color-interpolation-filters="sRGB">'
+                 f'<feTurbulence type="fractalNoise" baseFrequency=".0065" numOctaves="2" seed="{seed}" result="slow"/>'
+                 f'<feDisplacementMap in="SourceGraphic" in2="slow" scale="90" xChannelSelector="R" '
+                 f'yChannelSelector="G" result="pushed"/>'
+                 f'<feTurbulence type="fractalNoise" baseFrequency=".018" numOctaves="3" seed="{seed + 20}"/>'
+                 f'<feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1.6 0 0 0 -.2" '
+                 f'result="thin"/>'
+                 f'<feComposite in="pushed" in2="thin" operator="in"/>'
+                 f'<feGaussianBlur stdDeviation="4.5"/></filter>')
+        glows += _svg(f"glow {beats[k][0]}",
+                      f'<ellipse cx="{c + dx:g}" cy="{c + dy:g}" rx="{w / 2:g}" ry="{h / 2:g}" '
+                      f'transform="rotate({rot} {c + dx:g} {c + dy:g})" fill="url(#glow{k})" '
+                      f'filter="url(#cloud{k})"/>', f' data-step="{k + 2}"')
+    # the shell: a thin soft rim, a little uneven (a slow noise pushes it about as it spreads through it), brighter
+    # to the upper right, and a faint wider glow along it
+    defs += ('<filter id="rim" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">'
+             '<feTurbulence type="fractalNoise" baseFrequency=".0035" numOctaves="2" seed="5"/>'
+             '<feDisplacementMap in="SourceGraphic" scale="9" xChannelSelector="R" yChannelSelector="G"/>'
+             '<feGaussianBlur stdDeviation="1"/></filter>'
+             '<filter id="rimglow" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">'
+             '<feTurbulence type="fractalNoise" baseFrequency=".0035" numOctaves="2" seed="5"/>'
+             '<feDisplacementMap in="SourceGraphic" scale="9" xChannelSelector="R" yChannelSelector="G"/>'
+             '<feGaussianBlur stdDeviation="7"/></filter>'
+             '<linearGradient id="limb" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e0f2fe"/>'
+             '<stop offset=".5" stop-color="#bfdbfe" stop-opacity=".6"/>'
+             '<stop offset="1" stop-color="#93c5fd" stop-opacity=".22"/></linearGradient>')
+    ring = f'cx="{c:g}" cy="{c:g}" r="{SHELL_FROM}" fill="none" stroke="url(#limb)"'
+    shell = _svg("shell", f'<circle class="edge" {ring} stroke-width="14" stroke-opacity=".35" '
+                          f'filter="url(#rimglow)"/><circle class="edge" {ring} stroke-width="1.8" '
+                          f'filter="url(#rim)"/>')
+    return (f'<div class="nova" aria-hidden="true"><svg width="0" height="0" style="position:absolute">'
+            f'<defs>{defs}</defs></svg>'
+            + _mark("gather", 260) + shell
+            + '<div class="nebula"><div class="gas">' + glows + "</div>" + _mark("halo", 400) + _mark("core", 150) + "</div>"
+            + _mark("point", 18) + _mark("bloom", 500) + _mark("flash", 260) + "</div>")
+
+
+def _spread() -> str:
+    """The shell's radius: a burst at the flash, slowing all the way to rest, in 48 straight stops."""
     stops = []
     for i in range(49):
-        t = period * i / 48
-        theta = 2 * math.pi * k * (SHIP_X + v * t) / length + p
-        heave = HEAVE * math.sin(theta)                 # with the water: its y goes down as the surface goes down
-        pitch = PITCH * math.cos(theta)                 # the slope, + when the surface falls toward the bow
-        stops.append(f"{100 * i / 48:.3f}%{{transform:translate(0,{heave:.3f}px) rotate({pitch:.4f}deg)}}")
-    return "@keyframes ride{" + "".join(stops) + "}", period
+        u = i / 48
+        r = SHELL_FROM + (SHELL_TO - SHELL_FROM) * (1 - (1 - u) ** 2) ** SHELL_POWER
+        stops.append((f"{100 * u:.3f}%", r))
+    return ("@keyframes spread{" + "".join(f"{at}{{r:{r:.2f}px}}" for at, r in stops) + "}\n"
+            + "@keyframes within{" + "".join(f"{at}{{--r:{r:.2f}px}}" for at, r in stops) + "}")
 
 
-# ------------------------------------------------------------------------------------------------------- the ship
-# Drawn sailing right, in px: x from the main boom's end (0) to the bowsprit's tip (560), y up from the waterline
-# (0, negative above it). Two masts raked aft, the mainmast (aft) the taller; gaff main and foresail; jib and
-# staysail from the bowsprit and stem head to the foremast; a long low hull with a raking stem, a little sheer and a
-# counter stern; a pennant at the main masthead.
-MAIN = ((190, -25), (161, -425))   # the mainmast: foot at the deck, head
-FORE = ((328, -27), (305, -362))
+def _stars() -> str:
+    out = []
+    for x, y, r, o, each, phase in STARS:
+        d = 2 * r + 4   # the dot and a little soft edge
+        tw = f";animation-duration:{each}s;animation-delay:{phase}s" if each else ""
+        out.append(f'<i class="star{" tw" if each else ""}" style="left:{x - d / 2:g}px;top:{y - d / 2:g}px;'
+                   f'width:{d:g}px;height:{d:g}px;--o:{o}{tw}"></i>')
+    return '<div class="stars" aria-hidden="true">' + "".join(out) + "</div>"
 
 
-def _on(mast, y):
-    """The point on a mast at height y."""
-    (x0, y0), (x1, y1) = mast
-    return x0 + (x1 - x0) * (y - y0) / (y1 - y0), y
-
-
-def _p(*pts):
-    return " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
-
-
-def _ship() -> str:
-    hull_c, top_c, stripe_c = "#e2e8f0", "#94a3b8", "#3b82f6"
-    under_c = SEA_COLOURS[RIDE]   # where the swell dips below the waterline, it reads as water hugging the hull
-    sail_c, shade_c, spar_c, line_c = "#f8fafc", "#d3dce8", "#a7b4c6", "#a7b4c6"
-
-    # the hull, above and below the water (the middle layer of swell hides what is under it)
-    hull = ("M26,-38 C140,-28 330,-23 462,-50 C458,-33 446,-11 418,0 "
-            "Q404,26 340,30 L120,30 Q92,28 84,0 C68,-8 50,-16 38,-22 Z")
-    sheer = "M26,-38 C140,-28 330,-23 462,-50"
-
-    mt, mth = _on(MAIN, -52), _on(MAIN, -330)          # main: tack, throat
-    mpk, mcl = (44, -394), (3, -66)                     # peak, clew
-    ft, fth = _on(FORE, -50), _on(FORE, -300)
-    fpk, fcl = (205, -350), (204, -58)
-    jhd, jtk, jcl = _on(FORE, -336), (551, -62), (432, -96)    # jib: head, tack, clew
-    shd, stk, scl = _on(FORE, -252), (454, -54), (360, -60)    # staysail
-
-    def gaff_sail(tack, throat, peak, clew, roach, shade_in):
-        """A four-sided sail: luff up the mast, head along the gaff, a leech with a little roach, foot on the boom.
-        Its shade is the band along the leech, its inner edge curving like the sail's belly."""
-        mx, my = (peak[0] + clew[0]) / 2 - roach, (peak[1] + clew[1]) / 2
-        outline = f"M{_p(tack)} L{_p(throat)} L{_p(peak)} Q{_p((mx, my))} {_p(clew)} Z"
-        # the shade: from a point along the gaff to one along the boom, bowed toward the luff
-        g = (peak[0] + (throat[0] - peak[0]) * shade_in, peak[1] + (throat[1] - peak[1]) * shade_in)
-        b = (clew[0] + (tack[0] - clew[0]) * shade_in, clew[1] + (tack[1] - clew[1]) * shade_in)
-        cx, cy = (g[0] + b[0]) / 2 + 14, (g[1] + b[1]) / 2
-        shade = f"M{_p(peak)} L{_p(g)} Q{_p((cx, cy))} {_p(b)} L{_p(clew)} Q{_p((mx, my))} {_p(peak)} Z"
-        return outline, shade
-
-    def head_sail(head, tack, clew, shade_in):
-        """A three-sided sail: luff up its stay, a leech and a foot each with a little curve."""
-        lx, ly = (head[0] + clew[0]) / 2 - 6, (head[1] + clew[1]) / 2 + 2
-        fx, fy = (tack[0] + clew[0]) / 2, (tack[1] + clew[1]) / 2 + 7
-        outline = f"M{_p(head)} L{_p(tack)} Q{_p((fx, fy))} {_p(clew)} Q{_p((lx, ly))} {_p(head)} Z"
-        t = (clew[0] + (tack[0] - clew[0]) * shade_in, clew[1] + (tack[1] - clew[1]) * shade_in + 4)
-        cx, cy = (head[0] + t[0]) / 2 + 8, (head[1] + t[1]) / 2 + 8
-        shade = (f"M{_p(head)} Q{_p((cx, cy))} {_p(t)} Q{_p(((t[0] + clew[0]) / 2, (t[1] + clew[1]) / 2 + 3))} "
-                 f"{_p(clew)} Q{_p((lx, ly))} {_p(head)} Z")
-        return outline, shade
-
-    main = gaff_sail(mt, mth, mpk, mcl, 9, 0.36)
-    fore = gaff_sail(ft, fth, fpk, fcl, 7, 0.36)
-    jib = head_sail(jhd, jtk, jcl, 0.42)
-    stay = head_sail(shd, stk, scl, 0.42)
-
-    def sail(name, shape):
-        outline, shade = shape
-        return (f'<path d="{outline}" fill="{sail_c}"/><path d="{shade}" fill="{shade_c}"/>'
-                f'<path class="wash {name}" d="{outline}"/>')
-
-    sails = sail("head", stay) + sail("head", jib) + sail("fore", fore) + sail("main", main)
-
-    def spar(a, b, w):
-        return f'<line x1="{a[0]:.1f}" y1="{a[1]:.1f}" x2="{b[0]:.1f}" y2="{b[1]:.1f}" stroke-width="{w}"/>'
-
-    spars = "".join([
-        spar(MAIN[0], MAIN[1], 5), spar(FORE[0], FORE[1], 5),
-        spar((450, -46), (562, -61), 4.5),                       # bowsprit
-        spar(_on(MAIN, -50), (0, -64), 4), spar(_on(FORE, -48), (200, -56), 3.5),   # booms
-        spar(mth, mpk, 3.5), spar(fth, fpk, 3),                  # gaffs
+def _motion() -> str:
+    """The star's keyframes, in seconds from the page's opening."""
+    end = SETTLED + 0.1
+    return "\n".join([
+        # its light drawn in: a soft glow closing on the star and brightening, gone into the flash
+        _keys("gather", end, [(0, "opacity:0;transform:scale(1.5)"), (0.25, "opacity:.18;transform:scale(1.32)"),
+                              (GATHER, "opacity:.62;transform:scale(.16);animation-timing-function:linear"),
+                              (PEAK, "opacity:0;transform:scale(.1)"), (end, "opacity:0;transform:scale(.1)")]),
+        # the star itself: faint at first, brighter as its light comes in, then the flash has it
+        _keys("point", end, [(0, "opacity:.55;transform:scale(.8)"), (GATHER, "opacity:1;transform:scale(1.25)"),
+                             (PEAK, "opacity:0;transform:scale(1.4)"), (end, "opacity:0;transform:scale(1.4)")]),
+        # the flash: up in a seventh of a second, down over the next second
+        _keys("flash", end, [(0, "opacity:0;transform:scale(.2)"),
+                             (GATHER, "opacity:0;transform:scale(.2);animation-timing-function:cubic-bezier(.3,0,.4,1)"),
+                             (PEAK, "opacity:1;transform:scale(1);animation-timing-function:cubic-bezier(.2,.6,.4,1)"),
+                             (SETTLED, "opacity:0;transform:scale(.62)"), (end, "opacity:0;transform:scale(.62)")]),
+        _keys("bloom", end, [(0, "opacity:0;transform:scale(.45)"),
+                             (GATHER, "opacity:0;transform:scale(.45);animation-timing-function:ease-out"),
+                             (PEAK + 0.06, "opacity:1;transform:scale(.9);animation-timing-function:ease-in-out"),
+                             (SETTLED - 0.1, "opacity:0;transform:scale(1)"), (end, "opacity:0;transform:scale(1)")]),
+        # what stays: the core and its halo come up under the flash as it goes
+        _keys("stay", end, [(0, "opacity:0"), (PEAK - 0.02, "opacity:0;animation-timing-function:ease-out"),
+                            (SETTLED - 0.2, "opacity:1"), (end, "opacity:1")]),
+        # the shell: from the flash, spreading and fading to a faint ring
+        _spread(),
+        _keys("shell", SHELL_S, [(t, f"opacity:{o:g}") for t, o in SHELL_FADE]),
     ])
-    rig = "".join([
-        spar((560, -61), (416, -2), 1.4),                        # bobstay
-        spar(_on(MAIN, -415), _on(FORE, -352), 1.2),             # spring stay, masthead to masthead
-    ])
-    pennant = ('<path class="pennant" d="M161,-430 Q133,-430 104,-424 Q133,-421 161,-419 Z" '
-               'fill="url(#pen)"/>')
-
-    return f"""
-<defs>
-  <linearGradient id="pen" x1="1" x2="0" y1="0" y2="0"><stop offset="0" stop-color="#7c3aed"/>
-    <stop offset="1" stop-color="#14b8a6"/></linearGradient>
-  <clipPath id="hullclip"><path d="{hull}"/></clipPath>
-</defs>
-<g class="dry">
-<g class="rig" stroke="{line_c}" stroke-linecap="round" opacity=".7">{rig}</g>
-{sails}
-<g class="spars" stroke="{spar_c}" stroke-linecap="round">{spars}</g>
-{pennant}
-</g>
-<g class="hull">
-  <path d="{hull}" fill="{hull_c}"/>
-  <g clip-path="url(#hullclip)">
-    <rect x="0" y="-9" width="480" height="4" fill="{stripe_c}"/>
-    <rect x="0" y="-5" width="480" height="40" fill="{under_c}"/>
-  </g>
-  <path class="dry" d="{sheer}" fill="none" stroke="{top_c}" stroke-width="3" stroke-linecap="round"/>
-</g>"""
 
 
 # ------------------------------------------------------------------------------------------------------- spec
@@ -244,12 +223,12 @@ def words(text) -> str:
 def _who(who) -> str:
     who = str(who or "").strip().lower()
     who = {"people": "person", "persons": "person", "agents": "agent", "automation": "hub", "the hub": "hub",
-           "schooner": "hub"}.get(who, who)
+           "platform": "hub", NAME.lower(): "hub"}.get(who, who)
     return who if who in ACTORS else "other"
 
 
 def _beats(spec: dict) -> list[tuple[str, str]]:
-    """The beats: the series' three, or the spec's own (words, or {who, text}); three at most, one for each sail."""
+    """The beats: the series' three, or the spec's own (words, or {who, text}); three at most, one for each glow."""
     given = spec.get("beats")
     given = list(given) if isinstance(given, (list, tuple)) else ([] if given in (None, "") else [given])
     out = []
@@ -288,30 +267,45 @@ def plan(spec: dict, n_sentences: int) -> dict[int, int]:
 # ------------------------------------------------------------------------------------------------------- the page
 CSS = """
 *{box-sizing:border-box}
-html,body{margin:0;width:100%;height:100%;background:#0f1b2d;color:#f8fafc;overflow:hidden;
+html,body{margin:0;width:100%;height:100%;background:{ground};color:#f8fafc;overflow:hidden;
   font-family:"Ubuntu Sans","Ubuntu","DejaVu Sans",sans-serif;font-kerning:normal;text-rendering:geometricPrecision}
 body{--s:1}
 h1,p{margin:0;padding:0;font-weight:400}
 
-/* the sea: three layers, each moved left one length a loop */
-.sea{position:absolute;left:-40px;top:0;will-change:transform;animation:swell var(--loop) linear infinite}
-.sea svg{display:block}
-@keyframes swell{from{transform:translateX(0)}to{transform:translateX(var(--len))}}
+/* the night: a few faint stars */
+.star{position:absolute;border-radius:50%;opacity:var(--o);
+  background:radial-gradient(closest-side,#f1f5f9,#e0f2fe 45%,rgba(224,242,254,0))}
+.star.tw{animation:twinkle 8s ease-in-out infinite alternate}
+@keyframes twinkle{to{opacity:calc(var(--o) * .4)}}
 
-/* the ship: sails in, then rides */
-.ship{position:absolute;left:{ship_left}px;top:{ship_top}px;width:{ship_w}px;height:{ship_h}px;
-  animation:sail {sail_s}s cubic-bezier(.37,.55,.45,1) both}
-.ship svg{display:block;overflow:visible}
-@keyframes sail{from{transform:translateX(-{sail_in}px)}to{transform:none}}
-.ride{animation:ride {ride_s}s linear infinite}
-{ride}
-.pennant{animation:flutter 1.7s ease-in-out infinite alternate}
-@keyframes flutter{
-  from{d:path("M161,-430 Q133,-431 104,-425 Q133,-421 161,-419 Z")}
-  to{d:path("M161,-430 Q131,-427 105,-421 Q134,-418 161,-419 Z")}}
-.wash{opacity:0;fill:var(--c);transition:opacity 1.6s ease calc(var(--b,0s) + .25s)}
-.wash.on{opacity:.18}
-.wash.head{--c:{head}}.wash.fore{--c:{fore}}.wash.main{--c:{main}}
+/* the nova: every bit of its light in one square about the star */
+.nova{position:absolute;left:{box_left}px;top:{box_top}px;width:{box}px;height:{box}px;pointer-events:none}
+.mark{position:absolute;border-radius:50%;mix-blend-mode:screen}
+.gather{background:radial-gradient(closest-side,rgba(191,219,254,.55),rgba(147,197,253,.16) 48%,rgba(147,197,253,0));
+  animation:gather {end}s linear both}
+.point{background:radial-gradient(closest-side,#fff,rgba(224,242,254,.9) 30%,rgba(186,230,253,0));
+  animation:point {end}s ease-in both}
+.flash{background:radial-gradient(closest-side,#fff,#fff 7%,rgba(224,242,254,.88) 15%,rgba(186,230,253,.42) 30%,
+  rgba(96,165,250,.12) 55%,rgba(59,130,246,0));animation:flash {end}s linear both}
+.bloom{background:radial-gradient(closest-side,rgba(191,219,254,.26),rgba(147,197,253,.14) 22%,
+  rgba(96,165,250,.05) 48%,rgba(59,130,246,.012) 70%,rgba(59,130,246,0) 86%);animation:bloom {end}s linear both}
+svg.mark{left:0;top:0;border-radius:0;overflow:visible}
+.shell{animation:shell {shell_s}s ease-in-out {peak}s both}
+.shell circle{animation:spread {shell_s}s linear {peak}s both}
+@property --r{syntax:'<length>';inherits:false;initial-value:{shell_from}px}
+.gas{position:absolute;inset:0;animation:within {shell_s}s linear {peak}s both;
+  -webkit-mask-image:radial-gradient(circle at 50% 50%,#000 calc(var(--r) - {within}px),transparent calc(var(--r) + 4px));
+  mask-image:radial-gradient(circle at 50% 50%,#000 calc(var(--r) - {within}px),transparent calc(var(--r) + 4px))}
+.nebula{position:absolute;inset:0;isolation:isolate;
+  animation:breathe {breath}s ease-in-out infinite alternate}
+@keyframes breathe{from{transform:scale(1);opacity:1}to{transform:scale(1.035);opacity:.86}}
+.core{background:radial-gradient(closest-side,#fff,rgba(240,249,255,.92) 9%,rgba(191,219,254,.45) 26%,
+  rgba(96,165,250,.12) 55%,rgba(59,130,246,0));animation:stay {end}s linear both}
+.halo{background:radial-gradient(closest-side,rgba(147,197,253,.15),rgba(96,165,250,.06) 45%,rgba(59,130,246,0));
+  animation:stay {end}s linear both}
+.glow{opacity:0;transition:opacity 1.6s ease calc(var(--b,0s) + .25s)}
+.glow.on{opacity:1}
+{motion}
 
 /* the words: at the left, as on every card; the script below sets their height */
 .content{position:absolute;left:180px;top:100px;width:960px;
@@ -338,8 +332,8 @@ JS = """
   var d = document, body = d.body, content = d.querySelector('.content');
   var TOP = 64, FLOOR = {floor}, GAP = 0.3;
 
-  // The words at full size, or as much smaller as it takes to end above the sea (type keeps its floor), placed
-  // in the middle of the space above it.
+  // The words at full size, or as much smaller as it takes to end above FLOOR (type keeps its floor), placed in
+  // the middle of the space above it.
   function tall() { return content.getBoundingClientRect().height; }
   function scale(s) { body.style.setProperty('--s', s); }
   if (tall() > FLOOR - TOP) {
@@ -371,17 +365,18 @@ JS = """
         var b = whole ? 0 : (k - from - 1) * GAP;   // seconds after the call's first step
         e.style.setProperty('--b', b + 's');
         e.classList.add('on');
-        wait = Math.max(wait, b + (e.classList.contains('wash') ? 1.85 : 0.6));
+        wait = Math.max(wait, b + (e.classList.contains('glow') ? 1.85 : 0.6));
       }
     });
     body.setAttribute('data-shown', cur);
     return Math.round((wait + 0.15) * 1000);
   };
 
-  // A still, measured: the smallest type showing, what is outside the frame's margin (the sea may be), how low
-  // the words go, and where the ship is. For the preview; the recording does not call it.
+  // A still, measured: the smallest type showing, what is outside the frame's margin, how low and how far right
+  // the words go, and the nova's box. For the preview; the recording does not call it.
   window.audit = function () {
-    var W = innerWidth, H = innerHeight, mx = W * {margin}, my = H * {margin}, out = [], small = 1e9, low = 0;
+    var W = innerWidth, H = innerHeight, mx = W * {margin}, my = H * {margin}, out = [], small = 1e9, low = 0,
+        right = 0;
     function box(r, what) {
       if (r.width < 1 || r.height < 1) return;
       if (r.left < mx - 0.5 || r.right > W - mx + 0.5 || r.top < my - 0.5 || r.bottom > H - my + 0.5) out.push(what);
@@ -400,57 +395,41 @@ JS = """
       var r = range.getBoundingClientRect();
       box(r, said);
       low = Math.max(low, r.bottom);
+      right = Math.max(right, r.right);
       if (p.scrollWidth > p.clientWidth + 1) out.push('too wide: ' + said);
     }
-    var ship = {left: 1e9, right: -1e9, top: 1e9, bottom: -1e9};   // what of it is above the water
-    d.querySelectorAll('.ship .dry').forEach(function (e) {
-      var r = e.getBoundingClientRect();
-      ship = {left: Math.min(ship.left, r.left), right: Math.max(ship.right, r.right),
-              top: Math.min(ship.top, r.top), bottom: Math.max(ship.bottom, r.bottom)};
-    });
-    box({left: ship.left, right: ship.right, top: ship.top, bottom: ship.bottom, width: ship.right - ship.left,
-         height: ship.bottom - ship.top}, 'the ship');
+    var n = d.querySelector('.nova').getBoundingClientRect();
+    box(n, 'the nova');
+    d.querySelectorAll('.star').forEach(function (e) { box(e.getBoundingClientRect(), 'a star'); });
+    var edge = d.querySelector('.shell .edge');
     return {smallest: small === 1e9 ? null : Math.round(small * 10) / 10, outside: out, lowest: Math.round(low),
-            ship: {left: Math.round(ship.left), right: Math.round(ship.right), top: Math.round(ship.top),
-                   bottom: Math.round(ship.bottom)},
+            right: Math.round(right),
+            nova: {left: Math.round(n.left), right: Math.round(n.right), top: Math.round(n.top),
+                   bottom: Math.round(n.bottom)},
+            shell: {r: parseFloat(getComputedStyle(edge).r), opacity: +getComputedStyle(d.querySelector('.shell')).opacity},
             scale: +getComputedStyle(body).getPropertyValue('--s'), steps: last, step: cur};
   };
 })();
 """
 
-# the ship's own box on the page: its drawing's x from -10 to 580 and y from -470 to 40, the middle of its waterline
-# (250, 0) at the frame's SHIP_X, SHIP_Y
-BOX = (-10, -470, 600, 520)
-
 
 def html(spec: dict) -> str:
     """The closing panel as a whole page. Open it at 1920x1080; window.reveal(n) builds it."""
     spec = spec or {}
-    title = str(spec.get("title") or "Schooner")
+    title = str(spec.get("title") or NAME)
     beats = _beats(spec)
     cta = _cta(spec)
-    ride, period = _ride_keyframes()
 
     actors = "\n".join(f".{who}{{--t:{a['tint']}}}" for who, a in ACTORS.items())
-    washes = {sail: ACTORS[who]["fill"] for sail, (who, _) in zip(SAILS, beats)}
-    css = (CSS.replace("{actors}", actors).replace("{ride}", ride).replace("{ride_s}", f"{period:g}")
-           .replace("{sail_s}", f"{SAIL_IN_S:g}").replace("{sail_in}", str(SAIL_IN))
-           .replace("{ship_left}", str(SHIP_X - 250 + BOX[0])).replace("{ship_top}", str(SHIP_Y + BOX[1]))
-           .replace("{ship_w}", str(BOX[2])).replace("{ship_h}", str(BOX[3]))
-           .replace("{head}", washes.get("head", "transparent")).replace("{fore}", washes.get("fore", "transparent"))
-           .replace("{main}", washes.get("main", "transparent")))
-    floor = 700   # the words end above the sea's farthest crest
+    css = CSS
+    for key, value in {"{actors}": actors, "{motion}": _motion(), "{ground}": GROUND,
+                       "{box_left}": NOVA_X - BOX // 2, "{box_top}": NOVA_Y - BOX // 2,
+                       "{box}": BOX, "{end}": f"{SETTLED + 0.1:g}", "{peak}": f"{PEAK:g}",
+                       "{shell_s}": f"{SHELL_S:g}", "{shell_from}": SHELL_FROM, "{within}": WITHIN, "{breath}": f"{BREATH:g}"}.items():
+        css = css.replace(key, str(value))
+    floor = 700   # the words end here, a hundred px above the captions
     js = JS.replace("{floor}", str(floor)).replace("{margin}", str(MARGIN))
 
-    ship = _ship()
-    for k, sail in enumerate(SAILS):   # each sail's wash comes with its beat's step (none for a beat not given)
-        ship = ship.replace(f'class="wash {sail}"', f'class="wash {sail}" data-step="{k + 2}"' if k < len(beats)
-                            else f'class="wash {sail}"')
-    vb = f"{BOX[0] - 250} {BOX[1]} {BOX[2]} {BOX[3]}"
-    ship_svg = (f'<div class="ship"><svg width="{BOX[2]}" height="{BOX[3]}" viewBox="{vb}" aria-hidden="true">'
-                f'<g class="ride"><g class="above" transform="translate(-250 0)">{ship}</g></g></svg></div>')
-
-    sea = {key: _layer(key, mean, length, secs, waves, c) for key, mean, length, secs, waves, c in SEA}
     beat_html = "".join(f'<span class="{who}" data-step="{k + 2}">{words(text)}</span>'
                         for k, (who, text) in enumerate(beats))
     last = 2 + len(beats)
@@ -460,22 +439,22 @@ def html(spec: dict) -> str:
                f'<p class="beats">{beat_html}</p>'
                f'<p class="cta"{cta_step}>{words(cta) or "&nbsp;"}</p>'
                f'</div>')
-    body = sea["far"] + ship_svg + sea["mid"] + sea["near"] + content
+    body = _stars() + _nova(beats) + content
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>' + escape(title)
             + "</title><style>" + css + "</style></head><body>" + body + "<script>" + js + "</script></body></html>")
 
 
 def loops() -> dict[str, float]:
-    """Each motion's period in seconds."""
-    out = {f"swell, {key}": secs for key, _, _, secs, _, _ in SEA}
-    out["ride (heave and pitch)"] = _ride_keyframes()[1]
-    out["pennant (there and back)"] = 3.4
+    """Each motion's period in seconds (a loop there and back counts both ways)."""
+    out = {"nebula breathing (in and out)": 2 * BREATH}
+    for each in sorted({s[4] for s in STARS if s[4]}):
+        out[f"twinkle ({sum(1 for s in STARS if s[4] == each)} stars, there and back)"] = 2 * each
     return out
 
 
 if __name__ == "__main__":
     for spec, n, want in [
-            ({}, 4, {1: 1, 2: 2, 3: 3, 4: 4}),                         # "Schooner. Agents prepare. People decide..."
+            ({}, 4, {1: 1, 2: 2, 3: 3, 4: 4}),                         # "Nova. Agents prepare. People decide..."
             ({}, 6, {1: 1, 2: 2, 3: 3, 4: 4}),
             ({}, 3, {1: 1, 2: 2, 3: 4}),
             ({}, 2, {1: 2, 2: 4}),

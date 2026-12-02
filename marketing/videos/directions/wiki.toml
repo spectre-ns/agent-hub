@@ -2,7 +2,8 @@
 # pipeline/directions.py gives the format. Recorded on its own fresh ironbound demo (an overlay on medical-device that
 # adds the wiki and wiki-sop modules): Ken asks the wiki agent on Line clearance (WIKI-5), flags the page to Omar and
 # fixes step 2; Omar confirms it is current, and signs. Records are found by their titles, except WIKI-5 (Line
-# clearance on every fresh install). A re-take starts from a fresh demo.
+# clearance on every fresh install). A re-take starts from a fresh demo. Timed by the voice (DIRECTIONS.md "Timing"):
+# no `min`; a silence is a `hold`.
 
 sign = ["omar"]
 track = ["Needs a check", "Published"]
@@ -22,11 +23,10 @@ foot_at = 7
 [scene.2]
 # The Wiki view, its tree; Line clearance opened from it: Edit, the line under the comment box, "Flag as out of
 # date…" as the strip comes up, nothing lit; the page's owner.
-min = 21
 prep = [{expect = {key = "WIKI-5", field = "status", value = "published"}}, {goto = "/views/wiki-home"}]
 steps = [
   {at = 1, point = "Spaces and pages"},
-  {at = 1, after = true, point = "exact=Line clearance"},
+  {at = 1, point = "exact=Line clearance"},
   {at = 1, after = true, cut = [{click = "exact=Line clearance", nav = true}]},
   {at = 2, point = "exact=Edit"},
   {at = 3, scroll = "an agent answers here"},
@@ -38,13 +38,16 @@ steps = [
 ]
 
 [scene.3]
-# Ken mentions the wiki agent in a comment on the page: @wiki, the list, Enter takes it, then the question.
-min = 16
+# Ken mentions the wiki agent in a comment on the page: @wiki, the list (the cursor waits on it, which waits for it
+# to come up: Enter before it is up types a new line and no mention forms), Enter takes it, then the question.
 prep = [{goto = "/WIKI-5"}]
 steps = [
   {at = 1, point = "Check the flow calibrator's calibration label is in date."},
-  {at = 2, scroll = "Comment on the page"},
-  {at = 2, type = "@wiki", into = "css=form#c-new textarea[name=body]", cps = 12},
+  {at = 1, wait = 1.2},
+  {at = 1, scroll = "Comment on the page"},
+  {at = 1, type = "@wiki", into = "css=form#c-new textarea[name=body]", cps = 12},
+  {at = 2, point = "css=ul.at-menu"},
+  {at = 2, hold = 1.5},
   {at = 3, press = "Enter"},
   {at = 3, type = "who signs the line clearance?", cps = 30},
   {at = 3, after = true, cut = [{click = "css=form#c-new button.primary", nav = true}]},
@@ -53,7 +56,6 @@ steps = [
 [scene.4]
 # Off camera the wiki agent answers (the stand-in in a rehearsal, the real model in the final build); the page is
 # loaded again, at its thread. The reply's by-line, never its words; the line under the comment box; back to step 2.
-min = 15
 prep = [
   {agents = "wiki-agent"},
   {expect = {key = "WIKI-5", field = "status", value = "published"}},
@@ -61,7 +63,7 @@ prep = [
   {scroll = "css=ul.replies li.by-agent"},
 ]
 steps = [
-  {at = 1, box = 1, on = "css=ul.replies li.by-agent p.c-by", place = "below"},
+  {at = 1, box = 1, on = "css=ul.replies li.by-agent p.c-by", place = "right"},
   {at = 2, unbox = "all"},
   {at = 2, box = 2, on = "an agent answers here"},
   {at = 3, unbox = "all"},
@@ -71,7 +73,6 @@ steps = [
 
 [scene.5]
 # Ken flags the page and picks Omar; the check is Omar's, with its date; the strip lights Needs a check.
-min = 27
 prep = [{expect = {key = "WIKI-5", field = "status", value = "published"}}, {goto = "/WIKI-5"}]
 steps = [
   {at = 1, point = "Check the flow calibrator's calibration label is in date."},
@@ -89,7 +90,6 @@ steps = [
 
 [scene.6]
 # Ken fixes step 2 in the live editor (no page load until Update); the page is still Needs a check.
-min = 19
 prep = [{expect = {key = "WIKI-5", field = "status", value = "needs-check"}}, {goto = "/WIKI-5"}]
 steps = [
   {at = 1, click = "exact=Edit"},
@@ -105,7 +105,6 @@ steps = [
 [scene.7]
 # Omar: the check in his list; the page with Ken's fix; Archive; "Confirm it is current…", signed; the hub notes the
 # day; Last checked and 1 signature.
-min = 35
 prep = [{expect = {key = "WIKI-5", field = "status", value = "needs-check"}}, {goto = "/"}]
 steps = [
   {at = 1, box = 1, on = "Check a wiki page: Line clearance && Due in"},
@@ -113,7 +112,7 @@ steps = [
   {at = 1, after = true, cut = [{click = "exact=Check a wiki page: Line clearance", nav = true}]},
   {at = 2, point = "And the torque driver's."},
   {at = 3, point = "Archive…"},
-  {at = 3, after = true, point = "Confirm it is current…"},
+  {at = 4, point = "Confirm it is current…"},
   {at = 4, cut = [{click = "Confirm it is current…", dialog = true}]},
   {at = 4, box = 2, on = "Deciding is your electronic signature"},
   {at = 4, passphrase = "omar"},
@@ -127,27 +126,27 @@ steps = [
 ]
 
 [scene.8]
-# The proof: Last checked and Omar's signature on the Signatures tab; anyone may flag it; the Wiki view's "Pages
-# waiting for a check"; the Track's banner.
-min = 22
+# The proof, on the page's own History (fx-wikihist): Last checked above it, in one frame with Omar's signed decision,
+# Ken's flag "by hand" and the check it began; then the Wiki view's "Pages waiting for a check"; the Track's banner.
+# The cut scrolls the History's strip to the middle (the recorder's scroll), which brings every boxed row above the
+# captions' room without a scroll on camera.
 prep = [{expect = {key = "WIKI-5", field = "status", value = "published"}}, {goto = "/WIKI-5"}]
 steps = [
-  {at = 1, point = "exact=Signatures"},
-  {at = 1, cut = [{click = "exact=Signatures", nav = true}]},
+  {at = 1, track = []},
+  {at = 1, point = "exact=History"},
+  {at = 1, after = true, cut = [{click = "exact=History", nav = true}, {scroll = "css=ol.jr-strip"}]},
   {at = 2, box = 1, on = "row=Last checked"},
-  {at = 2, wait = 2.0},
-  {at = 2, box = 2, on = "Omar Haddad && decided Confirm it is current"},
+  {at = 2, box = 2, on = "Check the page is current && signed"},
   {at = 3, unbox = "all"},
-  {at = 3, top = true},
-  {at = 3, box = 3, on = "Flag as out of date…"},
-  {at = 4, unbox = "all"},
-  {at = 4, track = []},
-  {at = 4, cut = [{goto = "/views/wiki-home"}]},
-  {at = 4, box = 4, on = "Pages waiting for a check"},
-  {at = 5, after = true, unbox = "all"},
-  {at = 5, after = true, cut = [{goto = "/track"}]},
-  {at = 5, after = true, box = 5, on = "The track verifies"},
-  {at = "end", wait = 1.5},
+  {at = 3, box = 3, on = "Flag as out of date && by hand"},
+  {at = 4, box = 4, on = "Check a wiki page && began"},
+  {at = 5, unbox = "all"},
+  {at = 5, cut = [{goto = "/views/wiki-home"}]},
+  {at = 5, box = 5, on = "Pages waiting for a check"},
+  {at = "end", unbox = "all"},
+  {at = "end", cut = [{goto = "/track"}]},
+  {at = "end", box = 6, on = "The track verifies"},
+  {at = "end", hold = 3},
 ]
 
 [scene.9.card]
@@ -156,22 +155,22 @@ title = "One page, checked and signed"
 columns = [
   {who = "person", head = "People", items = ["Ken: 1 question, 1 flag, 1 fix", "Omar: 1 check, 1 signature"]},
   {who = "agent", head = "The agent", items = ["1 answer, from the page"]},
-  {who = "hub", head = "Schooner", items = ["Routed 1 check to a named owner", "Set 1 due date", "Noted when it was checked", "Wrote the audit trail"]},
+  {who = "hub", head = "Nova", items = ["Routed 1 check to a named owner", "Set 1 due date", "Noted when it was checked", "Wrote the audit trail"]},
 ]
 line = "A page you can trust."
 reveal = [2, 4, 5]
 line_at = 6
 
 [scene.10]
-# Settings → Practice: the pack is an overlay; its pack file (a card for now: an inset picture once the pipeline has
-# one); the modules, two of them added by this company.
-min = 19
+# Settings → Practice: the pack is an overlay; its pack file in an inset (its first lines: "A custom overlay: it
+# changes only what it says here", base and modules lit) while the shared pack is said to be unchanged; the modules,
+# two of them added by this company.
 prep = [{goto = "/settings/practice"}, {scroll = "row=Pack"}]
 steps = [
   {at = 2, box = 1, on = "row=Pack"},
   {at = 3, unbox = "all"},
-  {at = 3, card = ["packs/ironbound/pack.toml", "base = \"medical-device\"", "modules = [\"wiki\", \"wiki-sop\"]"]},
-  {at = 4, uncard = true},
-  {at = 4, scroll = "css=#practice-modules"},
-  {at = 4, box = 2, on = "css=#practice-modules"},
+  {at = 3, inset = {file = "packs/ironbound/pack.toml", lit = ["base =", "modules ="]}},
+  {at = 5, inset = false},
+  {at = 5, scroll = "css=#practice-modules"},
+  {at = 5, box = 2, on = "css=#practice-modules"},
 ]

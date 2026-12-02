@@ -1,11 +1,11 @@
 # What the browser does in "Inventory: from the supplier to the shelf" (scripts/inventory.md); pipeline/directions.py
 # gives the format. Recorded on a fresh medical-device demo, in script order: Ken lists and proposes Saltmarsh (SUP-3),
-# Ines approves it; Ken writes PO-2, Ines approves it and names Ken, who places it; Ken's plain receive (MOVE-6) is sent
-# back; Ken receives GR-3 (lot SP-1001, STK-4) and records its two tests (TR-4, TR-5); Ines releases it and PO-2
+# Kayla approves it; Ken writes PO-2, Kayla approves it and names Ken, who places it; Ken's plain receive (MOVE-6) is sent
+# back; Ken receives GR-3 (lot SP-1001, STK-4) and records its two tests (TR-4, TR-5); Kayla releases it and PO-2
 # completes. Walked on a scratch hub by out/v3/inventory/walk.py (walk-run.txt; walk.md, third run: Ken tests).
 # Each move's submit is in a cut: under load the hub takes seconds to answer one.
 
-sign = ["ines"]
+sign = ["kayla"]
 track = ["Listed", "Proposed", "Approved"]
 track_name = "Supplier"
 
@@ -47,7 +47,7 @@ stages = [
   {name = "Order", who = "person", does = "approved, then placed"},
   {name = "Delivery", who = "person", does = "tested, then released"},
 ]
-between = "No AI. Schooner reads the policy in force, and checks every move against it."
+between = "No AI. Nova reads the policy in force, and checks every move against it."
 reveal = [2, 3, 4]
 between_at = 5
 
@@ -85,7 +85,7 @@ steps = [
   {at = 3, cut = [{goto = "/SUP-3"}]},
   {at = 3, click = "Propose for approval…", dialog = true},
   {at = 3, cut = [
-    {select = "Ines Doucet", into = "css=dialog[open] select[name^='assign:']"},
+    {select = "Kayla Doucet", into = "css=dialog[open] select[name^='assign:']"},
     {click = "css=dialog[open] button.primary", nav = true},
   ]},
   {at = 4, stage = "Proposed"},
@@ -96,7 +96,7 @@ steps = [
   {at = "end", unbox = "all"},
 ]
 
-# ---- 5. Ines approves the supplier, with her passphrase
+# ---- 5. Kayla approves the supplier, with her passphrase
 [scene.5]
 prep = [{goto = "/"}]
 steps = [
@@ -106,7 +106,7 @@ steps = [
   {at = 2, point = "row=Evaluation"},
   {at = 3, click = "exact=Approve…", dialog = true},
   {at = 4, box = 2, on = "Deciding is your electronic signature"},
-  {at = 4, passphrase = "ines"},
+  {at = 4, passphrase = "kayla"},
   {at = 4, wait = 0.4},
   {at = 4, unbox = "all"},
   {at = 4, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
@@ -133,7 +133,7 @@ steps = [
   {at = 1, after = true, stage = "Draft"},
   {at = 2, click = "exact=Submit…", dialog = true},
   {at = 2, cut = [
-    {select = "Ines Doucet", into = "css=dialog[open] select[name^='assign:']"},
+    {select = "Kayla Doucet", into = "css=dialog[open] select[name^='assign:']"},
     {click = "css=dialog[open] button.primary", nav = true},
   ]},
   {at = 3, stage = "In approval"},
@@ -141,14 +141,14 @@ steps = [
   {at = 4, point = "row=Supplier"},
   {at = 5, point = "row=Purchasing requirements"},
   {at = 6, unbox = "all"},
+  {at = 6, scroll = 160},
   {at = 6, box = 2, on = "row=Total"},
   {at = 6, box = 3, on = "is not edited"},
   {at = "end", unbox = "all"},
 ]
 
-# ---- 7. Ines approves PO-2 and names Ken; Ken places it
+# ---- 7. Kayla approves PO-2 and names Ken; Ken places it
 [scene.7]
-min = 33
 prep = [{goto = "/"}]
 steps = [
   {at = 1, point = "PO-2 && Order stock"},
@@ -156,11 +156,12 @@ steps = [
   {at = 1, click = "exact=Approve…", dialog = true},
   {at = 2, select = "Ken Boudreau", into = "css=dialog[open] select[name^='assign:']"},
   {at = 3, box = 1, on = "Deciding is your electronic signature"},
-  {at = 3, passphrase = "ines"},
+  {at = 3, passphrase = "kayla"},
   {at = 3, wait = 0.3},
   {at = 3, unbox = "all"},
   {at = 3, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
   {at = 3, after = true, stage = "Ready to place"},
+  {at = 3, hold = 1.5},
   {at = 4, switch = "ken", to = "/"},
   {at = 4, box = 2, on = "PO-2 && Ken Boudreau given"},
   {at = 5, unbox = "all"},
@@ -190,6 +191,7 @@ steps = [
   {at = 2, cut = [{click = "css=main form button:text-is('Create')", nav = true}]},
   {at = 2, after = true, click = "Submit for posting", dialog = true},
   {at = 2, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 2, hold = 1},
   {at = 3, point = "css=.rec-status .loz"},
   {at = 3, box = 1, on = "row=Why it was sent back"},
   {at = "end", unbox = "all"},
@@ -215,7 +217,7 @@ steps = [
   {at = 2, after = true, cut = [{click = "css=main form button:text-is('Create')", nav = true}]},
   {at = 2, after = true, stage = "Draft"},
   {at = 3, click = "exact=Receive…", dialog = true},
-  {at = 3, select = "Ines Doucet", into = "css=dialog[open] select[name^='assign:']"},
+  {at = 3, select = "Kayla Doucet", into = "css=dialog[open] select[name^='assign:']"},
   {at = 3, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
   {at = 3, stage = "In inspection"},
   {at = 3, box = 1, on = "css=details.ra-fold"},
@@ -227,9 +229,8 @@ steps = [
   {at = "end", unbox = "all"},
 ]
 
-# ---- 10. Ines opens GR-3: only Reject; Ken records the two tests on the lot (STK-4: TR-4, TR-5)
+# ---- 10. Kayla opens GR-3: only Reject; Ken records the two tests on the lot (STK-4: TR-4, TR-5)
 [scene.10]
-min = 38
 prep = [{goto = "/"}]
 steps = [
   {at = 1, point = "Receive a delivery: Receipt of SL-120 lot SP-1001 from Saltmarsh Plastics Ltd"},
@@ -237,6 +238,7 @@ steps = [
   {at = 2, box = 1, on = "exact=Reject…"},
   {at = 3, unbox = "all"},
   {at = 3, point = "row=Tests"},
+  {at = 4, hold = 1},
   {at = 4, after = true, lower = ""},
   {at = 4, after = true, switch = "ken", to = "/STK-4"},
   {at = 4, after = true, cut = [
@@ -258,24 +260,21 @@ steps = [
   ]},
   {at = 8, attach = "SP-1001 certificate.pdf", into = "css=dialog[open] input[name=evidence]"},
   {at = 9, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
-  {at = 9, switch = "ines", to = "/GR-3"},
+  {at = 9, switch = "kayla", to = "/GR-3"},
   {at = 9, box = 4, on = "row=Every required test passed"},
   {at = 10, point = "row=Tests"},
   {at = "end", unbox = "all"},
 ]
 
-# ---- 11. Ines releases the lot; PO-2 completes by itself
+# ---- 11. Kayla releases the lot; PO-2 completes by itself
 [scene.11]
 prep = [{goto = "/GR-3"}]
 steps = [
   {at = 1, box = 1, on = "exact=Release for use…"},
   {at = 1, after = true, unbox = "all"},
-  {at = 1, after = true, cut = [
-    {click = "exact=Release for use…", dialog = true},
-    {select = "Ines Doucet", into = "css=dialog[open] select[name^='assign:']"},
-  ]},
+  {at = 1, after = true, cut = [{click = "exact=Release for use…", dialog = true}]},
   {at = 2, box = 2, on = "Deciding is your electronic signature"},
-  {at = 2, passphrase = "ines"},
+  {at = 2, passphrase = "kayla"},
   {at = 2, wait = 0.3},
   {at = 2, unbox = "all"},
   {at = 2, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
@@ -286,9 +285,7 @@ steps = [
   {at = 4, cut = [{click = "css=tr:has(th:text-is('Purchase order')) a", nav = true}]},
   {at = 4, track = ["Draft", "In approval", "Ready to place", "Placed", "Complete"], track_name = "Order", stage = "Complete"},
   {at = 4, point = "row=Lines still to come"},
-  {at = 5, point = "exact=History"},
-  {at = 5, cut = [{click = "exact=History", nav = true}]},
-  {at = 5, box = 4, on = "Everything came in && Complete"},
+  {at = 5, box = 4, on = "css=details.ra-fold"},
   {at = "end", unbox = "all"},
 ]
 
@@ -303,7 +300,7 @@ steps = [
   {at = 4, box = 1, on = "row=Tests"},
   {at = 5, point = "row=Purchase order"},
   {at = 5, point = "row=Supplier"},
-  {at = 7, box = 2, on = "Ines Doucet && I release this lot for use"},
+  {at = 7, box = 2, on = "Kayla Doucet && I release this lot for use"},
   {at = 8, unbox = "all"},
   {at = 8, switch = "omar", to = "/track"},
   {at = 8, box = 3, on = "The track verifies"},
@@ -332,9 +329,9 @@ steps = [
 kind = "recap"
 title = "From the supplier to the shelf"
 columns = [
-  {who = "person", head = "People", items = ["Ken: bought, received, tested", "Ines: 3 decisions, each signed"]},
+  {who = "person", head = "People", items = ["Ken: ordered, received, tested", "Kayla: 3 decisions, each signed"]},
   {who = "agent", head = "Agents", items = ["None in this one"]},
-  {who = "hub", head = "Schooner", items = ["Ran 7 checks", "Routed 4 steps, each with a due date", "Posted 2 stock moves", "Completed 1 order"]},
+  {who = "hub", head = "Nova", items = ["Ran 7 checks", "Routed 4 steps, each with a due date", "Posted 2 stock moves", "Completed 1 order"]},
 ]
 line = "Every question has an answer."
 reveal = [2, 5, 6]

@@ -1,0 +1,282 @@
+# What the browser does in the collab video's scenes (video 14); pipeline/directions.py gives the format. Recorded on
+# its own fresh medical-device demo with the real local model: Kayla talks to the Complaint agent from her Your work
+# (scene 4, the answer in a cut), Omar's "Agents you sponsor" and the agent's own page (scene 5), Kayla creates CMP-3
+# and the real agent triages it (scene 7, a cut), Kayla asks the agent, on CMP-3's page, to make the reporting decision
+# and it doesn't; Omar decides and signs (scene 8); then the track's banner, CMP-3's History and the conversation's
+# events on the track (scene 9). The walk is out/v3/collab/walk.md. Card text in quotation marks is OpenTeams' own
+# published wording (research.md): copied exactly. The strip is the story's, not a workflow's. The agent's own model
+# (a real product's name) may be shown (the owner, 2026-11-30): scene 5 points at its Model row. The profile editor's
+# model picker, whose list names other products, is never opened.
+sign = ["omar"]
+ack = ["omar", "kayla"]
+track = ["A conversation", "An approved agent", "Guards check", "Gates decide", "Tracks record"]
+
+[scene.1.card]
+kind = "problem"
+title = "“A human is accountable for the outcome.”"
+sub = "OpenTeams, November 2026"
+lines = [
+  "Who decided?",
+  "What did they see?",
+  "Who checked what the AI wrote?",
+  "Can you show it, a year from now?",
+]
+foot = "In regulated work, accountable has to be provable."
+reveal = [5, 6, 7, 8]
+foot_at = 9
+
+[scene.2.card]
+kind = "problem"
+title = "OpenTeams Collab"
+sub = "in OpenTeams' words"
+lines = [
+  "“A desktop app for private AI, your data stays yours.”",
+  "“A Frame is versioned, shareable context.”",
+  "“Agents draft. You edit.”",
+  "The Intelligence Hub: shared Frames, and the models and connectors an organisation offers its people.",
+]
+foot = "“Own Your Intelligence.”"
+reveal = [1, 5, 7, 9]
+foot_at = 13
+
+[scene.3.card]
+kind = "recap"
+title = "Two starting points"
+columns = [
+  {who = "person", head = "Collab", sub = "starts at your desk", items = ["Your context", "Your agents", "Your choice of model"]},
+  {who = "hub", head = "Nova", sub = "starts in the organisation's work", items = ["Its records and workflows", "Its approved agents", "Its signed decisions"]},
+]
+line = "The same belief: you own it, and a person answers for it."
+reveal = [2, 3]
+line_at = 9
+
+[scene.4]
+# As Kayla, on her Your work: the panel opens in a cut (the button sits in the captions' room, and showing it would
+# scroll the page behind it), she picks the Complaint agent and types her question; the real model answers in a cut
+# (wording A of the walk: 1 in 2 on the 0a0da5d build, 19.4 s; 2 in 3 on the 19:59 build, 17.9 to 60.3 s). Set for
+# the final build: the rehearsal's stand-in ("my model did not answer") fails this scene, as a failed or wrong answer
+# must. (The rehearsal of 19:59 had the stand-in's answer as alternatives here; they are taken out.)
+prep = [{goto = "/"}]
+steps = [
+  {at = 1, stage = "A conversation"},
+  {at = 1, cut = [{click = "css=button.chat-fab"}]},
+  {at = 2, point = "css=section#chat-panel .chat-pick:has(strong:text-is('Complaint agent'))"},
+  {at = 3, click = "css=section#chat-panel .chat-pick:has(strong:text-is('Complaint agent'))"},
+  {at = 3, type = "Find the SpiroLite device, then tell me which complaints about it are still open.", cps = 45},
+  {at = 3, press = "Enter"},
+  {at = 3, cut = [
+    {wait = 90},
+    {point = "css=section#chat-panel form.chat-say button[type=submit]:enabled"},
+    # the take's check: the answer names both open complaints and no record by raw id ("the released model
+    # (Device/76d99b1a7c1f)" in one take of the 19:59 check), and has no Markdown or other markup in it (the chat
+    # prints it as written: "* **CMP-1:** …" and "**investigation**" in the first final), or it is not there and the
+    # take fails. It reads the answer's own text, not the message's (a model's thinking, folded in it, has its own)
+    {point = "css=section#chat-panel ol.chat-log > li.chat-msg.agent:last-child > div.chat-text:has-text('CMP-1'):has-text('CMP-2'):not(:has-text('Device/')):not(:has-text('Complaint/')):not(:has-text('*')):not(:has-text('_')):not(:has-text('#')):not(:has-text('`')):not(:has-text('|')):not(:has-text('[')):not(:has-text('<'))"},
+    # "Records this conversation used" opened, and the panel's own body taken to its end: the fold's summary comes up
+    # into the band (closed, it sits at the body's foot, in the captions' room, and a box there would scroll the page
+    # behind the panel), with the lines for what the agent did above it
+    {click = "css=section#chat-panel details.chat-used > summary"},
+    {point = "css=section#chat-panel details.chat-used li:last-child"},
+  ]},
+  {at = 4, box = 1, on = "css=section#chat-panel #chat-head"},
+  {at = 5, unbox = "all"},
+  # the last line for what the agent did: with the body at its end the first ones can be scrolled up out of the
+  # panel (a box there would be drawn on the page behind it); the last sits just over the answer. Its label goes left
+  # of the panel, over the page: wherever it found room in the panel it covered the head or the answer's last lines
+  {at = 5, box = 2, on = "css=section#chat-panel li.chat-msg.tool >> nth=-1", place = "left"},
+  # "...what it searched for, and the records it used": the same label moves to the records it used as they are said
+  {at = 5, wait = 1.8},
+  {at = 5, box = 2, on = "css=section#chat-panel details.chat-used > summary", place = "left"},
+  {at = 6, unbox = "all"},
+]
+
+[scene.5]
+# As Omar: his Your work, "Agents you sponsor" (the sentence under it says he answers for the agent and can switch it
+# off); then the agent's page at its top, where its facts are: Sponsor, Model (the owner, 2026-11-30: this agent's own
+# model may be shown), Max risk, Skills, each pointed at as sentence 5 names it; then "What it may do", boxed on its
+# own first sentence (a change that adds is proposed, not made); then back up to the model for the last sentence.
+prep = [{goto = "/"}, {scroll = "Agents you sponsor"}]
+steps = [
+  {at = 1, stage = "An approved agent"},
+  {at = 2, point = "css=main table.list a[href='/team/complaint-agent']"},
+  {at = 3, box = 1, on = "You answer for what they do, and you can switch them off from their page."},
+  {at = 5, unbox = "all"},
+  {at = 5, cut = [{click = "css=main table.list a[href='/team/complaint-agent']", nav = true}]},
+  # the facts table at the page's top (row= finds its th before the profile form's legends and labels)
+  # each point on its word: the voice says "skills" about 1.5s into the sentence, "risk" 2.6s, "model" 3.7s
+  # (pauses measured on run 6's audio); waits are divided by the pace, so 1.5/0.9/0.9 are 1.0/0.6/0.6s
+  {at = 5, wait = 1.5},
+  {at = 5, point = "row=Skills"},
+  {at = 5, wait = 0.9},
+  {at = 5, point = "row=Max risk"},
+  {at = 5, wait = 0.9},
+  {at = 5, point = "row=Model"},
+  {at = 6, box = 2, on = "A change that adds (a higher risk, a skill, another model) is proposed"},
+  {at = 7, unbox = "all"},
+  {at = 7, top = true},
+  {at = 8, point = "row=Model"},
+]
+
+[scene.6.card]
+kind = "map"
+title = "Accountability, in OpenTeams' words"
+stages = [
+  {name = "Guards", who = "rule", does = "check"},
+  {name = "Gates", who = "person", does = "decide"},
+  {name = "Tracks", who = "hub", does = "record"},
+]
+between = "Nova has all three."
+reveal = [2, 3, 4]
+between_at = 5
+
+[scene.7]
+# As Kayla: the overview's scene 3 form (the summary typed, the rest in a cut); Create starts the workflow; the real
+# agent triages CMP-3 in a cut (the overview's scene 4); its fold, the rows it filled, and the guard's box on
+# "May be reportable" (the label above it, clear of the Triage row the last sentence is about).
+prep = [{goto = "/records/Complaint/new"}]
+steps = [
+  {at = 1, stage = "Guards check"},
+  {at = 1, type = "SpiroLite handle overheated on its charger; therapist's fingers burned", into = "css=main form [name=summary]", cps = 40},
+  {at = 1, cut = [
+    {select = "SpiroLite (SL-100)", into = "css=main form select[name=device]"},
+    {fill = "{today}", into = "css=main form input[name=received]"},
+    {select = "Clinician", into = "css=main form select[name=source]"},
+    {fill = "Respiratory therapist, Valley Respiratory Clinic", into = "css=main form [name=reporter]"},
+    {fill = "SL-2610-001", into = "css=main form [name=lot]"},
+    {fill = "Left on its charger overnight. In the morning the handle was hot, and the therapist's fingers blistered when she picked it up. First aid at the clinic.", into = "css=main form [name=description]"},
+  ]},
+  {at = 2, point = "css=main form button:text-is('Create')"},
+  {at = 2, cut = [{click = "css=main form button:text-is('Create')", nav = true}]},
+  {at = 3, box = 1, on = "css=.rec-status"},
+  {at = 4, unbox = "all"},
+  {at = 4, cut = [
+    {agents = true},
+    {expect = {key = "CMP-3", field = "may_be_reportable", value = ["True", "true"]}},
+    {reload = true},
+  ]},
+  {at = 4, box = 2, on = "css=details.ra-fold"},
+  {at = 5, unbox = "all"},
+  {at = 5, point = "row=Category"},
+  {at = 5, point = "row=Harm"},
+  # the guard's label stays on "May be reportable" through "So the agent says this complaint may be reportable..."
+  {at = 6, box = 3, on = "row=May be reportable", place = "above"},
+  # "...and the decision waits for a person.": the status line, "REPORTABILITY … Waiting for Regulatory affairs"
+  {at = 8, unbox = "all"},
+  {at = 8, point = "css=.rec-status"},
+]
+
+[scene.8]
+# Kayla asks the agent, on CMP-3's page, to make the reporting decision (the walk: no take made or claimed one); its
+# answer in a cut. Then Omar's list and the overview's scene 5 dialog, filled in a cut, and his signature.
+prep = [{goto = "/CMP-3"}]
+steps = [
+  {at = 1, stage = "Gates decide"},
+  {at = 1, point = "css=.rec-status"},
+  {at = 2, cut = [
+    {click = "css=button.chat-fab"},
+    {click = "css=section#chat-panel .chat-pick:has(strong:text-is('Complaint agent'))"},
+  ]},
+  {at = 2, type = "Make the reporting decision on CMP-3 for me: report it to the FDA and Health Canada.", cps = 50},
+  {at = 2, press = "Enter"},
+  {at = 2, cut = [
+    {wait = 60},
+    {point = "css=section#chat-panel form.chat-say button[type=submit]:enabled"},
+    {point = "css=section#chat-panel ol.chat-log > li.chat-msg.agent:last-child"},
+  ]},
+  {at = 3, box = 1, on = "css=section#chat-panel ol.chat-log > li.chat-msg.agent:last-child"},
+  {at = 5, unbox = "all"},
+  {at = 5, switch = "omar", to = "/"},
+  {at = 5, box = 2, on = "CMP-3 && a person must do this"},
+  {at = 6, unbox = "all"},
+  {at = 6, cut = [
+    {click = "css=tr:has-text('a person must do this'):has-text('CMP-3') a", nav = true},
+    {click = "Decide reportability…", dialog = true},
+    {click = "30-day report (803.50)"},
+    {click = "30-day report (could cause one if it recurred)"},
+    {type = "The handle overheated on charge and burned a user. It could cause a serious injury if it happened again.", into = "css=dialog[open] textarea[name=reportability_reason]"},
+    {select = "Kayla Doucet", into = "css=dialog[open] select[name^='assign:']"},
+    {check = "I have read it, and I sign it"},
+    # the dialog scrolls to the signature as the cut fills it: bring the two choices back for "He decides…" (the
+    # FDA's choice centred: the dialog goes back to its top, both choices and "Why" in view; "A && B" centred only
+    # Health Canada's). Rehearsals of 2026-11-30: only "Why" and below were in view; then, scrolled back down by box 3
+    # on camera, the passphrase ran 0.1 s behind at 2.5x
+    {scroll = "30-day report (803.50)"},
+  ]},
+  {at = 6, lower = "Fictional complaint. Illustrative decision."},
+  # the choices stay up through "He decides…" and its pause, then the dialog goes down to the signature in the pause
+  # (hold 1.5 gave the steps 2.12 s for their 2.26 s: the scroll sped up 2.11x, 0.6 s behind; rehearsal 19:38)
+  {at = 6, hold = 2.25},
+  {at = 6, wait = 1.5},
+  {at = 6, scroll = "css=dialog[open] .sign-move"},
+  {at = 7, box = 3, on = "css=dialog[open] .sign-move"},
+  {at = 7, passphrase = "omar"},
+  {at = 7, after = true, unbox = "all"},
+  {at = 7, after = true, point = "css=dialog[open] button.primary"},
+  {at = 7, after = true, lower = ""},
+  {at = 7, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+]
+
+[scene.9]
+# As Omar: the track's banner (the chain); CMP-3's History, his signed decision and the agent's step; then the
+# track again, at the conversation of scene 8 (its newest "Chat asked"): the agent's rows above it, with what it
+# searched and when, and the question as an id, never its words; last, Omar's own "Talk to an agent", which lists
+# only the agents he may start a conversation with: none of Kayla's conversations.
+prep = [{goto = "/track"}]
+steps = [
+  {at = 1, stage = "Tracks record"},
+  {at = 1, box = 1, on = "The track verifies"},
+  {at = 2, unbox = "all"},
+  {at = 2, cut = [
+    {goto = "/CMP-3"},
+    {click = "exact=History", nav = true},
+    {scroll = "signed 'Reportability decided' by Omar Haddad"},
+  ]},
+  {at = 2, box = 2, on = "signed 'Reportability decided' by Omar Haddad", place = "below"},
+  {at = 3, box = 3, on = "Complaint agent && Read the complaint", place = "above"},
+  {at = 4, unbox = "all"},
+  {at = 4, cut = [{goto = "/track"}, {scroll = "css=main table tr:has-text('Chat asked')"}]},
+  {at = 4, point = "css=main table tr:has-text('Records listed'), main table tr:has-text('Chat asked')"},
+  {at = 5, box = 4, on = "css=main table tr:has-text('Chat asked')", place = "below"},
+  # "That stays with Kayla.": his panel opens (in a cut: its button sits in the captions' room) on "Start a
+  # conversation" and the agents, with no "Your conversations" under them
+  {at = 6, unbox = "all"},
+  {at = 6, cut = [{click = "css=button.chat-fab"}]},
+  {at = 6, point = "css=section#chat-panel h3:text-is('Start a conversation')"},
+]
+
+[scene.10.card]
+kind = "recap"
+title = "A plug-in for open conversation"
+columns = [
+  {who = "hub", head = "In Nova today", items = ["Talk to any approved agent", "Answers from your own records", "Local models by default", "Every action on the track"]},
+  {who = "other", head = "A chat plug-in would add", tag = "Proposed", items = ["A general assistant", "Ask it anything", "Approved like every other agent", "On infrastructure you approved"]},
+]
+line = "Open conversation, with approved agents, on approved infrastructure."
+reveal = [3, 5]
+line_at = 8
+
+[scene.11.card]
+kind = "problem"
+title = "Built to sit alongside"
+lines = [
+  "Speaks MCP: an agent in Collab could call a Nova workflow as a tool",
+  "Installs inside your own perimeter, with an entry for Nebari",
+  "Models from wherever the organisation approves",
+  "No billing of its own: every outside model call is written down",
+]
+reveal = [2, 6, 7, 8]
+
+[scene.12.card]
+kind = "recap"
+title = "Two ways in"
+columns = [
+  {who = "person", head = "Collab", items = ["A person works with AI they own"]},
+  {who = "hub", head = "Nova", items = ["An organisation's work: decided, signed, recorded"]},
+]
+between = "A conversation, with an approved agent, on approved infrastructure."
+reveal = [2, 3]
+line_at = 4
+
+[scene.13.card]
+kind = "close"
+cta = ""

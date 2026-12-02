@@ -1,12 +1,12 @@
 # What the browser does in the dms-upkeep video (document control, the second of two); pipeline/directions.py gives
-# the format. Recorded on its own fresh medical-device demo with the three dated records the pack's demo is gaining
-# (SOP-120 Receiving inspection, a year in force; QN-031, the notice; Ken's reading of it, due the day before).
-# Scene 3's prep acts the whole of the first video off camera (SOP-110 revised, approved, read by Ines and by Omar),
+# the format. Recorded on its own fresh medical-device demo, with the demo's three dated records (SOP-120 Receiving
+# inspection, a year in force; QN-031, the notice; Ken's reading of it, due the day before the install).
+# Scene 3's prep acts the whole of the first video off camera (SOP-110 revised, approved, read by Kayla and by Omar),
 # so "now revision five does" is true. The morning's schedules run once, in scene 4's prep: after 07:00 and before
 # midnight, Halifax time. Records are found by their titles, not their keys, except SOP-110 (DOC-5 on every fresh
 # install). A re-take starts from a fresh demo.
 
-sign = ["omar", "ines"]
+sign = ["omar", "kayla"]
 track = ["Draft", "In review", "Approved", "Proposed obsolete", "Obsolete"]
 
 [scene.1.card]
@@ -37,11 +37,10 @@ between_at = 7
 [scene.3]
 # Off camera first: the first video's moves, quietly (one cut, so nothing is typed key by key and no cursor shows).
 # Then Ruth, on Ken's Team page: she ticks Complaint handler and saves; the Roles row reads it at once.
-min = 15
 prep = [
   {expect = {key = "DOC-5", field = "status", value = "approved"}},
   {cut = [
-    {switch = "ines", to = "/DOC-5"},
+    {switch = "kayla", to = "/DOC-5"},
     {click = "exact=Revise", dialog = true},
     {click = "css=dialog[open] button.primary", nav = true},
     {click = "exact=Edit", nav = true},
@@ -57,11 +56,11 @@ prep = [
     {fill = "Clear, and it's what we do now.", into = "css=dialog[open] textarea[name=comment]"},
     {passphrase = "omar"},
     {click = "css=dialog[open] button.primary", nav = true},
-    {switch = "ines", to = "/"},
+    {switch = "kayla", to = "/"},
     {click = "Read a controlled document: SOP-110 Complaint handling, revision 5", nav = true},
     {click = "Read and understood…", dialog = true},
     {check = "I have read it, and I sign it"},
-    {passphrase = "ines"},
+    {passphrase = "kayla"},
     {click = "css=dialog[open] button.primary", nav = true},
     {switch = "omar", to = "/DOC-5"},
     {click = "exact=Signatures", nav = true},
@@ -80,13 +79,12 @@ steps = [
   {at = 3, after = true, cut = [{click = "Save roles", nav = true}]},
   # below, so the label leaves Ken's name in view
   {at = 4, box = 2, on = "row=Roles", place = "below"},
-  {at = "end", wait = 0.8},
+  {at = "end", hold = 1},
 ]
 
 [scene.4]
-# The morning's checks, run once off camera; the lower third goes up. Ines's Training view, framed from its tiles:
-# Ken's two cards (asked, and overdue); cut to Ken's notice; cut to Ines's.
-min = 34
+# The morning's checks, run once off camera; the lower third goes up. Kayla's Training view, framed from its tiles:
+# Ken's two cards (asked, and overdue); cut to Ken's notice; cut to Kayla's.
 prep = [
   {tick = true},
   {goto = "/views/dms-training"},
@@ -101,41 +99,41 @@ steps = [
   {at = 5, stage = "Overdue"},
   {at = 5, after = true, unbox = "all"},
   {at = 5, after = true, switch = "ken", to = "/"},
-  {at = 6, box = 3, on = "css=tr:has(a:has-text('Overdue: read QN-031'))"},
-  {at = 6, after = true, unbox = "all"},
-  {at = 6, after = true, switch = "ines", to = "/"},
+  # its About cell: with the Urgent band above, the notice row sits low and its left half is under the lower third
+  {at = 6, box = 3, on = "css=tr:has(a:has-text('Overdue: read QN-031')) td:nth-child(3)"},
+  {at = 7, unbox = "all"},
+  {at = 7, switch = "kayla", to = "/"},
   # its About cell: the row's left half sits under the lower third
   {at = 7, box = 4, on = "css=tr:has(a:has-text('Training overdue: Ken Boudreau')) td:nth-child(3)"},
 ]
 
 [scene.5]
-# Ines: SOP-120's yearly review in her list; Still right or Ask for a revision; Still right…, signed; the next
+# Kayla: SOP-120's yearly review in her list; Still right or Ask for a revision; Still right…, signed; the next
 # review set. The lower third stays up.
-min = 30
 prep = [{goto = "/"}]
 steps = [
   {at = 1, track = ["Due for review", "Reviewed: still right"], stage = "Due for review"},
   {at = 2, box = 1, on = "css=tr:has(a:has-text('Review a controlled document that is due: SOP-120 Receiving inspection'))"},
   {at = 3, after = true, unbox = "all"},
   {at = 3, after = true, cut = [{click = "Review a controlled document that is due: SOP-120 Receiving inspection", nav = true}]},
-  {at = 4, box = 2, on = "css=#work .rw-verbs"},
+  # the Decide buttons (the work step's verbs row now holds "Give it back")
+  {at = 4, box = 2, on = "css=#work .rw-decide"},
   {at = 5, unbox = "all"},
   # the dialog loads from the hub: opened in a cut, so a slow load is not a held shot
   {at = 5, cut = [{click = "Still right…", dialog = true}]},
   # right, so the label leaves the comment box in view
   {at = 6, box = 3, on = "Deciding is your electronic signature", place = "right"},
-  {at = 6, passphrase = "ines", cps = 24},
-  {at = 6, after = true, unbox = "all"},
-  {at = 6, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 6, passphrase = "kayla", cps = 24},
+  {at = 7, unbox = "all"},
+  {at = 7, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
   {at = 7, stage = "Reviewed: still right"},
   {at = 7, box = 4, on = "css=details.ra-fold"},
   {at = 7, after = true, point = "row=Review by"},
 ]
 
 [scene.6]
-# Ines, on QN-031 (opened from the Documents board, off camera): its reading overdue; its text; Propose making it
+# Kayla, on QN-031 (opened from the Documents board, off camera): its reading overdue; its text; Propose making it
 # obsolete…, the reason typed and Omar picked; the status line at Omar's decision. The lower third comes down.
-min = 25
 prep = [
   {lower = ""},
   {goto = "/views/dms-documents"},
@@ -150,9 +148,9 @@ steps = [
   {at = 4, cut = [{click = "Propose making it obsolete…", dialog = true}]},
   {at = 4, type = "Replaced by SOP-110 revision 5.", into = "css=dialog[open] [name=obsolete_reason]", cps = 36},
   {at = 4, box = 1, on = "css=dialog[open] [name=obsolete_reason]"},
-  {at = 4, after = true, unbox = "all"},
-  {at = 4, after = true, select = "Omar Haddad", into = "css=dialog[open] select[name^='assign:']"},
-  {at = 4, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 5, unbox = "all"},
+  {at = 5, select = "Omar Haddad", into = "css=dialog[open] select[name^='assign:']"},
+  {at = 5, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
   {at = 5, stage = "Proposed obsolete"},
   {at = 5, box = 2, on = "css=.rec-status span.rs-item:has(b)"},
   {at = 5, box = 3, on = "css=.rec-status span.rs-item:has(.who)"},
@@ -161,17 +159,17 @@ steps = [
 [scene.7]
 # Omar: the decision in his list; her reason in "What changed"; Make obsolete…, signed; obsolete, kept; Ken's
 # reading withdrawn.
-min = 24
 prep = [{goto = "/"}]
 steps = [
   {at = 1, box = 1, on = "css=tr:has(a:has-text('Control a document: QN-031 Quality notice: heat, smoke or a burn'))"},
-  {at = 1, after = true, unbox = "all"},
-  {at = 1, after = true, cut = [{click = "Control a document: QN-031 Quality notice: heat, smoke or a burn", nav = true}]},
+  {at = 2, unbox = "all"},
+  {at = 2, cut = [{click = "Control a document: QN-031 Quality notice: heat, smoke or a burn", nav = true}]},
   {at = 2, point = "css=details:has(summary:has-text('What changed since the version in use'))"},
   # the dialog loads from the hub: opened in a cut, so a slow load is not a held shot
   {at = 2, after = true, cut = [{click = "Make obsolete…", dialog = true}]},
   {at = 3, box = 2, on = "Deciding is your electronic signature", place = "right"},
   {at = 3, passphrase = "omar", cps = 24},
+  {at = 3, hold = 1},
   {at = 3, after = true, unbox = "all"},
   {at = 3, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
   {at = 4, stage = "Obsolete"},
@@ -186,7 +184,6 @@ steps = [
 [scene.8]
 # The proof, as Omar: Ken's reading in the Training view; the late reading's History; SOP-120's Review by; the
 # notice under Obsolete; the Track's banner, opened for the first time.
-min = 25
 prep = [
   {goto = "/views/dms-training"},
   {scroll = "css=div.dash-cell:has(h2:has-text('Still to read'))"},
@@ -212,7 +209,7 @@ steps = [
   {at = 6, unbox = "all"},
   {at = 6, cut = [{goto = "/track"}]},
   {at = 6, box = 5, on = "The track verifies"},
-  {at = "end", wait = 1.2},
+  {at = "end", hold = 1.5},
 ]
 
 [scene.9.card]
@@ -221,7 +218,7 @@ title = "What came round by itself"
 columns = [
   {who = "person", head = "People", items = ["1 review confirmed", "1 retirement proposed", "1 retirement signed off", "1 role given"]},
   {who = "agent", head = "The agent", items = ["None in this one"]},
-  {who = "hub", head = "Schooner", items = ["Ran 3 morning checks", "Asked 1 new reader", "Chased 1 late reading", "Brought 1 review round", "Withdrew 1 reading"]},
+  {who = "hub", head = "Nova", items = ["Ran 3 morning checks", "Asked 1 new reader", "Chased 1 late reading", "Brought 1 review round", "Withdrew 1 reading"]},
 ]
 line = "Nothing was left to memory."
 reveal = [2, 5, 6]

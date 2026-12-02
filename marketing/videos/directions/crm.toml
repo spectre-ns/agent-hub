@@ -109,7 +109,7 @@ steps = [
   {at = 6, after = true, box = 4, on = "css=dialog[open] button.primary"},
   {at = 7, click = "css=dialog[open] button.primary", nav = true},
   {at = 7, stage = "Contacted"},
-  {at = 7, lower = "Demonstration. No email leaves Schooner."},
+  {at = 7, lower = "Demonstration. No email leaves Nova."},
   {at = 8, box = 5, on = "css=details.ra-fold"},
   {at = 9, point = "Email the reply"},
   {at = 10, point = "waiting to be sent"},
@@ -210,7 +210,7 @@ title = "From a first question to a client"
 columns = [
   {who = "person", head = "People", items = ["1 question", "4 decisions", "1 signature"]},
   {who = "agent", head = "The agent", items = ["1 enquiry read", "1 reply drafted"]},
-  {who = "hub", head = "Schooner", items = ["Filed the enquiry", "Routed 6 steps", "Checked consent on 1 email", "Opened the client and its engagement"]},
+  {who = "hub", head = "Nova", items = ["Filed the enquiry", "Routed 6 steps", "Checked consent on 1 email", "Opened the client and its engagement"]},
 ]
 line = "Nothing was typed twice."
 reveal = [2, 5, 6]

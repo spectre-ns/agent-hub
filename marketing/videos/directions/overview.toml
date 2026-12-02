@@ -262,7 +262,7 @@ title = "One complaint, start to finish"
 columns = [
   {who = "person", head = "People", items = ["1 investigation", "4 decisions", "6 signatures"]},
   {who = "agent", head = "The agent", items = ["1 reading", "2 drafts"]},
-  {who = "hub", head = "Schooner", items = ["Routed 11 steps", "Set 11 deadlines", "Opened 3 records", "Wrote the audit trail"]},
+  {who = "hub", head = "Nova", items = ["Routed 11 steps", "Set 11 deadlines", "Opened 3 records", "Wrote the audit trail"]},
 ]
 line = "Nobody chased anything."
 reveal = [2, 3, 4]

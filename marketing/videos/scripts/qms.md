@@ -4,7 +4,7 @@
 - length: 350 s (narration at about 150 words a minute)
 - pack: medical-device
 - audience: quality and regulatory managers who run audits, CAPAs and management reviews by hand
-- promise: After an audit, Schooner carries the finding the rest of the way: it opens the corrective action, opens the procedure for revision, moves the CAPA on when the revision is approved, sends the effectiveness check to someone who did not do the work, and counts the management review's figures, while people investigate, decide and sign.
+- promise: After an audit, Nova carries the finding the rest of the way: it opens the corrective action, opens the procedure for revision, moves the CAPA on when the revision is approved, sends the effectiveness check to someone who did not do the work, and counts the management review's figures, while people investigate, decide and sign.
 - story: STORY.md, video 5. The walk is three workflows as one job: an internal audit (qms-audit) from Planned to Closed; the CAPA its close opens (qms-capa) from Open to Closed, with the affected procedure's revision through document control (dms-review) in a cut, because the dms video walks it; and the management review (qms-management-review) from Preparing to Approved.
 - before recording: a fresh demo install of its own, recorded on the day it is installed (the demo's review covers the period that ends that day: a CAPA closed a day later is outside it; installed from January to June it is the first half's review, and scene 14's first sentence changes). Use a state folder of its own: one that held an earlier install makes scene 17's Track page say it does not verify (UI gaps, 14). No agent acts in this walk; the demo's own agent reads its two complaints at install, so check that MR-1's figures read "now: Reportability 1" and "now: Investigation 1" before scene 14's cut, or word input 2 to match. Set the passphrases of Paul LeBlanc, Omar Haddad and Ruth Comeau, who sign on camera. Script order is recording order: the walk uses its records up (marketing/videos/out/v3/qms/walk.md is the walk, move by move). The browser's address bar stays out of frame; switching person is a cut. Three stage strips, changed at each hand-over: Planned, Fieldwork, Report, Closed; then Open, Actions, Verification, Closed; then Preparing, Approval, Approved. In a signing dialog, box the signature sentence, never the button or the passphrase box: a label sits above its box.
 
@@ -34,7 +34,7 @@
 - callouts:
   - [Automation] "Automations, written into the move" on "Write the plan into the CAPA" and "Open the affected documents for revision", the two boxes under the move "Plan agreed"
   - [Automation] "A stage that moves on by itself" on the Actions state, marked "automated"
-- narration: "Here's the same job in Schooner. Each part of it is a workflow you can read... and every move in a workflow carries its own automations, written here in plain words."
+- narration: "Here's the same job in Nova. Each part of it is a workflow you can read... and every move in a workflow carries its own automations, written here in plain words."
 - backed by:
   - `modules/qms/workflows/qms-capa.toml`: states open, actions, verification, closed; edge `plan-agreed` with its two `[[edge.do]]`, `record-plan` "Write the plan into the CAPA" and `revise-documents` "Open the affected documents for revision"; state `actions`, whose only work is a wait.
   - states hold work, edges carry automations: `docs/workflows.md` "States and edges" ("Edge automations ... run as the record moves along the edge").
@@ -46,7 +46,7 @@
 - page: a story card (map)
 - shots:
   1. Map card. Title: "After the audit". Three stages build, one as each is named, each marked as people's work: "Internal audit" (plan it, carry it out, report it: the lead auditor signs), "Corrective action" (find the cause, fix it, check it worked: someone else signs), "Management review" (prepare it, hold it: top management signs).
-  2. The line between the stages comes up as the last sentence starts: "Schooner opens each record, sends each step on, and counts the figures."
+  2. The line between the stages comes up as the last sentence starts: "Nova opens each record, sends each step on, and counts the figures."
 - callouts:
 - narration: "Three workflows, in a chain. An internal audit. The corrective action it opens. And the management review that looks back at both. There's no AI in this one: people do the work... and the workflow does the legwork in between."
 - backed by:
@@ -90,7 +90,7 @@
   - [Rule] "The lead auditor is never the auditee" on the banner's reason, "auditors do not audit their own work"
   - [Automation] "A month on the clock" on the "Due in 29d" badge
   - [Person decides] "Paul records what he found" on the Findings table: "Minor nonconformity" and "Observation"
-- narration: "Paul starts the audit. Suppose he names himself as the auditee too... Schooner refuses: auditors don't audit their own work, whoever writes the record. With Ken as the auditee, fieldwork begins, with a month on the clock. Paul writes up two findings: one nonconformity, one observation... and reports them."
+- narration: "Paul starts the audit. Suppose he names himself as the auditee too... Nova refuses: auditors don't audit their own work, whoever writes the record. With Ken as the auditee, fieldwork begins, with a month on the clock. Paul writes up two findings: one nonconformity, one observation... and reports them."
 - backed by:
   - starting it on its page: `Audit.toml` transition "Start the audit" (asks and requires `lead_auditor`, `auditee`); `qms-audit.toml` work `prepare`, `moves = ["in-progress", "cancelled"]`.
   - the refusal: `Audit.toml` `[[check]]` (`must = "record.lead_auditor != record.auditee"`, "the lead auditor is not the auditee: auditors do not audit their own work"); it holds whoever writes: `practicehub/hub.py` `Hub._check_record` (a type's checks are kept by every write).
@@ -111,9 +111,9 @@
   5. Hold on "Plan the next audit of the same scope: ✓ done" and the record under it: "Internal audit: Production and final test", Planned.
 - callouts:
   - [Person decides] "The lead auditor signs the report" on the signature sentence, "I report the findings of this audit"
-  - [Automation] "Schooner opened the corrective action" on "Open a CAPA for each nonconformity found" and the CAPA under it
+  - [Automation] "Nova opened the corrective action" on "Open a CAPA for each nonconformity found" and the CAPA under it
   - [Automation] "And planned next year's audit" on "Plan the next audit of the same scope" and the audit under it
-- narration: "The report is Paul's to sign: he led the audit, and the auditee never signs it. Now watch what his signature sets off. Schooner opens a corrective action for the nonconformity... and none for the observation. And it plans next year's audit of the same line. Nobody copied a finding into a tracker."
+- narration: "The report is Paul's to sign: he led the audit, and the auditee never signs it. Now watch what his signature sets off. Nova opens a corrective action for the nonconformity... and none for the observation. And it plans next year's audit of the same line. Nobody retyped a finding into a tracker."
 - backed by:
   - Paul's to sign: `qms-audit.toml` work `report` "Sign the audit report" (gate, role internal-auditor, `assign_to = "{{record.lead_auditor}}"`, `signer = "person"`, meaning "I report the findings of this audit", `due = "14d"`, `escalate_to = "quality-manager"`).
   - never the auditee: the same work's `not_by = ["record.auditee"]` (`practicehub/hub.py` `Hub.not_by_refusal`; `practicehub/engine.py` `Engine.eligibility`).
@@ -134,50 +134,50 @@
 
 ## Scene 8: Open: already in quality's list
 
-- sign in as: ines (Ines Doucet, Quality engineer): the switch from Paul is a cut
+- sign in as: kayla (Kayla Doucet, Quality engineer): the switch from Paul is a cut
 - page: Your work (/), then CAPA-2 "Corrective action: AUD-3 finding 1: Production and final test": Edit, then Do it > "Done…"
 - shots:
-  1. The stage strip changes to the CAPA's: Open, Actions, Verification, Closed. Open lights. Ines's Your work, Ready for you: the row CAPA-2, "Corrective action: AUD-3 finding 1: Production and final test", "Due in 4d", "Waiting for Quality manager".
+  1. The stage strip changes to the CAPA's: Open, Actions, Verification, Closed. Open lights. Kayla's Your work, Ready for you: the row CAPA-2, "Corrective action: AUD-3 finding 1: Production and final test", "Due in 4d", "Waiting for Quality manager".
   2. She opens it. CAPA-2: Open, at "Investigate the root cause and plan the action". Details: the Problem, "Two of the five production records sampled do not name the torque driver used to close the housing (WI-210, step 2). (minor nonconformity against 7.6, found by internal audit AUD-3)", and "Raised from: Internal audit: Production and final test". At the right: "Started by “Report and close” on Internal audit: Production and final test".
   3. She clicks Edit, picks herself as Owner, clicks "WI-210 SpiroLite SL-100: assembly procedure" under "Document affected", and saves. Fast: two clicks and Save.
   4. She clicks "Done…": the dialog asks Root cause and Action plan. Typed at speed: "WI-210 gives the torque for the housing screws, but does not ask for the driver to be recorded." and "Revise WI-210: step 2 records the torque driver's asset tag on the production record." She clicks Done.
 - callouts:
   - [Automation] "Already in quality's list, with its deadline" on the CAPA-2 row: "Waiting for Quality manager", "Due in 4d"
-  - [Automation] "Written by Schooner, from the finding" on the Problem row and "Raised from"
-  - [Person decides] "Ines finds the cause, plans the fix" on the dialog's "Root cause" and "Action plan"
-- narration: "It's already in quality's list, with a deadline on it. Schooner wrote the problem from Paul's finding, and tied it back to his audit. Ines [ee-NESS], in quality, takes it. She names the procedure the fix will change... then records the root cause, and her plan: revise that procedure."
+  - [Automation] "Written by Nova, from the finding" on the Problem row and "Raised from"
+  - [Person decides] "Kayla finds the cause, plans the fix" on the dialog's "Root cause" and "Action plan"
+- narration: "It's already in quality's list, with a deadline on it. Nova wrote the problem from Paul's finding, and tied it back to his audit. Kayla, in quality, takes it. She names the procedure the fix will change... then records the root cause, and her plan: revise that procedure."
 - backed by:
   - in quality's list, with a deadline: `modules/qms/types/CAPA.toml` `workflow = { id = "qms-capa", ... }` (making a CAPA starts it); `qms-capa.toml` work `investigate` "Investigate the root cause and plan the action" (role quality-manager, `due = "5d"`, `escalate_to = "quality-manager"`). It goes to the role, not a named person: the audit's close asks nobody who investigates. The badge reads "Due in 4d" (`_urgency` counts whole days).
   - written from the finding, tied to the audit: `qms-audit.toml` `open-capas` data (`title = "{{record.meta.key}} finding {{each.number}}: {{record.title}}"`, `problem = "{{each.finding}} ({{each.grade}} nonconformity against {{each.clause}}, found by internal audit {{record.meta.key}})"`, `source = "{{run.record}}"`); `CAPA.toml` field `source`, label "Raised from".
-  - Ines takes it: she holds quality-manager (`pack.toml` member ines).
+  - Kayla takes it: she holds quality-manager (`pack.toml` member kayla).
   - the procedure it will change: `CAPA.toml` field `documents` ("Document affected", a reference to a controlled document).
   - the root cause and the plan: the work's fields `root_cause` and `plan`, both required; edge `plan-agreed`.
-  - seen on the scratch hub (walk.md, moves 7 to 9): the row in Ines's and Omar's Ready for you; the Problem as quoted; the dialog's two fields.
+  - seen on the scratch hub (walk.md, moves 7 to 9): the row in Kayla's and Omar's Ready for you; the Problem as quoted; the dialog's two fields.
 
 ## Scene 9: Actions: the hub opens the procedure, and the CAPA waits
 
-- sign in as: ines (Ines Doucet, Quality engineer)
+- sign in as: kayla (Kayla Doucet, Quality engineer)
 - page: CAPA-2 (/CAPA-2), at Actions
 - shots:
-  1. The stage strip lights Actions. CAPA-2: Actions, at "Wait until every affected document is approved". The block "After “Plan agreed”", Ines Doucet, "2 automations ran": "Write the plan into the CAPA: ✓ done", "Open the affected documents for revision: ✓ done".
+  1. The stage strip lights Actions. CAPA-2: Actions, at "Wait until every affected document is approved". The block "After “Plan agreed”", Kayla Doucet, "2 automations ran": "Write the plan into the CAPA: ✓ done", "Open the affected documents for revision: ✓ done".
   2. Hold on the line above the block: "WI-210 SpiroLite SL-100: assembly procedure", Draft, "Write the revision and send it for review with Document author, due" and its date, two weeks on.
   3. Hold on the status line: Actions, at "Wait until every affected document is approved". No person's name is on it.
   4. A cut, off camera, in document control's own workflow: on the document she clicks Edit, rewrites step 2 ("Close the housing; torque the four screws to 0.4 N m. Write the torque driver's asset tag on the production record."), says what changed ("Step 2 records the torque driver's asset tag (CAPA-2)."), saves, clicks "Send for review…" and picks Omar Haddad, the only choice, for "Approve the document for use". The camera never shows the document's page while it is a draft (UI gaps, 2). Back on CAPA-2, the same line now reads: In review, "Approve the document for use with Omar Haddad, due" and its date.
 - callouts:
   - [Automation] "Two automations ran on that move" on the "After “Plan agreed”" block
-  - [Automation] "Schooner opened the procedure for revision" on the line "WI-210 SpiroLite SL-100: assembly procedure", Draft
+  - [Automation] "Nova opened the procedure for revision" on the line "WI-210 SpiroLite SL-100: assembly procedure", Draft
   - [Automation] "The CAPA waits by itself" on the status "Wait until every affected document is approved"
-- narration: "Agreeing the plan set off two automations. Schooner wrote the plan into the CAPA... and opened the procedure for revision. Document control's own workflow carries the rewrite: it's in the authors' list, with two weeks on it. The CAPA just waits. Ines rewrites step two... and sends it to be approved."
+- narration: "Agreeing the plan set off two automations. Nova wrote the plan into the CAPA... and opened the procedure for revision. Document control's own workflow carries the rewrite: it's in the authors' list, with two weeks on it. The CAPA just waits. Kayla rewrites step two... and sends it to be approved."
 - backed by:
   - two automations on the move: `qms-capa.toml` edge `plan-agreed`: `record-plan` "Write the plan into the CAPA" (the root cause, the plan, and a line under "Actions taken"), `revise-documents` "Open the affected documents for revision" (`for_each = "{{record.documents}}"`, `where = "each_record.status == 'approved'"`, the document's status set to draft).
-  - document control carries the rewrite: `modules/dms/workflows/dms-review.toml` edge `revised` ("Number the new revision": revision 3 becomes 4, and the next run walks it), work `revise` "Write the revision and send it for review" (role document-author, `assign_to = "{{record.owner}}"`, `due = "14d"`, `escalate_to = "document-controller"`). WI-210's owner, Omar, is not a document author, so it is the authors' (`Engine._route`: the named member only when they hold the step's role); Ines is one (`pack.toml` member ines).
+  - document control carries the rewrite: `modules/dms/workflows/dms-review.toml` edge `revised` ("Number the new revision": revision 3 becomes 4, and the next run walks it), work `revise` "Write the revision and send it for review" (role document-author, `assign_to = "{{record.owner}}"`, `due = "14d"`, `escalate_to = "document-controller"`). WI-210's owner, Omar, is not a document author, so it is the authors' (`Engine._route`: the named member only when they hold the step's role); Kayla is one (`pack.toml` member kayla).
   - the CAPA waits by itself: state `actions`, work `documents-approved` "Wait until every affected document is approved" (`kind = "wait"`, `for_each = "{{record.documents}}"`, `until = "each_record.status == 'approved' or each_record.status == 'obsolete'"`); its page lists each document with where it is and who holds it (`practicehub/web/record_work.py` `record_work`); the document controller gets a notice of what it waits for (the wait's `role`).
   - sending it to be approved: `dms-review.toml` work `revise`, `moves = ["in-review", "retiring"]`; the required "Who does “Approve the document for use”" choice (`docs/workflows.md` "Work goes to a person, chosen where it is set going"; `practicehub/web/server.py` `_assign_fields`); Omar is the only document controller (`pack.toml`).
   - seen on the scratch hub (walk.md, moves 9 to 12): the block; the line reading Draft "with Document author", then In review "with Omar Haddad".
 
 ## Scene 10: The revision is approved
 
-- sign in as: omar (Omar Haddad, Regulatory and quality manager): the switch from Ines is a cut
+- sign in as: omar (Omar Haddad, Regulatory and quality manager): the switch from Kayla is a cut
 - page: Your work (/), then DOC-2 "WI-210 SpiroLite SL-100: assembly procedure" > Decide > "Approve…"; then CAPA-2
 - shots:
   1. The stage strip stays on Actions: the CAPA is still waiting. Omar's Your work, Ready for you: the row DOC-2, "Control a document: WI-210 SpiroLite SL-100: assembly procedure", "Due in 2d", "Omar Haddad given, not yet taken".
@@ -189,7 +189,7 @@
   - [Automation] "In his list, by name" on the DOC-2 row: "Omar Haddad given, not yet taken"
   - [Person decides] "A document controller who didn't write it" on the signature sentence, "I approve this document for use"
   - [Automation] "Published, and production asked to read it" on the "After “Approve”" block
-- narration: "Approving it falls to Omar: he controls documents, and he didn't write this revision. He signs... and Schooner asks the production team to read the new one. That's document control's story, with a video of its own. Now look at the corrective action."
+- narration: "Approving it falls to Omar: he controls documents, and he didn't write this revision. He signs... and Nova asks the production team to read the new one. That's document control's story, with a video of its own. Now look at the corrective action."
 - backed by:
   - Omar approves, and didn't write it: `dms-review.toml` work `approve` "Approve the document for use" (gate, role document-controller, `signer = "person"`, `not_by = ["record.editors"]`, meaning "I approve this document for use", `due = "3d"`); given to him by name by the choice in scene 9's cut. The badge reads "Due in 2d".
   - in force, production asked to read it: edge `approve`: `publish` "Publish the approved document" (effective today, review a year on), `ask-trainees` "Ask whoever must read it" (`modules/dms/pack.py` `act_ask_trainees`); WI-210 names Production as who must read it (`packs/medical-device/pack.py` `READERS`). Seen: TRN-3, "WI-210 … revision 4: Ken Boudreau", in Ken's list.
@@ -198,24 +198,24 @@
 
 ## Scene 11: Verification: it moved on by itself
 
-- sign in as: omar (Omar Haddad, Regulatory and quality manager), then ines (Ines Doucet, Quality engineer): the switch is a cut
-- page: CAPA-2 (/CAPA-2), at Verification, and its History tab; then the same page as Ines
+- sign in as: omar (Omar Haddad, Regulatory and quality manager), then kayla (Kayla Doucet, Quality engineer): the switch is a cut
+- page: CAPA-2 (/CAPA-2), at Verification, and its History tab; then the same page as Kayla
 - shots:
   1. The stage strip lights Verification. CAPA-2: Verification, at "Did the action work?", "Waiting for Quality manager", "Due in 29d".
   2. He clicks History and scrolls to the stages. Under Actions: "Wait until every affected document is approved", over; then the move "Ready for verification → Verification" with "Move to Verification: ✓ done". The Verification stage carries the automation mark. No person's name is on either line.
-  3. Cut to Ines, on the same CAPA. She opens "What you may not do here, and why": "Effective: you did 'Investigate the root cause and plan the action': whoever did it does not also do this", and the same for "Not effective".
+  3. Cut to Kayla, on the same CAPA. She opens "What you may not do here, and why": "Effective: you did 'Investigate the root cause and plan the action': whoever did it does not also do this", and the same for "Not effective".
 - callouts:
   - [Automation] "Moved on by itself" on the History's "Ready for verification" move and "Move to Verification: ✓ done"
-  - [Rule] "Never checked by whoever investigated" on Ines's line "Effective: you did 'Investigate the root cause and plan the action'"
-- narration: "It moved on... by itself. It was waiting for that approval, so the same save that approved the document sent it on to verification. Did the action work? That question goes to quality... but not to Ines. She investigated, so Schooner won't take her answer."
+  - [Rule] "Never checked by whoever investigated" on Kayla's line "Effective: you did 'Investigate the root cause and plan the action'"
+- narration: "It moved on... by itself. It was waiting for that approval, so the same save that approved the document sent it on to verification. Did the action work? That question goes to quality... but not to Kayla. She investigated, so Nova won't take her answer."
 - backed by:
   - moved by itself, in the same save: a wait's `until` is checked whenever a record changes (`docs/workflows.md` "wait"); `practicehub/engine.py` `Engine.on_record` calls `recheck_waits` for the record that changed, inside the write that changed it; `qms-capa.toml` edge `ready` "Ready for verification". Seen on the scratch hub's track (walk.md, "When the CAPA moved"): Omar's signature, the document's move to Approved and the CAPA's move to Verification are in the same second, each event caused by the one before, with no clock tick between.
   - the question goes to quality: work `verify` "Did the action work?" (gate, role quality-manager, `due = "30d"`, `escalate_to = "quality-manager"`).
-  - not to Ines: `not_by = ["investigate", "act"]` (whoever investigated or acted, in this pass or an earlier one); `Engine.eligibility`; the page's "What you may not do here, and why" (`Hub.not_by_refusal`). Seen: in Ines's Your work the CAPA is under "Work in your roles that you cannot take", "Not for you: whoever did 'Investigate the root cause and plan the action' does not also do this".
+  - not to Kayla: `not_by = ["investigate", "act"]` (whoever investigated or acted, in this pass or an earlier one); `Engine.eligibility`; the page's "What you may not do here, and why" (`Hub.not_by_refusal`). Seen: in Kayla's Your work the CAPA is under "Work in your roles that you cannot take", "Not for you: whoever did 'Investigate the root cause and plan the action' does not also do this".
 
 ## Scene 12: Closed: signed by someone who didn't do the work
 
-- sign in as: omar (Omar Haddad, Regulatory and quality manager): the switch from Ines is a cut
+- sign in as: omar (Omar Haddad, Regulatory and quality manager): the switch from Kayla is a cut
 - page: CAPA-2 (/CAPA-2) > Decide > "Effective…"
 - shots:
   1. As Omar: CAPA-2, Verification, "Due in 29d". Under Decide: "Effective…" and "Not effective…". He clicks "Effective…".
@@ -226,7 +226,7 @@
   - [Person decides] "Omar didn't investigate: he signs" on the signature sentence, "I have checked this action and found it effective"
 - narration: "So it comes to Omar. He has a month to see whether the fix holds. For this walk-through, he checks it today. He signs that the action was effective... and the CAPA closes. Nobody forwarded anything."
 - backed by:
-  - it comes to Omar: he and Ines are the two quality managers (`pack.toml` members), and she is kept off it (scene 11).
+  - it comes to Omar: he and Kayla are the two quality managers (`pack.toml` members), and she is kept off it (scene 11).
   - a month: work `verify`, `due = "30d"`; late, quality managers are told (`escalate_to`; `practicehub/engine.py` `Engine._tick`).
   - he checks it today: the walk does every step on one day, and says so; the CAPA's History shows each stage's real length (scene 17).
   - he signs that it was effective: `signer = "person"`, meaning "I have checked this action and found it effective"; edge `effective` to closed; `_sign_prompt`, `_confirm_signer`.
@@ -251,14 +251,14 @@
   1. The stage strip changes to the review's: Preparing, Approval, Approved. Preparing lights. MR-1: Preparing, at "Prepare the management review". The block "After “Preparing”": "Count the quality records for the period: ✓ done", "Lay out the inputs every review covers: ✓ done".
   2. Details, "Inputs reviewed": twelve rows, from "Feedback" to "New or revised regulatory requirements", each "What it showed" still a dash. Lower third, while they are on screen: "You validate it for your own use."
   3. Scroll to "Figures for the period": eighteen rows. Hold on the corrective action rows; "corrective actions closed in the period" reads 0.
-  4. A cut: he clicks Edit, writes what each of the twelve inputs showed and one row under "Outputs and decisions" ("Check the next three lots' production records for the driver's asset tag", Improvement of the quality system or its processes, Ines Doucet, due in two months), and saves. The page shows the twelve rows written.
+  4. A cut: he clicks Edit, writes what each of the twelve inputs showed and one row under "Outputs and decisions" ("Check the next three lots' production records for the driver's asset tag", Improvement of the quality system or its processes, Kayla Doucet, due in two months), and saves. The page shows the twelve rows written.
 - callouts:
-  - [Automation] "Done by Schooner when it started" on the "After “Preparing”" block
+  - [Automation] "Done by Nova when it started" on the "After “Preparing”" block
   - [Automation] "Every input ISO 13485 lists" on the "Inputs reviewed" rows, "Feedback" to "New or revised regulatory requirements"
-  - [Automation] "Counted by Schooner, never typed" on the "Figures for the period" table
-- narration: "This is the review for the second half of the year. When it started, Schooner did two things by itself. It laid out the twelve inputs ISO 13485 [I-S-O thirteen four eighty-five] lists... and it counted the period's figures: corrective actions, audits, complaints, reports to regulators. Omar writes in what each one showed, and what was decided."
+  - [Automation] "Counted by Nova, never typed" on the "Figures for the period" table
+- narration: "This is the review for the second half of the year. When it started, Nova did two things by itself. It laid out the twelve inputs ISO 13485 [I-S-O thirteen four eighty-five] lists... and it counted the period's figures: corrective actions, audits, complaints, reports to regulators. Omar writes in what each one showed, and what was decided."
 - backed by:
-  - the review: `packs/medical-device/pack.py` `_audit_and_review` (created by Omar at install: "Management review, <year> second half", from 1 July to the install day, attendees Ruth, Omar and Ines).
+  - the review: `packs/medical-device/pack.py` `_audit_and_review` (created by Omar at install: "Management review, <year> second half", from 1 July to the install day, attendees Ruth, Omar and Kayla).
   - two things by itself when it started: `qms-management-review.toml` `[[start.do]]` `count` "Count the quality records for the period" (action `qms.review-figures`) and `inputs` "Lay out the inputs every review covers" (`qms.review-inputs`); `modules/qms/pack.py` `act_review_figures`, `act_review_inputs`.
   - the twelve inputs ISO 13485 lists: `packs/medical-device/pack.toml` `[practice.qms]` `review_inputs_required` ("The inputs every management review covers (ISO 13485 5.6.2 a) to l))").
   - the figures: `_capa_rows` (opened, opened from an internal audit, closed, open at the end, for corrective and preventive actions), `_audit_rows` (planned, closed, findings by grade), `_other_rows` with `[[practice.qms.review_figures]]` (complaints received, by where each stands; adverse event reports filed). Counted, never typed: `ManagementReview.toml` field `figures`, `by = "workflow"` (`tests/test_qms.py`: "the figures are counted, never typed").
@@ -271,7 +271,7 @@
 - sign in as: omar (Omar Haddad, Regulatory and quality manager)
 - page: MR-1 (/MR-1) > "Record as held…"
 - shots:
-  1. He clicks "Record as held…": the dialog, from Preparing to Approval. Held on: he types today's date. Attendees: Ines Doucet, Omar Haddad and Ruth Comeau are already picked.
+  1. He clicks "Record as held…": the dialog, from Preparing to Approval. Held on: he types today's date. Attendees: Kayla Doucet, Omar Haddad and Ruth Comeau are already picked.
   2. A quick scroll of the dialog, past its inputs table, to its foot (UI gaps, 3): "Who does “Approve the outputs of the management review”". He picks Ruth Comeau, the only choice. Under it: "It goes to this person, not to everyone who holds Top management." He clicks "Record as held".
   3. The stage strip lights Approval. MR-1: Approval, at "Approve the outputs of the management review", "Ruth Comeau given, not yet taken", "Due in 13d". The block "After “Held”": "Count the quality records for the period again: ✓ done".
   4. Scroll to "Figures for the period". Hold on "corrective actions closed in the period": 1. Around it: "corrective actions opened in the period" 2; "internal audits closed in the period" 2.
@@ -279,7 +279,7 @@
   - [Rule] "Only top management may approve" on "Who does “Approve the outputs of the management review”"
   - [Automation] "Counted again, as it was held" on "Count the quality records for the period again: ✓ done"
   - [Automation] "The CAPA you just watched close" on the row "corrective actions closed in the period", 1
-- narration: "He records the review as held, and picks who approves it. Ruth is the only choice: only top management may. Schooner counts again... so the figures are the ones the meeting saw. Look at this line. Corrective actions closed in the period... one. That's the CAPA you just watched close. Nobody typed that number."
+- narration: "He records the review as held, and picks who approves it. Ruth is the only choice: only top management may. Nova counts again... so the figures are the ones the meeting saw. Look at this line. Corrective actions closed in the period... one. That's the CAPA you just watched close. Nobody typed that number."
 - backed by:
   - recorded as held: `modules/qms/types/ManagementReview.toml` transition "Record as held" (asks `held_on`, `attendees`; requires `held_on`, `attendees`, `inputs`, `outputs`; its check `qms.review-inputs`: every input the practice requires says what it showed, `modules/qms/pack.py` `check_review_inputs`).
   - Ruth is the only choice: work `approve` "Approve the outputs of the management review" (gate, role top-management, `signer = "person"`); Ruth alone holds top-management (`pack.toml` member ruth); the required "Who does …" choice offers the active people who hold the role (`docs/workflows.md`; `_assign_fields`).
@@ -334,10 +334,10 @@
   1. Recap card. Title: "From a finding to a signed review". Three columns build in turn, one as each is named. People: "9 steps of work", "4 signatures". Agents: "None in this one". The hub: "Opened 3 records", "Sent 10 steps to their people", "Set 8 deadlines", "Counted 18 figures", "Wrote the audit trail".
   2. The line under them, as the last sentence starts: "Nobody chased anything."
 - callouts:
-- narration: "So, who did what? Four people did the work that was theirs, and signed for it four times. No agent, this time. Schooner did the rest: it opened the records, sent on every step, set the deadlines, counted the figures... and wrote it all down. Nobody chased anything."
+- narration: "So, who did what? Four people did the work that was theirs, and signed for it four times. No agent, this time. Nova did the rest: it opened the records, sent on every step, set the deadlines, counted the figures... and wrote it all down. Nobody chased anything."
 - backed by:
   - every number is counted from the walk's own track by `marketing/videos/out/v3/qms/counts.py`, over the events about AUD-3, CAPA-2, AUD-4, DOC-2, TRN-3 and MR-1 from the audit's creation to the review's approval (walk.md, "Counts"; the recording counts its own walk the same way).
-  - people: 4 who acted (Omar, Paul, Ines, Ruth); 9 steps of work finished (`item.completed`, `gate.decided`, and a person's move that does its open step); 4 signatures (events that carry one: Paul's report, Omar's document approval, Omar's "effective", Ruth's approval).
+  - people: 4 who acted (Omar, Paul, Kayla, Ruth); 9 steps of work finished (`item.completed`, `gate.decided`, and a person's move that does its open step); 4 signatures (events that carry one: Paul's report, Omar's document approval, Omar's "effective", Ruth's approval).
   - agents: no event by an agent.
   - the hub: 3 records opened (`record.created` by a workflow: CAPA-2, AUD-4, and TRN-3, the reading asked of production); 10 steps put in a list (`step.activated`), 6 of them to a named person; 8 deadlines (7 steps with a due time, and the reading's due date); 18 figures on the review (counted when it started, at install, and again when held); the audit trail (125 events about those records).
   - the automations are the `[[edge.do]]` and `[[start.do]]` entries of `qms-audit.toml`, `qms-capa.toml`, `qms-management-review.toml` and `dms-review.toml`: part of each workflow's own definition (`docs/workflows.md`).
@@ -347,20 +347,20 @@
 - sign in as: none (end card)
 - page: a story card (close)
 - shots:
-  1. End card: "Schooner" / "Agents prepare. People decide. Schooner does the rest." Under it: [CTA line: owner supplies; blank until then]
+  1. End card: "Nova" / "Agents prepare. People decide. Nova does the rest." Under it: [CTA line: owner supplies; blank until then]
 - callouts:
-- narration: "Schooner. Agents prepare. People decide... Schooner does the rest."
+- narration: "Nova. Agents prepare. People decide... Nova does the rest."
 - backed by: the series' close; no new claim.
 
 ## UI gaps
 
 - 1. A signing dialog's "What follows" lists "No longer returned" first, on an audit and on a review that were never returned: Paul's "Report and close" (above "Open a CAPA for each nonconformity found") and Ruth's "Approve" (above "Move to Approved"). The automation then changes nothing, so the page's "After" block lists one fewer than the dialog promised. The dialog cannot be cropped while a passphrase is typed: scenes 6 and 16 show it and box only the signature sentence. To fix before recording: `clear-return` on `qms-audit.toml` edge `close` and `qms-management-review.toml` edge `approve` (`Engine.outcome_follows` lists every automation of the edge).
-- 2. A document a CAPA opens for revision credits the move to the wrong person. DOC-2's page, as a draft, reads "After “Signed as read”", Ken Boudreau, the install's time, "Find their training record for the revision they signed: ✓ done", then "Then, “Revise”", "Number the new revision: ✓ done": Ken's reading signature from the demo, not Ines's "Plan agreed" on CAPA-2. (A document nobody signed reads "After “Taken under control”", automation.) Scene 9 shows the hand-over from the CAPA's own page and keeps the draft's page off camera; scene 10 opens the document once it is in review, where the block is gone.
-- 3. The "Record as held" dialog repeats the whole "Inputs reviewed" and "Outputs and decisions" tables in a 720-pixel dialog: each "What it showed" is cut off ("Two complaints, both from clin"), the output row too ("Check the next tl", "Ines Douc"), and 1,400 pixels of form sit in an 880-pixel box. Scene 15 holds on its top (Held on, Attendees) and scrolls past the inputs to its foot ("Who does …"), where the output row's cut-off cells are still in frame above the choice. The dialog also shows "Loading…" for about a second as it opens.
+- 2. A document a CAPA opens for revision credits the move to the wrong person. DOC-2's page, as a draft, reads "After “Signed as read”", Ken Boudreau, the install's time, "Find their training record for the revision they signed: ✓ done", then "Then, “Revise”", "Number the new revision: ✓ done": Ken's reading signature from the demo, not Kayla's "Plan agreed" on CAPA-2. (A document nobody signed reads "After “Taken under control”", automation.) Scene 9 shows the hand-over from the CAPA's own page and keeps the draft's page off camera; scene 10 opens the document once it is in review, where the block is gone.
+- 3. The "Record as held" dialog repeats the whole "Inputs reviewed" and "Outputs and decisions" tables in a 720-pixel dialog: each "What it showed" is cut off ("Two complaints, both from clin"), the output row too ("Check the next tl", "Kayla Douc"), and 1,400 pixels of form sit in an 880-pixel box. Scene 15 holds on its top (Held on, Attendees) and scrolls past the inputs to its foot ("Who does …"), where the output row's cut-off cells are still in frame above the choice. The dialog also shows "Loading…" for about a second as it opens.
 - 4. "Held on" starts empty in that dialog (no default of today): scene 15 types the date.
 - 5. Due badges count whole days left: a 30-day deadline reads "Due in 29d" the moment it is set, 14 days "Due in 13d", 5 days "Due in 4d", 3 days "Due in 2d". The narration says "a month" and "two weeks", and gives no number where the badge would contradict it.
 - 6. Two steps go to a role's list, not to a named person: the CAPA's investigation (the audit's "Report and close" dialog has no "Who does …" choice for it) and its verification (it arrives by a wait, with nobody to ask). The page reads "Waiting for Quality manager". The narration says "quality's list".
-- 7. WI-210's revision goes to "Document author", not to a person: its owner is Omar, who is not a document author (six of the demo's seven documents are his). The narration says "the authors' list"; Ines takes it in the cut.
+- 7. WI-210's revision goes to "Document author", not to a person: its owner is Omar, who is not a document author (six of the demo's seven documents are his). The narration says "the authors' list"; Kayla takes it in the cut.
 - 8. The investigation's dialog asks only "Root cause" and "Action plan". The affected document is named beforehand in a plain Edit, and the CAPA locks when the plan is agreed: named late, no document is opened and the CAPA goes straight to Verification. Scene 8 shows the Edit, then "Done…".
 - 9. The Signatures and History tabs repeat the record's Details above their own content: on MR-1 the signature row is two screens down. Scenes 11, 16 and 17 scroll to it.
 - 10. A CAPA's page never says it moved on by itself: at Verification its block is still "After “Plan agreed”", and once closed it has no block at all (the close's one automation changed nothing). Scene 11 shows the move in the History tab.

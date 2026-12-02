@@ -1,12 +1,12 @@
 # The company wiki: a page you can trust
 
 - slug: wiki
-- length: 249 s (the clean rehearsal of 2026-11-30: 243 s planned, 248.6 s on screen; narration at about 150 words a minute)
+- length: 151 s (tools/sentences.py, the voice at pace 1.5, scenes back to back; scene 8's end hold adds 2 s, scene 3's hold on the mention list 1 s; Part A's rehearsal before the voice led was 249 s)
 - pack: ironbound
 - audience: operations and quality leads at a small maker who keep their how-tos in a wiki and never know whether a page is still right
-- promise: a wiki page in Schooner says when it was last checked and who signed for it: anyone can write on it and an agent answers from it, and when it falls behind, a workflow gives its check to a named owner with a due date, while people only decide and sign.
+- promise: a wiki page in Nova says when it was last checked and who signed for it: anyone can write on it and an agent answers from it, and when it falls behind, a workflow gives its check to a named owner with a due date, while people only decide and sign.
 - story: STORY.md, video 7, its first half. The walk is one wiki page, Line clearance (WIKI-5), through its check (wiki-check), from Needs a check to Published. Its second half, the same page made a controlled procedure, is scripts/wiki-sop.md.
-- before recording: a fresh ironbound demo of its own (`init --pack ironbound --demo`). Set every person's passphrase: Omar Haddad signs in scene 7. The wiki agent answers on the real model, in scene 4's preparation, off camera; the page is loaded again for it, because the reply does not arrive on an open page by itself. The pack file in scene 10 is a card over the page for now (an inset picture of the file once the pipeline has one). The browser's address bar stays out of frame; switching person is a cut. The stage strip: Needs a check, Published.
+- before recording: a fresh ironbound demo of its own (`init --pack ironbound --demo`). Set every person's passphrase: Omar Haddad signs in scene 7. The wiki agent answers on the real model, in scene 4's preparation, off camera; the page is loaded again for it, because the reply does not arrive on an open page by itself. The pack file in scene 10 is an inset of the repository's file (no fetch, nothing signed). No tick is needed. The browser's address bar stays out of frame; switching person is a cut. The stage strip: Needs a check, Published.
 
 ## Scene 1: The problem
 
@@ -33,7 +33,7 @@
   5. Back at the top, it rests on "Flag as out of date…". The stage strip comes up across the top, nothing lit: Needs a check, Published.
   6. It rests on the page's Owner, Omar Haddad.
 - callouts:
-- narration: "Here's a wiki that lives inside Schooner. Anyone can write on a page. An agent answers questions from it. And when a page falls behind, a workflow gets it checked... by a named person, who signs."
+- narration: "Here's a wiki that lives inside Nova. Anyone can write on a page. An agent answers questions from it. And when a page falls behind, a workflow gets it checked... by a named person, who signs."
 - backed by:
   - a wiki inside the hub: packs/ironbound/pack.toml (`modules = ["wiki", "wiki-sop"]`); modules/wiki/views/wiki-home.toml ("Spaces and pages", "Pages waiting for a check")
   - anyone can write on a page: packs/medical-device/pack.py `_wiki()` (every active person is given wiki-editor); modules/wiki/module.toml `[grants.wiki-editor]` (`write = ["wiki"]`); modules/wiki/types/WikiPage.toml (`layout = "page"`; the Page field's `live = true`)
@@ -81,7 +81,7 @@
 - shots:
   1. Top of the page. The cursor rests on step 2: "Check the flow calibrator's calibration label is in date."
   2. Ken clicks "Flag as out of date…" (beside Archive). The dialog: "Line clearance: from PUBLISHED to NEEDS A CHECK." Under it, "Who does “Check the page is current” (Check a wiki page)": the list offers Omar Haddad and Ruth Comeau; he chooses Omar Haddad. "It goes to this person, not to everyone who holds Wiki owner."
-  3. He clicks "Flag as out of date". The page reads: WIKI-5, NEEDS A CHECK, at Check the page is current, Omar Haddad, given, not yet taken, Due in 6d. Beside the version: "a workflow moves it to Published, Archived". The stage strip lights Needs a check.
+  3. He clicks "Flag as out of date". The page reads: WIKI-5, NEEDS A CHECK, at Check the page is current, Omar Haddad, given, not yet taken, Due in 7d. Beside the version: "a workflow moves it to Published, Archived". The stage strip lights Needs a check.
 - callouts:
   - [Rule] "Work goes to a named person" on "Who does “Check the page is current”"
   - [Automation] "The check is Omar's, with a date" on the page's status line, "given, not yet taken" (its label below the line, clear of the strip)
@@ -114,15 +114,15 @@
 - sign in as: omar (Omar Haddad, Regulatory and quality manager): the switch from Ken is a cut
 - page: Your work (/), then Line clearance (/WIKI-5) → "Confirm it is current…"
 - shots:
-  1. Omar's Your work, Ready for you: the row WIKI-5, "Check a wiki page", Due in 6d, "Check a wiki page: Line clearance", Wiki owner, Omar Haddad, given, not yet taken. It is the one row there given to him by name.
+  1. Omar's Your work: an Urgent band (3) at the top, then Ready for you (10); the page scrolls to the row WIKI-5, "Check the page is current", Due in 7d, "Check a wiki page: Line clearance", Wiki owner, Omar Haddad, given, not yet taken. It is the one row there given to him by name.
   2. He opens it. The page at its work: "Check the page is current". Decide: "Confirm it is current…" and "Archive…". Below, step 2 with Ken's fix. The cursor rests on "Archive…".
   3. He clicks "Confirm it is current…". The dialog: What follows: "Note when it was checked", "Move to Published". "Deciding is your electronic signature: “I have checked this page is current”, over exactly what this step shows you." He types his passphrase in "Your passphrase, to sign" and clicks "Confirm it is current: sign and decide".
   4. The page reads PUBLISHED. The block "After “Confirm it is current”", Omar Haddad, the time, "1 automation ran": "Note when it was checked: ✓ done". Above it: Last checked, today's date; version 5; 1 signature. The stage strip lights Published, both chips ticked.
 - callouts:
   - [Automation] "Already in his list, due date set" on the row "Check a wiki page: Line clearance"
   - [Person decides] "Omar checks the page, and signs" on "Deciding is your electronic signature"
-  - [Automation] "Schooner noted when it was checked" on the block "After “Confirm it is current”"
-- narration: "Nobody had to tell Omar: the check is already in his list, with its due date. He reads the page, with Ken's fix. He could archive it... it's right, so he confirms it, and signs with his passphrase. The move carries its own automation: Schooner notes the day it was checked. Now the page says it's current... and who says so."
+  - [Automation] "Nova noted when it was checked" on the block "After “Confirm it is current”"
+- narration: "Nobody had to tell Omar: the check is already in his list, with its due date. He reads the page, with Ken's fix. He could archive it... it's right, so he confirms it, and signs with his passphrase. The move carries its own automation: Nova notes the day it was checked. Now the page says it's current... and who says so."
 - backed by:
   - already in his list, with its due date: wiki-check.toml (work `check`: `role = "wiki-owner"`, `due = "7d"`), given to the person Ken picked (practicehub/engine.py `Engine._route`)
   - confirm or archive: wiki-check.toml (edges "Confirm it is current" to published and "Archive" to archived; the work's `instructions`)
@@ -133,25 +133,25 @@
 ## Scene 8: The page says so itself
 
 - sign in as: omar (Omar Haddad, Regulatory and quality manager)
-- page: Line clearance (/WIKI-5), its Signatures tab; then Views → Wiki (/views/wiki-home); then Settings → Track (/track)
+- page: Line clearance (/WIKI-5), its History tab; then Views → Wiki (/views/wiki-home); then Settings → Track (/track)
 - shots:
-  1. Omar clicks the page's Signatures tab.
-  2. The row "Last checked", today's date. Below, the signatures: Omar Haddad, “I have checked this page is current”, decided Confirm it is current in the work, the version signed, "This version", the time.
-  3. Back at the top: "Flag as out of date…", beside Archive.
-  4. The stage strip goes down. The Wiki view: every page Published; "Pages waiting for a check 0".
-  5. The track: the banner "The track verifies: … events, each chained to the one before, every signature valid."
+  1. The stage strip goes down. Omar clicks the page's History tab; it opens with the History's own strip in the middle of the frame: PUBLISHED › NEEDS A CHECK › PUBLISHED.
+  2. In one frame: the row "Last checked", today's date; under the page's steps, the History. PUBLISHED, created (the hub's mark: the demo made the page). "Flag as out of date → NEEDS A CHECK", by hand, Ken Boudreau. Under NEEDS A CHECK: "“Check a wiki page” began", Ken Boudreau; "Changed Page: Edited by Ken Boudreau"; Omar Haddad, "Check the page is current", decided: “Confirm it is current”, signed; "Changed Last checked". Then "Confirm it is current → PUBLISHED", Omar Haddad, with "Note when it was checked: ✓ done" and "Move to Published: ✓ done"; PUBLISHED, where it is now.
+  3. The Wiki view: every page Published; "Pages waiting for a check 0".
+  4. After the last sentence, the track: the banner "The track verifies: … events, each chained to the one before, every signature valid."
 - callouts:
   - [Automation] "Checked today: the date the check wrote" on the row "Last checked"
-  - [Person decides] "Signed by Omar, on the page" on the signature, "I have checked this page is current"
-  - [Rule] "Any wiki editor can flag it" on "Flag as out of date…"
+  - [Person decides] "Signed by Omar, on the page" on the History's row "Check the page is current … signed"
+  - [Rule] "Any wiki editor can flag it" on the History's move "Flag as out of date → Needs a check, by hand, Ken Boudreau"
+  - [Automation] "Each flag starts its check again" on the History's row "“Check a wiki page” began"
   - [Automation] "Flagged pages wait here for their check" on "Pages waiting for a check"
   - [Automation] "Every move, on the audit trail" on the banner "The track verifies"
-- narration: "So is the page right? It says so itself: checked today, and signed by Omar. The next time it falls behind, anyone can flag it... and Schooner sends it round again. Nobody keeps a list of pages to review."
+- narration: "So is the page right? It says so itself: checked today, and signed by Omar. The next time it falls behind, anyone can flag it... and Nova sends it round again. Nobody keeps a list of pages to review."
 - backed by:
   - checked today: WikiPage.toml field `checked` ("Last checked"), written by wiki-check.toml edge "Confirm it is current", `[[edge.do]]` "Note when it was checked" (`checked = "{{run.today}}"`)
-  - signed by Omar: the Signatures tab lists each signature with its meaning, the version and the track event (practicehub/web/records_pages.py); WikiPage.toml `[[signature]]` "I have checked this page is current"; wiki-check.toml (`signer = "person"`)
-  - anyone can flag it: WikiPage.toml transition "Flag as out of date" names no role (whoever may change the page); every active person is a wiki-editor (packs/medical-device/pack.py `_wiki()`)
-  - the hub sends it round again: WikiPage.toml (`workflow = { id = "wiki-check", when = "record.status == 'needs-check'" }`: each flag starts the check again); tests/test_module_workflows.py `test_a_flagged_page_is_walked_by_its_check_and_each_flag_is_one_pass`
+  - signed by Omar: the History lists the decision with its signer and "signed" (practicehub/journey.py `Hub.record_journey`; practicehub/web/journey_pages.py), and the Signatures tab the signature itself; WikiPage.toml `[[signature]]` "I have checked this page is current"; wiki-check.toml (`signer = "person"`)
+  - anyone can flag it: WikiPage.toml transition "Flag as out of date" names no role (whoever may change the page); every active person is a wiki-editor (packs/medical-device/pack.py `_wiki()`); on the History, Ken (a wiki editor, not an owner) made the flag, by hand
+  - the hub sends it round again: WikiPage.toml (`workflow = { id = "wiki-check", when = "record.status == 'needs-check'" }`: each flag starts the check again); the History's "“Check a wiki page” began" under the flag; tests/test_module_workflows.py `test_a_flagged_page_is_walked_by_its_check_and_each_flag_is_one_pass`
   - nobody keeps a list: modules/wiki/views/wiki-home.toml ("Pages waiting for a check": the wiki-check work open or claimed); the work itself is in the owner's list, with its date (wiki-check.toml `due = "7d"`)
   - the audit trail: practicehub/track.py (`append`: each event's hash covers the one before; `verify`)
 
@@ -163,7 +163,7 @@
   1. Recap card. Title: "One page, checked and signed". Three columns build in turn. People: "Ken: 1 question, 1 flag, 1 fix"; "Omar: 1 check, 1 signature". The agent: "1 answer, from the page". The hub: "Routed 1 check to a named owner"; "Set 1 due date"; "Noted when it was checked"; "Wrote the audit trail".
   2. The line under them: "A page you can trust."
 - callouts:
-- narration: "So, who did what? Ken asked, flagged and fixed. Omar checked, and signed. An agent answered a question. And Schooner did the rest: it sent the check to a named owner with a due date, noted the day it was done... and wrote it all down."
+- narration: "So, who did what? Ken asked, flagged and fixed. Omar checked, and signed. An agent answered a question. And Nova did the rest: it sent the check to a named owner with a due date, noted the day it was done... and wrote it all down."
 - backed by:
   - every number is counted from this half's own stretch of the track, on a rehearsal's hub, by out/v3/wiki/split_facts.py (its report: out/v3/wiki/split-facts.md)
   - Ken: 1 question (`comment.added` on WIKI-5), 1 flag (the move Published to Needs a check, by hand), 1 fix (`record.updated` of the page's body)
@@ -179,9 +179,9 @@
 - sign in as: omar (Omar Haddad, Regulatory and quality manager)
 - page: Settings → Practice (/settings/practice), at "Who the practice is"
 - shots:
-  1. "Who the practice is": Kind medical device; Pack "ironbound: a custom overlay on the medical-device pack, version 2".
-  2. A card over the page shows the company's own pack file, packs/ironbound/pack.toml, with its two lines: `base = "medical-device"` and `modules = ["wiki", "wiki-sop"]`. (For now a plain card; an inset picture of the file once the pipeline has one.)
-  3. The card goes. Below, "Its modules, and why each is here": Document control, Quality, Inventory and Product lifecycle, "the medical-device pack builds on it"; Wiki, "the ironbound overlay adds it; Wiki to SOP builds on it"; Wiki to SOP, "the ironbound overlay adds it".
+  1. "Who the practice is": Kind medical device; Pack "ironbound: a custom overlay on the medical-device pack, version 4".
+  2. An inset at the right shows the company's own pack file, packs/ironbound/pack.toml, from its first line ("A custom overlay: it changes only what it says here"), with two lines lit: `base = "medical-device"` and `modules = ["wiki", "wiki-sop"]`. It stays up while the narration says the shared pack didn't change.
+  3. On the last sentence the inset goes. Below, "Its modules, and why each is here": Document control, Quality, Inventory and Product lifecycle, "the medical-device pack builds on it"; Wiki, "the ironbound overlay adds it; Wiki to SOP builds on it"; Wiki to SOP, "the ironbound overlay adds it".
 - callouts:
   - [Rule] "An overlay on the shared pack" on the Pack line, "a custom overlay on the medical-device pack"
   - [Rule] "Two of these, added by this company" on the table "Its modules, and why each is here"
@@ -197,24 +197,21 @@
 - sign in as: none (end card)
 - page: a story card (close)
 - shots:
-  1. End card: "Schooner" / "Agents prepare. People decide. Schooner does the rest." Under it: [CTA line: owner supplies; blank until then]
+  1. End card: "Nova" / "Agents prepare. People decide. Nova does the rest." Under it: [CTA line: owner supplies; blank until then]
 - callouts:
-- narration: "Schooner. Agents prepare. People decide... Schooner does the rest."
+- narration: "Nova. Agents prepare. People decide... Nova does the rest."
 - backed by: the series' close; no new claim.
 
 ## UI gaps
 
 - **The wiki agent's reply does not arrive on an open page.** Eight seconds after the agent answered, Ken's open page still showed only his comment; it showed after a reload. Scene 4 runs the agent in its preparation and opens on the page loaded again.
-- **A due badge reads a day short.** Work due in 7 days reads "Due in 6d" from the moment it is routed (practicehub/web/server.py `_urgency`); being fixed. The narration says "with a due date" and never a number of days; the callouts say "with a date".
-- **The wiki page's own History reads wrong** (being fixed: its first stage will credit whoever made the record). Until the fix is merged, scene 8 proves the walk on the page's Signatures tab, "Last checked" and the Wiki view, not on its History.
-- **"Last checked" is not the check's alone** (being fixed: only the check will write it). On camera the date is the one the check wrote, and the callout says so.
+- Fixed since Part A, and on camera now: the due badge reads the full days ("Due in 7d", C1); the page's History credits the hub with the page it made and ends where the page is (fx-wikihist), so scene 8 proves the walk on it; only the signed check writes "Last checked" (fx-wikicheck: the page shows no Last checked until then).
 - **A callout on a record's status line sits where the stage strip is.** Scenes 5 and 6 place those labels below the line (`place = "below"`).
-- **Omar's Your work is crowded.** Eleven rows are ready for him; the walk's row is the only one given to him by name. It fits in frame without scrolling and is boxed (scene 7).
-- **No inset picture yet.** The pack file in scene 10 is a plain card over the page until the pipeline can show a picture.
+- **Omar's Your work is crowded.** An Urgent band of three (Ken's overdue QN-031 reading, escalated to him, and two adverse-event reviews) sits above ten rows ready for him; the walk's row is the only one given to him by name. Scene 7's box scrolls it into view.
 - **The stand-in can't answer the wiki agent's mention.** In a rehearsal the wiki agent escalates ("No agent can do this step; a person must") and its reply reads "I can't answer this: … A person should look." Only the medical-device pack's complaint and MDR skills have a stand-in (packs/medical-device/pack.py `STANDINS`). Scene 4 boxes the reply's by-line, never its words, so the shot holds; the final build runs the real model, whose answer should be checked before the sweep. A stand-in entry for the wiki agent's mention would make rehearsals read right (a pack fix).
 - **A mention typed off camera never forms.** When scene 3 is played off camera (`--scenes` without 3), the recorder fills the comment box, so "@wiki" never becomes a mention and scene 4's prep finds no reply. Rehearse scene 4 with scene 3 on camera.
 
 ## Open questions
 
-- **The track's banner in scene 8 has no words of its own.** The narration ends on "Nobody keeps a list of pages to review."; the banner is held for about two seconds after it, with its callout. Drop it, or keep it as the proof's last frame?
+- **The track's banner in scene 8 has no words of its own.** The narration ends on "Nobody keeps a list of pages to review."; the banner is held after it, with its callout, by an end hold of 2 s (`hold = 3` at pace 1.5). Drop it, or keep it as the proof's last frame?
 - **The wiki agent's real answer.** The question is the earlier script's ("who signs the line clearance?"); the final recording should confirm the real model answers it from step 4, and the script never quotes it.
