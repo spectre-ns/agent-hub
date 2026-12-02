@@ -699,7 +699,9 @@ color:var(--subtle)}.col>header .col-name{font-size:14px;line-height:20px;color:
 .issue{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:24px;align-items:start}
 .issue>*{min-width:0}
 .issue-side{display:flex;flex-direction:column;gap:16px;position:sticky;top:72px}
-.issue.wide{grid-template-columns:minmax(0,1fr)}.issue.wide>.issue-side{position:static;flex-direction:row;flex-wrap:wrap;gap:0 32px;order:1}
+.issue.wide{grid-template-columns:minmax(0,1fr)}.issue.wide>.issue-side{position:static;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;align-items:start;order:1}
+/* under a wide view the side column is a row of cards: each block's heading above its value, even widths, aligned at the top */
+.issue.wide>.issue-side>section{background:var(--surface);border:1px solid var(--border);border-radius:3px;padding:12px 16px;min-width:0}.issue.wide>.issue-side>section>*:first-child{margin-top:0}.issue.wide>.issue-side>section>:last-child{margin-bottom:0}
 .issue-side .status,.issue-side .side-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .details{background:var(--surface);border:1px solid var(--border);border-radius:3px;padding:4px 16px;position:sticky;top:72px}
 .issue-side .details{position:static}
