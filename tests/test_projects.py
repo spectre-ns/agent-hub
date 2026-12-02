@@ -2102,28 +2102,41 @@ def test_the_status_picker_asks_the_database_by_index_and_only_about_what_the_re
 
         def wrapped(self, *args, **kw):
             if self.name == "records":
-                seen.append((name, args))
+                seen.append((name, args, kw))
             return real(self, *args, **kw)
         monkeypatch.setattr(store.Collection, name, wrapped)
     for name in ("distinct", "aggregate", "count", "find"):
         spy(name)
     rt = firm.record_type("Bug")
     assert viewmod.list_states(firm, rt, lee) == ["todo", "in-progress", "done", "wont-do"]
-    assert seen and {n for n, _ in seen} <= {"distinct", "aggregate"}  # no scan by count, no records read
-    assert any(n == "distinct" and a[0] == "workflow" for n, a in seen)  # the issues' workflows: the column
+    # no scan by count, no records read. The one other read is the member's Reach asking which scopes they are in:
+    # a find over the scope records alone (their type, their member and closed columns), for their ids and no more
+    lookups = [(n, a, kw) for n, a, kw in seen if n == "find"]
+    assert lookups, "the Reach looks up the scopes the member is in"
+    for n, a, kw in lookups:
+        flt = a[0]
+        assert set(flt) == {"type", "$or"} and flt["type"] == {"$in": ["Project"]}, flt
+        assert {k for clause in flt["$or"] for k in clause} == {"scope_members", "scope_closed"}, flt
+        assert kw.get("fields") == ["_id"] and len(a) == 1, (a, kw)  # ids only, no record's data
+    seen = [t for t in seen if t[0] != "find"]
+    assert seen and {n for n, _, _ in seen} <= {"distinct", "aggregate"}
+    assert any(n == "distinct" and a[0] == "workflow" for n, a, _ in seen)  # the issues' workflows: the column
     kin = firm.family("Bug")
-    for n, a in seen:
+    for n, a, _ in seen:
         text = json.dumps(a)
         assert "data.status" not in text  # what records hold is not asked
         assert "Project" in text or all(t in text for t in kin)
     db = firm.db.db
-    for n, a in seen:
+    for n, a, _ in seen:
         if n == "distinct":
             plan = db.command({"explain": {"distinct": "records", "key": a[0], "query": a[1]}, "verbosity": "queryPlanner"})
         else:
             plan = db.command({"aggregate": "records", "pipeline": a[0], "explain": True, "cursor": {}})
         text = json.dumps(plan, default=str)
         assert "COLLSCAN" not in text and ("IXSCAN" in text or "DISTINCT_SCAN" in text), (n, a, text[:400])
+    for n, a, kw in lookups:  # the scope lookup is bounded by the scope type's index, never a walk of every record
+        plan = db.command({"explain": {"find": "records", "filter": a[0]}, "verbosity": "queryPlanner"})
+        assert "IXSCAN" in json.dumps(plan, default=str) and "COLLSCAN" not in json.dumps(plan, default=str)
     # a member who may read neither the Bug family nor Projects asks about neither
     seen.clear()
     monkeypatch.setattr(firm, "may_read", lambda member, rtype: False)
