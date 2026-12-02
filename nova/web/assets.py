@@ -387,6 +387,7 @@ margin:0;padding:8px 12px;background:var(--raised);border-radius:3px;box-shadow:
 .tile.movable{padding:0;-webkit-touch-callout:none}.tile.movable[draggable=true]{cursor:grab}
 .tile.movable .tile-link{display:block;padding:12px 12px 4px;color:inherit}
 .tile.movable .tile-link:hover{text-decoration:none}
+.tile.movable[draggable=true] .tile-link,.tile[draggable=true]:not(.movable){padding-right:28px}  /* the grip is at the top right: a long title wraps clear of it */
 .tile .move-to{display:flex;gap:4px;padding:4px 12px 12px;margin:0}
 .tile .move-to select{flex:1;min-width:0;width:auto;margin:0;height:32px;font-size:12px}
 .tile .move-to button{flex:none;font-size:12px;padding:0 10px}
