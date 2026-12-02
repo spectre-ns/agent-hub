@@ -7879,8 +7879,8 @@ def test_a_wait_another_records_work_ends_names_that_work(stock, monkeypatch):
     app = App(hub, dev=False)
     block = html.unescape(app._activity_html(rana, po, "/x"))
     assert "After “Everything came in”" in block and "After “Placed”" not in block and "Moved on by itself" in block
-    assert (f"“Receive what was ordered” was over when it was changed by the work on "
-            f'<a href="{app.record_href(gr)}">') in block
+    assert re.search(r"“Receive what was ordered” was over when it was changed by the work on "  # named by key, then title
+                     rf'<span class="key">[A-Z]+-\d+</span> <a href="{re.escape(app.record_href(gr))}">Receipt of ', block), block
     monkeypatch.setattr(hub, "may_read", lambda viewer, rtype: rtype != "GoodsReceipt")  # one kept from receipts
     assert hub.record_activity(rana, po)[-1]["set_off"]["via"] is None
 

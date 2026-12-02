@@ -1091,7 +1091,7 @@ def test_a_list_draws_a_flag_in_its_tone_and_a_good_value_never_as_an_alarm(comp
         assert "flag-abnormal" not in page, ref
         return {html.unescape(re.sub(r"<[^>]+>", "", title)):
                 re.findall(r'<span class="(loz [a-z]+|flag flag-[a-z]+)">([^<]*)</span>', row)
-                for title, row in re.findall(r'<tr><td class="t"><a href="[^"]*">(.*?)</a>(.*?)</tr>', page, re.S)}
+                for title, row in re.findall(r'<tr><td class="t">(?:<span class="key">[^<]*</span> )?<a href="[^"]*">(.*?)</a>(.*?)</tr>', page, re.S)}
 
     lots = flags(_one(hub, "Part", code="SL-120"))  # its lots, by their status (a choice the hub knows the word of)
     assert (lots["SL-120 lot BM-2410"], lots["SL-120 lot BM-2411"], lots["SL-120 lot BM-2409"]) == (
