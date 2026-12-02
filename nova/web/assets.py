@@ -5838,7 +5838,7 @@ ul.dash-links,ul.dash-list{list-style:none;padding:0;margin:0}
 ul.dash-links li,ul.dash-list li{padding:6px 0;border-top:1px solid var(--border)}
 ul.dash-links li:first-child,ul.dash-list li:first-child{border-top:0}
 ul.dash-links a{font-weight:500}
-@media (max-width:720px){.dash-grid{display:flex;flex-direction:column}.dash-cell{grid-column:auto!important;grid-row:auto!important}}
+@media (max-width:720px){.dash-grid{display:flex;flex-direction:column;align-items:stretch}.dash-cell{grid-column:auto!important;grid-row:auto!important}}
 
 .dz-bar{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin:0 0 12px}
 .dz-grow{flex:1}
