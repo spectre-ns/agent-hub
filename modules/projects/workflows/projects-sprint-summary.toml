@@ -31,8 +31,9 @@ escalate_to = "project-lead"
 people_role = "project-lead"
 own_record_only = true
 context = ["record:projects", "provider:projects-sprint-issues"]
-instructions = """Draft a short summary of the sprint from its issues: what was planned, what was done, what was carried
-over. You only draft: the project lead reads it and keeps it."""
+instructions = """Draft a short summary of the sprint from its issues, each with its state when the sprint was completed
+(Done, Won't do, or carried over to where): what was planned, what was done, what was carried over. You only draft: the
+project lead reads it and keeps it."""
 
 [[edge]]
 id = "drafted"

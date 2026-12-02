@@ -61,6 +61,7 @@ class Skill:
     output: list[dict]
     source: str = ""
     reading: dict | None = None  # how a picture its step carries is read first (``[reading]``, :func:`parse_reading`)
+    practice_rules: bool = True  # False: the practice's ``agent_rules`` are not said to this skill's agent
 
 
 def taken(fn, **offered) -> dict:
@@ -237,7 +238,10 @@ SKILL_ID = re.compile(r"[a-z][a-z0-9\-]*")
 
 
 def parse_skill(source: str) -> Skill:
-    """A skill: what an agent is told to do, and the shape of its answer (``kind = "skill"`` under change control)."""
+    """A skill: what an agent is told to do, and the shape of its answer (``kind = "skill"`` under change control).
+    ``practice_rules = false``: its work touches nothing the practice's own rules for its agents (``agent_rules``,
+    written for its trade) are about, so they are not said to it: a module that no one trade owns says so for its
+    skills, or an agent would carry a trade's words into work that has none."""
     from .workflows import DefinitionError
 
     try:
@@ -253,10 +257,13 @@ def parse_skill(source: str) -> Skill:
     problems += [q for spec in s.get("output", []) for q in check_spec(spec)]
     reading, more = parse_reading(s.get("reading"), s.get("output", []))
     problems += more
+    if not isinstance(s.get("practice_rules", True), bool):
+        problems.append("practice_rules: true or false")
     if problems:
         raise DefinitionError(problems)
     return Skill(id=sid, title=str(s.get("title", sid)), instructions=str(s.get("instructions", "")).strip(),
-                 output=[normalize(f) for f in s.get("output", [])], source=source, reading=reading)
+                 output=[normalize(f) for f in s.get("output", [])], source=source, reading=reading,
+                 practice_rules=s.get("practice_rules", True))
 
 
 READ_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]*")

@@ -1014,6 +1014,9 @@ type = "number"
 required = true
 ```
 
+A skill that says `practice_rules = false` is not told the practice's `agent_rules` (a trade's rules, which a
+module's work outside any trade has no use for, and a small model repeats into its notes).
+
 The instructions go to the model with the step's context, marked as data. The output fields become a JSON schema
 for structured output, and the answer is validated against them. The model is asked for every field, in the order
 the skill lists them, and answers null for one it leaves empty: a field it may leave out is still asked, in its

@@ -31,8 +31,7 @@ risk = "low"
 due = "1d"
 escalate_to = "project-lead"
 people_role = "project-lead"
-own_record_only = true
-context = ["record:project-work"]
+context = ["provider:projects-issue"]
 instructions = """Read the epic and draft the stories it breaks into, one line each: Title | points | what it is. You
 only draft: the project lead keeps, changes or drops each, then approves."""
 

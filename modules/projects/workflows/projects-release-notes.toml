@@ -32,14 +32,22 @@ escalate_to = "project-lead"
 people_role = "project-lead"
 own_record_only = true
 context = ["record:projects", "provider:projects-release-issues"]
-instructions = """Draft the notes of the release from the issues that name it, grouped as New, Fixed and Other, with those
-still open apart. You only draft: the project lead reads and keeps them."""
+instructions = """Write a line for each done issue that names the release. Nova groups them: done stories, tasks and
+subtasks under New, done bugs under Fixed, and what is not done under Still open. You only draft: the project lead
+reads and keeps the notes."""
 
 [[edge]]
 id = "drafted"
 label = "Drafted"
 from = "drafting"
 to = "to-keep"
+
+[[edge.do]]
+id = "compose"
+title = "Group the issues and put the agent's lines in the notes"
+action = "projects.release-notes"
+[edge.do.params]
+lines = "{{draft.lines}}"
 
 [[state]]
 id = "to-keep"
@@ -61,7 +69,7 @@ the release is a separate move, once nothing in it is open."""
 name = "notes"
 label = "Notes"
 type = "text"
-default = "{{draft.notes}}"
+default = "{{compose.notes}}"
 
 [[edge]]
 id = "kept"

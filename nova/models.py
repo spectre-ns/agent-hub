@@ -400,6 +400,8 @@ def build_prompt(agent: dict, ctx: dict, practice: str = "the practice", rules=(
     is not shown; ``read``: those read for it (:meth:`ModelGateway.read`), what was read in their file's
     ``reading``."""
     step, skill = ctx["step"], ctx.get("skill") or {}
+    if skill.get("practice_rules") is False:  # a skill that says its work is outside the practice's own rules
+        rules = ()
     extra = "".join(f"\n- {str(r).strip()}" for r in rules or () if str(r).strip())
     system = SYSTEM.format(name=agent.get("name", agent.get("id", "an agent")), practice=practice,
                            role=step.get("role") or "", sponsor=agent.get("sponsor") or "a person", rules=extra)

@@ -3676,7 +3676,8 @@ class Engine:
                      # however it ends, and those only some of a gate's decisions need, by decision
                      "needs": needs, "needs_for": needs_for},
             "skill": ({"id": skill.id, "title": skill.title, "instructions": skill.instructions}
-                      | ({"reading": skill.reading} if skill.reading else {})) if skill else None,
+                      | ({"reading": skill.reading} if skill.reading else {})
+                      | ({} if skill.practice_rules else {"practice_rules": False})) if skill else None,
             "context": data, "draft": draft, "draft_fields": self._draft_fields(run, wf, step) if draft else [],
             "fields": fields,
             "schema": json_schema(fields, self._choice_ctx(fields, data, run)),

@@ -62,6 +62,15 @@ list = true
 rel = "carried"
 by = "workflow"
 
+# where they went, as it was when the sprint was completed (empty with some carried: the backlog)
+[[field]]
+name = "carried_to"
+label = "Carried over to"
+type = "reference"
+target = ["Sprint"]
+rel = "carried-to"
+by = "workflow"
+
 [[field]]
 name = "status"
 label = "Status"
