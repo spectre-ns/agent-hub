@@ -74,6 +74,8 @@ names it is done or won't do first". A released release is locked; it can then b
 
 ## Work logs and the due sweep
 
+- **The work log's form** starts on today and on whoever is logging (`default = "today"` and `default = "me"` on its
+  Day and Who); a new issue's Reporter starts on whoever is raising it, so the issue has a follower from the start.
 - **A work log adds its hours to its issue** (`projects-log-hours`: making a log increments the issue's Logged by its
   hours, exact to the hundredth).
 - **A daily sweep** (`projects-due`, 07:00) marks an open issue whose due date has passed with Overdue since that date
@@ -113,10 +115,13 @@ An issue's **place** (Place, not shown on its form) is kept by dragging. A new i
 - **Following.** The reporter and the assignee of an issue follow it without asking (`followers = ["reporter",
   "assignee"]`), and anyone may follow or stop following it. A move, a comment or a change by someone else tells each
   follower once ("WEB-12: 3 changes", never what changed); nobody is told of their own change; an agent never follows.
+  An issue's page lists its followers by name beside its signatures. A sprint that carried an issue to another is listed
+  under "Linked here" as "Sprints, carried over" (no New sprint: the list is the workflow's).
 - **Quick filters** on a project's board and a sprint's board: Mine, Unassigned, Bugs and Overdue, chips switched on
   and off and combined with AND.
 - **The roadmap** (`projects-roadmap`, in the sidebar): epics (from their start date to their due date), sprints and
-  releases (on the day they are planned for), a band for each project, with a line for today. It only shows.
+  releases (on the day they are planned for), a band for each project, with a line for today (above the axis, which keeps its last label inside the drawing). It only shows. A chart, a
+  timeline or a table in a view says one row high and grows to what it draws, so its card has no empty block under it.
 
 ## Agents
 

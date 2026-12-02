@@ -46,7 +46,7 @@ unassigned, bugs, overdue). The roadmap draws epics, sprints and releases over t
 has a start date. Any issue may be part of any other, at any depth. Versions approved before keep running as they were."""
 summary = "Projects and their issues: keys per project, a workflow each project picks, sprints, releases, work logs and agents that triage and draft."
 requires = []
-shortcuts = ["Project", "Sprint", "Story", "Bug", "ProjectTask", "Release"]
+shortcuts = ["Project", "Sprint", "Epic", "Story", "Bug", "ProjectTask", "Release"]
 
 [[roles]]
 id = "project-lead"

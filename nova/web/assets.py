@@ -400,6 +400,12 @@ margin:0;padding:8px 12px;background:var(--raised);border-radius:3px;box-shadow:
 @media (prefers-reduced-motion:reduce){.board .col{transition:none}.drag-ghost{transform:none}}
 /* a list or board in manual order: a row is dragged to a place (a section of a list, or the column of a card) */
 [data-ranked] [data-place][draggable=true]{cursor:grab}
+/* the grip: two columns of dots at a card's top right, on a row's left, so dragging is seen before it is tried */
+.tile[draggable=true],[data-ranked] .rank-row[draggable=true]{position:relative}
+.tile[draggable=true]::before,[data-ranked] .rank-row[draggable=true]::before{content:"";position:absolute;right:6px;top:8px;width:10px;height:16px;pointer-events:none;background:radial-gradient(circle,var(--subtle) 1.4px,transparent 1.8px) 0 0/5px 6px}
+[data-ranked] .rank-row[draggable=true]{padding-left:20px}[data-ranked] .rank-row[draggable=true]::before{right:auto;left:5px;top:50%;margin-top:-8px}
+.chart-section .via{font-size:12px;font-weight:400;color:var(--subtle);margin-left:4px}
+.issue-side ul.followers{margin:0;padding:0}.issue-side ul.followers li{margin:0 0 2px}
 .rank-sec{margin:0 0 16px}.rank-h{font-size:14px;margin:12px 0 4px}
 .rank-items:empty{min-height:34px;border:1px dashed var(--border);border-radius:3px}
 .rank-items:empty::before{content:"Drop a row here";display:block;padding:6px 8px;color:var(--subtle);font-size:12px}

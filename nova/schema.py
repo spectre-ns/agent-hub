@@ -150,6 +150,10 @@ answer that becomes a record, an engine calling the API.
                                   #   record it names has the same ``site`` (a field of both types, a reference or
                                   #   a plain value) as this one. Checked by every write that adds the reference or
                                   #   changes the scope, whoever writes; one kept from before is taken as it was
+    # default = "today"           # what a new record's form starts the field with: "today" (a date or datetime field: the
+                                  #   practice's today) or "me" (a member field: whoever is making the record, when a
+                                  #   person). The form only: a record made another way takes what it is given, and
+                                  #   an edit shows what the record holds
     # empty = "As its level sets" # what leaving it empty means, where that is not "nothing": a form's empty choice
                                   #   says it (an optional choice's blank card, a yes or no left unset, a number's
                                   #   placeholder). A value something else fills in later says so here
@@ -591,7 +595,7 @@ KEYS = {
               "tones", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
               "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph",
-              "identifier", "agents", "people", "empty", "note", "key_code", "rank", "same"},
+              "identifier", "agents", "people", "empty", "note", "key_code", "rank", "same", "default"},
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
@@ -697,7 +701,8 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     if table is not None:
         problems += [f"{where}: {k} is said of the table, not of a column" for k in
                      ("path", "list", "data_class", "pin", "column", "min_rows", "max_rows", "live", "fact",
-                      "match", "advanced", "required_unless", "with", "from_file", "identifier", "key_code", "rank", "same")
+                      "match", "advanced", "required_unless", "with", "from_file", "identifier", "key_code", "rank", "same",
+                      "default")
                      if k in raw]
     scale = raw.get("scale")
     if typ == "decimal":
@@ -843,6 +848,11 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     elif raw.get("rank") is True and (raw.get("required") is True or raw.get("by", "anyone") != "anyone"):
         problems.append(f"{where}: a rank is not required, and no workflow or move writes it: a person's drag does "
                         f"(a record not yet placed comes last)")
+    if "default" in raw and not (
+            (typ in ("date", "datetime") and raw["default"] == "today") or (typ == "member" and raw["default"] == "me")):
+        problems.append(f"{where}: default is for a date field (default = \"today\") or a member field "
+                        f"(default = \"me\", whoever is making the record, when a person): what a new record's form "
+                        f"starts with")
     if "same" in raw and (typ != "reference" or raw.get("list") or "*" in str(raw.get("path") or "")):
         problems.append(f"{where}: same is for a reference to one record: the field of this record that the record "
                         f"it names must share")
@@ -919,7 +929,8 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
          "key_code": raw.get("key_code") is True,
          "agents": raw.get("agents") is True, "people": raw.get("people") is True, "rank": raw.get("rank") is True,
          "same": raw["same"].strip() if isinstance(raw.get("same"), str) and raw["same"].strip() else None,
-         "empty": str(raw.get("empty") or "").strip() or None, "note": raw.get("note") is True}
+         "empty": str(raw.get("empty") or "").strip() or None, "note": raw.get("note") is True,
+         "form_default": raw.get("default") or None}
     if typ == "decimal":  # its bounds, exactly
         f["min"], f["max"], f["above"] = (None if v is None else decimals.to_decimal(v)
                                           for v in (f["min"], f["max"], f["above"]))
@@ -3310,14 +3321,19 @@ def form_fields(rt: RecordType, moves: bool = False) -> list[dict]:
 
 def list_columns(rt: RecordType) -> list[dict]:
     """The fields a list of a type's records shows beside its title and status: for a part, its owner first; else the
-    one subject it is about (a visit's patient: whose it is); then a few short values. A list's export has the same
-    columns."""
+    one subject it is about (a visit's patient: whose it is), else the record a type is keyed from (its keys'
+    code); then a few short values. The field a title is wholly made of (``title = "{name}"``) is not repeated: the
+    title column shows it. A list's export has the same columns."""
+    whole = re.fullmatch(r"\{(\w+)\}", (rt.title or "").strip())
     heads = [f for f in form_fields(rt, moves=True)
-             if f["type"] in ("string", "choice", "date", "member", "number", "decimal")][:3]
+             if f["type"] in ("string", "choice", "date", "member", "number", "decimal")
+             and not (whole and f["name"] == whole.group(1))][:3]
     owner = rt.field(rt.part_of["field"]) if rt.part_of else None
     if owner is None:
         owner = next((f for f in rt.fields if f["type"] == "reference" and f.get("rel") == "subject"
                       and not f.get("list") and "*" not in f["path"] and f.get("show", True) is not False), None)
+    if owner is None and rt.key_from:
+        owner = rt.field(rt.key_from["field"])
     if owner:
         heads = [owner] + [f for f in heads if f is not owner][:2]
     return heads

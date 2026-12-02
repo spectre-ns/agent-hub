@@ -13,7 +13,8 @@ read from position or colour alone.
 * **The bands.** One for each value of the grouping field, by name (those with none last), a bar to a row, bars in a
   band by their first day. Each band takes the next of the chart's colours (``--series-1`` to ``--series-8``, stepped
   separately for the dark theme), text is in the page's text colour.
-* **The axis.** Weeks (their Mondays) under about ten weeks, else months, else years, thinned to at most a dozen.
+* **The axis.** Weeks (their Mondays) under about ten weeks, else months, else years, thinned to at most a dozen. A
+  name at the drawing's edge is set against the edge, so none is cut off; "Today" is on a line of its own above them.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from datetime import date, timedelta
 W = 900             # the drawing's width (it is scaled to its box)
 GUTTER = 132        # room on the left for a band's name, when the bars are grouped
 EDGE = 16           # room on the right, and on the left when there are no names
-AXIS = 30           # room on top for the days
+AXIS = 42           # room on top: "Today" on the top line, the days on the line below it
 ROW = 24            # a bar's row
 BAR = 14            # a bar's height
 BAND = 8            # room above and below a band's rows
@@ -159,8 +160,10 @@ def draw(bars: list[dict], today: date, *, title: str, href, grouped: bool = Fal
     sc, left, right, height = lay["scale"], lay["scale"].left, lay["scale"].right, lay["height"]
     out = []
     for x, words in lay["ticks"]:
+        half = len(words) * GLYPH / 2  # a name that would run past the drawing's edge is set against the edge
+        edge = "start" if x - half < 0 else "end" if x + half > lay["width"] else "middle"
         out.append(f'<line class="tl-grid" x1="{x:.1f}" x2="{x:.1f}" y1="{AXIS - 4}" y2="{height:.1f}"/>'
-                   f'<text class="tl-tick" x="{x:.1f}" y="{AXIS - 10}" text-anchor="middle">{e(words)}</text>')
+                   f'<text class="tl-tick" x="{x:.1f}" y="{AXIS - 10}" text-anchor="{edge}">{e(words)}</text>')
     for band in lay["bands"]:
         if band["y"] > AXIS:
             out.append(f'<line class="tl-sep" x1="{EDGE}" x2="{right:.1f}" y1="{band["y"]:.1f}" y2="{band["y"]:.1f}"/>')
@@ -184,7 +187,7 @@ def draw(bars: list[dict], today: date, *, title: str, href, grouped: bool = Fal
     tx = lay["today_x"]
     side = "start" if tx < left + 24 else "end" if tx > right - 24 else "middle"
     out.append(f'<line class="tl-today" x1="{tx:.1f}" x2="{tx:.1f}" y1="{AXIS - 2}" y2="{height:.1f}"/>'
-               f'<text class="tl-todaylabel" x="{tx:.1f}" y="10" text-anchor="{side}">Today</text>')
+               f'<text class="tl-todaylabel" x="{tx:.1f}" y="11" text-anchor="{side}">Today</text>')
     span = f"{sc.lo.isoformat()} to {sc.hi.isoformat()}"
     svg = (f'<svg class="tl-svg" viewBox="0 0 {lay["width"]} {height:.0f}" role="group" '
            f'aria-label="{e(f"{title}: {len(bars)} drawn, {span}")}" preserveAspectRatio="xMinYMin meet">'

@@ -1683,6 +1683,7 @@ class RecordPages:
             crumbs = [(href, self.hub.short_title(o)), (f"{href}#part-{rtype}", rt.plural), (None, "Add")]
         seed = self._reversal_seed(me, rt, q, seed, kept)
         seed = self._seed_from_links(me, rt, seed, kept)
+        seed = self._seed_defaults(me, rt, seed, kept, q)
         start = f' It starts as <b>{e(lc["initial"])}</b>.' if lc and lc.get("initial") else ""
         inputs = self._inputs(rt, seed, me, "create", skip=skip)
         files = self._new_files_html(rt, me, kept)
@@ -1719,6 +1720,30 @@ class RecordPages:
                     if not f.get("required"):
                         copy = schema.put(copy, f["path"], None)
         return {**{k: v for k, v in copy.items() if v is not None}, **(seed or {}), "resourceType": rt.id}
+
+    def _seed_defaults(self, me, rt, seed: dict | None, kept: dict | None, q: dict) -> dict | None:
+        """What a field says its new record's form starts with (``default``): "today", the practice's today, in a date
+        field; "me", whoever is making the record when a person, in a member field. Not on a form shown again after a
+        refusal (what was typed, or left empty, stays), not over a value the address or a link already gave, and not
+        for a field the member may not write."""
+        if kept is not None:
+            return seed
+        for f in rt.fields:
+            want = f.get("form_default")
+            path = f["path"]
+            if (not want or not SIMPLE.fullmatch(path) or schema.first(seed or {}, path) not in (None, "")
+                    or q.get(f["name"]) or not visibility.may_field(self.hub, me, f, write=True)):
+                continue
+            if want == "today":
+                val = self.hub.engine.now().date().isoformat()
+                if f["type"] == "datetime":
+                    val = self.hub.engine.now().isoformat(timespec="minutes")
+            elif want == "me" and me.get("kind") == "person":
+                val = me["id"]
+            else:
+                continue
+            seed = schema.put({"resourceType": rt.id, **(seed or {})}, path, val)
+        return seed
 
     def _seed_from_links(self, me, rt, seed: dict | None, kept: dict | None) -> dict | None:
         """What a new record's links already say, filled in: a link left empty (the note's patient) takes what a record
@@ -2105,14 +2130,19 @@ class RecordPages:
                                     for f in rt.fields)
             recs = sorted(g["recs"].values(), key=lambda r: schema.record_date(rt, r), reverse=True)
             # the field a new one names this record in: a single reference, of a rel seen, that may point here
-            fld = next((f for f in rt.fields if f["type"] == "reference" and not f["path"].endswith(".*")
-                        and f["rel"] in g["rels"] and rtype in hub.concrete(f["target"])), None)
+            # (not a list, nor what only a workflow fills in: a list of records a workflow wrote is no field to start one by)
+            via = [f for f in rt.fields if f["type"] == "reference" and f["rel"] in g["rels"]
+                   and rtype in hub.concrete(f["target"])]
+            fld = next((f for f in via if not f["path"].endswith(".*") and not f.get("list")
+                        and schema.written_by(rt, f) == "anyone"), None)
+            how = (f' <span class="muted via">{e(self._lower(via[0]["label"]))}</span>'
+                   if len(via) == 1 and not about else "")  # why it is linked, in the field's own words
             new = (f'<a class="btn subtle" href="/records/{e(t)}/new?{e(fld["name"])}={e(q)}" data-modal>'
                    f'New {e(self._lower(rt.label))}</a>' if fld and self._may_create(me, t) else "")
             hn = "h2" if about else "h3"
             (own if about else links).append(
                          f'<section class="chart-section" id="link-{e(t)}" aria-labelledby="link-{e(t)}-h"><header>'
-                         f'<{hn} id="link-{e(t)}-h">{e(rt.plural)} <span class="count-badge">{len(recs)}</span></{hn}>'
+                         f'<{hn} id="link-{e(t)}-h">{e(rt.plural)} <span class="count-badge">{len(recs)}</span>{how}</{hn}>'
                          f'{new}</header>{self._part_rows(rt, recs[:50])}'
                          + (f'<p class="muted body">The 50 most recent of {len(recs)}. <a href="/records/{e(t)}?linked='
                             f'{e(urllib.parse.quote(ref, safe=""))}">Show all {len(recs)}</a></p>' if len(recs) > 50 else "")
@@ -2356,6 +2386,14 @@ class RecordPages:
         return (f'<form method="post" action="/records/{e(ref)}/{"unfollow" if on else "follow"}" class="inline">'
                 f'<button class="btn secondary" aria-pressed="{"true" if on else "false"}">'
                 f'{"Unfollow" if on else "Follow"}</button></form>')
+
+    def _followers_html(self, ref: str, rec: dict) -> str:
+        """Who follows the record, by name (the people told when it moves, is commented on or changes): the ones its
+        type names (a reporter, an assignee) and the ones who asked."""
+        folk = self.hub.following.followers(ref, rec)
+        names = "".join(f'<li><a href="/team/{e(m["id"])}">{e(m["name"])}</a></li>' for m in folk)
+        return ("<h2>Followers</h2>" + (f'<ul class="plain followers">{names}</ul>' if names
+                                         else '<p class="muted">No one follows it yet.</p>'))
 
     def post_override(self, req, rtype, rid):
         """Break the glass (``hub.break_glass``), then back to the record, now open, under the banner."""
@@ -2625,6 +2663,7 @@ class RecordPages:
                         + (f'<br><span class="muted small">Its workflow moves it to '
                            f'{e(", ".join(rt.state_label(t["to"]) for t in auto))}.</span>' if auto else "")
                         + "</p>")
+        side.append(self._followers_html(ref, rec))
         side.append(f"<h2>Signatures</h2><p>{len(cur)} on this version"
                     + (f", {len(sigs) - len(cur)} on earlier ones" if len(sigs) > len(cur) else "") + "</p>")
         side.append(f'<h2>Record</h2><p class="muted">{e(rt.label)}, kept with {e(self._class_name(rt.data_class))}<br>version '

@@ -69,6 +69,7 @@ help = "who works it: picked when it is moved on, so it is in their inbox"
 name = "reporter"
 label = "Reporter"
 type = "member"
+default = "me"
 help = "who raised it"
 
 [[field]]
