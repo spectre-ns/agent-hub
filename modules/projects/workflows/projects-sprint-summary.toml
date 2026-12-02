@@ -1,11 +1,13 @@
 id = "projects-sprint-summary"
 title = "Summarise a sprint"
-summary = """When a sprint is completed, an agent drafts a short summary of it from its issues; the project lead reads it,
-changes it and keeps it on the sprint. The agent decides nothing."""
+summary = """When a sprint is completed, Nova lists what was done, dropped and carried over from its issues, and an agent
+writes a short account of how it went against its goal; the project lead reads both, changes them and keeps them on the
+sprint. The agent decides nothing and names no issue."""
 record = "Sprint"
 
 # Started by the sprint's completion (projects-sprint) when an agent can draft it, or by hand by a project lead. A
-# companion of the sprint's own workflow: it moves nothing, and only writes the sprint's Summary.
+# companion of the sprint's own workflow: it moves nothing, and only writes the sprint's Summary. Nova lists the issues
+# (projects.sprint-summary, from each issue's own state); the agent's part is the narrative above the lists.
 
 [trigger]
 starters = ["project-lead"]
@@ -31,15 +33,22 @@ escalate_to = "project-lead"
 people_role = "project-lead"
 own_record_only = true
 context = ["record:projects", "provider:projects-sprint-issues"]
-instructions = """Draft a short summary of the sprint from its issues, each with its state when the sprint was completed
-(Done, Won't do, or carried over to where): what was planned, what was done, what was carried over. You only draft: the
-project lead reads it and keeps it."""
+instructions = """Write two or three sentences on how the sprint went against its goal, given its issues, each with its state
+when the sprint was completed (Done, Won't do, or carried over to where). Name no issue: Nova lists them. You only draft:
+the project lead reads it and keeps it."""
 
 [[edge]]
 id = "drafted"
 label = "Drafted"
 from = "drafting"
 to = "to-read"
+
+[[edge.do]]
+id = "compose"
+title = "List the issues and put the agent's account above them"
+action = "projects.sprint-summary"
+[edge.do.params]
+narrative = "{{draft.narrative}}"
 
 [[state]]
 id = "to-read"
@@ -55,12 +64,13 @@ persons_only = true
 review_of = "draft"
 due = "3d"
 context = ["record:projects", "draft", "provider:projects-sprint-issues"]
-instructions = """Read the draft, change what needs changing and keep it: it is written in the sprint's Summary."""
+instructions = """Read the draft (the account, then what was done, dropped and carried over), change what needs changing and
+keep it: it is written in the sprint's Summary."""
 [[state.work.fields]]
 name = "summary"
 label = "Summary"
 type = "text"
-default = "{{draft.summary}}"
+default = "{{compose.summary}}"
 
 [[edge]]
 id = "kept"

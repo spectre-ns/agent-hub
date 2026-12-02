@@ -98,10 +98,13 @@ the backlog's sections.
 Completing a sprint also keeps where the unfinished issues went (`carried_to`, empty for the backlog).
 
 If an agent can draft it (`project-assistant` with `projects-sprint-summary`), completing a sprint also asks for a
-summary (`projects-sprint-summary`): the agent drafts it from the sprint's issues and says what was carried over; the
-lead reads it, changes it and keeps it, and it is written on the sprint. Without such an agent nothing is asked. The
-agent is given each issue's state in words, as it was when the sprint was completed: **Done**, **Won't do** (dropped on
-purpose, not left undone), or **Carried over to Sprint 2** (or the backlog), which stays true after the issue moves on.
+summary (`projects-sprint-summary`), in two parts, as release notes are. **Nova writes the facts** (`projects.sprint-summary`),
+from each issue's own state when the sprint was completed: **Done**, **Won't do** (dropped on purpose, not left undone)
+and **Carried over to Sprint 3** (or the backlog), which stays true after the issue moves on; each issue by its key and
+title, with its points where it has them, and a section with nothing in it is left out. **The agent writes only a short
+narrative**, two or three sentences on how the sprint went against its goal; it names no issue (a key, a list or more
+than four sentences is refused). The lead reads both together, changes them and keeps them, and they are written on the
+sprint's Summary. Without such an agent nothing is asked.
 
 An issue's **place** (Place, not shown on its form) is kept by dragging. A new issue comes last.
 

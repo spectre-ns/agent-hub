@@ -895,9 +895,10 @@ def test_a_sprint_summary_is_given_each_issue_s_state_as_it_was_when_the_sprint_
     sprint_work(firm, lee, one, "complete", "completed", carry_to=two)
     (run,) = [r for r in firm.engine.runs(record=one) if r["workflow_id"] == "projects-sprint-summary"]
     run_all_local(firm, log=quiet)
-    summary = firm.engine.run(run["id"])["ctx"]["draft"]["summary"]
-    assert "1 of 3 issues were done" in summary and "Won't do: WEB-2" in summary
-    assert "WEB-3: Carried over to Sprint 2 when the sprint was completed" in summary
+    summary = firm.engine.run(run["id"])["ctx"]["compose"]["summary"]
+    assert "1 of 3 issues were done" in summary
+    assert summary.split("\n\n", 1)[1] == ("### Done\n- WEB-1 Alpha\n\n### Won't do\n- WEB-2 Beta\n\n"
+                                           "### Carried over to Sprint 2\n- WEB-3 Gamma")
     # the carried issue moves on, and is done there: a summary drafted again says what was true when it was completed
     sprint_work(firm, lee, two, "start", "started")
     do(firm, lee, carried, "begin", "started", assignee="kim")
@@ -1273,6 +1274,59 @@ def test_the_velocity_of_a_completed_sprint_is_the_points_of_its_done_issues(fir
     assert velocity["counts"] == {"Sprint 1": 5}  # 3 + 2: the points of the issues done in it, not Gamma's
 
 
+def test_nova_composes_the_sprint_summary_s_outcomes_and_the_agent_only_gives_the_narrative(firm):
+    """A small model once put a Won't do issue among the carried ones: now Nova lists each issue under its own state, with
+    its key, title and points, and what the agent wrote is only the sentences above."""
+    lee, kim = firm.member("lee"), firm.member("kim")
+    agent = assistant(firm)
+    web = project(firm, lee, "WEB")
+    one, two = sprint(firm, lee, web, "Sprint 1", goal="Ship the checkout."), sprint(firm, lee, web, "Sprint 2")
+    a = issue(firm, lee, web, "Guest checkout", sprint={"reference": one}, assignee="kim", points=5)
+    b = issue(firm, lee, web, "Saved carts", sprint={"reference": one}, points=3)
+    c = issue(firm, lee, web, "Retire the blog", kind="ProjectTask", sprint={"reference": one}, points=1)
+    d = issue(firm, lee, web, "Coupon fix", kind="Bug", sprint={"reference": one})
+    e = issue(firm, lee, web, "Cart badge", kind="Bug", sprint={"reference": one}, assignee="kim", points=2.5)
+    for x in (a, e):
+        do(firm, kim, x, "begin", "started")
+        do(firm, kim, x, "work", "finished", note="Done")
+    do(firm, lee, c, "begin", "dropped", reason="Not needed")
+    sprint_work(firm, lee, one, "start", "started")
+    sprint_work(firm, lee, one, "complete", "completed", carry_to=two)
+    (run,) = [r for r in firm.engine.runs(record=one) if r["workflow_id"] == "projects-sprint-summary"]
+    item = item_for(firm, firm.engine.run(run["id"]), "draft")
+    ctx = firm.engine.context(agent, item)
+    assert {i["key"]: i["group"] for i in ctx["context"]["provider:projects-sprint-issues"]} == {
+        "WEB-1": "Done", "WEB-2": "Carried over", "WEB-3": "Won't do", "WEB-4": "Carried over", "WEB-5": "Done"}
+    # the agent is refused a narrative that lists issues, or keys them, and gives no outcome of its own
+    assert refused(lambda: firm.engine.complete(agent, item, {"narrative": "WEB-3 was carried over to Sprint 2."})) == [
+        "narrative names WEB-3: name no issue, Nova lists them under Done, Won't do and Carried over"]
+    assert refused(lambda: firm.engine.complete(agent, item, {"narrative": "- Done\n- Dropped"})) == [
+        "narrative is a list: write two or three plain sentences, not a list"]
+    assert refused(lambda: firm.engine.complete(agent, item, {"narrative": "One. Two. Three. Four. Five."})) == [
+        "narrative is longer than four sentences: write two or three"]
+    firm.engine.complete(agent, item, {"narrative": "The checkout shipped, but saved carts did not make it."})
+    summary = firm.engine.run(run["id"])["ctx"]["compose"]["summary"]
+    assert summary == (
+        "The checkout shipped, but saved carts did not make it.\n\n"
+        "### Done\n- WEB-1 Guest checkout (5 points)\n- WEB-5 Cart badge (2.5 points)\n\n"
+        "### Won't do\n- WEB-3 Retire the blog (1 point)\n\n"
+        "### Carried over to Sprint 2\n- WEB-2 Saved carts (3 points)\n- WEB-4 Coupon fix")
+    assert not firm.read_record(lee, one).get("summary")  # a draft is not the summary
+    keep = item_for(firm, firm.engine.run(run["id"]), "keep")
+    assert next(f for f in firm.engine.context(lee, keep)["fields"] if f["name"] == "summary")["default"] == summary
+    firm.engine.complete(lee, keep, {"outcome": "kept", "summary": summary})
+    assert firm.read_record(lee, one)["summary"] == summary  # both parts are kept on the sprint
+    # a sprint whose issues all went to the backlog has that one section, and nothing is said of the rest
+    three = sprint(firm, lee, web, "Sprint 3")
+    issue(firm, lee, web, "Delta", sprint={"reference": three})
+    sprint_work(firm, lee, three, "start", "started")
+    sprint_work(firm, lee, three, "complete", "completed")
+    (run3,) = [r for r in firm.engine.runs(record=three) if r["workflow_id"] == "projects-sprint-summary"]
+    out = firm.pack.actions["projects.sprint-summary"](firm.engine, firm.engine.run(run3["id"]), None,
+                                                        {"narrative": "Little got done."}, lee)
+    assert out["summary"] == "Little got done.\n\n### Carried over to the backlog\n- WEB-6 Delta"
+
+
 def test_a_sprint_that_is_completed_is_summarised_by_an_agent_when_there_is_one(firm):
     lee = firm.member("lee")
     web = project(firm, lee, "WEB")
@@ -1290,7 +1344,7 @@ def test_a_sprint_that_is_completed_is_summarised_by_an_agent_when_there_is_one(
     sprint_work(firm, lee, two, "complete", "completed")
     (run,) = [r for r in firm.engine.runs(record=two) if r["workflow_id"] == "projects-sprint-summary"]
     run_all_local(firm, log=quiet)
-    assert "1 of 2 issues were done" in firm.engine.run(run["id"])["ctx"]["draft"]["summary"]
+    assert "1 of 2 issues were done" in firm.engine.run(run["id"])["ctx"]["draft"]["narrative"]
     assert not firm.read_record(lee, two).get("summary")
     firm.engine.complete(lee, item_for(firm, firm.engine.run(run["id"]), "keep"),
                          {"outcome": "kept", "summary": "Alpha shipped; Beta waits."})
