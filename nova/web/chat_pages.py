@@ -90,10 +90,17 @@ class ChatPages:
         me = self._chatter(req)
         if cid:
             self.chat.get(me, cid)  # NotFound unless it is theirs
-        owner = self.hub.is_policy_owner(me)
+        view = "chat" if cid else "pick" if req["query"].get("new") else "list"
+        body = self._chat_page_html(cid, self.hub.is_policy_owner(me), view)
+        return self.layout(req, "Chat", body, heading=False, bleed=True, dock=False)
+
+    @staticmethod
+    def _chat_page_html(cid: str | None, owner: bool, view: str) -> str:
+        """The page's skeleton: the script (``NovaChat`` in ``assets.py``) fills it from ``/api/chats``. ``view`` is
+        what a narrow window shows: ``list`` (the conversations), ``pick`` (the agents) or ``chat``."""
         new_agent = ('<a class="cp-foot-link" href="/agents/new">New agent</a>' if owner else "")
-        body = (f'<div class="chatpage" data-chat-page data-cid="{e(cid or "")}" data-owner="{int(owner)}" '
-                f'data-view="{"chat" if cid else "pick" if req["query"].get("new") else "list"}">'
+        return (f'<div class="chatpage" data-chat-page data-cid="{e(cid or "")}" data-owner="{int(owner)}" '
+                f'data-view="{view}">'
                 '<h1 class="visually-hidden">Chat</h1>'
                 '<nav class="cp-rail" aria-label="Conversations"><div class="cp-rail-top">'
                 '<a class="btn primary cp-new" href="/chat?new=1">New conversation</a>'
@@ -115,7 +122,6 @@ class ChatPages:
                 '<p id="cp-hint" class="cp-hint chat-quiet">Enter sends. Shift and Enter start a new line.</p></form>'
                 '</section>'
                 '<aside id="cp-details" class="cp-side" aria-label="About this conversation" hidden></aside></div>')
-        return self.layout(req, "Chat", body, heading=False, bleed=True, dock=False)
 
     # ------------------------------------------------------------------------------------------------ shown
     # What an agent is for, said once: the picker and the page's side panel draw these. A reviewed profile says which

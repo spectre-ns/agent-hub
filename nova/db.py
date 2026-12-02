@@ -118,7 +118,7 @@ SHAPES = {
                                 "resolved_at resolved_by"),
     # talking to an agent (chat.py): a conversation is its person's
     "chats": ("id", "id person agent title at updated_at busy n resources thinking"),
-    "chat_messages": ("id", "id chat n role body tool args refs error at thinking"),
+    "chat_messages": ("id", "id chat n role body tool args refs error at thinking parts"),
     # work
     "runs": ("id", "id workflow_id version title record subject status ctx steps started_by root_event item refs "
                    "waits_on resting jobs picks at deadline_at deadline_missed_at created_at updated_at"),
