@@ -108,15 +108,19 @@ class MovesMixin:
             return why
         return self.state_move_refusal(rt, ref, t, rec, None)
 
-    def _checks_now(self, actor: dict, rt, ref: str, rec: dict, t: dict) -> str | None:
+    def _checks_now(self, actor: dict, rt, ref: str, rec: dict, t: dict, step=None) -> str | None:
         """Why the move's checks refuse it for the record as it is (``rec``: moved there), said before anyone tries,
-        when nothing its screen asks for could make them hold; else None."""
+        when nothing its screen asks for could make them hold; else None. ``step``: the person's step whose form
+        makes the move: said as that form's dialog says it (``Engine.cant``: "Can't send it on: ...")."""
         asked = {f"record.{n}" for n in t["asks"]}
         # a check that is code may read any field: what the screen asks for might make it hold
         if t.get("check") and not any(c.get("code") and asked for c in t["check"]) \
                 and not any(p.split(".")[0:2] == q.split(".") for c in t["check"]
                             for src in (c.get("must"), c.get("when")) if src for p in expr.paths(src) for q in asked):
             moved = self.stamped(rt, t, schema.put(dict(rec), rt.lifecycle["path"], t["to"]), actor)  # made by them
+            if step is not None and self.step_makes_move(step, t["to"]):
+                why = self.move_check_refusal(rt, ref, t, moved, bare=True)
+                return self.engine.cant(step, why) if why else None
             return self.move_check_refusal(rt, ref, t, moved)
         return None
 
@@ -172,7 +176,7 @@ class MovesMixin:
         bars = self.engine.bars(actor, item)
         if bars:
             return "; ".join(bars)
-        return self._checks_now(actor, rt, ref, moved, t)
+        return self._checks_now(actor, rt, ref, moved, t, step)
 
     # ------------------------------------------------------------------ the move
     def move_assignments(self, ref: str, to: str, actor: dict | None = None, values: dict | None = None) -> list[dict]:

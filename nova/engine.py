@@ -1299,6 +1299,15 @@ class Engine:
         t = rt.transition(schema.first(rec, rt.lifecycle["path"]), step.state)
         return (rt.label, rt.state_label(step.state).lower(), t["sign"]) if t and t.get("sign") else None
 
+    @staticmethod
+    def cant(step, refused: str) -> str:
+        """What cannot be done and why, as a step's refusal says it: ``Can't send it on: <why>.`` (the step's title
+        in lower case, a first word of capitals such as CAPA kept; the full stop added when ``refused`` has none).
+        The answer's dialog and the record page's list of what may not be done there both say it."""
+        first, _, rest = step.title.partition(" ")  # "Send it on" -> "send it on"; "CAPA review" stays
+        lead = first if len(first) > 1 and first.isupper() else first[:1].lower() + first[1:]
+        return f"Can't {lead} {rest}".rstrip() + f": {refused}" + ("" if refused[-1:] in ".!?" else ".")
+
     def _refused_move(self, run: dict, step, values: dict, member: dict | None = None) -> str | None:
         """Why the move a step with ``state`` makes as it is done would be refused, for the record as it would be
         with what the answer gives the fields the move asks for: a value those fields' rules refuse (a bound, a
@@ -3882,9 +3891,7 @@ class Engine:
                     raise Invalid("the answer does not pass the step's checks", problems)
             refused = self._refused_move(run, step, values, member)
             if refused:  # finished, its move would fail after it: the record would stay where it is
-                first, _, rest = step.title.partition(" ")  # "Send it on" -> "send it on"; "CAPA review" stays
-                lead = first if len(first) > 1 and first.isupper() else first[:1].lower() + first[1:]
-                raise Invalid(f"Can't {lead} {rest}".rstrip() + f": {refused}" + ("" if refused[-1:] in ".!?" else "."))
+                raise Invalid(self.cant(step, refused))
             self._require_links(run, step)
             if item["status"] == "open":  # Done on an open item takes it first, on the record: nobody presses
                 # Assign to me only to be allowed to finish

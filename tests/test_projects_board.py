@@ -180,3 +180,88 @@ def test_in_a_browser_the_last_column_of_each_board_is_whole_in_view_or_the_boar
                 assert got["lastRight"] <= got["boxRight"] + 1, (path, width, got)  # the last column is whole
             phone = _measure(page, 500, READ)  # headless Chrome draws no window narrower than this
             assert phone["page"] <= phone["inner"] and phone["scrolls"] and phone["overflow"] == "auto", (path, phone)
+
+
+def _lane_columns(page: str) -> list[str]:
+    """The columns of a board with lanes: each lane repeats them, so the first lane's."""
+    cols = _columns(page)
+    return cols[:cols.index(cols[0], 1)] if cols.count(cols[0]) > 1 else cols
+
+
+def _column_counts(page: str) -> dict[str, list[str]]:
+    """How many each column says it holds, in each lane."""
+    found: dict[str, list[str]] = {}
+    for n, c in re.findall(r'<span class="col-name">([^<]*)</span><span class="n[^"]*"[^>]*>(\d+)', page):
+        found.setdefault(html.unescape(n), []).append(c)
+    return found
+
+
+def test_a_completed_sprint_s_board_has_the_columns_of_its_project_s_board_and_won_t_do_is_not_done(firm, web):
+    from test_projects import do, sprint_work
+    lee, kim = firm.member("lee"), firm.member("kim")
+    proj = project(firm, lee, "WEB")
+    one = sprint(firm, lee, proj, "Sprint 2")
+    finished = issue(firm, lee, proj, "Finished", sprint={"reference": one}, assignee="kim")
+    dropped = issue(firm, lee, proj, "Dropped", sprint={"reference": one}, assignee="kim")
+    issue(firm, lee, proj, "Still open", sprint={"reference": one}, assignee="kim")
+    do(firm, kim, finished, "begin", "started")
+    do(firm, kim, finished, "work", "finished", note="Done")
+    do(firm, kim, dropped, "begin", "dropped", reason="Not needed")
+    sprint_work(firm, lee, one, "start", "started")
+    sprint_work(firm, lee, one, "complete", "completed", carry_to=None)  # the open one goes back to the backlog
+    code, page = call(web, "GET", f"/views/projects-sprint?of={one}", token(firm, "lee"))
+    assert code == 200
+    board = _board_columns(web, firm, proj)  # the project board's columns: the workflow's states, in order
+    assert _lane_columns(page) == board == ["To do", "In progress", "Done", "Won't do"]
+    counts = _column_counts(page)  # a column says how many it holds in all the lanes
+    assert set(counts["Done"]) == {"1"} and set(counts["Won't do"]) == {"1"}, counts
+    sections: dict[str, str] = {}  # each column's cards, from every lane
+    for n, body in re.findall(r'<section class="col[^"]*"[^>]*aria-label="([^"]*)">(.*?)</section>', page, re.S):
+        sections[html.unescape(n)] = sections.get(html.unescape(n), "") + body
+    assert "Dropped" in sections["Won't do"] and "Dropped" not in sections["Done"]
+    assert "Finished" in sections["Done"]
+
+
+def test_a_sprint_board_of_a_review_project_has_in_review_between_in_progress_and_done_and_won_t_do_last(firm, web):
+    lee = firm.member("lee")
+    proj = project(firm, lee, "OPS", "projects-review")
+    one = sprint(firm, lee, proj, "Sprint 1")
+    issue(firm, lee, proj, "In it", sprint={"reference": one})
+    code, page = call(web, "GET", f"/views/projects-sprint?of={one}", token(firm, "lee"))
+    assert _lane_columns(page) == ["To do", "In progress", "In review", "Done", "Won't do"] == _board_columns(web, firm, proj)
+
+
+def test_the_dialog_that_completes_a_sprint_names_its_empty_choice_back_to_the_backlog(firm, web):
+    from conftest import item_for
+    lee = firm.member("lee")
+    proj = project(firm, lee, "WEB")
+    one, two = sprint(firm, lee, proj, "Sprint 1"), sprint(firm, lee, proj, "Sprint 2")
+    from test_projects import sprint_work
+    sprint_work(firm, lee, one, "start", "started")
+    run = next(r for r in firm.engine.runs(record=one) if r["workflow_id"] == "projects-sprint" and r["status"] == "running")
+    code, page = call(web, "GET", f"/items/{item_for(firm, run, 'complete')}/answer", token(firm, "lee"))
+    assert code == 200
+    options = re.findall(r'name="carry_to" value="([^"]*)"[^>]*> <span>([^<]*)</span>', page)
+    assert options == [("", "Back to the backlog"), (two, "Sprint 2")], options
+    assert ">None<" not in page and "none: the backlog" not in page
+    # leaving it as it is sends the unfinished issues to the backlog (the stored value is still empty)
+    left = issue(firm, lee, proj, "Left", sprint={"reference": one})
+    sprint_work(firm, lee, one, "complete", "completed", carry_to="")
+    assert firm.read_record(lee, left).get("sprint") in (None, {}, "")
+
+
+def test_the_sprint_page_says_why_it_cannot_be_started_as_the_dialog_does(firm, web):
+    from test_projects import sprint_work
+    lee = firm.member("lee")
+    proj = project(firm, lee, "WEB")
+    one, two = sprint(firm, lee, proj, "Sprint 1"), sprint(firm, lee, proj, "Sprint 2")
+    sprint_work(firm, lee, one, "start", "started")
+    code, page = call(web, "GET", f"/records/{two}", token(firm, "lee"))
+    assert code == 200
+    panel = html.unescape(page.split("What you may not do here, and why</summary>", 1)[1].split("</details>", 1)[0])
+    assert "<li>Can't start the sprint: Sprint 1 of this project is still active.</li>" in panel, panel
+    assert "to move a sprint to active" not in panel and "<b>Active</b>" not in panel
+    # the dialog's refusal says the same
+    with pytest.raises(Exception) as caught:
+        sprint_work(firm, lee, two, "start", "started")
+    assert "Can't start the sprint: Sprint 1 of this project is still active." in str(caught.value)

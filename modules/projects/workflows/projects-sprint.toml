@@ -62,13 +62,14 @@ persons_only = true
 assign_to = "{{start.by}}"   # whoever started the sprint completes it (another project lead when they are not one): not asked at the start
 context = ["provider:projects-sprints"]
 instructions = """Complete the sprint. The issues in it that are not done or won't do go to the sprint you choose below, or
-back to the backlog when you choose none; the ones that are done stay with this sprint."""
+back to the backlog when you choose that; the ones that are done stay with this sprint."""
 [[state.work.fields]]
 name = "carry_to"
 label = "Where the unfinished issues go"
 type = "choice"
 choices_from = "provider_projects-sprints"
-help = "a planned sprint of this project; none: the backlog"
+empty = "Back to the backlog"
+help = "a planned sprint of this project, or back to the backlog"
 
 [[edge]]
 id = "completed"
