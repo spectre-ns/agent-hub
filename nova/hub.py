@@ -3435,7 +3435,30 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         that is not Nova's own). AND it into every query a member's list, count, search or export is made of."""
         if member is None or not hasattr(self.records, "reindex"):
             return None
-        return self.reach(member).filter(list(types) if types else None)
+        frag = self.reach(member).filter(list(types) if types else None)
+        return self._indexed_form(frag, types) if frag and types else frag
+
+    @staticmethod
+    def _indexed_form(frag: dict, types) -> dict:
+        """``frag`` (``Reach.filter``) for a query on ``types`` as the database reads it by the index on ``(scope,
+        updated_at)``: the branch that lets through the types that are not scoped can never hold when every type asked
+        for is, and an ``$or`` that has it makes the planner read the index on type and filter, which for a member
+        of a few scopes is a walk down every record of the type. Left as it is for any other form."""
+        try:
+            ors = frag["$or"]
+            limited = set(ors[0]["type"]["$nin"])
+        except (KeyError, IndexError, TypeError):
+            return frag
+        if not set(types) <= limited:
+            return frag
+        rest = ors[1:]
+        if len(rest) == 1:
+            return rest[0]
+        nulls = [b for b in rest if b == {"scope": None}]
+        ins = [b for b in rest if isinstance(b.get("scope"), dict) and set(b["scope"]) == {"$in"}]
+        if len(nulls) == 1 and len(ins) == 1 and len(rest) == 2:  # a record under no scope is open: null is in the set
+            return {"scope": {"$in": [None, *ins[0]["scope"]["$in"]]}}
+        return {"$or": rest}
 
     def count_records(self, member: dict | None, rtype=None, *, subject: str | None = None) -> int:
         """How many records :meth:`search_records` would list for the member (a type and those under it, or every
