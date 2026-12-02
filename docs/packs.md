@@ -387,6 +387,13 @@ workflow are two fields of one record, and a record moved to another client take
   new workflow starts where the record is, with the work of the state it is in. A record in a final state keeps its
   workflow. A new workflow with no state for where a record is refuses the change, naming the state: move the record
   to a state both have first.
+- **A run started because of a condition ends when the record no longer meets it.** An event workflow about a record
+  may say `trigger.where` (over `record`, and `scope`: the record its type is keyed from) and `trigger.ends_when_not =
+  true`: it starts only for a record the condition holds for, and on each save of the record a run nobody has begun
+  (no work of it claimed, held, taken over, passed on, answered or decided) whose record no longer meets the condition is
+  withdrawn (`run.stopped`, "withdrawn: the record no longer meets its start condition"). So a companion started for a
+  record in a scope that asks for it (`scope.<flag> == true`) is withdrawn when the record moves to a scope that does not;
+  once its work is begun it is left to the people on it.
 - **A workflow a scope lists, or a record follows, is not retired.**
 - It is for the hub's own store; a FHIR server keeps no scope's choice.
 

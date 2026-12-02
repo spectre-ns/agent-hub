@@ -291,6 +291,42 @@ def test_a_workflow_started_by_hand_alone_is_offered_only_on_a_record_its_where_
     assert any(p.startswith("trigger.where:") for p in bad.value.problems)
 
 
+def test_a_workflow_that_ends_when_not_withdraws_an_unbegun_run_once_its_record_leaves_its_where(hub):
+    """``trigger.where`` on an event trigger: the workflow starts only for a record where it holds. With
+    ``ends_when_not``, a run nobody has begun is withdrawn (``run.stopped``, with why) when its record is saved so that
+    it no longer holds; one someone has claimed is left alone; a record that never met it gets no run."""
+    jo, rana = M(hub, "jo"), M(hub, "rana")
+    src = ('id = "greet-new"\ntitle = "Greet a new patient"\nrecord = "Patient"\n[trigger]\n'
+           'event = "record.created:Patient"\nwhere = "record.gender == \'female\'"\nends_when_not = true\n'
+           '[start]\nto = "greeting"\n[[state]]\nid = "done"\n[[edge]]\nid = "greeted"\nfrom = "greeting"\nto = "done"\n'
+           '[[state]]\nid = "greeting"\n[[state.work]]\nid = "greet"\ntitle = "Greet"\nkind = "task"\nrole = "front-desk"\n'
+           '[[state.work.fields]]\nname = "met"\ntype = "boolean"\n')
+    hub.approve_workflow(rana, "greet-new", hub.propose_workflow(jo, src, "greet new patients")["version"])
+    body = {"name": [{"given": ["Ada"], "family": "Lane"}], "birthDate": "1990-02-03"}
+    runs = lambda ref: [r for r in hub.engine.runs(record=ref) if r["workflow_id"] == "greet-new"]
+    miss = f"Patient/{hub.create_record(jo, 'Patient', {**body, 'gender': 'male'})['id']}"
+    assert runs(miss) == []  # its where does not hold: no run
+    first = f"Patient/{hub.create_record(jo, 'Patient', {**body, 'gender': 'female'})['id']}"
+    (run,) = runs(first)
+    assert run["status"] == "running"
+    hub.update_record(jo, first, {"birthDate": "1991-02-03"})  # still where it holds: left alone
+    assert hub.engine.run(run["id"])["status"] == "running"
+    hub.update_record(jo, first, {"gender": "male"})
+    assert hub.engine.run(run["id"])["status"] == "cancelled"
+    (stop,) = hub.db.events.find({"action": "run.stopped", "run_id": run["id"]})
+    assert stop["data"]["reason"] == "withdrawn: the record no longer meets its start condition"
+    second = f"Patient/{hub.create_record(jo, 'Patient', {**body, 'gender': 'female'})['id']}"
+    (run2,) = runs(second)
+    hub.engine.claim(jo, item_for(hub, run2, "greet"))  # someone has taken it up
+    hub.update_record(jo, second, {"gender": "male"})
+    assert hub.engine.run(run2["id"])["status"] == "running"
+    for bad in (src.replace('ends_when_not = true', 'ends_when_not = "yes"'),
+                src.replace('where = "record.gender == \'female\'"\n', "")):
+        with pytest.raises(Invalid) as e:
+            hub.propose_workflow(jo, bad, "wrong")
+        assert any(p.startswith("trigger.ends_when_not:") for p in e.value.problems)
+
+
 def test_agent_impact_is_shown_to_the_approver(hub):
     src = hub.workflow("prescription-renewal")[1]["source"]
     src = src.replace('signer = "person"', 'signer = "any"\nagent_criteria = "prepare.due_for_visit == false"\n'

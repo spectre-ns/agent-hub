@@ -238,7 +238,7 @@ def test_an_issue_moved_to_another_project_is_rekeyed_handed_over_and_found_by_i
     assert (handed["data"]["from"], handed["data"]["to"]) == ("projects-simple", "projects-review")
     runs = {r["workflow_id"]: r["status"] for r in firm.engine.runs(record=a)}
     assert runs == {"projects-simple": "cancelled", "projects-review": "running",  # the old run stopped, a new one runs
-                    "follow-notice": "completed", "projects-triage": "completed"}  # the companions' runs are done
+                    "follow-notice": "completed"}  # the companion's run is done (its project asks for no triage: none)
     assert open_work(firm, a) == ("work", "kim", "project-member")  # in progress, where it was, for its assignee
     # it now walks the review workflow
     do(firm, kim, a, "work", "finished", assign={"projects-review/review": "lee"})
@@ -646,8 +646,7 @@ def test_triage_suggests_a_new_issues_kind_priority_component_and_the_lead_accep
     assert firm.engine.item(item_for(firm, run, "suggest"))["role"] == "project-assistant"
     # a project that did not turn triage on is not triaged
     other = issue(firm, lee, plain, "Quiet")
-    quiet_run = next(r for r in firm.engine.runs(record=other) if r["workflow_id"] == "projects-triage")
-    assert quiet_run["status"] == "completed" and quiet_run["at"] == "over"
+    assert not [r for r in firm.engine.runs(record=other) if r["workflow_id"] == "projects-triage"]
     run_all_local(firm, log=quiet)
     draft = firm.engine.run(run["id"])["ctx"]["suggest"]
     assert (draft["kind"], draft["priority"], draft["component"]) == ("bug", "medium", comp)
@@ -1558,6 +1557,72 @@ def test_a_web_made_issue_reads_to_do_while_its_triage_waits_and_the_triage_is_s
     assert re.findall(r'<span class="loz [\w ]*">([^<]*)</span>', status) == ["To do"], status
     assert "Triage a new issue" in _status_line(page) and "To accept" in _status_line(page)
     assert firm.read_record(lee, ref)["status"] == "todo"
+
+
+def _made_bug(firm, web, tok, proj, title):
+    code, _ = call(web, "POST", "/records/Bug", tok, form={"title": title, "project": proj})
+    assert code in (200, 303), _
+    return next(f"Bug/{r['id']}" for r in firm.records.search("Bug", limit=None) if r["title"] == title)
+
+
+def _move(firm, web, tok, ref, **form):
+    ver = str(firm.records.read(*ref.split("/"))["meta"]["versionId"])
+    return call(web, "POST", f"/records/{ref}/edit", tok, form={"_version": ver, **form})
+
+
+def test_an_issue_moved_to_a_project_without_triage_has_its_unread_triage_withdrawn(firm, web):
+    """Triage starts because its project asks for it. An issue moved to a project that does not is no longer for it:
+    its triage, which nobody has begun, is withdrawn, and the page and its history say so."""
+    lee = firm.member("lee")
+    assistant(firm)
+    asked, plain = project(firm, lee, "WEB", triage=True), project(firm, lee, "OPS")
+    tok = token(firm, "lee")
+    ref = _made_bug(firm, web, tok, asked, "Login button misaligned")
+    triage = next(r for r in firm.engine.runs(record=ref) if r["workflow_id"] == "projects-triage")
+    assert triage["status"] == "running" and "Being read" in _status_line(call(web, "GET", f"/records/{ref}", tok)[1])
+    code, page = _move(firm, web, tok, ref, project=plain)
+    assert code == 303, page
+    assert firm.read_record(lee, ref)["meta"]["key"].startswith("OPS-")
+    assert firm.engine.run(triage["id"])["status"] == "cancelled"
+    assert not firm.db.items.find({"run_id": triage["id"], "status": {"$in": ["open", "claimed", "waiting"]}})
+    stopped = firm.db.events.find_one({"action": "run.stopped", "run_id": triage["id"]})
+    assert stopped["data"]["reason"] == "withdrawn: the record no longer meets its start condition"
+    page = call(web, "GET", f"/records/{ref}", tok)[1]
+    assert "Being read" not in html.unescape(page) and "Triage a new issue" not in _status_line(page), _status_line(page)
+    assert "withdrawn: the record no longer meets its start condition" in html.unescape(
+        call(web, "GET", f"/records/{ref}?tab=history", tok)[1])
+
+
+def test_an_issue_moved_to_another_project_that_wants_triage_keeps_its_triage(firm, web):
+    lee = firm.member("lee")
+    assistant(firm)
+    one, two = project(firm, lee, "WEB", triage=True), project(firm, lee, "OPS", triage=True)
+    tok = token(firm, "lee")
+    ref = _made_bug(firm, web, tok, one, "Login button misaligned")
+    assert _move(firm, web, tok, ref, project=two)[0] == 303
+    triage = next(r for r in firm.engine.runs(record=ref) if r["workflow_id"] == "projects-triage")
+    assert triage["status"] == "running" and not firm.db.events.find_one({"action": "run.stopped", "run_id": triage["id"]})
+
+
+def test_a_triage_someone_has_begun_is_not_withdrawn_when_its_issue_moves_to_a_project_without_triage(firm, web):
+    lee = firm.member("lee")
+    assistant(firm)
+    asked, plain = project(firm, lee, "WEB", triage=True), project(firm, lee, "OPS")
+    tok = token(firm, "lee")
+    ref = _made_bug(firm, web, tok, asked, "Login button misaligned")
+    run_all_local(firm, log=quiet)  # the agent reads it and suggests; the lead has it to accept
+    triage = next(r for r in firm.engine.runs(record=ref) if r["workflow_id"] == "projects-triage")
+    assert triage["at"] == "to-accept"
+    assert _move(firm, web, tok, ref, project=plain)[0] == 303
+    assert firm.engine.run(triage["id"])["status"] == "running"  # a suggestion made is the lead's to take or leave
+
+
+def test_an_issue_made_in_a_project_without_triage_starts_no_triage_run(firm, web):
+    lee = firm.member("lee")
+    assistant(firm)
+    tok = token(firm, "lee")
+    ref = _made_bug(firm, web, tok, project(firm, lee, "OPS"), "Login button misaligned")
+    assert not [r for r in firm.engine.runs(record=ref) if r["workflow_id"] == "projects-triage" and r["status"] == "running"]
 
 
 def test_a_release_with_a_notes_run_reads_unreleased(firm, web):

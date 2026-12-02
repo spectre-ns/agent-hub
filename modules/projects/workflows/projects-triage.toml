@@ -10,8 +10,12 @@ record = "Issue"
 # suggests; the lead accepts, and an edge writes the priority and the component. The kind is advice: the lead changes an
 # issue's kind by hand.
 
+# Triage is for an issue whose project turned it on, and only while it is: an issue moved to a project that did not is
+# no longer for it, and its triage, if no one has begun it, is withdrawn.
 [trigger]
 event = "record.created:Issue"
+where = "scope.triage == true"
+ends_when_not = true
 
 [start]
 to = "suggesting"

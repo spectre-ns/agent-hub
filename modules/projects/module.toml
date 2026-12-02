@@ -45,14 +45,15 @@
 requires_core = "1.3"
 id = "projects"
 name = "Projects"
-version = "7"
+version = "8"
 changes = """Calmer to use: a reference is held the same way whoever writes it, an issue's status shows apart from the helper work
 about it, keys show on cards, trees, lists and pickers, boards name their lanes, lists filter by project name, release
 notes are grouped by Nova, and a sprint is completed to the person who started it.
 
 Finding and following: the reporter and the assignee follow an issue, and the boards have quick filters (mine,
 unassigned, bugs, overdue). The roadmap draws epics, sprints and releases over time, a band for each project. An epic
-has a start date. Any issue may be part of any other, at any depth. Versions approved before keep running as they were."""
+has a start date. Any issue may be part of any other, at any depth. A triage no one has begun is withdrawn when its issue moves
+to a project that does not ask for it. Versions approved before keep running as they were."""
 summary = "Projects and their issues: keys per project, a workflow each project picks, sprints, releases, work logs and agents that triage and draft."
 requires = []
 shortcuts = ["Project", "Sprint", "Epic", "Story", "Bug", "ProjectTask", "Release"]
