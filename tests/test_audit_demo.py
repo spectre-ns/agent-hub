@@ -55,7 +55,7 @@ def test_the_demo_audits_bluenose_marine_supply_and_leaves_the_audit_in_fieldwor
     # the plan: the procedures approved in the library, each risk answered, its three papers reviewed
     approved = {p["code"] for p in hub.records.search("AuditProcedure", limit=None) if p["status"] == "approved"}
     assert {"REV-1", "CASH-1", "DEBT-1", "INV-1", "EXP-1", "JE-1", "MGT-1"} <= approved
-    risks = [r for r in hub.records.search("Risk", limit=None) if ref(r["file"]) == fref]
+    risks = [r for r in hub.records.search("AuditRisk", limit=None) if ref(r["file"]) == fref]
     assert {r["area"] for r in risks} >= {"revenue", "statements", "cash", "debt", "inventory", "expenses"}
     assert {r["status"] for r in risks} == {"responded"} and all(r["procedures"] for r in risks)
     papers = {w["ref"]: w for w in hub.records.search("WorkingPaper", subject=cref, limit=None)
@@ -86,8 +86,8 @@ def test_the_demo_audits_bluenose_marine_supply_and_leaves_the_audit_in_fieldwor
     assert rev["status"] == "review" and sum(1 for r in rev["sample"] if r["result"] == "differs") == 1
 
     # the bank's confirmation was named, released by Rob and sent through the outbox; the lender's waits for its release
-    confs = {(c["kind"], c.get("account")): (f"Confirmation/{c['id']}", c)
-             for c in hub.records.search("Confirmation", limit=None) if ref(c["file"]) == fref}
+    confs = {(c["kind"], c.get("account")): (f"BalanceConfirmation/{c['id']}", c)
+             for c in hub.records.search("BalanceConfirmation", limit=None) if ref(c["file"]) == fref}
     bank_ref, bank = next(v for k, v in confs.items() if k[0] == "bank")
     assert (bank["status"], bank["approved_by"], bank["prepared_by"]) == ("sent", "rob", "priya")
     out = [m for m in hub.db.outbox.find({}) if m["recipient"] == bank_ref]

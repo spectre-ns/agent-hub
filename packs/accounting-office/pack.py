@@ -6215,7 +6215,7 @@ def bluenose_journal_entries(year: int) -> list:
     return sorted(t, key=lambda e: (e[0], e[1], e[2], e[4]))
 
 # The record types the audit's demo works on (their names in one place)
-DEMO_RISK, DEMO_CONFIRMATION = "Risk", "Confirmation"
+DEMO_RISK, DEMO_CONFIRMATION = "AuditRisk", "BalanceConfirmation"
 APPROVE_PROCEDURE_MEANING = "I reviewed this audit procedure and approve it for the library"
 RELEASE_CONFIRMATION_MEANING = "I approve sending this confirmation"
 PAPER_REVIEWED_MEANING = "I reviewed this working paper"
