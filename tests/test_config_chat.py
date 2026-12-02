@@ -117,7 +117,7 @@ def test_reading_gives_the_text_in_force_as_the_pages_do(team):
                                                          {"name": "read_definition", "args": {"what": "agent_profile",
                                                                                               "target": "projects-assistant"}}]})
     tool = [m for m in chat.messages(person, cid) if m["role"] == "tool"]
-    assert "Bug:" in tool[0]["body"] and "Epic" in tool[0]["body"]
+    assert "id Bug (Bug)" in tool[0]["body"] and "Epic" in tool[0]["body"]
     row = team._def_row("type", "Bug")
     assert row["source"].strip().splitlines()[1] in tool[1]["body"] and f"version {row['version']}" in tool[1]["body"]
     assert "projects-triage" in tool[2]["body"]                       # the profile the team page shows everyone
@@ -482,3 +482,29 @@ def test_a_non_drafting_agent_is_given_none_of_it(team):
                     {"name": "draft_change", "args": {}}, 0)
     assert res["error"] and "no tool called" in res["body"]
     assert not _events(team, "chat.draft_refused")        # no config agent was involved
+
+
+def test_a_hub_without_the_agent_gets_it_by_upgrade_and_it_drafts_only_once_approved(team):
+    """An existing hub: the agent is added doing nothing, and what makes it draft is proposed for a policy owner."""
+    team.db.members.delete({"_id": "config-assistant"})
+    team.db.agent_profile_versions.delete({"agent_id": "config-assistant"})
+    team.authz.delete(team.authz.read(subject="member:config-assistant"))
+    team.authz.delete(team.authz.read(obj="member:config-assistant"))
+    team.db.set_setting("pack_upgrades_done", [])
+    team.run_pack_upgrades()
+    m = team.member("config-assistant")
+    assert m["profile"]["skills"] == [] and not m["profile"].get("drafts_config") and m["roles"] == []
+    from nova.chat import Offer
+    chat = _script(team)
+    assert not {x["name"] for x in chat.tools(Offer(team, team.member("sophie"), m))} & set(config_chat.TOOLS)  # none yet
+    prop = team.agent_profile_proposal("config-assistant")
+    assert prop and prop["profile"]["drafts_config"] is True and prop["author"] == "hub"
+    team.approve_agent_profile(team.member("sophie"), "config-assistant", prop["version"])
+    assert {t["name"] for t in chat.tools(Offer(team, team.member("sophie"), team.member("config-assistant")))} >= {"draft_change"}
+
+
+def test_the_hint_for_an_edit_that_does_not_match_names_the_nearest_line(team):
+    chat, person, cid = _talk(team, "sophie", _draft({"what": "type", "target": "Bug", "summary": "x",
+                                                     "edits": [{"old": 'extends = "Isue"\n', "new": "x"}]}))
+    (tool,) = [m for m in chat.messages(person, cid) if m["role"] == "tool"]
+    assert 'extends = "Issue"' in tool["body"]

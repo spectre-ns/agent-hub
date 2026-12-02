@@ -304,12 +304,18 @@ def _apply_edits(base: str, edits: list) -> str:
     text = base
     for i, e in enumerate(edits, 1):
         old, new = e.get("old") or "", e.get("new") or ""
-        if not old:
-            raise Problem(f"edit {i}: old is empty; give the text to replace, copied from read_definition")
+        if not old:   # no old: new goes at the end of the text (more [[field]], [[state]], [[edge]] ... tables)
+            if not new.strip():
+                raise Problem(f"edit {i}: give old (text to replace) or new (text to add at the end)")
+            text = text.rstrip("\n") + "\n\n" + new.strip("\n") + "\n"
+            continue
         n = text.count(old)
         if n == 0:
+            first = next((ln for ln in old.splitlines() if ln.strip()), "")
+            near = difflib.get_close_matches(first, text.splitlines(), n=2, cutoff=0.5)
+            hint = (" The closest lines in the text are: " + " / ".join(repr(x) for x in near) + ".") if near else ""
             raise Problem(f"edit {i}: the text in old is not in the definition. Copy it exactly (every space and line) "
-                          f"from read_definition, or use source to give the whole text")
+                          f"from read_definition, and keep old short (one or two whole lines).{hint}")
         if n > 1:
             raise Problem(f"edit {i}: the text in old occurs {n} times: add a neighbouring line to it so it occurs once")
         text = text.replace(old, new, 1)
@@ -380,7 +386,7 @@ class ConfigChat:
                 "schema": _obj({**what, "target": TARGET,
                                 "summary": {"type": "string", "maxLength": 600,
                                             "description": "what the change does, in one or two plain sentences"},
-                                "edits": {"type": "array", "maxItems": 20,
+                                "edits": {"type": "array", "maxItems": 30,
                                           "items": _obj({"old": {"type": "string", "maxLength": 20000},
                                                          "new": {"type": "string", "maxLength": 20000}}, ["old"]),
                                           "description": "replacements in the text you read, applied in order"},
