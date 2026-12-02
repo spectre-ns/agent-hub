@@ -1,0 +1,427 @@
+# What the browser does in the qms video's scenes; pipeline/directions.py gives the format. Recorded on its own
+# fresh medical-device demo, on the day it is installed, with a state folder of its own (scene 17's Track banner).
+# Three workflows as one job: Omar plans an audit and Paul walks it to Closed (AUD-3); its close opens CAPA-2, which
+# Kayla investigates; the WI-210 revision goes through document control in a cut, Omar approves it, and the CAPA
+# moves to Verification by itself; Omar signs it effective; then the management review (MR-1): Omar writes it and
+# records it held, and Ruth approves it. No agent acts during the walk. A re-take needs a fresh install: the walk
+# uses its records up. Each long form is filled in a cut; each passphrase is typed on camera.
+
+sign = ["paul", "omar", "ruth"]
+track = ["Planned", "Fieldwork", "Report", "Closed"]
+track_name = "Internal audit"
+
+[scene.1.card]
+kind = "problem"
+title = "The audit is done."
+lines = [
+  "Each finding goes into a tracker.",
+  "Someone chases the fix.",
+  "Someone else checks that it worked.",
+  "Someone builds the management review.",
+]
+foot = "One spreadsheet. Five sources. Whoever remembers."
+reveal = [3, 4, 5, 6]
+foot_at = 7
+
+[scene.2]
+# The CAPA workflow's diagram, Open to Verification in one frame: the two automations under "Plan agreed" (one
+# callout, moved from the first to the second), then Actions, the stage that moves on by itself.
+prep = [{goto = "/workflows/qms-capa"}]
+steps = [
+  {at = 2, point = "css=svg.wf-graph g.wf-node[data-state=open]"},
+  {at = 3, box = 1, on = "css=svg.wf-graph g.wf-node.k-do:has-text('Write the plan into the CAPA')"},
+  {at = 3, wait = 1.6},
+  {at = 3, box = 1, on = "css=svg.wf-graph g.wf-node.k-do:has-text('Open the affected documents for revision')"},
+  {at = 3, after = true, unbox = "all"},
+  {at = 3, after = true, box = 2, on = "css=svg.wf-graph g.wf-node[data-state=actions]"},
+  {at = 3, after = true, wait = 2.2},
+  {at = "end", hold = 3},
+]
+
+[scene.3.card]
+kind = "map"
+title = "After the audit"
+stages = [
+  {name = "Internal audit", who = "person", does = "plan it, carry it out, report it: the lead auditor signs"},
+  {name = "Corrective action", who = "person", does = "find the cause, fix it, check it worked: someone else signs"},
+  {name = "Management review", who = "person", does = "prepare it, hold it: top management signs"},
+]
+between = "Nova opens each record, sends each step on, and counts the figures."
+reveal = [2, 3, 4]
+between_at = 6
+
+[scene.4]
+# As Omar: the create form, the title typed and the rest filled or picked on camera; the cursor on Create, then a cut (the next audit's date
+# filled, Create clicked, the page loaded). Planned lights once the audit exists. Cut to Paul's Your work.
+prep = [
+  {expect = {key = "MR-1", field = "status", value = "preparing"}},
+  {goto = "/records/Audit/new"},
+]
+steps = [
+  {at = 1, track = true},
+  {at = 2, type = "Production and final test", into = "css=main form input[name=title]", cps = 40},
+  {at = 2, fill = "Assembly, final test and release of SpiroLite lots", into = "css=main form textarea[name=scope]"},
+  {at = 2, check = "WI-210 SpiroLite SL-100: assembly procedure"},
+  {at = 2, check = "TP-220 SpiroLite SL-100: final test procedure"},
+  {at = 3, fill = "{today}", into = "css=main form input[name=planned]"},
+  {at = 3, select = "Paul LeBlanc", into = "css=main form select[name=lead_auditor]"},
+  {at = 3, select = "Ken Boudreau", into = "css=main form select[name=auditee]"},
+  {at = 4, point = "css=main form button:text-is('Create')"},
+  {at = 4, after = true, cut = [
+    {fill = "{today+365}", into = "css=main form input[name=next_audit]"},
+    {click = "css=main form button:text-is('Create')", nav = true},
+  ]},
+  {at = 5, stage = "Planned"},
+  {at = 5, box = 1, on = "css=.rec-status"},
+  {at = 6, unbox = "all"},
+  {at = 6, switch = "paul", to = "/"},
+  {at = 6, box = 2, on = "css=table.list tr:has-text('AUD-3')"},
+]
+
+[scene.5]
+# As Paul on AUD-3: the refusal (himself as auditee: the dialog answers with its banner, AUD-3 stays Planned), then
+# Ken, and Fieldwork with its month; the findings and summary written in a cut; Report the findings (its dialog
+# and button in one cut). Each move's button is clicked in a cut, so the page load after it is off the clock. The
+# refused click waits for its dialog to come back: played off camera (no box to wait on), the next click raced it.
+# The dialog opens in a cut: filmed, its "Loading…" filled "Paul starts the audit".
+prep = [
+  {expect = {key = "AUD-3", field = "status", value = "planned"}},
+  {goto = "/AUD-3"},
+]
+steps = [
+  {at = 1, cut = [{click = "Start the audit…", dialog = true}]},
+  {at = 2, select = "Paul LeBlanc", into = "css=dialog[open] select[name=auditee]"},
+  {at = 2, click = "css=dialog[open] button.primary", dialog = true},
+  {at = 3, box = 1, on = "auditors do not audit their own work"},
+  {at = 4, unbox = "all"},
+  {at = 4, select = "Ken Boudreau", into = "css=dialog[open] select[name=auditee]"},
+  {at = 4, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 4, stage = "Fieldwork"},
+  {at = 4, box = 2, on = "css=.rec-status .badge.due"},
+  {at = 5, unbox = "all"},
+  {at = 5, cut = [
+    {click = "exact=Edit", nav = true},
+    {fill = "1", into = "css=main form input[name='findings.0.number']"},
+    {fill = "7.6", into = "css=main form input[name='findings.0.clause']"},
+    {fill = "Two of the five production records sampled do not name the torque driver used to close the housing (WI-210, step 2).", into = "css=main form input[name='findings.0.finding']"},
+    {select = "Minor nonconformity", into = "css=main form select[name='findings.0.grade']"},
+    {fill = "2", into = "css=main form input[name='findings.1.number']"},
+    {fill = "4.2.4", into = "css=main form input[name='findings.1.clause']"},
+    {fill = "The bench copy of TP-220 is kept two benches from the test station.", into = "css=main form input[name='findings.1.finding']"},
+    {select = "Observation", into = "css=main form select[name='findings.1.grade']"},
+    {click = "css=main form button.md-mode:text-is('Markdown')"},
+    {fill = "Five production records sampled against WI-210 and TP-220: each lot was tested before release. One minor nonconformity, one observation.", into = "css=main form textarea[name=summary]"},
+    {click = "css=main form button:text-is('Save')", nav = true},
+  ]},
+  {at = 5, box = 3, on = "row=Findings"},
+  {at = 6, unbox = "all"},
+  {at = 6, cut = [
+    {click = "Report the findings…", dialog = true},
+    {click = "css=dialog[open] button.primary", nav = true},
+  ]},
+  {at = 6, stage = "Report"},
+]
+
+[scene.6]
+# As Paul: Report and close, signed (the dialog opened in a cut, so its "Loading…" is not filmed; the signature
+# sentence boxed, the comment filled, the passphrase typed under
+# "Now watch what his signature sets off", the button clicked in a cut); the audit closes, and the block shows what
+# the close opened: the CAPA, and next year's audit.
+prep = [
+  {expect = {key = "AUD-3", field = "status", value = "reporting"}},
+  {goto = "/AUD-3"},
+]
+steps = [
+  {at = 1, cut = [{click = "Report and close…", dialog = true}]},
+  {at = 1, box = 1, on = "Deciding is your electronic signature"},
+  {at = 1, fill = "Reported to Ken and Omar.", into = "css=dialog[open] textarea"},
+  {at = 2, passphrase = "paul", cps = 20},
+  {at = 3, unbox = "all"},
+  {at = 3, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 3, stage = "Closed"},
+  {at = 3, box = 2, on = "css=li.ra-done:has-text('Open a CAPA for each nonconformity found')"},
+  {at = 5, unbox = "all"},
+  {at = 5, box = 3, on = "css=li.ra-done:has-text('Plan the next audit')"},
+]
+
+[scene.7]
+card = {kind = "chapter", title = "The corrective action", line = "Opened by the audit's close. Nobody typed it.", from = "Internal audit", to = "Corrective action"}
+
+[scene.8]
+# As Kayla: CAPA-2 in her list; its page (the Problem and Raised from written by the hub); Edit (herself as owner,
+# saved in a cut that opens Done…); in the Done dialog she ticks WI-210 under "Documents affected" (qms 10: the
+# investigation names the documents), then the root cause and plan are filled in a cut and boxed in turn (the form
+# also holds the documents, so one box on both would cover it all); the strip at Actions once the page is. The Raised from label sits below its row, clear of the Problem. Each page load is in a cut.
+prep = [
+  {expect = {key = "CAPA-2", field = "status", value = "open"}},
+  {goto = "/"},
+]
+steps = [
+  {at = 1, track = ["Open", "Actions", "Verification", "Closed"], track_name = "Corrective action", stage = "Open"},
+  {at = 1, box = 1, on = "css=table.list tr:has-text('CAPA-2')"},
+  {at = 2, unbox = "all"},
+  {at = 2, cut = [{click = "css=table.list tr:has-text('CAPA-2') a[href^='/records/']", nav = true}]},
+  {at = 2, box = 2, on = "row=Problem"},
+  {at = 2, wait = 1.2},
+  {at = 2, box = 2, on = "row=Raised from", place = "below"},
+  {at = 3, unbox = "all"},
+  {at = 3, cut = [{click = "exact=Edit", nav = true}]},
+  {at = 3, select = "Kayla Doucet", into = "css=main form select[name=owner]"},
+  {at = 3, after = true, cut = [
+    {click = "css=main form button:text-is('Save')", nav = true},
+    {click = "Done…", dialog = true},
+  ]},
+  {at = 4, check = "WI-210 SpiroLite SL-100: assembly procedure"},
+  {at = 5, cut = [
+    {fill = "WI-210 gives the torque for the housing screws, but does not ask for the driver to be recorded.", into = "css=dialog[open] [name=root_cause]"},
+    {fill = "Revise WI-210: step 2 records the torque driver's asset tag on the production record.", into = "css=dialog[open] [name=plan]"},
+    {scroll = "css=dialog[open] [name=root_cause]"},
+  ]},
+  {at = 5, box = 3, on = "row=Root cause"},
+  {at = 5, box = 3, on = "row=Action plan"},
+  {at = 5, after = true, unbox = "all"},
+  {at = 5, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 5, after = true, stage = "Actions"},
+]
+
+[scene.9]
+# As Kayla on CAPA-2 at Actions: the block of two automations, the document line under the wait ("with June Pyke":
+# since medical-device 4, WI-210 is June's, so the revision is hers by name), the status line. In a cut, Omar (a
+# policy owner) reassigns the revision to Kayla (June cannot give back work she has not started: see the hand-back),
+# then the revision is written on the document's edit form (its draft page never on camera) and sent for review to
+# Omar in a cut; back on CAPA-2 the line reads In review.
+prep = [
+  {expect = {key = "CAPA-2", field = "status", value = "actions"}},
+  {goto = "/CAPA-2"},
+]
+steps = [
+  {at = 1, stage = "Actions"},
+  {at = 1, box = 1, on = "css=details.ra-fold"},
+  {at = 2, point = "css=li.ra-done:has-text('Write the plan into the CAPA')"},
+  {at = 3, point = "css=li.ra-done:has-text('Open the affected documents for revision')"},
+  {at = 4, unbox = "all"},
+  {at = 4, box = 2, on = "css=ul.wait-records li"},
+  {at = 5, unbox = "all"},
+  {at = 5, box = 3, on = "css=.rec-status"},
+  {at = 6, unbox = "all"},
+  {at = 6, cut = [
+    {switch = "omar", to = "/DOC-2"},
+    {select = "Kayla Doucet", into = "css=form#take-over select[name=to]"},
+    {fill = "Kayla writes it: she investigated CAPA-2.", into = "css=form#take-over input[name=note]"},
+    {click = "css=form#take-over button", nav = true},
+    {switch = "kayla", to = "/DOC-2"},
+    {click = "exact=Edit", nav = true},
+    {click = "css=main form button.md-mode:text-is('Markdown')"},
+    {fill = "1. Fit the flow sensor to the main board.\n2. Close the housing; torque the four screws to 0.4 N m. Write the torque driver's asset tag on the production record.\n3. Label with the UDI for the lot.", into = "css=main form textarea[name=body]"},
+    {fill = "Step 2 records the torque driver's asset tag (CAPA-2).", into = "css=main form [name=change_summary]"},
+  ]},
+  {at = 6, point = "css=main form textarea[name=body]"},
+  {at = 7, cut = [
+    {click = "css=main form button:text-is('Save')", nav = true},
+    {click = "Send for review…", dialog = true},
+    {select = "Omar Haddad", into = "css=dialog[open] select[name^='assign:']"},
+    {click = "css=dialog[open] button.primary", nav = true},
+    {goto = "/CAPA-2"},
+  ]},
+  {at = 7, point = "css=ul.wait-records li"},
+]
+
+[scene.10]
+# As Omar: the document in his list by name; its page in review, with what changed; Approve, signed (the dialog
+# opened in a cut, the passphrase typed under "He signs..."); the block of what the approval did; then the CAPA, from
+# the document's links. Each page load is in a cut.
+prep = [
+  {expect = {key = "CAPA-2", field = "status", value = "actions"}},
+  {goto = "/"},
+]
+steps = [
+  {at = 1, box = 1, on = "css=table.list tr:has-text('Control a document'):has-text('WI-210')"},
+  {at = 1, wait = 1.6},
+  {at = 1, unbox = "all"},
+  {at = 1, cut = [{click = "css=table.list tr:has-text('Control a document'):has-text('WI-210') a[href^='/records/']", nav = true}]},
+  {at = 1, point = "css=details:has(summary:has-text('What changed since the version in use'))"},
+  {at = 1, cut = [{click = "Approve…", dialog = true}]},
+  {at = 1, box = 2, on = "Deciding is your electronic signature"},
+  {at = 2, passphrase = "omar", cps = 20},
+  {at = 2, hold = 2},
+  {at = 2, after = true, unbox = "all"},
+  {at = 2, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 3, box = 3, on = "css=details.ra-fold"},
+  {at = 5, unbox = "all"},
+  {at = 5, click = "css=a[href='#link-CAPA']"},
+  {at = 5, point = "css=table.parts a[href^='/records/CAPA/']"},
+  {at = 5, after = true, cut = [{click = "css=table.parts a[href^='/records/CAPA/']", nav = true}]},
+]
+
+[scene.11]
+# As Omar on CAPA-2 at Verification: the block of the move the hub made by itself when the wait ended ("After “Ready
+# for verification”", "Moved on by itself", the wait over when WI-210 moved to Approved); the status line; cut to
+# Kayla, who may not answer it, and why.
+prep = [
+  {expect = {key = "CAPA-2", field = "status", value = "verification"}},
+  {goto = "/CAPA-2"},
+]
+steps = [
+  {at = 1, stage = "Verification"},
+  {at = 1, box = 1, on = "css=details.ra-fold:has-text('Moved on by itself')"},
+  {at = 4, unbox = "all"},
+  {at = 4, point = "css=.rec-status"},
+  {at = 6, switch = "kayla", to = "/CAPA-2"},
+  {at = 6, click = "What you may not do here, and why"},
+  {at = 7, box = 2, on = "css=details.rw-not li:has-text('Effective: you did')"},
+]
+
+[scene.12]
+# As Omar: the month on the clock; Effective, signed (the dialog opened and the comment filled in a cut, so its
+# "Loading…" is not filmed; the passphrase typed, the button clicked in a cut); Closed.
+prep = [
+  {expect = {key = "CAPA-2", field = "status", value = "verification"}},
+  {goto = "/CAPA-2"},
+]
+steps = [
+  {at = 1, point = "css=.rec-status"},
+  {at = 2, box = 1, on = "css=.rec-status .badge.due"},
+  {at = 3, unbox = "all"},
+  {at = 3, cut = [
+    {click = "Effective…", dialog = true},
+    {fill = "Checked at the bench with Ken: the record names the driver.", into = "css=dialog[open] textarea"},
+  ]},
+  {at = 4, box = 2, on = "Deciding is your electronic signature"},
+  {at = 4, passphrase = "omar", cps = 20},
+  {at = 4, after = true, unbox = "all"},
+  {at = 4, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 5, stage = "Closed"},
+  {at = 5, point = "css=.rec-status"},
+]
+
+[scene.13]
+card = {kind = "chapter", title = "The management review", line = "Twice a year, top management looks at all of it.", from = "Corrective action", to = "Management review"}
+
+[scene.14]
+# As Omar on MR-1 at Preparing: the block of what its start did, the twelve inputs (with the lower third), the
+# figures as the start counted them; the inputs and one output written in a cut. Its figures depend on what the
+# demo's agent did at install: the expect stops a take whose numbers differ from the narration ("now: Reportability"
+# 1, "now: Investigation" 1, corrective actions closed 0).
+prep = [
+  {expect = {key = "MR-1", field = "status", value = "preparing"}},
+  {expect = {key = "MR-1", field = "figures", value = "[{'topic': 'corrective-action', 'measure': 'corrective actions opened in the period', 'count': 1}, {'topic': 'corrective-action', 'measure': 'corrective actions opened in the period from an internal audit', 'count': 1}, {'topic': 'corrective-action', 'measure': 'corrective actions closed in the period', 'count': 0}, {'topic': 'corrective-action', 'measure': 'corrective actions open at the end of the period', 'count': 1}, {'topic': 'preventive-action', 'measure': 'preventive actions opened in the period', 'count': 0}, {'topic': 'preventive-action', 'measure': 'preventive actions opened in the period from an internal audit', 'count': 0}, {'topic': 'preventive-action', 'measure': 'preventive actions closed in the period', 'count': 0}, {'topic': 'preventive-action', 'measure': 'preventive actions open at the end of the period', 'count': 0}, {'topic': 'audits', 'measure': 'internal audits planned in the period', 'count': 1}, {'topic': 'audits', 'measure': 'internal audits closed in the period', 'count': 1}, {'topic': 'audits', 'measure': 'major nonconformities found by the audits closed in the period', 'count': 0}, {'topic': 'audits', 'measure': 'minor nonconformities found by the audits closed in the period', 'count': 1}, {'topic': 'audits', 'measure': 'observations made by the audits closed in the period', 'count': 1}, {'topic': 'audits', 'measure': 'opportunities for improvement found by the audits closed in the period', 'count': 0}, {'topic': 'complaints', 'measure': 'complaints received in the period', 'count': 2}, {'topic': 'complaints', 'measure': 'complaints received in the period, now: Reportability', 'count': 1}, {'topic': 'complaints', 'measure': 'complaints received in the period, now: Investigation', 'count': 1}, {'topic': 'regulatory-reporting', 'measure': 'adverse event reports filed in the period', 'count': 0}]"}},
+  {goto = "/MR-1"},
+]
+steps = [
+  {at = 1, track = ["Preparing", "Approval", "Approved"], track_name = "Management review", stage = "Preparing"},
+  {at = 1, point = "css=main h1"},
+  {at = 2, box = 1, on = "css=details.ra-fold"},
+  {at = 3, unbox = "all"},
+  {at = 3, lower = "You validate it for your own use."},
+  {at = 3, box = 2, on = "row=Inputs reviewed"},
+  {at = 4, unbox = "all"},
+  {at = 4, lower = ""},
+  {at = 4, box = 3, on = "row=Figures for the period"},
+  {at = 5, unbox = "all"},
+  {at = 5, cut = [
+    {click = "exact=Edit", nav = true},
+    {fill = "Two complaints, both from clinics.", into = "css=main form [name='inputs.0.summary']"},
+    {fill = "Two received: one in investigation, one awaiting the reportability decision.", into = "css=main form [name='inputs.1.summary']"},
+    {fill = "Two reports in review; none filed yet.", into = "css=main form [name='inputs.2.summary']"},
+    {fill = "Two audits closed: two minor nonconformities, two observations.", into = "css=main form [name='inputs.3.summary']"},
+    {fill = "Two lots built; both passed final test.", into = "css=main form [name='inputs.4.summary']"},
+    {fill = "One mouthpiece lot on hold after a complaint.", into = "css=main form [name='inputs.5.summary']"},
+    {fill = "Two opened from audits: one closed, one awaiting its effectiveness check.", into = "css=main form [name='inputs.6.summary']"},
+    {fill = "None opened.", into = "css=main form [name='inputs.7.summary']"},
+    {fill = "No actions carried over.", into = "css=main form [name='inputs.8.summary']"},
+    {fill = "One change order in review, on the Mini's volume accuracy.", into = "css=main form [name='inputs.9.summary']"},
+    {fill = "Name the tools used on every production record.", into = "css=main form [name='inputs.10.summary']"},
+    {fill = "None in the period.", into = "css=main form [name='inputs.11.summary']"},
+    {fill = "Check the next three lots' production records for the driver's asset tag", into = "css=main form [name='outputs.0.decision']"},
+    {select = "Improvement of the quality system or its processes", into = "css=main form select[name='outputs.0.kind']"},
+    {select = "Kayla Doucet", into = "css=main form select[name='outputs.0.owner']"},
+    {fill = "{today+62}", into = "css=main form input[name='outputs.0.due']"},
+    {click = "css=main form button:text-is('Save')", nav = true},
+  ]},
+  {at = 5, scroll = "row=Inputs reviewed"},
+  {at = 5, point = "row=Outputs and decisions"},
+]
+
+[scene.15]
+# As Omar: Record as held (the dialog opened and its foot scrolled to in a cut; Held on starts at today, qms 10;
+# Ruth picked there; the Rule label above its row: the select is the dialog's full width); Approval; the recount, and the line
+# that counts the CAPA closed in scene 12.
+prep = [
+  {expect = {key = "MR-1", field = "status", value = "preparing"}},
+  {goto = "/MR-1"},
+]
+steps = [
+  {at = 1, cut = [
+    {click = "Record as held…", dialog = true},
+    {scroll = "css=dialog[open] select[name^='assign:']"},
+  ]},
+  {at = 1, select = "Ruth Comeau", into = "css=dialog[open] select[name^='assign:']"},
+  {at = 2, box = 1, on = "row=Who does", place = "above"},
+  {at = 2, after = true, unbox = "all"},
+  {at = 2, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 3, stage = "Approval"},
+  {at = 3, box = 2, on = "css=details.ra-fold"},
+  {at = 5, unbox = "all"},
+  {at = 5, scroll = "css=table.rows tr:has-text('corrective actions closed in the period')"},
+  {at = 6, box = 3, on = "css=table.rows tr:has-text('corrective actions closed in the period')"},
+]
+
+[scene.16]
+# As Ruth: MR-1 in her list; she reads it; Approve, signed (the dialog opened and the comment filled in a cut, her
+# passphrase typed, the button clicked in a cut); Approved; her signature on the Signatures tab.
+prep = [
+  {expect = {key = "MR-1", field = "status", value = "held"}},
+  {goto = "/"},
+]
+steps = [
+  {at = 1, box = 1, on = "css=table.list tr:has-text('MR-1')"},
+  {at = 2, unbox = "all"},
+  {at = 2, cut = [{click = "css=table.list tr:has-text('MR-1') a[href^='/records/']", nav = true}]},
+  {at = 3, scroll = "row=Inputs reviewed"},
+  {at = 3, scroll = "row=Outputs and decisions"},
+  {at = 3, after = true, cut = [
+    {top = true},
+    {click = "Approve…", dialog = true},
+    {fill = "Outputs agreed.", into = "css=dialog[open] textarea"},
+  ]},
+  {at = 4, box = 2, on = "Deciding is your electronic signature"},
+  {at = 4, passphrase = "ruth", cps = 20},
+  {at = 4, hold = 1},
+  {at = 4, after = true, unbox = "all"},
+  {at = 4, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 5, stage = "Approved"},
+  {at = 5, point = "css=.rec-status"},
+  {at = 6, cut = [{click = "exact=Signatures", nav = true}]},
+  {at = 6, box = 3, on = "Ruth Comeau && I approve the outputs of this management review"},
+]
+
+[scene.17]
+# As Omar: the strip comes down. The CAPAs view (the table of what raised each); CAPA-2's History (a cut to it); the
+# Track's banner.
+prep = [
+  {expect = {key = "CAPA-2", field = "status", value = "closed"}},
+  {expect = {key = "MR-1", field = "status", value = "approved"}},
+  {goto = "/views/qms-capas"},
+]
+steps = [
+  {at = 1, track = []},
+  {at = 2, box = 1, on = "css=main table"},
+  {at = 4, unbox = "all"},
+  {at = 4, cut = [{goto = "/CAPA-2"}, {click = "exact=History", nav = true}]},
+  {at = 4, box = 2, on = "css=section#journey ol.jr-stages"},
+  {at = 5, unbox = "all"},
+  {at = 5, cut = [{goto = "/track"}]},
+  {at = 5, box = 3, on = "The track verifies"},
+]
+
+[scene.18.card]
+kind = "recap"
+title = "From a finding to a signed review"
+columns = [
+  {who = "person", head = "People", items = ["9 steps of work", "4 signatures"]},
+  {who = "agent", head = "Agents", items = ["None in this one"]},
+  {who = "hub", head = "Nova", items = ["Opened 3 records", "Sent 10 steps to their people", "Set 8 deadlines", "Counted 18 figures", "Wrote the audit trail"]},
+]
+line = "Nobody chased anything."
+reveal = [2, 3, 4]
+line_at = 6

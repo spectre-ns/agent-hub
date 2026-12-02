@@ -1,0 +1,217 @@
+# directions/crm.toml: "From a first question to a client" (scripts/crm.md). Targets from out/v3/crm/walk.md.
+# Product fixes are coming (the "After “Won”" block names what it opened; the due badge shows full days; the "Done"
+# dialog names what follows; crm 11): boxes go round blocks and rows, never round words that will change.
+sign = ["anne"]
+ack = ["anne"]
+dev = false
+portal = {member = "client-portal", issuer = "anne"}
+track = ["New", "To answer", "Contacted", "Qualified", "Won"]
+
+[scene.1.card]
+kind = "problem"
+title = "A question comes in."
+lines = [
+  "It waits in a shared inbox.",
+  "Someone reads it, and works out what he needs.",
+  "Someone checks who he is.",
+  "If he says yes, someone types him in again.",
+]
+foot = "One inbox. Whoever finds the time."
+reveal = [4, 5, 5, 6]
+foot_at = 7
+
+[scene.2]
+# the demo's own waiting enquiry (ENQ-6) is read off camera, so Sam's is alone in New in scene 4
+prep = [
+  {agents = "enquiry-agent"},
+  {expect = {key = "ENQ-6", field = "status", value = ["to-answer"]}},
+  {goto = "/workflows/crm-enquiry"},
+]
+steps = [
+  {at = 1, point = "Tidewater Chartered Professional Accountants"},
+  {at = 2, point = "exact=Answer an enquiry"},
+  {at = 2, track = true},
+  {at = 3, box = 1, on = "css=svg.wf-graph g.wf-node[data-state=new]"},
+  {at = 4, box = 2, on = "css=svg.wf-graph g.wf-node[data-state=to-answer]"},
+  {at = 5, unbox = "all"},
+  {at = 5, box = 3, on = "css=svg.wf-graph g.wf-node.k-do:has-text('Email the reply')"},
+  {at = "end", unbox = "all"},
+]
+
+[scene.3]
+# the portal's own CSP keeps the overlay's styles off its pages, so the strip is down here (it comes back on the hub)
+prep = [{track = []}, {goto = "/ask/enquiry"}]
+steps = [
+  # sentence 1 shows the empty form; he fills it in as sentence 2 says so
+  {at = 2, fill = "Sam Doucette", into = "css=#a-name"},
+  {at = 2, fill = "sam@doucettefisheries.example", into = "css=#a-email"},
+  {at = 2, fill = "Doucette Fisheries", into = "css=#a-organisation"},
+  {at = 2, fill = "I run a lobster boat out of Yarmouth. My books are a shoebox. Could you do my bookkeeping each month?", into = "css=#a-message"},
+  {at = 3, box = 1, on = "row=What we may email you"},
+  {at = 5, select = "Only a reply to this", into = "css=#a-consent"},
+  {at = 6, unbox = "all"},
+  {at = 6, click = "css=form button.primary", nav = true},
+]
+
+[scene.4]
+prep = [{goto = "/views/crm-pipeline"}]
+steps = [
+  {at = 1, stage = "New"},
+  {at = 1, point = "Enquiry from Sam Doucette"},
+  {at = 2, box = 1, on = "Enquiry from Sam Doucette", place = "below"},
+  {at = 2, after = true, unbox = "all"},
+  {at = 2, after = true, click = "Enquiry from Sam Doucette", nav = true},
+  {at = 3, box = 3, on = "row=Consent to messages"},
+  {at = 4, unbox = "all"},
+  {at = 4, box = 2, on = "css=.rec-status"},
+  {at = "end", unbox = "all"},
+]
+
+[scene.5]
+# the enquiry agent reads Sam's enquiry off camera; Won opens the engagement only if it reads Monthly bookkeeping
+prep = [
+  {agents = "enquiry-agent"},
+  {expect = {key = "ENQ-7", field = "service", value = ["bookkeeping"]}},
+  {goto = "/ENQ-7"},
+]
+steps = [
+  {at = 1, stage = "To answer"},
+  {at = 1, box = 1, on = "css=details.ra-fold", place = "below"},
+  {at = 2, unbox = 1},
+  {at = 2, box = 2, on = "css=div.section:has(> h2:has-text('Draft by')) table.kv"},
+  {at = 2, point = "row=Kind of enquiry"},
+  {at = 2, wait = 1.2},
+  {at = 2, point = "row=Service"},
+  {at = 2, wait = 1.0},
+  {at = 2, point = "row=Urgency"},
+  {at = 3, point = "row=Body"},
+  {at = 5, unbox = 2},
+  {at = 5, box = 3, on = "row=Body"},
+  {at = 6, unbox = 3},
+  {at = 6, box = 4, on = "data stays in Canada"},
+  {at = "end", unbox = "all"},
+]
+
+[scene.6]
+prep = [{goto = "/"}]
+steps = [
+  {at = 1, box = 1, on = "ENQ-7 && Answer an enquiry"},
+  {at = 2, unbox = "all"},
+  {at = 2, click = "css=tr:has(span.key:text-is('ENQ-7')) td:nth-child(2) a", nav = true},
+  {at = 2, point = "Relationship manager"},
+  {at = 3, click = "Send the reply by email…", dialog = true},
+  {at = 4, box = 2, on = "css=dialog[open] ul.then"},
+  {at = 5, unbox = 2},
+  {at = 5, box = 3, on = "row=Owner"},
+  {at = 5, select = "Anne Saulnier, CPA", into = "css=dialog[open] select[name=owner]"},
+  {at = 6, unbox = 3},
+  {at = 6, type = "Anne\n\nP.S. I'll call you tomorrow morning.", into = "css=dialog[open] textarea[name=body]", end = true, newline = true, cps = 30},
+  {at = 6, after = true, box = 4, on = "css=dialog[open] button.primary"},
+  {at = 7, click = "css=dialog[open] button.primary", nav = true},
+  {at = 7, stage = "Contacted"},
+  {at = 7, lower = "Demonstration. No email leaves Nova."},
+  {at = 8, box = 5, on = "css=details.ra-fold"},
+  {at = 9, point = "Email the reply"},
+  {at = 10, point = "waiting to be sent"},
+  {at = "end", unbox = "all"},
+  {at = "end", lower = ""},
+]
+
+[scene.7]
+prep = [{goto = "/ENQ-7"}]
+steps = [
+  {at = 1, point = "css=.rec-status"},
+  {at = 2, click = "Done…", dialog = true},
+  {at = 3, box = 1, on = "row=Estimated value"},
+  {at = 3, type = "3600", into = "css=dialog[open] input[name=value]"},
+  {at = 3, unbox = "all"},
+  {at = 3, click = "css=dialog[open] button.primary", nav = true},
+  {at = 3, stage = "Qualified"},
+  {at = 4, click = "Won…", dialog = true},
+  {at = 4, after = true, box = 3, on = "css=dialog[open] button.primary"},
+  {at = 5, unbox = "all"},
+  {at = 5, click = "css=dialog[open] button.primary", nav = true},
+  {at = 5, stage = "Won"},
+  # Lost is no longer offered once it is Won: the LOST state on the enquiry's own diagram, beside every stage
+  {at = 6, click = "View workflow", dialog = true},
+  {at = 6, box = 2, on = "css=dialog[open] svg g.lc-node.removed"},
+  {at = "end", unbox = "all"},
+  {at = "end", press = "Escape"},
+]
+
+[scene.8]
+prep = [{goto = "/ENQ-7"}]
+steps = [
+  {at = 1, box = 1, on = "css=details.ra-fold"},
+  {at = 2, unbox = "all"},
+  {at = 2, click = "css=a:text-is('Doucette Fisheries')", nav = true},
+  {at = 2, box = 2, on = "Client number && Services"},
+  {at = 3, point = "sam@doucettefisheries.example"},
+  {at = 4, unbox = "all"},
+  {at = 4, click = "css=nav.owner-rail a[href='#part-Engagement']"},
+  {at = 4, box = 3, on = "css=#part-Engagement tbody tr:has(a)"},
+  {at = 5, unbox = "all"},
+  {at = 5, click = "Bookkeeping 2026 · Doucette Fisheries", nav = true},
+  {at = 5, track = ["Waiting for a partner to accept it", "Writing the letter", "Sent to the client", "Signed", "In progress"], stage = "Waiting for a partner to accept it"},
+  {at = 5, box = 4, on = "css=.rec-status"},
+  {at = 6, unbox = "all"},
+  {at = 6, box = 5, on = "Started by “Won”"},
+  {at = "end", unbox = "all"},
+]
+
+[scene.9]
+prep = [{goto = "/ENG-23"}]
+steps = [
+  {at = 1, point = "Partner (CPA)"},
+  {at = 2, click = "Accept the engagement…", dialog = true},
+  {at = 3, point = "Acceptance: what the partner considered"},
+  {at = 4, type = "No conflict. A sole owner's monthly books: we have the people and the time.", into = "css=dialog[open] textarea[name=acceptance_note]", cps = 45},
+  {at = 4, check = "I have read it, and I sign it"},
+  {at = 4, box = 1, on = "Your passphrase, to sign"},
+  {at = 4, passphrase = "anne"},
+  {at = 4, after = true, unbox = "all"},
+  # signing and moving the record took 15-25 s on a loaded machine, the dialog held still all the while: a cut, so
+  # the video goes from the signed dialog to the record it stamped
+  {at = 4, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 4, after = true, stage = "Writing the letter"},
+  # over the dialog, the lower third covered its tick box and passphrase label: it goes up on the decision, kept
+  {at = 4, after = true, lower = "Fictional firm and client. Illustrative decision."},
+  {at = 4, after = true, box = 2, on = "row=Accepted by"},
+  # held into sentence 5, so the stamp is read and not just flashed between sentences
+  {at = 5, wait = 2.0},
+  {at = 5, unbox = "all"},
+  {at = 5, point = "Write the engagement letter"},
+  {at = 6, point = "Started by “Won”"},
+  {at = 7, point = "Client number"},
+  {at = "end", lower = ""},
+]
+
+[scene.10]
+prep = [
+  {track = true, stage = "Won"},
+  {goto = "/ENQ-7"},
+]
+steps = [
+  {at = 1, click = "exact=History", nav = true},
+  {at = 2, scroll = "css=ol.jr-strip"},
+  {at = 2, box = 1, on = "css=ol.jr-stages"},
+  {at = 2, wait = 2.5},
+  {at = 2, scroll = 450},
+  {at = 3, unbox = "all"},
+  {at = 3, track = []},
+  {at = 3, cut = [{goto = "/track"}]},
+  {at = 3, box = 2, on = "The track verifies"},
+  {at = "end", unbox = "all"},
+]
+
+[scene.11.card]
+kind = "recap"
+title = "From a first question to a client"
+columns = [
+  {who = "person", head = "People", items = ["1 question", "4 decisions", "1 signature"]},
+  {who = "agent", head = "The agent", items = ["1 enquiry read", "1 reply drafted"]},
+  {who = "hub", head = "Nova", items = ["Filed the enquiry", "Routed 6 steps", "Checked consent on 1 email", "Opened the client and its engagement"]},
+]
+line = "Nothing was typed twice."
+reveal = [2, 5, 6]
+line_at = 8

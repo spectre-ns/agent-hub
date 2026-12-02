@@ -1,0 +1,3 @@
+# Rendered videos, audio, the speech cache, frames, scratch hub state and venvs: never committed.
+out/
+__pycache__/

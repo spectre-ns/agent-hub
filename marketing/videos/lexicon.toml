@@ -1,0 +1,102 @@
+# How the narrator says what the scripts write. Captions keep the written form; only the voice gets these.
+#
+# Seeded from the spoken forms in the script format (FORMAT.md): ISO 13485 [I-S-O thirteen four eighty-five],
+# 21 CFR 820 [twenty-one C-F-R eight-twenty], CAPA [KAP-uh], SOP [S-O-P], UDI [U-D-I], eMDR [e-M-D-R],
+# REQ-3 [requirement three].
+#
+# A script may also give a spoken form in brackets after a word, the first time it is used:
+#     CAPA [KAP-uh]
+# The voice then says the bracket, and the caption shows "CAPA". The written form says what is on screen; the spoken
+# form is the FORMAT.md spelling. [say] is what is fed to the voice for it: letters spelt out as letters, syllables
+# respelt so the voice does not read "KAP-uh" as two words.
+#
+# Matching is on whole words, case-sensitive, longest entry first. [say.kokoro] and [say.chatterbox] override [say]
+# for one engine. Patterns (regular expressions) run after the words, for keys and numbers that follow a pattern.
+
+[say]
+"ISO 13485" = "I. S. O. thirteen four eighty-five"
+"ISO 14971" = "I. S. O. fourteen nine seventy-one"
+"21 CFR 820" = "twenty-one C. F. R. eight-twenty"
+"21 CFR Part 11" = "twenty-one C. F. R. part eleven"
+"21 CFR 803" = "twenty-one C. F. R. eight-oh-three"
+"CAPAs" = "kappas"
+"CAPA" = "kappa"
+"SOPs" = "S. O. P.s"
+"SOP" = "S. O. P."
+"UDI" = "U. D. I."
+"eMDR" = "e. M. D. R."
+"MDR" = "M. D. R."
+"FDA" = "F. D. A."
+"QMS" = "Q. M. S."
+"PLM" = "P. L. M."
+"CRM" = "C. R. M."
+"DMS" = "D. M. S."
+"DHR" = "D. H. R."
+"DHF" = "D. H. F."
+"BOM" = "bomb"
+"BOMs" = "bombs"
+"ECO" = "E. C. O."
+"NC" = "N. C."
+"PO" = "P. O."
+"GST/HST" = "G. S. T. and H. S. T."
+"T1" = "T one"
+"T2" = "T two"
+"AI" = "A. I."
+"Doucet" = "Doo-set"
+"LeBlanc" = "Luh-blonk"
+"FEV1" = "F. E. V. one"
+"80 %" = "eighty percent"
+"5 %" = "five percent"
+
+[say.kokoro]
+# Kokoro takes an inline phoneme spelling, [word](/IPA/), for names it would otherwise guess at. Every bracket in the
+# scripts wants an entry here, even one that says the word as written: without one the voice gets the bracket's
+# respelling, which was tuned for Chatterbox (out/voice-lab/kokoro-pronunciations.md has each one, heard back).
+# A try is one sentence on its own: an entry heard right there can still be heard wrong in a scene's one generation
+# (a name's entry was, in two scenes, on 2026-11-30), so the scenes it is in are heard again after one is added.
+# Kokoro's "route" is /ɹˈut/: "routed" is heard "rooted". /ɹˈWtᵻd/ (as "out") is heard "routed"
+"routed" = "[routed](/ɹˈWtᵻd/)"
+# /kˈæpə/ is heard "capr" before a vowel; /kˈæpʌ/ is heard as the word ("kappa"), also in "a CAPA for the burn"
+"CAPA" = "[CAPA](/kˈæpʌ/)"
+"CAPAs" = "[CAPAs](/kˈæpʌz/)"
+# qms 5 and 6: aw-dih-TEE, the long first vowel. /ˌɔdɪtˈiː/ was heard "oddity" in "and the auditee never signs it";
+# /ˌɔːdᵻtˈiː/ was heard as the word in both scenes' sentences on a try
+"auditee" = "[auditee](/ˌɔːdᵻtˈiː/)"
+# as written it is "SPIH-roh-lite"; the bracket's forms have the right sounds but are heard "spiral light"
+"SpiroLite" = "Spy-ro-lite"
+# Kokoro knows these: the brackets' "Rahj's" drops the possessive syllable, "daynuh" and "yarmuth" stress the end
+"Raj's" = "Raj's"
+"Dana" = "Dana"
+"Yarmouth" = "Yarmouth"
+# CO-lab, as the owner chose (Kokoro's own is kuh-LAB). Heard back in collab's scenes 2, 3, 4, 10, 11 and 12 as "Colab"
+# (Whisper's spelling of that sound) or "Collab". The possessive in one piece: after "[Collab](/kˈOlæb/)" the "'s"
+# is spoken /s/, where English says /z/ after a b (both were heard "Colab's", in scenes 10 and 11)
+"Collab" = "[Collab](/kˈOlæb/)"
+"Collab's" = "[Collab's](/kˈOlæbz/)"
+
+[say.chatterbox]
+# Chatterbox runs "complaint agent" together as "complained agent" on some takes. The hyphen keeps the two words:
+# heard right on every one of four seeds by Whisper small.en and medium.en (on CUDA), where the plain words were
+# heard as "complained" on one take, "com-plaint" as "compling" on one, and "kum-plaint" and "com plaint" never.
+"complaint agent" = "complaint-agent"
+# The product name. Said plainly, or as the script's SPY-roh-lite, Whisper medium.en hears "spiral light" on most seeds:
+# "Spy-row-lite" was heard as the name (Spyro Lite, Spyro light) on 3 of 4. Here so it sounds the same in every video.
+"SpiroLite" = "Spy-row-lite"
+# "well inside" comes out clipped: Whisper medium.en heard "while inside" on five of six seeds, and the sixth put a
+# half-second break after it, like a filler "Well,". "wehl" holds the vowel (0.24 s, against 0.12-0.16 s) and was
+# heard right, with no break, on the take kept.
+"well inside" = "wehl inside"
+
+# Record keys: a key and its number. "CMP-3" is said "complaint three". The number is read out as words by the
+# voice's own text front end.
+[patterns]
+'\bREQ-(\d+)\b' = "requirement \\1"
+'\bVER-(\d+)\b' = "verification \\1"
+'\bCMP-(\d+)\b' = "complaint \\1"
+'\bAER-(\d+)\b' = "adverse event report \\1"
+'\bDOC-(\d+)\b' = "document \\1"
+'\bNC-(\d+)\b' = "nonconformance \\1"
+'\bPO-(\d+)\b' = "P. O. \\1"
+'\bSOP-(\d+)\b' = "S. O. P. \\1"
+'\bBM-(\d\d)(\d\d)\b' = "B. M. \\1 \\2"
+'\bSL-(\d\d)(\d\d)-00(\d)\b' = "S. L. \\1 \\2, oh-oh-\\3"

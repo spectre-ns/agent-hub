@@ -1,0 +1,635 @@
+# What the browser does in the medical-device video's scenes; pipeline/directions.py gives the format. Recorded on
+# its own fresh demo (scratch_video_medical-device). June opens the design project DP-2 on camera and walks its six
+# phases; Paul and Kayla sign the reviews with their passphrases. The device, its risk file, the documents, the
+# requirements and the verification are made in cuts, through the hub's own forms and dialogs, by the demo's people
+# (other videos walk them). Then Ken's lot DHR-3 (a failed test refused, reworked, released by Kayla), the flow
+# calibrator EQ-2 (the morning schedules run by hand in a cut, with a lower third saying so), and Omar reads the
+# history. A re-take needs a fresh install. Each signed move is shown by its last click: the dialog comes in filled
+# (a cut), the cursor goes to the button, and the page that follows is a cut (a submit can take seconds).
+
+sign = ["paul", "kayla", "omar", "ruth"]
+track = ["Planning", "Design inputs", "Design outputs", "Verification", "Validation", "Transfer", "Transferred"]
+track_name = "Design project"
+
+[scene.1.card]
+kind = "problem"
+title = "The audit is next week."
+lines = [
+  "Who reviewed each design phase?",
+  "Who released last month's lot?",
+  "Was the gauge in calibration?",
+  "The manual says who. It can't hand anyone the work.",
+]
+foot = "So a few people carry it in their heads."
+reveal = [2, 3, 4, 5]
+foot_at = 7
+
+[scene.2]
+# The design workflow's page: its purpose, the diagram (Planning, Planning review, the automation on "Approve"; the
+# 16th g of the graph is "Write the review into the project" under "Approve"), and the Details' "Agents may do".
+prep = [{goto = "/workflows/md-design"}]
+steps = [
+  {at = 1, lower = "You validate it for your own use."},
+  {at = 1, point = "css=main h1"},
+  {at = 2, point = "Where it stops, and how it moves on"},
+  {at = 3, lower = ""},
+  {at = 3, point = "css=svg.wf-graph g.wf-node[data-state=planning]"},
+  {at = 4, point = "css=svg.wf-graph g.wf-node[data-state=plan-review]"},
+  {at = 5, box = 1, on = "css=svg.wf-graph g.wf-node[data-state=plan-review]", place = "right"},
+  {at = 6, unbox = "all"},
+  {at = 6, point = "row=Agents may do"},
+  {at = 7, box = 2, on = "css=svg.wf-graph g.wf-node.k-do:nth-of-type(16)", place = "right"},
+  {at = "end", unbox = "all"},
+  {at = "end", track = true},
+]
+
+[scene.3]
+# Before it (a cut): June registers the device and opens its risk management file, through their forms. On camera
+# she names the project and its device and lead; the rest of the form in a cut; Create.
+prep = [
+  {cut = [
+    {goto = "/records/Device/new"},
+    {fill = "SpiroLite Filter", into = "css=main form input[name=name]"},
+    {fill = "SL-150", into = "css=main form input[name=model_number]"},
+    {click = "css=main form label.radio:has(input[name=us_class][value=II])"},
+    {click = "css=main form label.radio:has(input[name=ca_class][value=II])"},
+    {fill = "A single-patient filter between the patient and the SpiroLite's flow sensor: it keeps what one patient breathes out from reaching the device. For adults and children over six, in a clinic.", into = "css=main form textarea[name=intended_use]"},
+    {select = "June Pyke", into = "css=main form select[name=owner]"},
+    {click = "css=main form button:text-is('Create')", nav = true},
+    {goto = "/records/RiskFile/new"},
+    {fill = "SpiroLite Filter SL-150 risk management file", into = "css=main form input[name=title]"},
+    {select = "SpiroLite Filter (SL-150)", into = "css=main form select[name=device]"},
+    {fill = "{today}", into = "css=main form input[name=opened]"},
+    {select = "June Pyke", into = "css=main form select[name=owner]"},
+    {click = "css=main form .md-field:has(textarea[name=plan]) button.md-mode:text-is('Markdown')"},
+    {fill = "As SL-100's. The filter adds resistance to flow, and its own cross-infection hazards.", into = "css=main form textarea[name=plan]"},
+    {click = "css=main form button:text-is('Create')", nav = true},
+  ]},
+  {goto = "/records/DesignProject/new"},
+]
+steps = [
+  {at = 1, lower = "Demonstration. A fictional device; its phases walked in one sitting."},
+  {at = 1, type = "SpiroLite Filter", into = "css=main form input[name=title]", cps = 30},
+  {at = 1, select = "SpiroLite Filter (SL-150)", into = "css=main form select[name=device]"},
+  {at = 2, select = "June Pyke", into = "css=main form select[name=lead]"},
+  {at = 2, cut = [
+    {fill = "{today}", into = "css=main form input[name=started]"},
+    {click = "css=main form .md-field:has(textarea[name=plan]) button.md-mode:text-is('Markdown')"},
+    {fill = "Phases: plan, inputs, outputs, verification, validation, transfer. Each reviewed by an engineer not on the project and, from verification, by quality.", into = "css=main form textarea[name=plan]"},
+    {select = "SpiroLite Filter SL-150 risk management file", into = "css=main form select[name=risk_file]"},
+  ]},
+  {at = 3, point = "css=main form button:text-is('Create')"},
+  {at = 3, cut = [{click = "css=main form button:text-is('Create')", nav = true}]},
+  {at = 4, stage = "Planning"},
+  {at = 4, box = 1, on = "css=.rec-status .loz"},
+  {at = 5, unbox = "all"},
+  {at = 5, box = 2, on = "css=.rec-status .rs-item:has(.who)"},
+]
+
+[scene.4]
+# June submits the plan: the dialog asks who reviews it, offering only design engineers not on the project, and says
+# why it is not her; she picks Paul; Paul's list.
+prep = [{goto = "/DP-2"}]
+steps = [
+  {at = 1, lower = ""},
+  {at = 1, point = "Done…"},
+  {at = 1, cut = [{click = "Done…", dialog = true}]},
+  {at = 1, type = "Plan written; risk file opened.", into = "css=dialog[open] [name=summary]", cps = 48},
+  {at = 2, select = "Paul LeBlanc", into = "css=dialog[open] select[name^='assign:']"},
+  {at = 2, box = 1, on = "css=dialog[open] label:has(select[name^='assign:'])"},
+  {at = 3, unbox = "all"},
+  {at = 3, box = 2, on = "css=dialog[open] small.not-offered"},
+  {at = 3, after = true, unbox = "all"},
+  {at = 3, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 4, switch = "paul", to = "/"},
+  {at = 4, box = 3, on = "css=main tr:has(.key:text-is('DP-2'))"},
+]
+
+[scene.5]
+# Paul opens DP-2 from his list and approves the plan with his passphrase; what the approval set off.
+prep = [{goto = "/"}]
+steps = [
+  {at = 1, cut = [{click = "css=main tr:has(.key:text-is('DP-2')) a[href^='/records/']", nav = true}]},
+  {at = 1, point = "Approve…"},
+  {at = 1, cut = [{click = "Approve…", dialog = true}]},
+  {at = 1, type = "The plan covers each phase and its review.", into = "css=dialog[open] textarea[name=comment]", cps = 50},
+  {at = 2, box = 1, on = "css=dialog[open] button.primary"},
+  {at = 2, passphrase = "paul"},
+  {at = 2, after = true, unbox = "all"},
+  {at = 2, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 3, stage = "Design inputs"},
+  {at = 3, point = "css=details.ra-fold"},
+  {at = 4, box = 2, on = "css=details.ra-fold"},
+  {at = 5, unbox = "all"},
+  {at = 5, point = "row=Design reviews"},
+  {at = 6, top = true},
+  {at = 6, box = 3, on = "css=.rec-status .rs-item:has(.who)"},
+]
+
+[scene.6]
+# Before it (a cut): June writes the input document DI-401 and sends it to document control, Omar approves it, June
+# names it on the project and writes the three requirements, each sent to the change board (Omar). On camera: the
+# requirements in review and the rule; Omar approves each (a cut); June submits, Paul signs; the specification
+# SPEC-401 the same way (a cut), June submits, Paul signs.
+prep = [
+  {cut = [
+    {goto = "/records/Document/new"},
+    {fill = "SpiroLite Filter SL-150: design inputs", into = "css=main form input[name=title]"},
+    {fill = "DI-401", into = "css=main form input[name=number]"},
+    {select = "June Pyke", into = "css=main form select[name=owner]"},
+    {click = "css=main form .md-field:has(textarea[name=body]) button.md-mode:text-is('Markdown')"},
+    {fill = "## User need\n\nA clinic tests one patient after another on the same spirometer: nothing one patient breathes out may reach the next.\n\n## Requirements\n\n- Filters at least 99.9 % of bacteria and viruses.\n- Resistance to flow under 0.15 kPa/(L/s) at 14 L/s with the filter fitted (ISO 26782).", into = "css=main form textarea[name=body]"},
+    {click = "css=main form button:text-is('Create')", nav = true},
+    {click = "Send for review…", dialog = true},
+    {select = "Omar Haddad", into = "css=dialog[open] select[name^='assign:']"},
+    {click = "css=dialog[open] button.primary", nav = true},
+  ]},
+  {switch = "omar", to = "/"},
+  {cut = [
+    {click = "css=main tr:has-text('SpiroLite Filter SL-150: design inputs') a[href^='/records/']", nav = true},
+    {click = "Approve…", dialog = true},
+    {fill = "Clear, and it states the need.", into = "css=dialog[open] textarea[name=comment]"},
+    {passphrase = "omar"},
+    {click = "css=dialog[open] button.primary", nav = true},
+  ]},
+  {switch = "june", to = "/DP-2"},
+  {cut = [
+    {click = "exact=Edit", nav = true},
+    {click = "css=form#edit label.radio:has(input[name=inputs]):has-text('DI-401')"},
+    {click = "css=form#edit button.primary", nav = true},
+    {goto = "/records/Requirement/new"},
+    {fill = "Safe to share between patients", into = "css=main form input[name=title]"},
+    {click = "css=main form .md-field:has(textarea[name=statement]) button.md-mode:text-is('Markdown')"},
+    {fill = "A clinic can test one patient after another on the same spirometer: nothing one patient breathes out reaches the next.", into = "css=main form textarea[name=statement]"},
+    {select = "Need (what its users need)", into = "css=main form select[name=kind]"},
+    {click = "css=main form .md-field:has(textarea[name=acceptance]) button.md-mode:text-is('Markdown')"},
+    {fill = "The requirements derived from it are met, and the filter fits the SL-100 without a leak.", into = "css=main form textarea[name=acceptance]"},
+    {click = "css=main form label.radio:has(input[name=method][value=analysis])"},
+    {fill = "SpiroLite Filter (Design project) · DP-2", into = "css=main form input[name=of]"},
+    {select = "June Pyke", into = "css=main form select[name=owner]"},
+    {click = "css=main form button:text-is('Create')", nav = true},
+    {click = "Send for review…", dialog = true},
+    {select = "Omar Haddad", into = "css=dialog[open] select[name^='assign:']"},
+    {click = "css=dialog[open] button.primary", nav = true},
+    {goto = "/records/Requirement/new"},
+    {fill = "Filters 99.9 % of bacteria and viruses", into = "css=main form input[name=title]"},
+    {click = "css=main form .md-field:has(textarea[name=statement]) button.md-mode:text-is('Markdown')"},
+    {fill = "Bacterial and viral filtration efficiency is at least 99.9 %.", into = "css=main form textarea[name=statement]"},
+    {select = "Product", into = "css=main form select[name=kind]"},
+    {select = "Safe to share between patients", into = "css=main form select[name=parent]"},
+    {click = "css=main form .md-field:has(textarea[name=acceptance]) button.md-mode:text-is('Markdown')"},
+    {fill = "Five filters each at or above 99.9 %, tested by an outside laboratory.", into = "css=main form textarea[name=acceptance]"},
+    {click = "css=main form label.radio:has(input[name=method][value=test])"},
+    {fill = "SpiroLite Filter (Design project) · DP-2", into = "css=main form input[name=of]"},
+    {select = "June Pyke", into = "css=main form select[name=owner]"},
+    {click = "css=main form button:text-is('Create')", nav = true},
+    {click = "Send for review…", dialog = true},
+    {select = "Omar Haddad", into = "css=dialog[open] select[name^='assign:']"},
+    {click = "css=dialog[open] button.primary", nav = true},
+    {goto = "/records/Requirement/new"},
+    {fill = "Low resistance to flow", into = "css=main form input[name=title]"},
+    {click = "css=main form .md-field:has(textarea[name=statement]) button.md-mode:text-is('Markdown')"},
+    {fill = "With the filter fitted, resistance to flow is under 0.15 kPa/(L/s) at flows up to 14 L/s (ISO 26782).", into = "css=main form textarea[name=statement]"},
+    {select = "A standard it meets", into = "css=main form select[name=kind]"},
+    {select = "Safe to share between patients", into = "css=main form select[name=parent]"},
+    {click = "css=main form .md-field:has(textarea[name=acceptance]) button.md-mode:text-is('Markdown')"},
+    {fill = "Five filters each under 0.15 kPa/(L/s) at 14 L/s on the flow bench.", into = "css=main form textarea[name=acceptance]"},
+    {click = "css=main form label.radio:has(input[name=method][value=test])"},
+    {fill = "SpiroLite Filter (Design project) · DP-2", into = "css=main form input[name=of]"},
+    {select = "June Pyke", into = "css=main form select[name=owner]"},
+    {click = "css=main form button:text-is('Create')", nav = true},
+    {click = "Send for review…", dialog = true},
+    {select = "Omar Haddad", into = "css=dialog[open] select[name^='assign:']"},
+    {click = "css=dialog[open] button.primary", nav = true},
+  ]},
+  {goto = "/DP-2"},
+]
+steps = [
+  {at = 1, scroll = "css=#link-Requirement"},
+  {at = 2, point = "css=#link-Requirement"},
+  {at = 3, click = "What you may not do here, and why"},
+  {at = 3, box = 1, on = "css=details.rw-not li:has-text('Submit the inputs for review')"},
+  {at = 4, unbox = "all"},
+  {at = 4, cut = [
+    {switch = "omar", to = "/DP-2"},
+    {click = "css=#link-Requirement a:text-is('Safe to share between patients')", nav = true},
+    {click = "Approve…", dialog = true},
+    {fill = "Clear, verifiable, and traced to the need.", into = "css=dialog[open] textarea[name=comment]"},
+    {passphrase = "omar"},
+    {click = "css=dialog[open] button.primary", nav = true},
+    {goto = "/DP-2"},
+    {click = "css=#link-Requirement a:text-is('Filters 99.9 % of bacteria and viruses')", nav = true},
+    {click = "Approve…", dialog = true},
+    {fill = "Clear, verifiable, and traced to the need.", into = "css=dialog[open] textarea[name=comment]"},
+    {passphrase = "omar"},
+    {click = "css=dialog[open] button.primary", nav = true},
+    {goto = "/DP-2"},
+    {click = "css=#link-Requirement a:text-is('Low resistance to flow')", nav = true},
+    {click = "Approve…", dialog = true},
+    {fill = "Clear, verifiable, and traced to the need.", into = "css=dialog[open] textarea[name=comment]"},
+    {passphrase = "omar"},
+    {click = "css=dialog[open] button.primary", nav = true},
+    {switch = "june", to = "/DP-2"},
+    {scroll = "css=#link-Requirement"},
+  ]},
+  {at = 4, point = "css=#link-Requirement"},
+  {at = 4, cut = [
+    {top = true},
+    {click = "Done…", dialog = true},
+    {fill = "DI-401 and its three requirements.", into = "css=dialog[open] [name=summary]"},
+    {select = "Paul LeBlanc", into = "css=dialog[open] select[name^='assign:']"},
+  ]},
+  {at = 4, point = "css=dialog[open] button.primary"},
+  {at = 4, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 5, switch = "paul", to = "/DP-2"},
+  {at = 5, cut = [
+    {click = "Approve…", dialog = true},
+    {fill = "Complete and verifiable; each traces to the need.", into = "css=dialog[open] textarea[name=comment]"},
+    {passphrase = "paul"},
+  ]},
+  {at = 5, box = 2, on = "css=dialog[open] button.primary"},
+  {at = 5, point = "css=dialog[open] button.primary"},
+  {at = 5, unbox = "all"},
+  {at = 5, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 5, stage = "Design outputs"},
+  {at = 5, hold = 0.5},
+  {at = 6, cut = [
+    {switch = "june", to = "/records/Document/new"},
+    {fill = "SpiroLite Filter SL-150: device specification", into = "css=main form input[name=title]"},
+    {fill = "SPEC-401", into = "css=main form input[name=number]"},
+    {select = "June Pyke", into = "css=main form select[name=owner]"},
+    {click = "css=main form .md-field:has(textarea[name=body]) button.md-mode:text-is('Markdown')"},
+    {fill = "## Construction\n\nPolypropylene housing, electrostatic filter medium, 30 mm fitting for the SL-100.\n\n## Performance\n\nFiltration efficiency at least 99.9 % (bacterial and viral). Resistance under 0.15 kPa/(L/s) at 14 L/s.\n\n## Acceptance\n\nEach lot: resistance on five filters; the certificate for the filter medium.", into = "css=main form textarea[name=body]"},
+    {click = "css=main form button:text-is('Create')", nav = true},
+    {click = "Send for review…", dialog = true},
+    {select = "Omar Haddad", into = "css=dialog[open] select[name^='assign:']"},
+    {click = "css=dialog[open] button.primary", nav = true},
+    {switch = "omar", to = "/"},
+    {click = "css=main tr:has-text('SpiroLite Filter SL-150: device specification') a[href^='/records/']", nav = true},
+    {click = "Approve…", dialog = true},
+    {fill = "Meets the design inputs.", into = "css=dialog[open] textarea[name=comment]"},
+    {passphrase = "omar"},
+    {click = "css=dialog[open] button.primary", nav = true},
+    {switch = "june", to = "/DP-2"},
+    {click = "exact=Edit", nav = true},
+    {click = "css=form#edit label.radio:has(input[name=outputs]):has-text('SPEC-401')"},
+    {click = "css=form#edit button.primary", nav = true},
+    {click = "Done…", dialog = true},
+    {fill = "SPEC-401: the filter's specification.", into = "css=dialog[open] [name=summary]"},
+    {select = "Paul LeBlanc", into = "css=dialog[open] select[name^='assign:']"},
+  ]},
+  {at = 6, point = "css=dialog[open] button.primary"},
+  {at = 6, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 7, switch = "paul", to = "/DP-2"},
+  {at = 7, cut = [
+    {click = "Approve…", dialog = true},
+    {fill = "The specification meets the inputs.", into = "css=dialog[open] textarea[name=comment]"},
+    {passphrase = "paul"},
+  ]},
+  {at = 7, box = 3, on = "css=dialog[open] button.primary"},
+  {at = 7, point = "css=dialog[open] button.primary"},
+  {at = 7, unbox = "all"},
+  {at = 7, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 7, stage = "Verification"},
+]
+
+[scene.7]
+# Before it (a cut): June plans the verification of the three requirements and records its pass; Paul, who did not
+# run it, signs it passed; June writes how the design was verified. On camera: each requirement VERIFIED; June
+# submits; the review is quality's; Kayla signs; validation (June's text in a cut), June submits, Kayla signs.
+prep = [
+  {cut = [
+    {goto = "/records/Verification/new"},
+    {fill = "Bench verification of the SL-150 filter", into = "css=main form input[name=title]"},
+    {click = "css=main form label.radio:has(input[name=requirements]):has-text('Safe to share between patients')"},
+    {click = "css=main form label.radio:has(input[name=requirements]):has-text('Filters 99.9 % of bacteria and viruses')"},
+    {click = "css=main form label.radio:has(input[name=requirements]):has-text('Low resistance to flow')"},
+    {click = "css=main form label.radio:has(input[name=method][value=test])"},
+    {click = "css=main form .md-field:has(textarea[name=steps]) button.md-mode:text-is('Markdown')"},
+    {fill = "1. Send five filters to the laboratory for filtration efficiency.\n2. Measure the resistance of five filters at 14 L/s on the flow bench.\n3. Fit each to an SL-100 and check for leaks.", into = "css=main form textarea[name=steps]"},
+    {click = "css=main form .md-field:has(textarea[name=acceptance]) button.md-mode:text-is('Markdown')"},
+    {fill = "Each requirement's own acceptance criteria.", into = "css=main form textarea[name=acceptance]"},
+    {select = "June Pyke", into = "css=main form select[name=executor]"},
+    {click = "css=main form button:text-is('Create')", nav = true},
+    {click = "Record the result…", dialog = true},
+    {click = "css=dialog[open] label.radio:has(input[name=result][value=pass])"},
+    {click = "css=dialog[open] .md-field:has(textarea[name=findings]) button.md-mode:text-is('Markdown')"},
+    {fill = "Efficiency 99.95 to 99.99 % on five filters (laboratory report DEMO-LR-88). Resistance 0.09 to 0.11 kPa/(L/s). No leak at the fitting.", into = "css=dialog[open] textarea[name=findings]"},
+    {select = "Paul LeBlanc", into = "css=dialog[open] select[name^='assign:']"},
+    {click = "css=dialog[open] button.primary", nav = true},
+  ]},
+  {switch = "paul", to = "/"},
+  {cut = [
+    {click = "css=main tr:has-text('Bench verification of the SL-150 filter') a[href^='/records/']", nav = true},
+    {click = "Passed…", dialog = true},
+    {fill = "The readings match the laboratory's report and the bench sheet.", into = "css=dialog[open] textarea[name=comment]"},
+    {passphrase = "paul"},
+    {click = "css=dialog[open] button.primary", nav = true},
+  ]},
+  {switch = "june", to = "/DP-2"},
+  {cut = [
+    {click = "exact=Edit", nav = true},
+    {fill = "Every requirement is verified by the bench verification of the SL-150 filter: five filters, with the laboratory's report and the bench sheet.", into = "css=form#edit textarea[name=verification]"},
+    {click = "css=form#edit button.primary", nav = true},
+  ]},
+  {goto = "/DP-2"},
+]
+steps = [
+  {at = 1, scroll = "css=#link-Requirement"},
+  {at = 2, box = 1, on = "css=#link-Requirement"},
+  {at = 3, unbox = "all"},
+  {at = 3, cut = [
+    {top = true},
+    {click = "Done…", dialog = true},
+    {fill = "Every requirement verified: see the bench verification.", into = "css=dialog[open] [name=summary]"},
+  ]},
+  {at = 3, box = 2, on = "css=dialog[open] label:has(select[name^='assign:'])"},
+  {at = 4, unbox = "all"},
+  {at = 4, select = "Kayla Doucet", into = "css=dialog[open] select[name^='assign:']"},
+  {at = 4, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 4, switch = "kayla", to = "/"},
+  {at = 4, point = "css=main tr:has(.key:text-is('DP-2')) a[href^='/records/']"},
+  {at = 5, cut = [
+    {click = "css=main tr:has(.key:text-is('DP-2')) a[href^='/records/']", nav = true},
+    {click = "Approve…", dialog = true},
+    {fill = "Every input verified; each result met its criteria.", into = "css=dialog[open] textarea[name=comment]"},
+    {passphrase = "kayla"},
+  ]},
+  {at = 5, box = 3, on = "css=dialog[open] button.primary"},
+  {at = 5, after = true, unbox = "all"},
+  {at = 5, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 5, after = true, stage = "Validation"},
+  {at = 5, hold = 1},
+  {at = 6, cut = [
+    {switch = "june", to = "/DP-2"},
+    {click = "exact=Edit", nav = true},
+    {fill = "Two clinics used filters from the first build on the SL-100 for a week of routine tests (212 tests): every test met the acceptability criteria, and no clinician reported a poor fit or a leak.", into = "css=form#edit textarea[name=validation]"},
+    {click = "css=form#edit button.primary", nav = true},
+    {click = "Done…", dialog = true},
+    {fill = "Clinic evaluation on first-build filters.", into = "css=dialog[open] [name=summary]"},
+    {select = "Kayla Doucet", into = "css=dialog[open] select[name^='assign:']"},
+  ]},
+  {at = 6, point = "css=dialog[open] button.primary"},
+  {at = 6, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 7, cut = [
+    {switch = "kayla", to = "/DP-2"},
+    {click = "Approve…", dialog = true},
+    {fill = "Done on first-build units, against the intended use.", into = "css=dialog[open] textarea[name=comment]"},
+    {passphrase = "kayla"},
+  ]},
+  {at = 7, point = "css=dialog[open] button.primary"},
+  {at = 7, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 7, stage = "Transfer"},
+  {at = 8, point = "css=.rec-status .loz"},
+]
+
+[scene.8]
+# Before it (a cut): June writes what was done to transfer the design, completes the risk file RISK-3 (its two
+# hazards, their controls and the benefit-risk) and submits it; Ruth, management, accepts the residual risk with her
+# signature (the transfer's submit waits for it). On camera: June submits, Kayla signs, and the approval's second
+# automation marks the device's design transferred; that field on the device's own record; the six reviews.
+prep = [
+  {cut = [
+    {goto = "/DP-2"},
+    {click = "exact=Edit", nav = true},
+    {fill = "The welding process is validated (three runs). A first build of 200 was made to SPEC-401 and passed its inspection. The incoming test for the filter medium is in place.", into = "css=form#edit textarea[name=transfer]"},
+    {click = "css=form#edit button.primary", nav = true},
+    {goto = "/RISK-3"},
+    {click = "exact=Edit", nav = true},
+    {fill = "Filter passes bacteria", into = "css=form#edit input[name='hazards.0.hazard']"},
+    {fill = "A torn or badly welded filter medium lets one patient's exhaled droplets through", into = "css=form#edit input[name='hazards.0.situation']"},
+    {fill = "Cross-infection of the next patient", into = "css=form#edit input[name='hazards.0.harm']"},
+    {fill = "4", into = "css=form#edit input[name='hazards.0.severity']"},
+    {fill = "3", into = "css=form#edit input[name='hazards.0.probability']"},
+    {fill = "Weld validated; the filter medium certified lot by lot; filtration verified on five filters (SPEC-401)", into = "css=form#edit input[name='hazards.0.control']"},
+    {select = "Yes", into = "css=form#edit select[name='hazards.0.verified']"},
+    {fill = "4", into = "css=form#edit input[name='hazards.0.residual_severity']"},
+    {fill = "1", into = "css=form#edit input[name='hazards.0.residual_probability']"},
+    {fill = "Resistance to flow too high", into = "css=form#edit input[name='hazards.1.hazard']"},
+    {fill = "A wrong or clogged filter medium restricts a forced exhalation", into = "css=form#edit input[name='hazards.1.situation']"},
+    {fill = "FEV1 reads low: a wrong diagnosis", into = "css=form#edit input[name='hazards.1.harm']"},
+    {fill = "3", into = "css=form#edit input[name='hazards.1.severity']"},
+    {fill = "3", into = "css=form#edit input[name='hazards.1.probability']"},
+    {fill = "Resistance under 0.15 kPa/(L/s), checked on five filters of each lot (SPEC-401)", into = "css=form#edit input[name='hazards.1.control']"},
+    {select = "Yes", into = "css=form#edit select[name='hazards.1.verified']"},
+    {fill = "3", into = "css=form#edit input[name='hazards.1.residual_severity']"},
+    {fill = "1", into = "css=form#edit input[name='hazards.1.residual_probability']"},
+    {fill = "The residual risks are low, and the filter lowers the risk of cross-infection that a shared spirometer carries.", into = "css=form#edit textarea[name=benefit_risk]"},
+    {click = "css=form#edit button.primary", nav = true},
+    {click = "Submit for approval…", dialog = true},
+    {click = "css=dialog[open] button.primary", nav = true},
+  ]},
+  {switch = "ruth", to = "/RISK-3"},
+  {cut = [
+    {click = "Accept the residual risk…", dialog = true},
+    {click = "css=dialog[open] input[name=_sign_ok]"},
+    {passphrase = "ruth"},
+    {click = "css=dialog[open] button.primary", nav = true},
+  ]},
+  {switch = "june", to = "/DP-2"},
+]
+steps = [
+  {at = 1, point = "css=.rec-status .loz"},
+  {at = 2, point = "Done…"},
+  {at = 2, cut = [
+    {click = "Done…", dialog = true},
+    {fill = "Process validated; first build made and inspected.", into = "css=dialog[open] [name=summary]"},
+    {select = "Kayla Doucet", into = "css=dialog[open] select[name^='assign:']"},
+    {click = "css=dialog[open] button.primary", nav = true},
+  ]},
+  {at = 3, switch = "kayla", to = "/DP-2"},
+  {at = 3, cut = [
+    {click = "Approve…", dialog = true},
+    {fill = "Production can make it to its master record.", into = "css=dialog[open] textarea[name=comment]"},
+    {passphrase = "kayla"},
+  ]},
+  {at = 3, box = 1, on = "css=dialog[open] button.primary"},
+  {at = 3, after = true, unbox = "all"},
+  {at = 3, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 3, hold = 1.5},
+  {at = 4, stage = "Transferred"},
+  {at = 4, box = 2, on = "css=details.ra-fold"},
+  {at = 6, unbox = "all"},
+  {at = 6, cut = [{goto = "/DEV-3"}, {click = "Open this device's record", nav = true}]},
+  {at = 6, box = 3, on = "row=Design transferred"},
+  {at = 7, unbox = "all"},
+  {at = 7, cut = [{goto = "/DP-2"}]},
+  {at = 7, box = 4, on = "row=Design reviews"},
+]
+
+[scene.9]
+# Ken records a lot of the SpiroLite: the device and lot on camera, the rest of the form in a cut; Create.
+prep = [{goto = "/records/DeviceHistoryRecord/new"}]
+steps = [
+  {at = 1, track = ["Built", "In production", "Release review", "Released"], track_name = "Production record", stage = "Built"},
+  {at = 2, select = "SpiroLite (SL-100)", into = "css=main form select[name=device]"},
+  {at = 2, type = "SL-2611-003", into = "css=main form input[name=lot]", cps = 24},
+  {at = 3, cut = [
+    {fill = "{today}", into = "css=main form input[name=built_on]"},
+    {fill = "25", into = "css=main form input[name=quantity]"},
+    {select = "Ken Boudreau", into = "css=main form select[name=builder]"},
+    {click = "css=main form label.radio:has(input[name=documents]):has-text('SPEC-201')"},
+    {click = "css=main form label.radio:has(input[name=documents]):has-text('WI-210')"},
+    {click = "css=main form label.radio:has(input[name=documents]):has-text('TP-220')"},
+    {click = "css=main form label.radio:has(input[name=documents]):has-text('LBL-230')"},
+    {fill = "Volume accuracy, 1/3/7 L", into = "css=main form input[name='acceptance.0.test']"},
+    {fill = "within 3 % or 50 mL", into = "css=main form input[name='acceptance.0.specification']"},
+    {fill = "25 of 25 within", into = "css=main form input[name='acceptance.0.result']"},
+    {fill = "FMI-EQ-001", into = "css=main form input[name='acceptance.0.equipment']"},
+    {select = "Yes", into = "css=main form select[name='acceptance.0.passed']"},
+    {fill = "Display and battery", into = "css=main form input[name='acceptance.1.test']"},
+    {fill = "TP-220 3 and 4", into = "css=main form input[name='acceptance.1.specification']"},
+    {fill = "24 of 25: one display dead", into = "css=main form input[name='acceptance.1.result']"},
+    {select = "No", into = "css=main form select[name='acceptance.1.passed']"},
+    {fill = "(01)00876500010019(10)SL-2611-003", into = "css=main form input[name=udi]"},
+    {fill = "None.", into = "css=main form textarea[name=deviations]"},
+    {scroll = "css=main form input[name='acceptance.1.test']"},
+  ]},
+  {at = 3, point = "css=main form input[name='acceptance.1.result']"},
+  {at = 3, point = "css=main form input[name=udi]"},
+  {at = 4, point = "css=main form button:text-is('Create')"},
+  {at = 4, cut = [{click = "css=main form button:text-is('Create')", nav = true}]},
+  {at = 4, stage = "In production"},
+  {at = 4, box = 1, on = "css=main h1"},
+  {at = 5, box = 2, on = "css=.rec-status .rs-item:has(.who)"},
+  {at = 6, unbox = "all"},
+  {at = 6, box = 3, on = "row=Master record documents used"},
+]
+
+[scene.10]
+# The failed test; the submit refused in the dialog; Cancel; the rework recorded (Edit, at speed in a cut); the
+# submit taken.
+prep = [{goto = "/DHR-3"}]
+steps = [
+  {at = 1, point = "css=main tr:has-text('Display and battery')"},
+  {at = 2, top = true},
+  {at = 2, point = "Done…"},
+  {at = 2, cut = [{click = "Done…", dialog = true}]},
+  {at = 2, type = "SL-2611-003: 25 built and tested.", into = "css=dialog[open] [name=summary]", cps = 48},
+  {at = 2, select = "Kayla Doucet", into = "css=dialog[open] select[name^='assign:']"},
+  {at = 3, click = "css=dialog[open] button.primary"},
+  {at = 3, box = 1, on = "css=dialog[open] .flash.error"},
+  {at = 4, unbox = "all"},
+  {at = 4, click = "css=dialog[open] a[data-modal-close]:text-is('Cancel')"},
+  {at = 4, cut = [
+    {click = "exact=Edit", nav = true},
+    {fill = "25 of 25: one display replaced, retested", into = "css=form#edit input[name='acceptance.1.result']"},
+    {select = "Yes", into = "css=form#edit select[name='acceptance.1.passed']"},
+    {fill = "One unit failed the display check: display replaced, unit retested to TP-220 and passed. Rework approved by Kayla Doucet.", into = "css=form#edit textarea[name=deviations]"},
+    {scroll = "css=form#edit input[name='acceptance.1.result']"},
+  ]},
+  {at = 4, point = "css=form#edit input[name='acceptance.1.result']"},
+  {at = 5, point = "css=form#edit textarea[name=deviations]"},
+  {at = 5, cut = [{click = "css=form#edit button.primary", nav = true}]},
+  {at = 6, cut = [
+    {click = "Done…", dialog = true},
+    {fill = "SL-2611-003: 25 built and tested; one display replaced.", into = "css=dialog[open] [name=summary]"},
+    {select = "Kayla Doucet", into = "css=dialog[open] select[name^='assign:']"},
+  ]},
+  {at = 6, point = "css=dialog[open] button.primary"},
+  {at = 6, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 6, stage = "Release review"},
+  {at = 6, box = 2, on = "css=.rec-status .rs-item:has(.who)"},
+]
+
+[scene.11]
+# Kayla's list; she opens DHR-3 and releases it with her passphrase; the stamp; the record final.
+prep = [{goto = "/"}]
+steps = [
+  {at = 1, box = 1, on = "css=main tr:has(.key:text-is('DHR-3'))"},
+  {at = 2, point = "css=main tr:has(.key:text-is('DHR-3')) a[href^='/records/']"},
+  {at = 3, unbox = "all"},
+  {at = 3, cut = [
+    {click = "css=main tr:has(.key:text-is('DHR-3')) a[href^='/records/']", nav = true},
+    {click = "Release…", dialog = true},
+  ]},
+  {at = 3, box = 2, on = "Deciding is your electronic signature"},
+  {at = 3, passphrase = "kayla"},
+  {at = 3, after = true, unbox = "all"},
+  {at = 3, after = true, point = "css=dialog[open] button.primary"},
+  {at = 3, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 3, hold = 1},
+  {at = 4, stage = "Released"},
+  {at = 4, box = 3, on = "row=Released by"},
+  {at = 5, unbox = "all"},
+  {at = 5, box = 4, on = "is final: nothing changes it"},
+]
+
+[scene.12]
+# The equipment the lot was tested on; the morning schedules run by hand (a cut, with a lower third saying so); the
+# calibration in Ken's list; he records it; what the hub did; the step not needed (out of tolerance).
+prep = [{goto = "/DHR-3"}]
+steps = [
+  {at = 1, point = "FMI-EQ-001"},
+  {at = 4, track = ["Calibration due", "Recorded"], track_name = "Calibration"},
+  {at = 4, lower ="Today's morning checks, started by hand for the recording."},
+  {at = 4, cut = [{goto = "/"}, {tick = true}, {reload = true}]},
+  {at = 5, box = 1, on = "css=main tr:has(.key:text-is('EQ-2'))"},
+  {at = 5, after = true, unbox = "all"},
+  {at = 5, after = true, lower = ""},
+  {at = 5, after = true, point = "css=main tr:has(.key:text-is('EQ-2')) a[href^='/records/']"},
+  {at = 5, after = true, cut = [{click = "css=main tr:has(.key:text-is('EQ-2')) a[href^='/records/']", nav = true}]},
+  {at = 5, after = true, stage = "Calibration due"},
+  {at = 5, hold = 1},
+  {at = 6, cut = [
+    {click = "Done…", dialog = true},
+    {fill = "{today}", into = "css=dialog[open] input[name=calibrated_on]"},
+    {click = "css=dialog[open] label.radio:has(input[name=result][value=in-tolerance])"},
+    {fill = "Reference syringe RS-3 (certificate DEMO-5512)", into = "css=dialog[open] [name=standard]"},
+    {fill = "As found 3.002 L; as left 3.002 L.", into = "css=dialog[open] [name=readings]"},
+    {fill = "{today+365}", into = "css=dialog[open] input[name=next_due]"},
+  ]},
+  {at = 6, box = 2, on = "row=As found"},
+  {at = 7, unbox = "all"},
+  {at = 7, point = "css=dialog[open] button.primary"},
+  {at = 7, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 7, stage = "Recorded"},
+  {at = 7, box = 3, on = "css=details.ra-fold"},
+  {at = 8, unbox = "all"},
+  {at = 8, point = "exact=History"},
+  {at = 8, cut = [{click = "exact=History", nav = true}]},
+  {at = 8, click = "css=details.jr-fold summary"},
+  {at = 8, box = 4, on = "css=details.jr-fold"},
+]
+
+[scene.13]
+# Omar reads the history: the project's History rail and a signed review; the lot's History; the track's banner.
+prep = [{goto = "/DP-2"}]
+steps = [
+  {at = 1, track = []},
+  {at = 1, point = "exact=History"},
+  {at = 1, cut = [{click = "exact=History", nav = true}]},
+  {at = 2, box = 1, on = "css=#journey ol.jr-strip"},
+  {at = 3, unbox = "all"},
+  {at = 3, box = 2, on = "css=li.jr-line:has-text('Review the design and development plan')"},
+  {at = 4, unbox = "all"},
+  {at = 4, cut = [{goto = "/DHR-3"}, {click = "exact=History", nav = true}]},
+  {at = 4, point = "css=li.jr-line:has-text('Review the lot for release')"},
+  {at = 5, cut = [{goto = "/track"}]},
+  {at = 5, box = 3, on = "The track verifies"},
+]
+
+[scene.14.card]
+kind = "title"
+title = "The rest of the pack"
+lines = [
+  ["Complaints and reports: “One complaint, start to finish”", "small"],
+  ["Field actions: in the pack", "small"],
+  ["Documents and training: “Document control”, in two videos", "small"],
+  ["CAPA and audits: “After the audit”", "small"],
+  ["Suppliers and stock: “From the supplier to the shelf” and “One bad lot”", "small"],
+  ["Requirements and changes: “Design inputs you can trace”", "small"],
+]
+reveal = [3, 4, 5, 6, 7, 8]
+
+[scene.15.card]
+kind = "recap"
+title = "A design and a lot, start to finish"
+columns = [
+  {who = "person", head = "People", items = ["8 pieces of work", "7 signatures"]},
+  {who = "agent", head = "The agent", items = ["None in these workflows"]},
+  {who = "hub", head = "Nova", items = ["Routed 15 pieces of work", "Set 9 due dates", "Ran 10 automations", "Refused 1 lot with a failed test", "Wrote the audit trail"]},
+]
+line = "Nobody carried it in their head."
+reveal = [2, 6, 7]
+line_at = 9

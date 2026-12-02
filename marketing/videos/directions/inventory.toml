@@ -1,0 +1,338 @@
+# What the browser does in "Inventory: from the supplier to the shelf" (scripts/inventory.md); pipeline/directions.py
+# gives the format. Recorded on a fresh medical-device demo, in script order: Ken lists and proposes Saltmarsh (SUP-3),
+# Kayla approves it; Ken writes PO-2, Kayla approves it and names Ken, who places it; Ken's plain receive (MOVE-6) is sent
+# back; Ken receives GR-3 (lot SP-1001, STK-4) and records its two tests (TR-4, TR-5); Kayla releases it and PO-2
+# completes. Walked on a scratch hub by out/v3/inventory/walk.py (walk-run.txt; walk.md, third run: Ken tests).
+# Each move's submit is in a cut: under load the hub takes seconds to answer one.
+
+sign = ["kayla"]
+track = ["Listed", "Proposed", "Approved"]
+track_name = "Supplier"
+
+# ---- 1. The problem
+[scene.1.card]
+kind = "problem"
+title = "A part fails in the field."
+lines = [
+  "Which lot was it?",
+  "Who approved that supplier?",
+  "Was the lot ever tested?",
+  "Who let it onto the shelf?",
+]
+foot = "A spreadsheet. A binder. Somebody's memory."
+reveal = [4, 5, 6, 7]
+foot_at = 8
+
+# ---- 2. The turn: NC-1 already holds BM-2409; the lot came from the old system (STK-1, MOVE-1)
+[scene.2]
+prep = [{goto = "/NC-1"}]
+steps = [
+  {at = 1, point = "css=.rec-status .loz"},
+  {at = 2, box = 1, on = "css=details.ra-fold"},
+  {at = 3, unbox = "all"},
+  {at = 3, point = "css=tr:has(th:text-is('Lot held')) a"},
+  {at = 3, cut = [{click = "css=tr:has(th:text-is('Lot held')) a", nav = true}]},
+  {at = 3, point = "css=#part-TestResult header"},
+  {at = 4, point = "css=#link-StockMove td.t > a:text-is('receive 120 SL-120 lot BM-2409')"},
+  {at = 4, cut = [{click = "css=#link-StockMove td.t > a:text-is('receive 120 SL-120 lot BM-2409')", nav = true}]},
+  {at = 4, point = "row=Reason"},
+]
+
+# ---- 3. Three workflows
+[scene.3.card]
+kind = "map"
+title = "Stock, in three workflows"
+stages = [
+  {name = "Supplier", who = "person", does = "approved, and signed"},
+  {name = "Order", who = "person", does = "approved, then placed"},
+  {name = "Delivery", who = "person", does = "tested, then released"},
+]
+between = "No AI. Nova reads the policy in force, and checks every move against it."
+reveal = [2, 3, 4]
+between_at = 5
+
+# ---- 4. Ken lists Saltmarsh (SUP-3), adds it as a source of SL-120, and proposes it
+[scene.4]
+prep = [{goto = "/records/Supplier/new"}]
+steps = [
+  {at = 1, track = true},
+  {at = 1, cut = [
+    {fill = "Saltmarsh Plastics Ltd", into = "css=main form [name=name]"},
+    {fill = "Quality desk", into = "css=main form [name=contact]"},
+    {fill = "555-0164", into = "css=main form [name=phone]"},
+    {fill = "Injection-moulded mouthpieces (SL-120), to Fundy's drawing", into = "css=main form textarea[name=scope]"},
+    {fill = "{today+365}", into = "css=main form input[name=approved_until]"},
+    {select = "Yes", into = "css=main form select[name=change_notification]"},
+  ]},
+  {at = 1, point = "row=Approved for"},
+  {at = 1, point = "row=Approved until"},
+  {at = 1, attach = "Saltmarsh first article report.pdf", into = "css=main form input[name=evidence]"},
+  {at = 1, after = true, cut = [{click = "css=main form button:text-is('Create')", nav = true}]},
+  {at = 2, stage = "Listed"},
+  {at = 2, box = 1, on = "css=.rec-status .loz"},
+  {at = 3, unbox = "all"},
+  {at = 3, cut = [
+    {goto = "/PART-2"},
+    {click = "exact=Add source", dialog = true},
+    {select = "Saltmarsh Plastics Ltd", into = "css=dialog[open] select[name=supplier]"},
+    {fill = "SP-MP-07", into = "css=dialog[open] [name=supplier_code]"},
+    {fill = "14", into = "css=dialog[open] [name=lead_time_days]"},
+    {fill = "0.45", into = "css=dialog[open] [name=unit_price]"},
+    {select = "No", into = "css=dialog[open] select[name=primary]"},
+    {click = "css=dialog[open] button.primary", nav = true},
+  ]},
+  {at = 3, point = "exact=SP-MP-07"},
+  {at = 3, cut = [{goto = "/SUP-3"}]},
+  {at = 3, click = "Propose for approval…", dialog = true},
+  {at = 3, cut = [
+    {select = "Kayla Doucet", into = "css=dialog[open] select[name^='assign:']"},
+    {click = "css=dialog[open] button.primary", nav = true},
+  ]},
+  {at = 4, stage = "Proposed"},
+  {at = 4, box = 2, on = "css=details.ra-fold"},
+  {at = 4, box = 3, on = "row=Approved parts"},
+  {at = 5, unbox = "all"},
+  {at = 5, box = 4, on = "css=.rec-status"},
+  {at = "end", unbox = "all"},
+]
+
+# ---- 5. Kayla approves the supplier, with her passphrase
+[scene.5]
+prep = [{goto = "/"}]
+steps = [
+  {at = 1, box = 1, on = "SUP-3 && Approve a supplier"},
+  {at = 1, after = true, unbox = "all"},
+  {at = 1, after = true, cut = [{click = "Approve a supplier: Saltmarsh Plastics Ltd", nav = true}]},
+  {at = 2, point = "row=Evaluation"},
+  {at = 3, click = "exact=Approve…", dialog = true},
+  {at = 4, box = 2, on = "Deciding is your electronic signature"},
+  {at = 4, passphrase = "kayla"},
+  {at = 4, wait = 0.4},
+  {at = 4, unbox = "all"},
+  {at = 4, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 5, stage = "Approved"},
+  {at = 5, box = 3, on = "css=details.ra-fold"},
+  {at = "end", unbox = "all"},
+]
+
+# ---- 6. Ken writes PO-2 and submits it; the hub checks it and freezes its lines
+[scene.6]
+prep = [{goto = "/records/PurchaseOrder/new"}]
+steps = [
+  {at = 1, track = ["Draft", "In approval", "Ready to place", "Placed", "Complete"], track_name = "Order"},
+  {at = 1, cut = [
+    {select = "Saltmarsh Plastics Ltd", into = "css=main form select[name=supplier]"},
+    {fill = "SL-120", into = "css=main form [name='lines.0.part']"},
+    {fill = "300", into = "css=main form [name='lines.0.quantity']"},
+    {fill = "0.45", into = "css=main form [name='lines.0.unit_price']"},
+    {fill = "Moulded to Fundy's SL-120 drawing in medical-grade polypropylene. A certificate of conformance with each lot.", into = "css=main form textarea[name=requirements]"},
+  ]},
+  {at = 1, point = "css=main form [name='lines.0.quantity']"},
+  {at = 1, point = "css=main form textarea[name=requirements]"},
+  {at = 1, after = true, cut = [{click = "css=main form button:text-is('Create')", nav = true}]},
+  {at = 1, after = true, stage = "Draft"},
+  {at = 2, click = "exact=Submit…", dialog = true},
+  {at = 2, cut = [
+    {select = "Kayla Doucet", into = "css=dialog[open] select[name^='assign:']"},
+    {click = "css=dialog[open] button.primary", nav = true},
+  ]},
+  {at = 3, stage = "In approval"},
+  {at = 3, box = 1, on = "css=details.ra-fold"},
+  {at = 4, point = "row=Supplier"},
+  {at = 5, point = "row=Purchasing requirements"},
+  {at = 6, unbox = "all"},
+  {at = 6, scroll = 160},
+  {at = 6, box = 2, on = "row=Total"},
+  {at = 6, box = 3, on = "is not edited"},
+  {at = "end", unbox = "all"},
+]
+
+# ---- 7. Kayla approves PO-2 and names Ken; Ken places it
+[scene.7]
+prep = [{goto = "/"}]
+steps = [
+  {at = 1, point = "PO-2 && Order stock"},
+  {at = 1, cut = [{click = "Order stock: Order from Saltmarsh Plastics Ltd", nav = true}]},
+  {at = 1, click = "exact=Approve…", dialog = true},
+  {at = 2, select = "Ken Boudreau", into = "css=dialog[open] select[name^='assign:']"},
+  {at = 3, box = 1, on = "Deciding is your electronic signature"},
+  {at = 3, passphrase = "kayla"},
+  {at = 3, wait = 0.3},
+  {at = 3, unbox = "all"},
+  {at = 3, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 3, after = true, stage = "Ready to place"},
+  {at = 3, hold = 1.5},
+  {at = 4, switch = "ken", to = "/"},
+  {at = 4, box = 2, on = "PO-2 && Ken Boudreau given"},
+  {at = 5, unbox = "all"},
+  {at = 5, cut = [{click = "Order stock: Order from Saltmarsh Plastics Ltd", nav = true}]},
+  {at = 5, click = "exact=Done…", dialog = true},
+  {at = 5, type = "SP-SO-0193", into = "css=dialog[open] [name=supplier_reference]"},
+  {at = 5, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 6, stage = "Placed"},
+  {at = 6, box = 3, on = "css=details.ra-fold"},
+  {at = 7, unbox = "all"},
+  {at = 7, box = 4, on = "css=.rec-status"},
+  {at = "end", unbox = "all"},
+]
+
+# ---- 8. The shortcut: a plain receive move, sent back (MOVE-6)
+[scene.8]
+prep = [{goto = "/records/StockMove/new"}]
+steps = [
+  {at = 1, lower = "Demonstration: ordered and delivered on the same day."},
+  {at = 1, select = "Receive", into = "css=main form select[name=kind]"},
+  {at = 2, cut = [
+    {select = "SL-120 Mouthpiece, single patient", into = "css=main form select[name=part]"},
+    {fill = "300", into = "css=main form [name=quantity]"},
+    {select = "Stores", into = "css=main form select[name=location]"},
+  ]},
+  {at = 2, point = "css=main form [name=quantity]"},
+  {at = 2, cut = [{click = "css=main form button:text-is('Create')", nav = true}]},
+  {at = 2, after = true, click = "Submit for posting", dialog = true},
+  {at = 2, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 2, hold = 1},
+  {at = 3, point = "css=.rec-status .loz"},
+  {at = 3, box = 1, on = "row=Why it was sent back"},
+  {at = "end", unbox = "all"},
+]
+
+# ---- 9. Ken records the delivery against PO-2 (GR-3) and receives it; the lot goes in, in inspection
+[scene.9]
+prep = [{goto = "/records/GoodsReceipt/new"}]
+steps = [
+  {at = 1, track = ["Draft", "In inspection", "Released"], track_name = "Delivery"},
+  {at = 1, cut = [
+    {select = "SL-120 Mouthpiece, single patient", into = "css=main form select[name=part]"},
+    {select = "Order from Saltmarsh Plastics Ltd", into = "css=main form select[name=order]"},
+    {fill = "300", into = "css=main form [name=quantity]"},
+    {select = "Stores", into = "css=main form select[name=location]"},
+    {fill = "SP-1001", into = "css=main form [name=lot_number]"},
+    {fill = "Cartons sealed and dry; labels match the packing slip.", into = "css=main form textarea[name=condition]"},
+  ]},
+  {at = 1, point = "row=Quantity"},
+  {at = 1, attach = "SP-1001 packing slip.pdf", into = "css=main form input[name=packing_slip]"},
+  {at = 1, attach = "SP-1001 certificate.pdf", into = "css=main form input[name=certificate]"},
+  {at = 2, point = "row=Purchase order"},
+  {at = 2, after = true, cut = [{click = "css=main form button:text-is('Create')", nav = true}]},
+  {at = 2, after = true, stage = "Draft"},
+  {at = 3, click = "exact=Receive…", dialog = true},
+  {at = 3, select = "Kayla Doucet", into = "css=dialog[open] select[name^='assign:']"},
+  {at = 3, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 3, stage = "In inspection"},
+  {at = 3, box = 1, on = "css=details.ra-fold"},
+  {at = 4, unbox = "all"},
+  {at = 4, box = 2, on = "css=.rec-status .loz"},
+  {at = 6, point = "row=Stock received"},
+  {at = 7, unbox = "all"},
+  {at = 7, box = 3, on = "css=.rec-status"},
+  {at = "end", unbox = "all"},
+]
+
+# ---- 10. Kayla opens GR-3: only Reject; Ken records the two tests on the lot (STK-4: TR-4, TR-5)
+[scene.10]
+prep = [{goto = "/"}]
+steps = [
+  {at = 1, point = "Receive a delivery: Receipt of SL-120 lot SP-1001 from Saltmarsh Plastics Ltd"},
+  {at = 1, cut = [{click = "Receive a delivery: Receipt of SL-120 lot SP-1001 from Saltmarsh Plastics Ltd", nav = true}]},
+  {at = 2, box = 1, on = "exact=Reject…"},
+  {at = 3, unbox = "all"},
+  {at = 3, point = "row=Tests"},
+  {at = 4, hold = 1},
+  {at = 4, after = true, lower = ""},
+  {at = 4, after = true, switch = "ken", to = "/STK-4"},
+  {at = 4, after = true, cut = [
+    {click = "exact=Add test result", dialog = true},
+    {select = "Wall thickness", into = "css=dialog[open] select[name=template]"},
+  ]},
+  {at = 5, type = "1.26", into = "css=dialog[open] [name=value]"},
+  {at = 5, type = "caliper", into = "css=dialog[open] [name=instrument]"},
+  {at = 5, fill = "Digital caliper (FMI-EQ-003) (Equipment) · EQ-1", into = "css=dialog[open] [name=instrument]"},
+  {at = 6, cut = [{click = "css=dialog[open] button.primary", nav = true}, {goto = "/TR-4"}]},
+  {at = 6, box = 2, on = "row=How it was judged"},
+  {at = 7, box = 3, on = "row=Equipment"},
+  {at = 8, unbox = "all"},
+  {at = 8, cut = [
+    {goto = "/STK-4"},
+    {click = "exact=Add test result", dialog = true},
+    {select = "Certificate of conformance", into = "css=dialog[open] select[name=template]"},
+    {click = "css=dialog[open] label.radio:has(input[value=pass])"},
+  ]},
+  {at = 8, attach = "SP-1001 certificate.pdf", into = "css=dialog[open] input[name=evidence]"},
+  {at = 9, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 9, switch = "kayla", to = "/GR-3"},
+  {at = 9, box = 4, on = "row=Every required test passed"},
+  {at = 10, point = "row=Tests"},
+  {at = "end", unbox = "all"},
+]
+
+# ---- 11. Kayla releases the lot; PO-2 completes by itself
+[scene.11]
+prep = [{goto = "/GR-3"}]
+steps = [
+  {at = 1, box = 1, on = "exact=Release for use…"},
+  {at = 1, after = true, unbox = "all"},
+  {at = 1, after = true, cut = [{click = "exact=Release for use…", dialog = true}]},
+  {at = 2, box = 2, on = "Deciding is your electronic signature"},
+  {at = 2, passphrase = "kayla"},
+  {at = 2, wait = 0.3},
+  {at = 2, unbox = "all"},
+  {at = 2, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 3, stage = "Released"},
+  {at = 3, box = 3, on = "css=details.ra-fold"},
+  {at = 4, unbox = "all"},
+  {at = 4, point = "css=tr:has(th:text-is('Purchase order')) a"},
+  {at = 4, cut = [{click = "css=tr:has(th:text-is('Purchase order')) a", nav = true}]},
+  {at = 4, track = ["Draft", "In approval", "Ready to place", "Placed", "Complete"], track_name = "Order", stage = "Complete"},
+  {at = 4, point = "row=Lines still to come"},
+  {at = 5, box = 4, on = "css=details.ra-fold"},
+  {at = "end", unbox = "all"},
+]
+
+# ---- 12. Ask again: the Stock view; GR-3 with its signature; the track, as Omar
+[scene.12]
+prep = [{goto = "/views/inventory-stock"}]
+steps = [
+  {at = 1, track = []},
+  {at = 2, point = "css=section.col[data-col=available] a.tile:has-text('SP-1001')"},
+  {at = 2, after = true, cut = [{goto = "/GR-3"}, {click = "exact=Signatures", nav = true}]},
+  {at = 3, point = "row=Lot number"},
+  {at = 4, box = 1, on = "row=Tests"},
+  {at = 5, point = "row=Purchase order"},
+  {at = 5, point = "row=Supplier"},
+  {at = 7, box = 2, on = "Kayla Doucet && I release this lot for use"},
+  {at = 8, unbox = "all"},
+  {at = 8, switch = "omar", to = "/track"},
+  {at = 8, box = 3, on = "The track verifies"},
+  {at = "end", unbox = "all"},
+]
+
+# ---- 13. One signed policy (IPOL-1); the two morning schedules
+[scene.13]
+prep = [{goto = "/IPOL-1"}]
+steps = [
+  {at = 1, box = 1, on = "row=Deliveries inspected and released"},
+  {at = 2, unbox = "all"},
+  {at = 2, box = 2, on = "row=Level"},
+  {at = 2, lower = "You validate it for your own use."},
+  {at = 4, unbox = "all"},
+  {at = 4, lower = ""},
+  {at = 4, cut = [{goto = "/workflows/inventory-expiry"}]},
+  {at = 4, box = 3, on = "every day at 06:00"},
+  {at = 5, unbox = "all"},
+  {at = 5, cut = [{goto = "/workflows/inventory-supplier-review"}]},
+  {at = 5, point = "every day at 07:00"},
+]
+
+# ---- 14. Who did what (counted from the walk: walk-run.txt, with Ken testing as in walk.md's third run)
+[scene.14.card]
+kind = "recap"
+title = "From the supplier to the shelf"
+columns = [
+  {who = "person", head = "People", items = ["Ken: ordered, received, tested", "Kayla: 3 decisions, each signed"]},
+  {who = "agent", head = "Agents", items = ["None in this one"]},
+  {who = "hub", head = "Nova", items = ["Ran 7 checks", "Routed 4 steps, each with a due date", "Posted 2 stock moves", "Completed 1 order"]},
+]
+line = "Every question has an answer."
+reveal = [2, 5, 6]
+line_at = 9
