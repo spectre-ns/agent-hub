@@ -761,3 +761,12 @@ def test_a_field_op_named_by_id_or_only_by_its_label_gets_the_labels_words_as_it
     assert names == ["affected_version", "found_in"]
     with pytest.raises(config_ops.OpError, match=r"name is a short id .* not None \(you gave: label2\)"):
         config_ops.apply_ops("type", bug, [{"op": "add_field", "label2": "x"}])
+
+
+def test_a_state_added_after_its_choice_or_already_there_takes_the_words_and_final_only():
+    sprint = _src("type", "Sprint")
+    new = config_ops.apply_ops("type", sprint, [{"op": "add_choice", "name": "status", "value": "cancelled"},
+                                                {"op": "add_state", "id": "cancelled", "label": "Cancelled", "tone": "ended", "final": True}])
+    lc = tomllib_loads(new)["lifecycle"]
+    assert lc["final"] == ["archived", "cancelled"] and lc["labels"]["cancelled"] == "Cancelled"
+    assert [f for f in tomllib_loads(new)["field"] if f["name"] == "status"][0]["choices"].count("cancelled") == 1

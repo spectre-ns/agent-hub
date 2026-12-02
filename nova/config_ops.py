@@ -386,12 +386,14 @@ def apply_ops(kind: str, text: str, ops: list, notes: list | None = None) -> str
             notes.append(f"op {i} ({name}): {', '.join(stray)} left out, {name} does not use them (it takes "
                          f"{', '.join(takes)})")
             op = {k: v for k, v in op.items() if k not in stray}
-        if name == "add_state" and op.get("id") in made:   # said twice in one call: the second adds its words
+        if name == "add_state" and isinstance(op.get("id"), str) and (op["id"] in made or _has_state(kind, lines, op["id"])):
+            # the state is there (said twice, or by an op before, or already in the text): what this one adds is its words
             if kind == "workflow":
-                op = {"op": "set_state", **{k: v for k, v in op.items() if k in ("id", "label", "tone")}}
-                name = "set_state"
-                if len(op) < 2:
-                    continue
+                words = {k: v for k, v in op.items() if k in ("id", "label", "tone") and v}
+                if len(words) < 2:
+                    raise OpError(f"op {i} ({name}): the state {op['id']!r} is already there; say a label or tone to "
+                                  f"change it (set_state), or add_work {{id}} to give it work")
+                op, name = {"op": "set_state", "_gave": op.get("_gave"), **words}, "set_state"
             else:
                 op = {**op, "_merge": True}
         _DO[name](kind, lines, op, i, name)
@@ -768,6 +770,17 @@ def _set_top(kind, lines, op, i, name):
                 kk == k for kk, _, _ in keys_in(lines, a, b)):
             raise OpError(f"op {i} ({name}): {k} is written inside a table, not at the top: use edits")
         set_key(lines, a, b, k, v)
+
+
+def _has_state(kind, lines, sid) -> bool:
+    bs = blocks(lines)
+    try:
+        if kind == "workflow":
+            return sid in _states(lines, bs)
+        li = next((k for k, b in enumerate(bs) if b.path == "lifecycle" and not b.array), None)
+        return li is not None and sid in _lifecycle_states(lines, bs, element(lines, bs, li), 0, "add_state")
+    except OpError:
+        return False
 
 
 def _add_state(kind, lines, op, i, name):
