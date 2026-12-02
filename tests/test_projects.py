@@ -2484,3 +2484,16 @@ def test_the_demo_has_one_private_project_of_three_members_with_an_agent_and_one
     assert {i["step_id"] for i in firm.db.items.find({"status": {"$in": ["open", "claimed"]}, "role": "project-assistant"})
             } >= {"suggest", "draft"}
     assert firm.track.verify()["ok"]
+
+
+def test_a_new_project_form_starts_with_its_maker_as_lead_and_makes_them_a_member_and_it_private(firm, web):
+    from test_projects_polish import selected
+    tok = token(firm, "lee")
+    code, page = call(web, "GET", "/records/Project/new", tok)
+    assert code == 200 and selected(page, "lead") == "lee"
+    code, _ = call(web, "POST", "/records/Project", tok, form={"name": "Intranet", "code": "INT", "lead": "lee",
+                                                              "workflow": "projects-simple"})
+    assert code in (200, 303)
+    made = next(r for r in firm.records.search("Project", limit=None) if r["code"] == "INT")
+    assert made["members"] == ["lee"] and made["private"] is True
+    assert firm.track.verify()["ok"]

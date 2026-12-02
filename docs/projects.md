@@ -182,6 +182,12 @@ The module's skills say `practice_rules = false`: a practice's own rules for its
 trade, such as a clinic's "no clinical advice") are not said to them, so no trade's words turn up in notes about project
 work.
 
+An agent sees a project as a person does: it is listed as a member (a project's Members takes agents), or it holds
+`project-admin`. An agent that triages, breaks down or drafts for a **private** project must be one of its members; one that
+sweeps new issues in every project would have to hold `project-admin`, which is a role grant like any other (approved by
+its sponsor and a second policy owner, and on the track), and the module gives it to no agent. What an agent that is not
+in a project is shown of it is a stub, so it cannot copy what it never read.
+
 The demo makes two agents with no model of their own (the hub's default, a local model), sponsored by a policy owner:
 `projects-assistant` (`project-assistant`) and `projects-agent` (`project-member`), the narrowest roles that do the
 work, `max_risk = "low"`.
