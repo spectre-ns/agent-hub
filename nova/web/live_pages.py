@@ -103,8 +103,11 @@ class LivePages:
         if not v or len(v) > 200:
             raise Invalid("a title is 1 to 200 characters")
         ref = f"{rtype}/{rid}"
-        rec = self.hub.records.read(rtype, rid)
-        if rec and rec.get("title") != v:
+        # the record is opened as anyone opens it (the grant to read it, and reach: not a member is refused, as a
+        # missing record is) before the typed title is compared with anything: whoever may not read it learns
+        # nothing from whether the title they typed is the one it has
+        rec = self.hub.read_record(req["me"], ref)
+        if rec.get("title") != v:
             self.hub.update_record(req["me"], ref, {"title": v})
         return {"ok": True, "title": v}
 

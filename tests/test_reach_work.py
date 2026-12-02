@@ -6,9 +6,10 @@ members) and a Job under it (a record seen only by its team's members, and by wh
 import pytest
 
 from nova import visibility
-from nova.hub import Denied, Invalid
+from nova.hub import Denied, Invalid, NotFound
 from nova.mentions import mentions_of
 from tests.conftest import M, item_for
+from test_web import call, server, token  # noqa: F401 - server is a fixture
 
 TEAM = '''id = "Team"
 label = "Team"
@@ -521,3 +522,140 @@ def test_a_list_of_work_reads_each_scope_once_not_once_per_item(hub, monkeypatch
     for i in items:
         hub.engine.eligibility(liam, i)
     assert len(reads) >= len(items), reads
+
+
+# ------------------------------------------------------------------------------- G7 (c): writes that must check reach
+LINKED = JOB + '''
+[[link]]
+rel = "relates"
+label = "Relates to"
+to = ["Job"]
+many = true
+'''
+REFFLOW = FLOW.replace('id = "job-flow"', 'id = "job-ref"').replace(
+    '[start]', '[[input]]\nname = "other"\nlabel = "Other job"\ntype = "reference"\ntarget = ["Job"]\n'
+              'of_record = false\n\n[start]', 1)
+GONE = "Job/000000000000"
+
+
+def test_starting_a_run_on_a_record_out_of_reach_is_refused_as_a_read_is_and_a_missing_id_is_refused_the_same(hub):
+    """Engine.start: a starter outside the scope cannot open work on a record in it, and the call does not say whether
+    the record exists. Automation is exempt."""
+    w = _world(hub)
+    liam, kim, amara = M(hub, "dr-liam"), M(hub, "kim"), M(hub, "dr-amara")
+    runs, items = hub.db.runs.count({}), hub.db.items.count({})
+    with pytest.raises(Denied) as read:
+        hub.read_record(liam, w["b"])
+    with pytest.raises(Denied) as out:
+        hub.engine.start(liam, "job-flow", record=w["b"])
+    with pytest.raises(Denied) as gone:
+        hub.engine.start(liam, "job-flow", record=GONE)
+    assert "not a member of this team" in str(out.value)
+    assert str(out.value).replace("start work on", "open") == str(read.value)
+    assert str(gone.value).replace(GONE, "X") == str(out.value) and "no Job" not in str(gone.value)
+    assert (hub.db.runs.count({}), hub.db.items.count({})) == (runs, items)  # no run, no work item
+    assert hub.engine.start(kim, "job-flow", record=w["b"])["workflow_id"] == "job-flow"  # a member
+    assert hub.engine.start(amara, "job-flow", record=w["a"])["workflow_id"] == "job-flow"  # the override role
+    robot = {"id": "workflow:x", "kind": "automation", "name": "x", "status": "active"}
+    assert hub.engine.start(robot, "job-flow", record=w["b"], via_automation=True)["workflow_id"] == "job-flow"
+    with pytest.raises(Denied):  # an event about it is refused before it is taken
+        hub.engine.emit(liam, "record.created:Job", record=w["b"], data={})
+    assert not hub.db.events.find({"action": "event.received", "subject": w["b"]})
+
+
+def test_a_run_started_over_the_api_on_a_record_out_of_reach_is_a_403_and_a_missing_id_is_the_same(hub, server):
+    w = _world(hub)
+    tk = token(hub, "dr-liam")
+    code, out = call(server, "POST", "/api/runs", tk, body={"workflow": "job-flow", "record": w["b"]})
+    code2, gone = call(server, "POST", "/api/runs", tk, body={"workflow": "job-flow", "record": GONE})
+    assert code == code2 == 403 and "Paint the shed" not in out
+    assert gone.replace(GONE, w["b"]) == out
+    assert call(server, "POST", "/api/runs", token(hub, "kim"), body={"workflow": "job-flow", "record": w["b"]})[0] == 200
+    code, _ = call(server, "POST", "/api/events", tk, body={"type": "record.created:Job", "record": w["b"]})
+    assert code == 403
+
+
+def test_a_reference_on_the_start_form_out_of_reach_is_answered_as_one_that_is_not_there(hub):
+    """_check_references: the same words for a record out of reach and a missing one; one in reach is taken."""
+    w = _world(hub)
+    _flow(hub, REFFLOW)
+    liam, amara = M(hub, "dr-liam"), M(hub, "dr-amara")
+    said = {}
+    for name, ref in (("kept", w["b"]), ("missing", GONE)):
+        with pytest.raises(Invalid) as exc:
+            hub.engine.start(liam, "job-ref", record=w["a"], inputs={"other": ref})
+        said[name] = exc.value.problems
+    assert said["kept"] == [f"Other job: there is no {w['b']}"]
+    assert [p.replace(GONE, w["b"]) for p in said["missing"]] == said["kept"]
+    assert "Paint the shed" not in str(said)
+    mine = hub.create_record(amara, "Job", {"title": "Mine too", "team": {"reference": w["alpha"]}})
+    assert hub.engine.start(liam, "job-ref", record=w["a"], inputs={"other": f"Job/{mine['id']}"})["id"]
+    assert hub.engine.start(amara, "job-ref", record=w["a"], inputs={"other": w["b"]})["id"]  # the override role
+
+
+def _linked_world(hub):
+    w = _world(hub)
+    _in_force(hub, LINKED)
+    amara, liam = M(hub, "dr-amara"), M(hub, "dr-liam")
+    mine = hub.create_record(amara, "Job", {"title": "Mine too", "team": {"reference": w["alpha"]}})
+    w["c"] = f"Job/{mine['id']}"
+    return w, liam, amara
+
+
+def test_link_and_unlink_need_reach_to_both_ends_and_a_missing_end_is_refused_the_same(hub):
+    """Hub._hand_link: no link from or to a record out of reach, none to a guessed id, and an unlink says nothing of
+    what is linked."""
+    w, liam, amara = _linked_world(hub)
+    hub.link(amara, w["b"], "relates", w["a"])  # a link made across the two, by one who reaches both
+    said = []
+    for call_ in (lambda: hub.link(liam, w["b"], "relates", w["c"]),      # from an end out of reach
+                  lambda: hub.link(liam, w["c"], "relates", w["b"]),      # to an end out of reach
+                  lambda: hub.link(liam, w["c"], "relates", GONE),        # to an id nothing has
+                  lambda: hub.unlink(liam, w["b"], "relates", w["a"]),    # unlink: from out of reach
+                  lambda: hub.unlink(liam, w["a"], "relates", w["b"]),    # unlink: to out of reach
+                  lambda: hub.unlink(liam, w["a"], "relates", GONE)):
+        with pytest.raises(Denied) as exc:
+            call_()
+        said.append(str(exc.value))
+    assert all("not a member of this team" in s and "linked" not in s.replace("link ", "") for s in said), said
+    assert hub.db.links.find_one({"_id": f"{w['b']}|relates|{w['a']}"})  # nothing was unlinked
+    assert not hub.db.links.find_one({"_id": f"{w['c']}|relates|{w['b']}"})  # nothing was linked
+    # in reach, both ways, as before
+    assert hub.link(liam, w["a"], "relates", w["c"])["changed"] is True
+    assert hub.unlink(liam, w["a"], "relates", w["c"])["changed"] is True
+    with pytest.raises(NotFound):
+        hub.unlink(liam, w["a"], "relates", w["c"])
+    assert hub.link(amara, w["b"], "relates", w["c"])["changed"] is True  # the override role reaches both
+
+
+def test_the_web_and_api_routes_for_a_link_refuse_a_record_out_of_reach(hub, server):
+    w, liam, amara = _linked_world(hub)
+    tk = token(hub, "dr-liam")
+    ref = w["c"]
+    for body in ({"rel": "relates", "to": w["b"]}, {"rel": "relates", "to": GONE}):
+        code, out = call(server, "POST", f"/api/records/{ref}/link", tk, body=body)
+        assert code == 403 and "Paint the shed" not in out, (code, out)
+        code, _ = call(server, "POST", f"/api/records/{ref}/unlink", tk, body=body)
+        assert code == 403
+    code, _ = call(server, "POST", f"/api/records/{w['b']}/link", tk, body={"rel": "relates", "to": ref})
+    assert code == 403
+    code, _ = call(server, "POST", f"/records/{ref}/link", tk, form={"rel": "relates", "to": w["b"]})
+    assert code in (401, 403)
+    assert call(server, "POST", f"/api/records/{ref}/link", tk, body={"rel": "relates", "to": w["a"]})[0] == 200
+
+
+def test_the_title_endpoint_checks_reach_before_it_compares_the_title(hub, server):
+    """api_record_title: a non-member gets the same refusal for the exact title and for another, so titles cannot be
+    guessed one at a time; a member's save still works, and an unchanged title writes nothing."""
+    w = _world(hub)
+    jid = w["b"].split("/")[1]
+    liam, kim = token(hub, "dr-liam"), token(hub, "kim")
+    got = [call(server, "POST", f"/api/records/Job/{jid}/title", liam, body={"title": t})
+           for t in ("Paint the shed", "Paint the barn")]
+    assert got[0][0] == got[1][0] == 403 and got[0][1] == got[1][1]
+    assert hub.records.read("Job", jid)["title"] == "Paint the shed"
+    code, _ = call(server, "POST", f"/api/records/Job/{jid}/title", kim, body={"title": "Paint the barn"})
+    assert code == 200 and hub.records.read("Job", jid)["title"] == "Paint the barn"
+    versions = hub.db.events.count({"action": "record.updated", "subject": w["b"]})
+    assert call(server, "POST", f"/api/records/Job/{jid}/title", kim, body={"title": "Paint the barn"})[0] == 200
+    assert hub.db.events.count({"action": "record.updated", "subject": w["b"]}) == versions
