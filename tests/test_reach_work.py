@@ -375,27 +375,34 @@ def test_a_directive_and_reach_both_apply_and_neither_opens_the_other(hub):
     amara, liam, kim, rana = M(hub, "dr-amara"), M(hub, "dr-liam"), M(hub, "kim"), M(hub, "rana")
     ellen = max((f"Patient/{p['id']}" for p in hub.records.search("Patient")),
                 key=lambda ref: len(hub.records.search(subject=ref, limit=None)))
-    job = hub.create_record(amara, "Job", {"title": "Visit Ellen", "team": {"reference": w["alpha"]},
-                                           "patient": {"reference": ellen}})
-    ref = f"Job/{job['id']}"
+    both = hub.create_record(amara, "Team", {"name": "Delta", "private": True, "members": ["dr-liam", "kim"]})
+    here = hub.create_record(amara, "Job", {"title": "Visit Ellen", "team": {"reference": f"Team/{both['id']}"},
+                                            "patient": {"reference": ellen}})
+    there = hub.create_record(amara, "Job", {"title": "Call Ellen", "team": {"reference": w["beta"]},
+                                             "patient": {"reference": ellen}})
+    ref, away = f"Job/{here['id']}", f"Job/{there['id']}"
     hub.create_record(rana, "Consent", {"patient": {"reference": ellen}, "status": "active", "received": "2026-11-01",
-                                        "request": "Keep my file from everyone but those named.",
-                                        "withhold_classes": ["clinical"], "allow_members": ["dr-liam", "kim"]})
-    # in the team and allowed by the directive: read; allowed but not in the team: reach keeps it; in reach
-    # (override) but not allowed: the directive keeps it
+                                        "request": "Keep my file from everyone but my physician.",
+                                        "withhold_classes": ["clinical"],
+                                        "allow_members": [{"reference": "Practitioner/dr-liam"}]})
+    # in the team and allowed by the directive: read
     assert not hub.kept_from(liam, ref, reaching=True)
-    assert hub.kept_from(kim, ref, reaching=True) and hub.reach(kim).keeps_from(ref)
-    assert hub.kept_from(amara, ref, reaching=True) and not hub.reach(amara).keeps_from(ref)
     assert hub.read_record(liam, ref)["title"] == "Visit Ellen"
+    # in the team (kim) or in reach by the override role (amara) but not allowed: the directive keeps it
+    for who in (kim, amara):
+        assert hub.kept_from(who, ref, reaching=True) and not hub.reach(who).keeps_from(ref)
+        assert (visibility.withheld(hub.read_record(who, ref)) or {}).get("whole")
+    # allowed by the directive but not in the team: reach keeps it
+    assert hub.kept_from(liam, away, reaching=True) and hub.reach(liam).keeps_from(away)
     with pytest.raises(Denied):
-        hub.read_record(kim, ref)
-    assert (visibility.withheld(hub.read_record(amara, ref)) or {}).get("whole")
+        hub.read_record(liam, away)
     # the work says which keeps each one from it
     _, item = _item(hub, rana, ref)
-    kim_item = hub.engine.item(item["id"])
-    assert hub.engine.eligibility(kim, kim_item) == (False, "you are not a member of this team")
-    assert "withheld from you at the patient's request" in hub.engine.eligibility(amara, kim_item)[1]
-    assert hub.engine.eligibility(liam, kim_item) == (True, "")
+    item = hub.engine.item(item["id"])
+    assert hub.engine.eligibility(liam, item) == (True, "")
+    assert "withheld from you at the patient's request" in hub.engine.eligibility(kim, item)[1]
+    _, other = _item(hub, rana, away)
+    assert hub.engine.eligibility(liam, hub.engine.item(other["id"])) == (False, "you are not a member of this team")
 
 
 def test_the_mention_picker_offers_only_people_in_reach(hub):
