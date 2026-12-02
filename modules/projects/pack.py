@@ -8,6 +8,7 @@ different workflows, issues at each state, releases)."""
 import re
 
 from nova import schema
+from nova.fields import FOR_A_PERSON  # a check's problem that is a person's to see to, not the model's
 from nova.expr import shift_date
 
 
@@ -397,8 +398,33 @@ def guard_sprint_summary(values, ctx):
     return problems
 
 
+CHANGED = re.compile(r"\b(updated|changed|fixed|deployed|published|sent|installed|modified|replaced|corrected|applied|"
+                     r"edited|deleted|removed|uploaded|emailed|renamed|migrated|released)\b", re.I)
+
+
+def guard_work(values, ctx):
+    """An agent can only write, so it finishes an issue only with what it wrote (the deliverable): one that reports work
+    and carries none, or only the note again, did nothing Nova can see, and goes to a person (``FOR_A_PERSON``: asked
+    again, a small model would only word the claim differently). Stopping progress and closing as won't do are a
+    person's. A note that says something was changed is asked again, once. A person's answer is not checked."""
+    if (ctx.get("by") or {}).get("kind") != "agent":
+        return []
+    if values.get("outcome") != "finished":
+        return [f"{FOR_A_PERSON}stopping progress and closing an issue as won't do are a person's, not an agent's"]
+    note = str(values.get("note") or "")
+    made = str(values.get("deliverable") or "").strip()
+    if not made or made.lower() == note.strip().lower():
+        return [f"{FOR_A_PERSON}it reports the work finished but has nothing to show for it in Nova: an agent can only "
+                f"write, so a change made anywhere else is not done until a person makes it"]
+    if m := CHANGED.search(note):  # it wrote something, and says it also changed something it cannot reach: said again
+        return [f"the note reports a change ({m.group(0)}), but you can only write: say in it what you wrote (the "
+                f"deliverable), not a change to anything outside Nova"]
+    return []
+
+
 GUARDS = {"projects-triage": guard_triage, "projects-breakdown": guard_breakdown,
-          "projects-release-notes": guard_release_notes, "projects-sprint-summary": guard_sprint_summary}
+          "projects-release-notes": guard_release_notes, "projects-sprint-summary": guard_sprint_summary,
+          "projects-work": guard_work}
 
 
 # ------------------------------------------------------------------------------------------------------ stand-ins
@@ -465,7 +491,8 @@ def standin_work(ctx):
         return {"answer": {}, "escalate": True, "reason": "there is no issue to work"}
     if any(w in f"{rec.get('title')} {rec.get('description') or ''}".lower() for w in ("decide", "call ", "visit")):
         return {"answer": {}, "escalate": True, "reason": "it needs a person's decision or a conversation"}
-    return {"answer": {"outcome": "finished", "note": f"Worked on “{rec.get('title')}” and finished it."},
+    return {"answer": {"outcome": "finished", "note": f"Worked on “{rec.get('title')}” and finished it.",
+                       "deliverable": f"Notes on “{rec.get('title')}”: what the issue asks for, written out."},
             "reason": "did what the issue asks"}
 
 

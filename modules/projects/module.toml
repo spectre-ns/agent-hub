@@ -41,6 +41,8 @@
 #  show on cards, trees, lists and pickers; a move keeps no component, release or parent of the old project; boards name
 #  their lanes and fit the page; lists filter by a project's name or key; the burndown has a guide and back-dated demo
 #  history; dialogs confirm in the step's own words; triage, breakdown and release notes are checked and grouped by Nova.
+# 7: An agent that is an issue's assignee can only write: it finishes the work only with what it wrote (its deliverable,
+#  kept on the issue), and work that needs a change outside Nova goes back to a person with the reason.
 [module]
 requires_core = "1.3"
 id = "projects"
@@ -48,6 +50,9 @@ name = "Projects"
 version = "8"
 changes = """A sprint's summary is composed by Nova: what was done, dropped (Won't do) and carried over, each issue by key and
 title, from the issues' own states, with the agent's two or three sentences on how the sprint went above them.
+
+An agent that does an issue's work finishes it only with what it wrote, kept on the issue; work that needs a change
+outside Nova goes back to the project lead.
 
 Calmer to use: a reference is held the same way whoever writes it, an issue's status shows apart from the helper work
 about it, keys show on cards, trees, lists and pickers, boards name their lanes, lists filter by project name, release
