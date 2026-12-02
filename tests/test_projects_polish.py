@@ -228,3 +228,106 @@ def test_a_card_and_a_row_that_can_be_dragged_draw_a_grip_in_the_browser():
     for k in ("a", "r"):
         assert got[k]["content"] == '""' and got[k]["width"] == "10px" and got[k]["image"] == "radial-gradient", got
     assert got["b"]["content"] in ("none", "normal"), got
+
+
+# ------------------------------------------------------------------------------------- round 5: the backlog's drag
+def _backlog(firm, web, proj, tok):
+    """The project's backlog page as it is drawn, and the places its rows offer (``data-place``, by the title
+    each row shows)."""
+    code, page = call(web, "GET", f"/records/{proj}?tab=view-projects-backlog", tok)
+    assert code == 200, page
+    rows = {}
+    for m in re.finditer(r'<li data-place="([^"]+)" data-version="([^"]*)"[^>]*class="rank-row"[^>]*>(.*?)</li>', page, re.S):
+        rows[re.sub(r"<[^>]+>", "", m.group(3)).split()[1]] = (m.group(1), m.group(2))
+    return page, rows
+
+
+def _kinds_backlog(firm):
+    lee = firm.member("lee")
+    proj = project(firm, lee, "WEB")
+    one = sprint(firm, lee, proj, "Sprint 1")
+    a = issue(firm, lee, proj, "Alpha", kind="Story")
+    b = issue(firm, lee, proj, "Beta", kind="Bug")
+    c = issue(firm, lee, proj, "Gamma", kind="Story")
+    return lee, proj, one, a, b, c
+
+
+def test_a_row_of_the_backlog_is_placed_by_the_record_it_is_not_the_family_its_list_is_of(firm, web):
+    """Stories and bugs sit in a list of Issue (the family): each row's place names its own type, and the drop the
+    page makes with that value, to the real route, places it (and sets its sprint when dropped in a section)."""
+    lee, proj, one, a, b, c = _kinds_backlog(firm)
+    tok = token(firm, "lee")
+    page, rows = _backlog(firm, web, proj, tok)
+    assert {k: v[0] for k, v in rows.items()} == {"Alpha": a, "Beta": b, "Gamma": c}, rows
+    assert "data-place=\"Issue/" not in page
+    titles = lambda: [r["title"] for r in sorted(firm.search_records(lee, "Issue", limit=None), key=lambda r: r["rank"])]  # noqa: E731
+    # Gamma dropped above Alpha (a story above a story, with a bug below them): the page's own values
+    place, ver = rows["Gamma"]
+    code, got = call(web, "POST", f"/records/{place}/place", tok,
+                     form={"before": rows["Alpha"][0], "rank": "rank", "_version": ver, "_back": f"/records/{proj}"})
+    assert code == 303, got
+    assert titles() == ["Gamma", "Alpha", "Beta"]
+    # a story dropped below a bug: its neighbour is another kind of issue, and it still is a place beside it
+    page, rows = _backlog(firm, web, proj, tok)
+    place, ver = rows["Gamma"]
+    code, got = call(web, "POST", f"/records/{place}/place", tok,
+                     form={"after": rows["Beta"][0], "rank": "rank", "_version": ver, "_back": f"/records/{proj}"})
+    assert code == 303, got
+    assert titles() == ["Alpha", "Beta", "Gamma"]
+    # a bug dropped in the sprint's section: its place and its sprint in one write
+    page, rows = _backlog(firm, web, proj, tok)
+    place, ver = rows["Beta"]
+    code, got = call(web, "POST", f"/records/{place}/place", tok,
+                     form={"sections": "sprint", "section": one, "rank": "rank", "_version": ver,
+                           "view": "projects-backlog", "widget": "1", "of": proj, "_back": f"/records/{proj}"})
+    assert code == 303, got
+    assert schema.ref_of(firm.read_record(lee, b)["sprint"]) == one
+
+
+def test_a_place_addressed_to_the_family_is_the_place_of_the_record_it_names(firm, web):
+    """As the page of a record named by the type above it opens the record, a drop addressed to ``Issue/<id>`` places
+    the story or bug of that id."""
+    lee, proj, one, a, b, c = _kinds_backlog(firm)
+    tok = token(firm, "lee")
+    code, got = call(web, "POST", f"/records/Issue/{c.split('/')[1]}/place", tok,
+                     form={"before": a, "rank": "rank", "_back": f"/records/{proj}"})
+    assert code == 303, got
+    assert [r["title"] for r in sorted(firm.search_records(lee, "Issue", limit=None), key=lambda r: r["rank"])] == [
+        "Gamma", "Alpha", "Beta"]
+    code, got = call(web, "POST", "/records/Issue/nosuchid/place", tok, form={"before": a})
+    assert code in (404, 422) and "nosuchid" in got
+
+
+def test_a_story_and_a_bug_dragged_in_the_backlog_in_the_browser_are_placed_by_the_real_route(firm, web):
+    """Run in headless Chrome (NOVA_TEST_CHROME_LIBS=<dir>): the projects module's own backlog page, drawn by the
+    server, with the real script; a story dragged above a bug and a bug dragged into a sprint post to the record's own
+    type, and the real route writes what the drop asks."""
+    from test_drag_in_browser import _form, _in_chrome
+    lee, proj, one, a, b, c = _kinds_backlog(firm)
+    tok = token(firm, "lee")
+    code, page = call(web, "GET", f"/records/{proj}?tab=view-projects-backlog", tok)
+    assert code == 200
+    ranked = re.search(r"<div class='ranked'.*?</section></div>(?=</div>)", page, re.S)
+    assert ranked, "the backlog draws no list in manual order"
+    got = _in_chrome(ranked.group(0), f"""
+    const row = (ref) => document.querySelector('[data-place="' + ref + '"]');
+    const gamma = row("{c}"), beta = row("{b}"), sec = document.querySelector('[data-section="{one}"]');
+    // Gamma (a story, last) dropped on the upper half of Beta (a bug): between the top of the list and Beta
+    drag(gamma, beta, rect(beta).top + 2, () => {{
+      out.first = posted.length;
+      // and Beta, a bug, dropped on Sprint 1's empty section
+      drag(beta, sec, rect(sec).top + 1, say);
+    }});
+    """)
+    assert len(got["posted"]) == 2 and got["first"] == 1, got
+    for post in got["posted"]:
+        assert re.fullmatch(r"/records/(Story|Bug)/[0-9a-f]+/place", post["url"]), post["url"]
+    mine, theirs = (_form(p) for p in got["posted"])
+    assert got["posted"][0]["url"] == f"/records/{c}/place" and mine["before"] == b
+    assert got["posted"][1]["url"] == f"/records/{b}/place" and theirs["section"] == one
+    titles = lambda: [r["title"] for r in sorted(firm.search_records(lee, "Issue", limit=None), key=lambda r: r["rank"])]  # noqa: E731
+    for post, asked in zip(got["posted"], (mine, theirs)):
+        code, text = call(web, "POST", post["url"], tok, form={**asked, "_back": f"/records/{proj}"})
+        assert code == 303, text
+    assert titles() == ["Alpha", "Gamma", "Beta"]
+    assert schema.ref_of(firm.read_record(lee, b)["sprint"]) == one

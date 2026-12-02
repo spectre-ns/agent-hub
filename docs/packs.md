@@ -822,6 +822,10 @@ column, to a place, or presses Alt with the up or down arrow on it. The drag pos
 `_version`), which gives it a rank halfway between theirs, so only the dragged record changes, in one version that its
 History folds and words as "Placed". It is refused, in words, to someone who may not edit the type, for a type with no
 rank field, for neighbours that are no longer in that order, and when the version drawn is no longer the record's.
+A list of a type with kinds under it (the backlog of `Issue`: stories, bugs) holds records of those kinds, and each row
+is placed by its own type (`/records/Story/<id>/place`); a record named by the type above its own (`/records/Issue/<id>/place`)
+is placed as the record of that id, as its page opens it. A record is placed beside any record whose type keeps its place
+in the same field, and a new record comes last among all of them.
 
 `sections = "<field>"` (with `order = "rank"`, on a list) splits the list by a reference field: a section for each
 record the field may point at that the reader may read (one in a final state only while it has rows), then a last
