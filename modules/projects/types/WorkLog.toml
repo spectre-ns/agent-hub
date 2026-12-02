@@ -34,12 +34,14 @@ name = "on"
 label = "Day"
 type = "date"
 required = true
+default = "today"
 
 [[field]]
 name = "who"
 label = "Who"
 type = "member"
 required = true
+default = "me"
 help = "who did the work"
 
 [[field]]

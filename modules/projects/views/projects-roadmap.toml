@@ -12,7 +12,7 @@ start = "starts"
 end = "due"
 group_by = "project"
 where = "record.status != 'wont-do'"
-grid = { x = 0, y = 0, w = 12, h = 6 }
+grid = { x = 0, y = 0, w = 12, h = 1 }
 
 [[widget]]
 kind = "timeline"
@@ -21,7 +21,7 @@ type = "Sprint"
 start = "starts"
 end = "ends"
 group_by = "project"
-grid = { x = 0, y = 6, w = 12, h = 5 }
+grid = { x = 0, y = 1, w = 12, h = 1 }
 
 [[widget]]
 kind = "timeline"
@@ -31,4 +31,4 @@ start = "on"
 end = "on"
 group_by = "project"
 where = "record.status != 'archived'"
-grid = { x = 0, y = 11, w = 12, h = 5 }
+grid = { x = 0, y = 2, w = 12, h = 1 }

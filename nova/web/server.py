@@ -423,11 +423,13 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return self.record_href(found["ref"]) if "ref" in found else f"/items/{found['item']}"
 
     def page_key(self, req, key):
-        """A key's own address (/T1-12): the record or the work it names, for whoever may see it."""
+        """A key's own address (/T1-12): the record or the work it names, for whoever may see it. What follows the
+        address (/T1-12?tab=history, ?edit=1) goes with it to the page."""
         found = self.hub.find_key(req["me"], key)
         if not found:
             raise NotFound(f"nothing you may open has the key {key.upper()}")
-        raise Redirect(self._key_href(found))
+        more = urllib.parse.urlencode(req["query"])
+        raise Redirect(self._key_href(found) + (f"?{more}" if more else ""))
 
     def api_key(self, req, key):
         """``GET /api/keys/T1-12``: what the key names (``ref`` or ``item``), and its page."""
@@ -2151,7 +2153,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                          f'{self._context(asked, wf, me)}</div></div>')
         rest = {k: v for k, v in ctx["context"].items() if k not in asked}
         if st.get("instructions"):
-            parts.append(f'<div class="section"><h2>Description</h2><div class="card">{e(st["instructions"])}</div></div>')
+            parts.append(f'<div class="section"><h2>About this step</h2><div class="card">{e(st["instructions"])}</div></div>')
         if st.get("needs") or st.get("needs_for"):  # requires_links: what to link first, on the record's page
             rec_url = self.record_href(run["record"]) + "#links"
             said = [f'Before this is done, the record needs: {e("; ".join(st["needs"]))}.'] if st.get("needs") else []

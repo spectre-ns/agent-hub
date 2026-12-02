@@ -529,6 +529,30 @@ approval stays on this version through to complete; a line's part, quantity or p
 approval on an earlier version, as before. A column a person writes is not a note ("note is for a field only a
 workflow writes").
 
+### A field that starts a new record's form
+
+A date or member field may say what a new record's form starts it with:
+
+```toml
+[[field]]
+name = "on"
+type = "date"
+default = "today"         # the practice's today
+
+[[field]]
+name = "who"
+type = "member"
+default = "me"            # whoever is making the record, when a person
+```
+
+It is the form only: a record made another way (the API, a workflow, an agent) takes what it is given, an edit shows what
+the record holds, and a form shown again after a refusal keeps what was typed. A value in the address (`?who=lee`) wins.
+Anything else, or a field of another type, is refused: "default is for a date field (default = "today") or a member field
+(default = "me", ...)".
+
+A list of a type's records shows no column for the field its title is wholly made of (`title = "{name}"`: the title column
+shows it), and, for a type keyed from another record (`key = { from = "client.code" }`), names that record first.
+
 ### A reference that shares a scope
 
 A reference field may say that the record it names has the same value of another field as this record:

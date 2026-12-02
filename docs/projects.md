@@ -74,6 +74,8 @@ names it is done or won't do first". A released release is locked; it can then b
 
 ## Work logs and the due sweep
 
+- **The work log's form** starts on today and on whoever is logging (`default = "today"` and `default = "me"` on its
+  Day and Who); a new issue's Reporter starts on whoever is raising it, so the issue has a follower from the start.
 - **A work log adds its hours to its issue** (`projects-log-hours`: making a log increments the issue's Logged by its
   hours, exact to the hundredth). It does so for a log, and an issue, made on a form as for one the demo made: a
   reference is held as `{reference}` whoever writes it (its types say `object_references`; docs/packs.md, "How a reference is held"), which is what the
@@ -136,6 +138,8 @@ An issue's **place** (Place, not shown on its form) is kept by dragging. A new i
 - **Following.** The reporter and the assignee of an issue follow it without asking (`followers = ["reporter",
   "assignee"]`), and anyone may follow or stop following it. A move, a comment or a change by someone else tells each
   follower once ("WEB-12: 3 changes", never what changed); nobody is told of their own change; an agent never follows.
+  An issue's page lists its followers by name beside its signatures. A sprint that carried an issue to another is listed
+  under "Linked here" as "Sprints, carried over" (no New sprint: the list is the workflow's).
 - **Quick filters** on a project's board and a sprint's board: Mine, Unassigned, Bugs and Overdue, chips switched on
   and off and combined with AND.
 - **List filters** on Stories, Bugs, Tasks and the rest: `f.project=` takes a project as a person says it, by its name
@@ -143,7 +147,8 @@ An issue's **place** (Place, not shown on its form) is kept by dragging. A new i
   (PRJ-1)`, the filter form picks from the projects, and a name that no project has, or that two have, is said in
   words, never ignored. A filter saved on Bugs is offered on Bugs only: a saved filter belongs to the list it was saved on.
 - **The roadmap** (`projects-roadmap`, in the sidebar): epics (from their start date to their due date), sprints and
-  releases (on the day they are planned for), a band for each project, with a line for today. It only shows.
+  releases (on the day they are planned for), a band for each project, with a line for today (above the axis, which keeps its last label inside the drawing). It only shows. A chart, a
+  timeline or a table in a view says one row high and grows to what it draws, so its card has no empty block under it.
 
 ## Agents
 

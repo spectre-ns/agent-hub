@@ -229,7 +229,7 @@ def test_a_physician_edits_and_signs_with_forms(hub, server):
     sign = item_for(hub, run, "sign")
     code, html = page("GET", f"/items/{sign}")
     # the decision leads the step's page: a button per outcome, each opening its own dialog
-    assert html.index('class="section rw-decide"') < html.index("<h2>Description</h2>") if "<h2>Description</h2>" in html \
+    assert html.index('class="section rw-decide"') < html.index("<h2>About this step</h2>") if "<h2>About this step</h2>" in html \
         else 'class="section rw-decide"' in html
     assert f'href="/items/{sign}/decide?outcome=sign' in html and 'type="radio"' not in html
     code, html = page("GET", f"/items/{sign}/decide?outcome=sign")
@@ -659,7 +659,7 @@ def test_an_urgent_item_shows_the_patients_words_first_with_who_and_how_to_reach
     iid = item_for(hub, run, "urgent")
     page = app.page_item({"me": M(hub, "noor"), "query": {}, "path": f"/items/{iid}"}, iid)
     assert "The patient&#x27;s message" in page and "input.question" not in page
-    assert page.index("Crushing chest pain") < page.index("<h2>Description</h2>")
+    assert page.index("Crushing chest pain") < page.index("<h2>About this step</h2>")
     assert hub.title(pat).split(",")[0] in page  # the name, not only the id
     phone = hub.pack.facts(pat)["contact"]
     assert phone and e_(phone) in page
