@@ -521,3 +521,33 @@ def test_a_list_of_work_reads_each_scope_once_not_once_per_item(hub, monkeypatch
     for i in items:
         hub.engine.eligibility(liam, i)
     assert len(reads) >= len(items), reads
+
+
+def test_emergency_access_to_a_record_out_of_reach_is_refused_and_its_notice_names_it_only_to_a_reviewer_in_reach(hub):
+    """Opening a record with emergency access is not a way past a scope (it opens a directive, never reach): a
+    physician who is not on the team is refused. The notice a reviewer gets names the record, by title and address,
+    only when the reviewer reaches it: the privacy officer is on no team and has no implicit reach, so for a job on a
+    team she is not on she is told only that a record she is not a member of was opened, and by whom."""
+    w = _world(hub)
+    amara, noor, rana, liam = M(hub, "dr-amara"), M(hub, "noor"), M(hub, "rana"), M(hub, "dr-liam")
+    ellen = max((f"Patient/{p['id']}" for p in hub.records.search("Patient")),
+                key=lambda ref: len(hub.records.search(subject=ref, limit=None)))
+    hub.create_record(rana, "Consent", {"patient": {"reference": ellen}, "status": "active", "received": "2026-11-01",
+                                        "request": "Keep my file from everyone.", "withhold_classes": ["clinical"]})
+    job = hub.create_record(amara, "Job", {"title": "Visit Ellen secretly", "team": {"reference": w["beta"]},
+                                           "patient": {"reference": ellen}})
+    ref = f"Job/{job['id']}"
+    with pytest.raises(Denied):  # a physician (who may break the glass) on the other team: not past a scope
+        hub.break_glass(liam, ref, "Collapsed in the waiting room; need the file now")
+    assert not [i for i in hub.db.items.find({"kind": "notice"}) if "used emergency access" in i["title"]]  # nothing was opened
+    got = hub.break_glass(noor, ref, "Collapsed in the waiting room; need the file now")  # the nurse holds override
+    assert hub.reach(rana).keeps_from(ref) and "rana" in got["told"]
+    mine = hub.db.items.find_one({"run_id": got["run"], "assignee": "rana", "kind": "notice"})
+    assert "secretly" not in str(mine) and ref not in str(mine) and "Job/" not in str(mine)
+    assert "a record you are not a member of" in mine["output"]["summary"] and "record" not in mine["output"]
+    assert mine["output"]["reason"].startswith("Collapsed")  # the review itself is whole
+    # a reviewer who reaches it is told as before (the nurse is not a reviewer here: the privacy officer joins the team)
+    hub.update_record(amara, w["beta"], {"members": ["kim", "rana"]})
+    got = hub.break_glass(noor, ref, "Collapsed in the waiting room; need the file now again")
+    seen = hub.db.items.find_one({"run_id": got["run"], "assignee": "rana", "kind": "notice"})
+    assert "a record you are not a member of" not in seen["output"]["summary"] and seen["output"]["record"] == ref

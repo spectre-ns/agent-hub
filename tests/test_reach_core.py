@@ -562,3 +562,218 @@ def test_a_clash_on_a_unique_value_names_the_other_record_only_to_who_reaches_it
     with pytest.raises(Invalid) as e:  # the hub's own automation is not limited
         hub.create_record(AUTOMATION, "Ticket", {"code": "T-1", "client": {"reference": refs["bolt"]}})
     assert "(T-1: Hush money)" in e.value.problems[0]
+
+
+# ------------------------------------------------------------------------------ write checks name no record out of reach
+SQUAD = """id = "Squad"
+label = "Squad"
+data_class = "clinical"
+title = "{name}"
+[members]
+field = "people"
+restricted = "private"
+[[field]]
+name = "name"
+required = true
+[[field]]
+name = "code"
+label = "Code"
+required = true
+key_code = true
+[[field]]
+name = "people"
+type = "member"
+list = true
+[[field]]
+name = "private"
+type = "boolean"
+"""
+
+
+def _squads(hub):
+    """Squad Alfa (code ALFA, private; Amara), Bravo (BETA, private; Liam), Open (OPEN, not private; Liam)."""
+    _in_force(hub, SQUAD)
+    amara, liam = M(hub, "dr-amara"), M(hub, "dr-liam")
+    return (amara, liam,
+            hub.create_record(amara, "Squad", {"name": "Alfa", "code": "ALFA", "people": ["dr-amara"], "private": True}),
+            hub.create_record(liam, "Squad", {"name": "Bravo", "code": "BETA", "people": ["dr-liam"], "private": True}),
+            hub.create_record(liam, "Squad", {"name": "Open", "code": "OPEN", "people": ["dr-liam"], "private": False}))
+
+
+def test_a_key_code_held_by_a_scope_out_of_reach_is_only_said_to_be_taken(hub):
+    """A code another scope holds, which the writer is not in, is refused as taken: no title of that scope, no key
+    wording. A code a scope they reach (or an open one) holds is named as before, and automation is told it too."""
+    amara, liam, alfa, bravo, _ = _squads(hub)
+    ref = f"Squad/{alfa['id']}"
+    for change in (lambda: hub.update_record(amara, ref, {"code": "BETA"}),
+                   lambda: hub.create_record(amara, "Squad", {"name": "New", "code": "BETA", "people": ["dr-amara"]})):
+        with pytest.raises(Invalid) as e:
+            change()
+        assert e.value.problems == ["Code: BETA is already taken"], e.value.problems
+        assert "Bravo" not in json.dumps(e.value.problems)
+    with pytest.raises(Invalid) as e:  # an open scope is reached by every reader: named
+        hub.update_record(amara, ref, {"code": "OPEN"})
+    assert e.value.problems == ["Code: the squad Open already has the code OPEN"], e.value.problems
+    with pytest.raises(Invalid) as e:  # the hub's own automation is not limited
+        hub.update_record(AUTOMATION, ref, {"code": "BETA"})
+    assert e.value.problems == ["Code: the squad Bravo already has the code BETA"], e.value.problems
+
+
+def test_a_code_that_began_keys_and_is_held_by_nothing_is_not_said_to_start_keys_to_a_member(hub):
+    """"already starts the keys of other records (ZED-1...)" says that records are keyed so: a person is told only that
+    the code is taken; automation keeps the wording."""
+    amara, _, alfa, _, _ = _squads(hub)
+    ref = f"Squad/{alfa['id']}"
+    hub.db.counters.find_one_and_update({"_id": "key:ZED"}, {"$setOnInsert": {"n": 3}}, upsert=True)
+    with pytest.raises(Invalid) as e:
+        hub.update_record(amara, ref, {"code": "ZED"})
+    assert e.value.problems == ["Code: ZED is already taken; choose another"], e.value.problems
+    with pytest.raises(Invalid) as e:
+        hub.update_record(AUTOMATION, ref, {"code": "ZED"})
+    assert e.value.problems == ["Code: ZED already starts the keys of other records (ZED-1...); choose another"]
+
+
+def test_a_claim_on_a_code_a_scope_out_of_reach_holds_says_only_that_it_is_taken(hub):
+    """The claim itself (the guard when two writes race, ``_claim_code``) refuses as the check does."""
+    amara, _, alfa, bravo, _ = _squads(hub)
+    rt = hub.record_type("Squad")
+    mine = f"Squad/{alfa['id']}"
+    with pytest.raises(Invalid) as e, hub.db:
+        hub._claim_code(rt, rt.code_field, "BETA", mine, refuse=True, member=amara)
+    assert e.value.problems == ["Code: BETA is already taken"], e.value.problems
+    with pytest.raises(Invalid) as e, hub.db:
+        hub._claim_code(rt, rt.code_field, "BETA", mine, refuse=True, member=AUTOMATION)
+    assert e.value.problems == ["Code: the squad Bravo already has the code BETA"], e.value.problems
+
+
+CRATE = """id = "Crate"
+label = "Crate"
+data_class = "clinical"
+title = "{name}"
+[[field]]
+name = "name"
+required = true
+[[field]]
+name = "site"
+"""
+PARCEL = """id = "Parcel"
+label = "Parcel"
+data_class = "clinical"
+title = "{name}"
+[access]
+scope = "squad"
+[[field]]
+name = "name"
+required = true
+[[field]]
+name = "squad"
+type = "reference"
+target = "Squad"
+required = true
+[[field]]
+name = "site"
+[[field]]
+name = "crate"
+type = "reference"
+target = "Crate"
+rel = "crate"
+same = "site"
+"""
+
+
+def test_a_shared_field_held_by_records_out_of_reach_does_not_name_them(hub):
+    """A crate whose site changes while parcels keep the old one is refused. Parcels in a squad the writer is not in are
+    counted as records they are not a member of: no title, no key, no field label. Those they reach are named."""
+    amara, liam, alfa, bravo, _ = _squads(hub)
+    _in_force(hub, CRATE)
+    _in_force(hub, PARCEL)
+    hub.update_record(liam, f"Squad/{bravo['id']}", {"people": ["dr-liam", "dr-amara"]})  # amara is in both for now
+    crate = hub.create_record(amara, "Crate", {"name": "C", "site": "north"})
+    cref = f"Crate/{crate['id']}"
+    ref = {"reference": cref}
+    hub.create_record(amara, "Parcel", {"name": "Visible", "site": "north", "crate": ref,
+                                        "squad": {"reference": f"Squad/{alfa['id']}"}})
+    hub.create_record(amara, "Parcel", {"name": "Secret", "site": "north", "crate": ref,
+                                        "squad": {"reference": f"Squad/{bravo['id']}"}})
+    hub.update_record(liam, f"Squad/{bravo['id']}", {"people": ["dr-liam"]})  # and now not
+    with pytest.raises(Invalid) as e:
+        hub.update_record(amara, cref, {"site": "south"})
+    (said,) = e.value.problems
+    assert "Visible" in said and "a record you are not a member of" in said and "Secret" not in said, said
+    hub.update_record(amara, f"Parcel/{hub.records.search('Parcel', text='Visible')[0]['id']}", {"crate": None})
+    with pytest.raises(Invalid) as e:  # only the one they do not reach is left: said with nothing of it
+        hub.update_record(amara, cref, {"site": "south"})
+    assert e.value.problems == ["Site: a record you are not a member of has this crate in its old site, so it cannot "
+                                "change until that one is cleared by a member"], e.value.problems
+    with pytest.raises(Invalid) as e:  # the hub's own automation is not limited
+        hub.update_record(AUTOMATION, cref, {"site": "south"})
+    assert "Secret has this crate as its crate" in e.value.problems[0], e.value.problems
+
+
+NODE = """id = "Node"
+label = "Node"
+data_class = "clinical"
+title = "{name}"
+[access]
+scope = "squad"
+[[field]]
+name = "name"
+required = true
+[[field]]
+name = "squad"
+type = "reference"
+target = "Squad"
+required = true
+[[field]]
+name = "next"
+type = "reference"
+target = ["Node"]
+rel = "next"
+graph = { down = "Leads to", up = "Led from" }
+"""
+
+
+def test_a_loop_through_records_out_of_reach_names_them_neutrally(hub):
+    """A reference that would close a loop lists the titles on it; one on the loop the writer is not a member of is
+    shown as "a record you are not a member of". A loop of records they reach is listed as before."""
+    amara, liam, alfa, bravo, _ = _squads(hub)
+    _in_force(hub, NODE)
+    sq = lambda s: {"reference": f"Squad/{s['id']}"}  # noqa: E731
+    hub.update_record(liam, f"Squad/{bravo['id']}", {"people": ["dr-liam", "dr-amara"]})
+    a = hub.create_record(amara, "Node", {"name": "Ay", "squad": sq(alfa)})
+    b = hub.create_record(amara, "Node", {"name": "Bee", "squad": sq(alfa)})
+    h = hub.create_record(amara, "Node", {"name": "Hidden", "squad": sq(bravo), "next": {"reference": f"Node/{a['id']}"}})
+    hub.update_record(amara, f"Node/{b['id']}", {"next": {"reference": f"Node/{h['id']}"}})
+    with pytest.raises(Invalid) as e:  # the loop is Ay → Bee → Hidden → Ay while she is in both
+        hub.update_record(amara, f"Node/{a['id']}", {"next": {"reference": f"Node/{b['id']}"}})
+    assert "Hidden" in e.value.problems[0], e.value.problems
+    hub.update_record(liam, f"Squad/{bravo['id']}", {"people": ["dr-liam"]})
+    with pytest.raises(Invalid) as e:
+        hub.update_record(amara, f"Node/{a['id']}", {"next": {"reference": f"Node/{b['id']}"}})
+    assert e.value.problems == ["Node: Leads to would lead back to itself: Ay → Bee → a record you are not a member "
+                                "of → Ay"], e.value.problems
+    with pytest.raises(Invalid) as e:  # the hub's own automation is not limited
+        hub.update_record(AUTOMATION, f"Node/{a['id']}", {"next": {"reference": f"Node/{b['id']}"}})
+    assert "Hidden" in e.value.problems[0]
+
+
+def test_an_id_taken_by_a_record_out_of_reach_is_only_said_to_be_taken(hub):
+    """An explicit id on create that a record out of the writer's reach has says the id is taken, not what has it
+    (its type, in a family). A record they reach is named by its address as before. (Judged: an explicit id is rare and
+    the writer typed it, so the answer "taken" tells them nothing a unique value does not; the type is what was cheap
+    to leave out.)"""
+    refs = _world(hub)
+    amara, liam = M(hub, "dr-amara"), M(hub, "dr-liam")
+    taken = refs["audit_bolt"].split("/", 1)[1]
+    mine = refs["audit_acme"].split("/", 1)[1]
+    new = lambda who, rid, k: hub.create_record(who, "Audit", {"id": rid, "title": "Again",  # noqa: E731
+                                                               "client": {"reference": refs[k]}})
+    with pytest.raises(Invalid) as e:
+        new(amara, taken, "acme")
+    assert str(e.value) == f"the id {taken} is already taken", str(e.value)
+    with pytest.raises(Invalid) as e:
+        new(amara, mine, "acme")
+    assert str(e.value).startswith(f"there is a Audit/{mine} already"), str(e.value)
+    with pytest.raises(Invalid) as e:
+        new(AUTOMATION, taken, "bolt")
+    assert str(e.value).startswith(f"there is a Audit/{taken} already")

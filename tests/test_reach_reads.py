@@ -377,9 +377,70 @@ def test_an_import_matches_only_what_the_importer_reaches(hub):
     w.writerow([ours[0].split("/", 1)[1], "9"])
     w.writerow([theirs[0].split("/", 1)[1], "9"])
     got = importer.run(hub, amara, spec, buf.getvalue().encode(), dry_run=True)
-    assert got["updated"] == [ours[0]]  # the row for her own matter is matched; the other is refused, not matched
-    assert len(got["problems"]) == 1 and got["problems"][0].startswith("row 3: ")
+    assert got["updated"] == [ours[0]]  # the row for her own matter is matched; the other is no match: a new record, refused
+    assert len(got["problems"]) == 1 and got["problems"][0].startswith("row 3: ")  # (as taken: next test)
     assert "Bravo" not in json.dumps(got)
+
+
+NOTE = '''id = "Note"
+label = "Note"
+key = "NOT"
+data_class = "clinical"
+title = "{subject}"
+unique = ["ref"]
+[access]
+scope = "client"
+[[field]]
+name = "subject"
+required = true
+[[field]]
+name = "ref"
+required = true
+[[field]]
+name = "client"
+type = "reference"
+target = "Client"
+required = true
+'''
+
+
+def test_an_import_row_that_matches_a_record_out_of_reach_is_a_new_record_refused_as_taken(hub):
+    """Decision: matching reads only what the importer reaches (plan, "Export and import"), so a row whose unique key
+    or id is held by a record out of reach finds no match, whatever ``on_match`` says (no ``skipped``, no
+    ``updated``, no "not a member of this ..."). It is then a new record, and the write's own checks refuse it in the
+    words anyone typing it gets: the value is taken, saying nothing of what holds it. One they reach is matched."""
+    a, b, ours, theirs = _set_up(hub)
+    _type(hub, NOTE)
+    amara, liam, noor = M(hub, "dr-amara"), M(hub, "dr-liam"), M(hub, "noor")
+    hub.create_record(amara, "Note", {"subject": "Ours", "ref": "N-1", "client": {"reference": a}})
+    hub.create_record(liam, "Note", {"subject": "Bravo secret", "ref": "N-2", "client": {"reference": b}})
+
+    def run(who, rows, on_match, **kw):
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["Ref", "Subject", "Client"])
+        for r in rows:
+            w.writerow([r, "Changed", a])
+        spec = f'type = "Note"\nmatch = "ref"\non_match = "{on_match}"\n[columns]\nref = "Ref"\nsubject = "Subject"\nclient = "Client"\n'
+        return importer.run(hub, who, spec, buf.getvalue().encode(), dry_run=True, **kw)
+    for on_match in ("update", "skip", "refuse"):
+        got = run(amara, ["N-1", "N-2"], on_match)
+        assert len(got["problems"]) == 1 or on_match == "refuse", got
+        said = json.dumps(got["problems"])
+        assert "Bravo" not in said and "Note/" not in said and "not a member" not in said, said
+        out = [p for p in got["problems"] if p.startswith("row 3: ")]
+        assert out and "N-2 is already taken" in out[0], got["problems"]
+    got = run(amara, ["N-1", "N-2"], "update")
+    assert len(got["updated"]) == 1 and got["skipped"] == [] and got["created"] == []
+    assert run(noor, ["N-2"], "skip")["skipped"], "an override role reaches it: matched as before"
+    # by id: a row for an id a record out of reach holds is a new record with a taken id
+    spec = 'type = "Matter"\nmatch = "id"\non_match = "skip"\n[columns]\nid = "Id"\ntitle = "Title"\nclient = "Client"\n'
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Id", "Title", "Client"])
+    w.writerow([theirs[0].split("/", 1)[1], "Again", a])
+    got = importer.run(hub, amara, spec, buf.getvalue().encode(), dry_run=True)
+    assert got["skipped"] == [] and got["problems"] == [f"row 2: the id {theirs[0].split('/', 1)[1]} is already taken"], got
 
 
 def test_a_history_chart_counts_the_changes_it_reads_of_what_the_member_reaches_only(hub, monkeypatch):
