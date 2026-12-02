@@ -652,7 +652,10 @@ color:var(--subtle);background:var(--neutral)}
 
 /* ---- board */
 .stat{font-size:32px;line-height:40px;font-weight:600;margin:0}
-table.chart th{width:30%;font-weight:400}.bar{display:inline-block;height:12px;border-radius:2px;background:var(--brand);vertical-align:middle}
+table.chart{margin:0}table.chart th{width:30%;font-weight:400;border-bottom:0}table.chart th,table.chart td{vertical-align:middle}
+/* a bar's row: the bar (in a track the width of the row, so its share of it is exact), then its value on the same line */
+.bar-row{display:flex;align-items:center;gap:8px}.bar-track{flex:1 1 auto;min-width:0}.bar-n{flex:none}
+.bar-track>.bar{display:block}.bar{display:inline-block;height:12px;border-radius:2px;background:var(--brand);vertical-align:middle}
 .vl{margin:0}.line-chart{width:100%;height:auto;display:block;overflow:visible}
 .vl-grid{stroke:var(--grid);stroke-width:1}.vl-zero{stroke:var(--border-bold);stroke-width:1}
 .vl-tick{fill:var(--subtlest);font-size:12px}.vl-label{fill:var(--fg);font-size:12px}
@@ -5820,12 +5823,14 @@ JS = JS + DASH_JS
 
 DASH_CSS = r"""
 /* ---- dashboards: a view's widgets on a 12-column grid (/views/<id>) and the editor that places them */
-.dash-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-auto-rows:minmax(56px,auto);gap:12px;
-align-items:stretch;margin:0 0 16px}
+/* a widget's rows (h) place it beside and under the others; they reserve no height: its card is as tall as what it
+   shows (a chart of one bar is one bar high), and a card is not stretched to the height of the one beside it */
+.dash-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-auto-rows:auto;gap:12px;
+align-items:start;margin:0 0 16px}
 .dash-cell{min-width:0;background:var(--raised);border-radius:3px;box-shadow:var(--shadow-raised);padding:12px 16px;overflow:auto}
 .dash-cell>.section{margin:0}.dash-cell>.section.card{box-shadow:none;padding:0;background:transparent}
 .dash-cell h2{font-size:14px;line-height:20px;margin:0 0 8px}
-.dash-cell .board{overflow-x:auto}
+.dash-cell .board{overflow-x:auto}.dash-cell .tablewrap>table{margin:0}
 ul.dash-links,ul.dash-list{list-style:none;padding:0;margin:0}
 ul.dash-links li,ul.dash-list li{padding:6px 0;border-top:1px solid var(--border)}
 ul.dash-links li:first-child,ul.dash-list li:first-child{border-top:0}

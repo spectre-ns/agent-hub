@@ -3395,10 +3395,14 @@ class RecordPages:
         computed = viewmod.compute(self.hub, me, v, ctx, viewmod.quick_chosen(req["query"], v) if live else None)
         if not any(w.get("grid") for w in computed):
             return "".join(self.view_widget(req, me, w, v.title, live=live) for w in computed)
-        cells = []
-        for w, g in sorted(zip(computed, viewmod.placed(computed)), key=lambda p: (p[1]["y"], p[1]["x"])):
+        cells, spots = [], viewmod.placed(computed)
+        # a widget's rows only place it: the grid has a row between each two edges (a widget's top or bottom), none
+        # that nothing starts or ends at, so a view that asks for more rows than its widgets fill leaves no gap
+        edges = {n: i for i, n in enumerate(sorted({g["y"] for g in spots} | {g["y"] + g["h"] for g in spots}))}
+        for w, g in sorted(zip(computed, spots), key=lambda p: (p[1]["y"], p[1]["x"])):
+            top, bottom = edges[g["y"]], edges[g["y"] + g["h"]]
             cells.append(f'<div class="dash-cell k-{e(w["kind"])}" style="grid-column:{g["x"] + 1}/span {g["w"]};'
-                         f'grid-row:{g["y"] + 1}/span {g["h"]}">{self.view_widget(req, me, w, v.title, live=live)}</div>')
+                         f'grid-row:{top + 1}/span {bottom - top}">{self.view_widget(req, me, w, v.title, live=live)}</div>')
         return f'<div class="dash-grid">{"".join(cells)}</div>'
 
     def view_widget(self, req, me, w, fallback: str = "", *, live: bool = True) -> str:
@@ -3450,9 +3454,10 @@ class RecordPages:
                                                                          srt.lifecycle.get("field")))
             named = (lambda k: self._state_words(srt, k)) if lifecycle else (  # a state or a choice in its words
                 (lambda k: self._group_words(srt, w, k)) if srt is not None else str)
-            bars = "".join(f"<tr><th scope='row'>{e(named(k))}</th><td><span class='bar' style='width:"
-                           f"{max(4, int(100 * size[k] / top)) if size[k] else 0}%'></span> "
-                           f"{e(str(texts.get(k, n)))}</td></tr>" for k, n in w["counts"].items())
+            bars = "".join(f"<tr><th scope='row'>{e(named(k))}</th><td><div class='bar-row'><span class='bar-track'>"
+                           f"<span class='bar' style='width:{max(4, int(100 * size[k] / top)) if size[k] else 0}%'>"
+                           f"</span></span><span class='bar-n'>{e(str(texts.get(k, n)))}</span></div></td></tr>"
+                           for k, n in w["counts"].items())
             return (f"<div class='section'>{head}" + (f"<table class='chart'><tbody>{bars}</tbody></table>" if bars
                                                       else "<p class='muted'>Nothing yet.</p>") + aside + "</div>")
         if w["kind"] == "board" and w.get("lanes_of"):  # lanes: one board for each value of a field, none last

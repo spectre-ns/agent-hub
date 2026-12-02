@@ -147,8 +147,9 @@ An issue's **place** (Place, not shown on its form) is kept by dragging. A new i
   (PRJ-1)`, the filter form picks from the projects, and a name that no project has, or that two have, is said in
   words, never ignored. A filter saved on Bugs is offered on Bugs only: a saved filter belongs to the list it was saved on.
 - **The roadmap** (`projects-roadmap`, in the sidebar): epics (from their start date to their due date), sprints and
-  releases (on the day they are planned for), a band for each project, with a line for today (above the axis, which keeps its last label inside the drawing). It only shows. A chart, a
-  timeline or a table in a view says one row high and grows to what it draws, so its card has no empty block under it.
+  releases (on the day they are planned for), a band for each project, with a line for today (above the axis, which keeps its last label inside the drawing). It only shows. A card on a view's
+  grid is as tall as what it shows (a bar chart's height follows its bars, a table's its rows), and a card is not stretched
+  to the height of the one beside it; a widget's `h` places it among the rows, it reserves no height.
 
 ## Agents
 

@@ -24,7 +24,7 @@ title = "By status"
 type = "Issue"
 via = "parent"
 group_by = "status"
-grid = { x = 6, y = 0, w = 6, h = 2 }
+grid = { x = 6, y = 0, w = 6, h = 1 }
 
 [[widget]]
 kind = "tree"
@@ -33,4 +33,4 @@ type = "Issue"
 via = "parent"
 columns = ["title", "assignee", "status", "priority", "due"]
 limit = 200
-grid = { x = 0, y = 2, w = 12, h = 1 }
+grid = { x = 0, y = 1, w = 12, h = 1 }
