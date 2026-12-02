@@ -366,17 +366,19 @@ def test_a_saved_filter_is_refused_for_a_type_the_member_may_not_read_and_for_no
         chores.rename_filter(M(chores, "sam"), chores.saved_filters("jo")[0]["id"], "Mine now")  # not theirs
 
 
-def test_the_sidebar_shows_the_saved_filters_a_member_may_still_read_each_opening_as_saved(chores, server):
+def test_the_sidebar_shows_the_saved_filters_of_the_list_a_member_is_in_each_opening_as_saved(chores, server):
     sam, tok = M(chores, "sam"), token(chores, "sam")
     assert "Saved filters" not in call(server, "GET", "/", tok)[1].split('<aside class="side"', 1)[1].split("</aside>", 1)[0]
     chores.save_filter(sam, "My open work", "Chore", {"f.status": "open", "f.assignee": "me"})
     chores.db.members.update({"_id": "sam"}, {"$push": {"prefs.filters": {
         "id": "flt-old", "name": "Old dossiers", "type": "Dossier", "query": "sort=title"}}})  # sam may not read them
-    page = call(server, "GET", "/", tok)[1]
+    assert "My open work" not in call(server, "GET", "/", tok)[1]  # a filter is of its own list, not of every page
+    page = call(server, "GET", "/records/Chore", tok)[1]
     side = page.split('<aside class="side"', 1)[1].split("</aside>", 1)[0]
     assert '<div class="sec">Saved filters</div>' in side
     assert 'href="/records/Chore?f.status=open&amp;f.assignee=me">' in side and "My open work" in side
     assert not chores.may_read(sam, "Dossier") and "Old dossiers" not in side  # kept, but not offered
+    assert "Old dossiers" not in listing.links(chores, sam, "Dossier") and listing.links(chores, sam, "Dossier") == []
     link = re.search(r'href="(/records/Chore\?f\.status[^"]+)"', side).group(1).replace("&amp;", "&")
     assert sorted(_rows(call(server, "GET", link, tok)[1])) == ["A"]  # it opens the list as it was saved
 
@@ -402,3 +404,157 @@ def test_the_saved_filters_page_saves_renames_and_deletes_and_says_why_it_refuse
         chores.save_filter(M(chores, "sam"), f"L{i}", "Chore", {"f.points": str(i)})
     code, page = call(server, "POST", "/me/filters", tok, form={"type": "Chore", "name": "More", "query": "f.status=open"})
     assert code == 422 and "You already have 20 saved filters, the most there can be" in page
+
+
+# ------------------------------------------------------------------------------------------------- a reference field
+# Clients (each with a code, and a key of its own), and engagements of two kinds under one type, each of a client.
+CLIENT_T = """id = "Client"
+label = "Client"
+plural = "Clients"
+key = "CLT"
+data_class = "visits"
+title = "{name}"
+[[field]]
+name = "name"
+required = true
+[[field]]
+name = "code"
+required = true
+key_code = true
+"""
+ENGAGEMENT_T = """id = "Engagement"
+label = "Engagement"
+plural = "Engagements"
+abstract = true
+data_class = "visits"
+key = { from = "client.code" }
+title = "{title}"
+[[field]]
+name = "title"
+required = true
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = "Client"
+required = true
+[[field]]
+name = "status"
+type = "choice"
+choices = ["todo", "doing", "done"]
+"""
+
+
+@pytest.fixture
+def firms(hub):
+    """Four clients (two share a name) and an audit or a review for most of them."""
+    for src in (CLIENT_T, ENGAGEMENT_T, 'id = "Audit"\nextends = "Engagement"\nlabel = "Audit"\nplural = "Audits"\n',
+                'id = "Review"\nextends = "Engagement"\nlabel = "Review"\nplural = "Reviews"\n'):
+        _in_force(hub, src, re.search(r'id = "(\w+)"', src).group(1))
+    amara = M(hub, "dr-amara")
+    ids = {}
+    for name, code in (("Website refresh", "WEB"), ("Operations", "OPS"), ("Twin", "TW1"), ("Twin", "TW2")):
+        ids[code] = f"Client/{hub.create_record(amara, 'Client', {'name': name, 'code': code})['id']}"
+    for kind, title, code in (("Audit", "Web audit", "WEB"), ("Audit", "Ops audit", "OPS"), ("Review", "Web review", "WEB"),
+                              ("Review", "Twin review", "TW1")):
+        hub.create_record(amara, kind, {"title": title, "client": {"reference": ids[code]}, "status": "todo"})
+    hub.ids = ids
+    return hub
+
+
+def engaged(hub, query, rtype="Engagement"):
+    got, lst = titles(hub, "dr-amara", query, rtype)
+    return sorted(got), lst
+
+
+def test_a_reference_filter_takes_an_address_a_key_a_code_or_a_name(firms):
+    web = firms.ids["WEB"]
+    key = firms.key_of(web)
+    assert key and key.startswith("CLT-")
+    for typed in (web, key, key.lower(), "WEB", "web", "Website refresh", "website REFRESH", "refresh"):
+        got, lst = engaged(firms, {"f.client": typed})
+        assert got == ["Web audit", "Web review"], typed
+        assert not lst.problems and [c.text for c in lst.chips] == [web]  # kept as the record's address
+    assert engaged(firms, {"f.client": f"{web},{firms.ids['OPS']}"})[0] == ["Ops audit", "Web audit", "Web review"]
+    assert engaged(firms, {"f.client": "!WEB"})[0] == ["Ops audit", "Twin review"]
+    assert engaged(firms, {"f.client": "Website refresh, Operations"})[0] == ["Ops audit", "Web audit", "Web review"]
+    assert engaged(firms, {"f.client": "WEB"}, "Audit")[0] == ["Web audit"]
+
+
+def test_a_reference_filter_that_names_no_record_or_several_is_refused_in_words(firms):
+    got, lst = engaged(firms, {"f.client": "Nowhere"})
+    assert len(got) == 4 and not lst.chips  # nothing was filtered, and it says so
+    assert lst.problems == ["Client: no client is called 'Nowhere': write its name, its key or its code, or pick one "
+                            "from the list"]
+    got, lst = engaged(firms, {"f.client": "Twin"})
+    assert len(got) == 4 and not lst.chips and len(lst.problems) == 1
+    assert lst.problems[0].startswith("Client: 2 clients match 'Twin' (Twin (CLT-")
+    assert lst.problems[0].endswith("): write its key, or pick one from the list")
+    assert engaged(firms, {"f.client": "TW2"})[0] == []  # the code picks the one the name could not
+    got, lst = engaged(firms, {"f.client": "WEB,Nowhere"})  # one bad value leaves the whole filter out
+    assert len(got) == 4 and lst.problems
+
+
+def test_the_chip_of_a_reference_filter_says_the_records_name_and_key(firms, server):
+    tok = token(firms, "dr-amara")
+    page = call(server, "GET", "/records/Engagement?f.client=Website+refresh", tok)[1]
+    key = firms.key_of(firms.ids["WEB"])
+    chips = page.split('aria-label="Filters on this list"', 1)[1].split("</nav>", 1)[0]
+    assert f"Client: Website refresh ({key})" in chips and "Client/" not in re.sub(r'href="[^"]*"', "", chips)  # its name
+    assert sorted(re.findall(r'<td><a href="/records/\w+/[^"]+">([^<]+)</a></td>', page)) == ["Web audit", "Web review"]
+    # what was typed is kept as the address, so renaming the client leaves a saved list working
+    clear = re.search(r'href="([^"]+)" title="Clear this filter"', page).group(1)
+    assert "f.client" not in clear
+    page = call(server, "GET", "/records/Engagement?f.client=Nowhere", tok)[1]
+    assert "Client: no client is called &#x27;Nowhere&#x27;" in page
+    assert 'class="flash warning"' in page and "Web audit" in page and "Ops audit" in page  # all listed, and told why
+    assert '<details class="addfilter" open>' in page  # the form is open to try again
+    row = firms.save_filter(M(firms, "dr-amara"), "Web work", "Engagement", {"f.client": "WEB"})
+    assert row["query"] == "f.client=" + urllib.parse.quote(firms.ids["WEB"], safe=",:!.~")  # the address, not the code
+
+
+def test_the_filter_form_offers_a_reference_fields_records_and_a_choices_options_to_pick(firms, server):
+    tok = token(firms, "dr-amara")
+    page = call(server, "GET", "/records/Engagement", tok)[1]
+    pick = re.search(r'<label data-filter-pick="client" hidden>.*?</label>', page, re.S).group(0)
+    assert 'name="value.client"' in pick
+    for code in ("WEB", "OPS", "TW1", "TW2"):
+        assert f'<option value="{firms.ids[code]}">' in pick
+    assert f"Website refresh ({firms.key_of(firms.ids['WEB'])})</option>" in pick
+    status = re.search(r'<label data-filter-pick="status" hidden>.*?</label>', page, re.S).group(0)
+    assert [o for o in re.findall(r'<option value="([^"]*)">', status) if o] == ["todo", "doing", "done"]
+    assert 'data-filter-pick="title"' not in page  # a text field has no list: the box to type in
+    assert 'name="value"' in page and "data-filter-text" in page
+    # the pick is sent as value.<field>: the form turns it into the filter, as the typed value does
+    import http.client
+    conn = http.client.HTTPConnection(server.removeprefix("http://"))
+    got = {}
+    for q in (f"add=client&value.client={urllib.parse.quote(firms.ids['WEB'])}", "add=client&value=WEB&value.client=",
+              "add=status&value.status=todo"):
+        conn.request("GET", "/records/Engagement?" + q, headers={"Authorization": f"Bearer {tok}"})
+        resp = conn.getresponse()
+        resp.read()
+        got[q] = resp.getheader("Location")
+    assert got[f"add=client&value.client={urllib.parse.quote(firms.ids['WEB'])}"] == \
+        "/records/Engagement?f.client=" + urllib.parse.quote(firms.ids["WEB"], safe=",:!.~")
+    assert got["add=client&value=WEB&value.client="] == "/records/Engagement?f.client=WEB"
+    assert got["add=status&value.status=todo"] == "/records/Engagement?f.status=todo"
+
+
+def test_a_saved_filter_belongs_to_the_list_it_was_saved_on(firms, server):
+    """Rule: a saved filter is offered with its own list (the sidebar while a member is in that type's pages), never on
+    another type's, not on one under it nor the one above it: Bug and Story, both under Issue, share nothing."""
+    amara, tok = M(firms, "dr-amara"), token(firms, "dr-amara")
+    firms.save_filter(amara, "Web audits", "Audit", {"f.client": "WEB"})
+    firms.save_filter(amara, "All the work", "Engagement", {"f.status": "todo"})
+
+    def side(path):
+        return call(server, "GET", path, tok)[1].split('<aside class="side"', 1)[1].split("</aside>", 1)[0]
+    assert "Web audits" in side("/records/Audit") and "All the work" not in side("/records/Audit")
+    assert "Web audits" not in side("/records/Review") and "Web audits" not in side("/records/Engagement")
+    assert "All the work" in side("/records/Engagement") and "All the work" not in side("/records/Review")
+    assert "Saved filters" not in side("/records/Review") and "Web audits" not in side("/")
+    assert "Web audits" in call(server, "GET", "/me/filters", tok)[1]  # their page keeps every one, with its list
+    assert [k["name"] for k in listing.links(firms, amara, "Audit")] == ["Web audits"]
+    assert [k["name"] for k in listing.links(firms, amara)] == ["Web audits", "All the work"]
+    assert call(server, "GET", "/records/Review", tok)[1].count("Web audits") == 0

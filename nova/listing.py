@@ -9,7 +9,11 @@
     lo..hi       from lo to hi, both ends in (a number, decimal, date or time); ``lo..`` and ``..hi`` leave one end open
     none         the field is empty            !none   the field is filled
 
-``me`` is the reader (a member field), ``today`` is the practice's date (a date field). A date given for a time
+``me`` is the reader (a member field), ``today`` is the practice's date (a date field). A reference field is given a
+record the way a person names one: its address (``Type/id``), its key (``PRJ-1``), its code (``WEB``) or its name
+(``Website refresh``), found among the records the reader may read; a value that names none, or more than one, is left
+out and the list says so in words, with the keys of those it could be. The filter is then kept as the records' addresses
+(a rename does not break it), and its chip says their names. A date given for a time
 field is the whole of that day. Several ``f.`` filters must all hold; ``sort=field`` is ascending and ``sort=-field``
 descending (a choice sorts in the order its choices are listed), records with no value for it last.
 
@@ -21,7 +25,9 @@ language: one filter is one field, one test.
 
 A member keeps at most ``MAX_SAVED`` saved filters (``members.prefs.filters``): a name, a record type they may read,
 and the address's filters and sort. Nothing else of the list is kept, and the track says which filter, never its
-values.
+values. A saved filter belongs to the list it was saved on, that type's own list and no other (one saved on Bugs is
+not offered on Stories, nor on the list of the type above them): the sidebar offers a member's saved filters of the
+type whose pages they are on, and their page (``/me/filters``) keeps them all.
 """
 
 from __future__ import annotations
@@ -128,6 +134,7 @@ class _Reader:
     def __init__(self, hub, member, rt, f: dict, today: str):
         self.hub, self.member, self.rt, self.f, self.today = hub, member, rt, f, today
         self.t = f["type"]
+        self.canon: str | None = None
 
     def value(self, text: str):
         text, t, f = text.strip(), self.t, self.f
@@ -175,13 +182,61 @@ class _Reader:
                 raise _Bad(f"there is no member {text!r}")
             return who  # as a member field keeps it: the id (a view's ``me`` is the same)
         if t == "reference":
-            if not schema.REF_TEXT.fullmatch(text):
-                raise _Bad(f"{text!r} is not a record (write it Type/id)")
-            return text
+            return self._record(text)
         raise _Bad("it cannot be filtered")  # not reached: FILTER_TYPES
 
+    def _record(self, text: str) -> str:
+        """The address (``Type/id``) of the one record ``text`` names: that address, a key or an own number (``PRJ-1``),
+        a code (``WEB``), or a name, found among the records the reader may read that the field may point at. A name
+        that no record has, or that more than one has, is refused in words."""
+        from .hub import HubError
+        hub, member, f = self.hub, self.member, self.f
+        members = hub.member_types()
+        if "/" in text:
+            t, _, rid = text.partition("/")
+            if schema.REF_TEXT.fullmatch(text) and (hub.record_type(t) or t in members):
+                return text
+        targets = hub.concrete(f["target"])
+        anywhere = "*" in targets
+        kin = {k for t in targets if t != "*" for k in (hub.family(t) if hub.record_type(t) else [t])}
+        hit = hub.find_key(member, text)
+        if hit and hit.get("ref") and (anywhere or hit["ref"].split("/", 1)[0] in kin):
+            return hit["ref"]
+        low = text.lower()
+        found: dict[str, dict] = {}
+        exact: list[str] = []
+        for t in ([None] if anywhere else [t for t in targets if t not in members and hub.record_type(t)]):
+            try:
+                rows = hub.search_records(member, t, limit=50, text=text)
+            except HubError:  # a type they may not read: nothing there for them
+                continue
+            for r in rows:
+                if r.get("resourceType") and r.get("id"):
+                    found.setdefault(f"{r['resourceType']}/{r['id']}", r)
+        for ref, r in found.items():
+            rt = hub.record_type(r["resourceType"])
+            code = schema.first(r, rt.code_field["path"]) if rt is not None and rt.code_field else None
+            names = {hub.title(r).strip().lower(), hub.short_title(r).strip().lower(), str(code or "").lower(),
+                     str(hub.key_of(ref) or "").lower(), str(r["id"]).lower()}
+            if low in names:
+                exact.append(ref)
+        for t in (t for t in targets if t in members):  # a person: by their id or their name
+            exact += [f"{t}/{m['id']}" for m in hub.members("person") if low in (m["id"].lower(), m["name"].lower())]
+        hits = list(dict.fromkeys(exact or found))
+        kinds = {t for t in targets if t != "*"}
+        one = hub.record_type(next(iter(kinds))) if len(kinds) == 1 else None
+        what = one.label.lower() if one is not None else "record"
+        many = one.plural.lower() if one is not None else "records"
+        if not hits:
+            raise _Bad(f"no {what} is called {text!r}: write its name, its key or its code, or pick one from the list")
+        if len(hits) > 1:
+            named = ", ".join(self._words(h) for h in hits[:5]) + (f" and {len(hits) - 5} more" if len(hits) > 5 else "")
+            raise _Bad(f"{len(hits)} {many} match {text!r} ({named}): write its key, or pick one from the list")
+        return hits[0]
+
     def node(self, text: str):
-        """The condition of ``text`` over the field, and its words."""
+        """The condition of ``text`` over the field, and its words. ``self.canon`` is the text to keep when it is
+        better said otherwise (a reference named by its name, kept as its address); None: as typed."""
         f, t = self.f, self.t
         path = ("path", "record." + f["path"])
         many = bool(f.get("list"))
@@ -220,9 +275,15 @@ class _Reader:
             raise _Bad("a value is missing")
         if len(raw) > MAX_VALUES:
             raise _Bad(f"at most {MAX_VALUES} values")
-        nodes, shown = [], []
+        if t == "reference" and len(raw) > 1:  # a name with a comma in it: the whole of it, if it names one record
+            try:
+                raw = [self._record(body)]
+            except _Bad:
+                pass
+        nodes, shown, kept = [], [], []
         for r in raw:
             v = self.value(r)
+            kept.append(v)
             shown.append(ME if t == "member" and r.lower() == ME else self._words(v))
             if t == "datetime" and isinstance(v, str) and len(v) == 10:  # a day: any time in it
                 nodes.append(("and", ("cmp", ">=", path, ("lit", v)), ("cmp", "<", path, ("lit", _next_day(v)))))
@@ -233,6 +294,8 @@ class _Reader:
         node = nodes[0]
         for n in nodes[1:]:
             node = ("or", node, n)
+        if t == "reference":
+            self.canon = ("!" if neg else "") + ",".join(kept)
         return (("not", node) if neg else node), ("not " if neg else "") + ", ".join(shown)
 
     def _words(self, v) -> str:
@@ -245,9 +308,32 @@ class _Reader:
                 return v
         if self.t == "choice" and self.rt.lifecycle and f"{self.f['path']}" == self.rt.lifecycle.get("path"):
             return self.rt.state_label(v)
+        if self.t == "reference":
+            return reference_words(self.hub, self.member, v)
         if isinstance(v, Decimal):
             return format(v.normalize(), "f")
         return str(v)
+
+
+def reference_words(hub, member, ref: str) -> str:
+    """A reference in words: the record's name, and its key when it has one (``Website refresh (PRJ-1)``); a person
+    by name. A record the reader may not read, or that is gone, is its address."""
+    from .hub import HubError
+    t, _, rid = str(ref).partition("/")
+    if rid and t in hub.member_types():
+        try:
+            return hub.member(rid)["name"]
+        except Exception:  # noqa: BLE001 - gone: its address
+            return str(ref)
+    try:
+        rec = hub.records.read(t, rid) if rid and hub.record_type(t) and hub.may_read(member, t) else None
+    except HubError:
+        rec = None
+    if not rec:
+        return str(ref)
+    name = hub.short_title(hub.redact(member, rec)) or str(ref)
+    key = hub.key_of(f"{rec.get('resourceType') or t}/{rid}")
+    return f"{name} ({key})" if key and key not in name else name
 
 
 # ------------------------------------------------------------------------------------------------ the address
@@ -284,12 +370,13 @@ def parse(hub, member, rt, query: dict, *, strict: bool = False) -> Listing:
         if _hidden(hub, member, rt, f):
             skip(f"You may not read {f['label']}, so the list is not filtered by it.")
             continue
+        rd = _Reader(hub, member, rt, f, today)
         try:
-            node, words = _Reader(hub, member, rt, f, today).node(str(text))
+            node, words = rd.node(str(text))
         except _Bad as exc:
             skip(f"{f['label']}: {exc}")
             continue
-        out.chips.append(Chip(key=key, text=str(text), field=f, words=words))
+        out.chips.append(Chip(key=key, text=rd.canon if rd.canon is not None else str(text), field=f, words=words))
         conds.append((f, node))
     if conds:
         parts = [Where_cond(today, column(f), node) for f, node in conds]
@@ -331,10 +418,14 @@ def saved(hub, mid: str) -> list[dict]:
     return [dict(s) for s in ((row.get("prefs") or {}).get("filters") or [])]
 
 
-def links(hub, member) -> list[dict]:
-    """The member's saved filters over types they may still read, each with its address (the sidebar)."""
+def links(hub, member, rtype: str | None = None) -> list[dict]:
+    """The member's saved filters over types they may still read, each with its address (the sidebar). ``rtype``: only
+    those saved on that type's list: a saved filter belongs to the list it was saved on, and no other (not one of the
+    types under it, nor the type above)."""
     out = []
     for s in saved(hub, member["id"]):
+        if rtype is not None and s["type"] != rtype:
+            continue
         rt = hub.record_type(s["type"])
         try:
             ok = rt is not None and hub.may_read(member, rt.id)

@@ -444,6 +444,12 @@ pack: the filters are built from the type's fields.
 | `f.due=2026-01-01..2026-02-01` | from the first to the second, both in; `2026-01-01..` and `..2026-02-01` leave one end open (a number, decimal, date or time) |
 | `f.assignee=none` / `!none` | no value / a value |
 | `me`, `today` | the reader (a member field), the practice's date (a date field) |
+| `f.client=Acme`, `WEB`, `CLT-3`, `Client/7f3a` | a reference field takes a record by its name, its code, its key or its address, found among the records the reader may read; `!` and several, separated by commas, work as above |
+
+A name or code that no record has, or that more than one has (the list says which, with their keys), is left out and the list
+says so in words, never silently. The chip names the record (`Client: Acme (CLT-3)`), and the filter is kept in the address
+(and in a saved filter) as the record's address, so renaming the record does not break it. The filter form offers a
+reference field's records, and a choice's or a state's options, to pick from; a box to type in stays for the rest.
 
 Filters on different fields must all hold. `sort=field` runs low to high and `sort=-field` high to low (a choice sorts in
 the order its choices are listed); records with no value come last. The list page shows each filter as a chip that clears
@@ -452,8 +458,9 @@ leaves it out and says so, and a value a patient's directive withholds is read a
 the database (`nova/listing.py`, over `views_query.Where`); this is not a query language.
 
 A member keeps up to 20 of these lists as **saved filters** (their own, kept in `members.prefs.filters`): **Save filter**
-on a filtered list, then **Your saved filters** (`/me/filters`) to rename or delete one. Each is shown under *Saved
-filters* in the sidebar while they may read its type; one on a type they may not read is refused when saved.
+on a filtered list, then **Your saved filters** (`/me/filters`) to rename or delete one. A saved filter belongs to the
+list it was saved on: it is shown under *Saved filters* in the sidebar while they are in that type's pages (not on another
+type's list, nor on the list of the type above or under it), and while they may read its type; one on a type they may not read is refused when saved.
 
 ## 5. A capability any practice can install: a module
 
