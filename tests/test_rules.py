@@ -11994,7 +11994,7 @@ def test_a_graph_is_walked_both_ways_and_what_a_member_may_not_read_is_counted(h
     assert title(got["rows"]) == [(1, "KB"), (2, "KC"), (1, "KD")] and got["hidden"] == 0 and not got["more"]
     up = hub.graph_reach(rana, f"Kit/{c['id']}", "made-of", "up")["rows"]
     assert title(up) == [(1, "KB"), (2, "KA")]
-    got = hub.reach(M(hub, "jo"), f"Kit/{a['id']}", "made-of", "down")  # jo may not read kits
+    got = hub.graph_reach(M(hub, "jo"), f"Kit/{a['id']}", "made-of", "down")  # jo may not read kits
     assert got["rows"] == [] and got["hidden"] == 2
 
 

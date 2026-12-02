@@ -545,8 +545,9 @@ class CalendarPages:
         out = []
         for ref in self._run_bookings(run_id):
             t, _, rid = ref.partition("/")
+            me = self.reader()
             rt, rec = self.hub.record_type(t), self.hub.records.read(t, rid)
-            if not rt or not rec:
+            if not rt or not rec or (me is not None and self.reach_of(me).keeps_from(ref)):
                 continue
             seen = schema.project(rt, rec, self.hub.member_types())
             try:
