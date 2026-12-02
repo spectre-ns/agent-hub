@@ -674,8 +674,8 @@ table.chart th{width:30%;font-weight:400}.bar{display:inline-block;height:12px;b
 .vl-data{margin-top:4px}.vl-data summary{cursor:pointer;color:var(--subtle);font-size:12px}
 td.num{text-align:right;font-variant-numeric:tabular-nums}
 .dash-aside{font-size:12px;margin:4px 0 0}
-.board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(208px,1fr);gap:8px;overflow-x:auto;padding-bottom:8px;position:relative;min-width:0}
-.lanes{display:grid;gap:16px}.lane-head .col{min-height:0}.lane-head .col>header{margin:0}.lane>.section{margin:0}.lane-name{margin:0 0 6px;font-size:14px;line-height:20px}.lane .col{min-height:96px}
+.board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(184px,1fr);gap:8px;overflow-x:auto;padding-bottom:8px;position:relative;min-width:0}
+.lanes{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}.lane-head .col{min-height:0}.lane-head .col>header{margin:0}.lanes>.lane{display:block;margin:0;font-weight:inherit}.lane>.section{margin:0}.lane-name{margin:0 0 6px;font-size:14px;line-height:20px}.lane .col{min-height:96px}
 .col{background:var(--sunken);border-radius:3px;padding:8px;min-height:200px}
 .col>header{display:flex;align-items:center;gap:8px;padding:4px 4px 12px;font-size:12px;line-height:16px;font-weight:600;
 color:var(--subtle)}.col>header .col-name{font-size:14px;line-height:20px;color:var(--fg)}
@@ -693,6 +693,7 @@ color:var(--subtle)}.col>header .col-name{font-size:14px;line-height:20px;color:
 .issue{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:24px;align-items:start}
 .issue>*{min-width:0}
 .issue-side{display:flex;flex-direction:column;gap:16px;position:sticky;top:72px}
+.issue.wide{grid-template-columns:minmax(0,1fr)}.issue.wide>.issue-side{position:static;flex-direction:row;flex-wrap:wrap;gap:0 32px;order:1}
 .issue-side .status,.issue-side .side-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .details{background:var(--surface);border:1px solid var(--border);border-radius:3px;padding:4px 16px;position:sticky;top:72px}
 .issue-side .details{position:static}
@@ -898,6 +899,7 @@ fieldset.fb-chips{margin:0}fieldset.fb-chips[aria-invalid=true]{outline:2px soli
   main{padding:16px 16px 32px}
   .issue{grid-template-columns:minmax(0,1fr)}
   .issue-side,.issue>.details{order:-1;position:static}
+  .issue.wide>.issue-side{order:1}
   .details{position:static}
 }
 /* the practice calendar: a column per member per day, rows of slots; a list on a phone */

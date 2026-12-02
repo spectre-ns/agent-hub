@@ -722,7 +722,7 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 | `where` | a condition over `record` (records) or `row` (the rest) |
 | `columns`, `sort`, `descending`, `limit` | a table's or list's columns, its order, and at most how many rows (25, up to 1000) |
 | `group_by` | a board's columns, a chart's bars, a timeline's bands |
-| `lanes` | a board only: a row of columns for each value of this field (as it is, not a date by month), the ones with no value last as "None". A card is dragged to the columns of its own row; the field is not the one that makes the columns |
+| `lanes` | a board only: a row of columns for each value of this field (as it is, not a date by month), the ones with no value last as "None" ("Unassigned" for a person field). A row is titled as a card shows the field: a person by name, a reference by its record's key and title, a choice by its label; the rows are in the order of those titles. A card is dragged to the columns of its own row; the field is not the one that makes the columns |
 | `order` | `"rank"`, for a list or board of records: the order people gave them by dragging (see Manual order, below) |
 | `sections`, `unsectioned` | a list in manual order, split by a reference field, and the words for the last section (the rows that point at none) |
 | `start`, `end` | a timeline's two date fields (dates or times of the type): a bar runs from one to the other, both days included |
@@ -762,6 +762,13 @@ are whatever its records hold. With `wip`, a column's header says how many of ho
 says "4 of 3" and "Over the limit", and the column is marked. The limit is said, never enforced: a card is still
 dragged into a full column. On a board with `lanes`, the columns are the same in every row, and a column's limit counts
 its cards over all the rows: it is said once, in a head above the rows ("5 of 3"), and each row says only how many it holds.
+
+A board whose records follow a lifecycle draws only the columns its cards can reach: a column it names (`[[widget.column]]`)
+none of whose states a card is in or can be moved to (`views.card_states`, of the workflow each card follows) is left out,
+and one with a card in it is always kept. A board of the records of the one a view is of, by the field that chooses their
+workflow (`via`), counts that record's choice too, so a board with no card yet has the columns of the workflow its cards
+will follow. A board fits the page: its columns share the width (at least 184 px each) and, with more than fit, it scrolls
+sideways in its own box, never past the page.
 
 **Manual order.** A string field with `rank = true` keeps a record's place in an order people arrange by dragging (a
 type has one; it is not required, and a record made without a place comes last; `show = false` keeps it off the
@@ -913,6 +920,7 @@ id = "client-books"
 title = "Books"
 of = "Client"                 # a tab on each client's page; not in the sidebar
 period = true                 # From and Through to choose (left out: the year so far)
+lead = true                   # the page opens on this tab, first of its tabs; Details is the next (left out: opens on Details)
 
 [[widget]]
 kind = "chart"

@@ -2404,7 +2404,10 @@ class RecordPages:
         lc = rt.lifecycle
         st = schema.first(rec, lc["path"]) if lc else None
         may_write = hub.may_write(me, rtype)
-        tab = req["query"].get("tab", "details")
+        gone_whole = bool((visibility.withheld(rec) or {}).get("whole"))
+        of_views = {f"view-{v.id}": v for v in hub.record_views(me, rtype)} if not gone_whole else {}
+        lead = next((t for t, v in of_views.items() if v.lead), None)  # a view that leads: the page opens on it
+        tab = req["query"].get("tab") or ("details" if req["query"].get("edit") or not lead else lead)
 
         # main column: the fields, then the tabs
         unseen = visibility.hidden_fields(hub, me, rt)  # a field of a class they may not read: no row at all
@@ -2453,13 +2456,15 @@ class RecordPages:
                           + self._value_html(f, rec) for f in prose)
                 + (f"<details class='advanced'><summary>All values</summary><table class='kv'>{adv_rows}</table>"
                    f"</details>" if adv_rows else "")]
-        of_views = {f"view-{v.id}": v for v in hub.record_views(me, rtype)} if not (gone and gone.get("whole")) else {}
-        tabs = [("details", "Details"), *((t, v.title) for t, v in of_views.items()), ("signatures", "Signatures"),
-                ("links", "Linked"), ("history", "History"), ("work", "Work")]
+        views_tabs = [(t, v.title) for t, v in of_views.items()]
+        tabs = [*(x for x in views_tabs if x[0] == lead), ("details", "Details"), *(x for x in views_tabs if x[0] != lead),
+                ("signatures", "Signatures"), ("links", "Linked"), ("history", "History"), ("work", "Work")]
         main.insert(0, '<nav class="tabs" aria-label="Sections">' + "".join(
             f'<a href="?tab={e(t)}"{" aria-current=page" if t == tab else ""}>{e(lbl)}</a>' for t, lbl in tabs)
             + "</nav>")
         main.insert(1, '<h2 class="visually-hidden">' + e(dict(tabs)[tab] if tab in dict(tabs) else "Details") + "</h2>")
+        if tab in of_views:  # a view's tab is the view: the record's details are the tab of their own
+            main[2] = ""
         locked = bool(lc and st in lc.get("locked", []))
         # a part's actions are addressed under its owner, like its page
         url = e(self.record_href(ref)) if rt.part_of else f"/records/{e(rtype)}/{e(rid)}"
@@ -2637,7 +2642,7 @@ class RecordPages:
                 f'<li class="l{lvl}"><a href="#{e(anchor)}">{e(words)}</a></li>' for lvl, words, anchor in heads)
                 + "</ul>")
         body = ((work if not editing else "")
-                + f'<div class="issue"><div>{"".join(main)}</div><aside class="issue-side">{"".join(side)}'
+                + f'<div class="issue{" wide" if tab in of_views else ""}"><div>{"".join(main)}</div><aside class="issue-side">{"".join(side)}'
                 f'</aside></div>')
         above = [(self.record_href(f"{a['resourceType']}/{a['id']}"), hub.short_title(a)) for a in hub.ancestors(me, ref)]
         return self.layout(req, title, body, crumbs=part_crumbs or [("/records", "Records"), (f"/records/{rtype}", rt.plural),
@@ -3349,14 +3354,15 @@ class RecordPages:
             groups, counts = w["groups"], w["counts"]
             moving = self._board_moves(me, w) if live else None
             srt = hub.record_type(w["type"]) if w["source"] == "records" and w.get("type") else None
-            groups, counts = self._board_order(groups, counts, moving)
+            groups, counts = self._board_order(groups, counts, moving, w.get("reach"))
             back = self.here(req)
             lifecycle = bool(srt and srt.lifecycle and w["group_by"] in (srt.lifecycle["path"],
                                                                          srt.lifecycle.get("field")))
             named = (lambda k: self._state_words(srt, k)) if lifecycle else (lambda k: self._group_words(srt, w, k))
             placing = bool(live and w.get("rank") and srt and self._may_write(me, srt.id))  # in manual order
             cols = "".join(self._board_column(c, named, w, moving, back, me, placing)
-                           for c in viewmod.board_columns(w.get("board_columns") or [], groups, counts))
+                           for c in viewmod.board_columns(w.get("board_columns") or [], groups, counts,
+                                                          w.get("reach")))
             ranked = (" data-ranked='" + e(json.dumps({"kind": "board", "rank": w["rank"]})) + "'") if placing else ""
             return (f"<div class='section'>{head}{self._quick_chips(req, w)}<div class='board'{ranked}>"
                     f"{cols or '<p class=muted>Nothing yet.</p>'}</div></div>")
@@ -3380,12 +3386,13 @@ class RecordPages:
             f"<div class='tablewrap'><table><thead><tr>{heads}</tr></thead><tbody>{body}</tbody></table></div>"
             if w["rows"] else "<p class='muted'>Nothing yet.</p>") + "</div>"
 
-    def _board_order(self, groups: dict, counts: dict, moving) -> tuple[dict, dict]:
+    def _board_order(self, groups: dict, counts: dict, moving, reach=None) -> tuple[dict, dict]:
         """A board of a lifecycle has a column for each state its cards can be in, in the lifecycle's order."""
         if not moving:
             return groups, counts
         from .. import views as viewmod
-        order = viewmod.card_states(self.hub, moving, [r for rows in groups.values() for r in rows])
+        order = reach if reach is not None else viewmod.card_states(
+            self.hub, moving, [r for rows in groups.values() for r in rows])
         groups = {k: groups.get(k, []) for k in order + [k for k in groups if k not in order]}
         return groups, {k: counts.get(k, 0) for k in groups}
 
@@ -3427,7 +3434,7 @@ class RecordPages:
         plain = [{**c, "wip": None} for c in spec]  # the limit is the head's: a lane shows only how many it holds
         out = []
         for k, cols in w["lanes_of"].items():
-            words = self._group_words(srt, {**w, "group_by": w["lanes"]}, k)
+            words = (w.get("lane_names") or {}).get(k) or self._group_words(srt, {**w, "group_by": w["lanes"]}, k)
             one = {**w, "lanes_of": None, "groups": cols, "counts": {c: len(v) for c, v in cols.items()},
                    "title": words, "total": w["lane_counts"][k], "board_columns": plain, "quick": []}
             html = self.view_widget(req, me, one, fallback, live=live).replace("<h2>", "<h3 class='lane-name'>", 1)
@@ -3435,12 +3442,12 @@ class RecordPages:
         top = ""
         if any(isinstance(c.get("wip"), int) and not isinstance(c["wip"], bool) and c["wip"] > 0 for c in spec):
             moving = self._board_moves(me, w) if live else None
-            groups, counts = self._board_order(w["groups"], w["counts"], moving)
+            groups, counts = self._board_order(w["groups"], w["counts"], moving, w.get("reach"))
             lifecycle = bool(srt and srt.lifecycle and w["group_by"] in (srt.lifecycle["path"],
                                                                          srt.lifecycle.get("field")))
             named = (lambda k: self._state_words(srt, k)) if lifecycle else (lambda k: self._group_words(srt, w, k))
             heads = "".join(self._board_column({**c, "rows": []}, named, w, None, "", me)
-                            for c in viewmod.board_columns(spec, groups, counts))
+                            for c in viewmod.board_columns(spec, groups, counts, w.get("reach")))
             top = f"<div class='board lane-head' aria-label='Column limits, over all rows'>{heads}</div>"
         head = f"<h2>{e(w['title'] or fallback)} <span class='badge'>{w['total']}</span></h2>"
         return (f"<div class='section'>{head}{self._quick_chips(req, w)}<div class='lanes'>{top}{''.join(out)}</div>"
