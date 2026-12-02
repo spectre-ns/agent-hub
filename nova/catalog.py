@@ -828,6 +828,7 @@ class CatalogMixin:
                         problems.append(f"base.{bname}: {base.id}'s {bname} is a {' or '.join(bf['target'])}; "
                                         f"{t} does not extend it")
         problems += self._key_problems(rt)
+        problems += self._reach_problems(rt)
         problems += self._part_problems(rt, known)
         if rt.number and not hasattr(self.records, "number_fn"):
             problems.append("number: this practice keeps its records in a store of their own (a FHIR server), which "
@@ -848,6 +849,69 @@ class CatalogMixin:
                     schema.scope_of(other)[0])["target"]):
                 problems += [f"{other.label}: {p}" for p in self._from_problems(other, {rt.id: rt})]
         return problems
+
+    def _reach_problems(self, rt: schema.RecordType) -> list[str]:
+        """What is wrong with a type's ``[members]`` and ``[access]`` in this practice: they work in Nova's own store
+        only (a FHIR server cannot be filtered in the query); an override role is a role there is; a scope field
+        points at scope types (types with ``[members]``) and at nothing else, none of them under a scope itself (one
+        hop only); and no portal kind is about a record in a scope (a person on the portal is no member)."""
+        out = []
+        if (rt.members or rt.access) and not hasattr(self.records, "give_scopes"):
+            out.append("a scope ([members], [access]): this practice keeps its records in a store of their own (a FHIR "
+                       "server), which cannot be filtered by who is in a record: a type is scoped only in Nova's own "
+                       "store")
+        if rt.members:
+            roles = self.role_ids()
+            out += [f"members.override: there is no role {r!r}" for r in rt.members.override if r not in roles]
+            out += self._members_data_problems(rt)
+        f = rt.field(rt.access) if rt.access else None
+        for t in (f["target"] if f else []):
+            if t in ("*", schema.ROOT) or t in schema.bases():
+                out.append(f"access.scope: {f['name']} may refer to any record; it names a scope: a type with [members]")
+                continue
+            tt = self.record_type(t) if t != rt.id else rt
+            if tt is None:
+                continue  # there is no such type: said where the reference's targets are checked
+            if not tt.members:
+                out.append(f"access.scope: {f['name']} refers to {tt.label} ({t}), which is not a scope: it has no "
+                           f"[members], so it lists nobody its records could be limited to")
+            elif tt.access:
+                out.append(f"access.scope: {tt.label} is itself under a scope: one hop only, no chains of scopes")
+        if rt.access or rt.members:
+            out += self._portal_problems(rt)
+        return out
+
+    def _portal_problems(self, rt: schema.RecordType) -> list[str]:
+        """No portal kind, upload or checklist of the practice is about a record in a scope: the portal shows a person
+        their own records, and they are not members of any scope."""
+        from . import portal
+        cfg = portal.config(self.pack)
+        out = []
+        for sect in ("kinds", "uploads", "checklists"):
+            for kid, k in (cfg.get(sect) or {}).items():
+                k = k if isinstance(k, dict) else {}
+                tid = (k.get("about") or {}).get("type") if sect == "kinds" else k.get("type")
+                if isinstance(tid, str) and (tid == rt.id or rt.is_a(tid)):
+                    out.append(f"portal.{sect}.{kid}: it is about {tid}, whose records fall under a scope: a person "
+                               f"on the portal is no member of one")
+        return out
+
+    def _members_data_problems(self, rt: schema.RecordType) -> list[str]:
+        """A scope type with no ``restricted`` field limits every record: when that is new (the type had no ``[members]``
+        or had a ``restricted`` field), no record of it may list no member, or it would be seen only by who holds an
+        override role."""
+        if rt.members.restricted:
+            return []
+        was = self.record_type(rt.id)
+        if was is not None and was.members and not was.members.restricted:
+            return []
+        empty = [r["_id"] for r in self.db.records.find({"type": rt.id}, fields=["data"])
+                 if not [x for v in schema.get(r["data"], rt.members.path) for x in (v if isinstance(v, list) else [v]) if x]]
+        if not empty:
+            return []
+        return [f"members: without a field that says which are limited (restricted), every {rt.label.lower()} is "
+                f"limited to its members; {len(empty)} of them list none ({', '.join(empty[:3])}"
+                f"{'...' if len(empty) > 3 else ''}) and would be seen only by an override role: give them members first"]
 
     def _scope_choices(self, rt, scopes: dict) -> tuple[list[str], list[str]]:
         """The workflows the scope record of a type whose workflow is chosen (``workflow.from``) lists, in the order
@@ -1356,9 +1420,24 @@ class CatalogMixin:
                 raise Invalid(f"approving this {noun} would break workflows the practice runs", broken)
             if kind == "type":
                 self._release_runs(actor, before, None)
+                self._scopes_given(before, did)
         if kind == "type":  # a pack upgrade that waited for this type (records of a merged type become this one)
             self._upgrades_after(actor)
         return {f"{kind}_id": did, "version": version}
+
+    def _scopes_given(self, before, did: str) -> None:
+        """A type that is, or was, a scope (``[members]``) or under one (``[access]``) has changed, or the owner a part
+        type names did: the records get their scope columns, in the approval's transaction (``give_scopes``: the
+        scope records' members, what falls under them and their parts; a record that no longer falls under a scope
+        loses its column). A type's records are given them once, in chunks, whatever their number."""
+        if not hasattr(self.records, "give_scopes"):
+            return
+        now = self.record_type(did)
+        kinds = [x for x in (now, before) if x is not None]
+        if any(x.members or x.access for x in kinds):
+            self.records.give_scopes()
+        elif any(x.part_of for x in kinds):
+            self.records.give_scopes(types={did, *self.family(did)})
 
     def withdraw(self, actor: dict, kind: str, did: str, version: int, reason: str = "") -> None:
         self._withdraw(kind, actor, did, version, reason)
@@ -1393,6 +1472,7 @@ class CatalogMixin:
                         notes.append(f"{after[n]['label']} changes from {before[n]['type']} to {after[n]['type']}.")
                 if (old.lifecycle or {}) != (new.lifecycle or {}):
                     notes.append("Its lifecycle changes: check which moves only a workflow may make.")
+            notes += self._reach_impact(old, new)
             n = self.db.records.count({"type": did})
             if n and new.abstract:
                 notes.append(f"{n} {new.plural.lower()} exist, and it becomes abstract: they are kept as they are, and "
@@ -1415,6 +1495,29 @@ class CatalogMixin:
             diff = list(difflib.unified_diff(old.source.splitlines(), new.source.splitlines(), lineterm="", n=0))
             changed = sum(1 for d in diff if d[:1] in "+-" and d[:3] not in ("+++", "---"))
             notes.append(f"{changed} line{'s' if changed != 1 else ''} change.")
+        return notes
+
+    def _reach_impact(self, old, new) -> list[str]:
+        """What a type that becomes a scope ([members]) or falls under one ([access]) changes, for the approver: who
+        would lose sight of what."""
+        notes = []
+        if new.access and not (old and old.access):
+            n = self.db.records.count({"type": {"$in": self.family(new.id)}})
+            loose = sum(1 for r in self.db.records.find({"type": {"$in": self.family(new.id)}}, fields=["data"])
+                        if not schema.ref_of(schema.first(r["data"], new.field(new.access)["path"])))
+            notes.append(f"Its {n} records fall under a scope: each is seen only by the members of the {new.field(new.access)['label'].lower()} "
+                         f"it names (and who holds one of that type's override roles), and by no one else who may read "
+                         f"{new.data_class}" + (f"; {loose} name none and stay open to every reader: file them" if loose else "") + ".")
+        if new.members and not (old and old.members):
+            rows = self.db.records.find({"type": {"$in": self.family(new.id)}}, fields=["data"])
+            empty = sum(1 for r in rows if not [x for v in schema.get(r["data"], new.members.path)
+                                                for x in (v if isinstance(v, list) else [v]) if x])
+            limited = len(rows) if not new.members.restricted else sum(
+                1 for r in rows if schema.first(r["data"], new.members.restricted_path) is True)
+            notes.append(f"Its {len(rows)} records become scopes, each listing its members: {limited} are limited to "
+                         f"them (the others stay open to every reader), {empty} list no member"
+                         + (f"; override roles: {', '.join(new.members.override)}" if new.members.override else
+                            "; no role reaches every one") + ".")
         return notes
 
     def _workflows_broken_by(self, kind: str, did: str) -> list[str]:

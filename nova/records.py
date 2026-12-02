@@ -136,7 +136,7 @@ class LocalRecordStore:
         self.number_fn = lambda rtype, rec: None
         # and this: what a record's row keeps for scopes (nova/reach.py ``columns``): its scope ref and, for a scope
         # record, its members and whether it is limited; nothing for a record of a type that has no scope
-        self.scope_fn = lambda rec: {}
+        self.scope_fn = lambda rec, strict=False: {}
 
     def _indexed(self, rec: dict) -> dict:
         parts, stamp = self.parts_fn(rec)
@@ -194,15 +194,15 @@ class LocalRecordStore:
             n += 1
         return n
 
-    def give_scopes(self, chunk: int = 500) -> int:
-        """Give every record of a scoped type its scope columns (``scope``, and a scope record's ``scope_members`` and
+    def give_scopes(self, chunk: int = 500, types=None) -> int:
+        """Give every record of a scoped type (``types``: of these types only) its scope columns (``scope``, and a scope record's ``scope_members`` and
         ``scope_closed``), in chunks, and take them off a record of a type that no longer has them. Scope records come
         before what falls under them, and a part after its owner. Returns how many rows were written."""
         n = 0
 
         def put(row):
             nonlocal n
-            want = self.scope_fn(row["data"])
+            want = self.scope_fn(row["data"], strict=True)
             have = {k: row[k] for k in _SCOPE_COLUMNS if k in row}
             if want != have:
                 gone = {k: "" for k in have if k not in want}
@@ -211,8 +211,8 @@ class LocalRecordStore:
                 n += 1
         last = ""
         while True:  # in the order of the ids: no chunk is read twice and none holds the whole collection
-            rows = self.db.records.find({"_id": {"$gt": last}}, sort=[("_id", 1)], limit=chunk,
-                                        fields=["type", "data", *_SCOPE_COLUMNS])
+            rows = self.db.records.find({"_id": {"$gt": last}, **({"type": {"$in": sorted(types)}} if types else {})},
+                                        sort=[("_id", 1)], limit=chunk, fields=["type", "data", *_SCOPE_COLUMNS])
             if not rows:
                 return n
             for row in rows:
@@ -228,7 +228,7 @@ class LocalRecordStore:
             if not rows:
                 return out
             for row in rows:
-                want = self.scope_fn(row["data"])
+                want = self.scope_fn(row["data"], strict=True)
                 if want != {k: row[k] for k in _SCOPE_COLUMNS if k in row}:
                     out.append(row["_id"])
             last = rows[-1]["_id"]
