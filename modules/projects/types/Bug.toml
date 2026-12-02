@@ -1,0 +1,7 @@
+# A bug: something that does not work as it should.
+id = "Bug"
+extends = "Issue"
+label = "Bug"
+plural = "Bugs"
+adds = ["Subtask"]   # the kinds its page offers to add under it, usual first
+summary = "Something that does not work as it should."

@@ -484,6 +484,34 @@ policy owner reviews a module's code and another installs it (`nova module revie
     the engagement for the service asked about), each record starting its own workflow, and Became points at it. A
     practice that sets nothing up picks Became by hand.
 
+- **projects**: issue tracking, as in Jira: projects, and issues that go from To do to Done on their own page. It
+  installs alone, and no clinic, firm or trade is assumed. See [docs/projects.md](docs/projects.md).
+  - **Keys:** a project's code starts its issues' keys (`WEB-12`; the project coded `OPS` has `OPS-1`), counted for
+    each project. `/WEB-12`, the search box, `[[WEB-12]]` and the API find it. An issue moved to another project is
+    keyed anew and its old key still finds it.
+  - **Kinds:** epic, story, bug, task and subtask under one abstract issue; a story is part of an epic, and a subtask
+    always of a story, a bug or a task. An issue has a priority, an assignee, labels, a component, a release, a due
+    date, story points and an estimate in hours (exact, to the hundredth), and links to any record (blocks, relates
+    to, duplicates).
+  - **A workflow each project picks:** `projects-simple` (To do, In progress, Done, Won't do), or `projects-review`,
+    which adds In review, done by someone other than whoever did the work. The work in a state goes to the assignee,
+    named in the answer that moves the issue on (only a project member can be picked); a state with nobody picked yet
+    waits for anyone who holds the role. A project that switches workflow moves the issues it holds on to the new
+    one, from where each is.
+  - **Releases:** one is released only when every issue that names it is done or won't do, and the project lead signs
+    it. **Work logs** are part of an issue and add their hours to it. **A daily sweep** marks an open issue past its
+    due date.
+  - **Sprints and the backlog:** a sprint is started and completed by the project lead (one active at a time);
+    completing it moves the unfinished issues on. The backlog is a project's open issues in the order people give them
+    by dragging, in a section for each sprint; a sprint has a board with a row for each assignee and a burndown.
+  - **Agents:** triage a new issue, break an epic into stories, draft a release's notes and a sprint's summary: each
+    for a person to accept. An agent may be an issue's assignee and do the work in progress; In review is always a
+    person's.
+  - **Finding and following:** boards have quick filters; the reporter and the assignee follow an issue; a roadmap
+    draws epics, sprints and releases over time.
+  - **Who:** everyone reads; a project member raises and works issues and logs hours; a project lead also keeps
+    projects, sprints, components and releases.
+
 - **inventory** (after InvenTree): parts and their bills of materials, the lots that hold them (stock items, with
   lot, serial and expiry), the storage locations they are kept in (a tree: site, room, cupboard or fridge), and the
   ledger of stock moves and builds. It installs alone.
@@ -739,7 +767,7 @@ packs/                practice packs (general-practice, accounting-office, medic
                       grants, members, workflows, skills, blocks, stand-in answers; and overlays on them (harbourview,
                       ironbound)
 modules/              dms (document control), qms (quality), plm (changes, requirements), wiki, wiki-sop,
-                      inventory, crm
+                      inventory, crm, projects
 tests/                rules, web (real HTTP), a practice of another kind
 deploy/               docker compose, Helm chart, LiteLLM config, env example
 docs/                 getting started, customizing, workflows, packs, the booking portal, inventory compliance

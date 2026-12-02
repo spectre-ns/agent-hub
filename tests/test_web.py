@@ -229,7 +229,7 @@ def test_a_physician_edits_and_signs_with_forms(hub, server):
     sign = item_for(hub, run, "sign")
     code, html = page("GET", f"/items/{sign}")
     # the decision leads the step's page: a button per outcome, each opening its own dialog
-    assert html.index('class="section rw-decide"') < html.index("<h2>Description</h2>") if "<h2>Description</h2>" in html \
+    assert html.index('class="section rw-decide"') < html.index("<h2>About this step</h2>") if "<h2>About this step</h2>" in html \
         else 'class="section rw-decide"' in html
     assert f'href="/items/{sign}/decide?outcome=sign' in html and 'type="radio"' not in html
     code, html = page("GET", f"/items/{sign}/decide?outcome=sign")
@@ -271,6 +271,44 @@ def _modules(hub, server):
     for m in hub.pack.modules:
         m.module.demo(hub)
     return rana
+
+
+def test_a_reference_is_held_the_same_whether_a_form_a_call_or_a_workflow_wrote_it(hub, server):
+    """A type that says ``object_references`` holds a reference as ``{"reference": "Type/id"}`` however it was
+    written: typed on the form, given plainly by a call (the CLI, the API), or given as an object. A placeholder's
+    ``.reference`` and a pre-filled link read it one way; a record written before this, holding ``"Type/id"``, reads the
+    same through ``.reference``. A type that does not say it holds a reference as it was given."""
+    from nova import expr
+    from test_rules import _type
+    for tid, more in (("Chit", ""), ("Slip", "object_references = true\n"), ("Plain", "")):
+        target = "" if tid == "Chit" else (
+            '[[field]]\nname = "chit"\ntype = "reference"\ntarget = ["Chit"]\n'
+            '[[field]]\nname = "more"\ntype = "reference"\ntarget = ["Chit"]\nlist = true\n')
+        _type(hub, f'id = "{tid}"\nkey = "{tid[:3].upper()}"\ndata_class = "clinical"\n{more}'
+                   f'[[field]]\nname = "title"\n{target}', tid)
+    amara, tok = M(hub, "dr-amara"), token(hub, "dr-amara")
+    chit = f"Chit/{hub.create_record(amara, 'Chit', {'title': 'Origin'})['id']}"
+    other = f"Chit/{hub.create_record(amara, 'Chit', {'title': 'Second'})['id']}"
+    held = {"reference": chit}
+    code, body = call(server, "POST", "/records/Slip", tok, form={"title": "By form", "chit": chit, "more": chit})
+    assert code == 303, body
+    hub.create_record(amara, "Slip", {"title": "By call", "chit": chit, "more": [chit]})
+    hub.create_record(amara, "Slip", {"title": "By object", "chit": {"reference": chit}, "more": [{"reference": chit}]})
+    got = {r["title"]: (r["chit"], r["more"]) for r in hub.records.search("Slip")}
+    assert got == {t: (held, [held]) for t in ("By form", "By call", "By object")}
+    # an edit, on its form or by a call, keeps the same shape
+    plain = next(r for r in hub.records.search("Slip") if r["title"] == "By call")
+    hub.update_record(amara, f"Slip/{plain['id']}", {"chit": other})
+    assert hub.records.read("Slip", plain["id"])["chit"] == {"reference": other}
+    code, _ = call(server, "POST", f"/records/Slip/{plain['id']}/edit", tok, form={"chit": chit})
+    assert code == 303 and hub.records.read("Slip", plain["id"])["chit"] == held
+    # a type that does not say it keeps what it was given
+    hub.create_record(amara, "Plain", {"title": "As given", "chit": chit, "more": [{"reference": chit}]})
+    assert [(r["chit"], r["more"]) for r in hub.records.search("Plain")] == [(chit, [held])]
+    # and a record that holds the plain text reads through .reference as the others do
+    assert expr.lookup({"record": {"chit": chit}}, "record.chit.reference") == chit
+    assert expr.lookup({"record": {"chit": held}}, "record.chit.reference") == chit
+    assert expr.gather({"record": {"more": [chit]}}, "record.more.*.reference") == [chit]
 
 
 def test_a_policy_owner_installs_modules_from_the_modules_page(hub, server):
@@ -621,7 +659,7 @@ def test_an_urgent_item_shows_the_patients_words_first_with_who_and_how_to_reach
     iid = item_for(hub, run, "urgent")
     page = app.page_item({"me": M(hub, "noor"), "query": {}, "path": f"/items/{iid}"}, iid)
     assert "The patient&#x27;s message" in page and "input.question" not in page
-    assert page.index("Crushing chest pain") < page.index("<h2>Description</h2>")
+    assert page.index("Crushing chest pain") < page.index("<h2>About this step</h2>")
     assert hub.title(pat).split(",")[0] in page  # the name, not only the id
     phone = hub.pack.facts(pat)["contact"]
     assert phone and e_(phone) in page
@@ -1299,12 +1337,15 @@ def test_a_wiki_has_a_second_column_of_spaces_and_the_open_spaces_page_tree(hub,
     assert '<ul class="pagetree">' in nav and "Add under Clinic handbook" in nav
     # a page with pages under it is listed by its title, folded or not: only what is under it folds away
     how = pages["How we work"]
-    assert (f'<li class="branch"><a class="branch" href="/records/WikiPage/{how["id"]}">How we work</a>'
-            f'<details><summary>') in nav
-    assert ">Hand hygiene</a>" in nav.split(">How we work</a>", 1)[1].split("</details>", 1)[0]
+    key = r'<span class="key">[A-Z]+-\d+</span> '  # a page in the tree is keyed, so it can be told apart and found again
+    assert re.search(rf'<li class="branch"><a class="branch" href="/records/WikiPage/{how["id"]}">{key}How we work</a>'
+                     rf'<details><summary>', nav)
+    assert "Hand hygiene</a>" in nav.split(" How we work</a>", 1)[1].split("</details>", 1)[0]
+    assert not re.search(rf'class="top"[^>]*>{key}', nav)  # a space is named by its title alone
     assert "Old rota" not in nav                                              # archived pages are left out
     archived = call(server, "GET", f"/records/WikiPage/{old['id']}", sam)[1]  # unless it is the one open
-    assert 'aria-current="page">Old rota</a>' in re.search(r'<nav class="subnav".*?</nav>', archived, re.S).group(0)
+    assert re.search(r'aria-current="page"><span class="key">[A-Z]+-\d+</span> Old rota</a>',
+                     re.search(r'<nav class="subnav".*?</nav>', archived, re.S).group(0))
     # the list of pages and the wiki's home show the spaces too; a type without a navigator has none
     assert '<nav class="subnav"' in call(server, "GET", "/records/WikiPage", sam)[1]
     assert '<nav class="subnav"' in call(server, "GET", "/views/wiki-home", sam)[1]
@@ -3108,6 +3149,10 @@ def test_a_records_activity_block_is_fetched_alone_with_an_etag_and_refused_as_i
     from test_record_page import _called_back
     ref, run = _called_back(hub)
     tok = token(hub, "dr-amara")
+    fu = follow_up_run(hub, run)
+    assert "data-live" not in _get_with(server, f"/records/{ref}/activity", tok)[2]  # only waiting for a nurse
+    step = next(iter(fu["steps"]))  # the follow-up goes on by itself: a job of its is in the queue
+    hub.db.runs.update({"_id": fu["id"]}, {"$set": {f"steps.{step}.state": "queued"}})
     code, head, frag = _get_with(server, f"/records/{ref}/activity", tok)
     assert code == 200 and frag.startswith('<section id="activity" class="rw-activity"') and "data-live" in frag
     page = call(server, "GET", f"/records/{ref}", tok)[1]
@@ -3116,7 +3161,6 @@ def test_a_records_activity_block_is_fetched_alone_with_an_etag_and_refused_as_i
     assert tag and tag.startswith('"')
     code, h304, body = _get_with(server, f"/records/{ref}/activity", tok, {"If-None-Match": tag})
     assert code == 304 and body == "" and h304.get("ETag") == tag
-    fu = follow_up_run(hub, run)
     hub.db.runs.update({"_id": fu["id"]}, {"$set": {"status": "completed"}})
     code, head2, frag2 = _get_with(server, f"/records/{ref}/activity", tok, {"If-None-Match": tag})
     assert code == 200 and head2.get("ETag") != tag and "data-live" not in frag2
@@ -3395,3 +3439,30 @@ def test_records_are_imported_from_their_list_and_over_the_api(hub, server):
     code, _, out = send("/api/records/Document/$import", {"mapping": mapping}, b"Title,Owner\nAudit,rana\n")
     got = json.loads(out)
     assert code == 200 and got["written"] and got["import"] == 2 and len(got["created"]) == 1, got
+
+
+def test_pages_of_types_under_other_types_open_for_every_one_of_many_visitors_at_once(hub, server):
+    """A page reads the type it shows, and the types under it read their parent first. Many visitors on a server
+    that has just read its definitions afresh (a change was approved, or it just started) are each shown the page:
+    none is told 500 because another is reading the same parent just then."""
+    for tid, src in (("Household", 'id = "Household"\nextends = "Subject"\nkey = "HHX"\ndata_class = "clinical"\n'),
+                     ("Family", 'id = "Family"\nextends = "Household"\n'),
+                     ("Lodger", 'id = "Lodger"\nextends = "Household"\n')):
+        hub.approve(M(hub, "dr-amara"), "type", tid, hub.propose("type", M(hub, "rana"), src)["version"])
+    tok = token(hub, "dr-amara")
+    paths = ["/records/Family/new", "/records/Lodger/new", "/records/Family", "/records/Lodger"]
+    failed = []
+    for _ in range(8):
+        hub._defs_reset()  # as a change approved in another process, or a start, leaves it
+        results = []
+
+        def visit(p):
+            results.append((p, call(server, "GET", p, tok)[0]))
+
+        threads = [threading.Thread(target=visit, args=(paths[i % len(paths)],)) for i in range(16)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        failed += [r for r in results if r[1] != 200]
+    assert failed == []

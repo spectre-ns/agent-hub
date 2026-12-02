@@ -1,0 +1,121 @@
+id = "projects-breakdown"
+title = "Break an epic into stories"
+summary = """A project lead asks for an epic to be broken down. An agent drafts the stories as rows on the epic; the lead
+keeps, changes or drops each row and approves them, and each row becomes a story under the epic. The agent decides
+nothing, and nothing is made until the lead approves."""
+record = "Epic"
+
+# Started by hand by a project lead on an epic. A companion of the epic's own workflow: it moves nothing. The agent's
+# lines are parsed into the epic's Draft stories (projects.draft-breakdown); the lead edits that table on the epic's
+# page, then approves, and an edge makes a story for each row that is left, then clears the table.
+
+[trigger]
+starters = ["project-lead"]
+
+[start]
+to = "drafting"
+label = "Asked for"
+
+[[state]]
+id = "drafting"
+label = "Being drafted"
+tone = "waiting"
+
+[[state.work]]
+id = "draft"
+title = "Draft the stories of the epic"
+kind = "task"
+role = "project-assistant"
+skill = "projects-breakdown"
+risk = "low"
+due = "1d"
+escalate_to = "project-lead"
+people_role = "project-lead"
+context = ["provider:projects-issue"]
+instructions = """Read the epic and draft the stories it breaks into, one line each: Title | points | what it is. You
+only draft: the project lead keeps, changes or drops each, then approves."""
+
+[[edge]]
+id = "drafted"
+label = "Drafted"
+from = "drafting"
+to = "to-approve"
+
+[[edge.do]]
+id = "rows"
+title = "Put the drafted stories on the epic"
+action = "projects.draft-breakdown"
+[edge.do.params]
+stories = "{{draft.stories}}"
+
+[[state]]
+id = "to-approve"
+label = "To approve"
+tone = "attention"
+
+[[state.work]]
+id = "approve"
+title = "Keep, change or drop the drafted stories"
+kind = "task"
+role = "project-lead"
+persons_only = true
+due = "3d"
+context = ["record:project-work", "draft"]
+instructions = """The drafted stories are on the epic's page, under Draft stories. Change a row, take out one you do not
+want, or add one, then approve: each row that is left becomes a story in this epic's project, under the epic. Or drop
+them all."""
+[[state.work.fields]]
+name = "comment"
+label = "Note"
+type = "text"
+
+[[edge]]
+id = "approved"
+label = "Make the stories"
+from = "to-approve"
+to = "made"
+
+[[edge.do]]
+id = "make"
+title = "Make a story for each row"
+action = "record.create"
+for_each = "{{record.breakdown}}"
+[edge.do.params]
+type = "Story"
+[edge.do.params.data]
+title = "{{each.title}}"
+description = "{{each.description}}"
+points = "{{each.points}}"
+reporter = "{{approve.by}}"
+parent = { reference = "{{run.record}}" }
+project = { reference = "{{record.project.reference}}" }
+
+[[edge.do]]
+id = "clear"
+title = "Clear the draft"
+action = "record.update"
+after = ["make"]
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+breakdown = []
+
+[[edge]]
+id = "dropped"
+label = "Drop them"
+from = "to-approve"
+to = "made"
+
+[[edge.do]]
+id = "clear-dropped"
+title = "Clear the draft"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+breakdown = []
+
+[[state]]
+id = "made"
+label = "Done"
+tone = "done"

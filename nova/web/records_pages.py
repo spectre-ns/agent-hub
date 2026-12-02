@@ -14,7 +14,7 @@ import urllib.parse
 
 from .. import pack as packmod
 from .. import export as exportmod
-from .. import schema, visibility
+from .. import listing, schema, visibility
 from ..hub import Conflict, HubError, Denied, Invalid, NotFound
 from .. import clock, decimals
 
@@ -126,12 +126,16 @@ class _Without:
 
 class RecordPages:
     @staticmethod
-    def refusal_html(error, lead: str = "") -> str:
+    def refusal_html(error, lead: str = "", doing: str = "") -> str:
         """A refusal in words, as every page that was refused shows it: its message (after ``lead``), then each of
         the reasons it carries (``HubError.problems``) that is not the message itself, as a list: what was wrong, not
-        only that something was. ``error``: the refusal, or its words."""
+        only that something was. ``error``: the refusal, or its words. ``doing``: for a record's form ("save",
+        "create"), the refusal that only says "the bug has problems" reads "Can't save this bug" instead."""
         msg = str(error)
-        probs = list(dict.fromkeys(str(p) for p in (getattr(error, "problems", None) or []) if str(p) not in ("", msg)))
+        probs_of = getattr(error, "problems", None)
+        if doing and probs_of and (m := re.fullmatch(r"the (.+) has problems", msg)):
+            msg = f"Can't {doing} this {m.group(1)}"
+        probs = list(dict.fromkeys(str(p) for p in (probs_of or []) if str(p) not in ("", msg)))
         return (f"<p>{e(lead)}{e(msg)}</p>"
                 + (f'<ul class="problems">{"".join(f"<li>{e(p)}</li>" for p in probs)}</ul>' if probs else ""))
 
@@ -139,9 +143,13 @@ class RecordPages:
         """Whom a member field, or a table's member column, offers: the active people, and the active agents too
         when the field says an agent may be chosen (``agents = true``); of those, only who holds one of its ``roles``
         when it has them; with whoever it names now kept, so a form saved again keeps them. A save that adds anyone
-        else is refused (``Hub._check_people_named``, ``Hub._role_problems``; a step's, ``Engine._pick_problems``)."""
+        else is refused (``Hub._check_people_named``, ``Hub._role_problems``; a step's, ``Engine._pick_problems``).
+        A step's answer field may carry ``_agents``, the ids of the agents that could take the work it names
+        (``Engine.answer_agents``): no other agent is offered."""
         kinds = ("person", "agent") if f.get("agents") else ("person",)
         out = [m for k in kinds for m in self.hub.members(k) if m["status"] == "active"]
+        if "_agents" in f:
+            out = [m for m in out if m["kind"] != "agent" or m["id"] in f["_agents"]]
         if f.get("roles"):
             held = {m["id"] for r in f["roles"] for m in self.hub.active_holders(r)}
             out = [m for m in out if m["id"] in held]
@@ -159,6 +167,9 @@ class RecordPages:
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)", self.post_record_create)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/new", self.page_record_new)
         R("GET", r"/create", self.page_create)
+        R("GET", r"/me/filters", self.page_saved_filters)
+        R("POST", r"/me/filters", self.post_filter_save)
+        R("POST", r"/me/filters/(?P<fid>[\w-]+)/(?P<verb>rename|delete)", self.post_filter_change)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/export", self.page_export_list)  # before a record's own page
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/import", self.page_import)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/import", self.post_import)
@@ -170,9 +181,11 @@ class RecordPages:
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/journey", self.page_record_journey)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/(?P<verb>edit|move|sign)", self.post_record)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/move", self.page_move)
+        R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/place", self.post_place)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/attach", self.post_attach)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/link", self.page_link)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/(?P<verb>link|unlink)", self.post_link)
+        R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/(?P<verb>follow|unfollow)", self.post_follow)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/override", self.post_override)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/repin", self.post_repin)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/files/(?P<blob>[0-9a-f]{64})", self.get_file)
@@ -474,10 +487,10 @@ class RecordPages:
         the rest (the Work tab's, so the record's page offers each once). ``kind``: the buttons' look (``secondary``)."""
         hub = self.hub
         rt = hub.record_type(rtype)
-        own = (rt.workflow or {}).get("id") if rt else None
+        own = hub.own_workflows(rt) if rt else set()  # its moves, not work about it: each one its scope may choose
 
         def walking(wf) -> bool:
-            return bool(wf.record) and not wf.new_record and wf.id != own
+            return bool(wf.record) and not wf.new_record and wf.id not in own
 
         return "".join(
             f'<a class="btn{" " + e(kind) if kind else ""}" href="/start/{e(wf.id)}?record='
@@ -485,7 +498,22 @@ class RecordPages:
             for wf in (w["workflow"] for w in hub.workflows())
             if (walks is None or walking(wf) == walks)
             and rtype in hub.engine.start_on(wf) and hub.can(me, "starter", f"workflow:{wf.id}")
-            and not hub.engine.start_over_refusal(wf, ref) and not hub.engine.where_refusal(wf, ref))
+            and not hub.engine.start_over_refusal(wf, ref) and not hub.engine.where_refusal(wf, ref)
+            and not self._open_twin(wf, ref))
+
+    def _open_twin(self, wf, ref: str) -> bool:
+        """A workflow that allows one open run for each record (``trigger.one_open_per = "record"``), with one open on
+        this record already: starting another is refused, so it is not offered (its own work is on the record's page)
+        unless the trigger lets a starter confirm another."""
+        return (getattr(wf, "one_open_per", None) == "record" and not wf.allow_duplicate
+                and self.hub.engine.open_duplicate(wf, ref, {}) is not None)
+
+    def key_tag_of(self, rec: dict | None, text: str = "", *, seen: bool = False) -> str:
+        """A record's key, muted, to go before its name wherever a page lists records related to the one it shows
+        (its children, what links to it, what was made from it): ``CatalogMixin.key_shown`` says which key, or none
+        (a type that keys none, a record a restriction withholds, a name that already begins with it)."""
+        key = self.hub.key_shown(rec, seen=seen)
+        return f'<span class="key">{e(key)}</span> ' if key and not text.startswith(key) else ""
 
     def record_link(self, ref: str) -> str:
         t, _, rid = ref.partition("/")
@@ -497,7 +525,8 @@ class RecordPages:
             return f'<span class="muted">{e(rt.label)} you may not open</span>'
         rec = self.hub.records.read(t, rid) if self.hub.record_type(t) else None
         if rec:  # named by its title; the field's label says what it is
-            return f'<a href="{e(self.record_href(ref))}">{e(self.hub.short_title(rec))}</a>'
+            name = self.hub.short_title(rec)
+            return f'{self.key_tag_of(rec, name)}<a href="{e(self.record_href(ref))}">{e(name)}</a>'
         return f'<a href="{e(self.record_href(ref))}">{e(rt.label if rt else ref)}</a>'
 
     def _ref_text_html(self, ref: str) -> str:
@@ -971,7 +1000,8 @@ class RecordPages:
             for t in targets:
                 if t != "*" and t not in self.hub.member_types() and self.hub.records.read(t, rid):
                     return f"{t}/{rid}"
-        lead = lambda text: re.split(r" \(| · ", text, maxsplit=1)[0].strip()  # "Name (born …) · card …": its name part
+        lead = lambda text: re.sub(r"^[A-Za-z][A-Za-z0-9]{0,7}-\d+\s+(?=\S)", "", re.split(
+            r" \(| · ", text, maxsplit=1)[0].strip())  # "WEB-3 Name (born …) · card …": its name part, without the key
         for t in targets:
             if t == "*" or t in self.hub.member_types() or not self.hub.record_type(t):
                 continue
@@ -987,11 +1017,21 @@ class RecordPages:
                                            f"{len(hits)} records are called {typed!r}: type more of it (a date of "
                                            f"birth or number), or open the one you mean and link it from there"))
 
-    def _ref_options(self, f, refs: list[str], me) -> tuple[list[tuple[str, str]], bool]:
-        """The records a reference field may be set to, as (Type/id, title), and whether there are too many to list
-        (then a name is typed). What it points at now (``refs``) is always one, even beyond the list or not readable
-        by this member: saving the form never drops a link the member did not touch."""
+    def _ref_options(self, f, refs: list[str], me, rec: dict | None = None) -> tuple[list[tuple[str, str]], bool]:
+        """The records a reference field may be set to, as (Type/id, key and title), and whether there are too many to
+        list (then a name is typed). What it points at now (``refs``) is always one, even beyond the list or not
+        readable by this member: saving the form never drops a link the member did not touch. A field with ``same``
+        offers only the records that share that field's value with ``rec`` (a parcel's crate at its own site);
+        while ``rec`` has none yet, all of them are offered, told apart, and saving refuses one that is not of its
+        own. Records that still share a name are told apart."""
         options, many = [], False
+        scope = None  # the value of the field ``same`` names, in the record the form is for
+        if f.get("same") and rec:
+            own = self.hub.record_type(rec.get("resourceType") or "")
+            sf = own.field(f["same"]) if own else None
+            if sf is not None:
+                scope = schema.ref_of(schema.first(rec, sf["path"])) if sf["type"] == "reference" \
+                    else schema.first(rec, sf["path"])
         members = self.hub.member_types()
         for t in self.hub.concrete(f["target"]):
             if t in members and f.get("roles"):  # only the people who hold one of the field's roles
@@ -1002,9 +1042,18 @@ class RecordPages:
                 options += [(f"{t}/{m['id']}", m["name"]) for m in self.hub.members("person")
                             if m["status"] == "active"]
             elif t != "*" and self.hub.record_type(t) and self._may_read(me, t):
-                found = self.hub.records.search(t, limit=PICK + 1)
+                tt = self.hub.record_type(t)
+                tsf = tt.field(f["same"]) if f.get("same") and tt else None
+                if tsf is not None and scope:  # only the records of the same scope (a crate at its own site)
+                    found = [r for r in self.hub.records.search(t, limit=None)
+                             if (schema.ref_of(schema.first(r, tsf["path"])) if tsf["type"] == "reference"
+                                 else schema.first(r, tsf["path"])) == scope]
+                else:
+                    found = self.hub.records.search(t, limit=PICK + 1)
                 many = many or len(found) > PICK
-                options += [(f"{t}/{r['id']}", self.hub.title(r)) for r in found[:PICK]]
+                # no scope yet: every one, each with the record it is of, to tell them apart
+                options += [(f"{t}/{r['id']}", self._with_scope(self.hub.labelled(r), r, tsf)
+                             if tsf is not None and not scope else self.hub.labelled(r)) for r in found[:PICK]]
         have = {v for v, _ in options}
 
         def shown(r):
@@ -1012,8 +1061,22 @@ class RecordPages:
             if t in members:
                 m = self.hub.db.members.find_one({"_id": rid}, fields=["name"])
                 return m["name"] if m else r
-            return (self.hub.title(self.hub.records.read(t, rid) or {}) or r) if self._may_read(me, t) else r
-        return [(r, shown(r)) for r in refs if r not in have] + options, many
+            return (self.hub.labelled(self.hub.records.read(t, rid) or {}) or r) if self._may_read(me, t) else r
+        options = [(r, shown(r)) for r in refs if r not in have] + options
+        names: dict[str, int] = {}
+        for _, lbl in options:
+            names[lbl] = names.get(lbl, 0) + 1
+        # records that still share a name are told apart by the end of their address
+        return [(v, f"{lbl} · {v.split('/', 1)[1][-6:]}" if names[lbl] > 1 else lbl) for v, lbl in options], many
+
+    def _with_scope(self, label: str, r: dict, sf: dict) -> str:
+        """A record's label with the record it is of (``same``): Crate 1 (North site)."""
+        ref = schema.ref_of(schema.first(r, sf["path"])) if sf["type"] == "reference" else None
+        if not ref or "/" not in ref:
+            return label
+        t, _, rid = ref.partition("/")
+        there = self.hub.records.read(t, rid) if self.hub.record_type(t) else None
+        return f"{label} ({self.hub.title(there)})" if there else label
 
     def _any_record_input(self, f, name: str, refs: list[str], me) -> str:
         """A reference to one record of any type (what an enquiry became): a search box suggesting the records the
@@ -1068,7 +1131,7 @@ class RecordPages:
                     "Its address, Type/id, as its page's address ends" + (": several, separated by commas." if multi
                                                                           else ".")]
                 return self._labelled(f, ctl, cid, helps)
-            options, many = self._ref_options(f, refs, me)
+            options, many = self._ref_options(f, refs, me, rec)
             own = self.hub.record_type((rec or {}).get("resourceType", ""))
             if own and own.parent == f["path"] and rec.get("id"):  # a record is never its own parent
                 options = [(v, lbl) for v, lbl in options if v != f"{own.id}/{rec['id']}"]
@@ -1408,6 +1471,18 @@ class RecordPages:
         q = req["query"].get("q", "").lower()
         from .server import SHOWN
         linked = req["query"].get("linked", "")
+        if "add" in req["query"]:  # the filter form: a filter added to the address, which then says it plainly
+            keep = {k: v for k, v in req["query"].items() if k not in ("add", "value") and not k.startswith("value.")}
+            added = req["query"]["add"]  # what was typed, else what was picked from the field's own list
+            said = (req["query"].get("value", "").strip() or req["query"].get(f"value.{added}", "").strip()) if added else ""
+            if said:
+                keep[f"f.{added}"] = said
+            raise self._redirect(self._list_href(rtype, keep))
+        lst = listing.parse(hub, me, rt, req["query"])
+        if lst.active and not hasattr(hub.records, "reindex"):  # a store that cannot filter in its database
+            lst = listing.Listing(problems=["This practice keeps its records elsewhere, so a list cannot be filtered "
+                                            "or sorted here."])
+        listed = {"match": lst.match, "order": lst.order}
         # a booked thing (a visit): in time order, and Today, the day's in the order they come
         timed = bool(rt.date and "start" in (rt.base_map or {}))
         today = timed and req["query"].get("when") == "today"
@@ -1415,14 +1490,15 @@ class RecordPages:
             recs, more = self._linked_records(me, rtype, rt, linked), False
         elif today:
             day = hub.engine.now().date().isoformat()
-            recs = [r for r in hub.search_records(me, rtype, limit=None, text=q or None)
+            recs = [r for r in hub.search_records(me, rtype, limit=None, text=q or None, **listed)
                     if schema.record_date(rt, r)[:10] == day]
-            recs.sort(key=lambda r: schema.record_date(rt, r))
+            if not lst.order:
+                recs.sort(key=lambda r: schema.record_date(rt, r))
             more = False
         else:
-            recs = hub.search_records(me, rtype, limit=SHOWN + 1, text=q or None)  # without what they may not read
+            recs = hub.search_records(me, rtype, limit=SHOWN + 1, text=q or None, **listed)  # without what they may not read
             more, recs = len(recs) > SHOWN, recs[:SHOWN]
-            if timed:
+            if timed and not lst.order:
                 recs.sort(key=lambda r: schema.record_date(rt, r), reverse=True)
         hub.note_list(me, recs, how="search" if q else "list", what=f"records:{rtype}", text=q or None)
         lc = rt.lifecycle
@@ -1443,7 +1519,7 @@ class RecordPages:
         table = (f'<div class="tablewrap"><table><tr>' + ("<th>Key</th>" if keyed else "") + f'<th>{e(rt.label)}</th>'
                  + ("<th>Type</th>" if kinds else "") + ("<th>Status</th>" if lc else "")
                  + "".join(f"<th>{e(f['label'])}</th>" for f in heads) + f"</tr>{rows}</table></div>") if recs else (
-            f"<p class='muted'>No {e(self._lower(rt.plural))} yet.</p>")
+            f"<p class='muted'>No {e(self._lower(rt.plural))} {'match' if lst.chips else 'yet'}.</p>")
         if req["query"].get("parent"):  # the old way to add under a record: its create form now has its own page
             raise self._redirect(f"/records/{rtype}/new?parent={urllib.parse.quote(req['query']['parent'])}")
         create = (f'<a class="btn primary" href="/records/{e(rtype)}/new" data-modal>Create</a>'
@@ -1454,9 +1530,13 @@ class RecordPages:
                      f'from its {e(ol)}, and add one there.</p></div>' + table)
         search = (f'<form class="inline"><input name="q" value="{e(q)}" placeholder="Search {e(self._lower(rt.plural))}" aria-label="Search {e(self._lower(rt.plural))}">'
                   + (f'<input type="hidden" name="when" value="today">' if today else "")
+                  + "".join(f'<input type="hidden" name="{e(k)}" value="{e(v)}">' for k, v in lst.query().items())
                   + f'<button class="secondary">Search</button></form>')
+        if not linked:
+            search += self._filter_bar(me, rtype, rt, lst, req["query"])
         if timed and not linked:  # all of them, latest first, or today's in the order they come
             qq = f"&q={urllib.parse.quote(q)}" if q else ""
+            qq += "".join(f"&{urllib.parse.quote(k)}={urllib.parse.quote(v)}" for k, v in lst.query().items())
             search += (f'<nav class="filters when" aria-label="Which ones">'
                        f'<a class="btn {"secondary" if today else "selected"}" href="/records/{e(rtype)}{"?q=" + e(urllib.parse.quote(q)) if q else ""}"'
                        f'{"" if today else " aria-current=page"}>All, latest first</a>'
@@ -1482,6 +1562,142 @@ class RecordPages:
         return self.layout(req, rt.plural, search + table + note,
                            crumbs=[("/records", "Records"), (None, rt.plural)], subnav=self.navigator(me, rtype),
                            actions=export + create)
+
+    # ---------------------------------------------------------------- a list's filters and sort, and saved filters
+    @staticmethod
+    def _list_href(rtype: str, query: dict) -> str:
+        return f"/records/{rtype}" + (f"?{listing.encode(query)}" if query else "")
+
+    def _filter_bar(self, me, rtype: str, rt, lst, query: dict) -> str:
+        """The list's filters as chips (each clears alone, the rest staying in the address), what was left out and
+        why, the form that adds a filter or a sort, and the one that keeps them under a name."""
+        hub = self.hub
+        # the address as it is used: what was left out is no longer in it, and the filters and sort are the list's own
+        rest = {**{k: v for k, v in query.items() if k not in ("add", "value") and not k.startswith("value.")
+                   and not listing.is_filter_key(k)},
+                **lst.query()}
+        out = []
+        if lst.problems:
+            out.append('<div class="flash warning" role="status"><ul>' + "".join(f"<li>{e(p)}</li>" for p in lst.problems)
+                       + "</ul></div>")
+        chips = []
+        for c in lst.chips:
+            gone = {k: v for k, v in rest.items() if k != c.key}
+            chips.append(f'<a class="chip on{" bad" if c.unresolved else ""}" href="{e(self._list_href(rtype, gone))}" '
+                         f'title="Clear this filter" '
+                         f'aria-label="Clear the filter {e(c.field["label"])}: {e(c.words)}'
+                         f'{" (no record found)" if c.unresolved else ""}">'
+                         f'{e(c.field["label"])}: {e(c.words)} <span aria-hidden="true">×</span></a>')
+        if lst.sort:
+            f, desc = lst.sort
+            gone = {k: v for k, v in rest.items() if k != "sort"}
+            chips.append(f'<a class="chip on" href="{e(self._list_href(rtype, gone))}" title="Clear the sort" '
+                         f'aria-label="Clear the sort by {e(f["label"])}">Sorted by {e(f["label"])}'
+                         f'{" (high to low)" if desc else ""} <span aria-hidden="true">×</span></a>')
+        if chips:
+            out.append('<nav class="filters" aria-label="Filters on this list">' + "".join(chips) + "</nav>")
+        fields = listing.filterable(hub, me, rt)
+        sorts = listing.sortable(hub, me, rt)
+        if fields or sorts:
+            hidden = "".join(f'<input type="hidden" name="{e(k)}" value="{e(v)}">' for k, v in rest.items() if k != "sort")
+            again = next((c for c in lst.chips if c.unresolved), None)  # a value that found nothing: the form has it to correct
+            pick = "".join(f'<option value="{e(f["name"])}"{" selected" if again and again.field["name"] == f["name"] else ""}>'
+                           f'{e(f["label"])}</option>' for f in fields)
+            how = ("".join(f'<option value="{e(f["name"])}"{" selected" if lst.sort and lst.sort[0] is f and not lst.sort[1] else ""}>'
+                           f'{e(f["label"])}, low to high</option>'
+                           f'<option value="-{e(f["name"])}"{" selected" if lst.sort and lst.sort[0] is f and lst.sort[1] else ""}>'
+                           f'{e(f["label"])}, high to low</option>' for f in sorts))
+            picks = "".join(self._filter_pick(me, rt, f) for f in fields)  # a reference's records, a choice's options
+            out.append(
+                f'<details class="addfilter"{" open" if lst.problems else ""}><summary>Filter and sort</summary>'
+                f'<form method="get" action="/records/{e(rtype)}" class="filters">{hidden}'
+                + (f'<label>Filter by <select name="add" data-filter-field><option value="">(none)</option>{pick}</select></label>'
+                   f'<label data-filter-text>is <input name="value" placeholder="open,review  !done  2026-01-01..  me  none  '
+                   f'a name, key or code" aria-label="Value to filter by"'
+                   f'{f" value={chr(34)}{e(again.text)}{chr(34)}" if again else ""}></label>{picks}' if fields else "")
+                + (f'<label>Sort by <select name="sort"><option value="">(newest first)</option>{how}</select></label>'
+                   if sorts else "")
+                + '<button class="secondary">Apply</button></form></details>')
+        if lst.active:
+            out.append(
+                f'<form method="post" action="/me/filters" class="filters"><input type="hidden" name="type" value="{e(rtype)}">'
+                f'<input type="hidden" name="query" value="{e(listing.encode(lst.query()))}">'
+                f'<label>Save this list as <input name="name" maxlength="{listing.MAX_NAME}" required '
+                f'aria-label="Name of the saved filter"></label><button class="secondary">Save filter</button></form>')
+        if listing.saved(hub, me["id"]):
+            out.append('<p class="muted"><a href="/me/filters">Your saved filters</a></p>')
+        return "".join(out)
+
+    def _filter_pick(self, me, rt, f: dict) -> str:
+        """The list a filter's value is picked from, for a field that has one: a reference's records (a name, and its
+        key), a choice's or a state's options. Hidden until the filter's field is chosen (a box to type in stays for
+        several values, ``!`` and the rest); none for a field with no list, or too many records to show."""
+        from .. import views as viewmod
+        opts: list[tuple[str, str]] = []
+        if f["type"] == "reference":
+            options, many = self._ref_options(f, [], me)
+            if many or not options or len(options) > 100:
+                return ""
+            for v, lbl in options:
+                key = self.hub.key_of(v)
+                opts.append((v, f"{lbl} ({key})" if key and key not in lbl else lbl))
+        elif f["type"] == "choice" and (f.get("choices") or rt.lifecycle):
+            state = bool(rt.lifecycle) and f["path"] == rt.lifecycle.get("path")
+            opts = [(str(c), rt.state_label(c) if state else self._choice_label(f, c))
+                    for c in ((viewmod.list_states(self.hub, rt, me) if state else None) or f.get("choices") or [])]
+        else:
+            return ""
+        name = f"value.{f['name']}"
+        return (f'<label data-filter-pick="{e(f["name"])}" hidden>is <select name="{e(name)}" disabled '
+                f'aria-label="{e(f["label"])} to filter by"><option value="">(choose)</option>'
+                + "".join(f'<option value="{e(v)}">{e(lbl)}</option>' for v, lbl in opts) + '</select></label>')
+
+    def page_saved_filters(self, req, error: str = "", done: str = ""):
+        me, hub = req["me"], self.hub
+        rows = listing.saved(hub, me["id"])
+        err = f'<div class="error" role="alert">{e(error)}</div>' if error else ""
+        ok = f'<div class="ok" role="status">{e(done)}</div>' if done else ""
+        items = []
+        for s in rows:
+            rt = hub.record_type(s["type"])
+            readable = rt is not None and self._may_read(me, rt.id)
+            href = self._list_href(s["type"], dict(urllib.parse.parse_qsl(s["query"])))
+            name = f'<a href="{e(href)}">{e(s["name"])}</a>' if readable else e(s["name"])
+            what = e(rt.plural if rt else s["type"]) + ("" if readable else " (you may not read these now)")
+            items.append(
+                f'<li class="card"><b>{name}</b> <span class="muted">{what}</span>'
+                f'<form method="post" action="/me/filters/{e(s["id"])}/rename" class="inline">'
+                f'<input name="name" value="{e(s["name"])}" maxlength="{listing.MAX_NAME}" aria-label="New name">'
+                f'<button class="secondary">Rename</button></form>'
+                f'<form method="post" action="/me/filters/{e(s["id"])}/delete" class="inline">'
+                f'<button class="secondary">Delete</button></form></li>')
+        body = (f'{ok}{err}<p>Up to {listing.MAX_SAVED} lists you filtered and sorted, kept for you only and shown in the '
+                f'sidebar on the list each was saved on. You have {len(rows)}. To keep one, filter a list and save it from there.</p>'
+                + (f'<ul class="plain">{"".join(items)}</ul>' if items else '<p class="muted">None saved yet.</p>'))
+        return self.layout(req, "Saved filters", body, crumbs=[("/records", "Records"), (None, "Saved filters")])
+
+    def post_filter_save(self, req):
+        from .server import Rendered
+        f = self.form(req)
+        rtype = str(f.get("type") or "")
+        query = dict(urllib.parse.parse_qsl(str(f.get("query") or "")))
+        try:
+            self.hub.save_filter(req["me"], f.get("name", ""), rtype, query)
+        except (Invalid, Denied, NotFound) as exc:
+            raise Rendered(422 if isinstance(exc, Invalid) else 403, self.page_saved_filters(req, error=str(exc))) from None
+        raise self._redirect(self._list_href(rtype, query))
+
+    def post_filter_change(self, req, fid, verb):
+        from .server import Rendered
+        f = self.form(req)
+        try:
+            if verb == "rename":
+                self.hub.rename_filter(req["me"], fid, f.get("name", ""))
+            else:
+                self.hub.delete_filter(req["me"], fid)
+        except (Invalid, NotFound) as exc:
+            raise Rendered(422, self.page_saved_filters(req, error=str(exc))) from None
+        return self.page_saved_filters(req, done="Renamed." if verb == "rename" else "Deleted.")
 
     def _linked_records(self, me, rtype, rt, ref) -> list[dict]:
         """Every record of ``rtype`` that points at ``ref`` and that the member may read, newest first."""
@@ -1522,14 +1738,14 @@ class RecordPages:
             raise Denied(f"{one[0].upper()}{one[1:]} is made by a workflow, not by hand: {why}")
         under = q.get("parent", "") or (kept or {}).get("_parent", "")
         seed = {k: v for k, v in (kept or {}).items() if k not in ("_parent", "_owner", "_files")} or None
-        if rt.parent and under.startswith(rtype + "/"):
+        if rt.parent and under.split("/", 1)[0] in hub.concrete(rt.field(rt.parent)["target"]):
             seed = {"resourceType": rtype, **(seed or {}), **schema.put({}, rt.parent, {"reference": under})}
         for f in rt.fields:  # a link named in the address (New visit, from a patient's page): filled in
             got = q.get(f["name"]) or q.get(f["path"])
             if (f["type"] == "reference" and not f["path"].endswith(".*") and isinstance(got, str)
                     and got.split("/", 1)[0] in self.hub.concrete(f["target"]) and not (kept or {}).get(f["path"])):
                 seed = schema.put({"resourceType": rtype, **(seed or {})}, f["path"], {"reference": got})
-        err = f'<div class="flash error" role="alert">{self.refusal_html(error)}</div>' if error else ""
+        err = f'<div class="flash error" role="alert">{self.refusal_html(error, doing="create")}</div>' if error else ""
         crumbs = [("/records", "Records"), (f"/records/{rtype}", rt.plural), (None, "Create")]
         skip, own, cancel, back = (), "", f"/records/{e(rtype)}", '<a class="btn subtle back" href="/start" data-modal>← Back</a>'
         if rt.part_of:  # a part is added to its owner: which one, first
@@ -1554,6 +1770,7 @@ class RecordPages:
             crumbs = [(href, self.hub.short_title(o)), (f"{href}#part-{rtype}", rt.plural), (None, "Add")]
         seed = self._reversal_seed(me, rt, q, seed, kept)
         seed = self._seed_from_links(me, rt, seed, kept)
+        seed = self._seed_defaults(me, rt, seed, kept, q)
         start = f' It starts as <b>{e(lc["initial"])}</b>.' if lc and lc.get("initial") else ""
         inputs = self._inputs(rt, seed, me, "create", skip=skip)
         files = self._new_files_html(rt, me, kept)
@@ -1591,6 +1808,30 @@ class RecordPages:
                         copy = schema.put(copy, f["path"], None)
         return {**{k: v for k, v in copy.items() if v is not None}, **(seed or {}), "resourceType": rt.id}
 
+    def _seed_defaults(self, me, rt, seed: dict | None, kept: dict | None, q: dict) -> dict | None:
+        """What a field says its new record's form starts with (``default``): "today", the practice's today, in a date
+        field; "me", whoever is making the record when a person, in a member field. Not on a form shown again after a
+        refusal (what was typed, or left empty, stays), not over a value the address or a link already gave, and not
+        for a field the member may not write."""
+        if kept is not None:
+            return seed
+        for f in rt.fields:
+            want = f.get("form_default")
+            path = f["path"]
+            if (not want or not SIMPLE.fullmatch(path) or schema.first(seed or {}, path) not in (None, "")
+                    or q.get(f["name"]) or not visibility.may_field(self.hub, me, f, write=True)):
+                continue
+            if want == "today":
+                val = self.hub.engine.now().date().isoformat()
+                if f["type"] == "datetime":
+                    val = self.hub.engine.now().isoformat(timespec="minutes")
+            elif want == "me" and me.get("kind") == "person":
+                val = me["id"]
+            else:
+                continue
+            seed = schema.put({"resourceType": rt.id, **(seed or {})}, path, val)
+        return seed
+
     def _seed_from_links(self, me, rt, seed: dict | None, kept: dict | None) -> dict | None:
         """What a new record's links already say, filled in: a link left empty (the note's patient) takes what a record
         it already links to (its visit) holds in the field of the same name, when that is a record the field takes.
@@ -1611,8 +1852,7 @@ class RecordPages:
         if not seed:
             return seed
         refs = [f for f in rt.fields if f["type"] == "reference" and not f["path"].endswith(".*")]
-        linked = [str((schema.first(seed, f["path"]) or {}).get("reference") or "") for f in refs
-                  if isinstance(schema.first(seed, f["path"]), dict)]
+        linked = [schema.ref_of(schema.first(seed, f["path"])) or "" for f in refs]  # held plainly or as {reference}
         for f in refs:
             if schema.first(seed, f["path"]) or (kept or {}).get(f["path"]):
                 continue
@@ -1623,8 +1863,7 @@ class RecordPages:
                     other = self.hub.read_record(me, ref)
                 except HubError:
                     continue
-                got = schema.first(other, f["path"])
-                got = got.get("reference") if isinstance(got, dict) else None
+                got = schema.ref_of(schema.first(other, f["path"]))
                 if isinstance(got, str) and got.split("/", 1)[0] in self.hub.concrete(f["target"]):
                     seed = schema.put(seed, f["path"], {"reference": got})
                     break
@@ -1668,18 +1907,18 @@ class RecordPages:
         """What the member may add, the practice's shortcuts first; each opens its create screen in the dialog."""
         hub = self.hub
         short = self.shortcuts(me)
-        rest = [t for t, rt in sorted(hub.record_types().items(), key=lambda kv: (kv[1].order, kv[0]))
+        rest = [(t, rt) for t, rt in sorted(hub.record_types().items(), key=lambda kv: (kv[1].order, kv[0]))
                 if t not in short and t not in hub.member_types() and not rt.abstract and not self.is_subject_type(t)
                 and not rt.part_of and self._may_create(me, t)]
 
-        def li(t):
-            rt = hub.record_type(t)
+        def li(t, rt):
             return (f'<li><a href="/records/{e(t)}/new" data-modal><b>{e(rt.label)}</b>'
                     f'<span class="muted">{e(rt.summary)}</span></a></li>')
-        short = [t for t in short if self._may_create(me, t) and not hub.record_type(t).part_of]
-        return ((f'<ul class="pick">{"".join(li(t) for t in short)}</ul>' if short else "")
+        read = {t: hub.record_type(t) for t in short}  # each read once
+        short = [t for t in short if read[t] is not None and self._may_create(me, t) and not read[t].part_of]
+        return ((f'<ul class="pick">{"".join(li(t, read[t]) for t in short)}</ul>' if short else "")
                 + (f'<details{" open" if not short else ""}><summary>Everything else</summary><ul class="pick">'
-                   f'{"".join(li(t) for t in rest)}</ul></details>' if rest else ""))
+                   f'{"".join(li(t, rt) for t, rt in rest)}</ul></details>' if rest else ""))
 
     def page_create(self, req):
         """Create: the same choice as Start work (a record type, then its create screen in the same dialog)."""
@@ -1701,8 +1940,12 @@ class RecordPages:
     def shortcuts(self, me) -> list[str]:
         """The record types the practice works in most, as the pack and the modules installed name them
         (``shortcuts`` in pack.toml or module.toml): the Practice section's links. Only those the member may read."""
-        return [t for t in self._shortcut_entries() if not t.startswith("start:")
-                and self.hub.record_type(t) and not self.hub.record_type(t).part_of and self._may_read(me, t)]
+        out = []
+        for t in self._shortcut_entries():
+            rt = None if t.startswith("start:") else self.hub.record_type(t)  # read once: it may change between reads
+            if rt is not None and not rt.part_of and self._may_read(me, t):
+                out.append(t)
+        return out
 
     def quick_starts(self, me) -> list:
         """Workflows the pack or a module puts on the top bar (``shortcuts = ["start:<workflow>"]``), that this
@@ -1915,7 +2158,8 @@ class RecordPages:
                         f'</span></td></tr>')
             look = (f'<details class="peek"><summary><span class="visually-hidden">Read this {e(lower)} here'
                     f'</span></summary>{self.record_words_html(r)}</details>' if peek else "")
-            return (f'<tr><td class="t"><a href="{e(self.record_href(ref))}">{keep_dates(self.hub.title(r, seen=True))}</a>{look}</td>'
+            name = self.hub.title(r, seen=True)
+            return (f'<tr><td class="t">{self.key_tag_of(r, name, seen=True)}<a href="{e(self.record_href(ref))}">{keep_dates(name)}</a>{look}</td>'
                     f'<td class="muted nowrap">{e(self._day(schema.record_date(rt, r)) if rt.date else "")}</td>'
                     f'<td>{self._status_of(rt, r)}</td><td>{self._flag_of(rt, r)}</td></tr>')
         return ('<div class="tablewrap"><table class="parts"><tr><th>' + e(rt.label) + '</th><th>Date</th>'
@@ -1948,11 +2192,14 @@ class RecordPages:
                        + '</section>')
             rail.append((f"part-{t}", rt.plural, len(recs)))
         groups: dict[str, dict] = {}
+        tree = hub.tree_types(rtype)  # the types of its tree: their parent links are its tree's, shown above and below
+        tree_rel = lambda r: r.field(r.parent)["rel"] or r.parent
         for x in hub.linked(me, ref):
             t, _, rid = x["ref"].partition("/")
             rt = hub.record_type(t)
-            if (not rt or rt.part_of or t in hub.member_types() or (t == rtype and rt.parent)
-                    or rt.abstract):
+            if (not rt or rt.part_of or t in hub.member_types() or rt.abstract
+                    or (t == rtype and rt.parent and len(tree) == 1)  # a tree of one type: all its links are its tree's
+                    or (rt.parent and t in tree and x["rel"] == tree_rel(rt))):
                 continue  # parts are under their own owner; a tree's children are under it already
             g = groups.setdefault(t, {"rels": set(), "recs": {}})
             g["rels"].add(x["rel"])
@@ -1973,14 +2220,19 @@ class RecordPages:
                                     for f in rt.fields)
             recs = sorted(g["recs"].values(), key=lambda r: schema.record_date(rt, r), reverse=True)
             # the field a new one names this record in: a single reference, of a rel seen, that may point here
-            fld = next((f for f in rt.fields if f["type"] == "reference" and not f["path"].endswith(".*")
-                        and f["rel"] in g["rels"] and rtype in hub.concrete(f["target"])), None)
+            # (not a list, nor what only a workflow fills in: a list of records a workflow wrote is no field to start one by)
+            via = [f for f in rt.fields if f["type"] == "reference" and f["rel"] in g["rels"]
+                   and rtype in hub.concrete(f["target"])]
+            fld = next((f for f in via if not f["path"].endswith(".*") and not f.get("list")
+                        and schema.written_by(rt, f) == "anyone"), None)
+            how = (f' <span class="muted via">{e(self._lower(via[0]["label"]))}</span>'
+                   if len(via) == 1 and not about else "")  # why it is linked, in the field's own words
             new = (f'<a class="btn subtle" href="/records/{e(t)}/new?{e(fld["name"])}={e(q)}" data-modal>'
                    f'New {e(self._lower(rt.label))}</a>' if fld and self._may_create(me, t) else "")
             hn = "h2" if about else "h3"
             (own if about else links).append(
                          f'<section class="chart-section" id="link-{e(t)}" aria-labelledby="link-{e(t)}-h"><header>'
-                         f'<{hn} id="link-{e(t)}-h">{e(rt.plural)} <span class="count-badge">{len(recs)}</span></{hn}>'
+                         f'<{hn} id="link-{e(t)}-h">{e(rt.plural)} <span class="count-badge">{len(recs)}</span>{how}</{hn}>'
                          f'{new}</header>{self._part_rows(rt, recs[:50])}'
                          + (f'<p class="muted body">The 50 most recent of {len(recs)}. <a href="/records/{e(t)}?linked='
                             f'{e(urllib.parse.quote(ref, safe=""))}">Show all {len(recs)}</a></p>' if len(recs) > 50 else "")
@@ -2137,7 +2389,7 @@ class RecordPages:
         up = (self.owner_crumbs(me, ort, o) or []) if ort and ort.part_of else []
         up = up[:-1] if up else []
         href = self.record_href(owner)
-        return [*up, (href, self.hub.short_title(o)), (f"{href}#part-{rt.id}", rt.plural), (None, self.hub.short_title(rec))]
+        return [*up, (href, self.hub.labelled(o, short=True)), (f"{href}#part-{rt.id}", rt.plural), (None, self.hub.short_title(rec))]
 
     def owner_banner(self, me, owner: str) -> str:
         t = owner.split("/", 1)[0]
@@ -2209,6 +2461,30 @@ class RecordPages:
         self.hub.repin(req["me"], ref, str(form.get("field") or ""), str(form.get("target") or "") or None)
         raise self._redirect(self.record_href(ref))
 
+    def post_follow(self, req, rtype, rid, verb):
+        """Follow a record, or stop: a person who may read it is told when someone else moves, comments on or changes it
+        (``nova/following.py``). Back to the record."""
+        me, ref = req["me"], f"{rtype}/{rid}"
+        (self.hub.following.follow if verb == "follow" else self.hub.following.unfollow)(me, ref)
+        raise self._redirect(self.safe_back(self.form(req).get("_back")) or self.record_href(ref))
+
+    def follow_button(self, me, ref: str) -> str:
+        """The record page's Follow or Unfollow: a plain form (people only; agents never follow)."""
+        if me.get("kind") != "person":
+            return ""
+        on = self.hub.following.is_following(me, ref)
+        return (f'<form method="post" action="/records/{e(ref)}/{"unfollow" if on else "follow"}" class="inline">'
+                f'<button class="btn secondary" aria-pressed="{"true" if on else "false"}">'
+                f'{"Unfollow" if on else "Follow"}</button></form>')
+
+    def _followers_html(self, ref: str, rec: dict) -> str:
+        """Who follows the record, by name (the people told when it moves, is commented on or changes): the ones its
+        type names (a reporter, an assignee) and the ones who asked."""
+        folk = self.hub.following.followers(ref, rec)
+        names = "".join(f'<li><a href="/team/{e(m["id"])}">{e(m["name"])}</a></li>' for m in folk)
+        return ("<h2>Followers</h2>" + (f'<ul class="plain followers">{names}</ul>' if names
+                                         else '<p class="muted">No one follows it yet.</p>'))
+
     def post_override(self, req, rtype, rid):
         """Break the glass (``hub.break_glass``), then back to the record, now open, under the banner."""
         reason = str(self.form(req).get("reason") or "")
@@ -2252,10 +2528,14 @@ class RecordPages:
             if got and got != ref:
                 raise self._redirect(self.record_href(got))
         rec = hub.read_record(me, ref)
+        rt = hub.type_for(rt, rec)  # the moves of the workflow this record follows
         lc = rt.lifecycle
         st = schema.first(rec, lc["path"]) if lc else None
         may_write = hub.may_write(me, rtype)
-        tab = req["query"].get("tab", "details")
+        gone_whole = bool((visibility.withheld(rec) or {}).get("whole"))
+        of_views = {f"view-{v.id}": v for v in hub.record_views(me, rtype)} if not gone_whole else {}
+        lead = next((t for t, v in of_views.items() if v.lead), None)  # a view that leads: the page opens on it
+        tab = req["query"].get("tab") or ("details" if req["query"].get("edit") or not lead else lead)
 
         # main column: the fields, then the tabs
         unseen = visibility.hidden_fields(hub, me, rt)  # a field of a class they may not read: no row at all
@@ -2304,13 +2584,15 @@ class RecordPages:
                           + self._value_html(f, rec) for f in prose)
                 + (f"<details class='advanced'><summary>All values</summary><table class='kv'>{adv_rows}</table>"
                    f"</details>" if adv_rows else "")]
-        of_views = {f"view-{v.id}": v for v in hub.record_views(me, rtype)} if not (gone and gone.get("whole")) else {}
-        tabs = [("details", "Details"), *((t, v.title) for t, v in of_views.items()), ("signatures", "Signatures"),
-                ("links", "Linked"), ("history", "History"), ("work", "Work")]
+        views_tabs = [(t, v.title) for t, v in of_views.items()]
+        tabs = [*(x for x in views_tabs if x[0] == lead), ("details", "Details"), *(x for x in views_tabs if x[0] != lead),
+                ("signatures", "Signatures"), ("links", "Linked"), ("history", "History"), ("work", "Work")]
         main.insert(0, '<nav class="tabs" aria-label="Sections">' + "".join(
             f'<a href="?tab={e(t)}"{" aria-current=page" if t == tab else ""}>{e(lbl)}</a>' for t, lbl in tabs)
             + "</nav>")
         main.insert(1, '<h2 class="visually-hidden">' + e(dict(tabs)[tab] if tab in dict(tabs) else "Details") + "</h2>")
+        if tab in of_views:  # a view's tab is the view: the record's details are the tab of their own
+            main[2] = ""
         locked = bool(lc and st in lc.get("locked", []))
         # a part's actions are addressed under its owner, like its page
         url = e(self.record_href(ref)) if rt.part_of else f"/records/{e(rtype)}/{e(rid)}"
@@ -2320,10 +2602,11 @@ class RecordPages:
         editing = tab == "details" and editable and bool(req["query"].get("edit"))
         typed = (kept or {}).get("_typed") if editing else None  # a refused edit: what was typed, not what is saved
         shown = typed or rec
-        refused = (f'<div class="flash error" role="alert">{self.refusal_html(error)}</div>'
+        refused = (f'<div class="flash error" role="alert">{self.refusal_html(error, doing="save")}</div>'
                    if editing and error else "")
         is_page = rt.layout == "page"
-        edit_btn = (f'<a class="btn secondary" href="{url}/export" data-modal>Export</a>' if not editing else "") + (
+        edit_btn = (self.follow_button(me, ref) + f'<a class="btn secondary" href="{url}/export" data-modal>Export</a>'
+                    if not editing else "") + (
             f'<a class="btn primary" href="{url}?edit=1#edit" accesskey="e" aria-keyshortcuts="Alt+E">Edit</a>'
             if editable and not editing else "")
         if editable and not editing and rt.is_a("Booking") and schema.is_active(rt, rec):  # another time, member
@@ -2382,11 +2665,17 @@ class RecordPages:
                 main.append(self.office_comments_html(me, rt, rec))
             if rt.parent and not editing:
                 kids = hub.children(me, ref)
-                add = (f' <a class="btn secondary" href="/records/{e(rtype)}/new?parent={e(urllib.parse.quote(ref))}" data-modal>'
-                       f'Add {e(a_an(self._lower(rt.label)))} under this one</a>' if self._may_create(me, rtype) else "")
-                main.append(f"<section class='children'><h2>Under this {e(self._lower(rt.label))}{add}</h2>" + (
+                first = list(rt.doc.get("adds") or [])  # the kinds its type puts first, in its order; the rest by label
+                kinds = sorted((t for t in hub.tree_types(rtype) if not hub.record_type(t).abstract and self._may_create(me, t)
+                                and any(rt.is_a(x) for x in hub.record_type(t).field(hub.record_type(t).parent)["target"])),
+                               key=lambda t: (first.index(t) if t in first else len(first), hub.record_type(t).label))
+                add = ('<div class="filters child-add">' + "".join(  # each kind of the tree that may sit under this one
+                    f'<a class="btn secondary" href="/records/{e(t)}/new?parent={e(urllib.parse.quote(ref))}" data-modal>'
+                    f'Add {e(a_an(self._lower(hub.record_type(t).label)))} under this one</a>' for t in kinds)
+                       + "</div>") if kinds else ""
+                main.append(f"<section class='children'><h2>Under this {e(self._lower(rt.label))}</h2>{add}" + (
                     "<ul class='plain'>" + "".join(
-                        f'<li><a href="{e(self.record_href(f"{k["resourceType"]}/{k["id"]}"))}">{e(hub.title(k))}</a>'
+                        f'<li>{self.key_tag_of(k, hub.title(k))}<a href="{e(self.record_href(f"{k["resourceType"]}/{k["id"]}"))}">{e(hub.title(k))}</a>'
                         f'{self._kind_badge(rtype, k)}</li>'
                         for k in kids) + "</ul>" if kids else "<p class='muted'>Nothing yet.</p>") + "</section>")
             if not editing:  # what is part of it, then what links to it
@@ -2457,7 +2746,7 @@ class RecordPages:
             body = refused + self._page_body(req, rt, shown if editing else lp.get("rec", rec), main, prose, st, tab,
                                              editing, url, ver, moves_html, lp.get("edit") or edit_btn, auto, sigs,
                                              cur, may_write, live=lp, work=work)
-            above = [(self.record_href(f"{a['resourceType']}/{a['id']}"), hub.short_title(a)) for a in hub.ancestors(me, ref)]
+            above = [(self.record_href(f"{a['resourceType']}/{a['id']}"), hub.labelled(a, short=True)) for a in hub.ancestors(me, ref)]
             return self.layout(req, hub.short_title(rec), body, heading=not editing,
                                crumbs=part_crumbs or [("/records", "Records"), (f"/records/{rtype}", rt.plural), *above,
                                                       (None, hub.short_title(rec))], subnav=nav, above=banner,
@@ -2466,27 +2755,28 @@ class RecordPages:
         # side column: state, moves a person may make, signatures at a glance
         # side column: the lifecycle (state, moves a person may make, the diagram), the open work about it, then
         # signatures at a glance
-        side = [self.work_panel(me, ref, own=False)]
+        side = [self.work_panel(me, ref, own=False, block=True)]  # every child of the aside is a side-block section
         if lc:  # its lifecycle, drawn; what only its workflow moves it to
-            side.insert(0, f'<p class="wp-lifecycle"><a href="{url}/workflow" data-modal>View workflow</a>'
+            side.insert(0, f'<section class="side-block"><p class="wp-lifecycle"><a href="{url}/workflow" data-modal>View workflow</a>'
                         + (f'<br><span class="muted small">Its workflow moves it to '
                            f'{e(", ".join(rt.state_label(t["to"]) for t in auto))}.</span>' if auto else "")
-                        + "</p>")
-        side.append(f"<h2>Signatures</h2><p>{len(cur)} on this version"
-                    + (f", {len(sigs) - len(cur)} on earlier ones" if len(sigs) > len(cur) else "") + "</p>")
-        side.append(f'<h2>Record</h2><p class="muted">{e(rt.label)}, kept with {e(self._class_name(rt.data_class))}<br>version '
-                    f'{e(str(rec.get("meta", {}).get("versionId", "")))} · {self._at(rec.get("meta", {}).get("lastUpdated", ""))}</p>')
+                        + "</p></section>")
+        side.append('<section class="side-block">' + self._followers_html(ref, rec) + "</section>")
+        side.append(f'<section class="side-block"><h2>Signatures</h2><p>{len(cur)} on this version'
+                    + (f", {len(sigs) - len(cur)} on earlier ones" if len(sigs) > len(cur) else "") + "</p></section>")
+        side.append(f'<section class="side-block"><h2>Record</h2><p class="muted">{e(rt.label)}, kept with {e(self._class_name(rt.data_class))}<br>version '
+                    f'{e(str(rec.get("meta", {}).get("versionId", "")))} · {self._at(rec.get("meta", {}).get("lastUpdated", ""))}</p></section>')
         from .. import markup
         heads = [h for f in prose for v in schema.get(rec, f["path"]) if isinstance(v, str)
                  for h in markup.headings(v)]
         if len(heads) >= 3 and tab == "details":
-            side.insert(0, "<h2>On this page</h2><ul class='plain toc'>" + "".join(
+            side.insert(0, "<section class='side-block'><h2>On this page</h2><ul class='plain toc'>" + "".join(
                 f'<li class="l{lvl}"><a href="#{e(anchor)}">{e(words)}</a></li>' for lvl, words, anchor in heads)
-                + "</ul>")
+                + "</ul></section>")
         body = ((work if not editing else "")
-                + f'<div class="issue"><div>{"".join(main)}</div><aside class="issue-side">{"".join(side)}'
+                + f'<div class="issue{" wide" if tab in of_views else ""}"><div>{"".join(main)}</div><aside class="issue-side">{"".join(side)}'
                 f'</aside></div>')
-        above = [(self.record_href(f"{rtype}/{a['id']}"), hub.short_title(a)) for a in hub.ancestors(me, ref)]
+        above = [(self.record_href(f"{a['resourceType']}/{a['id']}"), hub.labelled(a, short=True)) for a in hub.ancestors(me, ref)]
         return self.layout(req, title, body, crumbs=part_crumbs or [("/records", "Records"), (f"/records/{rtype}", rt.plural),
                                                                     *above, (None, title)], subnav=nav,
                            actions=edit_btn, above=banner, status=status if not editing else "")
@@ -2567,7 +2857,8 @@ class RecordPages:
 
         def a(r, cls=""):
             here = ' aria-current="page"' if link(r) == ref else ""
-            return (f'<a class="{cls}" href="{e(self.record_href(link(r)))}"{here}>{e(hub.title(r))}'
+            key = "" if cls == "top" else self.key_tag_of(r, hub.title(r))  # a space is named, not keyed: its key is no help in a list of spaces
+            return (f'<a class="{cls}" href="{e(self.record_href(link(r)))}"{here}>{key}{e(hub.title(r))}'
                     f'{self._kind_badge(rtype, r)}</a>')
         tops = "".join(f'<li>{a(r, "top")}</li>' for r in nav["tops"]) or '<li class="muted">None yet</li>'
         top = next((r for r in nav["tops"] if link(r) == nav["top"]), None)
@@ -2736,7 +3027,7 @@ class RecordPages:
             for r in recs:
                 key = f"{t}/{r['id']}"
                 if key != ref and key not in taken:
-                    out.append((key, f"{ort.label}: {hub.title(r)}"))
+                    out.append((key, f"{ort.label}: {hub.labelled(r)}"))
         return out[:PICK * 2]
 
     def page_link(self, req, rtype, rid, kept: dict | None = None, error: Exception | None = None):
@@ -2843,6 +3134,7 @@ class RecordPages:
         signed with a confirmation. A move the member may not make says why, and has no form."""
         me, hub = req["me"], self.hub
         ref = f"{rt.id}/{rec['id']}"
+        rt = hub.type_for(rt, rec)  # the moves of the workflow this record follows
         url = f"/records/{e(rt.id)}/{e(rec['id'])}"
         screen = hub.transition_screen(me, ref)
         m = next((x for x in screen["may"] if x["to"] == to), None)
@@ -2855,12 +3147,19 @@ class RecordPages:
             if no is None:
                 raise Invalid(f"{a_an(rt.label.lower())} does not move to {rt.state_label(to).lower()} from "
                               f"{rt.state_label(screen['state']).lower()}")
+            # refused: it reads "Can't release 3.0" (the move's one word and the record), then why, said once; a move
+            # of several words ("Send for review") keeps the record to the line below
+            said = str(problem) == no["why"]
+            lead = no["label"][:1].lower() + no["label"][1:]
+            heading = f"Can't {lead}" + (f" {hub.short_title(rec)}" if " " not in no["label"].strip() else "")
+            why = no["why"][:1].upper() + no["why"][1:]
             body = (f'<div data-modal-body>' + (f'<div class="flash error" role="alert">{self.refusal_html(problem)}'
-                                                 f'</div>' if problem else "")
-                    + f'<p>{e(hub.short_title(rec))} is {here}. You may not move it to '
-                    f'{self._state_loz(to, rt)}: {e(no["why"])}.</p><div class="filters"><a class="btn secondary" '
+                                                 f'</div>' if problem and not said else "")
+                    + f'<div class="flash error" role="alert"><p>{e(why)}{"" if why[-1:] in ".!?" else "."}</p></div>'
+                    f'<p>{e(hub.short_title(rec))} is {here}.</p>'
+                    f'<div class="filters"><a class="btn secondary" '
                     f'href="{e(back or url)}" data-modal-close>Back</a></div></div>')
-            return self.layout(req, no["label"], body, crumbs=crumbs + [(None, no["label"])])
+            return self.layout(req, heading, body, crumbs=crumbs + [(None, heading)])
         t = rt.transition(screen["state"], to)
         names = [a["name"] for a in m["asks"]]
         shown = rec
@@ -2952,17 +3251,26 @@ class RecordPages:
         if not rt.lifecycle:
             raise Invalid(f"{a_an(rt.label.lower())} has no lifecycle")
         rec = hub.read_record(me, ref)
+        rt = hub.type_for(rt, rec)  # the moves of the workflow this record follows
         st, to = schema.first(rec, rt.lifecycle["path"]), f.get("to", "")
         t = rt.transition(st, to)
         asked = t["asks"] if t else []
         needed = hub.move_assignments(ref, to, me) if t else []  # who does the work it sets going: chosen on its screen
         screened = bool(t and (asked or t["comment"] or t.get("sign") or t["requires"] or needed))
         back = self.safe_back(f.get("_back"))  # from a board: back to it
+        if f.get("_ask") and t and t["by"] == "workflow":  # a board's Move to… for an edge: the dialog of its step
+            edge = self._edge_moves(rt, hub.records.read(rtype, rid) or rec, me, back).get(to)
+            if edge:
+                raise self._redirect(edge["href"])
         if f.get("_ask") and screened and t["by"] != "workflow":
             # a board's Move to…: a move that asks for something shows its screen first
             q = urllib.parse.urlencode({"to": to, **({"_back": back} if back else {})})
             raise self._redirect(f"/records/{rtype}/{rid}/move?{q}")
         try:
+            if t:  # a move this member may not make is refused for that, before anything asked of them
+                no = next((x for x in hub.transition_screen(me, ref)["may_not"] if x["to"] == to), None)
+                if no:
+                    raise Denied(no["why"])
             values = {}
             if asked:
                 changes = self._from_form(rt, f, partial=True, before=rec, only=asked)
@@ -2992,6 +3300,33 @@ class RecordPages:
             page = self.page_record({**req, "query": {}, "_work": {"error": exc}}, rtype, rid)
             raise Rendered(code, page) from None
         raise self._redirect(back or f"{self.record_href(ref)}")
+
+    def post_place(self, req, rtype, rid):
+        """A row dragged to a place in a manual order (``Hub.place_record``): beside the records it was dropped
+        between (``after``, ``before``), in the section it was dropped in (``sections`` and ``section``). Refused,
+        it says why in the dialog over the page it was dragged on (``_back``), or at the top of the record's page."""
+        from .server import Rendered
+        me, hub = req["me"], self.hub
+        ref = f"{rtype}/{rid}"
+        if not hub.record_type(rtype):
+            raise Invalid(f"there is no record type {rtype}")
+        f = self.form(req)
+        back = self.safe_back(f.get("_back"))
+        try:
+            hub.place_record(me, ref, after=f.get("after") or None, before=f.get("before") or None,
+                             rank=f.get("rank") or None, sections=f.get("sections") if "sections" in f else None,
+                             section=f.get("section") or "", expected_version=f.get("_version") or None,
+                             list_of=(f.get("view"), int(f.get("widget") or 0), f.get("of") or "")
+                             if f.get("view") else None)
+        except (Denied, Invalid) as exc:
+            code = 409 if isinstance(exc, Conflict) else 403 if isinstance(exc, Denied) else 422
+            if back:  # from a list or board: why, in the dialog, the row back where it was
+                body = (f'<div data-modal-body><div class="flash error" role="alert">'
+                        f'{self.refusal_html(exc, "It was not placed: ")}</div><p><a class="btn secondary" '
+                        f'href="{e(back)}" data-modal-close>Back</a></p></div>')
+                raise Rendered(code, self.layout(req, "Not placed", body)) from None
+            raise Rendered(code, self.page_record({**req, "query": {}, "_work": {"error": exc}}, rtype, rid)) from None
+        raise self._redirect(back or self.record_href(ref))
 
     def post_attach(self, req, rtype, rid):
         """A file from the record page: kept in the hub, then put in the record's attachment field (a list field
@@ -3103,19 +3438,24 @@ class RecordPages:
         below, in order), else one after another. ``live=False`` (the editor's preview): nothing in it moves records.
         ``ctx``: a view of one record over a period (``views.context``)."""
         from .. import views as viewmod
-        computed = viewmod.compute(self.hub, me, v, ctx)
+        computed = viewmod.compute(self.hub, me, v, ctx, viewmod.quick_chosen(req["query"], v) if live else None)
         if not any(w.get("grid") for w in computed):
             return "".join(self.view_widget(req, me, w, v.title, live=live) for w in computed)
-        cells = []
-        for w, g in sorted(zip(computed, viewmod.placed(computed)), key=lambda p: (p[1]["y"], p[1]["x"])):
+        cells, spots = [], viewmod.placed(computed)
+        # a widget's rows only place it: the grid has a row between each two edges (a widget's top or bottom), none
+        # that nothing starts or ends at, so a view that asks for more rows than its widgets fill leaves no gap
+        edges = {n: i for i, n in enumerate(sorted({g["y"] for g in spots} | {g["y"] + g["h"] for g in spots}))}
+        for w, g in sorted(zip(computed, spots), key=lambda p: (p[1]["y"], p[1]["x"])):
+            top, bottom = edges[g["y"]], edges[g["y"] + g["h"]]
             cells.append(f'<div class="dash-cell k-{e(w["kind"])}" style="grid-column:{g["x"] + 1}/span {g["w"]};'
-                         f'grid-row:{g["y"] + 1}/span {g["h"]}">{self.view_widget(req, me, w, v.title, live=live)}</div>')
+                         f'grid-row:{top + 1}/span {bottom - top}">{self.view_widget(req, me, w, v.title, live=live)}</div>')
         return f'<div class="dash-grid">{"".join(cells)}</div>'
 
     def view_widget(self, req, me, w, fallback: str = "", *, live: bool = True) -> str:
         """One computed widget (``views.compute``) as HTML."""
+        from .. import views as viewmod
         hub = self.hub
-        head = f"<h2>{e(w['title'] or fallback)} <span class='badge'>{w['total']}</span></h2>"
+        head = f"<h2>{e(w['title'] or fallback)} <span class='badge'>{e(str(w.get('measured') or w['total']))}</span></h2>"
         if w["note"]:
             return f"<div class='section'>{head}<p class='muted'>Not shown: {e(w['note'])}.</p></div>"
         if w["kind"] == "links":
@@ -3124,13 +3464,23 @@ class RecordPages:
                             + f'>{e(x["label"])}</a></li>' for x in w["links"])
             return f"<div class='section'><h2>{e(w['title'] or fallback)}</h2><ul class='dash-links'>{items}</ul></div>"
         if w["kind"] == "tree":
+            def beside(r):  # what follows a row's name: its other columns, never its name again
+                name = hub.title(r)
+                return [x for x in (w["value"](r, c["path"]) for c in w["columns"])
+                        if x not in (None, "") and self._cell_words(x) != name]
             items = "".join(
-                f'<li style="--depth:{d}"><a href="{e(self._view_href(w, r))}">{keep_dates(hub.title(r))}</a>'
-                + "".join(f' <span class="muted">{keep_dates(self._cell_words(x))}</span>' for x in
-                          (w["value"](r, c["path"]) for c in w["columns"]) if x not in (None, ""))
+                f'<li style="--depth:{d}">{self._key_tag(w, r)}<a href="{e(self._view_href(w, r))}">'
+                f'{keep_dates(hub.title(r))}</a>'
+                + "".join(f' <span class="muted">{keep_dates(self._cell_words(x))}</span>' for x in beside(r))
                 + "</li>" for d, r in w["tree"])
+            said = f"<p class='muted dash-aside'>{e(w['aside'][0].upper() + w['aside'][1:])}.</p>" if w.get("aside") else ""
             return f"<div class='section'>{head}" + (f"<ul class='tree'>{items}</ul>" if items else
-                                                     "<p class='muted'>Nothing yet.</p>") + "</div>"
+                                                     "<p class='muted'>Nothing yet.</p>") + said + "</div>"
+        if w["kind"] == "timeline":
+            from .timeline import draw
+            return (f"<div class='section'>{head}" + draw(
+                w["bars"], hub.engine.now().date(), title=w["title"] or fallback, href=self.record_href,
+                grouped=bool(w.get("group_by")), undated=w["undated"], cut=w["cut"], limit=w["limit"]) + "</div>")
         aside = f"<p class='muted dash-aside'>{e(w['aside'][0].upper() + w['aside'][1:])}.</p>" if w.get("aside") else ""
         if w["kind"] == "count":
             stat = w["stat"] if w.get("computed") else w["total"]
@@ -3138,56 +3488,195 @@ class RecordPages:
         if w["kind"] == "line":
             from .charts import line_chart
             return f"<div class='section'>{head}{line_chart(w['line'] or {}, w['title'] or fallback)}{aside}</div>"
+        if w["kind"] == "history":
+            from .charts import history_chart
+            return f"<div class='section'>{head}{history_chart(w.get('history') or {}, w['title'] or fallback)}{aside}</div>"
         if w["kind"] == "chart":
             texts = w.get("texts") or {}
             size = {k: abs(float(decimals.number(n) or 0)) for k, n in w["counts"].items()}
             top = max(size.values(), default=0) or 1
-            bars = "".join(f"<tr><th scope='row'>{e(str(k))}</th><td><span class='bar' style='width:"
-                           f"{max(4, int(100 * size[k] / top)) if size[k] else 0}%'></span> "
-                           f"{e(str(texts.get(k, n)))}</td></tr>" for k, n in w["counts"].items())
+            srt = hub.record_type(w["type"]) if w["source"] == "records" and w.get("type") and w.get("groups") else None
+            lifecycle = bool(srt and srt.lifecycle and w["group_by"] in (srt.lifecycle["path"],
+                                                                         srt.lifecycle.get("field")))
+            named = (lambda k: self._state_words(srt, k)) if lifecycle else (  # a state or a choice in its words
+                (lambda k: self._group_words(srt, w, k)) if srt is not None else str)
+            bars = "".join(f"<tr><th scope='row'>{e(named(k))}</th><td><div class='bar-row'><span class='bar-track'>"
+                           f"<span class='bar' style='width:{max(4, int(100 * size[k] / top)) if size[k] else 0}%'>"
+                           f"</span></span><span class='bar-n'>{e(str(texts.get(k, n)))}</span></div></td></tr>"
+                           for k, n in w["counts"].items())
             return (f"<div class='section'>{head}" + (f"<table class='chart'><tbody>{bars}</tbody></table>" if bars
                                                       else "<p class='muted'>Nothing yet.</p>") + aside + "</div>")
+        if w["kind"] == "board" and w.get("lanes_of"):  # lanes: one board for each value of a field, none last
+            return self._view_lanes(req, me, w, fallback, live=live)
         if w["kind"] == "board":
             groups, counts = w["groups"], w["counts"]
             moving = self._board_moves(me, w) if live else None
-            if moving:  # a board of a lifecycle: every state is a column, in the lifecycle's order
-                order = moving.states()
-                groups = {k: groups.get(k, []) for k in order + [k for k in groups if k not in order]}
-                counts = {k: counts.get(k, 0) for k in groups}
-            back = self.here(req)
             srt = hub.record_type(w["type"]) if w["source"] == "records" and w.get("type") else None
+            groups, counts = self._board_order(groups, counts, moving, w.get("reach"))
+            back = self.here(req)
             lifecycle = bool(srt and srt.lifecycle and w["group_by"] in (srt.lifecycle["path"],
                                                                          srt.lifecycle.get("field")))
             named = (lambda k: self._state_words(srt, k)) if lifecycle else (lambda k: self._group_words(srt, w, k))
-            cols = "".join(
-                f'<section class="col" data-col="{e(k)}" aria-label="{e(named(k))}"><header>'
-                f'<span class="col-name">{e(named(k))}</span>'
-                f'<span class="n">{counts[k]}</span></header>'
-                + "".join(self._view_tile(w, r, moving, back, me) for r in rows) + "</section>"
-                for k, rows in groups.items())
-            return (f"<div class='section'>{head}<div class='board'>{cols or '<p class=muted>Nothing yet.</p>'}"
-                    f"</div></div>")
+            placing = bool(live and w.get("rank") and srt and self._may_write(me, srt.id))  # in manual order
+            cols = "".join(self._board_column(c, named, w, moving, back, me, placing)
+                           for c in viewmod.board_columns(w.get("board_columns") or [], groups, counts,
+                                                          w.get("reach")))
+            ranked = (" data-ranked='" + e(json.dumps({"kind": "board", "rank": w["rank"]})) + "'") if placing else ""
+            return (f"<div class='section'>{head}{self._quick_chips(req, w)}<div class='board'{ranked}>"
+                    f"{cols or '<p class=muted>Nothing yet.</p>'}</div></div>")
         from ..views import shown_columns
         cols = shown_columns(w)  # its own, else what names each row (work: the step, its record, who holds it)
+        if w["kind"] == "list" and w.get("rank"):
+            return self._ranked_list(me, w, head, cols, live)
         if w["kind"] == "list":
             items = "".join(
-                f'<li>{self._view_cell(w, r, cols[0], True)}'
+                f'<li>{self._view_cell(w, r, cols[0], True, tag=True)}'
                 + "".join(f' <span class="muted">{keep_dates(self._cell_words(x))}</span>' for x in
                           (w["value"](r, c["path"]) for c in cols[1:]) if x not in (None, ""))
                 + "</li>" for r in w["rows"])
             return f"<div class='section'>{head}" + (f"<ul class='dash-list'>{items}</ul>" if items else
                                                      "<p class='muted'>Nothing yet.</p>") + "</div>"
-        heads = "".join(f"<th scope='col'>{e(c['label'])}</th>" for c in cols)
-        body = "".join("<tr>" + "".join(
+        keyed = w["source"] == "records" and any(hub.key_shown(r) for r in w["rows"])  # a Key column, as a list has
+        heads = ("<th scope='col'>Key</th>" if keyed else "") + "".join(
+            f"<th scope='col'>{e(c['label'])}</th>" for c in cols)
+        body = "".join("<tr>" + (f'<td class="key">{e(hub.key_shown(r))}</td>' if keyed else "") + "".join(
             f"<td>{self._view_cell(w, r, c, i == 0)}</td>" for i, c in enumerate(cols)) + "</tr>"
             for r in w["rows"])
         return f"<div class='section'>{head}" + (
             f"<div class='tablewrap'><table><thead><tr>{heads}</tr></thead><tbody>{body}</tbody></table></div>"
             if w["rows"] else "<p class='muted'>Nothing yet.</p>") + "</div>"
 
+    def _board_order(self, groups: dict, counts: dict, moving, reach=None) -> tuple[dict, dict]:
+        """A board of a lifecycle has a column for each state its cards can be in, in the lifecycle's order."""
+        if not moving:
+            return groups, counts
+        from .. import views as viewmod
+        order = reach if reach is not None else viewmod.card_states(
+            self.hub, moving, [r for rows in groups.values() for r in rows])
+        groups = {k: groups.get(k, []) for k in order + [k for k in groups if k not in order]}
+        return groups, {k: counts.get(k, 0) for k in groups}
+
+    def _board_column(self, c, named, w, moving, back, me, placing: bool = False) -> str:
+        """One column of a board (``views.board_columns``): its name, its count (with a limit: "4 of 3", and said to be
+        over it, never held to it: a card is still dragged in), its cards. A column holding several states is dropped
+        on as its first state the card may move to (``data-states``); "Other" is no place to drop. In manual order
+        (``placing``) the column is a place cards are dropped in, and its cards are in that order, whatever states
+        they are in."""
+        label = c["label"] or " / ".join(named(k) for k in c["states"])
+        wip, over = c["wip"], bool(c["wip"]) and c["n"] > c["wip"]
+        attrs = "" if c["other"] else f' data-col="{e(c["states"][0])}"'
+        if len(c["states"]) > 1 and not c["other"]:
+            attrs += f' data-states="{e(json.dumps(c["states"]))}"'
+        if wip:
+            attrs += f' data-wip="{wip}"'
+        n = (f'<span class="n{" over" if over else ""}" data-n="{c["n"]}">{c["n"]} of {wip}</span>'
+             f'<span class="over-note"{"" if over else " hidden"}>Over the limit</span>' if wip
+             else f'<span class="n">{c["n"]}</span>')
+        rows = c["rows"]
+        if placing:
+            attrs += " data-slot"
+            if len(c["states"]) > 1:  # one order over the states it holds (a rank is no one state's)
+                path = self.hub.record_type(w["type"]).field(w["rank"])["path"]
+                rows = sorted(rows, key=lambda r: (not (v := schema.first(r, path)), v or ""))
+        return (f'<section class="col{" over" if over else ""}"{attrs} aria-label="{e(label)}"><header>'
+                f'<span class="col-name">{e(label)}</span>{n}</header>'
+                + "".join(self._placeable(self._view_tile(w, r, moving, back, me), w, r) if placing
+                          else self._view_tile(w, r, moving, back, me) for r in rows) + "</section>")
+
+    def _view_lanes(self, req, me, w, fallback: str, *, live: bool) -> str:
+        """A board with lanes (``views._lanes``): the widget's own head, then each lane as the board it would be
+        alone, headed by its value. A card moves within the board it is on. The columns the widget names are in every
+        lane; a column's limit counts it across all the lanes and is said once, in a head above the lanes, not in
+        each."""
+        from .. import views as viewmod
+        srt = self.hub.record_type(w["type"]) if w["source"] == "records" and w.get("type") else None
+        spec = w.get("board_columns") or []
+        plain = [{**c, "wip": None} for c in spec]  # the limit is the head's: a lane shows only how many it holds
+        out = []
+        for k, cols in w["lanes_of"].items():
+            words = (w.get("lane_names") or {}).get(k) or self._group_words(srt, {**w, "group_by": w["lanes"]}, k)
+            one = {**w, "lanes_of": None, "groups": cols, "counts": {c: len(v) for c, v in cols.items()},
+                   "title": words, "total": w["lane_counts"][k], "board_columns": plain, "quick": []}
+            html = self.view_widget(req, me, one, fallback, live=live).replace("<h2>", "<h3 class='lane-name'>", 1)
+            out.append(f"<section class='lane' aria-label='{e(words)}'>{html.replace('</h2>', '</h3>', 1)}</section>")
+        top = ""
+        if any(isinstance(c.get("wip"), int) and not isinstance(c["wip"], bool) and c["wip"] > 0 for c in spec):
+            moving = self._board_moves(me, w) if live else None
+            groups, counts = self._board_order(w["groups"], w["counts"], moving, w.get("reach"))
+            lifecycle = bool(srt and srt.lifecycle and w["group_by"] in (srt.lifecycle["path"],
+                                                                         srt.lifecycle.get("field")))
+            named = (lambda k: self._state_words(srt, k)) if lifecycle else (lambda k: self._group_words(srt, w, k))
+            heads = "".join(self._board_column({**c, "rows": []}, named, w, None, "", me)
+                            for c in viewmod.board_columns(spec, groups, counts, w.get("reach")))
+            top = f"<div class='board lane-head' aria-label='Column limits, over all rows'>{heads}</div>"
+        head = f"<h2>{e(w['title'] or fallback)} <span class='badge'>{w['total']}</span></h2>"
+        return (f"<div class='section'>{head}{self._quick_chips(req, w)}<div class='lanes'>{top}{''.join(out)}</div>"
+                f"</div>")
+
+    @staticmethod
+    def _placeable(html_: str, w, r) -> str:
+        """A row or card of a widget in manual order that its reader may place: dragged to a place (``assets.py``,
+        ``ranked``), by the record it is and the version the page drew."""
+        ref = f"{r.get('resourceType') or w['type']}/{r['id']}"  # the record's own type: a list of a family holds kinds
+        ver = str((r.get("meta") or {}).get("versionId", ""))
+        return re.sub(r"^<(a|div|li) ", lambda m: f'<{m.group(1)} data-place="{e(ref)}" data-version="{e(ver)}" '
+                                                  f'draggable="true" ', html_, count=1)
+
+    def _ranked_list(self, me, w, head: str, cols: list, live: bool) -> str:
+        """A list in manual order (``order = "rank"``), as it is split into sections when it says (``sections``): a
+        section for each record the field may point at, then one for the rows that point at none. Whoever may edit
+        the type drags a row to a place, and to another section, which sets the field with its place."""
+        rt = self.hub.record_type(w["type"])
+        may = bool(live and rt and self._may_write(me, rt.id))
+
+        def row(r) -> str:
+            li = (f'<li class="rank-row">{self._view_cell(w, r, cols[0], True, tag=True)}'
+                  + "".join(f' <span class="muted">{keep_dates(self._cell_words(x))}</span>' for x in
+                            (w["value"](r, c["path"]) for c in cols[1:]) if x not in (None, ""))
+                  + "</li>")
+            return self._placeable(li, w, r) if may else li
+        split = w.get("split")
+        if split is None:
+            items = "".join(row(r) for r in w["rows"])
+            body = (f'<section class="rank-sec" data-slot><ul class="dash-list rank-items" data-items>{items}</ul>'
+                    f'</section>' if (items or may) else "<p class='muted'>Nothing yet.</p>")
+        else:
+            def sec(ref, title: str, rows: list, offered: bool = True) -> str:
+                label = f'<a href="{e(self.record_href(ref))}">{e(title)}</a>' if ref else e(title)
+                slot = " data-slot" if offered else ""  # a section the list does not offer takes no drop
+                return (f'<section class="rank-sec"{slot} data-section="{e(ref or "")}" aria-label="{e(title)}">'
+                        f'<h3 class="rank-h">{label} <span class="badge">{len(rows)}</span></h3>'
+                        f'<ul class="dash-list rank-items" data-items>{"".join(row(r) for r in rows)}</ul></section>')
+            body = "".join(sec(x["ref"], x["title"], x["rows"], x.get("offered", True)) for x in split["sections"]) \
+                + sec(None, split["label"], split["unsectioned"])
+        cfg = {"kind": "list", "rank": w["rank"], **({"sections": split["field"]} if split else {}),
+               **({"offers": w["offers"]} if split and w.get("offers") else {})}
+        hint = ("<p class='muted small'>Drag a row to a place"
+                + (" or into another section" if split else "") + ", or press Alt with the up or down arrow on one."
+                "</p>") if may else ""
+        return (f"<div class='section'>{head}{hint}<div class='ranked' data-ranked='{e(json.dumps(cfg))}'>{body}"
+                f"</div></div>")
+
+    def _quick_chips(self, req, w) -> str:
+        """A board's quick filters: a toggle chip each, the ones on kept in the address (``quick<n>=0,2``), so a
+        chip is a link, shared and kept by the page's address. Chips switched on combine with AND."""
+        if not w.get("quick"):
+            return ""
+        key, on, q = f"quick{w['place']}", w.get("quick_on") or [], dict(req["query"])
+        chips = []
+        for i, c in enumerate(w["quick"]):
+            now = sorted((set(on) ^ {i}))
+            q2 = {k: v for k, v in q.items() if k != key}
+            if now:
+                q2[key] = ",".join(str(x) for x in now)
+            href = req.get("shown", req["path"]) + (f"?{urllib.parse.urlencode(q2)}" if q2 else "")
+            chips.append(f'<a class="chip{" on" if i in on else ""}" href="{e(href)}" '
+                         f'aria-pressed="{"true" if i in on else "false"}" role="button">{e(c["label"])}</a>')
+        return f'<div class="filters quick" role="group" aria-label="Quick filters">{"".join(chips)}</div>'
+
     def _view_href(self, w, r) -> str:
         if w["source"] == "records":
-            return self.record_href(f"{w['type']}/{r['id']}")
+            return self.record_href(f"{r.get('resourceType') or w['type']}/{r['id']}")
         if w["source"] == "signatures":  # a sign-off opens the record it is on
             return self.record_href(r["record"])
         return f"/items/{r['id']}" if w["source"] == "items" else self.run_href(r)
@@ -3205,11 +3694,19 @@ class RecordPages:
             return clock.shown(v, self.hub.engine.zone())
         return str(v)
 
-    def _view_cell(self, w, r, c, first) -> str:
-        """A row's value in a view's table or list, as HTML: a date in it is kept whole ("2026-11-" / "30" never)."""
+    def _key_tag(self, w, r) -> str:
+        """A record's key, muted, to go before its name on a card, a list row or a tree row (WEB-3): none for a row
+        that is no record, or a record with no key."""
+        key = self.hub.key_shown(r) if w["source"] == "records" else ""
+        return f'<span class="key">{e(key)}</span> ' if key else ""
+
+    def _view_cell(self, w, r, c, first, tag: bool = False) -> str:
+        """A row's value in a view's table or list, as HTML: a date in it is kept whole ("2026-11-" / "30" never).
+        ``tag``: the first cell of a list row, which is led by its record's key (a table has a Key column)."""
         val = w["value"](r, c["path"])
         text = keep_dates(self._cell_words(val))
-        return f'<a href="{e(self._view_href(w, r))}">{text or e(r.get("id", ""))}</a>' if first else text
+        return (self._key_tag(w, r) if tag and first else "") + (
+            f'<a href="{e(self._view_href(w, r))}">{text or e(r.get("id", ""))}</a>' if first else text)
 
     def _board_moves(self, me, w):
         """The record type whose lifecycle a board widget shows (grouped by its state), when the member may move
@@ -3222,13 +3719,16 @@ class RecordPages:
             return None
         return rt
 
-    def _record_moves(self, rt, rec, me) -> dict:
+    def _record_moves(self, rt, rec, me, back: str = "") -> dict:
         """Where a record's card may go: the moves its page offers this member now (``Hub.move_options``: the
         record page's reasons; not those only a workflow makes, which its step's form makes); one that asks for
-        fields or a comment opens its transition screen."""
+        fields or a comment opens its transition screen. The record's own type moves it (a board of an abstract
+        type holds records of the types under it). The edges its workflow's open step may take come after
+        (``_edge_moves``)."""
+        rt = self.hub.record_type(rec.get("resourceType") or "") or rt
         raw = self.hub.records.read(rt.id, rec["id"]) or rec
         out = {}
-        for o in self.hub.move_options(me, rt, f"{rt.id}/{rec['id']}", raw):
+        for o in self.hub.move_options(me, self.hub.type_for(rt, raw), f"{rt.id}/{rec['id']}", raw):
             t = o["t"]
             if o["why"] or t["by"] == "workflow" or t["to"] in out:
                 continue
@@ -3238,6 +3738,37 @@ class RecordPages:
                                       else self._state_words(rt, t["to"])) + ("…" if asks else ""),
                             **({"href": f"/records/{rt.id}/{rec['id']}/move?"
                                         + urllib.parse.urlencode({"to": t["to"]})} if asks else {})}
+        for to, m in self._edge_moves(rt, raw, me, back).items():
+            out.setdefault(to, m)
+        return out
+
+    def _edge_moves(self, rt, raw: dict, me, back: str = "") -> dict:
+        """Where a record moved by its workflow's edges may go from here, by the dialog its record page opens for each:
+        the open step's outcome the member may give, one per state it leads to (``to``: ``{"how": "screen", "label",
+        "href"}``). A board's drag to such a column opens that dialog (its required person picker among them); the
+        step is done, and the record moves, when it is submitted."""
+        hub, ref = self.hub, f"{rt.id}/{raw['id']}"
+        rt = hub.type_for(rt, raw)
+        lc = rt.lifecycle
+        opened = hub.open_step(rt, ref) if lc else None
+        if not opened:
+            return {}
+        run, _, step, item = opened
+        cur = schema.first(raw, lc["path"])
+        if step.at_state != cur or not hub.engine.eligibility(me, item)[0]:
+            return {}
+        # a step with outcomes ends by one of them, each an edge; a step with none ends by its one way on
+        edges = set(hub.engine.open_outcomes(run, step)) if step.outcomes else {step.on_edge}
+        verb = "decide" if step.kind == "gate" else "answer"
+        iid = item.get("id") or item.get("_id")
+        out = {}
+        for t in lc["transition"]:
+            if (t["by"] != "workflow" or t.get("edge") not in edges or t["to"] == cur or t["to"] in out
+                    or t.get("abandon") or t.get("entry") or not schema.leaves(lc, t, cur)):
+                continue
+            q = urllib.parse.urlencode({**({"outcome": t["edge"]} if step.outcomes else {}),
+                                        **({"_back": back} if back else {})})
+            out[t["to"]] = {"how": "screen", "label": f"{t['label']}…", "href": f"/items/{iid}/{verb}" + (f"?{q}" if q else "")}
         return out
 
     def _view_tile(self, w, r, moving=None, back: str = "", me=None) -> str:
@@ -3250,13 +3781,14 @@ class RecordPages:
             number = isinstance(x, (int, float, decimals.Decimal)) and not isinstance(x, bool)
             return f"{c['label']} {words}" if number and c.get("label") else words
         rest = " · ".join(said(c, x) for c, x in ((c, w["value"](r, c["path"])) for c in cols[1:]) if x not in (None, ""))
-        inner = (f'<div class="t">{keep_dates(self._cell_words(first) or r.get("id", ""))}</div>'
+        inner = (f'<div class="t">{self._key_tag(w, r)}{keep_dates(self._cell_words(first) or r.get("id", ""))}</div>'
                  + (f'<div class="about">{keep_dates(rest)}</div>' if rest else ""))
         if not moving:
             return self.board_card(inner, self._view_href(w, r), "", "", "", {}, "", {})
         ver = str((r.get("meta") or {}).get("versionId", ""))
-        return self.board_card(inner, self._view_href(w, r), "", f"{moving.id}/{r['id']}", str(first or r["id"]),
-                               self._record_moves(moving, r, me), f"/records/{moving.id}/{r['id']}/move",
+        own = r.get("resourceType") or moving.id  # a board of an abstract type holds records of the types under it
+        return self.board_card(inner, self._view_href(w, r), "", f"{own}/{r['id']}", str(first or r["id"]),
+                               self._record_moves(moving, r, me, back), f"/records/{own}/{r['id']}/move",
                                {"_version": ver, "_back": back, "_ask": "1"})
 
     # ------------------------------------------------------------------------------------------ modules

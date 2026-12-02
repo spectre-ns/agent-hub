@@ -139,6 +139,7 @@ class Live:
             return f"you may read {rt.plural.lower()} but not change them"
         st = self._locked_state(rt, rec)
         if st:
+            rt = self.hub.type_for(rt, rec)  # what reopens it is the workflow it follows's
             return f"a {rt.label.lower()} that is {st} is not edited. {schema.reopened_words(rt, st)}"
         return None
 
@@ -567,6 +568,7 @@ class Live:
                 "comment": cid, "on": "file" if file else "text" if quote else "page",
                 **({"field": field, "file": file} if file else {})})
             self.mentions.mention(member, ref, body, anchor=cid, quote=quote, field=field or "", file=file, cause=seq)
+            self.hub.following.commented(member, ref, cause=seq)
         return doc
 
     def _file_of(self, member: dict, ref: str, field: str, name: str) -> dict:
@@ -610,6 +612,7 @@ class Live:
             self.mentions.mention(member, ref, body, anchor=cid, quote=c.get("quote") or "", field=c.get("field") or "",
                                   file=c.get("file") or "", cause=seq)
             self.mentions.answered(member, ref, cid, cause=seq)
+            self.hub.following.commented(member, ref, cause=seq)
         return self.db.live_comments.get(cid)
 
     def suggest(self, member: dict, ref: str, cid: str, field: str, find: str, text: str, note: str = "") -> dict:

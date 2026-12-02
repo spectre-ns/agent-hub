@@ -15,11 +15,12 @@ import difflib
 import hashlib
 import logging
 import re
+import threading
 import tomllib
 
 from . import expr, schema
 from . import views as viewmod
-from . import views_query
+from . import views_history, views_query
 from .pack import parse_skill
 from .store import DESC
 from .workflows import DefinitionError
@@ -63,7 +64,7 @@ def lifecycle_fit(rt: schema.RecordType, wf) -> list[str]:
                 made.setdefault((e["from"], to), e["id"])
     for t in rows:
         if t["by"] != "workflow" or t["asks"] or t["requires"] or t["sign"] or t["screen"] or t.get("check") \
-                or t.get("stamp"):
+                or t.get("stamp") or t.get("writes"):
             continue
         problems += [f"lifecycle.transition to {t['to']!r}: the {wf.id} workflow already moves a record from {f!r} "
                      f"to {t['to']!r} (its edge {made[f, t['to']]}); leave it out"
@@ -138,14 +139,15 @@ class CatalogMixin:
         did, sha = row[DEFINITIONS[kind][1]], hashlib.sha256(row["source"].encode()).hexdigest()
         parent = self._parent_read(row["source"], did) if kind == "type" else None
         key = (kind, did, row["version"], sha) + ((parent.chain,) if parent is not None else ())
-        if key not in self._defs:
+        defs = self._defs  # a change elsewhere empties it for the next read: this one finishes with what it had
+        if key not in defs:
             if row["status"] in ("active", "retired"):
                 self._require_sealed(kind, row)
             d = self._def_parse(kind, row["source"])
             if kind == "type":  # its chain: itself, then its parent's (whose new version makes it anew)
                 d.chain = ((did, row["version"], sha),) + (parent.chain if parent is not None else ())
-            self._defs[key] = d
-        return self._defs[key]
+            defs[key] = d
+        return defs[key]
 
     def _extends_of(self, source: str) -> str | None:
         """What a type's text says it extends (read before the type is: its parent is read first)."""
@@ -161,11 +163,12 @@ class CatalogMixin:
     def _parent_read(self, source: str, did: str | None = None) -> schema.RecordType | None:
         """The type a type's text extends, as in force, when that is one of the hub's types (not a core base type);
         None when it extends none of them or that type cannot be read (the parse then says why). A chain that loops
-        is never read round: the type met again cannot be read."""
+        is never read round: the type met again cannot be read. What is being read is kept per thread: a request reading
+        a type's parent is no reason for another, reading the same one, to find it unreadable."""
         ext = self._extends_of(source)
         if not ext or ext in schema.bases():
             return None
-        resolving = self.__dict__.setdefault("_resolving", set())
+        resolving = self.__dict__.setdefault("_resolving", threading.local()).__dict__.setdefault("types", set())
         if ext in resolving or ext == did:
             return None
         resolving.add(ext)
@@ -221,6 +224,8 @@ class CatalogMixin:
         except DefinitionError as exc:
             self.__dict__.setdefault("broken_types", {})[tid] = str(exc)
             return None
+        if rt is not None:  # read now: whatever was said of it before is no longer so
+            self.__dict__.get("broken_types", {}).pop(tid, None)
         if rt is not None and rt.workflow and rt.lifecycle:
             rt = self._with_workflow_moves(rt, row)
         if rt is not None and any(f.get("choices_from") for f in rt.fields):
@@ -242,7 +247,12 @@ class CatalogMixin:
         type; else None (the type names none, none is in force, it cannot be read, or it is about another type)."""
         if not rt.workflow:
             return None
-        wrow = self.db.workflow_versions.find_one({"workflow_id": rt.workflow["id"], "status": "active"},
+        wf = self._active_workflow(rt.workflow["id"])
+        return wf if wf is not None and wf.record and rt.is_a(wf.record) else None
+
+    def _active_workflow(self, wid: str):
+        """The workflow ``wid`` as its version in force reads, or None (none is in force, or it cannot be read)."""
+        wrow = self.db.workflow_versions.find_one({"workflow_id": wid, "status": "active"},
                                                   fields=["_id", "version", "source"])
         if not wrow:
             return None
@@ -253,8 +263,47 @@ class CatalogMixin:
                 self._defs[key] = wfmod.parse(wrow["source"])
             except Exception:  # noqa: BLE001 - an unreadable workflow is named on its own page; the type stands
                 self._defs[key] = None
-        wf = self._defs[key]
-        return wf if wf is not None and wf.record and rt.is_a(wf.record) else None
+        return self._defs[key]
+
+    def type_for(self, rt, rec: dict | None):
+        """``rt`` as ``rec`` has it: a type whose workflow is chosen by a scope record (``workflow.from``) has the
+        moves of the workflow this record follows (``meta.workflow``, else the type's default), read as any type's
+        are (``_with_workflow_moves``, cached by workflow). Any other type, or no record, gives ``rt`` itself."""
+        w = rt.workflow
+        if not w or not w.get("from") or not rec:
+            return rt
+        wid = (rec.get("meta") or {}).get("workflow") or w.get("default") or w["id"]
+        if wid == w["id"]:
+            return rt
+        key = ("type for", id(rt), wid)
+        if key not in self._defs:  # the type it was made from is kept beside it: its id is never another's
+            import copy
+            base = copy.copy(rt)
+            base.lifecycle = rt.bare_lifecycle or rt.lifecycle
+            base.workflow = {**w, "id": wid, "default": w.get("default") or w["id"]}
+            self._defs[key] = (rt, self._with_workflow_moves(base, None))
+        return self._defs[key][1]
+
+    def own_workflows(self, rt) -> set[str]:
+        """The workflows that are the type's own: the one it names and, when its scope record chooses, each one that
+        scope lists. What is not one of them is work about the record, not its moves."""
+        w = rt.workflow or {}
+        if not w.get("id"):
+            return set()
+        return {w["id"], w.get("default") or w["id"], *(self._scope_choices(rt, {})[0] if w.get("from") else [])}
+
+    def type_at(self, rt, ref: str):
+        """``type_for`` for the record at ``ref``, read only when its type's workflow is chosen by a scope record."""
+        if not (rt.workflow or {}).get("from") or "/" not in str(ref):
+            return rt
+        return self.type_for(rt, self.records.read(*ref.split("/", 1)))
+
+    def from_types(self) -> list:
+        """The record types whose workflow is chosen by a scope record (``workflow.from``)."""
+        key = ("from types",)
+        if key not in self._defs:
+            self._defs[key] = [rt for rt in self.record_types().values() if (rt.workflow or {}).get("from")]
+        return self._defs[key]
 
     def _with_workflow_moves(self, rt, row: dict):
         """A type whose workflow is written as states and edges (``nova/states.py``) moves as that workflow
@@ -330,6 +379,7 @@ class CatalogMixin:
                   revising=schema.revising_states(states, [t for t in moves if not t.get("entry")], lc.get("in_use"),
                                                   lc.get("final") or []))
         merged.lifecycle = lc
+        merged.bare_lifecycle = rt.lifecycle  # as the type wrote it: a record that follows another workflow starts here
         self._defs[key] = merged
         return merged
 
@@ -510,6 +560,30 @@ class CatalogMixin:
                 return text
         return self.title(rec, seen=seen)
 
+    def labelled(self, rec: dict | None, *, short: bool = False, seen: bool = False) -> str:
+        """A record as a list, board, tree or picker names it: its key before its title (WEB-3 Guest checkout) when its
+        type keys its records, else :meth:`title` (``short``: :meth:`short_title`) alone. A record a restriction
+        withholds is named neutrally and shows no key. The one place that builds this, so every view that lists
+        records names them the same way."""
+        if not rec:
+            return ""
+        text = self.short_title(rec, seen=seen) if short else self.title(rec, seen=seen)
+        key = self.key_shown(rec, seen=seen)
+        return f"{key} {text}" if key and text and not text.startswith(key) else text
+
+    def key_shown(self, rec: dict | None, *, seen: bool = False) -> str:
+        """The key a list shows for a record (WEB-3): its own, or "" when its type keys none or a restriction
+        withholds the record (the key would say more than its neutral name does)."""
+        if not rec:
+            return ""
+        if hasattr(self, "restrictions") and self.restrictions.restricted(rec) and not (
+                seen and not ((rec.get("meta") or {}).get("withheld") or {}).get("whole")):
+            return ""
+        key = (rec.get("meta") or {}).get("key")
+        if not key and rec.get("id") and rec.get("resourceType"):
+            key = self.key_of(f"{rec['resourceType']}/{rec['id']}")
+        return key if isinstance(key, str) else ""
+
     def facts(self, rec: dict) -> dict:
         """A subject's headline facts: the pack's ``facts``, else its type's ``fact = true`` fields, else the
         identifier and contact its base type has."""
@@ -600,8 +674,12 @@ class CatalogMixin:
     def _key_problems(self, rt: schema.RecordType) -> list[str]:
         """A type's key is its own for good: no other type has it or ever gave it to its records, its own records keep
         the one they were given (a type that sets none takes one from its label, and a new label would change it),
-        and it is not the practice's code (which begins the key of work on no record)."""
+        and it is not the practice's code (which begins the key of work on no record), nor a code a record gave
+        (``key_code``). A type keyed from a record (``key = { from = ... }``) has no key of its own: the record it
+        points at must hold a code, and what its records were keyed by stays what they are keyed by."""
         rts = self.record_types()
+        if rt.key_from:
+            return self._key_from_problems(rt)
         mine_up = {rt.id, *rt.ancestors}
 
         def kin(o):  # a type under one with this key, as rt is: the two share it, and its counter
@@ -624,7 +702,60 @@ class CatalogMixin:
         if rt.key == self.practice_code():
             return [f"key: {rt.key} is the practice's code, which begins the key of work on no record "
                     f"({rt.key}-12); give this type another key (key = \"...\")"]
+        holder = self.code_holder(rt.key)
+        if holder:
+            return [f"key: {rt.key} is the code of {holder[0]}, which starts the keys of the records it scopes "
+                    f"({rt.key}-1); give this type another key (key = \"...\")"]
         return []
+
+    def code_holder(self, code: str, skip: str | None = None) -> tuple[str, str] | None:
+        """The record that holds ``code`` in a field marked ``key_code``: ``("the client Acme", "Client/7f3a")``, or
+        None. ``skip``: a record's own ref, which is never its own holder."""
+        for t, o in self.record_types().items():
+            f = o.code_field
+            if f is None:
+                continue
+            for row in self.db.records.find({"type": t, f"data.{f['path']}": code}, limit=2, fields=["data"]):
+                ref = f"{t}/{row['data']['id']}"
+                if ref != skip:
+                    return f"the {o.label.lower()} {self.title(row['data'])}", ref
+        return None
+
+    def _key_from_problems(self, rt: schema.RecordType) -> list[str]:
+        """What a type keyed from a record (``key = { from = "client.code" }``) needs of the type it points at: the
+        field that holds the code, marked ``key_code``. Records it keyed before stay keyed as they were: a type is
+        not switched from a key of its own (or the reverse) once its records carry one."""
+        kf, out = rt.key_from, []
+        target = rt if kf["target"] == rt.id else self.record_type(kf["target"])
+        if target is None:
+            return out  # check_type says there is no such type
+        code = target.field(kf["code"])
+        if code is None:
+            near = [x["name"] for x in target.fields if x.get("key_code")]
+            out.append(f"key.from: {target.label} has no field {kf['code']!r}, the one that holds the code"
+                       + (f' (did you mean "{near[0]}"?)' if near else ""))
+        elif not code.get("key_code"):
+            out.append(f"key.from: {target.label}'s {kf['code']} is not marked key_code = true: say which field holds "
+                       f"the code that starts a key")
+        if not out:
+            # every keyed record, not one of them: one group for each scope record they point at and the code
+            # their keys start with (one pass inside the database, a read for each scope, never a read of each record)
+            groups = self.db.records.aggregate([
+                {"$match": {"type": rt.id, "key": {"$type": "string"}}},
+                {"$group": {"_id": {"scope": f"$data.{kf['path']}",
+                                    "code": {"$arrayElemAt": [{"$split": ["$key", "-"]}, 0]}},
+                            "key": {"$min": "$key"}}},
+                {"$sort": {"key": 1}}])
+            for g in groups:
+                ref = self.resolve_ref(schema.ref_of(g["_id"].get("scope")))
+                scope = self.records.read(*ref.split("/", 1)) if ref else None
+                now = schema.first(scope, target.field(kf["code"])["path"]) if scope else None
+                if now and g["_id"]["code"] != now:
+                    out.append(f"key.from: its records are keyed {g['_id']['code']} ({g['key']}), not by "
+                               f"the code of the {target.label.lower()} they point at: a type keeps how its records "
+                               f"are keyed")
+                    break
+        return out
 
     def check_type(self, rt: schema.RecordType) -> list[str]:
         problems = []
@@ -658,6 +789,15 @@ class CatalogMixin:
             for t in x["to"]:
                 if t != "*" and t not in known:
                     problems.append(f"link {x['rel']!r}: there is no record type {t!r} to point at")
+        for f in rt.references:  # a field that must share a scope: the types it points at have that scope too
+            mine = rt.field(f["same"]) if f.get("same") else None
+            for t in f["target"] if mine else []:
+                tt = self.record_type(t) if t != "*" else None
+                theirs = tt.field(f["same"]) if tt else None
+                if tt is not None and (theirs is None or theirs["type"] != mine["type"] or theirs.get("list")
+                                       or "*" in theirs["path"]):
+                    problems.append(f"field {f['name']}: same: {f['same']} is a field of {rt.label}; {tt.label} has no "
+                                    f"{mine['type']} field {f['same']!r} to share it by")
         base = schema.bases().get(rt.base or "")
         for bname, m in (rt.base_map.items() if base else ()):
             bf = base.field(bname)
@@ -674,12 +814,92 @@ class CatalogMixin:
         if rt.number and not hasattr(self.records, "number_fn"):
             problems.append("number: this practice keeps its records in a store of their own (a FHIR server), which "
                             "numbers nothing: a type numbers its records ([number]) only in Nova's own store")
+        if rt.key_from and not hasattr(self.records, "key_fn"):
+            problems.append("key: this practice keeps its records in a store of their own (a FHIR server), which keys "
+                            "nothing from another record: a type is keyed from one (key = { from = ... }) only in "
+                            "Nova's own store")
         if rt.extends and rt.extends not in schema.bases():
             problems += self._chain_problems(rt)
         problems += self._descendant_problems(rt)
         wf = self._own_workflow(rt)  # its own workflow, as in force: what the two may not both say
         if wf is not None:
             problems += lifecycle_fit(rt, wf)
+        problems += self._from_problems(rt)  # the workflows its scope record chooses between
+        for other in self.from_types():  # and a scope type's own change: the workflows it lists are still sound
+            if other.id != rt.id and any(t != "*" and (rt.id == t or rt.is_a(t)) for t in other.field(
+                    schema.scope_of(other)[0])["target"]):
+                problems += [f"{other.label}: {p}" for p in self._from_problems(other, {rt.id: rt})]
+        return problems
+
+    def _scope_choices(self, rt, scopes: dict) -> tuple[list[str], list[str]]:
+        """The workflows the scope record of a type whose workflow is chosen (``workflow.from``) lists, in the order
+        its scope types list them, and what is wrong with where they are listed. ``scopes``: types to read instead of
+        the ones in force (a scope type being checked)."""
+        ref_name, choice = schema.scope_of(rt)
+        ids, problems = [], []
+        for t in rt.field(ref_name)["target"]:
+            st = scopes.get(t) or (rt if t == rt.id else self.record_type(t))
+            if t == "*":
+                problems.append(f"workflow.from: {ref_name} may point at any record; name the type whose {choice} "
+                                f"lists the workflows")
+            elif st is None:  # there is no such type: its own check says so
+                continue
+            else:
+                f = st.field(choice)
+                if f is None or f["type"] != "choice" or not f.get("choices"):
+                    problems.append(f"workflow.from: a {st.label.lower()} has no choice field {choice!r} that lists "
+                                    f"the workflows its {rt.plural.lower()} follow")
+                else:
+                    ids += [c for c in f["choices"] if c not in ids]
+        return ids, problems
+
+    def _from_problems(self, rt, scopes: dict | None = None) -> list[str]:
+        """What is wrong with the workflows a type's scope record chooses between (``workflow.from``), in words:
+        each one the scope lists, and the type's default, is an approved workflow about the type, written as states
+        and edges, using only values of the type's state field, starting where the type starts and fitting the type
+        (``lifecycle_fit``); a state two of them share has the same label and tone in both, so labels, lists and
+        history stay the type's. Empty for a type that names a workflow of its own."""
+        if not schema.scope_of(rt):
+            return []
+        if not hasattr(self.records, "number_fn"):
+            return ["workflow.from: a scope record chooses the workflow only in Nova's own store, not in a FHIR server"]
+        ids, problems = self._scope_choices(rt, scopes or {})
+        default = rt.workflow["id"]
+        lc = rt.lifecycle or {}
+        seen: dict[str, tuple] = {}  # state -> ((label, tone), the first workflow that says it so)
+        for wid in dict.fromkeys([default, *ids]):
+            wf = self._active_workflow(wid)
+            where = f"workflow.from: the workflow {wid}"
+            if wf is None:
+                if not getattr(self, "_installing", False):  # a module's types go in before its workflows
+                    problems.append(f"{where} is not approved" + ("" if wid == default else
+                                                                  ": a scope lists only workflows in force"))
+                continue
+            shape = getattr(wf, "shape", None) or {}
+            if not wf.record or not rt.is_a(wf.record):
+                problems.append(f"{where} is about {wf.record or 'nothing'}, not {rt.id}")
+                continue
+            if not shape.get("states"):
+                problems.append(f"{where} is not written as states and edges")
+                continue
+            stray = [st["id"] for st in shape["states"] if st["id"] not in rt.states()]
+            if stray:
+                problems.append(f"{where} has states {', '.join(repr(x) for x in stray)}, which the {rt.label} "
+                                f"{lc.get('field')} field does not take (it takes {', '.join(rt.states())})")
+            start = (shape.get("start") or {}).get("to")
+            if start != lc.get("initial"):
+                problems.append(f"{where} starts a record in {start!r}, where a {rt.label.lower()} starts in "
+                                f"{lc.get('initial')!r}")
+            if wid != default:  # the default's fit is checked as the type's own workflow
+                problems += [f"workflow {wid}: {p}" for p in lifecycle_fit(rt, wf)]
+            for st in shape["states"]:
+                words = (st.get("label") or "", st.get("tone") or "")
+                prior = seen.setdefault(st["id"], (words, wid))
+                if prior[0] != words:
+                    problems.append(f"workflow.from: the state {st['id']!r} is {prior[0][0] or 'unlabelled'} "
+                                    f"({prior[0][1] or 'no tone'}) in {prior[1]} and {words[0] or 'unlabelled'} "
+                                    f"({words[1] or 'no tone'}) in {wid}: workflows a scope chooses between say a "
+                                    f"shared state the same way")
         return problems
 
     def _chain_problems(self, rt: schema.RecordType) -> list[str]:
@@ -809,37 +1029,123 @@ class CatalogMixin:
         if v.of and v.of not in types:
             problems.append(f"of: there is no record type {v.of!r}")
         elif v.of and v.of not in self.subject_types():
-            problems.append(f"of: a view is of a record work is about ({', '.join(sorted(self.subject_types()))}); "
-                            f"{v.of} is not one")
-        fixed = {**({"of": {}} if v.of else {}),
+            # a record of any other type: its widgets reach records through a field that points at it (``via``)
+            sees = self.record_type(v.of)
+            label = (sees.label if sees else v.of).lower()
+            if not any(w.get("via") for w in v.widgets):
+                problems.append(f"of: a view is of a record work is about ({', '.join(sorted(self.subject_types()))}); "
+                                f"{v.of} is not one (or say via in a widget: the field of its records that points "
+                                f"at one)")
+            for i, w in enumerate(v.widgets if any(x.get("via") for x in v.widgets) else []):
+                if w["source"] == "signatures":
+                    problems.append(f"widget {w['title'] or i + 1}: a {label} is not a record work is about, so it "
+                                    f"has no sign-offs of its own to show")
+                elif w["source"] == "records" and not w.get("via"):
+                    problems.append(f"widget {w['title'] or i + 1}: a {label} is not a record work is about, so a "
+                                    f"widget of records reaches them through a field that points at it: say via = "
+                                    f"that field")
+        fixed = {"me": "", **({"of": {}} if v.of else {}),
                  **({"period": {"from": "2000-01-01", "through": "2000-01-01", "before": "1999-12-31"}}
                     if v.period else {})}
         for i, w in enumerate(v.widgets):
             where = f"widget {w['title'] or i + 1}"
             worked = views_query.computed(self, w)  # its numbers worked out in the database: every path resolved
+            hist = w["kind"] == "history"           # its own: every path resolved by views_history
             if w["source"] in ("records", "signatures") and w["type"] and w["type"] not in types:
                 problems.append(f"{where}: there is no record type {w['type']!r}")
             elif w["source"] == "records" and w["type"]:
                 rt = self.record_type(w["type"])
+                if w.get("via") and rt is not None and v.of in types:  # the field that points at the viewed record
+                    why = views_query.via_problem(self.record_type, rt, w["via"], v.of)
+                    if why:
+                        problems.append(f"{where}: {why}")
                 names = {f["name"] for f in rt.fields} | rt.top_keys() if rt else set()
                 plain = [*w["columns"], *([{"path": w["sort"]}] if w.get("sort") else []),
-                         *([{"path": w["group_by"]}] if w["group_by"] and not worked else [])]
+                         *([{"path": w["group_by"]}] if w["group_by"] and not worked and not hist else []),
+                         *([{"path": w["lanes"]}] if w.get("lanes") else [])]
                 for c in plain:
                     if rt and c["path"].split(".")[0] not in names:
                         problems.append(f"{where}: {rt.label} has no field {c['path']!r} (its fields: "
                                         f"{', '.join(f['name'] for f in rt.fields)})")
+                for i, q in enumerate(w.get("quick") or [], 1):  # a chip's condition names fields the type has
+                    try:
+                        read = expr.paths(q["where"])
+                    except expr.ExprError:
+                        continue  # said when the view is read
+                    for p in read:
+                        root, _, rest = p.partition(".")
+                        if rt and root in ("record", "row") and rest and rest.split(".")[0] not in names:
+                            problems.append(f"{where}: quick filter {i}: where: {rt.label} has no field "
+                                            f"{rest.split('.')[0]!r} (its fields: "
+                                            f"{', '.join(f['name'] for f in rt.fields)})")
                 if rt and worked:
                     try:
                         views_query.columns_of(self.record_type, rt, w)
                     except ValueError as exc:
                         problems.append(f"{where}: {exc}")
-                if rt and w["kind"] == "board" and w["group_by"] and w["group_by"].split(".")[0] in names:
+                if rt and w.get("order") and not schema.rank_field(rt):
+                    problems.append(f"{where}: order = \"rank\" keeps the order people drag records to, and "
+                                    f"{rt.label} has no field that holds it (a string field with rank = true)")
+                if rt and w.get("sections"):
+                    sf = rt.field(w["sections"])
+                    if sf is None:
+                        problems.append(f"{where}: sections: {rt.label} has no field {w['sections']!r} (its fields: "
+                                        f"{', '.join(f['name'] for f in rt.fields)})")
+                    elif sf["type"] != "reference" or sf.get("list") or "*" in sf["path"]:
+                        problems.append(f"{where}: sections: {sf['label']} is not a reference to one record, so "
+                                        f"a list cannot be split by it (a section is each record it may point at)")
+                    elif w.get("sections_where"):  # the condition reads fields of the records a section may be
+                        try:
+                            read = expr.paths(w["sections_where"])
+                        except expr.ExprError:
+                            read = []
+                        for t in sf["target"]:
+                            st = self.record_type(t)
+                            have = {f["name"] for f in st.fields} | st.top_keys() if st else None
+                            for p in read:
+                                root, _, rest = p.partition(".")
+                                if have is not None and root in ("record", "row") and rest \
+                                        and rest.split(".")[0] not in have:
+                                    problems.append(f"{where}: sections: where: {st.label} has no field "
+                                                    f"{rest.split('.')[0]!r} (its fields: "
+                                                    f"{', '.join(f['name'] for f in st.fields)})")
+                if rt and hist:
+                    try:
+                        views_history.history_columns(self.record_type, rt, w)
+                    except ValueError as exc:
+                        problems.append(f"{where}: {exc}")
+                    ot = self.record_type(v.of) if v.of else None
+                    if ot is not None:
+                        problems += views_history.of_problems(self.record_type, ot, w, where)
+                if rt and w["kind"] == "timeline":
+                    dates = [f["name"] for f in rt.fields if f["type"] in ("date", "datetime") and not f.get("list")
+                             and "*" not in f["path"]]
+                    for k in ("start", "end"):
+                        f = rt.field(w[k]) if w.get(k) else None
+                        if not w.get(k):
+                            continue  # said by the widget
+                        if f is None:
+                            problems.append(f"{where}: {k}: {rt.label} has no field {w[k]!r} (its date fields: "
+                                            f"{', '.join(dates) or 'none'})")
+                        elif f["name"] not in dates:
+                            problems.append(f"{where}: {k}: {f['label']} is not a date or a time ({f['type']}): a "
+                                            f"timeline's start and end are date fields (its date fields: "
+                                            f"{', '.join(dates) or 'none'})")
+                if rt and w["kind"] in ("board", "timeline") and w["group_by"] and w["group_by"].split(".")[0] in names:
                     try:
                         if views_query.resolve(self.record_type, rt, w["group_by"]).hop:
-                            problems.append(f"{where}: a board groups by a field of its own records, not one a "
+                            problems.append(f"{where}: a {w['kind']} groups by a field of its own records, not one a "
                                             f"reference reaches ({w['group_by']})")
                     except ValueError as exc:
                         problems.append(f"{where}: {exc}")
+                if rt and w["kind"] == "board" and w.get("lanes") and w["lanes"].split(".")[0] in names:
+                    try:
+                        if views_query.resolve(self.record_type, rt, w["lanes"]).hop:
+                            problems.append(f"{where}: a board has a row for each value of a field of its own "
+                                            f"records, not one a reference reaches ({w['lanes']})")
+                    except ValueError as exc:
+                        problems.append(f"{where}: {exc}")
+            problems += self._board_column_problems(w, where)
             if w["source"] == "signatures" and worked:
                 try:
                     views_query.signature_columns(w)
@@ -858,6 +1164,34 @@ class CatalogMixin:
             if w["role"] and w["role"] not in roles:
                 problems.append(f"{where}: there is no role {w['role']!r}")
         return problems
+
+    def _board_column_problems(self, w: dict, where: str) -> list[str]:
+        """What is wrong with a board's own columns: a limit that is not a positive whole number, a state in two
+        columns, a state the cards cannot be in (a lifecycle board: the type's states; one grouped by a choice: its
+        choices; any other board's values are whatever the records hold, so none is unknown)."""
+        out, seen, known, what = [], {}, None, "state"
+        rt = self.record_type(w["type"]) if w["source"] == "records" and w.get("type") else None
+        if rt is not None and w["group_by"]:
+            lc = rt.lifecycle
+            f = next((x for x in rt.fields if w["group_by"] in (x["path"], x["name"])), None)
+            if lc and w["group_by"] in (lc["path"], lc.get("field")):
+                known = rt.states()
+            elif f is not None and f["type"] == "choice":
+                known, what = list(f.get("choices") or []), "value"
+        for i, c in enumerate(w.get("board_columns") or []):
+            named = f"{where}: column {c['label']!r}" if c["label"] else f"{where}: column {i + 1}"
+            wip = c.get("wip")
+            if wip is not None and (isinstance(wip, bool) or not isinstance(wip, int) or wip < 1):
+                out.append(f"{named}: wip is a positive whole number: the most cards the column should hold "
+                           f"(it is said, not enforced)")
+            for st in c["states"]:
+                if known is not None and st not in known:
+                    out.append(f"{named}: {rt.label} has no {what} {st!r} (its {what}s: {', '.join(known)})")
+                elif st in seen:
+                    out.append(f"{named}: {st!r} is already in column {seen[st]}: a {what} is in one column")
+                else:
+                    seen[st] = repr(c["label"]) if c["label"] else i + 1
+        return out
 
     def view(self, vid: str, version: int | None = None) -> viewmod.View | None:
         return self._def_get("view", vid, version)
@@ -1148,6 +1482,8 @@ class CatalogMixin:
         if not row:
             raise NotFound(f"there is no active {kind} {did!r}")
         users = []
+        if kind == "workflow":
+            users += self._followed_by(did)
         for w in self.workflows():
             wf = w["workflow"]
             if wf.id == did and kind == "workflow":
@@ -1165,6 +1501,22 @@ class CatalogMixin:
                 raise Invalid(f"record types are under it ({', '.join(under)}): retire those first, or move them "
                               f"under another type")
         return row
+
+    def _followed_by(self, wid: str) -> list[str]:
+        """What keeps a workflow in use that its types do not say: a scope record's choice field that lists it
+        (``workflow.from``), and the records that follow it (``records.workflow``): a workflow they are given is
+        not retired."""
+        out = []
+        for rt in self.from_types():
+            ids, _ = self._scope_choices(rt, {})
+            if wid == rt.workflow["id"] or wid in ids:
+                where = ", ".join(sorted({self.record_type(t).label for t in rt.field(schema.scope_of(rt)[0])["target"]
+                                          if t != "*" and self.record_type(t)}))
+                out.append(f"the {rt.label} record type's scope ({where}) names it")
+        n = self.db.records.count({"workflow": wid})
+        if n:
+            out.append(f"{n} record{'s' if n != 1 else ''} follow{'' if n != 1 else 's'} it")
+        return out
 
     def _retire_now(self, actor: dict, kind: str, did: str, reason: str = "", proposed_by: str | None = None) -> None:
         """Retire at once: after a second policy owner approved it, or when a module that brought it is removed or

@@ -511,12 +511,12 @@ def _block(page: str) -> str:
     return page.split('<section id="activity"', 1)[1].split("</section>", 1)[0]
 
 
-def test_a_closed_result_shows_what_its_last_move_set_going_and_keeps_it_live_while_the_follow_up_is_open(
+def test_a_closed_result_shows_what_its_last_move_set_going_and_the_follow_up_as_it_is_now(
         hub, server):
     """The block in the work section: after "Call the patient", every automation on that edge with its outcome and
     the follow-up Task as it is now (its link, its state, who holds it), and nothing of the edges not taken. The
-    result is closed, yet the section is there while the Task is open, live (``data-live``) with a Refresh link;
-    once the Task is finished it is settled: no ``data-live``, no Refresh."""
+    result is closed, yet the section is there while the Task is open. A Task only waiting for a person is theirs to
+    move on, not something the move is still doing: settled, no ``data-live``, no Refresh, before and after."""
     from test_web import addr
     ref, run = _called_back(hub)
     fu = follow_up_run(hub, run)
@@ -535,8 +535,9 @@ def test_a_closed_result_shows_what_its_last_move_set_going_and_keeps_it_live_wh
         assert gone not in said, gone  # skipped by its own when, or on an edge not taken
     assert f'href="{addr(hub, fu["record"])}"' in block  # the Task, linked to its own page
     assert "1 record started" in said
-    assert 'data-live="/records/' + ref + '/activity"' in block and ">Refresh</a>" in block
-    assert "<details class=\"ra-fold\" open>" in block  # still going on: open
+    # the Task waits for a nurse: theirs to do, nothing of this move is going on, so no notice and no Refresh
+    assert "data-live" not in block and "Refresh" not in block and "still going on" not in block
+    assert "<details class=\"ra-fold\" open>" in block  # the record's own move, just made: open
     assert not re.search(r'href="/runs/', block)
     hub.db.runs.update({"_id": fu["id"]}, {"$set": {"status": "completed"}})  # the call made and the Task done
     block = _block(call(server, "GET", f"/records/{ref}", tok)[1])
@@ -842,7 +843,7 @@ def test_a_record_page_says_each_place_its_workflow_moves_it_once_and_names_reco
     dp = _first(hub, "DesignProject", status="inputs")
     page = html.unescape(call(web, "GET", f"/records/{dp}", token(hub, "june"))[1])
     assert "Its workflow moves it to Design inputs review." in page
-    assert page.count("to move a design project to design inputs review") == 1
+    assert page.count("Can't define the design inputs: every requirement") == 1  # the step's dialog says it so
     held = _first(hub, "StockMove", kind="hold")
     rec = hub.records.read(*held.split("/"))
     page = html.unescape(call(web, "GET", f"/records/{held}", token(hub, "ines"))[1])
@@ -1090,7 +1091,7 @@ def test_a_list_draws_a_flag_in_its_tone_and_a_good_value_never_as_an_alarm(comp
         assert "flag-abnormal" not in page, ref
         return {html.unescape(re.sub(r"<[^>]+>", "", title)):
                 re.findall(r'<span class="(loz [a-z]+|flag flag-[a-z]+)">([^<]*)</span>', row)
-                for title, row in re.findall(r'<tr><td class="t"><a href="[^"]*">(.*?)</a>(.*?)</tr>', page, re.S)}
+                for title, row in re.findall(r'<tr><td class="t">(?:<span class="key">[^<]*</span> )?<a href="[^"]*">(.*?)</a>(.*?)</tr>', page, re.S)}
 
     lots = flags(_one(hub, "Part", code="SL-120"))  # its lots, by their status (a choice the hub knows the word of)
     assert (lots["SL-120 lot BM-2410"], lots["SL-120 lot BM-2411"], lots["SL-120 lot BM-2409"]) == (
@@ -1153,3 +1154,60 @@ def test_a_date_in_a_view_is_never_broken_across_lines(firm):
         shown = app.view_widget(req, lee, viewmod.compute(firm, lee, viewmod.View(id="t", title="T", widgets=[one]))[0],
                                 live=False)
         assert f'<span class="nobr">{day}</span>' in shown and f'<span class="nobr">{day} 08:00</span>' in shown, shown
+
+
+HELPER_FLOW = """id = "job-check"
+title = "Check the job"
+record = "Job"
+[trigger]
+starters = ["physician"]
+[start]
+to = "checking"
+[[state]]
+id = "checking"
+label = "Being checked"
+tone = "waiting"
+[[state.work]]
+id = "look"
+title = "Look the job over"
+kind = "task"
+role = "physician"
+context = ["record:clinical"]
+[[state.work.fields]]
+name = "seen"
+type = "boolean"
+[[edge]]
+id = "looked"
+from = "checking"
+to = "checked"
+[[state]]
+id = "checked"
+label = "Checked"
+tone = "done"
+"""
+
+
+def test_a_record_reads_its_own_status_while_work_about_it_shows_where_it_is_apart(hub, server):
+    """The status lozenge is the record's own: what its type's workflow (the one the type names) says. Work about the
+    record that is not that workflow (a check of it, a draft) never takes it: its stop shows as that work's name and
+    where it is, beside the status, so a record reads Open while its check waits to be looked at."""
+    _jobs(hub)
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    hub.approve_workflow(amara, "job-check", hub.propose_workflow(rana, HELPER_FLOW, "helper")["version"])
+    ref = "Job/" + hub.create_record(amara, "Job", {"title": "Fix the autoclave"})["id"]
+    helper = hub.engine.start(amara, "job-check", record=ref)
+    assert hub.engine.run(helper["id"])["at"] == "checking"  # a stop the record's own field has no value for
+    tok = token(hub, "dr-amara")
+
+    def head():
+        page = call(server, "GET", f"/records/{ref}", tok)[1]
+        status = page.split('class="rec-status"', 1)[1].split("</div>", 1)[0]
+        return re.findall(r'<span class="loz [\w ]*">([^<]*)</span>', status), html.unescape(re.sub(r"<[^>]+>", " ", status))
+    lozenges, said = head()
+    assert lozenges == ["Open"]  # the record's own status, not "Being checked"
+    assert "Check the job:" in said and "Being checked" in said  # the check, apart
+    assert hub.records.read(*ref.split("/"))["status"] == "open"
+    # the check done, nothing of it is left beside the status
+    hub.engine.complete(amara, item_for(hub, hub.engine.run(helper["id"]), "look"), {"seen": True})
+    assert hub.engine.run(helper["id"])["status"] == "completed"
+    assert head()[0] == ["Open"] and "Check the job" not in head()[1]  # the check is over: nothing of it left

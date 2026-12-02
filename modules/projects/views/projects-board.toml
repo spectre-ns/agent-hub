@@ -1,0 +1,64 @@
+id = "projects-board"
+title = "Board"
+summary = "The project's issues by status, a column for each state they can be in, with how many are in progress."
+of = "Project"
+lead = true
+
+# The first tab on each project's page, the one it opens on (lead): the board is the page, the project's details are
+# the next tab, and the Open count sits under it. The issues whose Project is this one (via), a column for each state
+# of the workflow the project's issues walk (a project on projects-simple has no In review: its column is left out,
+# as one no card can reach is). A card opens its issue, where the work in its state is done. In progress says how many of 5 it holds, said and never enforced.
+[[widget]]
+kind = "count"
+title = "Open"
+type = "Issue"
+via = "project"
+where = "record.status in ['todo', 'in-progress', 'in-review']"
+grid = { x = 0, y = 9, w = 3, h = 2 }
+
+[[widget]]
+kind = "board"
+title = "Issues by status"
+type = "Issue"
+via = "project"
+group_by = "status"
+order = "rank"
+columns = ["title", "priority", "assignee", "due"]
+grid = { x = 0, y = 0, w = 12, h = 9 }
+
+[[widget.quick]]
+label = "Mine"
+where = "record.assignee == me"
+
+[[widget.quick]]
+label = "Unassigned"
+where = "record.assignee == null"
+
+[[widget.quick]]
+label = "Bugs"
+where = "record.resourceType == 'Bug'"
+
+[[widget.quick]]
+label = "Overdue"
+where = "record.due != null and record.due < today"
+
+[[widget.column]]
+label = "To do"
+states = ["todo"]
+
+[[widget.column]]
+label = "In progress"
+states = ["in-progress"]
+wip = 5
+
+[[widget.column]]
+label = "In review"
+states = ["in-review"]
+
+[[widget.column]]
+label = "Done"
+states = ["done"]
+
+[[widget.column]]
+label = "Won't do"
+states = ["wont-do"]

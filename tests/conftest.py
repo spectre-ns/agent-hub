@@ -355,6 +355,17 @@ def worked(hub):
     return hub
 
 
+# For the headless-Chrome tests: wait for what the page's script does a moment after an event (a frame, a fetch), by
+# the condition and never by a clock. Rejects after ``tries`` looks (20 ms of the page's time apart) in words.
+UNTIL_JS = """
+const until = (fn, what, tries = 3000) => new Promise((go, no) => {
+  let n = 0;
+  const look = () => { if (fn()) go(); else if (++n > tries) no(new Error("timed out waiting for " + what)); else setTimeout(look, 20); };
+  look();
+});
+"""
+
+
 def M(hub, mid):
     return hub.member(mid)
 

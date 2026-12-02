@@ -23,6 +23,7 @@ import tomllib
 
 from .. import blocks as blockmod
 from .. import expr
+from .. import listing
 from .. import export as exportmod
 from .. import fields as fieldmod
 from .. import pack as packmod
@@ -30,7 +31,7 @@ from .. import schema
 from .. import workflows as wfmod
 from ..backends import engines
 from ..sandbox import ALLOWED_IMPORTS, TIMEOUT as SANDBOX_TIMEOUT
-from ..hub import Denied, Duplicate, HubError, Invalid, NotFound, member_ref
+from ..hub import Denied, Duplicate, HubError, Invalid, NotFound, ProviderMissing, member_ref
 from ..models import default_model
 from ..store import Transient
 
@@ -422,11 +423,13 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return self.record_href(found["ref"]) if "ref" in found else f"/items/{found['item']}"
 
     def page_key(self, req, key):
-        """A key's own address (/T1-12): the record or the work it names, for whoever may see it."""
+        """A key's own address (/T1-12): the record or the work it names, for whoever may see it. What follows the
+        address (/T1-12?tab=history, ?edit=1) goes with it to the page."""
         found = self.hub.find_key(req["me"], key)
         if not found:
             raise NotFound(f"nothing you may open has the key {key.upper()}")
-        raise Redirect(self._key_href(found))
+        more = urllib.parse.urlencode(req.get("query") or {})
+        raise Redirect(self._key_href(found) + (f"?{more}" if more else ""))
 
     def api_key(self, req, key):
         """``GET /api/keys/T1-12``: what the key names (``ref`` or ``item``), and its page."""
@@ -970,6 +973,12 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if views:
             parts.append('<div class="sec">Views</div>')
             parts += [nav(f"/views/{v.id}", v.title, "board") for v in views]
+        here = re.match(r"/records/([A-Za-z][A-Za-z0-9_]*)(?:/|$)", req["path"])  # the list a filter was saved on, and no other
+        kept = listing.links(self.hub, me, here.group(1)) if me and here else []
+        if kept:  # lists they filtered and sorted and kept: each opens as it was saved
+            parts.append('<div class="sec">Saved filters</div>')
+            parts += [f'<a class="nav" href="{e(k["href"])}"><svg viewBox="0 0 24 24" aria-hidden="true">'
+                      f'{ICONS["records"]}</svg>{e(k["name"])}</a>' for k in kept]
         parts += ['</nav>',  # set up and audit live in the practice menu, top left (and /settings)
                   f'<p class="legal">{e(p.get("privacy_law", ""))}{" · " if p.get("privacy_law") else ""}'
                   f'{e(self._residency_line(p))}</p></aside>']
@@ -2133,7 +2142,10 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         ok, why = eng.eligibility(me, item)
         if not ok:
             return f'<div class="error">You cannot take this: {e(self.holder_refusal(me, item, why))}</div>'
-        ctx = eng.context(me, iid)
+        try:
+            ctx = eng.context(me, iid)
+        except ProviderMissing as exc:  # its module is not running: the record's page still opens, and says why
+            return f'<div class="flash error" role="alert"><p>This step cannot be shown: {e(str(exc))}.</p></div>'
         st = ctx["step"]
         parts = []
         run = self.hub.engine.run(item["run_id"])
@@ -2144,7 +2156,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                          f'{self._context(asked, wf, me)}</div></div>')
         rest = {k: v for k, v in ctx["context"].items() if k not in asked}
         if st.get("instructions"):
-            parts.append(f'<div class="section"><h2>Description</h2><div class="card">{e(st["instructions"])}</div></div>')
+            parts.append(f'<div class="section"><h2>About this step</h2><div class="card">{e(st["instructions"])}</div></div>')
         if st.get("needs") or st.get("needs_for"):  # requires_links: what to link first, on the record's page
             rec_url = self.record_href(run["record"]) + "#links"
             said = [f'Before this is done, the record needs: {e("; ".join(st["needs"]))}.'] if st.get("needs") else []
@@ -2165,7 +2177,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                          f'</b></summary><div class="card">{self._context(rest, wf, me, said)}</div></details>')
         if ctx.get("draft"):
             by = ctx["draft"].get("by")
-            parts.append(f'<div class="section"><h2>Draft by {self.who(by)}</h2><div class="card">'
+            parts.append(f'<div class="section"><h2>Draft{f" by {self.who(by)}" if by else ""}</h2><div class="card">'
                          f'{self._values(ctx["draft"], me, ctx.get("draft_fields"))}</div></div>')
         q = urllib.parse.quote(back, safe="") if back else ""
         tail = f'&amp;_back={e(q)}' if q else ""
@@ -2192,7 +2204,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 f'<a class="btn {"primary" if i == 0 else "secondary"}" '
                 f'href="/items/{e(iid)}/answer?outcome={e(urllib.parse.quote(o, safe=""))}{tail}" '
                 f'data-modal>{e(self.outcome_word(step, o))}…</a>' for i, o in enumerate(outs)) or (
-                f'<a class="btn primary" href="/items/{e(iid)}/answer?{tail[5:]}" data-modal>Done…</a>')
+                f'<a class="btn primary" href="/items/{e(iid)}/answer?{tail[5:]}" data-modal>'
+                f'{e((step.edge_label if step else None) or "Done")}…</a>')
             said = ("Each opens what to note for it and what follows it." if outs
                     else "Opens what this step asks you to fill in.")
             parts.insert(0, f'<div class="section rw-decide"><h2>Do it</h2>'
@@ -2303,10 +2316,11 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         ctx = eng.context(me, iid)
         prefill = dict(ctx.get("draft") or {})
         prefill.update(self._form_output(kept, {f["name"] for f in ctx["fields"] if f["type"] == "list"}))
-        fields = "".join(self._field(f, ctx["choices"].get(f["name"]), prefill.get(f["name"]))
+        fields = "".join(self._field(self._with_agents(eng, run, step, f), ctx["choices"].get(f["name"]),
+                                     prefill.get(f["name"]))
                          for f in ctx["fields"] if (f["name"] != "outcome" or not step.outcomes)
                          and fieldmod.asked(f, outcome))  # only what this way of ending it asks
-        label = self.outcome_word(step, outcome) if outcome else "Done"
+        label = self.outcome_word(step, outcome) if outcome else (step.edge_label or "Done")  # the edge's own name
         about = self.hub.run_title(me, run)
         follows = eng.outcome_follows(run, step, outcome)  # one of its outcomes, or its one way on
         then = (f'<div class="card"><p class="muted">What follows</p><ul class="plain then">'
@@ -2321,9 +2335,18 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         body = (f'<div data-modal-body>{err}<p><b>{e(step.title)}</b> <span class="muted">·</span> {e(about)}</p>'
                 f'{then}<form method="post" action="/items/{e(iid)}/complete" class="card stack">{hidden}'
                 f'<input type="hidden" name="_dialog" value="1">{fields}{self._assign_fields(run, step, outcome, kept, me)}'
-                f'<div class="filters"><button class="primary">{e(label)}{": done" if outcome else ""}</button>'
+                f'<div class="filters"><button class="primary">{e(label)}</button>'
                 f'<a class="btn secondary" href="{e(cancel)}" data-modal-close>Cancel</a></div></form></div>')
         return self.layout(req, label, body, crumbs=[(cancel, about), (None, label)])
+
+    @staticmethod
+    def _with_agents(eng, run: dict, step, f: dict) -> dict:
+        """A member field that says ``agents = true``, with the agents that could take the work it names
+        (``Engine.answer_agents``) as the picker offers them; any other field as it is."""
+        if f.get("agents") and f.get("type") == "member":
+            fit = eng.answer_agents(run, step, f)
+            return {**f, "_agents": fit} if fit is not None else f
+        return f
 
     def _signed_badge(self, ev) -> str:
         """A person's signature, or an agent's attested decision, which is never a signature."""
@@ -3526,10 +3549,15 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
 
     def _sign_prompt(self, me: dict | None = None) -> str:
         """Every electronic signature asks again for the signer's passphrase. Dev mode asks the same way, in the same
-        words (its sign-in page says what differs): only a signer who has set no passphrase may leave it empty."""
+        words (its sign-in page says what differs): only a signer who has set no passphrase may leave it empty, and
+        then the box says so (no star, a note) rather than marking it required and taking nothing."""
         none_set = bool(me) and not self.hub.has_passphrase(me["id"])
-        field = ('<label>Your passphrase, to sign *<input name="passphrase" type="password" '
-                 f'autocomplete="current-password"{"" if self.dev and none_set else " required"}></label>')
+        if self.dev and none_set:
+            field = ('<label>Your passphrase, to sign <span class="muted">(optional in dev mode: you have set none)</span>'
+                     '<input name="passphrase" type="password" autocomplete="current-password"></label>')
+        else:
+            field = ('<label>Your passphrase, to sign *<input name="passphrase" type="password" '
+                     'autocomplete="current-password" required></label>')
         if not self.dev and none_set and me.get("kind") == "person":
             return ('<div class="error">You have no passphrase yet, and signing asks for it: '
                     '<a href="/me/passphrase">set your passphrase</a>, then come back.</div>' + field)

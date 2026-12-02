@@ -83,7 +83,7 @@ of it has the same value (the same record, or the same value of that input) is r
 would start it, so pressing Start twice, or two people taking the same call, starts one. The refusal names the open
 item: its key with a link, who holds it and the work it is at (to whoever may see it). Only with `allow_duplicate =
 true` does the form offer **Start another anyway** (the API: `"allow_duplicate": true`); otherwise there is just the
-link. An event or a schedule always starts its run: a request that came in is never dropped. An empty value is never
+link. A record's page does not offer a workflow with `one_open_per = "record"` while a run of it is open there (unless `allow_duplicate = true`). An event or a schedule always starts its run: a request that came in is never dropped. An empty value is never
 a duplicate. Forms also post once: a second press while one is being sent does nothing.
 
 ### Cancelling a run
@@ -261,6 +261,11 @@ A workflow is about a record (`record = "<Type>"`). The states form moves that r
   run knows, such as a final sign-off that moves nothing): the field stays where it was. Prefer a value: then the
   record itself says where it is. Every pack and module Nova ships lists each of its workflows' states on the
   type.
+- **The status lozenge on a record's page is the record's own**: its state field's value, or a stop only its own
+  workflow keeps (the workflow its type names, or one its scope record chooses). Work about the record that is
+  not that workflow (a companion that checks it, a draft of its notes) never takes the lozenge: its stop shows
+  beside it as that work's name and where it is ("Check the job: Being checked"), and a failed step of it as
+  stuck, on the record's page and in its side panel. Lists, boards and filters read the state field alone.
 - **A workflow about no record cannot be written as states and edges**: the moves along its edges need a record
   ("state moves the run's record; the workflow is about none"). A scheduled workflow names its records with
   `trigger.for_each` (one run per record).
@@ -307,6 +312,25 @@ field (without it the run alone keeps that stop), and a state that only the work
 entry, before the workflow version that uses them is approved. Remove from the workflow first, then from the type:
 a value goes once no state of the workflow in force is it. A label, a tone or a `by = "workflow"` row that the
 workflow is about to say itself comes off the type first.
+
+### Which workflow walks a record
+
+A record type names its workflow (`workflow = "<id>"`). The workflow may be about the type or one above it: one whose
+`record` is an abstract type walks the records of every type under it, and starts on each as it is made.
+
+A type may leave the choice to a **scope record**: `workflow = { id = "<default>", from = "<reference field>.<choice
+field>" }`. The reference field names the scope; its choice field lists the workflows its records may follow. Each is
+written as states and edges, uses only values of the type's state field, starts where the type starts, and fits the
+type (`catalog.lifecycle_fit`); a state two of them share has the same label and tone in both. A record is given the
+one its scope holds when it is made (else the default) and keeps it (`records.workflow`): its moves, its run and its
+page are that workflow's (`Hub.type_for`). When its scope chooses another, or it moves to a scope that does, it is
+**handed over**: the old run stops (`run.stopped`, with the reason), and the new workflow starts where the record is,
+in its state, with that state's work (`Engine.start(..., at_state=...)`: what leads into the state is not run). A new
+workflow with no state for where the record is refuses the change, naming the state. A write that does both, moves the
+record and changes its scope, is one transaction: the move is judged on the workflow the record follows when the write
+begins (the old run is stopped by the hand-over, not walked on by the move), and the new workflow starts in the state
+the move left it in. A workflow a scope lists, or a
+record follows, is not retired. See [packs.md](packs.md#a-workflow-chosen-by-a-scope-record).
 
 ### How it runs
 
@@ -379,7 +403,10 @@ physicians", "Ask a nurse to call the patient"):
   made while it ran, never one it only names. Automations on edges not taken, and those skipped by their own `when`,
   are not listed. The block stays on a closed record while what it started is open, refreshes itself while anything is
   still going on (`GET /records/<Type>/<id>/activity`, with a Refresh link without JavaScript), and folds to one line
-  once settled.
+  once settled. What is going on is what happens without anyone here: a job in the queue or under way, a message not
+  yet sent, work an agent may take or has taken. A record it started whose work only waits for a person is theirs to
+  move on, so the move is settled though that work is open. A move of work about the record rather than its own
+  workflow (a draft, a triage) folds as soon as it is settled; the record's own move stays open for ten minutes.
 - **History** tells the record's whole journey, nested (`Hub.record_journey`, `nova/journey.py`). Across
   the top are the stages it has been in, in order: a stop its own workflow keeps is one, but another workflow's
   stop is where that run is, not the record (a record another workflow has filed elsewhere is still where it was),
@@ -488,6 +515,11 @@ is read as an automation's output is: taken as given, unless that would divert t
 The page refuses the transition until each piece of work has a person. The person is kept on the run until that work
 starts, even if an agent's step or a wait comes first, and is used once. A later pass asks again.
 
+A task's button and dialog say what they do in the edge's own name ("Start progress", "Send for review", "Start the
+sprint"), never `<edge>: done` or a bare "Done", which reads as if the work were already finished; a task with one way
+on takes the label of its one edge, and "Done" only when there is none. A step finished with a refused move says what
+cannot be done, in one sentence: "Can't do the work: a job takes at most 8 hours."
+
 Some work is not asked about:
 - work that names its person (`assign_to`);
 - work done once per person (`for_each`);
@@ -576,7 +608,10 @@ with a button per edge (unsigned).
 - `people_role`: when an agent's work here goes back to people (its sponsor rejected it, or the agent gave it up),
   it goes to this role.
 - `assign_to = "{{run.record.generalPractitioner}}"`: offered first to that member (still only if eligibility
-  allows).
+  allows). It may name an agent: the work goes to it when it holds the step's role and could take the work (its
+  risk, its skill, an active sponsor), and the agent's runner finds it in its inbox. An agent that could not, or any
+  agent on a `persons_only` step or a decision a person signs, is not given it: the work waits for the role. Agents
+  never sign.
 - `assign_to` and no `role`: the work is that one person's own (reading a document they must follow, and signing
   that they understood it). It goes to them when they are an active person. Nobody else takes it, does it or is
   given it, an agent never does, and it has no `escalate_to` or `people_role`. When there is nobody to do it (the
@@ -655,6 +690,12 @@ and never evaluated. `{{<work>.by}}` inside a sentence (`"{{run.today}}, {{revie
 name, as a reader knows them; where it is the whole value, sits only beside other placeholders, or is part of a
 reference (`Practitioner/{{sign.by}}`), it is the member's id, as a member field or a reference needs.
 
+A `record.update` may add to a number: `increment = ["revision"]` (each up by one), or a table `increment = { hours =
+1.5 }`, `decrement = { on_hand = "{{record.quantity}}" }` (the amount a number or one placeholder). A decimal is added
+exactly, never as a float: a decimal field's value and its exact text (`"0.30"`) are added as the decimals they are
+(2.25 and 1.5 make 3.75; the field then rounds half up to its places), and whole numbers add as whole numbers. An
+amount that is not a number fails the step.
+
 A `record.update` whose `set` only clears values the record does not hold (a reason it was sent back, on a record
 never sent back) changes nothing: it makes no new version, the move that ran it does not list it, and the decision's
 dialog does not list it under "What follows". One whose value is a placeholder (`"{{approve.comment}}"`) is listed:
@@ -663,6 +704,12 @@ it may fill.
 An automation with `for_each = "{{record.documents}}"` runs its action once per item of the list, in order, all or
 nothing; `{{each}}` is the item and `each_record` the record it points at. `where = "each_record.status ==
 'approved'"` keeps only some items. Its output is `each` (one output per item that ran) and `passed_over`.
+
+`for_each = "{{linked.Part.owner}}"` goes through the records of type `Part` (and the types under it) whose reference
+field `owner` names the run's record: `each` is each of them and `each_record` reads it as it stands. It goes through
+500 at most; with more the step fails, saying `more than 500 parts name Owner/x in owner; a step goes through 500
+records at most, so narrow them first`, and nothing is done. A wait may do the same (`until` over each); a task may
+not, as it is done once per person. The type must exist and the field must be a reference, or the workflow is refused.
 
 #### message.send to someone outside the practice
 
@@ -750,6 +797,11 @@ due on the 26th is reviewed by the 24th and filed by the 26th, not "in 2 days").
 as any may: `due = "{{record.consent_date + 2y}} - 1d"` is due by the end of the last day an implied consent given
 then still holds. A record with no date there gives the work no due time.
 
+The overdue notice ("Overdue: ... You may take it over.") is about that work at that step. Once the work is done, by
+whoever does it, or cancelled with its run, or the item has moved on to another step, the notice is done too (on the
+track as `notice.closed`), and the next tick closes any whose work ended another way. A due time counts from when the
+work opens, in real time.
+
 ```toml
 [deadline]
 within = "5d"                    # a run still open after this is late
@@ -768,6 +820,17 @@ A record's own events start a workflow too: `trigger.event = "record.created:<Ty
 `record.transitioned:<Type>` (moved through its lifecycle), and `record.signed:<Type>` (a person signed it on its
 page, with `event.meaning`, `event.by`, `event.seq` and `event.version` for `trigger.when`). A signed move is heard as
 the move it makes. A type above the record's own hears its records' events as well.
+
+An event workflow about a record may say `trigger.where` too: it starts only for a record the condition holds for. The
+condition reads `record` and, for a type keyed from another record (`key = { from = ... }`), `scope`, that other record as
+stored: `where = "scope.review == true"` is for the records whose scope asks for it. With `trigger.ends_when_not =
+true` the condition must go on holding while the run is unbegun: each time its record is saved, a run (of this workflow,
+about this record) whose record no longer meets `where` is withdrawn if nobody has begun it: no work of it was claimed,
+held, taken over, passed on, answered or decided, an agent's included (the track has no `item.claimed`, `item.held`,
+`item.taken_over`, `item.passed_on`, `item.completed` or `gate.decided` for it). Its open work is cancelled and
+`run.stopped` goes on the track with the reason "withdrawn: the record no longer meets its start condition", which the
+record's History shows. A run someone has begun is left alone, and one whose record still meets the condition is not
+touched. Needs `where` and a `record`.
 
 A late run is flagged once, `run.deadline_missed` on the track, and keeps `deadline_at` and `deadline_missed_at` (a
 run that finishes late before the tick sees it is marked too). Schedules: `hourly`, `every 15m` to `every 24h`
@@ -923,12 +986,17 @@ not sign.outcome == 'decline'
 Paths look up values in the run, and a missing path is `null`. The operators are `== != < <= > >= in and or not` and
 parentheses.
 
+`me`, the member looking at a view (`record.assignee == me`), is for a view's condition only (`docs/packs.md`). A
+workflow's condition, like a type's check, is the same for whoever writes the record or whatever starts the run, so one
+that says `me` is refused. A reference compares as the record it names (`record.client == 'Client/7f3a'`), however it is
+written.
+
 ## Fields
 
 The types are `string`, `text`, `number`, `boolean`, `date`, `datetime`, `choice` (with `choices = [...]` or
 `choices_from = "<context entry>"`), `list` and `member`. The options are `required`, `default`, `help`, `min`, `max`
 and `max_length`; a choice may give `labels` (each value in words), and a `member` field `roles` (only holders of one
-may be picked: an answer naming anyone else is refused). A `list` with `choices` or `choices_from` is a choice of
+may be picked: an answer naming anyone else is refused), and `agents = true`: an agent may be picked too. Its dialog then offers the active agents who hold the field's `roles` beside the people; where a later step's `assign_to` reads the field (`assign_to = "{{pick.biller}}"`), only the agents that could take that step's work (its role, risk, skill, an active sponsor), and none when that step is for `persons_only` or a decision a person signs. A `list` with `choices` or `choices_from` is a choice of
 several: its form ticks or picks any number, and sends each one. A `default` may be one placeholder read from the run
 as it is now: `default = "{{record.documents}}"` starts the answer with what the record holds (ticked in the form),
 and is the answer where none is given for the field (an agent's that leaves it out), so a CAPA's investigation names

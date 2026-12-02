@@ -32,9 +32,11 @@ def normalize(spec: dict) -> dict:
          "help": spec.get("help", "")}
     # ``hidden``: a workflow input another page fills (not asked on the start form); ``labels``: a choice's words
     # (``{ soon = "This week" }``); ``roles``: a member field's who may be picked (only someone holding one of them);
-    # ``outcomes``: on a task with outcomes, the ones it is asked for (``asked``)
+    # ``agents``: a member field that may name an agent too (a step's answer offers the agents who could take the work
+    # it names: ``Engine.answer_agents``); ``outcomes``: on a task with outcomes, the ones it is asked for (``asked``);
+    # ``empty``: a choice's own words for leaving it empty, as a type's field has them ("Left unplaced")
     for k in ("choices", "choices_from", "labels", "default", "max_length", "min", "max", "target", "of_record",
-              "active", "hidden", "scale", "unit", "roles", "outcomes"):
+              "active", "hidden", "scale", "unit", "roles", "agents", "outcomes", "empty"):
         if k in spec:
             f[k] = spec[k]
     return f
@@ -52,11 +54,20 @@ def check_spec(spec: dict) -> list[str]:
     if labels is not None and not (isinstance(labels, dict) and spec.get("type") in ("choice", "list")
                                    and all(isinstance(v, str) for v in labels.values())):
         problems.append(f"field {spec.get('name')!r}: labels are a choice's words, e.g. {{ soon = \"This week\" }}")
+    empty = spec.get("empty")
+    if empty is not None and not (isinstance(empty, str) and empty.strip() and len(empty) <= 60
+                                  and spec.get("type") == "choice"):
+        problems.append(f"field {spec.get('name')!r}: empty is a few words (at most 60) for what leaving a choice "
+                        f"empty means, e.g. \"Left unplaced\"")
     roles = spec.get("roles")
     if roles is not None and not (isinstance(roles, list) and roles and all(isinstance(r, str) for r in roles)
                                   and spec.get("type") == "member"):
         problems.append(f"field {spec.get('name')!r}: roles is for a member field: a list of role ids, e.g. "
                         f"[\"lead\"] (only someone holding one of them may be picked)")
+    agents = spec.get("agents")
+    if agents is not None and not (isinstance(agents, bool) and spec.get("type") == "member"):
+        problems.append(f"field {spec.get('name')!r}: agents = true is for a member field (an agent may be chosen "
+                        f"for it, not only a person)")
     outs = spec.get("outcomes")
     if outs is not None and not (isinstance(outs, list) and outs and all(isinstance(o, str) and o for o in outs)):
         problems.append(f"field {spec.get('name')!r}: outcomes lists the ways its task ends that ask it, e.g. "

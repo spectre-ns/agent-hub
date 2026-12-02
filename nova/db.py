@@ -17,7 +17,10 @@ The same in every collection:
 * Numbers in order come from ``store.next_seq(name)``: ``outbox.id`` ("outbox"), ``items.n`` ("items"), an
   import's number (``importer.run``, "imports"; named by its ``records.imported`` event) and a
   record's key, ``records.key`` (T1-12: its type's key and ``records.kn``, its number within that key, counted as
-  "key:<type key>" and never reset; a type under another without a key of its own shares its parent's), and a
+  "key:<type key>" and never reset; a type under another without a key of its own shares its parent's; a type keyed
+  from a record, ``key = { from = ... }``, counts "key:<the code that record holds>", claimed, at 0, when the code is
+  written (``holder``: the record that holds the code, inserted with the claim, which is what refuses a second), and the key a record was given by one scope it loses on moving to another is named by a
+  ``record.rekeyed`` event, ``data.from_key``), and a
   record's own number (``records.number``, for a type with ``[number]``), counted per series as
   "number:<type>:<series>" (``schema.number_series``), the type being the one that numbers (``records.number_of``:
   the types under it number in its series).
@@ -34,11 +37,14 @@ and ``ctx.input``. ``runs.status`` is running, completed or cancelled. ``runs.re
 ``runs.item`` its one work item (None: its workflow asks nothing of anyone); ``runs.at`` where its record is, for a
 workflow state the record's own field has no value for; ``runs.picks`` the people chosen for work not started yet.
 ``items.status`` is open, claimed, held, waiting, done or cancelled;
-``items.kind`` task, gate, wait, notice or hold. ``items.n`` is the item's number in order of creation: work on a
+``items.kind`` task, gate, wait, notice or hold. A notice to a person who follows a record carries ``output.follows``
+(its reference) and counts the changes it tells of in ``items.repeats``, one open notice for each follower and record. ``items.n`` is the item's number in order of creation: work on a
 record shows its record's key, work on no record the practice's code and ``n`` (HFM-12).
 ``records.key`` is the record's key (T1-12), kept in its data too (``meta.key``); a record of a type in another
-store (Medplum) has none. ``records.number`` is a numbered type's number (INV-2026-0012), the same as in its data,
-unique within its series' types (``records.number_of``, the type that numbers them). ``outbox.status`` is queued,
+store (Medplum) has none. ``records.workflow`` is the workflow a record follows when its type's is chosen by a scope
+record (``workflow.from``), kept in its data too (``meta.workflow``); a record of any other type has none.
+``records.number`` is a numbered type's number (INV-2026-0012), the same as in its data, unique within its series'
+types (``records.number_of``, the type that numbers them). ``outbox.status`` is queued,
 sending, sent, delivered, failed, refused or withdrawn; ``outbox.address`` is where a message to an outside party's
 record went (its type's ``contact`` field, as it was when the message was queued; None otherwise), and
 ``outbox.files`` the files it carries, ``[{blob, name, contentType, size}]``.
@@ -65,7 +71,7 @@ from .store import Store, utcnow  # noqa: F401  (utcnow is imported from here ac
 # collection: (how its _id is built, its fields)
 SHAPES = {
     "settings": ("the key", "value"),
-    "counters": ("the sequence's name", "n"),
+    "counters": ("the sequence's name", "n holder"),
     "locks": ('"writer": the lease of the one writer (store.py)', "owner until host pid"),
     # members, roles and what they may do
     "members": ("id", "id kind name title email sponsor status profile prefs created_at"),
@@ -91,12 +97,17 @@ SHAPES = {
     "agent_profile_versions": ('"agent_id@version"', "agent_id version status profile source author note created_at "
                                                      "approved_by approved_at based_on reduction"),
     # records
-    "records": ('"Type/id"', "type id key kn number number_of subject data version updated_at words search_parts ix"),
+    "records": ('"Type/id"', "type id key kn workflow number number_of subject data version updated_at words search_parts "
+                             "ix"),
     "record_versions": ('"Type/id@version"', "type id version data refs actor run_id at comment authors"),
     "links": ('"from_ref|rel|to_ref"', "from_ref rel to_ref hand"),
     "titles": ('"Type/id"', "type key"),                 # the title folded, for types with formatted text
     "mention_names": ('"Type/id|key"', "from_ref type key"),   # a title, key or identifier named by [[...]] in it
     "mentions": ("id", "id ref who member kind by anchor field file quote around at item run answered answered_at"),
+    # a person's own choice about a record (nova/following.py): asked (they chose to follow), commented (following
+    # came with their comment) or off (they stopped, which also stops a type's ``followers`` naming them); a person a
+    # type's ``followers`` names and who never chose has no row
+    "follows": ('"member|Type/id"', "member ref how at"),
     "office_drafts": ("the file's id (signed, opaque)", "ref field origin base working name contentType modified "
                                                         "editors lock joined updated_at"),
     "live_sessions": ('"Type/id#field"', "ref field base_version base_text base_seq text seq members contributors "
@@ -138,7 +149,9 @@ INDEXES = {
     "members": ["kind", "sponsor"],
     "tokens": ["member"],
     "tuples": ["subject", "object"],
-    "records": [("type", "updated_at"), ("subject", "updated_at"), "updated_at", ("type", "ix"), "words",
+    "records": [("type", "updated_at"), ("subject", "updated_at"), "updated_at", ("type", "ix"),
+                ("type", "workflow"),   # the workflows a type's records follow: a list's status picker (list_states)
+                "words",
                 ("search_parts.c", "search_parts.w"),
                 {"fields": ["key"], "unique": True, "partial": {"key": {"$type": "string"}}},
                 {"fields": ["number", "number_of"], "unique": True, "partial": {"number_of": {"$type": "string"}}}],
@@ -149,11 +162,12 @@ INDEXES = {
     "view_versions": [("view_id", "status"), "status"],
     "skill_versions": [("skill_id", "status"), "status"],
     "agent_profile_versions": [("agent_id", "status")],
-    "record_versions": [("type", "id", "version"), "refs"],
+    "record_versions": [("type", "id", "version"), "refs", ("type", "at")],  # at: a history chart's window
     "links": [("to_ref", "rel"), ("from_ref", "rel")],   # what points at a record, and where it points, by rel
     "titles": [("type", "key")],
     "mention_names": [("type", "key"), "from_ref", "key"],   # key alone: a record's key or identifier, any type
     "mentions": [("ref", "member")],
+    "follows": ["ref", "member"],
     "live_sessions": ["ref"],
     "live_ops": [{"fields": ["session", "seq"], "unique": True}, {"fields": ["session", "cid"], "unique": True}],
     "live_comments": [("ref", "at")],
@@ -163,7 +177,8 @@ INDEXES = {
     "items": ["status", "run_id", ("assignee", "status"), "n"],
     "thoughts": [("run_id", "step_id")],
     "events": [{"fields": ["hash"], "unique": True}, "run_id", ("subject", "action"), ("action", "seq"), "actor",
-               ("action", "data.refs"), ("data.refs_sha256", "actor"), ("data.subject", "actor")],
+               ("action", "data.refs"), ("data.refs_sha256", "actor"), ("data.subject", "actor"),
+               ("action", "data.from_key")],   # the key a record had before it was converted or moved: find_key
     "outbox": ["status", "channel"],
     "sessions": ["member"],
     "setup_codes": ["member"],

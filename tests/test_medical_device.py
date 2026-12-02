@@ -876,8 +876,7 @@ def test_the_design_inputs_are_requirements_each_approved_and_the_verification_w
     hub.engine.complete(june, _item(hub, project, "make-outputs")["id"], {"summary": "The SL-200 specification."})
     _gate(hub, "paul", project, "review-outputs", "approve-outputs", "Meets the inputs.")
 
-    with _refused("Verify the design is not done yet: to move a design project to verification review, fill in "
-                  "Verification"):   # the field the move requires, in the move's words, before it fails
+    with _refused("Can't verify the design: fill in Verification."):   # the field the move requires, in the move's words, before it fails
         hub.engine.complete(june, _item(hub, project, "verify")["id"], {"summary": "Weighed and calibrated."})
     hub.update_record(june, project, {"verification": "VER records under each requirement."})
     with _refused("every requirement of this project is verified before its verification is reviewed"):
@@ -1049,9 +1048,9 @@ def test_a_design_is_transferred_only_once_management_has_accepted_its_risk_file
     june = hub.member("june")
     project = _walk_the_mini_to_its_transfer(hub)
     risk = hub.read_record(june, project)["risk_file"]
-    said = (f"to move a design project to transfer review: its risk management file {hub.key_of(risk)} is approved, "
-            f"its residual risk accepted by management, before the transfer is reviewed")
-    with _refused(f"Transfer the design to production is not done yet: {said} (now: Draft)"):
+    said = (f"its risk management file {hub.key_of(risk)} is approved, its residual risk accepted by management, "
+            f"before the transfer is reviewed")
+    with _refused(f"Can't transfer the design to production: {said} (now: Draft)."):
         hub.engine.complete(june, _item(hub, project, "transfer-design")["id"], {"summary": "First build made."})
     hub.update_record(june, risk, {"benefit_risk": "Low residual risk; home testing where there was none.",
                                    "hazards": [{"hazard": "Link drops", "situation": "Results lost mid-test",

@@ -23,8 +23,12 @@ from datetime import date, datetime
 from . import schema
 from . import decimals
 
-CORE_CONTRACT = "1.2"  # 1.1: a decimal field (exact text) and a table field (an array of rows); 1.2: a type under
-# another of the pack's (its extends names that type, its core the base at the root) and abstract types
+CORE_CONTRACT = "1.4"  # 1.1: a decimal field (exact text) and a table field (an array of rows); 1.2: a type under
+# another of the pack's (its extends names that type, its core the base at the root) and abstract types; 1.3: a key
+# from a scope record (``key = { from }``, a field marked ``key_code``) and a workflow chosen by a scope record
+# (``workflow = { id, from }``); 1.4: a move that names code working out what it writes (``writes``), a trigger's
+# ``where`` read on the record and its scope and a run withdrawn when it no longer holds (``ends_when_not``), a history
+# chart's ``kept`` list and a window end that is a list, a key's ``adds``, and ``empty`` on a step's choice
 NAMESPACE = "ca.nova.core"
 
 # a base field's type, as Avro (datetimes and dates are ISO text: a booking keeps its local time as written)

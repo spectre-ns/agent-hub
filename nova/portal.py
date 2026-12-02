@@ -1915,6 +1915,7 @@ class Portal:
         """Whether a person's move of ``ref`` to ``to`` is one its lifecycle has and its workflow waits on now."""
         if not rt or not rt.lifecycle:
             return False
+        rt = self.hub.type_for(rt, rec)  # the moves of the workflow this record follows
         t = rt.transition(schema.first(rec, rt.lifecycle["path"]), to)
         if t is None or t.get("by") == "workflow":
             return False

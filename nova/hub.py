@@ -19,9 +19,11 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import blocks as blockmod
+from . import clock
 from . import filetext
 from . import markup
 from . import schema
+from . import ranks
 from . import visibility
 from . import pack as packmod
 from . import workflows as wfmod
@@ -35,7 +37,7 @@ from .moves import MovesMixin
 from .activity import ActivityMixin
 from .journey import JourneyMixin
 from .models import default_model
-from .records import LocalRecordStore, RecordStore
+from .records import LocalRecordStore, RecordStore, new_id
 from .track import Track, hub_secret
 from . import decimals
 from . import expr
@@ -68,6 +70,10 @@ class Invalid(HubError):
     def __init__(self, message: str, problems: list[str] | None = None):
         super().__init__(message)
         self.problems = problems or [message]
+
+
+class ProviderMissing(Invalid):
+    """A data provider a step reads is not loaded (its module is not running, or nothing provides it)."""
 
 
 class Conflict(Invalid):
@@ -568,17 +574,24 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     raise Invalid(f"{r['resourceType']}/{r['id']} is {x.state_label(st).lower()}: nothing changes "
                                   f"it, so it keeps its type and is not converted")
             body = schema.exact(rt, {k: v for k, v in data.items() if k not in ("resourceType", "meta")})
+            body = schema.with_references_held(rt, body)
             body["id"] = new_id
             if numbered:  # moved within its family: the same series, so the same number
                 body = schema.put(body, rt.number["path"], numbered)
                 self._check_number_kept(rt, before, body)
             self._check_record(rt, {"resourceType": rtype, **body})
             key = (before.get("meta") or {}).get("key")
-            kept = key if kin and key and rt.key and key.rsplit("-", 1)[0] == rt.key else None
+            code = self.scope_code(rt, body) if rt.key_from else rt.key
+            kept = key if kin and key and code and key.rsplit("-", 1)[0] == code else None
+            if rt.key_from and not into and not kept:  # keyed anew, by the record it now points at
+                self._scoped_key(rt, body)
             self.db.records.delete({"_id": ref})  # first: what the new record keeps (its id, key, number) is free
             if not into:
                 self._check_id_free(rt, new_id)
-            rec = self.records.update(rtype, new_id, body) if into else self.records.create(rtype, body, key=kept)
+            follows = self._chosen_workflow(rt, {"resourceType": rtype, **body})
+            pin = {"workflow": follows} if follows else {}
+            rec = self.records.update(rtype, new_id, body, **pin) if into else \
+                self.records.create(rtype, body, key=kept, **pin)
             self._write_version(rt, rec, actor, None)
 
             def swap(v):
@@ -870,12 +883,33 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if hasattr(self.records, "number_fn"):
             self.records.number_fn = self._numbered
         self._indexed_types: dict[str, str] = {}
-        self._keys: dict[str, str] = {}  # record ref -> its key: a key never changes, so it is kept once read
+        self._keys: dict[str, str] = {}  # record ref -> its key, once read: only a type's own, which never changes
 
-    def _type_key(self, rtype: str) -> str | None:
-        """The key of a type's records (T1), for the record store to number them by."""
+    def _type_key(self, rtype: str, rec: dict | None = None) -> str | None:
+        """The key of a type's records (T1), for the record store to number them by: the type's own, or for a type
+        keyed from a record (``key = { from = ... }``) the code of the record ``rec`` points at (WEB). None: the type
+        keys none, or ``rec`` points at no record that has a code."""
         rt = self.record_type_for_reading(rtype)
-        return rt.key if rt is not None else None
+        if rt is None:
+            return None
+        return (self.scope_code(rt, rec) if rec else None) if rt.key_from else rt.key
+
+    def scope_code(self, rt: schema.RecordType, rec: dict) -> str | None:
+        """The code of the record a type keyed from one (``key = { from = "client.code" }``) points at, as ``rec``
+        names it: what starts its key. None: it points at no record, or the record holds no code."""
+        ref = self.resolve_ref(schema.ref_of(schema.first(rec, rt.key_from["path"])))
+        scope = self.records.read(*ref.split("/", 1)) if ref else None
+        srt = self.record_type_for_reading(ref.split("/", 1)[0]) if ref else None
+        field = srt.code_field if srt is not None else None
+        code = schema.first(scope, field["path"]) if scope and field else None
+        return code if isinstance(code, str) and code else None
+
+    def _scoped_key(self, rt: schema.RecordType, rec: dict) -> None:
+        """A record of a type keyed from a record is refused when the one it points at holds no code to key it by."""
+        if rt.key_from and not self.scope_code(rt, rec):
+            f = rt.field(rt.key_from["field"])
+            raise Invalid(f"{f['label']} has no code yet, so a {rt.label.lower()} cannot be keyed by it: give it one "
+                          f"first", [f"{f['label']}: it has no code to key a {rt.label.lower()} by"])
 
     def _number_of(self, rtype: str, rec: dict) -> str | None:
         """A record's own number ([number]: INV-2026-0012), or None: its type numbers none, or it has none yet."""
@@ -926,6 +960,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 return f"{k}/{rid}"
         return None
 
+    @property
+    def following(self):
+        """Who follows which record, and the notices that tell them (``nova/following.py``)."""
+        from .following import following_of
+        return following_of(self)
+
     def key_of(self, ref: str | None) -> str | None:
         """A record's key (T1-12): its type's key and its number among that type's records. None: there is no such
         record, or its store keeps no keys."""
@@ -935,7 +975,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if key is None:
             row = self.db.records.find_one({"_id": ref}, fields=["key"])
             key = (row or {}).get("key")
-            if key:
+            rt = self.record_type_for_reading(ref.split("/", 1)[0]) if key else None
+            if key and rt is not None and not rt.key_from:  # a key from a record changes when it moves to another
                 if len(self._keys) > 50000:
                     self._keys.clear()
                 self._keys[ref] = key
@@ -961,26 +1002,30 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         for good, even once the type is retired."""
         out = {k: "" for k in (str(i)[4:] for i in self.db.counters.distinct("_id") if str(i).startswith("key:"))}
         for rt in self.record_types().values():
-            out[rt.key] = rt.label
+            if rt.key:  # none: its keys are its scope records' codes, which are claimed with them
+                out[rt.key] = rt.label
         return out
 
     def find_key(self, member: dict | None, text: str) -> dict | None:
         """What a key names, for a member who may see it: ``{"key", "ref"}`` for a record (T1-12, in any case, with
-        or without spaces around it; the key a record had before it was converted into another type finds the record
-        it became), ``{"key", "ref", "number"}`` for a record by its own number (``[number]``: INV-2026-0012),
+        or without spaces around it; the key a record had before it was converted into another type, or moved to
+        another scope that keys it otherwise, finds the record it became), ``{"key", "ref", "number"}`` for a record by its own number (``[number]``: INV-2026-0012),
         ``{"key", "item"}`` for work on no record by the practice's code and its number (HFM-40). None: the text names
         nothing, or the member may not see what it names (told no more than that nothing has it). ``member`` None: the
         hub's own lookup, unchecked."""
         m = KEY_TEXT.fullmatch(text or "")
         if m:
             asked = key = f"{m.group(1).upper()}-{int(m.group(2))}"
-            for _ in range(8):  # converted, and converted again: each conversion names the key it gave
+            seen = set()
+            while key not in seen and len(seen) < 64:  # converted or moved, and again: each names the key it gave
+                seen.add(key)
                 row = self.db.records.find_one({"key": key}, fields=["_id"])
                 if row:
                     if not self._may_find(member, row["_id"].split("/", 1)[0]):
                         return None
                     return {"key": key, "ref": row["_id"], **({"was": asked} if key != asked else {})}
-                ev = self.db.events.find_one({"action": "record.converted", "data.from_key": key}, sort=[("seq", -1)])
+                ev = self.db.events.find_one({"action": {"$in": ["record.converted", "record.rekeyed"]},
+                                              "data.from_key": key}, sort=[("seq", -1)])
                 if not ev or not (ev.get("data") or {}).get("key"):
                     break
                 key = ev["data"]["key"]
@@ -1166,6 +1211,16 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         for m in p.modules:
             if demo and m.id not in replaced and m.module is not None and hasattr(m.module, "demo"):
                 m.module.demo(self)
+
+    def as_of(self, days_ago: int, at: str = "09:00"):
+        """For a demo's setup: within ``with hub.as_of(12, "14:30"):`` the clock reads that time on the day ``days_ago``
+        days before today (the practice's own day and clock), so what is written there has the history a practice
+        that had used it for a while would. It goes on from there; the track chains and verifies as ever."""
+        from datetime import datetime, time, timedelta, timezone
+        hour, minute = (int(x) for x in at.split(":"))
+        zone, real = self.engine.zone(), datetime.now(timezone.utc)   # the real clock, though one is set back already
+        day = real.astimezone(zone).date() - timedelta(days=days_ago)
+        return clock.back_dated(min(clock.utc(datetime.combine(day, time(hour, minute)), zone), real))
 
     def is_demo(self) -> bool:
         """Whether this hub was set up as a demo (``init --demo``), as its signed track says. A hub set up for use
@@ -1358,6 +1413,21 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if part is None or (part.module is None and part.module_sha256):
             return self.module_problems.get(owner) or f"the module {owner} is not running"
         return None
+
+    def provider_missing(self, name: str) -> str:
+        """In words, why a data provider a definition names is not loaded: a module whose code is not running (named
+        with its reason: changed since it was reviewed, never installed), the practice pack's own code not running,
+        or no installed part that has it."""
+        mods = dict(self.module_problems)
+        near = [m for m in mods if name == m or name.startswith(m + "-")] or list(mods)
+        if near:
+            return (f"data provider {name!r} is not loaded: " + "; ".join(f"the {m} module is not running ({mods[m]})"
+                    for m in near))
+        if self.pack_problem and self.pack and self.pack.module is None and self.pack.module_sha256:
+            return f"data provider {name!r} is not loaded: the practice pack's code is not running ({self.pack_problem})"
+        have = sorted(self.pack.providers) if self.pack else []
+        return (f"data provider {name!r} is not loaded: no installed module or pack provides it (is its module "
+                f"installed? it has: {', '.join(have) or 'none'})")
 
     def _owner_of(self, kind: str, did: str) -> str | None:
         """Who brought a definition in: a module's id, or '' for the practice. None if it was never defined."""
@@ -1760,12 +1830,16 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             for tid, src in p.type_sources.items():
                 self._install_put(installer, module, root, "type", tid, src, tid)
         self._defs_reset()
-        for p, _ in parts:
-            for tid in p.type_sources:
-                try:
-                    schema.parse(self._def_row("type", tid)["source"], self)
-                except wfmod.DefinitionError as exc:
-                    raise Invalid(f"the record type {tid} in {p.id} has problems", exc.problems) from None
+        self._installing = True  # a type's scope lists workflows that go in after it: checked once they are in
+        try:
+            for p, _ in parts:
+                for tid in p.type_sources:
+                    try:
+                        schema.parse(self._def_row("type", tid)["source"], self)
+                    except wfmod.DefinitionError as exc:
+                        raise Invalid(f"the record type {tid} in {p.id} has problems", exc.problems) from None
+        finally:
+            self._installing = False
 
     def _install_definitions(self, installer: dict, p: packmod.Pack, module: str, root: int, *,
                              types: bool = True) -> None:
@@ -1809,6 +1883,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             rt = self._def_get("type", tid)
             wf = self._own_workflow(rt) if rt is not None else None
             problems = lifecycle_fit(rt, wf) if wf is not None else []
+            problems += self._from_problems(rt) if rt is not None else []
             if problems:
                 raise Invalid(f"the record type {tid} in {p.id} has problems", problems)
 
@@ -1911,6 +1986,24 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 self.db.members.update({"_id": actor["id"]}, {"$set": {f"prefs.{k}": v for k, v in clean.items()}})
                 self.track.append(actor, "member.preferences_set", f"member:{actor['id']}", data=clean)
         return self.preferences(actor["id"])
+
+    # a member's saved filters (``members.prefs.filters``, at most ``listing.MAX_SAVED``): their own, kept as the
+    # address of a list (``nova/listing.py``)
+    def saved_filters(self, mid: str) -> list[dict]:
+        from . import listing
+        return listing.saved(self, mid)
+
+    def save_filter(self, actor: dict, name: str, rtype: str, query: dict) -> dict:
+        from . import listing
+        return listing.save(self, actor, name, rtype, query)
+
+    def rename_filter(self, actor: dict, fid: str, name: str) -> dict:
+        from . import listing
+        return listing.rename(self, actor, fid, name)
+
+    def delete_filter(self, actor: dict, fid: str) -> None:
+        from . import listing
+        listing.delete(self, actor, fid)
 
     def members(self, kind: str | None = None) -> list[dict]:
         rows = self.db.members.find({"kind": kind} if kind else {}, sort=[("kind", ASC), ("name", ASC)], fields=["id"])
@@ -3249,12 +3342,14 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def search_records(self, member: dict, rtype: str | None = None, *, text: str | None = None,
                        limit: int | None = 200, subject: str | None = None, field: str | None = None,
-                       since: str | None = None, until: str | None = None, offset: int = 0) -> list[dict]:
+                       since: str | None = None, until: str | None = None, offset: int = 0,
+                       match: dict | None = None, order: dict | None = None) -> list[dict]:
         """Records as the member may see them (the store's search, then ``redact``), a page of them (``limit`` from
         ``offset``), counted in the database. A search by words matches only what the member may read of each
         record: the database looks for each word in the parts of the record whose data classes they read, so a
         hidden field's value never matches and nothing is read into the hub to be filtered. A range over a field
-        they may not read is refused.
+        they may not read is refused. ``match`` and ``order`` (a list's filters and sort, ``nova.listing.parse``, which
+        leaves out any field they may not read) are run in the database.
 
         The member must read the type's data class, as for :meth:`read_record` (a caller that forgets to check
         does not leak a class); across every type (no ``rtype``), records of types they may not read are left out.
@@ -3269,12 +3364,16 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if field and rtype and visibility.hides_path(self, member, rtype, field):
             raise Denied(f"{member.get('name', '')} may not search {rtype} records by {field}")
         kin = self.family(rtype) if rtype else None
+        listed = {k: v for k, v in (("match", match), ("order", order)) if v is not None}
+        if listed and not hasattr(self.records, "reindex"):
+            raise Invalid("a list is filtered and sorted in Nova's own record store, and this practice keeps its "
+                          "records elsewhere")
         if not text:
             recs = self.redact_all(member, self.records.search(kin, subject=subject, limit=limit, field=field,
-                                                               since=since, until=until, offset=offset))
+                                                               since=since, until=until, offset=offset, **listed))
             return self._readable_only(member, recs) if checked and not rtype else recs
         recs = self._search_words(member, kin, text=text, limit=limit, subject=subject, field=field,
-                                  since=since, until=until, offset=offset)
+                                  since=since, until=until, offset=offset, listed=listed)
         if checked and not rtype:
             recs = self._readable_only(member, recs)
         if not self.restrictions.any():
@@ -3296,7 +3395,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         return [r for r in recs if ok(r)]
 
     def _search_words(self, member: dict, kin: list[str] | None, *, text: str, limit: int | None, subject: str | None,
-                      field: str | None, since: str | None, until: str | None, offset: int) -> list[dict]:
+                      field: str | None, since: str | None, until: str | None, offset: int,
+                      listed: dict | None = None) -> list[dict]:
         types = {t: self.record_type_for_reading(t) for t in kin} if kin else self.record_types()
         guarded = {t for t, rt in types.items() if visibility.hidden_fields(self, member, rt)}
         if guarded and hasattr(self.records, "reindex"):
@@ -3305,7 +3405,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             visible = {dc for dc in classes if member and self.can(member, "reader", f"data_class:{dc}")}
             plain = [t for t, rt in types.items() if rt is None or not rt.classed_fields]
             recs = self.records.search(kin, subject=subject, limit=limit, text=text, field=field, since=since,
-                                       until=until, offset=offset, visible=visible, plain=plain)
+                                       until=until, offset=offset, visible=visible, plain=plain, **(listed or {}))
             return self.redact_all(member, recs)
         if guarded:  # a store that cannot look in parts (a FHIR server): match what the member sees, here
             from .records import search_text, words_of
@@ -3317,7 +3417,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if hasattr(self.records, "reindex"):
             self._search_ready(types)
             return self.redact_all(member, self.records.search(kin, subject=subject, limit=limit, text=text,
-                                                               field=field, since=since, until=until, offset=offset))
+                                                               field=field, since=since, until=until, offset=offset,
+                                                               **(listed or {})))
         return self.redact_all(member, self.records.search(kin, subject=subject, limit=limit, text=text,
                                                            field=field, since=since, until=until))
 
@@ -3813,8 +3914,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         mine = rt.field(rt.parent)["target"]
         out = [rtype]
         for tid, other in sorted(self.record_types().items()):
-            if tid != rtype and other.parent and any(other.is_a(m) for m in mine) \
-                    and any(rt.is_a(t) for t in other.field(other.parent)["target"]):
+            if tid == rtype or not other.parent or other.abstract:  # an abstract type holds no records
+                continue
+            if any(other.is_a(m) for m in mine) and any(rt.is_a(t) for t in other.field(other.parent)["target"]):
                 out.append(tid)
         return out
 
@@ -4005,6 +4107,86 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     out.append(f"{f['label']}: only someone who is a {' or '.join(names).lower()} may be chosen")
         return out
 
+    def _same_problems(self, rt: schema.RecordType, rec: dict, before: dict | None) -> list[str]:
+        """A reference with ``same`` names a record that has the same value of that field as this one (a parcel's
+        crate is one at its own site: ``same = "site"``). Checked when a write adds the reference or changes
+        the field it shares: one kept from before, with the field as it was, still saves, and so does a record a pack
+        upgrade carries over. A record the reference names that does not exist is the references' problem."""
+        if getattr(self, "_upgrading", False):
+            return []
+        out = []
+        for f in rt.fields:
+            if f["type"] != "reference" or not f.get("same") or f.get("list") or "*" in f["path"]:
+                continue
+            sf = rt.field(f["same"])
+            if sf is None:
+                continue
+            to = schema.ref_of(schema.first(rec, f["path"]))
+            mine = schema.ref_of(schema.first(rec, sf["path"])) if sf["type"] == "reference" \
+                else schema.first(rec, sf["path"])
+            if not to or (before and to == schema.ref_of(schema.first(before, f["path"]))
+                          and mine == (schema.ref_of(schema.first(before, sf["path"])) if sf["type"] == "reference"
+                                       else schema.first(before, sf["path"]))):
+                continue
+            t, _, tid = to.partition("/")
+            tt, there = self.record_type(t), self.records.read(t, tid) if self.record_type(t) else None
+            tsf = tt.field(f["same"]) if tt else None
+            if not there or tsf is None:
+                continue
+            theirs = schema.ref_of(schema.first(there, tsf["path"])) if tsf["type"] == "reference" \
+                else schema.first(there, tsf["path"])
+            if theirs != mine:
+                name = self.title(there)
+                one = (self.record_type(f["target"][0]) or tt).label.lower() if len(f["target"]) == 1 else tt.label.lower()
+                label, scope = f["label"], sf["label"].lower()
+                if not mine:
+                    out.append(f"{label}: this {rt.label.lower()} has no {scope}, so it has no {one} to choose")
+                    continue
+                # the field it shares changed while the reference stayed: say what to do about the one it kept
+                kept = bool(before) and to == schema.ref_of(schema.first(before, f["path"]))
+                out.append(f"{label}: {name} is not of the same {scope} as this {rt.label.lower()}: "
+                           + (f"clear {label.lower()} or " if kept else "") + f"choose {schema.with_article(one)} of its own {scope}")
+        return out
+
+    def _same_held_problems(self, rt: schema.RecordType, rec: dict, before: dict | None) -> list[str]:
+        """The other way round from ``_same_problems``: a record that others name through a reference with ``same``
+        (a crate its parcels are in) does not change the field it shares (its site) while any of them is left at
+        the old value, for they would then name one that is no longer of their own. Refused in words, naming the
+        first few and what to do: clear the reference on them first. Checked when a write changes the shared field
+        of a record that already is; a pack upgrade is taken as it was."""
+        if not before or not rec.get("id") or getattr(self, "_upgrading", False):
+            return []
+        me, out = f"{rt.id}/{rec['id']}", []
+
+        def value(r, fld):
+            v = schema.first(r, fld["path"])
+            return schema.ref_of(v) if fld["type"] == "reference" else v
+        for ot in sorted(self.record_types().values(), key=lambda t: t.id):
+            if ot.abstract:
+                continue
+            for f in ot.fields:
+                if f["type"] != "reference" or not f.get("same") or f.get("list") or "*" in f["path"] \
+                        or not any(rt.is_a(t) for t in f["target"]):
+                    continue
+                sf, osf = rt.field(f["same"]), ot.field(f["same"])
+                if sf is None or osf is None or value(rec, sf) == value(before, sf):
+                    continue
+                mine, stale = value(rec, sf), []
+                for row in self.db.links.find({"to_ref": me, "rel": f["rel"] or f["name"],
+                                               "from_ref": {"$regex": f"^{re.escape(ot.id)}/"}}):
+                    other = self.records.read(*row["from_ref"].split("/", 1))
+                    if other and value(other, osf) != mine:
+                        key = (other.get("meta") or {}).get("key")
+                        stale.append(f"{key} {self.title(other)}" if key else self.title(other))
+                if stale:
+                    stale.sort()
+                    shown = ", ".join(stale[:3]) + (f" and {len(stale) - 3} more" if len(stale) > 3 else "")
+                    many = len(stale) > 1
+                    out.append(f"{sf['label']}: {shown} {'have' if many else 'has'} this {rt.label.lower()} as "
+                               f"{'their' if many else 'its'} {f['label'].lower()}, in its old {sf['label'].lower()}: "
+                               f"clear {f['label'].lower()} on {'them' if many else 'it'} first")
+        return out
+
     def _check_refs_readable(self, member: dict, rt: schema.RecordType, rec: dict, before: dict | None) -> None:
         """A person or an agent adds a reference only to a record they may read: its type's data class, and not one a
         restriction withholds from them whole. Said the same way whether or not there is such a record, and before
@@ -4069,8 +4251,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def _check_record(self, rt: schema.RecordType, rec: dict, before: dict | None = None) -> None:
         problems = schema.validate(rt, rec, members=self._member_ids(), is_a=self.is_a)
-        problems += self._role_problems(rt, rec, before) + schema.provided_problems(rt, rec, before) if not problems \
-            else []
+        problems += self._role_problems(rt, rec, before) + schema.provided_problems(rt, rec, before) \
+            + self._same_problems(rt, rec, before) + self._same_held_problems(rt, rec, before) if not problems else []
         for a in _files_in(rec):  # a file is added first (``add_file``); a record names only one the hub has
             if self.db.file_meta(a["blob"]) is None:
                 problems.append(f"{rt.label}: no file {a['blob'][:12]}… was added to this practice")
@@ -4085,12 +4267,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 problems.append(f"{rt.label}: {rel} points at {to}, which does not exist")
         up = self.parent_of(rt, rec) if rt.parent and not problems else None
         me, hops = f"{rt.id}/{rec.get('id')}", 0
-        while up and hops < 200:  # a record never sits under itself, however far down
+        while up and hops < 200:  # a record never sits under itself, however far down, whatever types are between
             if up == me:
-                problems.append(f"{rt.label}: it cannot sit under itself or under a {rt.label.lower()} below it")
+                problems.append(f"{rt.label}: it cannot sit under itself or under anything below it")
                 break
             above = self.records.read(*up.split("/", 1))
-            up, hops = (self.parent_of(rt, above) if above else None), hops + 1
+            art = self._rt_of(above) if above else None  # each record above is read by its own type's parent field
+            up, hops = (self.parent_of(art, above) if art else None), hops + 1
         for g in rt.graph_groups if rec.get("id") and not problems else []:  # a new record: nothing points at it yet
             problem = self._graph_problem(rt, g, rec, before)
             if problem:
@@ -4242,6 +4425,76 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 problems.append(f"{labels}: another {kind} already has {shown} ({named})")
         if problems:
             raise Invalid(f"the {rt.label.lower()} is not unique", problems)
+
+    def _check_key_code(self, rt: schema.RecordType, rec: dict, before: dict | None = None) -> None:
+        """The code a record holds in a field marked ``key_code`` (``WEB``: it starts the keys of the records keyed
+        from it) is one to eight capital letters and digits, starting with a letter; no two records share one, and it
+        is never a type's key (one a type has or had) nor the practice's code. Writing one claims it at once (the
+        counter ``key:WEB``, at 0, which ``type_keys`` lists), in the write's own transaction, and gives up the code it
+        replaces. It changes only while no record is keyed by it: once one is (``WEB-1``), it stays. Records carried
+        over by a pack upgrade are taken as they were."""
+        f = rt.code_field
+        code = schema.first(rec, f["path"]) if f else None
+        if not isinstance(code, str) or not code:
+            return
+        old = schema.first(before, f["path"]) if before else None
+        ref = f"{rt.id}/{rec['id']}" if rec.get("id") else None
+        if code == old:
+            self._claim_code(rt, f, code, ref, refuse=False)  # a field made a code later: claimed at its next write
+            return
+        if not getattr(self, "_upgrading", False):
+            problems, label = [], f["label"]
+            held = self.db.counters.get(f"key:{old}") if old else None
+            if held and held.get("n"):
+                problems.append(f"{label}: records are keyed {old} ({old}-1, {old}-2...), so it stays {old}")
+            elif not schema.TYPE_KEY.fullmatch(code):
+                problems.append(f"{label}: one to eight capital letters and digits, starting with a letter "
+                                f"(WEB, OPS2), not {code!r}")
+            elif code == self.practice_code():
+                problems.append(f"{label}: {code} is the practice's code, which begins the key of work on no record "
+                                f"({code}-12); choose another")
+            else:
+                other = self.code_holder(code, skip=ref)
+                typed = next((o for o in self.record_types().values() if o.key == code), None)
+                used = self.db.counters.get(f"key:{code}")
+                if other:
+                    problems.append(f"{label}: {other[0]} already has the code {code}")
+                elif typed:
+                    problems.append(f"{label}: {code} is the key of {typed.label} records ({code}-12); choose another")
+                elif used and used.get("n"):
+                    problems.append(f"{label}: {code} already starts the keys of other records ({code}-1...); "
+                                    f"choose another")
+            if problems:
+                raise Invalid(f"the {rt.label.lower()} cannot have that code", problems)
+        self._claim_code(rt, f, code, ref, refuse=not getattr(self, "_upgrading", False))
+        if old:
+            self.db.counters.delete({"_id": f"key:{old}", "n": 0})
+
+    def _claim_code(self, rt: schema.RecordType, f: dict, code: str, ref: str | None, *, refuse: bool) -> None:
+        """Take the code for the record ``ref``: the counter ``key:<code>`` is inserted naming its holder, in one
+        operation, so the claim itself is the guard (not the read before it): a second record claiming the same code
+        finds the first's, in this transaction or, were the two concurrent, as a write conflict that runs the write
+        again, and is refused in words. A claim whose holder no longer holds the code is taken over; one with no holder
+        (made before claims named one) is given it. ``refuse`` false: records carried over as they were, and one
+        that already held its code, are not refused."""
+        key = f"key:{code}"
+        if ref and (self.db.counters.get(key) or {}).get("holder") == ref:
+            return  # already its own: a write that keeps its code writes nothing to the claim
+        got = self.db.counters.find_one_and_update(
+            {"_id": key}, {"$setOnInsert": {"n": 0, **({"holder": ref} if ref else {})}}, upsert=True)
+        holder = got.get("holder")
+        if not ref or holder == ref:
+            return
+        if holder:
+            row = self.db.records.get(holder)
+            crt = self.record_type(holder.split("/", 1)[0]) if row else None
+            cf = crt.code_field if crt else None
+            if row and cf and schema.first(row["data"], cf["path"]) == code:  # its holder still holds it
+                if refuse:
+                    raise Invalid(f"the {rt.label.lower()} cannot have that code", [
+                        f"{f['label']}: the {crt.label.lower()} {self.title(row['data'])} already has the code {code}"])
+                return
+        self.db.counters.update({"_id": key}, {"$set": {"holder": ref}})
 
     def _unique_home(self, rt, key) -> str:
         """The type that names the unique key ``key`` first (the top of the chain that has it)."""
@@ -4573,7 +4826,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         except NotFound:
             return None
         event = wf.event or ""
-        if wf.record != rt.id or (event.startswith("record.") and event.endswith(f":{rt.id}")):
+        # about the type or one above it (a workflow about an abstract type walks each type under it), and not one
+        # that starts itself on the record events of the type or of one above it
+        if not (wf.record and rt.is_a(wf.record)) \
+                or (event.startswith("record.") and rt.is_a(event.rpartition(":")[2])):
             return None
         return wid
 
@@ -4725,7 +4981,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             owner = (rt.workflow or {}).get("id")
             if not owner or not rt.lifecycle or self.record_workflow(rt) != owner:
                 continue
-            mark = f"{owner}@{self.workflow(owner)[1]['version']}"
+            chosen = [owner, *(self._scope_choices(rt, {})[0] if schema.scope_of(rt) else [])]  # the scope's too
+            mark = ";".join(f"{w}@{self.workflow(w)[1]['version']}" for w in dict.fromkeys(chosen)
+                            if self._active_workflow(w) is not None)
             if (self.db.get_setting(self.WALKED) or {}).get(rt.id) == mark:
                 continue
             recs = self.records.search(rt.id, limit=None)
@@ -4733,7 +4991,18 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 def batch(chunk=recs[i:i + self.UPGRADE_BATCH]):
                     n = 0
                     for rec in chunk:
-                        n += self._pick_up(rt, f"{rt.id}/{rec['id']}", rec, member, None)
+                        if schema.scope_of(rt) and not (rec.get("meta") or {}).get("workflow"):
+                            # filed before its type's workflow was chosen by a scope: it follows that choice now, if
+                            # its workflow has a state for where the record is, else the default it has been walked by
+                            new = self._chosen_workflow(rt, rec)
+                            state = schema.first(rec, rt.lifecycle["path"])
+                            if new != owner and not schema.sealed(rt, state) \
+                                    and not self._hand_over_refusal(rt, rec, new):
+                                self._hand_over(member, rt, f"{rt.id}/{rec['id']}", rec, owner, new, None)
+                            else:
+                                self.records.pin(rt.id, rec["id"], owner)
+                            rec = self.records.read(rt.id, rec["id"])
+                        n += self._pick_up(self.type_for(rt, rec), f"{rt.id}/{rec['id']}", rec, member, None)
                     return n
                 got = self.db.atomic(batch)
                 if got:
@@ -4774,7 +5043,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         ref = f"{rt.id}/{rec['id']}"
         names = set(self.names_of(rt, rec))
         if version > 1:
-            if not rt.number and not any(f.get("identifier") for f in rt.fields):
+            if not rt.number and not rt.key_from and not any(f.get("identifier") for f in rt.fields):
                 return  # its key stays what it was given
             prev = self.db.record_versions.get(f"{ref}@{version - 1}")
             before = set(self.names_of(rt, (prev or {}).get("data") or {}))
@@ -4838,6 +5107,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if member.get("kind") != "automation":
             self.require_writer(member, rt, f"write {rtype} records", run_id=run_id)
         data = schema.exact(rt, dict(data))  # its decimals exact, at their places
+        data = schema.with_references_held(rt, data)  # its references held as {reference}, whoever wrote them
         data = self._fill_from_files(rt, None, data, self._file_words(rt, data))
         lc = rt.lifecycle
         if lc:
@@ -4868,15 +5138,21 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         named = self._check_files_named(member, data, None)
         with self.db:  # the clash check and the write are one step: two people booking one time are never both told yes
             data = self._take_number(rt, None, data)
+            data = self._ranked_last(rt, data)
             data = self._pinned(rt, None, data)
             self._check_reversal(rt, None, {"resourceType": rtype, **data})
             self._check_part_lock(rt, None, data, member, run_id)
             self._check_period(rt, None, {"resourceType": rtype, **data})
             self._check_unique(rt, {"resourceType": rtype, **data})
+            if rt.code_field and not data.get("id") and schema.first(data, rt.code_field["path"]):
+                data = {**data, "id": new_id()}  # the claim on its code names the record that will hold it
+            self._check_key_code(rt, {"resourceType": rtype, **data})
+            self._scoped_key(rt, data)
             if data.get("id"):
                 self._check_id_free(rt, str(data["id"]))
             clashes = self._check_clashes(rt, {"resourceType": rtype, **data}, member, over)
-            rec = self.records.create(rtype, data)
+            follows = self._chosen_workflow(rt, {"resourceType": rtype, **data})  # its scope's choice, kept with it
+            rec = self.records.create(rtype, data, **({"workflow": follows} if follows else {}))
             for blob in named:
                 self.db.note_file(blob, records=f"{rtype}/{rec['id']}")
             self._write_version(rt, rec, member, run_id)
@@ -4898,6 +5174,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                parent: str | None = None, origin: dict | None = None) -> None:
         """The workflow a new record's type names starts about it. Creating the record was the permission (no starter
         role is asked again); a workflow that is not installed yet (a pack still installing) is noted, not fatal."""
+        rt = self.type_for(rt, rec)  # the workflow its scope chose, when its type's is chosen by one
         wid = schema.starts_workflow(rt, rec)
         if not wid:
             return
@@ -4914,12 +5191,126 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         self.engine.start(starter, wid, record=f"{rt.id}/{rec['id']}", inputs=inputs or {}, cause=cause,
                           via_automation=True, on_create=True, parent=parent, origin=origin)
 
+    # ------------------------------------------------------------------ a record's workflow chosen by its scope record
+    def _chosen_workflow(self, rt, rec: dict) -> str | None:
+        """The workflow the scope record of ``rec`` chooses for it (``workflow.from``): the one its choice field holds,
+        else the type's default, when the record names no scope, the scope has no choice or holds one it no longer
+        lists. None for a type whose workflow is not chosen by a scope."""
+        scope = schema.scope_of(rt)
+        if not scope:
+            return None
+        default = rt.workflow.get("default") or rt.workflow["id"]
+        ref = self.resolve_ref(schema.ref_of(schema.first(rec, rt.field(scope[0])["path"])))
+        srt = self.record_type(ref.split("/", 1)[0]) if ref else None
+        field = srt.field(scope[1]) if srt else None
+        if not field:
+            return default
+        value = schema.first(self.records.read(*ref.split("/", 1)), field["path"])
+        return value if isinstance(value, str) and value in (field.get("choices") or []) else default
+
+    def _handing_over(self, rt, before: dict, after: dict) -> tuple[str, str] | None:
+        """(the workflow ``before`` follows, the one its scope chooses for ``after``) for a record whose type's
+        workflow is chosen by a scope record, else None; the two differ when the scope chose another or the record
+        moves to a scope that has. Refused, in words, when the new workflow has no state for where the record is
+        then (``_hand_over_refusal``). A record kept before it was given a workflow follows the type's default."""
+        scope = schema.scope_of(rt)
+        if not scope:
+            return None  # its workflow is no scope's choice: nothing to read
+        old = (before.get("meta") or {}).get("workflow") or rt.workflow.get("default") or rt.workflow["id"]
+        path = rt.field(scope[0])["path"]
+        if schema.ref_of(schema.first(before, path)) == schema.ref_of(schema.first(after, path)):
+            return old, old  # the same scope: what it chose changes only when it is written (``_scope_followed``)
+        new = self._chosen_workflow(rt, after)
+        if new != old:
+            why = self._hand_over_refusal(rt, after, new)
+            if why:
+                raise Invalid(why)
+        return old, new
+
+    def _hand_over_refusal(self, rt, rec: dict, wid: str, whose: str | None = None) -> str | None:
+        """Why a record cannot be handed to the workflow ``wid``: it has no state for where the record is, in words;
+        None when it has, or the record is final (no work is started on it, and it keeps the workflow it has)."""
+        wf = self._active_workflow(wid)
+        lc = rt.lifecycle
+        state = schema.first(rec, lc["path"]) if lc else None
+        if wf is None or not state or schema.sealed(rt, state) \
+                or state in {st["id"] for st in (wf.shape or {}).get("states", [])}:
+            return None
+        said = f"{whose} is" if whose else f"this {rt.label.lower()} is"
+        return (f"{wf.title} has no “{rt.state_label(state)}” state, where {said} now: move it to a state "
+                f"{wf.title} has first")
+
+    def _hand_over(self, member: dict, rt, ref: str, rec: dict, old: str, new: str, cause: int | None, *,
+                   pinned: bool = False) -> int | None:
+        """A record's scope chose another workflow, or it moved to a scope that did: its open run of the old one is
+        stopped, with the reason, it follows the new one (``records.workflow``: ``pinned``, when the write that did
+        this already gave it), and the new one starts where the record is, in the state it is in, with its work
+        there. Returns the event that says so."""
+        rtype, rid = ref.split("/", 1)
+        if not pinned:
+            self.records.pin(rtype, rid, new)
+        rec = self.records.read(rtype, rid) or rec
+        ev = self.track.append(member, "record.handed_over", ref, cause=cause, data={"from": old, "to": new})
+        trt = self.type_for(rt, rec)
+        wf = self._active_workflow(new)
+        for r in self.db.runs.find({"workflow_id": old, "record": ref, "status": "running"}, fields=["id"]):
+            self.engine.stop(member, r["id"], f"this {rt.label.lower()} now follows {wf.title if wf else new}", ev)
+        if getattr(self, "_upgrading", False) or self.record_workflow(trt) != new \
+                or schema.starts_workflow(trt, rec) != new:
+            return ev
+        starter = member if member.get("kind") in ("person", "agent", "service") else \
+            {"id": f"type:{rt.id}", "kind": "automation", "name": rt.label, "status": "active"}
+        try:
+            with self.db:  # a savepoint: a record its workflow cannot start on is still handed over
+                self.engine.start(starter, new, record=ref, cause=ev, via_automation=True, on_create=True,
+                                  at_state=schema.first(rec, rt.lifecycle["path"]))
+        except Exception as exc:  # noqa: BLE001
+            self.track.append(starter, "trigger.failed", ref, cause=ev,
+                              data={"workflow": new, "error": f"handing it over: {exc}"})
+        return ev
+
+    def _scope_followed(self, member: dict, rt, ref: str, before: dict, rec: dict, cause: int | None) -> None:
+        """A record some types name as their scope (``workflow.from``) changed the field that lists the workflow its
+        records follow: each of those records that follows another now is handed over (``_hand_over``), all or none:
+        one the new workflow has no state for refuses the change. Nothing is read (no query) unless the field that
+        lists them changed, and none is for a record no type names as its scope."""
+        for u in self.from_types():
+            ref_name, choice = schema.scope_of(u)
+            f, cf = u.field(ref_name), rt.field(choice)
+            if cf is None or not any(t != "*" and rt.is_a(t) for t in f["target"]) \
+                    or schema.first(before, cf["path"]) == schema.first(rec, cf["path"]):
+                continue
+            names = [f"{t}/{rec['id']}" for t in dict.fromkeys([rt.id, *rt.ancestors])]
+            todo = []
+            froms = {x["from_ref"] for x in self.db.links.find(  # a reference as written in either form: a string or a dict
+                {"to_ref": {"$in": names}, "rel": f["rel"], "from_ref": self.family_rx(u.id)}, fields=["from_ref"])}
+            for row in (self.db.records.get(r) for r in sorted(froms)):
+                if row is None or not any(schema.ref_of(v) in names for v in schema.get(row["data"], f["path"])):
+                    continue
+                crt = self.record_type(row["type"])
+                if crt is None or not crt.lifecycle:
+                    continue
+                if not schema.scope_of(crt):
+                    continue
+                crt = self.type_for(crt, row["data"])
+                new = self._chosen_workflow(crt, row["data"])
+                old = (row["data"].get("meta") or {}).get("workflow") or crt.workflow.get("default") \
+                    or crt.workflow["id"]
+                if new != old and not schema.sealed(crt, schema.first(row["data"], crt.lifecycle["path"])):
+                    why = self._hand_over_refusal(crt, row["data"], new, whose=self.title(row["data"]))
+                    if why:
+                        raise Invalid(f"{why}, then change {self.title(rec)}'s {cf['label'].lower()}")
+                    todo.append((crt, row["_id"], row["data"], old, new))
+            for crt, rref, data, old, new in todo:
+                self._hand_over(member, crt, rref, data, old, new, cause)
+
     def update_record(self, member: dict, ref: str, data: dict, *, cause: int | None = None,
                       run_id: str | None = None, _signature: int | None = None,
                       expected_version: str | None = None, comment: str | None = None,
                       authors: list[str] | None = None, overbook: str | None = None,
                       _files: tuple = (), _repin: dict | None = None, _mover: dict | None = None,
-                      _stamp_at: datetime | None = None, imported: dict | None = None) -> dict:
+                      _stamp_at: datetime | None = None, imported: dict | None = None,
+                      placed: bool = False) -> dict:
         """``comment``: why, kept on the version (and on the move, if the record moves). ``authors``: who wrote the
         change, when several people did (each must be a member who may write the record). ``_files``: files the hub
         itself vouches for in this change (``_check_files_named``).
@@ -4931,7 +5322,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         move to their records' versions now (``repin``), {field: [refs] or None for all of it}. ``_mover``: who made
         a workflow's move (whoever did its step), for its ``stamp``; ``_stamp_at``: the time a signed move's stamp
         reads, the one its signature covers. ``imported`` (``{import, row}``): an import changed it, from that row of
-        its file; its event says so.
+        its file; its event says so. ``placed``: the write is a drag to a place in a manual order (``place_record``);
+        its event says so, and the History folds and words it as "placed".
 
         A record in a final state changes for no one: a write that would change it is refused, one that changes
         nothing writes nothing (``schema.sealed``). A record in a locked state is changed by a person only by a move:
@@ -4948,6 +5340,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             before = self.records.read(rtype, rid)
             if not before:
                 raise NotFound(f"there is no {ref}")
+            rt = self.type_for(rt, before)  # the moves of the workflow this record follows
             now = str((before.get("meta") or {}).get("versionId", ""))
             if expected_version is not None and str(expected_version) != now:
                 last = self.db.record_versions.find_one({"type": rtype, "id": rid}, sort=[("version", DESC)])
@@ -4959,6 +5352,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             after = {**before, **{k: v for k, v in data.items() if k not in ("resourceType", "id", "meta")}}
             after = {k: v for k, v in after.items() if v is not None}  # None clears a field
             after = schema.exact(rt, after)
+            after = schema.with_references_held(rt, after)
             after = self._fill_from_files(rt, before, after, words)
             self._check_number_kept(rt, before, after)
             self._check_stamps_kept(rt, before, after)
@@ -5033,6 +5427,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     now_held = self._held_time(rt, after)
             after = self._take_number(rt, before, after)
             after = self._pinned(rt, before, after, _repin)
+            handed = self._handing_over(rt, before, after)  # (the workflow it follows, the one its scope chooses)
             self._check_refs_readable(member, rt, after, before)
             self._check_people_named(member, rt, after, before, run_id)
             self._check_record(rt, after, before)
@@ -5041,6 +5436,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self._check_part_lock(rt, before, after, member, run_id)
             self._check_period(rt, before, after)
             self._check_unique(rt, after, before)
+            self._check_key_code(rt, after, before)
+            rekey = self._rekeyed(rt, before, after)
             if rt.is_a("Booking") and held != now_held:  # only a change of time, members or state can make a clash
                 clashes = self._check_clashes(rt, after, member, over)
             if authors:
@@ -5053,7 +5450,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 # a workflow's write that changes nothing writes nothing; nor does a person's to a locked record (a
                 # new version there would only leave the signatures on it not covering it), a note with it or not
                 return self.redact(member, before)
-            rec = self.records.update(rtype, rid, after)  # a store replaces the record: store what was validated
+            # a store replaces the record: store what was validated
+            rec = self.records.update(rtype, rid, after, **({"key": rekey[1]} if rekey else {}),
+                                      **({"workflow": handed[1]} if handed else {}))
+            if rekey:  # before its version is written: [[WEB-12]] in other records' text then finds it by its old key
+                self.track.append(member, "record.rekeyed", ref, cause=cause, run_id=run_id,
+                                  data={"from_key": rekey[0], "key": rekey[1],
+                                        "from_scope": rekey[2], "scope": rekey[3]})
             for blob in named:
                 self.db.note_file(blob, records=ref)
             note = comment.strip()[:500] if comment and comment.strip() else None
@@ -5061,24 +5464,157 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             changed = sorted(k for k in set(before) | set(rec) if k != "meta" and before.get(k) != rec.get(k))
             ev = self.track.append(member, "record.updated", ref, cause=cause, run_id=run_id,
                                    data={"changed": changed, **({"comment": note} if note and not moved else {}),
-                                         **({"import": imported} if imported else {})})
+                                         **({"import": imported} if imported else {}),
+                                         **({"placed": True} if placed else {})})
             if moved:
                 ev = self.track.append(member, "record.transitioned", ref, cause=ev, run_id=run_id,
                                        data={"from": moved[0], "to": moved[1],
                                              **({"comment": comment.strip()} if comment and comment.strip() else {})})
             if clashes:
                 ev = self._note_overbook(member, rt, ref, clashes, over, cause=ev, run_id=run_id)
-            if moved and (rt.workflow or {}).get("id"):
+            handing = bool(handed and handed[0] != handed[1])
+            # a move and a change of scope in one write: the move was judged on the workflow the record followed when
+            # the write began (above), its run is not walked on by it, but stopped by the hand-over just below, and the
+            # new workflow starts where the move left the record
+            if handing:
+                pass
+            elif moved and (rt.workflow or {}).get("id"):
                 self._owner_follows_move(rt, ref, rec, member, run_id, rt.transition(*moved), ev)
             elif (rt.workflow or {}).get("id"):
                 self._owner_picks_up(rt, ref, rec, member, ev, before=before)
+            if handing:  # its scope chose another workflow, or it moved to a scope that did
+                ev = self._hand_over(member, rt, ref, rec, *handed, ev, pinned=True)
+                rt = self.type_for(rt, rec)
             if moved:
                 self._others_follow_move(rt, ref, member, run_id, moved[1], ev)
             self.engine.on_record("transitioned" if moved else "updated", rt, rec, before, member, ev)
+            self._scope_followed(member, rt, ref, before, rec, ev)
+            self.following.changed(member, ref, rec, cause=ev)
         if rt.is_a("Restriction"):
             self.restrictions.reset()
             self.credentials_within_reach(member, "a directive changed")
         return self.redact(member, rec)
+
+    def _rekeyed(self, rt: schema.RecordType, before: dict, after: dict) -> tuple[str, str, str | None, str] | None:
+        """A record of a type keyed from a record (``key = { from = ... }``) that now points at another one is keyed
+        anew by that one's code, the next number of its counter, taken in this write's transaction (a write undone
+        gives it back): ``(its key, its new key, the scope it left, the scope it is in)``. None: it keeps its key. The
+        old key still finds it (``find_key``, by the ``record.rekeyed`` event this write puts on the track)."""
+        if not rt.key_from or getattr(self, "_upgrading", False):
+            return None
+        path = rt.key_from["path"]
+        was = self.resolve_ref(schema.ref_of(schema.first(before, path)))
+        now = self.resolve_ref(schema.ref_of(schema.first(after, path)))
+        key = (before.get("meta") or {}).get("key")
+        if was == now or not key:
+            return None
+        self._scoped_key(rt, after)
+        code = self.scope_code(rt, after)
+        if key.rsplit("-", 1)[0] == code:
+            return None
+        return key, f"{code}-{self.db.next_seq(f'key:{code}')}", was, now
+
+    # ------------------------------------------------------------------ manual order (nova/ranks.py)
+    def _ranked_last(self, rt, data: dict) -> dict:
+        """A new record of a type with a manual order (a field with ``rank = true``) that is given no place comes
+        last, so a list in that order has a place to drop a row beside each of them. The order is the chain's, not one
+        type's: a record is last among the records of every kind in the family it belongs to."""
+        rf = schema.rank_field(rt)
+        if rf is None or schema.first(data, rf["path"]) not in (None, "") or not isinstance(self.records, LocalRecordStore):
+            return data
+        kin = self.family(self.root_of(rt))
+        top = self.db.records.find({"type": {"$in": kin}, f"data.{rf['path']}": {"$type": "string"}},
+                                   sort=[(f"data.{rf['path']}", DESC)], limit=1, fields=["data"])
+        try:
+            last = schema.first(top[0]["data"], rf["path"]) if top else ""
+            return schema.put(data, rf["path"], ranks.between(last if ranks.valid(last) else "", None))
+        except ValueError:
+            return data  # a rank that cannot be split further: left unplaced, to be dragged
+
+    def place_record(self, member: dict, ref: str, *, after: str | None = None, before: str | None = None,
+                     rank: str | None = None, sections: str | None = None, section: str | None = None,
+                     expected_version: str | None = None, list_of: tuple[str, int, str] | None = None) -> dict:
+        """Put a record in a place in its type's manual order: between the records it was dropped between, ``after``
+        (the one above it) and ``before`` (the one below it), each a record's id (or ``Type/id`` of its family), either
+        None at an end of the list. It is given a rank halfway between theirs (``nova/ranks.py``), so it alone changes,
+        in one version that its History words as "placed". ``rank``: the field that keeps the order, when the type's
+        is not the only way to say it (None: the type's own). ``sections`` (a reference field) with ``section`` (the
+        record it points at, "" for none): the row was dropped in another section, and the field is set in the same
+        write. ``list_of``: the list it was dropped on, ``(view id, the widget's place in it from 1, the record the
+        view is of or "")``; a list whose ``sections`` say ``where`` offers only the records that hold it, and a row
+        is not moved into another. Refused, in words, to someone who may not edit the record, for a type with no
+        field that keeps an order, for a ``sections`` field that is not a reference, for a section the list does not
+        offer, and for neighbours that do not hold an order."""
+        ref = self.resolve_ref(ref) or ref  # named by a type above its own (a list of the family): the record's own
+        rtype, _, rid = ref.partition("/")
+        rt = self._type(rtype)
+        if not self.may_write(member, rtype):
+            raise Denied(f"{member['name']} may not edit {rt.label.lower()} records, and putting one in a place is "
+                         f"editing it")
+        rf = rt.field(rank) if rank else schema.rank_field(rt)
+        if rank and (rf is None or not rf.get("rank")):
+            raise Invalid(f"{(rf or {}).get('label') or rank} is not a field that keeps an order (rank = true), so "
+                          f"{rt.label.lower()} records are not placed by it")
+        if rf is None:
+            raise Invalid(f"{rt.label} has no field that keeps an order (a string field with rank = true), so its "
+                          f"records are not placed by hand")
+        sf, to = None, None
+        if sections is not None:
+            sf = rt.field(sections)
+            if sf is None:
+                raise Invalid(f"{rt.label} has no field {sections!r} to split a list by")
+            if sf["type"] != "reference" or sf.get("list") or "*" in sf["path"]:
+                raise Invalid(f"{sf['label']} is not a reference to one record, so a list cannot be split into "
+                              f"sections by it and a row is not dropped into one")
+            to = (section or "").strip() or None
+            if to and "/" not in to:
+                raise Invalid(f"a section is a record ({'/'.join(sf['target'][:1] or ['Type'])}/id), not {to!r}")
+        rec = self.read_record(member, ref, raw=True)
+        if sf is not None and to and list_of and list_of[0] and to != schema.ref_of(schema.first(rec, sf["path"])):
+            from . import views as viewmod  # moved to a section: one the list offers
+            why = viewmod.section_refusal(self, member, list_of[0], list_of[1], list_of[2], to)
+            if why:
+                raise Invalid(why)
+        mine = [n for n in (after, before) if n]
+        if len(set(mine)) != len(mine) or any(n in (rid, ref) for n in mine):
+            raise Invalid(f"a {rt.label.lower()} is put between two other records, not beside itself")
+
+        def neighbour(n: str | None) -> str | None:  # its rank: None when it has none (not yet placed)
+            if not n:
+                return None
+            nref = n if "/" in n else f"{self.root_of(rt)}/{n}"
+            nref = self.resolve_ref(nref) or nref  # a bare id, or one named by a type above its own: the record's
+            nrt = self.record_type(nref.split("/", 1)[0])
+            if nrt is None or not (nf := nrt.field(rf["name"])) or not nf.get("rank") or nf["path"] != rf["path"]:
+                # beside a record of the same order: one that keeps its place in the same field (kinds of a family)
+                raise Invalid(f"{nref} is not a {rt.label.lower()}, so a {rt.label.lower()} is not placed beside it")
+            got = self.read_record(member, nref)  # as they may read it: a rank they may not read is none
+            v = schema.first(got, rf["path"])
+            return v if isinstance(v, str) and v else None
+        low, high = neighbour(after), neighbour(before)
+        if after and low is None:
+            raise Invalid(f"the {rt.label.lower()} it was dropped under has no place in the order yet, so there is "
+                          f"nowhere to put it after that one: drop it at the top, or reload the list")
+        if low is not None and high is not None and low >= high:
+            raise Invalid(f"the two {rt.plural.lower()} it was dropped between are no longer in that order (someone "
+                          f"placed them since this list was drawn): reload the list and drop it again")
+        here = schema.first(rec, rf["path"])
+        between_them = isinstance(here, str) and ranks.valid(here) and (low is None or here > low) \
+            and (high is None or here < high)
+        after_rec = rec
+        if not between_them:  # one already between them keeps its rank: only its section may change
+            try:
+                after_rec = schema.put(after_rec, rf["path"], ranks.between(low or "", high))
+            except ValueError:
+                raise Invalid(f"there is no room left in the order between those two {rt.plural.lower()} (their "
+                              f"places were split too many times): move one of them first") from None
+        if sf is not None and to != schema.ref_of(schema.first(rec, sf["path"])):
+            after_rec = schema.put(after_rec, sf["path"], {"reference": to} if to else None)
+        change = {k: after_rec.get(k) for k in {p["path"].split(".")[0] for p in (rf, sf) if p}
+                  if after_rec.get(k) != rec.get(k)}
+        if not change:
+            return self.redact(member, rec)  # already there: nothing to write
+        return self.update_record(member, ref, change, expected_version=expected_version, placed=True)
 
     def stamped(self, rt, t: dict, rec: dict, mover: dict, at: datetime | None = None) -> dict:
         """The record as the move ``t`` stamps it (``stamp``): a member field set to who made the move (none, when no
@@ -5110,21 +5646,25 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                               f"not written by hand")
 
     @staticmethod
-    def move_requires_refusal(rt, t: dict, rec: dict) -> str | None:
+    def move_requires_refusal(rt, t: dict, rec: dict, *, bare: bool = False) -> str | None:
         """Why a move's ``requires`` refuse it for the record as it would be once moved: the fields it requires that
-        are empty there (spaces say nothing), named in words; None when each holds something."""
+        are empty there (spaces say nothing), named in words; None when each holds something. ``bare``: only what to
+        fill in, without the ``to move a job to done`` that leads it (for a refusal that says its own lead)."""
         blank = lambda v: (v.strip() if isinstance(v, str) else v) in (None, "", [], {})  # noqa: E731
         empty = [rt.field(n)["label"] for n in t.get("requires", []) if blank(schema.first(rec, rt.field(n)["path"]))]
         if not empty:
             return None
+        if bare:
+            return f"fill in {', '.join(empty)}"
         return (f"to move {schema.with_article(rt.label.lower())} to {rt.state_label(t['to']).lower()}, "
                 f"fill in {', '.join(empty)}")
 
-    def move_check_refusal(self, rt, ref: str, t: dict, rec: dict) -> str | None:
+    def move_check_refusal(self, rt, ref: str, t: dict, rec: dict, *, bare: bool = False) -> str | None:
         """Why a move's checks (``[[lifecycle.transition.check]]``) refuse it for the record as it would be once
         moved, in the pack's words; None when they hold. The parts and the records pointing at it that a check reads
         are read for the hub, whatever the mover may see: the refusal says only the check's message. A check that
-        names code (``code``) is run as :meth:`code_check_problems` runs it, and says its own problems."""
+        names code (``code``) is run as :meth:`code_check_problems` runs it, and says its own problems. ``bare``: only
+        what does not hold, without the ``to move a job to done`` that leads it."""
         checks = t.get("check") or []
         if not checks:
             return None
@@ -5145,6 +5685,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 failed += self.code_check_problems(rt, c["code"], ctx["record"], today)
         if not failed:
             return None
+        if bare:
+            return "; ".join(failed)
         return (f"to move {schema.with_article(rt.label.lower())} to {rt.state_label(t['to']).lower()}: "
                 f"{'; '.join(failed)}")
 
@@ -5164,6 +5706,32 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             problems = [problems]
         return [str(p) for p in problems if p]
 
+    def code_move_writes(self, rt, t: dict, ref: str, rec: dict) -> dict:
+        """What a move that names code (``writes = "<id>"``: ``WRITES`` in a pack's or module's pack.py) writes besides
+        the fields it asks for: ``{field name: value}``, worked out from ``rec`` (the record as it would be once
+        moved, by its field names and as stored). It is given ``hub``, ``ref``, ``today`` and ``record_type`` when it
+        takes them, and reads, never writes. A field it names must be one of the type's, and not the state. It fails
+        closed: code that is not loaded refuses the move."""
+        code = t.get("writes")
+        if not code:
+            return {}
+        fn = (self.pack.writes if self.pack else {}).get(code)
+        if fn is None:
+            why = self.code_not_running("type", rt.id) if self.pack else None
+            raise Invalid(f"it cannot be moved now ({code}): the code that works out what it writes is not running"
+                          + (f" ({why})" if why else ""))
+        today = self.engine.now().date().isoformat()
+        said = fn({**schema._named_values(rt, rec), **rec},
+                  **packmod.taken(fn, hub=self, ref=ref, today=today, record_type=rt)) or {}
+        out = {}
+        for n, v in said.items():
+            f = rt.field(n)
+            if f is None or f["path"] == rt.lifecycle["path"]:
+                raise Invalid(f"{code} writes {n!r}, which is not a field of {schema.with_article(rt.label.lower())} "
+                              f"that a move may write")
+            out[n] = v
+        return out
+
     def _parts_for_check(self, ref: str, pid: str) -> list[dict]:
         """A record's parts of type ``pid`` as a move's check reads them: each ``{record, signed}``, ``signed``
         the meanings of its signatures that cover it as it is now."""
@@ -5177,9 +5745,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                         "signed": sorted({s["meaning"] for s in sigs if s["current"] and s["valid"] and s["meaning"]})})
         return out
 
-    def _linked_for_check(self, ref: str, tid: str, fname: str) -> list[dict]:
+    def _linked_for_check(self, ref: str, tid: str, fname: str, limit: int | None = None) -> list[dict]:
         """The records of type ``tid`` (its family) whose reference field ``fname`` names ``ref`` (one reference, or
-        an item of a list), as a move's check reads them: each ``{record, signed}``, as a part is."""
+        an item of a list), as a move's check reads them: each ``{record, signed}``, as a part is. ``limit``: it
+        stops reading after one more than that many, so a caller can tell there are more."""
         lrt = self.record_type(tid)
         f = lrt.field(fname) if lrt else None
         if f is None or f["type"] != "reference":
@@ -5193,6 +5762,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             r = self.records.read(*x["from_ref"].split("/", 1))
             if not r or ref not in {schema.ref_of(v) for v in schema.get(r, f["path"])}:
                 continue
+            if limit is not None and len(out) > limit:
+                break
             rrt = self.record_type(r["resourceType"]) or lrt
             sigs = self._signatures_of(x["from_ref"], r)
             out.append({"record": {**schema._named_values(rrt, r), **r},
@@ -5521,6 +6092,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         moves = bool(kind and kind.get("moves_to") and rt.lifecycle)
         with self.db:  # read, check and write as one step, so a change in between cannot slip under the signature
             rec = self.read_record(member, ref, raw=True)
+            rt = self.type_for(rt, rec)
             if seen is not None and seen != self._record_digest(rec):
                 raise Invalid("the record changed since you read it: read it again, then sign what it says now")
             if moves:
@@ -5749,10 +6321,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             # proposed
             from .credentials import ACCOUNT_SOURCE, ACCOUNT_WORKFLOW
             from .engine import UNHANDLED_SOURCE, UNHANDLED_WORKFLOW
+            from .following import FOLLOW_SOURCE, FOLLOW_WORKFLOW
             from .mentions import MENTION_SOURCE, MENTION_WORKFLOW
             from .restrictions import OVERRIDE_SOURCE, OVERRIDE_WORKFLOW
             homes = {UNHANDLED_WORKFLOW: UNHANDLED_SOURCE, OVERRIDE_WORKFLOW: OVERRIDE_SOURCE,
-                     ACCOUNT_WORKFLOW: ACCOUNT_SOURCE, APPROVAL_WORKFLOW: APPROVAL_SOURCE, MENTION_WORKFLOW: MENTION_SOURCE}
+                     ACCOUNT_WORKFLOW: ACCOUNT_SOURCE, APPROVAL_WORKFLOW: APPROVAL_SOURCE, MENTION_WORKFLOW: MENTION_SOURCE,
+                     FOLLOW_WORKFLOW: FOLLOW_SOURCE}
             if wid in homes:
                 return wfmod.parse(homes[wid]), {
                     "workflow_id": wid, "version": 0, "status": "active", "source": homes[wid], "author": "hub",
@@ -5997,9 +6571,31 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         problems += [p for p in self._block_problems(wf, approving=approving) if p not in problems]
         problems += [p for p in self._state_problems(wf) if p not in problems]
         problems += [p for p in self._link_problems(wf) if p not in problems]
+        problems += [p for p in self._linked_each_problems(wf) if p not in problems]
         if problems:
             raise wfmod.DefinitionError(problems)
         return wf
+
+    def _linked_each_problems(self, wf: wfmod.Workflow) -> list[str]:
+        """A step's ``for_each = "{{linked.<Type>.<field>}}"`` names a record type of this practice and a reference
+        field of it, and the workflow is about a record for it to point at."""
+        problems = []
+        for s in wf.steps:
+            named = wfmod.linked_each(s.for_each)
+            if not named:
+                continue
+            tid, fname = named
+            lrt = self.record_type(tid)
+            f = lrt.field(fname) if lrt else None
+            if not wf.record:
+                problems.append(f"step {s.id}: for_each {s.for_each}: the workflow is about no record for them to name")
+            elif lrt is None:
+                problems.append(f"step {s.id}: for_each {s.for_each}: there is no record type {tid!r}")
+            elif f is None or f["type"] != "reference":
+                refs = [x["name"] for x in lrt.fields if x["type"] == "reference"]
+                problems.append(f"step {s.id}: for_each {s.for_each}: {lrt.label} has no reference field {fname!r}"
+                                + (f" (its references: {', '.join(refs)})" if refs else ""))
+        return problems
 
     def _link_problems(self, wf: wfmod.Workflow) -> list[str]:
         """A step's ``requires_links`` names links its record's type has: one it allows, or (``from``) one the other
@@ -6058,6 +6654,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             f"new_record: {rt.label} is abstract: a run makes a record of a type under it, named as the workflow's record"]
         written = self._def_get("type", wf.record)  # the type as written, without its workflow's moves
         fit = lifecycle_fit(written, wf) if written and (written.workflow or {}).get("id") == wf.id else []
+        if written is not None and schema.scope_of(written) and wf.id in self._scope_choices(written, {})[0]:
+            fit = lifecycle_fit(written, wf)  # one its scope lists: it fits the type as its own does
         if not states:
             # written as states and edges, the run keeps where it is (``run["at"]``, Engine._move_record)
             return made_here + [f"step {s.id}: state: a {wf.record} has no lifecycle to move" for s in wf.steps

@@ -117,7 +117,7 @@ class ActivityMixin:
                 started = self._started_by_step(viewer, run, output, _action(wf, sid), mine)
                 msg = self._message_of(viewer, output) or {}
                 message = msg.get("status")
-                if message in _UNSENT or any(s["status"] == "running" for s in started):
+                if message in _UNSENT or any(self._goes_by_itself(s.get("run")) for s in started):
                     settled = False
                 ok = view.step_visible(wf, sid)[0]
                 said = said_of(output) if state == "done" and ok and not withheld else None
@@ -295,6 +295,31 @@ class ActivityMixin:
             found.append({"ref": ref, "run": (row or {}).get("id"), "readable": readable,
                           "status": (row or {}).get("status")})
         return found
+
+    def _goes_by_itself(self, run_id: str | None) -> bool:
+        """Whether a run a move started is going on without anyone here: a job in the queue or under way, or work an
+        agent may take or has taken. A run only waiting on a person (or a wait) is theirs to move on, not something
+        this move is still doing: the move is settled though that run is open."""
+        run = self.db.runs.get(run_id) if run_id else None
+        if not run or run.get("status") != "running":
+            return False
+        steps = run.get("steps") or {}
+        if any((st or {}).get("state") in ("queued", "running") for st in steps.values()):
+            return True
+        try:
+            wf = self.workflow(run["workflow_id"], run["version"])[0]
+        except Exception:  # noqa: BLE001 - a workflow no longer readable: nothing to say is going on
+            return False
+        for item in self.db.items.find({"run_id": run["id"], "status": {"$in": ["open", "claimed"]}}):
+            holder = self.db.members.get(item["claimed_by"]) if item.get("claimed_by") else None
+            if holder and holder.get("kind") == "agent":
+                return True
+            try:
+                if not item.get("claimed_by") and self.engine._agent_capability(wf.step(item["step_id"])):
+                    return True
+            except KeyError:
+                continue
+        return False
 
     def _readable_type(self, viewer, rtype: str) -> bool:
         try:

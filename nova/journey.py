@@ -78,7 +78,7 @@ class JourneyMixin:
             line  = {"kind": "work", "what": "task" | "decision" | "wait" | "automatic", "title", "status", "by",
                      "for", "at", "done_at", "seconds", "since", "chose", "signed", "approved_by", "via_move",
                      "error", "thoughts"}
-                  | {"kind": "edit", "at", "by", "changed", "unread", "comment"}
+                  | {"kind": "edit", "at", "by", "changed", "unread", "comment", "placed" (drags in a row: how many)}
                   | {"kind": "signature", "at", "by", "meaning"}
                   | {"kind": "note", "what": "began" | "finished" | "cancelled" | "stopped", "title", "by", "why",
                      "at", "again"}
@@ -107,7 +107,7 @@ class JourneyMixin:
         rtype, _, rid = ref.partition("/")
         rt = self._type(rtype)
         self.require(viewer, "reader", f"data_class:{self.class_of(rtype)}", f"read {rtype} records")
-        return _Journey(self, viewer, rt, ref).build()
+        return _Journey(self, viewer, self.type_at(rt, ref), ref).build()
 
 
 class _Journey:
@@ -340,7 +340,7 @@ class _Journey:
         states, any workflow that walks it). All the changes one edge made are one. Another workflow's stop is where
         its run is, not the record, which stays in the state it was in: its edge is marked ``_kept``, to be told in
         that stage."""
-        own = (self.rt.workflow or {}).get("id")
+        own = self.hub.own_workflows(self.rt)  # a record's history may span the workflows its scope chose
         by_edge = {(i["_run"], i["_edge"]): i for i in insts}
         bounds: list[dict] = []
         for c in self.changes:
@@ -365,7 +365,7 @@ class _Journey:
             landed = [(e["seq"], e, self.step(wf, sid)) for sid in inst["_steps"]
                       for e in self.by_step.get((run_id, sid)) or [] if e["action"] == "action.ran"]
             landed = [(seq, e, s) for seq, e, s in landed if s is not None and s.state and s.state not in self.states]
-            if landed and self.lc and wf.id != own:
+            if landed and self.lc and wf.id not in own:
                 inst["_kept"] = True  # another workflow's stop: its run is there, the record stayed where it was
                 continue
             landed = [x for x in landed if self.view.step_visible(wf, x[2].id)[0]]  # the workflow's to tell
@@ -528,7 +528,8 @@ class _Journey:
             else:
                 st["_lines"].append((c["seq"], {"kind": "edit", "at": c["at"], "by": self.who(c["actor"]),
                                                 "changed": c.get("changed") or [], "unread": c["unread"],
-                                                "comment": c.get("comment")}))
+                                                "comment": c.get("comment"),
+                                                **({"placed": 1} if c.get("placed") else {})}))
         seen_wf: dict = {}
         for run in self.runs:
             wf = self.wfs.get(run["id"])
@@ -706,11 +707,18 @@ class _Journey:
 
     @staticmethod
     def fold(lines: list[dict]) -> list[dict]:
-        """One line per stretch of what the viewer may not read, and per stretch of work that was not needed."""
+        """One line per stretch of what the viewer may not read, and per stretch of work that was not needed, and per
+        stretch of drags to a place that one person made one after another and that changed nothing else."""
         out: list[dict] = []
         for line in lines:
             prev = out[-1] if out else None
-            if line["kind"] == "fold" and prev is not None and prev["kind"] == "fold" \
+            if line["kind"] == "edit" and line.get("placed") and not line["changed"] and not line["unread"] \
+                    and not line.get("comment") and prev is not None and prev["kind"] == "edit" \
+                    and prev.get("placed") and not prev["changed"] and not prev["unread"] \
+                    and not prev.get("comment") and prev["by"] == line["by"]:
+                prev["placed"] += 1
+                prev["at"] = line["at"]
+            elif line["kind"] == "fold" and prev is not None and prev["kind"] == "fold" \
                     and (prev["what"], prev["classes"]) == (line["what"], line["classes"]):
                 prev["count"] += line["count"]
                 prev["titles"] += line["titles"]

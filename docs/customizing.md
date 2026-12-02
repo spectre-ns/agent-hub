@@ -108,7 +108,7 @@ Useful `[practice]` settings:
 | `name`, `timezone`, `jurisdiction`, `data_residency` | who the practice is, and whose clock "today" follows |
 | `escalation_role` | who gets work nobody else can take, and events no workflow took |
 | `shortcuts` | record types listed first in the sidebar; `"start:<workflow>"` puts a workflow on the top bar |
-| `agent_rules` | sentences said to every agent of the practice in its system prompt, such as "You never give tax advice" |
+| `agent_rules` | sentences said to every agent of the practice in its system prompt, such as "You never give tax advice" (but not to a skill that says `practice_rules = false`: a module's, whose work is in no trade's words) |
 | `[practice.outbox.<channel>]` | how long a queued message may wait before someone is asked to deliver it by hand |
 | `[practice.<module>]` | what a module the practice runs does for it; see the module's own settings, such as qms's below |
 | `[practice.crm]` | with the crm module: `services`, the services an enquiry may be about (`{value, label}`; the agent picks one or `other`), and `[[practice.crm.won]]`, what a won enquiry opens, in order: `id`, `type`, `when` (over `record`, the enquiry) and `values` (the new record's fields, with `{{record.<field>}}`, `{{enquiry.who}}`, `{{enquiry.consent}}`, `{{enquiry.services}}`, `{{enquiry.year}}`, `{{enquiry.reference}}`, `{{run.today}}` and an earlier one's `{{<id>.reference}}`). Of rules with the same `id`, the first whose `when` holds is opened; Became points at the first record opened, and each starts its own workflow. With none, Became is picked by hand. The accounting office opens a `Business` or an `Individual` and the service's `Engagement` |
@@ -288,7 +288,8 @@ begun offers first the records whose key, number or identifier starts with it (S
 `Hub.names_starting`), then the records with those words in them. A string field
 people name a record by (a document's number, SOP-014) can say `identifier = true`: `[[SOP-014]]` then links that
 record, and the search box opens it. It need not be unique: of several, the one changed last that the reader may
-find. A `member` field names a person: its picker offers only active people, and a write that puts an agent or a
+find. A string field with `rank = true` keeps a record's place in a list people arrange by dragging (see Manual order
+in [packs](packs.md)). A `member` field names a person: its picker offers only active people, and a write that puts an agent or a
 service there is refused. Add `agents = true` to a field an agent may be chosen for too (a drafter, say), and
 `roles = ["relationship-manager"]` to one only holders of a role may be named in (an enquiry's owner): its picker
 offers only them, and a create, an edit or a step's answer naming anyone else is refused (someone kept from before,
@@ -425,7 +426,51 @@ group_by = "status"
 columns = ["name", "host"]
 ```
 
-Widget kinds are `count`, `table`, `list`, `board`, `chart`, `tree` and `links`.
+Widget kinds are `count`, `table`, `list`, `board`, `chart`, `line`, `tree`, `timeline` and `links`.
+
+### Filtering and sorting a list
+
+A type's list takes its filters and sort from the address, so a link reproduces the list. Nothing is written in a
+pack: the filters are built from the type's fields.
+
+```
+/records/Task?f.status=open,review&f.assignee=me&f.due=2026-01-01..2026-02-01&sort=-priority
+```
+
+| Written | Keeps |
+|---|---|
+| `f.status=open,review` | records holding any of the values (a list field: any item) |
+| `f.status=!done` | records holding none of them (those with no value too) |
+| `f.due=2026-01-01..2026-02-01` | from the first to the second, both in; `2026-01-01..` and `..2026-02-01` leave one end open (a number, decimal, date or time) |
+| `f.assignee=none` / `!none` | no value / a value |
+| `me`, `today` | the reader (a member field), the practice's date (a date field) |
+| `f.client=Acme`, `WEB`, `CLT-3`, `Client/7f3a` | a reference field takes a record by its name, its code, its key or its address, found among the records the reader may read; `!` and several, separated by commas, work as above |
+
+A value that cannot be applied (a name, code or address that no record the reader may read has, or that more than one has: the
+list says which, with their keys; a choice not on its list; a bad date; an unknown person) is said in words, shows no rows,
+keeps its red chip and stays in the form to correct, never silently and never as though the list were unfiltered. A record the
+reader may not read, whether its type's data class or a restriction on it withholds it, is no record to them, so a name,
+key or address that finds it says no more than one nothing has. A field the reader may not read, or one the type does not
+have, is left out and said in words. The chip names the record (`Client: Acme (CLT-3)`), and the filter is kept in the address
+(and in a saved filter) as the record's address, so renaming the record does not break it. The filter form offers a
+reference field's records, and a choice's or a state's options, to pick from; a box to type in stays for the rest. The
+state picker offers the states the list's records can reach, not every state the field takes: those of the workflows they follow
+(never a state a record merely holds that its lifecycle does not have, and only from the types the reader may read). When each record's workflow is chosen by the record it belongs to
+(`workflow.from`, a project's `workflow`), that is the workflow each record carries (`meta.workflow`) and each one a
+scope record names, the type's default for a record or scope record that names none. A practice whose projects all use
+the simple workflow is never offered In review; one project on the review workflow, even with no issue yet, brings it
+in (`views.list_states`, the same rule as a board's columns).
+
+Filters on different fields must all hold. `sort=field` runs low to high and `sort=-field` high to low (a choice sorts in
+the order its choices are listed); records with no value come last. The list page shows each filter as a chip that clears
+alone, and a form to add one. A field the reader may not read (its data class) is never filtered or sorted on: the list
+leaves it out and says so, and a value a patient's directive withholds is read as nothing there. Filters and sort run in
+the database (`nova/listing.py`, over `views_query.Where`); this is not a query language.
+
+A member keeps up to 20 of these lists as **saved filters** (their own, kept in `members.prefs.filters`): **Save filter**
+on a filtered list, then **Your saved filters** (`/me/filters`) to rename or delete one. A saved filter belongs to the
+list it was saved on: it is shown under *Saved filters* in the sidebar while they are in that type's pages (not on another
+type's list, nor on the list of the type above or under it), and while they may read its type; one on a type they may not read is refused when saved.
 
 ## 5. A capability any practice can install: a module
 

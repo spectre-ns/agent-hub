@@ -2,6 +2,7 @@
 reference followed, a line over time and the sign-offs, over the records the reader may read and no more."""
 
 import json
+import re
 from decimal import Decimal
 
 import pytest
@@ -350,6 +351,43 @@ def test_a_line_fills_the_months_between_and_says_what_it_did_not_draw(hub):
     assert count["x"] == ["Q1 2026"] and count["series"][0] == {"name": "How many", "values": [3], "texts": ["3"]}
 
 
+def test_a_line_runs_by_the_day_or_the_week_from_its_monday(hub):
+    _types(hub)
+    p1, _ = _patients(hub)
+    # 2026-03-01 is a Sunday, so it is in the week of Monday 23 Feb; the 2nd and the 8th are one week
+    for on, amount in (("2026-03-01", "1.00"), ("2026-03-02", "2.00"), ("2026-03-08", "4.00"), ("2026-03-10", "8.00")):
+        _sale(hub, memo="s", patient=p1, amount=amount, placed_on=on)
+    _sale(hub, memo="s", patient=p1, amount="16.00", placed_on="2026-03-10")
+    week = _show(hub, "dr-amara", kind="line", measure="sum(amount)", x="placed_on:week")["line"]
+    assert week["keys"] == ["2026-02-23", "2026-03-02", "2026-03-09"]
+    assert week["x"] == ["Week of 23 Feb 2026", "Week of 2 Mar 2026", "Week of 9 Mar 2026"]
+    assert week["series"][0]["values"] == [Decimal("1.00"), Decimal("6.00"), Decimal("24.00")]
+    day = _show(hub, "dr-amara", kind="line", measure="sum(amount)", x="placed_on:day")["line"]
+    assert day["x"][:3] == ["1 Mar 2026", "2 Mar 2026", "3 Mar 2026"] and len(day["x"]) == 10  # the empty days too
+    assert day["series"][0]["values"][0] == Decimal("1.00") and day["series"][0]["values"][2] == Decimal("0.00")
+    assert day["series"][0]["values"][-1] == Decimal("24.00")
+    # a chart groups by them too, in time order
+    chart = _show(hub, "dr-amara", kind="chart", group_by="placed_on:week")["counts"]
+    assert chart == {"Week of 23 Feb 2026": 1, "Week of 2 Mar 2026": 2, "Week of 9 Mar 2026": 2}
+    assert not _problems(hub, kind="line", x="placed_on:day") and not _problems(hub, kind="line", x="placed_on:week")
+    assert any("a date or time is grouped by :day, :week, :month, :quarter or :year" in p
+               for p in _problems(hub, kind="line", x="placed_on:fortnight"))
+
+
+@pytest.mark.parametrize("value,day,week", [
+    ("2026-03-01", "2026-03-01", "2026-02-23"), ("2026-03-02", "2026-03-02", "2026-03-02"),
+    ("2026-01-01T09:30", "2026-01-01", "2025-12-29"), ("2026-02-30", None, None), ("March", None, None), (7, None, None)])
+def test_a_day_and_a_week_are_worked_out_in_python_as_in_the_database(value, day, week):
+    assert vq.bucket_of(value, "day") == day and vq.bucket_of(value, "week") == week
+
+
+@pytest.mark.parametrize("unit,keys,labels", [
+    ("day", ["2026-02-27", "2026-03-02"], ["27 Feb 2026", "28 Feb 2026", "1 Mar 2026", "2 Mar 2026"]),
+    ("week", ["2025-12-22", "2026-01-05"], ["Week of 22 Dec 2025", "Week of 29 Dec 2025", "Week of 5 Jan 2026"])])
+def test_days_and_weeks_run_from_the_first_to_the_last(unit, keys, labels):
+    assert [vq.bucket_label(k, unit) for k in vq.fill(keys, unit)] == labels
+
+
 def test_a_line_draws_eight_series_at_most_the_rest_as_other(hub):
     _types(hub)
     p1, _ = _patients(hub)
@@ -680,3 +718,124 @@ def test_a_view_of_one_record_says_what_it_cannot_show(hub):
     ("year", ["2024", "2026"], ["2024", "2025", "2026"])])
 def test_buckets_run_from_the_first_to_the_last_with_none_left_out(unit, keys, labels):
     assert [vq.bucket_label(k, unit) for k in vq.fill(keys, unit)] == labels
+
+
+# ---------------------------------------------------------------------------------------------- a board's quick filters
+QUICK = '''id = "sales-board"
+title = "Sales"
+
+[[widget]]
+kind = "board"
+type = "Sale"
+group_by = "status"
+columns = ["memo"]
+where = "record.channel != 'void'"
+
+[[widget.quick]]
+label = "Won"
+where = "record.status == 'won'"
+
+[[widget.quick]]
+label = "Big"
+where = "record.qty >= 3"
+
+[[widget.quick]]
+label = "Web"
+where = "record.channel == 'web'"
+'''
+
+
+def _quick_sales(hub):
+    _types(hub)
+    p1, _ = _patients(hub)
+    for memo, status, qty, channel in [("a", "won", 5, "web"), ("b", "won", 1, "phone"), ("c", "lost", 4, "web"),
+                                       ("d", "open", 9, "phone"), ("e", "won", 3, "void")]:
+        _sale(hub, patient=p1, memo=memo, status=status, qty=qty, channel=channel)
+
+
+def _board(hub, quick=None, who="dr-amara"):
+    v = viewmod.parse(QUICK, hub)
+    w = viewmod.compute(hub, M(hub, who), v, quick=quick)[0]
+    return sorted(r["memo"] for rows in w["groups"].values() for r in rows), w
+
+
+def test_a_board_s_quick_filters_each_keep_what_their_condition_holds_and_together_keep_what_all_hold(hub):
+    _quick_sales(hub)
+    assert _board(hub)[0] == ["a", "b", "c", "d"]  # its own where alone ("e" is void)
+    assert _board(hub, {1: [0]})[0] == ["a", "b"]  # Won
+    assert _board(hub, {1: [1]})[0] == ["a", "c", "d"]  # Big
+    assert _board(hub, {1: [0, 1]})[0] == ["a"]  # Won and Big: chips combine with AND
+    assert _board(hub, {1: [0, 1, 2]})[0] == ["a"]
+    assert _board(hub, {1: [1, 2]})[0] == ["a", "c"]
+    rows, w = _board(hub, {1: [0, 2]})
+    assert rows == ["a"] and w["quick_on"] == [0, 2] and w["place"] == 1 and w["total"] == 1
+    assert w["counts"] == {"won": 1}  # the columns count what is kept
+
+
+def test_a_board_s_quick_filters_still_show_only_what_the_reader_may_read(hub):
+    _types(hub)
+    p1, p2 = _patients(hub)
+    _lockbox(hub, p1, withhold_classes=["clinical"], allow_members=[{"reference": "Practitioner/dr-amara"}])
+    _sale(hub, memo="hers", patient=p1, status="won", qty=5)
+    _sale(hub, memo="his", patient=p2, status="won", qty=5)
+    assert _board(hub, {1: [0]})[0] == ["hers", "his"]
+    assert _board(hub, {1: [0, 1]}, who="dr-liam")[0] == ["his"]  # a chip does not bring back what is withheld
+
+
+def test_the_chips_switched_on_are_in_the_address_and_each_chip_toggles_its_own(hub):
+    from nova.web.server import App
+    _quick_sales(hub)
+    app, amara = App(hub, dev=False), M(hub, "dr-amara")
+    v = viewmod.parse(QUICK, hub)
+
+    def page(query):
+        req = {"me": amara, "query": query, "path": "/views/sales-board"}
+        return req, app.view_widgets(req, amara, v)
+    req, html = page({})
+    chips = re.findall(r'<a class="chip( on)?" href="([^"]*)" aria-pressed="(\w+)" role="button">(\w+)</a>', html)
+    assert [(c[3], c[2]) for c in chips] == [("Won", "false"), ("Big", "false"), ("Web", "false")]
+    assert [c[1] for c in chips] == ["/views/sales-board?quick1=0", "/views/sales-board?quick1=1",
+                                     "/views/sales-board?quick1=2"]
+    assert html.index('class="filters quick"') < html.index("<div class='board'>")  # above the board
+    _, html = page({"quick1": "0,2", "other": "kept"})
+    chips = re.findall(r'<a class="chip( on)?" href="([^"]*)" aria-pressed="(\w+)" role="button">(\w+)</a>', html)
+    assert [(c[3], c[2]) for c in chips] == [("Won", "true"), ("Big", "false"), ("Web", "true")]
+    assert [c[1] for c in chips] == ["/views/sales-board?other=kept&amp;quick1=2",
+                                     "/views/sales-board?other=kept&amp;quick1=0%2C1%2C2",
+                                     "/views/sales-board?other=kept&amp;quick1=0"]
+    _, html = page({"quick1": "0"})
+    assert 'href="/views/sales-board"' in html  # switching the last chip off leaves a plain address
+    assert viewmod.quick_chosen({"quick1": "0,9,x", "quick2": "0"}, v) == {1: [0]}  # a place that is nobody's is ignored
+
+
+def test_a_view_says_what_is_wrong_with_a_quick_filter(hub):
+    _types(hub)
+    head = 'id = "x"\ntitle = "X"\n\n[[widget]]\nkind = "board"\ntype = "Sale"\ngroup_by = "status"\n'
+    cases = [
+        ('[[widget.quick]]\nwhere = "record.qty > 1"\n', "widget 1: quick filter 1: give it a label, the words on its chip"),
+        ('[[widget.quick]]\nlabel = "Big"\n', "widget 1: quick filter 1: give it a where, the condition it keeps as a "
+                                              "widget's own where reads"),
+        ('[[widget.quick]]\nlabel = "Big"\nwhere = "record.qty >"\n', "widget 1: quick filter 1: where: "),
+        ('[[widget.quick]]\nlabel = "Big"\nwhere = "record.size > 1"\n',
+         "widget 1: quick filter 1: where: Sale has no field 'size'"),
+        ('[[widget.quick]]\nlabel = "Big"\nwhere = "record.qty > 1"\n[[widget.quick]]\nlabel = " Big "\n'
+         'where = "record.qty > 2"\n',
+         "widget 1: quick filter 2: another quick filter is labelled 'Big'; each chip needs its own words"),
+        ('[[widget.quick]]\nlabel = "Big"\nwhere = "record.qty > 1"\nsort = "x"\n',
+         "widget 1: quick filter 1: a quick filter has no key 'sort' (its keys: label, where)"),
+        ('[[widget.quick]]\nlabel = "Mine"\nwhere = "of.name == record.memo"\n',
+         "widget 1: where: of is the record a view is of, and this view is of none"),
+        ("".join(f'[[widget.quick]]\nlabel = "L{i}"\nwhere = "record.qty > {i}"\n' for i in range(9)),
+         "widget 1: a board has at most 8 quick filters"),
+    ]
+    for tail, says in cases:
+        with pytest.raises(viewmod.DefinitionError) as exc:
+            viewmod.parse(head + tail, hub)
+        assert any(says in p for p in exc.value.problems), (tail, exc.value.problems)
+    table = 'id = "x"\ntitle = "X"\n\n[[widget]]\nkind = "table"\ntype = "Sale"\n'
+    with pytest.raises(viewmod.DefinitionError) as exc:
+        viewmod.parse(table + '[[widget.quick]]\nlabel = "Big"\nwhere = "record.qty > 1"\n', hub)
+    assert "widget 1: quick filters are for a board ([[widget.quick]] is the chips above it)" in exc.value.problems
+    assert viewmod.to_toml(viewmod.doc_of(QUICK)).count("[[widget]]") == 1
+    assert [q["label"] for q in viewmod.parse(viewmod.to_toml(viewmod.doc_of(QUICK)), hub).widgets[0]["quick"]] == [
+        "Won", "Big", "Web"]  # the editor writes them back

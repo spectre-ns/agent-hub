@@ -265,6 +265,68 @@ def test_a_scheduled_workflow_is_started_by_hand_only_on_a_record_its_where_pick
     assert hub.engine.start(jo, "recall", record=other)["record"] == other
 
 
+def test_a_workflow_started_by_hand_alone_is_offered_only_on_a_record_its_where_picks(hub):
+    """``trigger.where`` without a schedule: the workflow is for the records of its own type where it holds, offered on
+    no other record's page and refused there in words; a record that comes to fit it is offered it then."""
+    from nova.web.server import App
+    jo, rana = M(hub, "jo"), M(hub, "rana")
+    pats = hub.records.search("Patient", limit=None)
+    picked, other = (next(f"Patient/{p['id']}" for p in pats if p.get("gender") == g) for g in ("female", "male"))
+    src = ('id = "greet"\ntitle = "Greet"\nrecord = "Patient"\n[trigger]\nstarters = ["front-desk"]\n'
+           'where = "record.gender == \'female\'"\n'
+           '[start]\nto = "greeting"\n[[state]]\nid = "done"\n[[edge]]\nid = "greeted"\nfrom = "greeting"\nto = "done"\n'
+           '[[state]]\nid = "greeting"\n[[state.work]]\nid = "greet"\ntitle = "Greet"\nkind = "task"\nrole = "front-desk"\n'
+           '[[state.work.fields]]\nname = "met"\ntype = "boolean"\n')
+    hub.approve_workflow(rana, "greet", hub.propose_workflow(jo, src, "greetings")["version"])
+    app = App(hub, dev=False)
+    assert "/start/greet" in app.start_buttons(jo, "Patient", picked)
+    assert "/start/greet" not in app.start_buttons(jo, "Patient", other)
+    with pytest.raises(Invalid, match="Greet is not for this patient as it is now"):
+        hub.engine.start(jo, "greet", record=other)
+    assert hub.engine.start(jo, "greet", record=picked)["record"] == picked
+    hub.update_record(jo, other, {"gender": "female"})
+    assert "/start/greet" in app.start_buttons(jo, "Patient", other)
+    with pytest.raises(Invalid) as bad:  # a where with neither a schedule's for_each nor starters
+        hub.propose_workflow(jo, src.replace('starters = ["front-desk"]\n', ""), "no starters")
+    assert any(p.startswith("trigger.where:") for p in bad.value.problems)
+
+
+def test_a_workflow_that_ends_when_not_withdraws_an_unbegun_run_once_its_record_leaves_its_where(hub):
+    """``trigger.where`` on an event trigger: the workflow starts only for a record where it holds. With
+    ``ends_when_not``, a run nobody has begun is withdrawn (``run.stopped``, with why) when its record is saved so that
+    it no longer holds; one someone has claimed is left alone; a record that never met it gets no run."""
+    jo, rana = M(hub, "jo"), M(hub, "rana")
+    src = ('id = "greet-new"\ntitle = "Greet a new patient"\nrecord = "Patient"\n[trigger]\n'
+           'event = "record.created:Patient"\nwhere = "record.gender == \'female\'"\nends_when_not = true\n'
+           '[start]\nto = "greeting"\n[[state]]\nid = "done"\n[[edge]]\nid = "greeted"\nfrom = "greeting"\nto = "done"\n'
+           '[[state]]\nid = "greeting"\n[[state.work]]\nid = "greet"\ntitle = "Greet"\nkind = "task"\nrole = "front-desk"\n'
+           '[[state.work.fields]]\nname = "met"\ntype = "boolean"\n')
+    hub.approve_workflow(rana, "greet-new", hub.propose_workflow(jo, src, "greet new patients")["version"])
+    body = {"name": [{"given": ["Ada"], "family": "Lane"}], "birthDate": "1990-02-03"}
+    runs = lambda ref: [r for r in hub.engine.runs(record=ref) if r["workflow_id"] == "greet-new"]
+    miss = f"Patient/{hub.create_record(jo, 'Patient', {**body, 'gender': 'male'})['id']}"
+    assert runs(miss) == []  # its where does not hold: no run
+    first = f"Patient/{hub.create_record(jo, 'Patient', {**body, 'gender': 'female'})['id']}"
+    (run,) = runs(first)
+    assert run["status"] == "running"
+    hub.update_record(jo, first, {"birthDate": "1991-02-03"})  # still where it holds: left alone
+    assert hub.engine.run(run["id"])["status"] == "running"
+    hub.update_record(jo, first, {"gender": "male"})
+    assert hub.engine.run(run["id"])["status"] == "cancelled"
+    (stop,) = hub.db.events.find({"action": "run.stopped", "run_id": run["id"]})
+    assert stop["data"]["reason"] == "withdrawn: the record no longer meets its start condition"
+    second = f"Patient/{hub.create_record(jo, 'Patient', {**body, 'gender': 'female'})['id']}"
+    (run2,) = runs(second)
+    hub.engine.claim(jo, item_for(hub, run2, "greet"))  # someone has taken it up
+    hub.update_record(jo, second, {"gender": "male"})
+    assert hub.engine.run(run2["id"])["status"] == "running"
+    for bad in (src.replace('ends_when_not = true', 'ends_when_not = "yes"'),
+                src.replace('where = "record.gender == \'female\'"\n', "")):
+        with pytest.raises(Invalid) as e:
+            hub.propose_workflow(jo, bad, "wrong")
+        assert any(p.startswith("trigger.ends_when_not:") for p in e.value.problems)
+
+
 def test_agent_impact_is_shown_to_the_approver(hub):
     src = hub.workflow("prescription-renewal")[1]["source"]
     src = src.replace('signer = "person"', 'signer = "any"\nagent_criteria = "prepare.due_for_visit == false"\n'
@@ -2032,6 +2094,25 @@ def test_the_core_knows_no_profession(hub):
     assert hub.of_base("Booking") == ["Encounter"] and all(b["start"] for b in bookings(hub))
 
 
+def test_a_skill_can_say_the_practice_s_rules_for_its_agents_are_not_about_its_work():
+    """``practice_rules = false``: its agent is not told the practice's ``agent_rules`` (a trade's words), so they do not
+    come out in notes about work that has no trade."""
+    from nova import models
+    from nova.pack import parse_skill
+    from nova.workflows import DefinitionError
+    body = 'id = "s"\ninstructions = "Do it."\n'
+    assert parse_skill(body).practice_rules is True and parse_skill(body + "practice_rules = false").practice_rules is False
+    with pytest.raises(DefinitionError) as e:
+        parse_skill(body + 'practice_rules = "no"')
+    assert e.value.problems == ["practice_rules: true or false"]
+    step = {"title": "T", "kind": "task", "risk": "low", "role": "r", "fields": []}
+    ctx = {"step": step, "run": {"title": "R"}, "schema": {}, "context": {}, "fields": []}
+    rule = "Never give advice."
+    assert rule in models.build_prompt({"name": "A"}, {**ctx, "skill": {"instructions": "x"}}, "P", [rule])[0]
+    assert rule not in models.build_prompt({"name": "A"}, {**ctx, "skill": {"instructions": "x", "practice_rules": False}},
+                                           "P", [rule])[0]
+
+
 def test_a_changed_practice_pack_waits_for_two_policy_owners(tmp_path, monkeypatch):
     """The practice pack's code and settings are under the same two-person rule as a module's."""
     import shutil
@@ -2768,7 +2849,7 @@ def test_a_custom_overlay_is_its_base_with_its_own_modules_and_changes(tmp_path,
     gp = packmod.load("general-practice", run_modules=False)
     hv = packmod.load("harbourview", run_modules=False)
     assert [m.id for m in gp.modules] == [] and [m.id for m in hv.modules] == ["dms", "qms", "wiki", "wiki-sop",
-                                                                         "inventory"]
+                                                                         "inventory", "projects"]
     assert hv.id == gp.id == "general-practice" and hv.version == gp.version and hv.subject_type == "Patient"
     assert set(gp.type_sources) <= set(hv.type_sources) and set(gp.workflow_sources) <= set(hv.workflow_sources)
 
@@ -6024,6 +6105,73 @@ def test_a_resting_wait_is_rechecked_only_by_its_own_record_is_not_open_work_and
     assert all(hub.engine.run(r["id"])["status"] == "cancelled" for r in runs)
 
 
+def _late_clinician_item(hub):
+    """A nurse's question left past its due time, and the notices the clock sent about it."""
+    from datetime import datetime, timezone
+    run = hub.engine.start(M(hub, "jo"), "patient-question", record=_patient(hub),
+                           inputs={"question": "My knee hurts"})
+    iid = item_for(hub, run, "clinician")
+    hub.db.items.set(iid, {"due_at": "2000-01-01T01:00:00Z", "created_at": "2000-01-01T00:00:00Z"})
+    assert iid in hub.engine.tick(datetime.now(timezone.utc))["overdue"]
+    return run, iid
+
+
+def _open_overdue_notices(hub, run):
+    return hub.db.items.find({"kind": "notice", "run_id": run["id"], "title": {"$regex": "^(Overdue|Still)"},
+                              "status": {"$in": ["open", "claimed"]}})
+
+
+def test_an_overdue_notice_is_closed_once_the_work_it_is_about_is_done_by_whoever_does_it(hub):
+    """Rule: telling someone work is overdue is not left standing once that work is done, by anyone (the person who
+    held it, or one who took it over): the notices about it are done, each closing on the track, and nobody's inbox
+    offers them any more."""
+    run, iid = _late_clinician_item(hub)
+    notes = _open_overdue_notices(hub, run)
+    assert notes and all("You may take it over" in n["title"] for n in notes)
+    told = [m for m in ("rana", "dr-amara", "dr-liam") if any(
+        n["id"] in [i["id"] for i in hub.engine.inbox(M(hub, m))] for n in notes)]
+    assert told
+    hub.engine.complete(M(hub, "noor"), iid, {"answer": "Rest it, and come in Tuesday."})
+    assert not _open_overdue_notices(hub, run)
+    for m in told:
+        assert not [i for i in hub.engine.inbox(M(hub, m)) if i["id"] in [n["id"] for n in notes]]
+    closed = hub.track.trusted({"action": "notice.closed"}, limit=None)
+    assert {f"item:{n['id']}" for n in notes} <= {e["subject"] for e in closed}
+    assert hub.track.verify()["ok"]
+
+
+def test_an_overdue_notice_goes_when_someone_who_took_the_work_over_does_it(hub):
+    from nova.hub import member_ref
+    hub.authz.write([("role:nurse", "assignee", member_ref("dr-amara"))])
+    run, iid = _late_clinician_item(hub)
+    note = next(n for n in _open_overdue_notices(hub, run) if hub.engine.escalated_item(M(hub, "dr-amara"), n))
+    hub.engine.take_over_from_notice(M(hub, "dr-amara"), note["id"], "I have it")
+    assert hub.engine.item(note["id"])["status"] == "done"          # acknowledged by the one who took it over
+    others = _open_overdue_notices(hub, run)                        # the rest wait: it is still not done
+    assert others
+    hub.engine.complete(M(hub, "dr-amara"), iid, {"answer": "Rest it."})
+    assert not _open_overdue_notices(hub, run)
+
+
+def test_an_overdue_notice_goes_when_the_run_it_is_about_is_cancelled(hub):
+    run, iid = _late_clinician_item(hub)
+    assert _open_overdue_notices(hub, run)
+    hub.engine.cancel(M(hub, "rana"), run["id"], "asked twice")
+    assert hub.engine.item(iid)["status"] == "cancelled"
+    assert not _open_overdue_notices(hub, run)
+
+
+def test_the_clock_closes_an_overdue_notice_whose_work_ended_by_another_way(hub):
+    """Work that ends without being finished (changed in the database by an operator, say) leaves its notices
+    standing; the next tick closes them rather than leave a "take it over" for work that is not there."""
+    from datetime import datetime, timezone
+    run, iid = _late_clinician_item(hub)
+    assert _open_overdue_notices(hub, run)
+    hub.db.items.set(iid, {"status": "cancelled"})
+    hub.engine.tick(datetime.now(timezone.utc))
+    assert not _open_overdue_notices(hub, run)
+
+
 def test_unclaimed_overdue_work_reaches_its_escalate_to_role_even_someone_who_also_holds_the_step_s_role(hub):
     """Rule: an item no one claimed, past its due time, goes to the step's ``escalate_to`` role: no one is "late" on
     work they never took, so a holder of that role who also holds the step's own role is told all the same (the
@@ -6552,7 +6700,9 @@ def test_every_shipped_type_fits_its_workflow_and_lists_only_values_a_record_can
             continue
         wf_id = (rt.workflow or {}).get("id")
         own = beside.get(wf_id) or flows.get(wf_id)
-        assert not rt.workflow or (own is not None and own.record == tid), f"{tid} names a workflow that is not its own"
+        # its own: about the type, or about an abstract type above it (a workflow walks the types under it)
+        assert not rt.workflow or (own is not None and own.record in (tid, *rt.ancestors)), \
+            f"{tid} names a workflow that is not its own"
         reached = {lc["initial"], *lc["starts"], *lc["abandoned"].values(), *(t["to"] for t in lc["transition"]),
                    *(g["moves_to"] for g in rt.signatures if g.get("moves_to"))}
         if own is not None:
@@ -7729,8 +7879,8 @@ def test_a_wait_another_records_work_ends_names_that_work(stock, monkeypatch):
     app = App(hub, dev=False)
     block = html.unescape(app._activity_html(rana, po, "/x"))
     assert "After “Everything came in”" in block and "After “Placed”" not in block and "Moved on by itself" in block
-    assert (f"“Receive what was ordered” was over when it was changed by the work on "
-            f'<a href="{app.record_href(gr)}">') in block
+    assert re.search(r"“Receive what was ordered” was over when it was changed by the work on "  # named by key, then title
+                     rf'<span class="key">[A-Z]+-\d+</span> <a href="{re.escape(app.record_href(gr))}">Receipt of ', block), block
     monkeypatch.setattr(hub, "may_read", lambda viewer, rtype: rtype != "GoodsReceipt")  # one kept from receipts
     assert hub.record_activity(rana, po)[-1]["set_off"]["via"] is None
 
@@ -9333,10 +9483,10 @@ def test_what_a_member_may_not_do_is_each_move_once_with_the_reason_that_keeps_t
     assert set(out) == {"Release", "Reject", "In production"}
     assert all("you built it: whoever built it does not also do this" in out[a] for a in ("Release", "Reject"))
     assert out["In production"] == "only its workflow moves it to in production, if its work is cancelled"
-    # a design project whose inputs are not all approved: the check that refuses it, before anyone tries
+    # a design project whose inputs are not all approved: the check that refuses it, before anyone tries, as its dialog says it
     dp = _first(hub, "DesignProject", status="inputs")
-    assert ("Submit the inputs for review", "to move a design project to design inputs review: every requirement "
-            "of this project is approved before its inputs are reviewed") in may_not("june", dp)
+    assert ("Submit the inputs for review", "Can't define the design inputs: every requirement "
+            "of this project is approved before its inputs are reviewed.") in may_not("june", dp)
     # the type's move there and its workflow's edge ("Submit for review") are one move: said once
     assert [m["label"] for m in hub.transition_screen(hub.member("june"), dp)["may_not"]
             if m["to"] == "inputs-review"] == ["Submit the inputs for review"]
@@ -10192,12 +10342,145 @@ def test_a_task_with_one_way_on_says_what_follows_it_and_asks_who_does_that(hub)
     page = page.decode()
     assert code == 200 and "What follows" in page and "<li>Note its value</li>" in page and "Rush it" not in page
     assert "Who does “Check it”" in page and 'name="assign:one-way/check"' in page and "See it at once" not in page
+    # the button says the edge's own name (its label, else its id as words), not a bare Done that reads as finished
+    assert '<button class="primary">Gathered</button>' in page and "Done" not in page.split("<form", 1)[1]
+    assert ">Gathered…</a>" in App(hub, dev=False).handle("GET", f"/items/{iid}", {"authorization": f"Bearer {tok}"},
+                                                         b"")[2].decode()
     with pytest.raises(Invalid, match="choose who does “Check it”"):
         hub.engine.complete(noor, iid, {"value": "1200"}, assign={}, assign_required=True)
     hub.engine.complete(noor, iid, {"value": "1200"}, assign={"one-way/check": "dr-liam"}, assign_required=True)
     run = hub.engine.run(run["id"])
     assert run["at"] == "review" and run["ctx"]["valued"] == {"noted": True} and run["steps"]["rush"]["state"] == "skipped"
     assert hub.engine.item(item_for(hub, run, "check"))["assignee"] == "dr-liam"
+
+
+PICK_BILLER = '''id = "pick-biller"
+title = "Pick a biller"
+record = "Patient"
+[trigger]
+starters = ["front-desk"]
+[start]
+to = "choose"
+[[state]]
+id = "choose"
+[[state.work]]
+id = "pick"
+kind = "task"
+title = "Pick who bills it"
+role = "front-desk"
+[[state.work.fields]]
+name = "biller"
+label = "Who bills it"
+type = "member"
+roles = ["billing"]
+AGENTS
+required = true
+[[edge]]
+id = "picked"
+from = "choose"
+to = "bill"
+[[state]]
+id = "bill"
+[[state.work]]
+id = "send"
+kind = "task"
+title = "Send the claim"
+role = "billing"
+skill = "claim-submit"
+PEOPLE
+assign_to = "{{pick.biller}}"
+[[state.work.fields]]
+name = "sent"
+type = "boolean"
+[[edge]]
+id = "sent"
+from = "bill"
+to = "paid"
+[[state]]
+id = "paid"
+'''
+
+
+def _biller_dialog(hub, flow: str, wid: str) -> tuple[str, str, dict]:
+    """The dialog that asks who bills it, as the member who picks sees it: (its page, the item, the run)."""
+    from nova.web.server import App
+    jo, rana = M(hub, "jo"), M(hub, "rana")
+    hub.approve_workflow(rana, wid, hub.propose_workflow(jo, flow, wid)["version"])
+    pat = "Patient/" + hub.records.search("Patient", limit=1)[0]["id"]
+    run = hub.engine.run(hub.engine.start(jo, wid, record=pat)["id"])
+    iid = item_for(hub, run, "pick")
+    tok = hub.issue_token(jo, "jo", "test")
+    code, _, page = App(hub, dev=False).handle("GET", f"/items/{iid}/answer", {"authorization": f"Bearer {tok}"}, b"")
+    assert code == 200
+    return page.decode(), iid, run
+
+
+def test_a_member_answer_field_with_agents_offers_the_agents_that_could_take_the_work_it_names(hub):
+    """Rule: a step's answer field of type ``member`` keeps ``agents = true`` (``fields.normalize``): its picker in the
+    answer dialog offers the active agents who hold its ``roles`` beside the people, limited, where a later step's
+    ``assign_to`` reads the field, to the agents that could take that work (``Engine.answer_agents``: their role,
+    risk, skill and an active sponsor, as ``Engine._agent_fits``). Picked, the agent is given the work."""
+    from nova import fields as fieldmod
+    assert fieldmod.normalize({"name": "biller", "type": "member", "agents": True})["agents"] is True
+    page, iid, run = _biller_dialog(hub, PICK_BILLER.replace("AGENTS", "agents = true").replace("PEOPLE\n", ""),
+                                    "pick-biller")
+    assert "Sam Comeau" in page and "Billing agent" in page  # the people who bill, and the agent that could
+    assert "Scribe agent" not in page and "Intake agent" not in page  # holding no billing role
+    jo = M(hub, "jo")
+    hub.engine.complete(jo, iid, {"biller": "billing-agent"})
+    run = hub.engine.run(run["id"])
+    assert run["at"] == "bill" and hub.engine.item(item_for(hub, run, "send"))["assignee"] == "billing-agent"
+    # an agent without the skill that work needs is not offered: no agent could take it
+    row = hub.db.members.get("billing-agent")
+    hub.db.members.set("billing-agent", {"profile": {**row["profile"], "skills": ["visit-coding"]}})
+    pat = "Patient/" + hub.records.search("Patient", limit=2)[1]["id"]
+    again = hub.engine.run(hub.engine.start(jo, "pick-biller", record=pat)["id"])
+    from nova.web.server import App
+    tok = hub.issue_token(jo, "jo", "test")
+    _, _, page = App(hub, dev=False).handle("GET", f"/items/{item_for(hub, again, 'pick')}/answer",
+                                            {"authorization": f"Bearer {tok}"}, b"")
+    assert "Sam Comeau" in page.decode() and "Billing agent" not in page.decode()
+
+
+def test_the_same_dialog_without_agents_offers_no_agent(hub):
+    """Rule: a member answer field that does not say ``agents = true`` lists people only."""
+    page, _, _ = _biller_dialog(hub, PICK_BILLER.replace("AGENTS\n", "").replace("PEOPLE\n", ""), "pick-biller")
+    assert "Sam Comeau" in page and "Billing agent" not in page
+
+
+def test_an_answer_naming_an_agent_in_a_member_field_without_agents_is_refused_in_words(hub):
+    """Rule: the engine agrees with the dialog: a step's member answer field that does not say ``agents = true``
+    names a person, so an answer that names an agent (holding the role or not) is refused, in words
+    (``Engine._pick_problems``), however it came; with ``agents = true`` the same answer is taken."""
+    from nova import fields as fieldmod
+    page, iid, run = _biller_dialog(hub, PICK_BILLER.replace("AGENTS\n", "").replace("PEOPLE\n", ""), "pick-biller")
+    assert "Billing agent" not in page  # the dialog offers none
+    jo = M(hub, "jo")
+    with pytest.raises(Invalid) as exc:
+        hub.engine.complete(jo, iid, {"biller": "billing-agent"})
+    assert exc.value.problems == ["Who bills it is for a person: Billing agent is an agent"], exc.value.problems
+    assert hub.engine.run(run["id"])["at"] == "choose"  # nothing was done
+    hub.engine.complete(jo, iid, {"biller": "sam"})  # a person who bills is taken
+    assert hub.engine.run(run["id"])["at"] == "bill"
+    plain = [fieldmod.normalize({"name": "biller", "label": "Who bills it", "type": "member"})]
+    assert hub.engine._pick_problems(plain, {"biller": "member:billing-agent"}) == [
+        "Who bills it is for a person: Billing agent is an agent"]
+    assert hub.engine._pick_problems([{**plain[0], "agents": True}], {"biller": "billing-agent"}) == []
+
+
+def test_a_member_answer_field_with_agents_offers_none_for_work_that_is_for_people_only(hub):
+    """Rule: where the step that reads the field is ``persons_only`` (or a decision a person signs), no agent is
+    offered however the field is written."""
+    page, _, _ = _biller_dialog(hub, PICK_BILLER.replace("AGENTS", "agents = true").replace(
+        "PEOPLE", "persons_only = true"), "pick-biller")
+    assert "Sam Comeau" in page and "Billing agent" not in page
+
+
+def test_agents_is_for_a_member_field_only():
+    from nova import fields as fieldmod
+    assert fieldmod.check_spec({"name": "note", "type": "text", "agents": True}) == [
+        "field 'note': agents = true is for a member field (an agent may be chosen for it, not only a person)"]
+    assert fieldmod.check_spec({"name": "who", "type": "member", "agents": True}) == []
 
 
 # A workflow about a job that is not the one its type names: sending the sheet ends at a stop of its own run's (the
@@ -10879,6 +11162,119 @@ def test_a_task_with_no_role_is_its_one_persons_own_work_and_nobody_else_does_it
     assert item["assignee"] is None and not item["role"]   # an agent named: nobody is given it
     assert not hub.engine.eligibility(M(hub, "scribe-agent"), item)[0] and not hub.engine.eligibility(noor, item)[0]
     assert hub.db.events.find_one({"action": "item.unstaffed", "subject": f"item:{item['id']}"})   # and it is raised
+
+
+# ---------------------------------------------------- a step with a role and assign_to: a named agent takes the work
+NAMED_WORK = """id = "named-sort"
+title = "Sort what comes in"
+record = "Patient"
+[trigger]
+starters = ["front-desk"]
+[[input]]
+name = "who"
+required = true
+[start]
+to = "asked"
+[[state]]
+id = "asked"
+[[state.work]]
+id = "sort"
+title = "Sort it"
+kind = "task"
+role = "clinical-assistant"
+skill = "lab-triage"
+assign_to = "{{input.who}}"
+context = ["input"]
+[[edge]]
+id = "sorted"
+from = "asked"
+to = "sorted"
+[[state]]
+id = "sorted"
+"""
+
+
+def _named(hub, who, source=NAMED_WORK):
+    """The run of ``source`` (made and approved the first time) started to give its first step to ``who`` by
+    ``assign_to``, and that step's item."""
+    wid = source.split('"')[1]
+    if not hub.db.workflows.find_one({"id": wid}):
+        w = hub.propose_workflow(M(hub, "jo"), source, "named work")
+        hub.approve_workflow(M(hub, "rana"), wid, w["version"])
+    run = hub.engine.start(M(hub, "jo"), wid, record=_patient(hub), inputs={"who": who})
+    return run, hub.engine.item(item_for(hub, hub.engine.run(run["id"]), "sort"))
+
+
+def test_an_agent_named_by_assign_to_takes_the_work_when_it_holds_the_role(hub):
+    """Rule: ``assign_to`` may name an agent, not only a person (``Engine._route``, ``Engine.agents_could``): the work
+    goes to the agent named when it holds the step's role and could take the work (its risk, its skill, an active
+    sponsor); the agent's runner finds it in its inbox and does it, and no other member takes it in its place."""
+    from nova.workflows import parse
+    agent = M(hub, "clinical-admin-agent")
+    run, item = _named(hub, "clinical-admin-agent")
+    assert item["assignee"] == "clinical-admin-agent" and item["role"] == "clinical-assistant"
+    assert not item["persons_only"] and hub.engine.eligibility(agent, item) == (True, "")
+    assert [i["id"] for i in hub.engine.inbox(agent) if i["run_id"] == run["id"]] == [item["id"]]
+    for other in ("intake-agent", "noor", "jo"):
+        assert hub.engine.eligibility(M(hub, other), item) == (False, "it is assigned to someone else")
+    assert hub.engine.agents_could(parse(NAMED_WORK).step("sort"))   # and the work's pages say agents may do it
+    AgentRunner(LocalClient(hub, "clinical-admin-agent"), hub.models, quiet).work_once()
+    done = hub.engine.run(run["id"])
+    assert done["steps"]["sort"]["by"] == "clinical-admin-agent" and done["status"] == "completed"
+    assert done["ctx"]["sort"]["category"] in ("normal", "abnormal", "critical")
+
+
+def test_an_agent_named_by_assign_to_that_could_not_do_the_work_is_refused_in_words(hub):
+    """Rule: an agent named by ``assign_to`` that does not hold the step's role, or holds it but has not the skill, is
+    not given the work: it waits for the role, as work with no one named does, and the agent is told what it lacks."""
+    from nova.workflows import parse
+    run, item = _named(hub, "scribe-agent")
+    assert item["assignee"] is None and item["role"] == "clinical-assistant"
+    assert hub.engine.eligibility(M(hub, "scribe-agent"), item) == (False, "it needs the clinical assistant role")
+    with pytest.raises((Denied, Invalid), match="needs the clinical assistant role"):
+        hub.engine.claim(M(hub, "scribe-agent"), item["id"])
+    assert hub.engine.eligibility(M(hub, "clinical-admin-agent"), item)[0]   # the role's own agent still may
+    agent = M(hub, "clinical-admin-agent")
+    hub.db.members.set(agent["id"], {"profile": {**agent["profile"], "skills": ["renewal-prep"]}})
+    _, item = _named(hub, "clinical-admin-agent")
+    assert item["assignee"] is None
+    assert hub.engine.eligibility(M(hub, "clinical-admin-agent"), item) == (
+        False, "lab-triage is not one of Clinical admin agent's skills")
+    assert hub.engine.agents_could(parse(NAMED_WORK).step("sort")) is False
+
+
+def test_a_persons_only_step_refuses_the_agent_assign_to_names(hub):
+    """Rule: a step for people only (``persons_only``) is not given to an agent ``assign_to`` names, nor is a decision
+    a person signs: it waits for the people who hold its role, and the agent is told it is for people."""
+    from nova.workflows import parse
+    only = NAMED_WORK.replace('id = "named-sort"', 'id = "named-people"').replace(
+        'context = ["input"]', 'context = ["input"]\npersons_only = true')
+    assert not hub.engine.agents_could(parse(only).step("sort"))
+    run, item = _named(hub, "clinical-admin-agent", only)
+    assert item["assignee"] is None and item["persons_only"]
+    assert hub.engine.eligibility(M(hub, "clinical-admin-agent"), item) == (False, "this item is for people")
+    assert not [i for i in hub.engine.inbox(M(hub, "clinical-admin-agent")) if i["run_id"] == run["id"]]
+    assert hub.db.events.find_one({"action": "item.unstaffed", "subject": f"item:{item['id']}"})  # raised: no person
+    signed = NAMED_WORK.replace('id = "named-sort"', 'id = "named-signed"').replace(
+        'kind = "task"\nrole', 'kind = "gate"\nsigner = "person"\nmeaning = "I sorted it"\nrole').replace(
+        'skill = "lab-triage"\n', "").replace('[[state]]\nid = "sorted"', '[[edge]]\nid = "back"\nfrom = "asked"\nto = "asked"\n'
+                                              '[[state]]\nid = "sorted"')
+    assert not hub.engine.agents_could(parse(signed).step("sort"))
+    run, item = _named(hub, "clinical-admin-agent", signed)
+    assert item["assignee"] is None
+    assert hub.engine.eligibility(M(hub, "clinical-admin-agent"), item)[1] == "only a person may sign this"
+
+
+def test_a_person_named_by_assign_to_still_has_the_work(hub):
+    """Rule: ``assign_to`` naming a person who holds the role gives them the work, as before: others who hold the
+    role do not take it in their place."""
+    src = NAMED_WORK.replace('id = "named-sort"', 'id = "named-person"').replace(
+        'role = "clinical-assistant"', 'role = "physician"')
+    run, item = _named(hub, "dr-amara", src)
+    assert item["assignee"] == "dr-amara" and item["role"] == "physician"
+    assert hub.engine.eligibility(M(hub, "dr-amara"), item)[0]
+    assert hub.engine.eligibility(M(hub, "dr-liam"), item) == (False, "it is assigned to someone else")
+    assert not hub.engine.agents_could(__import__('nova.workflows', fromlist=['parse']).parse(src).step('sort'))
 
 
 # ------------------------------------------- a record's signature heard by a workflow, and a move made by that signature
@@ -12472,7 +12868,9 @@ def test_a_type_whose_check_only_a_workflow_meets_is_offered_to_nobody_by_hand(h
     and does not hold without them refuses every record made by hand, so only a workflow makes one
     (``schema.made_only_by_workflow``). Nothing offers anyone New for it (``Hub.may_create``): not its list's Create,
     not New on the page of the record it names, not Create's pick nor MCP's create tool; its create form says who makes
-    one instead of showing an empty form. A check that reads a field a person gives leaves New offered."""
+    one instead of showing an empty form. A check that reads a field a person gives leaves New offered (on the list, in Create's pick, in MCP; New under
+    "Linked here" on the page of the record it names is offered only through a reference field a person writes, which
+    Handout's workflow-written ``patient`` is not)."""
     from nova import mcp
     from nova.web.server import App
     src = '''id = "Handout"
@@ -12513,7 +12911,9 @@ message = "a handout names who it is for: the intake workflow makes it"
     assert hub.may_create(amara, "Handout")
     assert 'href="/records/Handout/new"' in app.page_records({"me": amara, "query": {}, "path": "/records/Handout"},
                                                              "Handout")
-    assert "New handout" in app.page_record({"me": amara, "query": {}, "path": f"/records/{pref}"}, "Patient", pat["id"])
+    # the Patient page offers New under "Linked here" only through a field a person writes (Handout's patient is the
+    # workflow's), so it stays without one: a New link pre-fills that field and a person could not write it
+    assert "New handout" not in app.page_record({"me": amara, "query": {}, "path": f"/records/{pref}"}, "Patient", pat["id"])
     assert "Create a handout" in app.page_record_new({"me": amara, "query": {}, "path": "/records/Handout/new"},
                                                      "Handout")
     assert "create_handout" in {t["name"] for sv in mcp.servers(hub) if not sv.get("unavailable")
@@ -12773,8 +13173,7 @@ def test_a_task_that_would_make_a_refused_move_is_not_finished(hub):
     hub.move_record(amara, ref, "doing")
     with pytest.raises(Invalid, match="to move a job to done: a job takes at most 8 hours"):
         hub.move_record(amara, ref, "done", {"outcome": "Fixed", "hours": 12})
-    with pytest.raises(Invalid, match=re.escape("Do the work is not done yet: to move a job to done: a job takes at "
-                                                "most 8 hours")):
+    with pytest.raises(Invalid, match=re.escape("Can't do the work: a job takes at most 8 hours.")):
         hub.engine.complete(amara, run["item"], {"outcome": "Fixed", "hours": 12})
     assert hub.engine.run(run["id"])["steps"]["work"]["state"] == "active"
     assert hub.records.read(*ref.split("/"))["status"] == "doing"
@@ -12798,8 +13197,7 @@ def test_a_task_whose_move_requires_a_field_left_empty_is_not_finished(hub):
     ref, run = _job(hub)
     hub.move_record(amara, ref, "doing")
     for answer in ({"hours": 3}, {"outcome": "   ", "hours": 3}):  # spaces say nothing
-        with pytest.raises(Invalid, match=re.escape("Do the work is not done yet: to move a job to done, fill in "
-                                                    "Outcome")):
+        with pytest.raises(Invalid, match=re.escape("Can't do the work: fill in Outcome.")):
             hub.engine.complete(amara, run["item"], answer)
     after = hub.engine.run(run["id"])
     assert after["status"] == "running" and after["steps"]["work"]["state"] == "active"
@@ -12823,7 +13221,7 @@ def test_a_step_whose_answer_its_record_would_refuse_is_not_finished(hub):
     ref, run = _job(hub)
     hub.move_record(amara, ref, "doing")
     assert hub.record_type("Job").field("hours")["min"] == 0
-    with pytest.raises(Invalid, match=re.escape("Do the work is not done yet: Job: Hours worked is below 0")):
+    with pytest.raises(Invalid, match=re.escape("Can't do the work: Job: Hours worked is below 0.")):
         hub.engine.complete(amara, run["item"], {"outcome": "Fixed", "hours": -2})
     assert hub.engine.run(run["id"])["steps"]["work"]["state"] == "active"
     assert hub.records.read(*ref.split("/"))["status"] == "doing"
@@ -13294,6 +13692,35 @@ def test_a_type_inherits_everything_and_only_adds_or_narrows(hub):
     last = resident.screen("create")[-1]
     assert (last["label"], last["fields"]) == ("Resident", ["farm"])
     assert hub.record_type("Patient").screen("create") == resident.screen("create")[:-1]
+
+
+def test_any_record_of_a_family_may_sit_under_any_other_and_none_under_itself_or_below_it(hub):
+    """Under one abstract type whose parent field targets the whole family, every type under it may sit under any other
+    (an Oak under an Oak, a Leaf under a Twig, to any depth), and a write that would put a record under itself or under
+    anything below it, across the types, is refused in words (``Hub._check_record``)."""
+    top = ('id = "Growth"\nabstract = true\ndata_class = "clinical"\ntitle = "{name}"\nparent = "up"\n'
+           '[[field]]\nname = "name"\nrequired = true\n[[field]]\nname = "up"\ntype = "reference"\n'
+           'target = ["Growth"]\nrel = "up"\n')
+    _in_force(hub, top)
+    for tid in ("Branch", "Leaf", "Twig"):
+        _in_force(hub, f'id = "{tid}"\nextends = "Growth"\n')
+    assert set(hub.tree_types("Leaf")) == {"Branch", "Leaf", "Twig"}
+    amara = M(hub, "dr-amara")
+    ref = lambda r: f"{r['resourceType']}/{r['id']}"  # noqa: E731
+    top1 = hub.create_record(amara, "Branch", {"name": "A"})
+    mid = hub.create_record(amara, "Leaf", {"name": "B", "up": {"reference": ref(top1)}})
+    low = hub.create_record(amara, "Twig", {"name": "C", "up": {"reference": ref(mid)}})
+    last = hub.create_record(amara, "Branch", {"name": "D", "up": {"reference": ref(low)}})  # a Branch under a Twig
+    assert [(d, r["name"]) for d, r in hub.tree(amara, "Leaf")] == [(0, "A"), (1, "B"), (2, "C"), (3, "D")]
+    assert [a["name"] for a in hub.ancestors(amara, ref(last))] == ["A", "B", "C"]
+    for who, under in ((top1, top1), (top1, last), (top1, mid), (mid, low)):  # itself, or anything below it
+        with pytest.raises(Invalid) as e:
+            hub.update_record(amara, ref(who), {"up": {"reference": ref(under)}})
+        assert [p for p in e.value.problems if "cannot sit under itself" in p] == [
+            f"{who['resourceType']}: it cannot sit under itself or under anything below it"], e.value.problems
+    assert hub.records.read("Branch", top1["id"]).get("up") is None  # nothing was written
+    hub.update_record(amara, ref(low), {"up": {"reference": ref(top1)}})  # a move that makes no loop is taken
+    assert [(d, r["name"]) for d, r in hub.tree(amara, "Leaf")] == [(0, "A"), (1, "B"), (1, "C"), (2, "D")]
 
 
 def test_a_subtype_never_changes_what_is_its_parent_s(hub):
@@ -14950,3 +15377,1020 @@ def test_a_message_goes_to_the_address_a_field_in_a_list_holds(hub):
         {"system": "phone", "value": "+1 902 555 0111"}]})
     with pytest.raises(ValueError, match="Cove Trust has no email address on record"):
         hub.message_address(f"Lender/{none['id']}", "email")
+
+
+# ------------------------------------------------------------------ a key and a workflow chosen by a scope record
+# One test fixture for both, not a module: a scope type (a client) with a code that starts its engagements' keys
+# (``key = { from = "client.code" }``) and a choice field that lists the workflows they may follow
+# (``workflow = { id, from = "client.workflow" }``), and the abstract engagement type under which audits and reviews sit.
+CLIENT = """id = "Client"
+label = "Client"
+data_class = "clinical"
+title = "{name}"
+[[field]]
+name = "name"
+required = true
+[[field]]
+name = "code"
+label = "Code"
+required = true
+key_code = true
+[[field]]
+name = "workflow"
+type = "choice"
+choices = {choices}
+"""
+ENGAGEMENT = """id = "Engagement"
+label = "Engagement"
+abstract = true
+data_class = "clinical"
+key = { from = "client.code" }
+title = "{title}"
+{top}
+[[field]]
+name = "title"
+required = true
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = "Client"
+required = true
+[[field]]
+name = "notes"
+type = "markdown"
+[[field]]
+name = "status"
+type = "choice"
+choices = ["todo", "doing", "review", "done"]
+[lifecycle]
+field = "status"
+initial = "todo"
+final = ["done"]
+abandoned = { "todo" = "todo", "doing" = "doing", "review" = "review" }
+"""
+AUDIT = """id = "Audit"
+extends = "Engagement"
+label = "Audit"
+"""
+REVIEW = 'id = "Review"\nextends = "Engagement"\nlabel = "Review"\n'
+ENGAGEMENT_SIMPLE = """id = "engagement-simple"
+title = "Simple engagement"
+record = "Engagement"
+[trigger]
+starters = ["physician"]
+[start]
+to = "todo"
+
+[[state]]
+id = "todo"
+label = "To do"
+tone = "waiting"
+[[state.work]]
+id = "begin"
+title = "Begin the work"
+kind = "task"
+role = "physician"
+[[state.work.fields]]
+name = "note"
+type = "text"
+[[edge]]
+id = "started"
+from = "todo"
+to = "doing"
+
+[[state]]
+id = "doing"
+label = "Doing"
+tone = "active"
+[[state.work]]
+id = "finish"
+title = "Finish the work"
+kind = "task"
+role = "physician"
+[[state.work.fields]]
+name = "note"
+type = "text"
+[[edge]]
+id = "finished"
+from = "doing"
+to = "done"
+
+[[state]]
+id = "done"
+label = "Done"
+tone = "done"
+"""
+ENGAGEMENT_REVIEW = ENGAGEMENT_SIMPLE.replace('id = "engagement-simple"\ntitle = "Simple engagement"',
+                                              'id = "engagement-review"\ntitle = "Reviewed engagement"').replace(
+    '''[[edge]]
+id = "finished"
+from = "doing"
+to = "done"
+''', '''[[edge]]
+id = "submitted"
+from = "doing"
+to = "review"
+
+[[state]]
+id = "review"
+label = "In review"
+tone = "attention"
+[[state.work]]
+id = "check"
+title = "Review the work"
+kind = "task"
+role = "physician"
+[[state.work.fields]]
+name = "note"
+type = "text"
+[[edge]]
+id = "approved"
+from = "review"
+to = "done"
+''')
+CLIENT_BOTH = '["engagement-simple", "engagement-review"]'
+FROM_CLIENT = 'workflow = { id = "engagement-simple", from = "client.workflow" }'
+CLIENT_CODED = CLIENT.replace("{choices}", CLIENT_BOTH)  # a client that lists its workflows, with none in force yet
+ENGAGEMENT_PLAIN = ENGAGEMENT.replace("{top}", "")  # keyed from its client, its workflow no client's choice
+
+
+def _keyed(hub):
+    """Clients coded WEB and OPS, and the engagement types keyed from their client's code."""
+    for src in (CLIENT_CODED, ENGAGEMENT_PLAIN, AUDIT, REVIEW):
+        _in_force(hub, src)
+    amara = M(hub, "dr-amara")
+    web = hub.create_record(amara, "Client", {"name": "Acme", "code": "WEB"})
+    ops = hub.create_record(amara, "Client", {"name": "Bolt", "code": "OPS"})
+    return amara, f"Client/{web['id']}", f"Client/{ops['id']}"
+
+
+def _engage(hub, who, kind, client, title="Year end"):
+    return hub.create_record(who, kind, {"title": title, "client": {"reference": client}})
+
+
+def test_a_record_is_keyed_by_the_code_of_the_record_it_points_at(hub):
+    """Rule: a type that says ``key = { from = "client.code" }`` keys each record with the code the record its
+    reference points at holds (WEB-1, WEB-2; OPS-1), counted for each code and never reused. Every way a key is
+    used finds it as one of a type's own: its address, ``find_key``, the lists and the search, the track. A type with
+    a key of its own is keyed as before."""
+    from nova import mcp
+    from nova.web.server import App, Redirect
+    amara, web, ops = _keyed(hub)
+    one, two, three = (_engage(hub, amara, "Audit", c) for c in (web, web, ops))
+    assert [r["meta"]["key"] for r in (one, two, three)] == ["WEB-1", "WEB-2", "OPS-1"]
+    assert hub.record_type("Audit").key == "" and hub.record_type("Audit").key_from["field"] == "client"
+    assert hub.key_of(f"Audit/{two['id']}") == "WEB-2" and hub.db.records.get(f"Audit/{two['id']}")["key"] == "WEB-2"
+    assert hub.find_key(amara, " web-2 ") == {"key": "WEB-2", "ref": f"Audit/{two['id']}"}
+    with pytest.raises(Redirect) as e:  # its own address, /WEB-2
+        App(hub, dev=False).page_key({"me": amara}, "WEB-2")
+    assert e.value.to.endswith(two["id"])
+    assert mcp.call_tool(hub, "core", amara, "find_by_key", {"key": "OPS-1"})["structuredContent"]["ref"] == \
+        f"Audit/{three['id']}"
+    assert {r["meta"]["key"] for r in hub.search_records(amara, "Engagement", limit=None)} == \
+        {"WEB-1", "WEB-2", "OPS-1"}
+    (made,) = [e for e in hub.db.events.find({"action": "record.created", "subject": f"Audit/{three['id']}"})]
+    assert made["data"]["key"] == "OPS-1"
+    assert hub.db.counters.get("key:WEB")["n"] == 2 and hub.db.counters.get("key:OPS")["n"] == 1
+    patient = hub.db.records.find_one({"type": "Patient"})  # a type with a key of its own keeps it
+    assert patient["key"].startswith(hub.record_type("Patient").key + "-")
+
+
+def test_a_code_is_one_to_eight_capital_letters_and_digits_starting_with_a_letter(hub):
+    """Rule: a code (a field marked ``key_code``) is one to eight capital letters and digits, starting with a letter,
+    as a key can be written and found; anything else is refused with the reason, and nothing is written."""
+    _keyed(hub)
+    amara = M(hub, "dr-amara")
+    for bad in ("web", "Web", "1AB", "WEB-1", "TOOLONG123", "W B"):
+        with pytest.raises(Invalid, match="the client cannot have that code") as e:
+            hub.create_record(amara, "Client", {"name": "Bad", "code": bad})
+        assert e.value.problems == [f"Code: one to eight capital letters and digits, starting with a letter "
+                                    f"(WEB, OPS2), not {bad!r}"]
+    assert hub.db.records.count({"type": "Client"}) == 2 and not hub.db.counters.exists({"_id": "key:web"})
+
+
+def test_no_two_records_share_a_code_and_it_is_never_a_key_a_type_has_or_the_practices(hub):
+    """Rule: a code is unique across records; it is never a key a type has (or had: a key once given to records stays
+    its type's) nor the practice's code, which begins the key of work on no record. Each is refused in words."""
+    amara, web, ops = _keyed(hub)
+    with pytest.raises(Invalid) as e:
+        hub.create_record(amara, "Client", {"name": "Acme again", "code": "WEB"})
+    assert e.value.problems == ["Code: the client Acme already has the code WEB"]
+    patients = hub.record_type("Patient").key
+    with pytest.raises(Invalid) as e:
+        hub.create_record(amara, "Client", {"name": "Care", "code": patients})
+    assert e.value.problems == [f"Code: {patients} is the key of Patient records ({patients}-12); choose another"]
+    with pytest.raises(Invalid) as e:
+        hub.update_record(amara, ops, {"code": hub.practice_code()})
+    code = hub.practice_code()
+    assert e.value.problems == [f"Code: {code} is the practice's code, which begins the key of work on no record "
+                                f"({code}-12); choose another"]
+    hub.update_record(amara, ops, {"name": "Bolt Ltd"})  # a write that leaves the code alone is no change of it
+    assert hub.records.read("Client", ops.split("/")[1])["code"] == "OPS"
+
+
+def test_writing_a_code_claims_it_at_once_so_no_type_takes_it_and_a_changed_one_is_given_up(hub):
+    """Rule: writing a code claims the counter ``key:<code>`` in the same transaction, so ``type_keys`` lists it at
+    once (no type is then given it, nor the practice as its code); a code replaced while no record is keyed by it is
+    given up, and a write that fails claims nothing."""
+    amara, web, ops = _keyed(hub)
+    assert hub.type_keys()["WEB"] == "" and hub.db.counters.get("key:WEB")["n"] == 0
+    with pytest.raises(Invalid) as e:
+        _in_force(hub, 'id = "Webpage"\nlabel = "Webpage"\nkey = "WEB"\ndata_class = "clinical"\n'
+                       '[[field]]\nname = "title"\n')
+    assert any("key: WEB is the code of the client Acme, which starts the keys of the records it scopes (WEB-1)" in p
+               for p in e.value.problems), e.value.problems
+    with pytest.raises(Invalid, match="code: WEB is the key of"):
+        hub.set_practice(M(hub, "rana"), {"code": "WEB"})
+    hub.update_record(amara, web, {"code": "WEB2"})
+    assert "WEB2" in hub.type_keys() and "WEB" not in hub.type_keys() and not hub.db.counters.exists({"_id": "key:WEB"})
+    with pytest.raises(Invalid):
+        hub.create_record(amara, "Client", {"name": "Failed", "code": "NEW1", "id": hub.records.read(
+            "Client", ops.split("/")[1])["id"]})
+    assert "NEW1" not in hub.type_keys()
+
+
+def test_a_code_changes_only_while_no_record_is_keyed_by_it(hub):
+    """Rule: a code may change until a record is keyed by it (WEB-1); from then on it stays, as a type's key stays
+    with its records. The client's other fields change as ever."""
+    amara, web, ops = _keyed(hub)
+    hub.update_record(amara, web, {"code": "SITE"})  # nothing keyed yet
+    _engage(hub, amara, "Audit", web)
+    with pytest.raises(Invalid) as e:
+        hub.update_record(amara, web, {"code": "WEB"})
+    assert e.value.problems == ["Code: records are keyed SITE (SITE-1, SITE-2...), so it stays SITE"]
+    hub.update_record(amara, web, {"name": "Acme Ltd", "code": "SITE"})
+    assert hub.records.read("Client", web.split("/")[1])["name"] == "Acme Ltd"
+    assert hub.type_keys()["SITE"] == ""
+
+
+def test_a_record_moved_to_another_scope_is_keyed_anew_and_its_old_key_still_finds_it(hub):
+    """Rule: a record that points at another scope record is given a new key, by that one's code, in the same write
+    (``record.rekeyed`` on the track names both); its old key finds it still, through every key it had, and a
+    ``[[...]]`` naming the old key links it. A write that leaves its scope alone keeps its key, and a key is read fresh."""
+    amara, web, ops = _keyed(hub)
+    one = _engage(hub, amara, "Audit", web)
+    ref = f"Audit/{one['id']}"
+    note = hub.create_record(amara, "Review", {"title": "Notes", "client": {"reference": ops},
+                                               "notes": "Follows [[WEB-1]]"})
+    assert hub.key_of(ref) == "WEB-1" and ("mentions", ref) in hub.mention_links(hub.record_type("Review"), note)
+    hub.update_record(amara, ref, {"title": "Year end 2026"})
+    assert hub.key_of(ref) == "WEB-1"
+    moved = hub.update_record(amara, ref, {"client": {"reference": ops}})
+    assert moved["meta"]["key"] == "OPS-2" and hub.key_of(ref) == "OPS-2"  # OPS-1 is the review's
+    assert hub.db.records.get(ref)["key"] == "OPS-2" and hub.db.records.get(ref)["kn"] == 2
+    (ev,) = hub.db.events.find({"action": "record.rekeyed"})
+    assert (ev["subject"], ev["actor"]) == (ref, "dr-amara")
+    assert (ev["data"]["from_key"], ev["data"]["key"], ev["data"]["from_scope"], ev["data"]["scope"]) == \
+        ("WEB-1", "OPS-2", web, ops)
+    assert hub.find_key(amara, "WEB-1") == {"key": "OPS-2", "ref": ref, "was": "WEB-1"}
+    assert hub.find_key(None, "ops-2")["ref"] == ref
+    assert [v["data"]["meta"]["key"] for v in hub.db.record_versions.find({"type": "Audit"}, sort="version")] == \
+        ["WEB-1", "WEB-1", "OPS-2"]
+    assert ("mentions", ref) in hub.mention_links(hub.record_type("Review"), hub.records.read("Review", note["id"]))
+    hub.update_record(amara, ref, {"client": {"reference": web}})  # and back: a new key, never the old one again
+    assert hub.key_of(ref) == "WEB-2"
+    assert hub.find_key(amara, "WEB-1") == {"key": "WEB-2", "ref": ref, "was": "WEB-1"}
+    assert hub.find_key(amara, "OPS-2")["key"] == "WEB-2"
+    assert hub.db.events.count({"action": "record.rekeyed"}) == 2 and hub.track.verify()["ok"]
+    hub.add_member(M(hub, "rana"), {"id": "kim", "kind": "person", "name": "Kim Lee", "roles": []})
+    assert hub.find_key(M(hub, "kim"), "WEB-1") is None, "a member who may not read it is told no more than that"
+
+
+def test_a_move_that_fails_gives_back_the_key_it_would_have_taken(hub, monkeypatch):
+    """Rule: the key a move to another scope takes is counted in that write's transaction: a write that fails after it
+    leaves the counter, the record and its key as they were, and nothing on the track."""
+    amara, web, ops = _keyed(hub)
+    one = _engage(hub, amara, "Audit", web)
+    ref = f"Audit/{one['id']}"
+    with pytest.raises(Invalid):  # the other client is not a record: nothing is written, no key is counted
+        hub.update_record(amara, ref, {"client": {"reference": "Client/nobody"}})
+    real = hub._write_version
+
+    def fails(*a, **k):
+        raise Invalid("a write that fails after its key was taken")
+    monkeypatch.setattr(hub, "_write_version", fails)
+    with pytest.raises(Invalid, match="after its key was taken"):
+        hub.update_record(amara, ref, {"client": {"reference": ops}})
+    monkeypatch.setattr(hub, "_write_version", real)
+    assert hub.key_of(ref) == "WEB-1" and hub.db.records.get(ref)["key"] == "WEB-1"
+    assert hub.db.counters.get("key:OPS")["n"] == 0 and not hub.db.events.exists({"action": "record.rekeyed"})
+    hub.update_record(amara, ref, {"client": {"reference": ops}})
+    assert hub.key_of(ref) == "OPS-1", "the first number of that code: the failed write took none"
+
+
+def test_a_family_shares_the_scoped_key_and_a_record_converted_within_it_keeps_its_key(hub):
+    """Rule: the types under one keyed from a record share that key and each code's counter (an audit and a review of
+    one client are WEB-1 and WEB-2); a record converted into another type of its family keeps its key, and is given
+    the new one when it also points at another client, its old key finding it."""
+    amara, web, ops = _keyed(hub)
+    audit, review = _engage(hub, amara, "Audit", web), _engage(hub, amara, "Review", web)
+    assert (audit["meta"]["key"], review["meta"]["key"]) == ("WEB-1", "WEB-2")
+    body = {k: v for k, v in audit.items() if k not in ("resourceType", "id", "meta")}
+    made = hub.convert_record(amara, f"Audit/{audit['id']}", "Review", body)
+    assert (made["resourceType"], made["id"], made["meta"]["key"]) == ("Review", audit["id"], "WEB-1")
+    ev = hub.db.events.find_one({"action": "record.converted"})
+    assert ev["data"]["key"] == "WEB-1" and "from_key" not in ev["data"]
+    assert hub.find_key(amara, "WEB-1")["ref"] == f"Review/{audit['id']}"
+    other = hub.convert_record(amara, f"Review/{audit['id']}", "Audit", {**body, "client": {"reference": ops}})
+    assert other["meta"]["key"] == "OPS-1"
+    assert hub.find_key(amara, "WEB-1") == {"key": "OPS-1", "ref": f"Audit/{audit['id']}", "was": "WEB-1"}
+    assert hub.db.events.find_one({"action": "record.converted"}, sort=[("seq", -1)])["data"]["from_key"] == "WEB-1"
+
+
+def test_a_type_is_keyed_from_a_reference_it_requires_and_a_field_marked_as_the_code(hub):
+    """Rule: ``key = { from = "<reference field>.<code field>" }`` names a required reference to one type and the field
+    of that type marked ``key_code``; a type that does not say so, a key it has twice or one under a type keyed so is
+    refused in words, as is a code field that is not a required string of one value."""
+    from nova.workflows import DefinitionError
+    from nova import schema
+    _in_force(hub, CLIENT_CODED)
+    head = 'id = "Job"\ndata_class = "clinical"\n'
+    ref = '[[field]]\nname = "client"\ntype = "reference"\ntarget = "Client"\nrequired = true\n'
+    cases = [
+        (head + 'key = { from = "client" }\n' + ref, "key.from: name a reference field of this type and, after a dot, "
+                                                     "the field of the record it points at that holds the code"),
+        (head + 'key = { from = "nope.code" }\n' + ref, "key.from: there is no field 'nope'"),
+        (head + 'key = { from = "client.code", by = "x" }\n' + ref, 'key: unknown key "by"'),
+        (head + 'key = { from = "name.code" }\n[[field]]\nname = "name"\n' + ref,
+         "key.from: name is string; it is a reference to one record"),
+        (head + 'key = { from = "client.code" }\n' + ref.replace("required = true", ""),
+         "key.from: client is not required: a record with none could not be keyed"),
+        (head + 'key = { from = "client.code" }\n' + ref.replace('"Client"', '["Client", "Job"]'),
+         "key.from: client points at Client or Job; it must point at one type, whose code field holds the code"),
+        (head + 'key = { from = "client.name" }\n' + ref, "key.from: Client's name is not marked key_code = true: say "
+                                                           "which field holds the code that starts a key"),
+        (head + 'key = { from = "client.nope" }\n' + ref, "key.from: Client has no field 'nope', the one that holds "
+                                                           "the code"),
+    ]
+    for src, why in cases:
+        with pytest.raises(DefinitionError) as e:
+            schema.parse(src, hub)
+        assert any(why in p for p in e.value.problems), (why, e.value.problems)
+    _in_force(hub, 'id = "Plain"\ndata_class = "clinical"\n[[field]]\nname = "code"\nrequired = true\n')
+    with pytest.raises(Invalid) as e:
+        _in_force(hub, head.replace("Job", "Task2") + 'key = { from = "client.title" }\n' + ref.replace("Client", "Plain"))
+    assert any("has no field 'title'" in p for p in e.value.problems), e.value.problems
+    with pytest.raises(Invalid) as e:  # a field that is there but is not marked as the code
+        _in_force(hub, head.replace("Job", "Task3") + 'key = { from = "client.code" }\n' + ref.replace("Client", "Plain"))
+    assert any("Plain's code is not marked key_code = true" in p for p in e.value.problems), e.value.problems
+    for bad in ('type = "number"\nrequired = true\n', 'required = false\n', 'list = true\nrequired = true\n'):
+        src = 'id = "X"\ndata_class = "x"\n[[field]]\nname = "c"\nkey_code = true\n' + bad
+        with pytest.raises(DefinitionError, match="key_code is for a required string field of one value"):
+            schema.parse(src)
+    with pytest.raises(DefinitionError, match="field d: key_code: c is the code already; a type has one"):
+        schema.parse('id = "X"\ndata_class = "x"\n[[field]]\nname = "c"\nrequired = true\nkey_code = true\n'
+                     '[[field]]\nname = "d"\nrequired = true\nkey_code = true\n')
+
+
+def test_a_type_under_one_keyed_from_a_record_sets_no_key_of_its_own(hub):
+    """Rule: a family shares its key, so a type under one keyed from a record sets none of its own; one that has
+    records keyed so keeps being keyed by its scope, and a key it was given is not swapped for another way."""
+    amara, web, ops = _keyed(hub)
+    with pytest.raises(Invalid) as e:
+        _in_force(hub, 'id = "Survey"\nextends = "Engagement"\nkey = "SRV"\n')
+    assert any(p == 'key: Engagement is keyed from client.code; a type under it shares that key and sets none of its '
+                    'own' for p in e.value.problems), e.value.problems
+    _engage(hub, amara, "Audit", web)
+    with pytest.raises(Invalid) as e:
+        _in_force(hub, AUDIT + 'key = "AUD"\n')
+    assert any("key: Engagement is keyed from client.code" in p for p in e.value.problems), e.value.problems
+
+
+def test_the_key_box_of_a_type_keyed_from_a_record_shows_where_it_comes_from_and_keeps_it(hub):
+    """The type editor's key box says where a key comes from (``from client.code``) and cannot be typed over; the
+    form read back is the same document, its ``key`` table kept."""
+    import tomllib
+    from nova.web import definitions_pages as pages
+    doc = tomllib.loads(ENGAGEMENT_PLAIN)
+    html = pages.render_builder(doc, did="Engagement", types=[], classes=[("clinical", "clinical")], module_fields=[], problems=[],
+                                note="", notice="", ok=False, focus="")
+    assert re.search(r'<input name="t.key_from" value="from client.code"[^>]* readonly>', html) \
+        and 'name="t.key"' not in html
+    again = pages.doc_from_form({"t.id": ["Engagement"], "t.abstract": ["1"], "t.keep": [__import__("json").dumps(
+        {"key": doc["key"]})], "f.n": ["0"]})
+    assert again["key"] == {"from": "client.code"}
+    assert "[key]\nfrom = \"client.code\"" in pages.toml_dumps(again)
+    assert tomllib.loads(pages.toml_dumps(again))["key"] == {"from": "client.code"}
+
+
+def _put(hub, kind, src, note="engagements"):
+    """Propose a definition and approve it, saying what is wrong with it when it is refused."""
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    try:
+        if kind == "workflow":
+            wid = src.split('"')[1]
+            return hub.approve_workflow(amara, wid, hub.propose_workflow(rana, src, note)["version"])
+        return _in_force(hub, src, note)
+    except Invalid as exc:
+        raise AssertionError(f"{exc}: {exc.problems}") from None
+
+
+def _engagements(hub, *, choices=CLIENT_BOTH, top=FROM_CLIENT):
+    """A test fixture: clients that choose between two workflows, and audits (under the abstract engagement) that
+    follow the one their client chose."""
+    for src in (CLIENT.replace("{choices}", choices), ENGAGEMENT_PLAIN, AUDIT):
+        _put(hub, "type", src)
+    for src in (ENGAGEMENT_SIMPLE, ENGAGEMENT_REVIEW):
+        _put(hub, "workflow", src)
+    _put(hub, "type", ENGAGEMENT.replace("{top}", top), "walked")
+
+
+def _client(hub, name, workflow=None, code=None):
+    """A client (its code the first three letters of its name unless given), choosing ``workflow``."""
+    data = {"name": name, "code": code or name[:3].upper(), **({"workflow": workflow} if workflow else {})}
+    return f"Client/{hub.create_record(M(hub, 'dr-amara'), 'Client', data)['id']}"
+
+
+def _audit(hub, title, client):
+    return f"Audit/{_engage(hub, M(hub, 'dr-amara'), 'Audit', client, title)['id']}"
+
+
+def _do(hub, ref, step, who=None):
+    """The person's work ``step`` of the run walking ``ref``, taken and done."""
+    who = who or M(hub, "dr-amara")
+    run = hub.db.runs.find_one({"record": ref, "status": "running"})
+    item = item_for(hub, run, step)
+    hub.engine.claim(who, item)
+    hub.engine.complete(who, item, {})
+
+
+def _moves_of(hub, ref):
+    """The moves its workflow's edges give the record, as the states they lead to."""
+    rt = hub.type_at(hub.record_type(ref.split("/")[0]), ref)
+    return {t["to"] for t in rt.lifecycle["transition"] if t.get("edge") and not t.get("entry")}
+
+
+def _running(hub, ref):
+    got = [r["workflow_id"] for r in hub.db.runs.find({"record": ref, "status": "running"})]
+    assert len(got) == 1, got
+    return got[0]
+
+
+def test_a_workflow_about_an_abstract_type_walks_the_types_under_it(hub):
+    """Rule: the workflow a type names is about the type or one above it (``Hub.record_workflow`` asks ``is_a``, as
+    ``catalog._own_workflow`` does): one about an abstract type gives each type under it its moves and also starts on
+    each of its records, and a ``record.*:<Type>`` event of that abstract type is a start by itself."""
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    for src in (CLIENT.replace("{choices}", '["engagement-simple"]'), ENGAGEMENT_PLAIN, AUDIT):
+        _put(hub, "type", src)
+    _put(hub, "workflow", ENGAGEMENT_SIMPLE)
+    _put(hub, "type", ENGAGEMENT.replace("{top}", 'workflow = "engagement-simple"'), "walked")
+    audit = hub.record_type("Audit")
+    assert audit.workflow["id"] == "engagement-simple" and hub.record_workflow(audit) == "engagement-simple"
+    ref = _audit(hub, "Year end", _client(hub, "Acme"))
+    assert _running(hub, ref) == "engagement-simple"
+    assert _moves_of(hub, ref) == {"doing", "done"}
+    event = ENGAGEMENT_SIMPLE.replace('[trigger]\nstarters = ["physician"]', '[trigger]\nevent = "record.created:Engagement"')
+    hub.approve_workflow(amara, "engagement-simple", hub.propose_workflow(rana, event, "starts itself")["version"])
+    assert hub.record_workflow(audit) is None  # it starts itself on the records of the abstract type: not the type's
+
+
+def test_two_records_on_different_workflows_have_different_moves(hub):
+    """Rule: ``Hub.type_for(type, record)`` is the type with the moves of the workflow the record follows, so two
+    records of one type whose scopes chose different workflows are walked, and offered moves, differently: the
+    record page's, the transition screen's and the check of a move all read the workflow its record follows."""
+    _engagements(hub)
+    amara = M(hub, "dr-amara")
+    plain, strict = _audit(hub, "Plain", _client(hub, "Acme", "engagement-simple")), \
+        _audit(hub, "Strict", _client(hub, "Birch", "engagement-review"))
+    assert (_running(hub, plain), _running(hub, strict)) == ("engagement-simple", "engagement-review")
+    assert _moves_of(hub, plain) == {"doing", "done"} and _moves_of(hub, strict) == {"doing", "review", "done"}
+    for ref in (plain, strict):
+        _do(hub, ref, "begin")
+    with pytest.raises(Invalid, match="does not move from doing to review"):
+        hub.move_record(amara, plain, "review")
+    with pytest.raises(Invalid, match="does not move from doing to done"):
+        hub.move_record(amara, strict, "done")
+    status = lambda ref: hub.records.read(*ref.split("/"))["status"]  # noqa: E731
+    _do(hub, plain, "finish")
+    _do(hub, strict, "finish")
+    assert (status(plain), status(strict)) == ("done", "review")
+    _do(hub, strict, "check")
+    assert status(strict) == "done"
+
+
+def test_a_record_keeps_the_workflow_it_was_given(hub):
+    """Rule: a record keeps the workflow its scope chose when it was made (``records.workflow``, in its
+    ``meta.workflow`` too) through every later write: its page, its run and its moves stay that workflow's. A record
+    that was given none (made before its type's workflow was chosen by a scope) follows the type's default, and a
+    type whose workflow no scope chooses is its own ``type_for``."""
+    _engagements(hub)
+    amara = M(hub, "dr-amara")
+    rt = hub.record_type("Audit")
+    ref = _audit(hub, "Strict", _client(hub, "Birch", "engagement-review"))
+    row = hub.db.records.get(ref)
+    assert row["workflow"] == "engagement-review" and row["data"]["meta"]["workflow"] == "engagement-review"
+    hub.update_record(amara, ref, {"title": "Strict, renamed"})
+    _do(hub, ref, "begin")
+    row = hub.db.records.get(ref)
+    assert row["workflow"] == "engagement-review" and row["data"]["meta"]["workflow"] == "engagement-review"
+    assert hub.type_for(rt, row["data"]).workflow["id"] == "engagement-review"
+    assert hub.type_for(hub.type_for(rt, row["data"]), {"meta": {}}).workflow["id"] == "engagement-simple"
+    assert hub.type_for(rt, hub.records.read(*_audit(hub, "Plain", _client(hub, "Acme")).split("/"))) is rt  # the default
+    old = hub.records.create("Audit", {"title": "Old", "status": "todo"})  # as an older hub left it
+    assert "workflow" not in hub.db.records.get(f"Audit/{old['id']}") and hub.type_for(rt, old) is rt
+    client = hub.record_type("Client")
+    assert hub.type_for(client, hub.records.read(*_client(hub, "Cedar").split("/"))) is client  # no scope: itself
+
+
+def test_a_scope_that_chooses_another_workflow_hands_its_records_over_where_they_are(hub):
+    """Rule: when a scope record's choice changes, each record that follows the old workflow is handed over: its
+    open run of the old one is stopped, saying why, it follows the new one (no new version of the record), and the
+    new workflow starts where the record is, with its work there. Records of other scopes are not touched."""
+    _engagements(hub)
+    amara = M(hub, "dr-amara")
+    birch, acme = _client(hub, "Birch", "engagement-review"), _client(hub, "Acme", "engagement-review")
+    mine, theirs = _audit(hub, "Birch audit", birch), _audit(hub, "Acme audit", acme)
+    _do(hub, mine, "begin")
+    version = hub.record_version(mine)
+    hub.update_record(amara, birch, {"workflow": "engagement-simple"})
+    assert hub.record_version(mine) == version and hub.records.read(*mine.split("/"))["status"] == "doing"
+    row = hub.db.records.get(mine)
+    assert row["workflow"] == "engagement-simple" and row["data"]["meta"]["workflow"] == "engagement-simple"
+    stopped = hub.db.events.find_one({"action": "run.stopped", "subject": mine})
+    assert "now follows Simple engagement" in stopped["data"]["reason"]
+    assert hub.db.events.find_one({"action": "record.handed_over", "subject": mine})["data"] == {
+        "from": "engagement-review", "to": "engagement-simple"}
+    run = next(r for r in hub.db.runs.find({"record": mine, "status": "running"}))
+    assert run["workflow_id"] == "engagement-simple" and run["steps"]["finish"]["state"] == "active"
+    assert item_for(hub, run, "finish")
+    assert _moves_of(hub, mine) == {"doing", "done"}
+    assert _running(hub, theirs) == "engagement-review" and hub.db.records.get(theirs)["workflow"] == "engagement-review"
+    _do(hub, mine, "finish")
+    assert hub.records.read(*mine.split("/"))["status"] == "done" and hub.engine.run(run["id"])["status"] == "completed"
+
+
+def test_a_record_moved_to_a_scope_with_another_workflow_is_handed_over_too(hub):
+    """Rule: a record whose scope reference is changed to a record that chooses another workflow is handed over in
+    the same write: the old run stops, the record follows the new workflow, and that starts where the record is."""
+    _engagements(hub)
+    amara = M(hub, "dr-amara")
+    plain, strict = _client(hub, "Acme", "engagement-simple"), _client(hub, "Birch", "engagement-review")
+    ref = _audit(hub, "Moving", plain)
+    _do(hub, ref, "begin")
+    hub.update_record(amara, ref, {"client": strict})
+    assert hub.db.records.get(ref)["workflow"] == "engagement-review" and _running(hub, ref) == "engagement-review"
+    assert hub.records.read(*ref.split("/"))["status"] == "doing"
+    assert _moves_of(hub, ref) == {"doing", "review", "done"}
+    _do(hub, ref, "finish")
+    assert hub.records.read(*ref.split("/"))["status"] == "review"
+    hub.update_record(amara, ref, {"title": "Moved, renamed"})  # a write that moves no scope hands nothing over
+    assert len(list(hub.db.events.find({"action": "record.handed_over", "subject": ref}))) == 1
+
+
+def test_a_hand_over_to_a_workflow_with_no_state_for_where_the_record_is_is_refused_in_words(hub):
+    """Rule: a record is not handed to a workflow that has no state for where it is: moving it to such a scope, or
+    the scope choosing such a workflow, is refused in words naming the state and the workflow, and changes nothing."""
+    _engagements(hub)
+    amara = M(hub, "dr-amara")
+    plain, strict = _client(hub, "Acme", "engagement-simple"), _client(hub, "Birch", "engagement-review")
+    ref = _audit(hub, "In review", strict)
+    _do(hub, ref, "begin")
+    _do(hub, ref, "finish")
+    with pytest.raises(Invalid) as exc:
+        hub.update_record(amara, ref, {"client": plain})
+    assert str(exc.value) == ("Simple engagement has no “In review” state, where this audit is now: move it to a state "
+                              "Simple engagement has first")
+    with pytest.raises(Invalid) as exc:
+        hub.update_record(amara, strict, {"workflow": "engagement-simple"})
+    assert str(exc.value) == ("Simple engagement has no “In review” state, where In review is now: move it to a state "
+                              "Simple engagement has first, then change Birch's workflow")
+    assert hub.records.read(*strict.split("/"))["workflow"] == "engagement-review"
+    assert hub.db.records.get(ref)["workflow"] == "engagement-review" and _running(hub, ref) == "engagement-review"
+    assert hub.records.read(*ref.split("/"))["client"] == {"reference": strict}
+
+
+def test_a_workflow_a_scope_lists_or_a_record_follows_is_not_retired(hub):
+    """Rule: a workflow that a scope record's choice field lists, or that a record follows, is not retired: the
+    refusal says which."""
+    _engagements(hub)
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    ref = _audit(hub, "Strict", _client(hub, "Birch", "engagement-review"))
+    with pytest.raises(Invalid) as exc:
+        hub.retire(amara, "workflow", "engagement-review", "no longer used")
+    assert "the Engagement record type's scope (Client) names it" in str(exc.value) and "1 record follows it" in str(exc.value)
+    only_simple = CLIENT.replace("{choices}", '["engagement-simple"]')
+    hub.approve(amara, "type", "Client", hub.propose("type", rana, only_simple, "narrower")["version"])
+    with pytest.raises(Invalid, match="1 record follows it") as exc:  # no scope lists it now, a record still follows it
+        hub.retire(amara, "workflow", "engagement-review", "no longer used")
+    assert "scope" not in str(exc.value)
+    hub.update_record(amara, ref, {"client": _client(hub, "Acme", "engagement-simple")})
+    hub.retire(amara, "workflow", "engagement-review", "no longer used")  # nothing lists it or follows it now
+
+
+def _listed(hub, source, wid, *, scope=CLIENT_BOTH):
+    """The problems of the scope type listing the workflow ``source`` (approved as ``wid``) as a choice."""
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    if source:
+        _put(hub, "workflow", source, "an odd one")
+    listed = scope[:-1] + f', "{wid}"]'
+    with pytest.raises(Invalid) as exc:
+        hub.propose("type", rana, CLIENT.replace("{choices}", listed), "lists it")
+    return exc.value.problems
+
+
+def test_a_scope_lists_only_approved_workflows_about_its_type_written_as_states_and_edges(hub):
+    """Rule: every workflow a scope's choice field lists must be in force, about the records that follow it (the
+    type or one above it), and written as states and edges: the scope type's change is refused in words otherwise,
+    and so is the type's own, so the types, the scope and the workflows are checked together."""
+    _engagements(hub)
+    audit_only = ENGAGEMENT_SIMPLE.replace('id = "engagement-simple"\ntitle = "Simple engagement"',
+                                           'id = "audit-only"\ntitle = "Audit only"').replace(
+        'record = "Engagement"', 'record = "Audit"')
+    acts = 'id = "engagement-sweep"\ntitle = "Sweep"\nrecord = "Engagement"\n\n[start]\nlabel = "Told"\n' \
+           '[[start.do]]\nid = "note"\naction = "context.set"\n'
+    assert any("the workflow engagement-missing is not approved: a scope lists only workflows in force" in p
+               for p in _listed(hub, None, "engagement-missing"))
+    assert any("the workflow audit-only is about Audit, not Engagement" in p for p in _listed(hub, audit_only, "audit-only"))
+    assert any("the workflow engagement-sweep is not written as states and edges" in p
+               for p in _listed(hub, acts, "engagement-sweep"))
+
+
+def test_a_scope_lists_only_workflows_that_use_the_types_states_and_start_where_it_starts(hub):
+    """Rule: a workflow a scope lists uses only values of the type's state field and starts where the type does,
+    and fits the type as its own workflow does (``lifecycle_fit``): a stop the field has no value for, a start
+    elsewhere, and a state the type also names are each refused in words."""
+    _engagements(hub)
+    paused = ENGAGEMENT_SIMPLE.replace('id = "engagement-simple"\ntitle = "Simple engagement"',
+                                       'id = "engagement-paused"\ntitle = "Paused"').replace(
+        '[[state]]\nid = "done"', '[[edge]]\nid = "paused"\nfrom = "doing"\nto = "paused"\n[[state]]\nid = "paused"\n'
+                                  '[[state]]\nid = "done"')
+    late = ENGAGEMENT_SIMPLE.replace('id = "engagement-simple"\ntitle = "Simple engagement"',
+                                     'id = "engagement-late"\ntitle = "Late"').replace('[start]\nto = "todo"',
+                                                                                       '[start]\nto = "doing"')
+    late = late[:late.index('[[state]]\nid = "todo"')] + late[late.index('[[state]]\nid = "doing"'):]
+    probs = _listed(hub, paused, "engagement-paused")
+    assert any("the workflow engagement-paused has states 'paused', which the Engagement status field does not take" in p
+               for p in probs), probs
+    probs = _listed(hub, late, "engagement-late")
+    assert any("the workflow engagement-late starts a record in 'doing', where a engagement starts in 'todo'" in p
+               for p in probs), probs
+
+
+def test_a_state_two_workflows_a_scope_lists_share_is_worded_the_same_in_both(hub):
+    """Rule: a state shared by two workflows a scope lists has the same label and tone in both, so labels, lists and
+    history stay the type's: another word or tone for the same state is refused naming both workflows."""
+    _engagements(hub)
+    odd = ENGAGEMENT_SIMPLE.replace('id = "engagement-simple"\ntitle = "Simple engagement"',
+                                    'id = "engagement-odd"\ntitle = "Odd"').replace('label = "Doing"', 'label = "Underway"')
+    probs = _listed(hub, odd, "engagement-odd")
+    assert any("the state 'doing' is Doing (active) in engagement-simple and Underway (active) in engagement-odd: "
+               "workflows a scope chooses between say a shared state the same way" in p for p in probs), probs
+    toned = ENGAGEMENT_SIMPLE.replace('id = "engagement-simple"\ntitle = "Simple engagement"',
+                                      'id = "engagement-toned"\ntitle = "Toned"').replace('tone = "active"', 'tone = "attention"')
+    probs = _listed(hub, toned, "engagement-toned")
+    assert any("Doing (active) in engagement-simple and Doing (attention) in engagement-toned" in p for p in probs), probs
+
+
+def test_a_type_names_a_reference_field_and_a_choice_field_its_scope_has_for_where_its_workflow_comes_from(hub):
+    """Rule: ``workflow.from`` is ``<reference field>.<choice field>``: the type's own reference to one record, and
+    a choice field of the records that reference points at; anything else is refused in words, and so are a type
+    whose scope has the field but no choices, and a scope type that leaves the field out."""
+    _engagements(hub)
+    rana = M(hub, "rana")
+    for bad, says in ((FROM_CLIENT.replace("client.workflow", "workflow"), "workflow.from: the reference field"),
+                      (FROM_CLIENT.replace("client.workflow", "title.workflow"),
+                       "workflow.from: 'title' is not a reference field of this type"),
+                      (FROM_CLIENT.replace("client.workflow", "client.rank"),
+                       "workflow.from: a client has no choice field 'rank' that lists the workflows its engagements follow")):
+        with pytest.raises(Invalid) as exc:
+            hub.propose("type", rana, ENGAGEMENT.replace("{top}", bad), "bad")
+        assert any(says in p for p in exc.value.problems), (says, exc.value.problems)
+    with pytest.raises(Invalid) as exc:  # the scope type may not leave out the field its types' workflows come from
+        hub.propose("type", rana, CLIENT.replace('[[field]]\nname = "workflow"\ntype = "choice"\nchoices = {choices}\n', "")
+                    .replace("{choices}", "[]"), "no field")
+    assert any("a client has no choice field 'workflow'" in p for p in exc.value.problems), exc.value.problems
+
+
+def test_a_type_whose_workflow_no_scope_chooses_is_its_own_type_for_every_record(hub):
+    """Rule: ``Hub.type_for`` returns the type itself for a type with no ``from``, so its records take exactly the
+    paths they always did (the same moves, the same checks, the same run), and ``records.workflow`` is never
+    written for them."""
+    _engagements(hub)
+    amara = M(hub, "dr-amara")
+    rana = M(hub, "rana")
+    hub.approve(amara, "type", "Engagement", hub.propose(
+        "type", rana, ENGAGEMENT.replace("{top}", 'workflow = "engagement-simple"'), "no scope")["version"])
+    rt = hub.record_type("Audit")
+    ref = _audit(hub, "Plain", _client(hub, "Acme", "engagement-review"))  # its scope says review; the type does not ask
+    row = hub.db.records.get(ref)
+    assert "workflow" not in row and "workflow" not in row["data"]["meta"]
+    assert hub.type_for(rt, row["data"]) is rt and hub.type_at(rt, ref) is rt
+    assert _running(hub, ref) == "engagement-simple"
+    _do(hub, ref, "begin")
+    assert _moves_of(hub, ref) == {"doing", "done"}
+    hub.update_record(amara, _client(hub, "Birch", "engagement-simple"), {"workflow": "engagement-review"})
+    assert hub.db.events.find_one({"action": "record.handed_over"}) is None
+
+
+def test_a_record_filed_before_its_workflow_was_chosen_by_a_scope_is_given_that_choice_when_walked(hub):
+    """Rule: a record of a type whose workflow a scope now chooses, made before that (so it was given none), is given
+    its scope's choice by the sweep over the records no run walks (``Hub.walk_unwalked``): the workflow starts on it
+    where it is, in the state it is in."""
+    _engagements(hub, top=FROM_CLIENT.replace('id = "engagement-simple"', 'id = "engagement-review"'))
+    plain = _client(hub, "Acme", "engagement-simple")
+    old = hub.records.create("Audit", {"title": "Old", "client": plain, "status": "doing"})  # as an older hub left it
+    hub.db.set_setting(hub.WALKED, {})
+    hub.walk_unwalked(M(hub, "dr-liam"))
+    ref = f"Audit/{old['id']}"
+    assert hub.db.records.get(ref)["workflow"] == "engagement-simple" and _running(hub, ref) == "engagement-simple"
+    assert hub.records.read("Audit", old["id"])["status"] == "doing"
+    assert hub.db.runs.find_one({"record": ref, "status": "running"})["steps"]["finish"]["state"] == "active"
+
+
+def test_a_record_moved_to_a_scope_with_another_code_and_workflow_is_keyed_anew_and_handed_over_in_one_write(hub, monkeypatch):
+    """Rule: a record whose scope reference changes to a record with another code and another workflow is, in that one
+    write and its one transaction, given the next key of the new code (``record.rekeyed``), pinned to the new
+    workflow and handed over (``record.handed_over``: the old run stopped, the new one started where it is): the old
+    key still finds it, and a write refused or failed after either leaves neither the key, the counter, the pin nor
+    the run changed."""
+    _engagements(hub)
+    amara = M(hub, "dr-amara")
+    plain, strict = _client(hub, "Acme", "engagement-simple", "ACM"), _client(hub, "Birch", "engagement-review", "BIR")
+    ref = _audit(hub, "Moving", plain)
+    other = _audit(hub, "Already there", strict)  # BIR-1
+    _do(hub, ref, "begin")
+    version = hub.record_version(ref)
+
+    def untouched():
+        assert hub.key_of(ref) == "ACM-1" and hub.db.records.get(ref)["key"] == "ACM-1"
+        assert hub.db.records.get(ref)["workflow"] == "engagement-simple" and _running(hub, ref) == "engagement-simple"
+        assert hub.record_version(ref) == version and hub.records.read(*ref.split("/"))["client"] == {"reference": plain}
+        assert hub.db.counters.get("key:BIR")["n"] == 1
+        assert not hub.db.events.exists({"action": "record.rekeyed"}) \
+            and not hub.db.events.exists({"action": "record.handed_over"})
+
+    real = hub._scope_followed  # the last thing the write does, after it has keyed and handed the record over
+
+    def fails(*a, **k):
+        raise Invalid("a write that fails after its key was taken and its workflow handed over")
+    monkeypatch.setattr(hub, "_scope_followed", fails)
+    with pytest.raises(Invalid, match="after its key was taken and its workflow handed over"):
+        hub.update_record(amara, ref, {"client": strict})
+    monkeypatch.setattr(hub, "_scope_followed", real)
+    untouched()
+
+    held = _audit(hub, "In review", strict)  # BIR-2: one the other workflow has no state for
+    _do(hub, held, "begin")
+    _do(hub, held, "finish")
+    with pytest.raises(Invalid, match="Simple engagement has no “In review” state"):
+        hub.update_record(amara, held, {"client": plain})
+    assert hub.key_of(held) == "BIR-2" and hub.db.counters.get("key:ACM")["n"] == 1
+    assert not hub.db.events.exists({"action": "record.rekeyed"})
+
+    moved = hub.update_record(amara, ref, {"client": strict})
+    assert moved["meta"]["key"] == "BIR-3" and moved["meta"]["workflow"] == "engagement-review"
+    assert hub.record_version(ref) == version + 1  # one write, one version
+    row = hub.db.records.get(ref)
+    assert (row["key"], row["kn"], row["workflow"]) == ("BIR-3", 3, "engagement-review")
+    assert _running(hub, ref) == "engagement-review" and hub.records.read(*ref.split("/"))["status"] == "doing"
+    assert _moves_of(hub, ref) == {"doing", "review", "done"}
+    (rekeyed,) = hub.db.events.find({"action": "record.rekeyed"})
+    (handed,) = hub.db.events.find({"action": "record.handed_over"})
+    assert (rekeyed["subject"], handed["subject"]) == (ref, ref)
+    assert (rekeyed["data"]["from_key"], rekeyed["data"]["key"]) == ("ACM-1", "BIR-3")
+    assert handed["data"] == {"from": "engagement-simple", "to": "engagement-review"}
+    assert hub.find_key(amara, "ACM-1") == {"key": "BIR-3", "ref": ref, "was": "ACM-1"}
+    assert hub.db.counters.get("key:BIR")["n"] == 3 and hub.track.verify()["ok"]
+    assert hub.key_of(other) == "BIR-1"
+
+
+def test_a_board_shows_the_states_of_the_workflow_each_of_its_cards_follows(hub):
+    """Rule: a board of a type whose workflow its scope record chooses (``workflow.from``) has a column for each state
+    of the workflow each of its cards follows (``views.card_states``, ``Hub.type_for``), not only of the type's default:
+    cards of a client on the reviewed workflow show its review column although the default has none."""
+    from nova import views as viewmod
+    _engagements(hub)
+    simple, reviewed = _client(hub, "Acme", "engagement-simple"), _client(hub, "Bolt", "engagement-review")
+    rt = hub.record_type("Engagement")
+    one = _audit(hub, "Plain", simple)
+    cards = lambda *refs: [hub.records.read(*r.split("/", 1)) for r in refs]  # noqa: E731
+    assert viewmod.card_states(hub, rt, cards(one)) == ["todo", "doing", "done"]
+    two = _audit(hub, "Checked", reviewed)
+    assert hub.records.read(*two.split("/", 1))["status"] == "todo"
+    assert viewmod.card_states(hub, rt, cards(two)) == ["todo", "doing", "review", "done"]
+    assert viewmod.card_states(hub, rt, cards(one, two)) == ["todo", "doing", "review", "done"]
+    assert viewmod.card_states(hub, rt, []) == ["todo", "doing", "done"]  # no card: the type's own workflow
+
+
+def test_a_move_and_a_change_of_scope_in_one_write_are_judged_on_the_workflow_it_follows_and_placed_in_the_new_one(hub, monkeypatch):
+    """Rule: a write that moves a record and also points it at a scope that chooses another workflow is one write and
+    one transaction: the move is judged on the workflow the record follows when the write starts (its moves, its
+    checks), its open run is stopped (not advanced), and the new workflow starts where the record ended up, in the
+    state the move gave it. The new workflow having no state for it refuses the whole write, in words; a move only
+    the new workflow has is refused as the old one refuses it."""
+    _engagements(hub)
+    amara = {"id": "hub", "kind": "automation", "name": "Nova"}  # only a workflow (or its automation) moves by its edges
+    plain, strict = _client(hub, "Acme", "engagement-simple", "ACM"), _client(hub, "Birch", "engagement-review", "BIR")
+    ref = _audit(hub, "Moving", plain)
+    status = lambda r: hub.records.read(*r.split("/"))["status"]  # noqa: E731
+    first = hub.db.runs.find_one({"record": ref, "status": "running"})["id"]
+    version = hub.record_version(ref)
+
+    def untouched():
+        assert status(ref) == "todo" and hub.record_version(ref) == version and hub.key_of(ref) == "ACM-1"
+        assert hub.db.records.get(ref)["workflow"] == "engagement-simple" and _running(hub, ref) == "engagement-simple"
+        assert hub.db.runs.get(first)["status"] == "running" and not hub.db.events.exists({"action": "record.handed_over"})
+
+    with pytest.raises(Invalid, match="does not move from 'todo' to 'review'"):  # a move the old workflow has not
+        hub.update_record(amara, ref, {"client": strict, "status": "review"})
+    untouched()
+    real = hub._scope_followed  # the last thing the write does, after the move, the run and the hand-over
+    monkeypatch.setattr(hub, "_scope_followed", lambda *a, **k: (_ for _ in ()).throw(Invalid("fails at the end")))
+    with pytest.raises(Invalid, match="fails at the end"):
+        hub.update_record(amara, ref, {"client": strict, "status": "doing"})
+    monkeypatch.setattr(hub, "_scope_followed", real)
+    untouched()
+    followed = []  # the old workflow's run is not walked on by the move: the hand-over stops it, whatever it waited for
+    real_follow = hub._owner_follows_move
+    monkeypatch.setattr(hub, "_owner_follows_move", lambda *a, **k: followed.append(a[1]) or real_follow(*a, **k))
+    hub.update_record(amara, ref, {"client": strict, "status": "doing"})
+    assert followed == [] and status(ref) == "doing" and hub.record_version(ref) == version + 1
+    assert hub.db.runs.get(first)["status"] == "cancelled" and _running(hub, ref) == "engagement-review"
+    assert hub.db.runs.find_one({"record": ref, "status": "running"})["steps"]["finish"]["state"] == "active"
+    assert _moves_of(hub, ref) == {"doing", "review", "done"} and hub.db.records.get(ref)["workflow"] == "engagement-review"
+    (handed,) = hub.db.events.find({"action": "record.handed_over"})
+    assert handed["data"] == {"from": "engagement-simple", "to": "engagement-review"}
+    assert hub.db.runs.count({"record": ref, "workflow_id": "engagement-simple"}) == 1  # not walked on, not started again
+
+    again = _audit(hub, "Back", strict)  # in review, where the simple workflow has no state
+    _do(hub, again, "begin")
+    _do(hub, again, "finish")
+    with pytest.raises(Invalid, match="Simple engagement has no “In review” state, where this audit is now"):
+        hub.update_record(amara, again, {"client": plain})
+    assert _running(hub, again) == "engagement-review"
+    hub.update_record(amara, again, {"client": plain, "status": "done"})  # the move the review workflow has: done
+    assert status(again) == "done" and hub.db.records.get(again)["workflow"] == "engagement-simple"
+    assert hub.db.runs.count({"record": again, "status": "running"}) == 0 and hub.track.verify()["ok"]
+    moves = _audit(hub, "Moves alone", plain)  # a move with no change of scope is followed by its workflow as ever
+    _do(hub, moves, "begin")
+    assert moves in followed and _running(hub, moves) == "engagement-simple"
+
+
+def test_a_code_is_claimed_by_the_one_record_that_holds_it_and_two_writes_racing_for_it_never_both_win(hub, monkeypatch):
+    """Rule: the counter ``key:<code>`` is the claim, inserted naming the record that holds the code
+    (``Hub._claim_code``), so what guards a code is the claim and not the read before it: two writes of one new code
+    at once (threads, rounds of them) leave exactly one holder and refuse the other in the usual words
+    ("already has the code"), never with a raw error; with the read before it blinded the claim alone refuses; a
+    holder that gives its code up (changes it) frees it; a write that keeps its code writes nothing to its claim."""
+    import threading
+    amara, _web, _ops = _keyed(hub)
+    won, lost = [], []
+    for n in range(5):
+        code = f"RACE{n}"
+        gate, outcome = threading.Barrier(2), {}
+
+        def write(name, code=code, gate=gate, outcome=outcome):
+            gate.wait()
+            try:
+                outcome[name] = hub.create_record(amara, "Client", {"name": name, "code": code})
+            except Invalid as exc:
+                outcome[name] = exc
+        threads = [threading.Thread(target=write, args=(who,)) for who in ("Left", "Right")]
+        [t.start() for t in threads]
+        [t.join(30) for t in threads]
+        made = [v for v in outcome.values() if isinstance(v, dict)]
+        refused = [v for v in outcome.values() if isinstance(v, Invalid)]
+        assert len(made) == 1 and len(refused) == 1, outcome
+        assert refused[0].problems == [f"Code: the client {made[0]['name']} already has the code {code}"], refused[0].problems
+        assert hub.db.counters.get(f"key:{code}") == {"_id": f"key:{code}", "n": 0, "holder": f"Client/{made[0]['id']}"}
+        assert [r["name"] for r in hub.db.records.find({"type": "Client", "data.code": code}, fields=["data"])
+                for r in [r["data"]]] == [made[0]["name"]]
+        won.append(made[0])
+    assert len(won) == 5 and hub.track.verify()["ok"]
+
+    first = won[0]  # the read before the claim missing it: the claim is what refuses
+    monkeypatch.setattr(hub, "code_holder", lambda code, skip=None: None)
+    with pytest.raises(Invalid) as exc:
+        hub.create_record(amara, "Client", {"name": "Late", "code": "RACE0"})
+    assert exc.value.problems == [f"Code: the client {first['name']} already has the code RACE0"]
+    other = hub.create_record(amara, "Client", {"name": "Other", "code": "FREE"})
+    with pytest.raises(Invalid, match="cannot have that code"):
+        hub.update_record(amara, f"Client/{other['id']}", {"code": "RACE0"})
+    assert hub.records.read("Client", other["id"])["code"] == "FREE" and hub.db.counters.get("key:FREE")["holder"] == f"Client/{other['id']}"
+    assert hub.db.counters.get("key:RACE0")["holder"] == f"Client/{first['id']}"
+    before = hub.db.counters.get("key:RACE0")
+    hub.update_record(amara, f"Client/{first['id']}", {"name": "Renamed"})  # keeps its code: its claim is as it was
+    assert hub.db.counters.get("key:RACE0") == before
+    hub.update_record(amara, f"Client/{first['id']}", {"code": "MOVED"})  # gives its code up: another may have it
+    assert hub.db.counters.get("key:RACE0") is None and hub.db.counters.get("key:MOVED")["holder"] == f"Client/{first['id']}"
+    hub.update_record(amara, f"Client/{other['id']}", {"code": "RACE0"})
+    assert hub.db.counters.get("key:RACE0")["holder"] == f"Client/{other['id']}" and hub.db.counters.get("key:FREE") is None
+    old = hub.db.counters.get("key:MOVED")  # a claim made before claims named a holder is given one by its holder's write
+    hub.db.counters.update({"_id": "key:MOVED"}, {"$unset": {"holder": ""}})
+    hub.update_record(amara, f"Client/{first['id']}", {"name": "Renamed again"})
+    assert hub.db.counters.get("key:MOVED") == old
+
+
+def test_a_type_keeps_how_its_records_are_keyed_whichever_of_its_records_shows_it(hub):
+    """Rule: a type keyed from a record (``key = { from = ... }``) is refused when any record already keyed another
+    way is not keyed by the code of the record it points at (``catalog._key_from_problems`` groups them by the record
+    they point at and the code their keys start with, in the database, never judging by the first one it finds): one
+    whose scope is none (the first, here) does not hide another that is keyed otherwise."""
+    _in_force(hub, CLIENT_CODED)
+    amara = M(hub, "dr-amara")
+    web = f"Client/{hub.create_record(amara, 'Client', {'name': 'Acme', 'code': 'WEB'})['id']}"
+    own = 'id = "Job"\ndata_class = "clinical"\nkey = "JOB"\n[[field]]\nname = "title"\n' \
+          '[[field]]\nname = "client"\ntype = "reference"\ntarget = "Client"\n'
+    _in_force(hub, own)
+    none = hub.create_record(amara, "Job", {"title": "Loose"})
+    tied = hub.create_record(amara, "Job", {"title": "Tied", "client": {"reference": web}})
+    assert (none["meta"]["key"], tied["meta"]["key"]) == ("JOB-1", "JOB-2")
+    from_client = own.replace('key = "JOB"', 'key = { from = "client.code" }').replace(
+        'target = "Client"\n', 'target = "Client"\nrequired = true\n')
+    with pytest.raises(Invalid) as e:
+        _in_force(hub, from_client)
+    assert any("key.from: its records are keyed JOB (JOB-2), not by the code of the client they point at: a type "
+               "keeps how its records are keyed" in p for p in e.value.problems), e.value.problems
+    assert hub.record_type("Job").key == "JOB"
+    hub.update_record(amara, f"Job/{tied['id']}", {"client": None})  # nothing keyed otherwise points at a code now
+    hub.db.records.delete({"_id": f"Job/{tied['id']}"})
+    _in_force(hub, from_client)
+    assert hub.record_type("Job").key_from is not None
+
+
+def test_a_write_that_does_not_change_its_scope_or_the_choice_made_there_reads_nothing_of_it(hub, monkeypatch):
+    """Rule: ``Hub._handing_over`` and ``Hub._chosen_workflow`` read the scope record only for a type whose workflow a
+    scope chooses and a write that points the record at another scope (or makes it), and ``Hub._scope_followed``
+    looks for the records following a scope only when its choice field changed: any other write to either costs
+    them no query, and a type with no ``workflow.from`` costs them none at all."""
+    amara = M(hub, "dr-amara")
+    _in_force(hub, CLIENT_CODED)
+    plain = hub.create_record(amara, "Client", {"name": "Plain", "code": "PLN"})
+    calls = []
+
+    def spy(owner, name):
+        real = getattr(owner, name)
+        monkeypatch.setattr(owner, name, lambda *a, **k: calls.append(name) or real(*a, **k))
+    for owner, name in ((hub, "_chosen_workflow"), (hub.db.links, "find")):
+        spy(owner, name)
+    rt = hub.record_type("Client")
+    assert hub._handing_over(rt, plain, plain) is None and calls == []  # no scope: it asks nothing
+    assert hub._chosen_workflow(rt, plain) is None and calls == ["_chosen_workflow"]  # and answers at once
+    calls.clear()
+    hub.update_record(amara, f"Client/{plain['id']}", {"name": "Plain, renamed", "workflow": "engagement-simple"})
+    assert calls == []  # no type has a workflow chosen by a client yet: nothing follows the field it changed
+
+    _engagements(hub)  # a type whose workflow its client chooses, and clients that are its scope
+    strict, loose = _client(hub, "Birch", "engagement-review", "BIR"), _client(hub, "Cedar", "engagement-simple", "CED")
+    ref = _audit(hub, "Year end", strict)
+    calls.clear()
+    hub.update_record(amara, ref, {"title": "Year end, renamed", "notes": "more"})  # the same scope
+    hub.update_record(amara, strict, {"name": "Birch Ltd"})  # a scope whose choice is as it was
+    assert calls == [], calls
+    hub.update_record(amara, ref, {"client": loose})  # another scope: read, and handed over
+    assert "_chosen_workflow" in calls and _running(hub, ref) == "engagement-simple"
+    calls.clear()
+    hub.update_record(amara, strict, {"workflow": "engagement-simple"})  # the choice it makes changed: its records looked for
+    assert "find" in calls
+
+
+def test_a_step_s_choice_names_what_leaving_it_empty_means_in_a_few_words():
+    from nova import fields as fieldmod
+    assert fieldmod.check_spec({"name": "move_to", "type": "choice", "choices": ["a"], "empty": "Left unplaced"}) == []
+    assert fieldmod.normalize({"name": "move_to", "type": "choice", "choices": ["a"], "empty": "Left unplaced"})["empty"] == "Left unplaced"
+    for bad in ("", "x" * 61, 3):
+        assert any("empty is a few words" in p for p in fieldmod.check_spec(
+            {"name": "move_to", "type": "choice", "choices": ["a"], "empty": bad}))
+    assert any("empty is a few words" in p for p in fieldmod.check_spec({"name": "n", "type": "string", "empty": "None"}))
+
+
+DOSSIER_WRITES = DOSSIER.replace('label = "Close it"\n', 'label = "Close it"\nwrites = "practice.summed"\n').replace(
+    '[[field]]\nname = "status"', '[[field]]\nname = "summary"\n[[field]]\nname = "status"')
+
+
+def test_a_move_may_name_code_that_works_out_fields_it_writes_and_code_not_loaded_refuses_the_move(hub, monkeypatch):
+    """A move that names code (``writes``: ``WRITES`` in a pack's or module's pack.py) is given the record as it would
+    be once moved, the hub, its reference and its type, and what it returns is written in the move's own write. It
+    writes only fields of the type, never the state; code that is not loaded refuses the move; a record moved by an
+    edit that is not a move is not given them."""
+    rana, jo = M(hub, "rana"), M(hub, "jo")
+    _type(hub, DOSSIER_WRITES, "Dossier")
+    assert hub.record_type("Dossier").transition("open", "done")["writes"] == "practice.summed"
+    d = f"Dossier/{hub.create_record(jo, 'Dossier', {'title': 'Year end'})['id']}"
+    with pytest.raises(Invalid, match=re.escape("it cannot be moved now (practice.summed): the code that works out "
+                                                "what it writes is not running")):
+        hub.move_record(jo, d, "done")
+    assert hub.records.read(*d.split("/"))["status"] == "open"
+    seen = []
+
+    def summed(record, hub, ref, record_type):
+        seen.append((record["title"], record["status"], ref, record_type.id))
+        return {"summary": f"{record['title']} is {record['status']}"}
+
+    monkeypatch.setitem(hub.pack.writes, "practice.summed", summed)
+    moved = hub.move_record(jo, d, "done")
+    assert moved["status"] == "done" and hub.records.read(*d.split("/"))["summary"] == "Year end is done"
+    assert seen == [("Year end", "done", d, "Dossier")]
+    other = f"Dossier/{hub.create_record(jo, 'Dossier', {'title': 'Half year'})['id']}"
+    for wrong, why in (({"nope": "x"}, "practice.summed writes 'nope', which is not a field of a dossier that a move may write"),
+                       ({"status": "open"}, "practice.summed writes 'status', which is not a field of a dossier that a move may write")):
+        monkeypatch.setitem(hub.pack.writes, "practice.summed", lambda record, wrong=wrong: wrong)
+        with pytest.raises(Invalid, match=re.escape(why)):
+            hub.move_record(jo, other, "done")
+        assert hub.records.read(*other.split("/"))["status"] == "open"
+    with pytest.raises(Invalid) as e:
+        hub.propose("type", rana, DOSSIER.replace('label = "Close it"\n', 'label = "Close it"\nwrites = ""\n'))
+    assert any("lifecycle.transition to 'done': writes names code in a pack's or module's pack.py (WRITES)" in p
+               for p in e.value.problems)

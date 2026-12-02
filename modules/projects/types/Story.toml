@@ -1,0 +1,7 @@
+# A story: something a user of the project's product gets, usually part of an epic.
+id = "Story"
+extends = "Issue"
+label = "Story"
+plural = "Stories"
+adds = ["Subtask", "ProjectTask", "Bug"]   # the kinds its page offers to add under it, usual first
+summary = "Something a user gets, usually part of an epic."

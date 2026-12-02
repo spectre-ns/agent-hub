@@ -176,6 +176,30 @@ that sets no key takes one from its label (`Engagement`: `ENG`). Once records ca
 change, another type taking it (even after this one is retired), or the practice's code as a key is refused. The
 key opens the record (`/T1-12`, the search box, `GET /api/keys/T1-12`, the MCP tool `find_by_key`).
 
+A record may be keyed by the record it belongs to instead. The type names a required reference to one type and the
+field of that type that holds the code:
+
+```toml
+# Engagement.toml                      # Client.toml
+key = { from = "client.code" }         [[field]]
+[[field]]                              name = "code"
+name = "client"                        required = true
+type = "reference"                     key_code = true
+target = "Client"
+required = true
+```
+
+A client coded `WEB` then has engagements keyed `WEB-1`, `WEB-2`, and one coded `OPS` has `OPS-1`: counted for each
+code, never reused. Every use of a key works as before (`/WEB-2`, the search box, `[[WEB-2]]`, `find_by_key`, lists,
+exports, the track). A code is one to eight capital letters and digits, starting with a letter. No two records share
+one, and it is never a key a type has (or had) or the practice's code; writing one claims it at once, so no type is
+given it later. A code may change only while no record is keyed by it (`WEB-1`); then it stays. A record that is
+moved to another client is keyed anew in that write (`OPS-2`; `record.rekeyed` on the track names both), and its old
+key still finds it. The types under such a type share its key (they set none of their own), so an audit and a review of
+one client are `WEB-1` and `WEB-2`; a record converted within the family keeps its key unless it also moves to another
+client. A type with no `from` is keyed exactly as above. A store of its own (a FHIR
+server) keys nothing from a record.
+
 A type whose records need a number of their own, in a series with no gaps (a document number), says so:
 
 ```toml
@@ -196,6 +220,32 @@ as its key does (not in the address). Only Nova's own record store numbers recor
 With `scope`, each record the scope names has a series of its own: an account's entries are numbered E-2026-0001
 on, and so are another account's. A numbered record keeps its scope. A number is then unique only within its scope,
 so it does not find a record alone; the record's key does.
+
+### What a tree's page offers to add
+
+A record of a tree type (one with a `parent`) lists what is under it, with an "Add a ... under this one" button for each
+kind that may sit there, in a row under the heading. They come in the order of `adds`, a list of type ids the type puts
+first (`adds = ["Page", "Procedure", "Note"]`); a kind it does not name follows, by label. Without `adds`, all
+follow by label. A name that is no kind of the tree is skipped.
+
+### Following a record
+
+A person follows a record with the Follow button on its page (and stops with Unfollow), and whoever comments on a
+record follows it, unless they chose already. A type says whose records people follow without asking:
+
+```toml
+followers = ["reporter", "assignee"]   # member fields: the people in them follow its records
+```
+
+Each entry is a member field (one person or a list). A type under another inherits it. Whoever is named follows until
+they press Unfollow; an agent never follows, even when a field names one.
+
+A move, a comment or a change by someone else tells each follower, once: a notice in their inbox, naming the record by
+its key (`REQ-12: 1 change`). A notice not yet acknowledged counts what happened since (`REQ-12: 3 changes`) instead of
+a new one each time; acknowledging it starts afresh. It never says what changed: not the values, the comment or the
+state moved to; whoever opens the record sees what they may read of it. Nobody is told of their own change, and
+whoever may no longer read the record is told nothing more. Nova sends no email for this: a connector that delivers the
+outbox is how email gets out.
 
 ### Words read from a file
 
@@ -283,11 +333,14 @@ required = true
 
 A reference that names a type above a record's own (`Party/7f3a` for a person) finds it. A record is stored, and its
 page is, as its own type. An abstract type has no `create_` tool, and a workflow whose `record` is abstract works only
-on records that exist (`new_record` is refused).
+on records that exist (`new_record` is refused). A type that names a workflow about an abstract type above it
+(`workflow = "<id>"`, the workflow's `record` the abstract type) walks its own records with it: the workflow starts
+on each record of each type under that one, and gives each its moves.
 
 **A family shares what makes a record one of a kind.**
 
-- **Its key and counter**, for the types that set no key of their own.
+- **Its key and counter**, for the types that set no key of their own (one keyed `from` a record shares that, and
+  keeps each code's counter, whichever type of the family a record is).
 - **Its number.** `[number]` is the top type's, so its series is too: a person and an organisation under `Party` take
   `P-001`, `P-002` from one count, and no two records of the family have the same number.
 - **Each unique key**, across the family of the type that set it: `unique = ["code"]` on `Party` holds between a
@@ -299,6 +352,57 @@ on records that exist (`new_record` is refused).
 as the person it is) keeps its id, its key (when the new type has the same) and its number. Into a type of the family
 with a key of its own, it is given that key, and its old key still finds it. Into another family, it is given its new
 type's key, and a numbered record is not moved.
+
+### A workflow chosen by a scope record
+
+A type's workflow need not be one for all its records. `workflow = { id = "<default>", from = "<reference field>.<choice
+field>" }` leaves the choice to the record the reference names, its **scope** (a client, a team, a ledger): that
+record's choice field lists the workflows its records may follow, and the one it holds is theirs.
+
+```toml
+# types/Engagement.toml (abstract: the types under it share the rule)
+workflow = { id = "engagement-simple", from = "client.workflow" }   # the id is the default
+[[field]]
+name = "client"
+type = "reference"
+target = "Client"
+
+# types/Client.toml
+[[field]]
+name = "workflow"
+type = "choice"
+choices = ["engagement-simple", "engagement-review"]   # each an approved workflow, with its own version
+```
+
+The same scope may also key its records (`key = { from = "client.code" }`, above): the client's code and its choice of
+workflow are two fields of one record, and a record moved to another client takes both in the one write.
+
+- **What each choice must be.** The default and every choice is an approved workflow about the type (or one above
+  it), written as states and edges, using only values of the type's state field, starting where the type starts and
+  fitting it (`catalog.lifecycle_fit`, as for a type's own workflow). A state two of them share has the same label
+  and tone in both, so labels, lists and history stay the type's. A scope type's change, or a workflow's, that breaks
+  any of this is refused in words, as is a type's own.
+- **A record keeps the workflow it was given** (`records.workflow`, also in its `meta.workflow`): its scope's choice
+  when it was made, else the default. `Hub.type_for(type, record)` is the type as that record has it, with the moves of
+  its workflow; every page, tool and check that has the record at hand reads it so. A type with no `from` is its own
+  `type_for`, and nothing about it changes. A record made before its type had `from` follows the default until its
+  scope's choice is applied when its type's workflows are next walked.
+- **A hand-over** happens when a scope's choice changes (each record pointing at it that follows another workflow),
+  or a record's reference moves it to a scope that chooses another (where that scope also has another code, the record
+  is keyed anew in the same write and transaction: both or neither). The old workflow's open run stops, saying why
+  (`run.stopped`); the record follows the new workflow (no new version, `record.handed_over` on the track); and the
+  new workflow starts where the record is, with the work of the state it is in. A record in a final state keeps its
+  workflow. A new workflow with no state for where a record is refuses the change, naming the state: move the record
+  to a state both have first.
+- **A run started because of a condition ends when the record no longer meets it.** An event workflow about a record
+  may say `trigger.where` (over `record`, and `scope`: the record its type is keyed from) and `trigger.ends_when_not =
+  true`: it starts only for a record the condition holds for, and on each save of the record a run nobody has begun
+  (no work of it claimed, held, taken over, passed on, answered or decided) whose record no longer meets the condition is
+  withdrawn (`run.stopped`, "withdrawn: the record no longer meets its start condition"). So a companion started for a
+  record in a scope that asks for it (`scope.<flag> == true`) is withdrawn when the record moves to a scope that does not;
+  once its work is begun it is left to the people on it.
+- **A workflow a scope lists, or a record follows, is not retired.**
+- It is for the hub's own store; a FHIR server keeps no scope's choice.
 
 ### Sign-off that holds
 
@@ -439,6 +543,90 @@ approval stays on this version through to complete; a line's part, quantity or p
 approval on an earlier version, as before. A column a person writes is not a note ("note is for a field only a
 workflow writes").
 
+### A field that starts a new record's form
+
+A date or member field may say what a new record's form starts it with:
+
+```toml
+[[field]]
+name = "on"
+type = "date"
+default = "today"         # the practice's today
+
+[[field]]
+name = "who"
+type = "member"
+default = "me"            # whoever is making the record, when a person
+```
+
+It is the form only: a record made another way (the API, a workflow, an agent) takes what it is given, an edit shows what
+the record holds, and a form shown again after a refusal keeps what was typed. A value in the address (`?who=lee`) wins.
+Anything else, or a field of another type, is refused: "default is for a date field (default = "today") or a member field
+(default = "me", ...)".
+
+### Naming what leaving a choice empty means (`empty`)
+
+An optional choice's form offers an empty option, which says "None" (or "Not set" where one of the choices is itself
+None). A field says what leaving it empty means in its own words with `empty`, at most 60 characters, on a type's field
+and on a step's field in a workflow alike; the stored value stays empty:
+
+```toml
+[[state.work.fields]]
+name = "move_to"
+type = "choice"
+choices_from = "provider_batches"
+empty = "Left unplaced"         # the option that picks none of them, in the dialog's own words
+```
+
+On a step's field `empty` is for a choice (anything else is refused: "empty is a few words (at most 60) for what leaving a
+choice empty means").
+
+A list of a type's records shows no column for the field its title is wholly made of (`title = "{name}"`: the title column
+shows it), and, for a type keyed from another record (`key = { from = "client.code" }`), names that record first.
+
+### A reference that shares a scope
+
+A reference field may say that the record it names has the same value of another field as this record:
+
+```toml
+[[field]]
+name = "site"
+type = "reference"
+target = ["Site"]
+
+[[field]]
+name = "crate"
+type = "reference"
+target = ["Crate"]
+same = "site"             # a Crate of the same site: its own `site` is this record's
+```
+
+The named field is one value of this type, and each type the reference may point at has a field of that name and kind.
+Every write keeps it, whoever writes it, when it adds the reference or changes the field it shares (a pack upgrade, and a
+record kept as it was, do not run it): "Crate: Crate 3 is not of the same site as this parcel: choose a crate of its own
+site". When the write changed the field they share and kept the reference, it says what to do about it: "Crate: Crate 3
+is not of the same site as this parcel: clear crate or choose a crate of its own site" (the record's form clears the
+reference and changes the field in one save). A `[[check]]` reads only its own record, so it cannot say this.
+
+The other way round, a record that others name through a `same` reference does not change the field it shares while any
+of them is left at the old value: a bin moved to another depot with cartons still naming it is refused, naming the first
+few ("Depot: CAR-1 a, CAR-2 b have this bin as their bin, in its old depot: clear bin on them first"). Nothing is moved
+for them: they are cleared first, or moved to the same depot, in their own saves.
+
+### How a reference is held
+
+A reference field holds `{ reference = "Type/id" }` (with `display`, `version` and `sha256` beside it when it has
+them) or the plain text `"Type/id"`: a form sends the text, a workflow step, an import and most packs' demos the
+object. A type that says `object_references = true` holds the object whoever wrote it: a write that gives the text is
+held as the object, for a field, each item of a list of references and a table's column alike, and the type's records
+under it (`extends`) do the same. What reads such a type's references (`{{record.client.reference}}`, a link
+pre-filled on a form, a comparison) reads one shape. A type that does not say it keeps a reference as it was given, so a
+pack's code that reads the text keeps working (the inventory module's, say).
+
+Either shape reads through `.reference` in a placeholder or a condition: a record that holds the text answers
+`{{record.client.reference}}` with the same `Type/id`. A record written before a type said `object_references` is held
+as the object the next time it is saved.
+
 ### Checks
 
 A type's `[[check]]` is a rule every write of its records keeps, whoever writes (a person, the API, MCP, a workflow,
@@ -522,6 +710,20 @@ or a tool (only an import that brings a record in as it was), so it always names
 form, it is not asked for, and it is one value (not a list, not the state). The move's checks read the record as
 stamped, so a check can keep two moves apart, as above.
 
+A move can have code work out fields it writes (`writes`): `WRITES` in a pack's or module's pack.py, `fn(record, ...)`,
+given the record as it would be once moved (by its field names, as stored) and `hub`, `ref`, `today` and `record_type`
+when it takes them. It returns `{field: value}`, which the move writes in its own write, so a signature that makes it
+covers them (the projects module composes a release's kept notes again from its issues as the release is moved to
+released). It reads and never writes elsewhere; it runs for a move made by hand; a field that is not the type's, or is
+its state, is refused; code that is not loaded refuses the move.
+
+```toml
+[[lifecycle.transition]]
+from = ["unreleased"]
+to = "released"
+writes = "projects.release-notes"
+```
+
 A date the mover gives, but that is most often today, starts there on the move's screen (`today`): each is a date the
 move asks for, and it starts at the practice's today while the record holds none. The mover may change it; nothing is
 written until the move is made. qms records a management review as held this way:
@@ -587,14 +789,14 @@ A view (`views/<id>.toml`) is a page of widgets on a 12-column grid. Whoever ope
 ```toml
 id = "orders"
 title = "Orders"
-nav = true                    # in the sidebar
+nav = true                    # in the sidebar (the default; nav = false keeps it off the sidebar)
 roles = ["manager"]           # who sees it and may open it, by its address too; none: everyone (a policy owner always)
 
 [[widget]]
-kind = "line"                 # count, table, list, board, chart, line, tree, links
+kind = "line"                 # count, table, list, board, chart, line, history, tree, timeline, links
 type = "Order"
 measure = "sum(total)"        # sum, avg, min or max of a number; none: how many
-x = "placed_on:month"         # a date, by month, quarter or year
+x = "placed_on:month"         # a date, by day, week, month, quarter or year
 series = "customer.owner"     # a line for each (at most 8; the rest are Other)
 where = "record.status != 'void'"
 grid = { x = 0, y = 0, w = 12, h = 4 }
@@ -602,26 +804,102 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 
 | Key | Means |
 |---|---|
-| `kind` | `count` a number; `table`, `list`; `board` a column per value; `chart` a bar per value; `line` a number over time; `tree` an outline of a type with a parent; `links` places to go |
+| `kind` | `count` a number; `table`, `list`; `board` a column per value; `chart` a bar per value; `line` a number over time; `history` a count or total on each day of a window; `tree` an outline of a type with a parent; `timeline` records as bars over time; `links` places to go |
 | `source` | `records` (the default), `items`, `runs` or `signatures` |
 | `type` | the record type (for records: required; for sign-offs: those on that type, else on every type the reader may read) |
 | `where` | a condition over `record` (records) or `row` (the rest) |
 | `columns`, `sort`, `descending`, `limit` | a table's or list's columns, its order, and at most how many rows (25, up to 1000) |
-| `group_by` | a board's columns, a chart's bars |
+| `group_by` | a board's columns, a chart's bars, a timeline's bands |
+| `lanes` | a board only: a row of columns for each value of this field (as it is, not a date by month), the ones with no value last as "None" ("Unassigned" for a person field). A row is titled as a card shows the field: a person by name, a reference by its record's key and title, a choice by its label; the rows are in the order of those titles. A card is dragged to the columns of its own row; the field is not the one that makes the columns |
+| `order` | `"rank"`, for a list or board of records: the order people gave them by dragging (see Manual order, below) |
+| `sections`, `unsectioned` | a list in manual order, split by a reference field, and the words for the last section (the rows that point at none) |
+| `start`, `end` | a timeline's two date fields (dates or times of the type): a bar runs from one to the other, both days included |
 | `measure` | `sum(path)`, `avg(path)`, `min(path)` or `max(path)` (min and max also of a date); on a number, a chart or a line; `sum(a - b)` a net of two |
 | `rows` | a table of the type (`"lines"`): a number, a chart or a line of records counts each of its rows once |
 | `x`, `series` | a line's date and what it draws a line for |
+| `days`, `window`, `kept`, `stack`, `guide` | a history chart's days: the last `days` (up to 366), or `window = { from, to }` (each end a day, `today`, or `of.<field>`, or a list of them: the first set); `kept` with `via` keeps counting what left the viewed record; `group_by` with `stack = true` piles its values up; `guide = true` draws a line from the total as the window opened to zero |
 | `workflow`, `role`, `status` | for work items and runs (work items are work: a notice, such as the one telling someone their work was moved, is listed only when `where` names `row.kind`) |
 | `links` | `[{ label, href }]` for `links` |
-| `grid` | `{ x, y, w, h }`; no two widgets overlap |
+| `grid` | `{ x, y, w, h }`; no two widgets overlap. It places the widget among the others: its card is as tall as what it shows, never taller for a larger `h`, and not stretched to the card beside it |
+| `column` | a board's own columns, `[[widget.column]]` with `label`, `states` (a list) and `wip` (see below) |
+| `quick` | `[[widget.quick]]`, each a `label` and a `where`: a board's quick filters (see below) |
 
 An unknown key is refused, with the nearest key it may mean.
 
-A path is a field's name or path. A computed widget may follow one reference to a field of the record it names
-(`customer.owner`, when `customer` is one reference to one type), and may group a date by `:month`, `:quarter` or
-`:year` (in Nova's time zone). A board groups by its records' own fields, unbucketed.
+A board of a lifecycle has a column for each state its cards can be in: the states of the workflow each card follows
+(a type whose workflow its scope record chooses has several), those a person moves a record to by hand and the ones the cards are in (not every value the type's state field takes).
+`[[widget.column]]` names the columns instead:
 
-A number or a chart with a measure, a chart grouped by a date's month, quarter or year or by a field a reference
+```toml
+[[widget]]
+kind = "board"
+type = "Order"
+group_by = "status"
+[[widget.column]]
+label = "To do"
+states = ["new"]
+[[widget.column]]
+label = "Doing"
+states = ["packing", "shipping"]   # a column may hold several states; a card dropped on it goes to the first it may move to
+wip = 3                            # the most cards it should hold: a positive whole number
+```
+
+A card in a state no column names is under a last column, "Other" (not a place to drop a card on). A state is in one
+column, and a board grouped by a lifecycle or a choice names only states or values it has; any other board's columns
+are whatever its records hold. With `wip`, a column's header says how many of how many ("2 of 3"); over the limit it
+says "4 of 3" and "Over the limit", and the column is marked. The limit is said, never enforced: a card is still
+dragged into a full column. On a board with `lanes`, the columns are the same in every row, and a column's limit counts
+its cards over all the rows: it is said once, in a head above the rows ("5 of 3"), and each row says only how many it holds.
+
+A board whose records follow a lifecycle draws only the columns its cards can reach: a column it names (`[[widget.column]]`)
+none of whose states a card is in or can be moved to (`views.card_states`, of the workflow each card follows) is left out,
+and one with a card in it is always kept. A board of the records of the one a view is of, by the field that chooses their
+workflow (`via`), counts that record's choice too, so a board with no card yet has the columns of the workflow its cards
+will follow. A board fits the page: its columns share the width (at least 184 px each) and, with more than fit, it scrolls
+sideways in its own box, never past the page.
+
+**Manual order.** A string field with `rank = true` keeps a record's place in an order people arrange by dragging (a
+type has one; it is not required, and a record made without a place comes last; `show = false` keeps it off the
+pages). A list or board of records with `order = "rank"` shows its records in that order (those with no place last;
+`order` and `sort` are not both given), and whoever may edit the type drags a row, or a board's card within its
+column, to a place, or presses Alt with the up or down arrow on it. The drag posts to
+`POST /records/<Type>/<id>/place` (`after` and `before`: the records it was dropped between, by id; `rank`: the field;
+`_version`), which gives it a rank halfway between theirs, so only the dragged record changes, in one version that its
+History folds and words as "Placed". It is refused, in words, to someone who may not edit the type, for a type with no
+rank field, for neighbours that are no longer in that order, and when the version drawn is no longer the record's.
+A list of a type with kinds under it (the backlog of `Issue`: stories, bugs) holds records of those kinds, and each row
+is placed by its own type (`/records/Story/<id>/place`); a record named by the type above its own (`/records/Issue/<id>/place`)
+is placed as the record of that id, as its page opens it. A record is placed beside any record whose type keeps its place
+in the same field, and a new record comes last among all of them.
+
+`sections = "<field>"` (with `order = "rank"`, on a list) splits the list by a reference field: a section for each
+record the field may point at that the reader may read (one in a final state only while it has rows), then a last
+section for the rows that point at none, called what `unsectioned` says (the module's word: `"Backlog"`). Dropping a
+row in another section sends `sections` (the field) and `section` (the record, or empty for the last section) with its
+place, and the field is set in the same write.
+
+A list can offer only some of those records as sections: `sections = { field = "crate", where = "record.owner == of and
+record.status != 'closed'" }`. The `where` is read as a widget's `where` is, over each record the field may point at
+(`record` is that record; `of` the record the view is of, `me` and `period` as there; `record.owner == of` is true of a
+record whose `owner` reference names the viewed one). A record that does not hold it is no section (one the rows still
+name is drawn with them, but takes no drop). The page sends the list it was drawn for (`view`, `widget` its place in the
+view from 1, `of`) with a drop into another section, and the place is refused in words when the record is not one the
+list offers: "<title> is not one of the sections this list offers, so a row is not dropped into it". A request that does
+not say which list is checked by the field's own rules alone (`same`, below), which are the lasting ones. A view whose `order` names a type with no rank field, or whose
+`sections` field is not a reference to one record, is refused when it is saved, naming the type and the field.
+
+A path is a field's name or path. A computed widget may follow one reference to a field of the record it names
+(`customer.owner`, when `customer` is one reference to one type), and may group a date by `:day`, `:week` (from its
+Monday), `:month`, `:quarter` or `:year` (in Nova's time zone). A board groups by its records' own fields, unbucketed.
+
+A timeline (`kind = "timeline"`, `type`, `start`, `end`, optionally `group_by`, `where`, `limit` up to 500 by default) draws
+each record as a bar from its `start` date to its `end` date, in a band for each value of `group_by` (none: one band), with a
+line across for today, and each bar opens its record. A record with only one of the two dates is drawn as a point; a record
+with neither is not drawn, and a line under the chart counts them. It only shows: nothing on it moves a record. `start` and
+`end` must be date or time fields of the type, and `group_by` a field of its own records (not a date by month, nor one a
+reference reaches). In a view `of` a type it draws that record's related records, as every widget does.
+
+A number or a chart with a measure, a chart grouped by a date's day, week, month, quarter or year or by a field a reference
 reaches, every line, and every chart of sign-offs are worked out in the database, not counted from the rows a table
 would list: the numbers cover every record the reader may read, not the first thousand. A sum, minimum or maximum of a decimal is exact (three 0.10s are 0.30); an average is rounded to the
 field's places. A table's column (`lines.*.amount`) is summed in each record, then over the records; its average is
@@ -657,6 +935,79 @@ Lines changed"; `Hub.signed_covers`). A chart or line of sign-offs counts
 them (`group_by = "by"`, `x = "at:month"`). The newest 5000 are read, and a record withheld from the reader as a
 whole is left out, with a note saying how many.
 
+### A history chart
+
+A `history` widget shows how many records, or the sum of a measure, stood under a condition on each day of a window.
+On a day, a record is as its latest version at or before the end of that day (in Nova's time zone) left it, so a
+record that moved on, or was edited, counts as it was; the `where` is read of each record so (`today` is still now).
+
+```toml
+[[widget]]
+kind = "history"
+title = "Left to deliver"
+type = "Parcel"
+where = "record.status != 'delivered'"
+measure = "sum(weight)"       # sum of a number or decimal field, exact; left out: how many records
+window = { from = "of.starts", to = "of.ends" }   # in a view of a Shipment: the days its own dates give
+guide = true                  # a dashed line from the total as the window opened to zero on its last day
+
+[[widget]]
+kind = "history"
+title = "Where the parcels were"
+type = "Parcel"
+group_by = "status"           # a line per value (8 at most, the rest Other); a lifecycle's in its order
+stack = true                  # piled up, the last state at the bottom: a cumulative flow
+days = 30                     # the last 30 days, ending today
+```
+
+The window is `days = N` (1 to 366, ending today) or `window = { from, to }`, each a day (`2026-03-01`), `today`, or
+`of.<field>` (`record.<field>` says the same): a date or time field of the record a view is of, so a view of a
+Shipment draws the days from its `starts` to its `ends`. An end may be a list, `from = ["of.started", "of.starts"]`: the
+first that the record has set is the day (a Shipment that records the day it really began is drawn from then, and from
+its plan when it does not). A day after today is left empty: a line stops, a guide goes on.
+The guide starts at the total that stood as the window opened (when nothing stood then, at the total of the first day with anything). The badge beside a chart with a `measure` is that measure's total on the last day drawn, in the field's own unit, not a count of records. In a view of one record, a record counts on the days it
+is about that one (it leaves the chart on the day it is moved to another). With `via = "<field>"` (a reference of the
+records' type that points at the viewed type: a record of any type, not only a subject) it counts on the days that field,
+as that version of the record had it, named the viewed record; a record moved from one to another counts for each on
+its own days. `kept = "<field>"` (with `via`) names a list of references on the viewed record that says which records
+left it (a shipment's `returned`): each goes on counting, as it stood when it left, for the rest of the window, so the
+chart reads as things stood when the window ended, not as the move after it left them; a record not in the list counts
+only on its own days. A reader who may not read that field is told what they need. The reader sees what they may read: a field
+or a type they may not read says "needs access to …" in place of a chart, a value withheld is not added up, and a
+record withheld as a whole is left out, the widget saying how many.
+
+It reads at most 5,000 records and 50,000 changes of them, and covers at most 366 days; past any, it draws nothing and
+says so ("a history chart covers at most 366 days; this window is 1402", "a history chart reads at most 5,000 records,
+and 6,200 are about this one"). A view with no `of` refuses a window that reads `of.<field>`; a record with no such date
+says "the window needs this shipment's ends, and it has none". Its measure is `sum(field)` of the record's own
+number or decimal field. The graphical editor does not offer it in its palette: it is written in the view's text.
+### Quick filters on a board
+
+A board may offer quick filters: a chip above it for each, switched on and off with a click.
+
+```toml
+[[widget]]
+kind = "board"
+type = "Request"
+group_by = "status"
+
+[[widget.quick]]
+label = "Due this week"
+where = "record.due <= today + 7d"
+
+[[widget.quick]]
+label = "Urgent"
+where = "record.priority == 'urgent'"
+```
+
+A chip's `where` is a condition as a widget's own is (over `record`, `row` and `today`, and `me`: the reader's own id, so
+`record.assignee == me` is a "Mine" chip that is each reader's own). The chips switched on combine
+with AND, and with the widget's own `where`: the board shows the records every one of them holds for. Which are on is
+in the page's address (`/views/requests?quick1=0,1`: `quick` and the board's place among the view's widgets from 1,
+then the chips' places from 0), so a filtered board can be bookmarked and sent; the chips are plain links. A board has
+at most 8, each with a label of its own, and a condition naming a field its type does not have is refused when the view
+is proposed. What the reader may read does not change with a chip: a chip only keeps some of the records they already see.
+
 ### A view of one record, over a period
 
 A view may be of one record (`of`), a type work is about (a subject type), and may ask for a period (`period`):
@@ -666,6 +1017,7 @@ id = "client-books"
 title = "Books"
 of = "Client"                 # a tab on each client's page; not in the sidebar
 period = true                 # From and Through to choose (left out: the year so far)
+lead = true                   # the page opens on this tab, first of its tabs; Details is the next (left out: opens on Details)
 
 [[widget]]
 kind = "chart"
@@ -685,6 +1037,48 @@ date field. A view of one record shows records and sign-offs, not work items or 
 (`nav = true` is refused). Opened for no record, each widget says to open it from one. Its tool (MCP) takes the
 record (`of`) and the days (`from`, `through`).
 
+### A view of a record of any type: `via`
+
+A view may be of a record of any type, not only one work is about. A widget of records says which field of them points
+at the viewed record (`via`), and lists the records whose reference field names it, read from the links index (by the
+record's own type or one above it):
+
+```toml
+id = "client-work"
+title = "Client work"
+of = "Client"                 # any type: a tab on each client's page
+
+[[widget]]
+kind = "board"                # every kind of records widget may say via: a board, a table, a count, a chart
+type = "Engagement"
+via = "client"                # a reference field of Engagement that points at a Client
+group_by = "status"
+```
+
+A widget without `via` still counts records about the viewed one (their `rel = "subject"` reference), so a view of a
+type work is about may mix the two; a view of any other type says `via` in every widget of records, and has no
+sign-offs to show. It is refused when `via` is on a widget of work items or runs, or in a view of no record; when the
+type has no such field; when the field is not a reference; and when the field does not point at the type the view is
+of. A field the reader may not read is not listed through: the widget says what it needs.
+
+A tree widget (`kind = "tree"`) whose `via` is its type's own tree field (the type's `parent`, `via = "parent"`) is the
+exception: it shows the viewed record's whole subtree, every level below it, nested as the widget nests a type's tree,
+not only the records directly under it. It follows the type's tree (`Hub.tree_types`, so across the types that share
+it), shows none of the records outside the viewed one's subtree, and stops at its `limit` (500 unless it says
+otherwise), saying in words that there are more. A record the reader may not read is left out, as in any tree, and the
+records below it are shown at the top of the outline. `via` on any other field, or on any other kind of widget, lists
+one level as before.
+
+### `me` in a view's condition
+
+In a view's `where`, `me` is the member looking at it, as their id, so one view is each reader's own:
+`where = "record.assignee == me"` (a view with `nav = true` is in each reader's sidebar). A member field holds that
+id. `me` has no fields (`me.name` is refused). A type's `[[check]]` and a workflow's conditions are refused if they
+say `me`: they are the same for whoever writes the record or whatever starts the run, so no one is reading.
+
+A reference in a condition (`record.client == 'Client/7f3a'`) is the record it names, however it is written: plainly,
+or with its display, in a list widget and in a number worked out in the database alike.
+
 ## Skills
 
 ```toml
@@ -697,6 +1091,9 @@ name = "income"
 type = "number"
 required = true
 ```
+
+A skill that says `practice_rules = false` is not told the practice's `agent_rules` (a trade's rules, which a
+module's work outside any trade has no use for, and a small model repeats into its notes).
 
 The instructions go to the model with the step's context, marked as data. The output fields become a JSON schema
 for structured output, and the answer is validated against them. The model is asked for every field, in the order
@@ -741,11 +1138,12 @@ Everything is optional. These module-level names are picked up:
 | `register(form) -> dict` | the subject record built from the registration form |
 | `facts(rec) -> dict` | the headline facts on a subject's page; a value `"member:<id>"` shows that member's name |
 | `ACTIONS = {"name": fn(engine, run, step, params, actor)}` | deterministic actions for automation steps. What one returns is its output: `summary`, a sentence saying what it did ("Asked 2 people to read it."), is what the record's page says of it, and each record it made and names there (as a reference or a list of them, under any key) is listed under it, linked |
-| `PROVIDERS = {"name": fn(engine, run, step, member)}` | computed context (`provider:<name>`) |
+| `PROVIDERS = {"name": fn(engine, run, step, member)}` | computed context (`provider:<name>`). A module's are loaded with its code, however the hub is made (an overlay that lists the module, `module install`, `serve`, `agents`, the command line). A module whose files changed after it was reviewed does not run, so its providers are not loaded: a step that reads one is refused in words ("data provider 'x' is not loaded: the m module is not running (...)"), its record page still opens and says so, and every command that opens the hub prints a warning naming the module (`nova module review`, then `module upgrade`) |
 | `GUARDS = {"skill-id": fn(values, ctxview) -> [problems]}` | extra checks on any answer for that skill, from a person or an agent. `ctxview` is what the answerer was shown (`context`, `run`, `step`, `item`), and `by`: who answers (`id`, and `kind`, `person` or `agent`), for a rule that holds an agent only. A guard that takes `hub` is given the `Hub`, to check against what the practice has on file (its rates, its settings); it reads, never writes. A prompt block is guarded by `"block:<id>"`, or by its `extends` skill's guard |
+| `WRITES = {"id": fn(record) -> {field: value}}` | what a move writes besides the fields it asks for, as code (`writes = "<id>"` on a `[[lifecycle.transition]]`): given the record as it would be once moved, it returns the fields to write in the move's own write. It takes `hub`, `ref`, `today` and `record_type` when it names them; not loaded, it refuses the move |
 | `CHECKS = {"id": fn(record) -> [problems]}` | a move's check that is code (`[[lifecycle.transition.check]] code = "<id>"`): given the record as it would be once moved (its fields, by name), it says in words what does not hold. One that takes `hub` is given the `Hub`, to read the practice's settings and what it has on file (it reads, never writes); `today`, the practice's date; `record_type`, the record's type. One not loaded refuses the move |
 | `STANDINS = {"skill-id": fn(ctx) -> {answer, escalate, reason}}` | deterministic answers, so tests and a demo's past need no model (`ModelGateway(hub, scripted=True)`). `"block:<id>"` answers a prompt block, `"mention"` an agent's reply where it is mentioned (`fn(ctx) -> {body}`; `ctx` is what it was given there: `mention`, `record`, `thread`), and `"chat"` an agent's next move in a chat (`fn(ctx) -> {text, calls: [{name, args}]}`; `ctx` has the chat's `messages`, the `tools` by name and the `system` prompt) |
-| `demo(hub)` | demo records and runs, for `init --demo` |
+| `demo(hub)` | demo records and runs, for `init --demo`. `with hub.as_of(12, "14:30"):` sets the clock back to that time on the day 12 days ago (the practice's own), so what is written there (versions, track events, work items) is dated then and goes on from there; a demo that walks its records through the past in order makes charts that read history (history charts, ages) look real, and the track still verifies. Never nested; not forward |
 | `DEMO_REPLACES = ["inventory", ...]` | modules whose own demos (written for any practice) are not run beside the practice's: its `demo` makes their records itself, as that practice keeps them |
 | `UPGRADES = {"id": fn(hub, actor) -> dict \| None}` | what a new version does to what an older one left, each once, in batches (`Hub.run_pack_upgrades`). It runs as Nova (the `hub` actor), and may also propose a change to an agent's profile (`hub.propose_agent_profile`): a policy owner approves it as any other, so a pack never puts more in an agent's hands by itself |
 

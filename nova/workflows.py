@@ -32,7 +32,15 @@ or one from the practice's event catalogue) when ``trigger.when`` holds, or on a
 ``"hourly"``, ``"every 15m"`` / ``"every 2h"`` (15 minutes to 24 hours), ``"daily 07:00"``, ``"weekdays 07:00"``,
 ``"weekly mon 08:00"`` / ``"weekly mon,wed,fri 08:00"``, ``"monthly 1 09:00"`` / ``"monthly last 17:00"``; each fires
 once per slot), once per record of ``trigger.for_each`` matching ``trigger.where``. Such a workflow that people may
-also start by hand is offered, and started, only on a record ``trigger.where`` holds for (``Engine.where_refusal``).
+also start by hand is offered, and started, only on a record ``trigger.where`` holds for (``Engine.where_refusal``). A
+workflow started by hand alone may say ``trigger.where`` too: it is then offered, and started, only on a record of its own
+type where that holds, and so may one that starts on an event: it starts only for a record where that holds. ``where`` reads
+``record`` and, for a record of a type keyed from another (``key = { from = ... }``), ``scope``: that other record, as stored
+(``scope.review == true``: only for a record whose scope asks for it). ``trigger.ends_when_not = true`` keeps the condition
+true for the life of the run: each time the record is saved, a run of the workflow that has not been acted on (no work of it
+claimed, finished or held) whose record no longer meets ``trigger.where`` is withdrawn, its open work cancelled, and the
+record's History says why (``run.stopped``: "withdrawn: the record no longer meets its start condition"). A run someone
+has begun is never withdrawn.
 
 A ``[deadline]`` table (``within = "5d"``, ``escalate_to = "<role>"``) gives every run a time to be done by: a run still
 open after it is flagged once (``run.deadline_missed``, a notice to that role) and keeps ``deadline_missed_at``.
@@ -62,6 +70,11 @@ needs the class to be read.
 
 Steps read the run's context: ``run`` (``run.record`` is the reference of the run's record), ``input``, each finished
 step's output by its id, and ``record``, the run's record as it is when the step runs (``record.documents``).
+
+An automation with ``for_each = "{{linked.Parcel.shipment}}"`` goes through the records of that type (and the types under
+it) whose reference field ``shipment`` names the run's record, as ``{{record.documents}}`` does through the ones it
+lists: ``each`` is each of them, ``each_record`` as it stands. It goes through 500 at most: with more it stops, in
+words, and asks a person. A wait may do the same; a task, which is for people, may not.
 
 An automation with ``for_each = "{{record.documents}}"`` runs its action once per item of that list, in order, all or
 nothing; ``{{each}}`` is the item (a reference stays a reference) and ``each_record`` the record it points at.
@@ -95,7 +108,8 @@ a member field, keeps everyone off the step until the workflow is mended.
 With ``escalate_to = "<role>"``, a notice goes to that role. When an agent's work on a task goes back to people
 (its sponsor rejected it, or the agent gave it up), it goes to ``people_role`` (to whoever started the run, if they
 hold it); with no ``people_role`` and no person holding the step's role, to whoever started the run. ``assign_to = "{{run.record.generalPractitioner}}"``
-offers the item first to that member (still only if eligibility allows). A task with ``assign_to`` and no ``role`` is
+offers the item first to that member (still only if eligibility allows): an agent too, when it holds the step's role and
+could take the work, and the step is not ``persons_only`` or signed by a person. A task with ``assign_to`` and no ``role`` is
 that one person's own work (reading a document they must follow, and signing that they did): it goes to them if they
 are an active person, nobody else takes it or is given it, and it has no ``escalate_to`` (with nobody to do it, the
 practice's escalation role is told).
@@ -265,6 +279,7 @@ class Step:
     # the edge an automation runs on, the state a person's work is done in, and its outcomes' conditions and words
     needs: list | None = None
     on_edge: str | None = None
+    edge_label: str | None = None    # the words of the one edge a task with one way on does: its button says them
     at_state: str | None = None
     outcome_when: dict = field(default_factory=dict)
     outcome_labels: dict = field(default_factory=dict)
@@ -289,7 +304,8 @@ class Workflow:
     when: str | None = None          # trigger.when: a condition over ``event`` (and ``record`` for record events)
     schedule: str | None = None
     for_each: str | None = None      # a record type: one run per matching record when the schedule fires
-    where: str | None = None         # trigger.where: a condition over ``record`` for for_each
+    where: str | None = None         # trigger.where: a condition over ``record`` (and ``scope``) for for_each, or an event
+    ends_when_not: bool = False      # trigger.ends_when_not: an untouched run is withdrawn once its record leaves ``where``
     deadline: str | None = None      # [deadline] within: a run still open this long after it started is late
     deadline_escalate_to: str | None = None  # [deadline] escalate_to: the role told when it is
     one_open_per: str | None = None  # trigger.one_open_per: "record" or "input.<name>": one open run per value
@@ -406,8 +422,14 @@ def parse(source: str, catalog=None) -> Workflow:
         problems.append("trigger.allow_duplicate: lets a starter start another run anyway; it needs one_open_per")
     if trig.get("for_each") and not trig.get("schedule"):
         problems.append("trigger.for_each: needs a schedule (one run per record each time it fires)")
-    if trig.get("where") and not trig.get("for_each"):
-        problems.append("trigger.where: says which records of for_each get a run; add for_each")
+    if trig.get("where") and not trig.get("for_each") and not (doc.get("record") and (trig.get("starters") or trig.get("event"))):
+        problems.append("trigger.where: says which records of for_each get a run, or which records of its own type "
+                        "a workflow started by hand or on an event is for; add for_each, or starters or an event and a record")
+    if "ends_when_not" in trig and not isinstance(trig["ends_when_not"], bool):
+        problems.append("trigger.ends_when_not: true or false")
+    elif trig.get("ends_when_not") is True and not (trig.get("where") and doc.get("record")):
+        problems.append("trigger.ends_when_not: withdraws a run whose record no longer meets trigger.where; it needs "
+                        "a where and a record the workflow is about")
     inputs = []
     for spec in doc.get("input", []) or []:
         problems += check_spec(spec)
@@ -460,7 +482,7 @@ def parse(source: str, catalog=None) -> Workflow:
             until=raw.get("until") or None, wait_for=raw.get("for") or None, at=raw.get("at") or None,
             timeout=raw.get("timeout") or None, state=raw.get("state") or None,
             moves=list(raw.get("moves") or []) if isinstance(raw.get("moves") or [], list) else [None],
-            needs=raw.get("needs"), on_edge=raw.get("on_edge"), at_state=raw.get("at_state"),
+            needs=raw.get("needs"), on_edge=raw.get("on_edge"), edge_label=raw.get("edge_label") or None, at_state=raw.get("at_state"),
             outcome_when=dict(raw.get("outcome_when") or {}), outcome_labels=dict(raw.get("outcome_labels") or {}),
             route=[list(r) for r in raw.get("route") or []] if isinstance(raw.get("route") or [], list) else [])
         step.requires_links, more = _requires_links(raw.get("requires_links"), where)
@@ -520,6 +542,9 @@ def parse(source: str, catalog=None) -> Workflow:
                             f"or at, for_each, and a role to tell what it waits for")
         if step.for_each and not TEMPLATE.fullmatch(str(step.for_each).strip()):
             problems.append(f"{where}: for_each is one placeholder naming a list, e.g. '{{{{record.documents}}}}'")
+        if step.for_each and linked_each(step.for_each) and kind == "task":
+            problems.append(f"{where}: for_each over linked records is for automations and waits; a task is done "
+                            f"once per person")
         if step.where and not step.for_each:
             problems.append(f"{where}: where filters the items of for_each; add for_each")
         for op in ("increment", "decrement"):
@@ -627,6 +652,8 @@ def parse(source: str, catalog=None) -> Workflow:
                 try:
                     for p in expr.paths(cond):
                         head = p.split(".")[0]
+                        if p == "me":  # said already, by check
+                            continue
                         if head not in ids and head not in ("run", "input", "record"):
                             problems.append(f"step {s.id}: the condition reads {p!r}, but there is no step {head!r}")
                 except expr.ExprError:
@@ -681,6 +708,7 @@ def parse(source: str, catalog=None) -> Workflow:
                   record=doc.get("record"), starters=list(trig.get("starters", []) or []), event=trig.get("event"),
                   inputs=inputs, steps=steps, source=source, when=trig.get("when"), schedule=trig.get("schedule"),
                   for_each=trig.get("for_each"), where=trig.get("where"),
+                  ends_when_not=trig.get("ends_when_not") is True,
                   deadline=deadline.get("within") or None, deadline_escalate_to=deadline.get("escalate_to") or None,
                   one_open_per=one or None, allow_duplicate=trig.get("allow_duplicate") is True,
                   one_open_while=while_ or None, new_record=dict(new_record),
@@ -732,6 +760,17 @@ def _on_cancel(raw, ids: set, problems: list) -> list[Step]:
 
 
 TEMPLATE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_\-\.]*)\s*(?:([+-])\s*(\d{1,4})\s*([dwmy]))?\s*\}\}")
+
+
+LINKED_EACH = re.compile(r"\{\{\s*linked\.([A-Za-z][A-Za-z0-9_\-]*)\.([A-Za-z_][A-Za-z0-9_\-]*)\s*\}\}")
+MAX_EACH = 500  # the records a step's for_each over linked records goes through at most
+
+
+def linked_each(text) -> tuple[str, str] | None:
+    """``{{linked.Parcel.shipment}}`` as ``("Parcel", "shipment")``: a ``for_each`` over the records of a type whose
+    reference field names the run's record; None for any other placeholder."""
+    m = LINKED_EACH.fullmatch(str(text or "").strip())
+    return (m.group(1), m.group(2)) if m else None
 
 
 def _fill(m, ctx: dict):

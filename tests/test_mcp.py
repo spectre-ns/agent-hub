@@ -500,3 +500,52 @@ def test_find_by_key_names_a_record_or_work_and_nothing_to_who_may_not_read_it(h
                          "role": "physician", "status": "open", "title": "On no record"})
     got = call(hub, "core", "dr-amara", "find_by_key", {"key": f"{code}-999"})["structuredContent"]
     assert got == {"key": f"{code}-999", "item": "item-loose"}
+
+
+POLICY = '''id = "Policy"
+key = "PLC"
+data_class = "visits"
+[[field]]
+name = "title"
+required = true
+[[field]]
+name = "body"
+type = "markdown"
+[[field]]
+name = "patient"
+type = "reference"
+target = ["Patient"]
+rel = "subject"
+[[field]]
+name = "status"
+type = "choice"
+choices = ["draft", "approved"]
+[lifecycle]
+field = "status"
+initial = "draft"
+in_use = "approved"
+[[lifecycle.transition]]
+from = ["draft"]
+to = "approved"
+label = "Approve it"
+'''
+
+
+def test_resources_do_not_list_a_document_withheld_from_the_member(hub):
+    """A document in force that the patient it is about has withheld from the member is not listed to them (the list
+    reads records as the member may see them, never raw), and is to someone the directive allows."""
+    rana, amara, jo = M(hub, "rana"), M(hub, "dr-amara"), M(hub, "jo")
+    hub.approve(amara, "type", "Policy", hub.propose("type", rana, POLICY)["version"])
+    pat = hub.records.search("Patient", limit=1)[0]
+    rec = hub.create_record(amara, "Policy", {"title": "Hand washing", "body": "Wash them.",
+                                              "patient": {"reference": f"Patient/{pat['id']}"}})
+    hub.update_record(amara, f"Policy/{rec['id']}", {"status": "approved"})
+    uri = f"nova://practice/records/Policy/{rec['id']}"
+    listed = lambda m: [r["uri"] for r in mcp.resources(hub, "practice", m)]  # noqa: E731
+    assert uri in listed(amara) and uri in listed(jo)
+    hub.create_record(rana, "Consent", {
+        "patient": {"reference": f"Patient/{pat['id']}"}, "status": "active", "received": "2026-11-01",
+        "request": "Please keep these from the desk.", "withhold_types": ["Policy"],
+        "allow_members": [{"reference": "Practitioner/dr-amara"}]})
+    assert uri in listed(amara)
+    assert uri not in listed(jo)

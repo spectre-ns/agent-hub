@@ -861,6 +861,7 @@ def _run(hub, sid, member, what, target, a, seq, how) -> dict:
             rec = hub.update_record(member, ref, data, cause=seq, expected_version=a["version"],
                                     comment=a.get("comment"))
             return {**_summary(hub, rt, rec), "_text": f"changed {ref}"}
+        rt = hub.type_for(rt, before)  # the moves of the workflow this record follows
         st = schema.first(before, rt.lifecycle["path"])
         t = rt.transition(st, a["to"])
         allowed = moves_for(rt, member)
@@ -902,6 +903,8 @@ def _run(hub, sid, member, what, target, a, seq, how) -> dict:
                 d.update({k: w[k] for k in ("stat", "texts", "aside") if w.get(k) not in (None, "", {})})
                 if w.get("line"):
                     d["line"] = w["line"]
+                if w.get("history"):
+                    d["history"] = w["history"]
             out.append(d)
         return {"widgets": out, "_text": f"{v.title}: {len(out)} widget(s)"}
     raise Refused(f"there is nothing called {what}")
@@ -932,7 +935,7 @@ def resources(hub, sid: str, member: dict) -> list[dict]:
                     "mimeType": "application/schema+json"})
         lc = rt.lifecycle or {}
         if lc.get("in_use") and any(f["type"] == "markdown" for f in rt.fields):
-            for r in hub.records.search(rt.id, limit=MAX_LIMIT):
+            for r in hub.search_records(member, rt.id, limit=MAX_LIMIT):  # as the member may read it, never raw
                 if schema.first(r, lc["path"]) == lc["in_use"]:
                     out.append({"uri": f"nova://{sid}/records/{rt.id}/{r['id']}",
                                 "name": f"{slug(rt.id)}-{r['id']}", "title": hub.title(r),

@@ -1,0 +1,116 @@
+# Projects: issue tracking for the work a practice does that is not a record of its own business (a website, an office
+# move, a round of fixes). Projects hold issues, and an issue is an epic, a story, a bug, a task or a subtask that goes
+# from To do to Done on its own page, each move validated, in the History, and in its assignee's inbox. A project's code
+# starts its issues' keys (WEB-12), and its workflow is the one they walk: a simple one, or one with a review done by
+# someone other than whoever did the work. Components sort issues, releases gather them and are signed by the project
+# lead once nothing in them is open, and a work log adds hours to its issue.
+#
+# It installs alone and knows nothing about any one practice: it needs only the core (a key from a scope record, a
+# workflow chosen by one, contract 1.3). Its views are the plain ones; the board of one project, "my work" and the
+# release's own page arrive with the core they need.
+
+# 1: Projects, components, releases, issues (epic, story, bug, task, subtask), work logs, and the workflows
+#  projects-simple and projects-review. Each project picks the one its issues walk. Work in a state goes to the
+#  assignee, named in the answer that moves the issue on; a review is picked where it is sent, never the one who did the
+#  work. A release is refused while an issue that names it is open, and signed by the project lead. The daily
+#  projects-due sweep marks an open issue whose due date has passed. A work log adds its hours to its issue once the
+#  core's increment takes a decimal. The project's board, "my issues", an epic's issues and a release's issues are
+#  views of those records (a view of a record of any type, ``via``), the board with a column for each state and a limit
+#  said on In progress.
+# 2: Agents. A project may turn triage on: an agent suggests each new issue's kind, priority, component and likely
+#  duplicates and the project lead accepts or changes it (projects-triage). A lead may ask for an epic to be broken
+#  into stories (projects-breakdown: the agent drafts rows on the epic, the lead keeps, changes or drops them, and each
+#  becomes a story) and for a release's notes (projects-release-notes). An agent may be an issue's assignee: it does
+#  the In progress work with the projects-work skill, or gives it back to a person; In review is always a person's.
+# 3: Sprints. A sprint (SPR) of a project is planned, started and completed by the project lead; a project has one active
+#  sprint at a time, and completing one asks where its unfinished issues go and moves them (to a planned sprint, or back
+#  to the backlog). An agent, when there is one, drafts the sprint's summary for the lead to keep. An issue has a Sprint
+#  and a place (Place, by dragging): the backlog is a project's open issues in that order, in a section for each sprint
+#  and the backlog last; the sprint board has a row for each assignee; the sprint report draws the sprint's burndown from
+#  its own dates; the reports are the velocity of each sprint and a cumulative flow. A project's board is in the same
+#  order. The backlog's sections are the viewed project's planned and active sprints, and an issue's sprint must be one
+#  of its own project's, refused in words otherwise (an issue moved to another project leaves its sprint first).
+# 4: Finding and following. The reporter and the assignee follow an issue without asking (an agent never does), and are
+#  told once when someone else moves, comments on or changes it. The boards (a project's, a sprint's) have quick
+#  filters: Mine, Unassigned, Bugs, Overdue.
+# 5: The roadmap: epics (now with a start date), sprints and releases drawn over time, a band for each project. An issue
+#  may be part of any other issue, at any depth (the one tree of its family, as a wiki's pages are): a bug under a story
+#  under a task under an epic, an epic under an epic; never under itself or under one below it. A subtask still has one.
+# 6: Calmer to use. A reference is held as {reference} whoever writes it, so hours, breakdowns and "add under this one" work
+#  on an issue made in the browser. An issue's lozenge is its own status; helper work (triage, notes) shows apart. Keys
+#  show on cards, trees, lists and pickers; a move keeps no component, release or parent of the old project; boards name
+#  their lanes and fit the page; lists filter by a project's name or key; the burndown has a guide and back-dated demo
+#  history; dialogs confirm in the step's own words; triage, breakdown and release notes are checked and grouped by Nova.
+# 8: An agent that is an issue's assignee can only write: it finishes the work only with what it wrote (its deliverable,
+#  kept on the issue), and work that needs a change outside Nova goes back to a person with the reason.
+# 8: Release notes stay true. Moving a release to released composes the kept notes' sections again from the issues as they
+#  are then (a line's wording is kept, a done issue's line is its title); a release's notes are not written twice at once;
+#  the draft the lead reads is the composed notes.
+[module]
+requires_core = "1.4"
+id = "projects"
+name = "Projects"
+version = "8"
+changes = """A sprint's summary is composed by Nova: what was done, dropped (Won't do) and carried over, each issue by key and
+title, from the issues' own states, with the agent's two or three sentences on how the sprint went above them.
+
+An agent that does an issue's work finishes it only with what it wrote, kept on the issue; work that needs a change
+outside Nova goes back to the project lead.
+
+Calmer to use: a reference is held the same way whoever writes it, an issue's status shows apart from the helper work
+about it, keys show on cards, trees, lists and pickers, boards name their lanes, lists filter by project name, release
+notes are grouped by Nova, and a sprint is completed to the person who started it.
+
+Finding and following: the reporter and the assignee follow an issue, and the boards have quick filters (mine,
+unassigned, bugs, overdue). The roadmap draws epics, sprints and releases over time, a band for each project. An epic
+has a start date. Any issue may be part of any other, at any depth. A triage no one has begun is withdrawn when its issue moves
+to a project that does not ask for it.
+
+Release notes stay true: moving a release to released composes the notes kept earlier again from the issues as they are
+then, a second run of "Write a release's notes" is not offered while one is open, and the draft shows the composed notes.
+Sprints and boards say what happened: a completed sprint's burndown counts what it carried over as left, from the day
+it was started; the sprint board has a Won't do column; the backlog can be dragged again; a list's status picker offers
+only the states its issues can reach; triage keeps an epic an epic; a refused move says why under "Can't ...".
+Versions approved before keep running as they were."""
+summary = "Projects and their issues: keys per project, a workflow each project picks, sprints, releases, work logs and agents that triage and draft."
+requires = []
+shortcuts = ["Project", "Sprint", "Epic", "Story", "Bug", "ProjectTask", "Release"]
+
+[[roles]]
+id = "project-lead"
+name = "Project lead"
+description = "Keeps projects, components and releases, and signs a release once nothing in it is open. Also works issues when the person holds project-member too."
+
+[[roles]]
+id = "project-member"
+name = "Project member"
+description = "Works issues: raises them, takes them up, does the work and logs the hours. Only a project member can be picked as an issue's assignee. An agent may hold it, to work issues assigned to it; never to review."
+
+[[roles]]
+id = "project-assistant"
+name = "Project assistant"
+description = "Reads new issues and suggests how to file them, drafts the stories of an epic and the notes of a release, for a project lead to accept. Reads; writes nothing. An agent may hold it."
+
+[[data_classes]]
+id = "projects"
+name = "Projects"
+description = "Projects, their components and releases. Business data."
+
+[[data_classes]]
+id = "project-work"
+name = "Project work"
+description = "Issues and the hours logged on them. Business data."
+
+[grants.everyone]   # everyone who works here may see what the practice is working on
+read = ["projects", "project-work"]
+
+[grants.project-member]
+read = ["projects", "project-work"]
+write = ["project-work"]
+
+[grants.project-lead]
+read = ["projects", "project-work"]
+write = ["projects", "project-work"]
+
+[grants.project-assistant]   # reads what it suggests from; holds no write, so an agent with it changes no record
+read = ["projects", "project-work"]

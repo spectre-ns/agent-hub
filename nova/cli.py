@@ -94,7 +94,12 @@ def build_hub(args, pack: str | None = None) -> Hub:
         from .records import MedplumRecordStore
         records = MedplumRecordStore(os.environ["MEDPLUM_URL"], os.environ.get("MEDPLUM_CLIENT_ID", ""),
                                      os.environ.get("MEDPLUM_CLIENT_SECRET", ""))
-    return Hub(sd, pack=pack, authorizer=authorizer, records=records)
+    hub = Hub(sd, pack=pack, authorizer=authorizer, records=records)
+    for what, why in ([("the practice pack", hub.pack_problem)] if hub.pack_problem else []) + \
+            [(f"the {m} module", w) for m, w in hub.module_problems.items()]:
+        # its code is not run, so its actions, guards and data providers are not loaded: said where it is seen first
+        print(f"warning: {what} is not running: {why}", file=sys.stderr)
+    return hub
 
 
 def cmd_init(args):

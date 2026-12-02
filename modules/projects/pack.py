@@ -1,0 +1,835 @@
+"""Projects: issues kept in projects, each walking its project's workflow. Business data only, and nothing here
+knows any one practice: a project is a code, a lead and the workflow its issues walk, and an issue is raised, worked
+and done.
+
+What it holds: ``summarize`` (one line for each record, for search and the lists) and ``demo`` (two projects on
+different workflows, issues at each state, releases)."""
+
+import re
+
+from nova import schema
+from nova.fields import FOR_A_PERSON  # a check's problem that is a person's to see to, not the model's
+from nova.expr import shift_date
+
+
+def summarize(rec: dict) -> str:
+    t = rec.get("resourceType")
+    if t == "Project":
+        return f"{rec.get('code', '')}: {rec.get('name', '')} ({rec.get('status', '')})"
+    if t in ("Epic", "Story", "Bug", "ProjectTask", "Subtask"):
+        who = f", {rec['assignee']}" if rec.get("assignee") else ""
+        return f"{t if t != 'ProjectTask' else 'Task'}: {rec.get('title', '')} ({rec.get('status', '')}{who})"
+    if t == "Component":
+        return f"Component: {rec.get('name', '')}"
+    if t == "Release":
+        when = f", {rec['on']}" if rec.get("on") else ""
+        return f"Release {rec.get('name', '')} ({rec.get('status', '')}{when})"
+    if t == "WorkLog":
+        return f"{rec.get('hours', '')} h on {rec.get('on', '')}"
+    return ""
+
+
+# ------------------------------------------------------------------------------------------- what the agents are shown
+OPEN = ("todo", "in-progress", "in-review")
+
+
+def _issue(hub, run):
+    """The run's issue (or the project it is about), as stored, with its reference; (None, None) when it is gone."""
+    ref = run.get("record") or ""
+    if "/" not in ref:
+        return None, None
+    return ref, hub.records.read(*ref.split("/", 1))
+
+
+def _project_of(hub, rec) -> dict | None:
+    ref = schema.ref_of((rec or {}).get("project"))
+    return hub.records.read(*ref.split("/", 1)) if ref and "/" in ref else None
+
+
+def provide_components(engine, run, step, member):
+    """The components of the issue's project, by name, for the agent that triages it."""
+    hub = engine.hub
+    _, rec = _issue(hub, run)
+    proj = schema.ref_of((rec or {}).get("project"))
+    if not proj:
+        return []
+    return [{"value": f"Component/{c['id']}", "label": c.get("name") or c["id"]}
+            for c in hub.records.search("Component", limit=None) if schema.ref_of(c.get("project")) == proj]
+
+
+def provide_open_issues(engine, run, step, member):
+    """The open issues of the issue's project, other than itself, each by its key and title, so a likely duplicate is
+    named by one of them."""
+    hub = engine.hub
+    me, rec = _issue(hub, run)
+    proj = schema.ref_of((rec or {}).get("project"))
+    if not proj:
+        return []
+    out = []
+    for t in hub.concrete(["Issue"]):
+        for r in hub.records.search(t, limit=None):
+            if f"{t}/{r['id']}" != me and r.get("status") in OPEN and schema.ref_of(r.get("project")) == proj:
+                out.append({"value": f"{t}/{r['id']}", "label": f"{(r.get('meta') or {}).get('key', '')} {r.get('title', '')}".strip()})
+    return out[:200]
+
+
+KINDS = ("epic", "story", "bug", "task", "subtask")
+
+
+def provide_kinds(engine, run, step, member):
+    """The kinds the triage may suggest for the run's issue: any, but an epic stays an epic. An epic is the parent the
+    stories hang from (it is broken down, not re-kinded), and a small model asked what an epic reads as once said story."""
+    _, rec = _issue(engine.hub, run)
+    kinds = ("epic",) if (rec or {}).get("resourceType") == "Epic" else KINDS
+    return [{"value": k, "label": k.capitalize()} for k in kinds]
+
+
+STATUS_WORDS = {"todo": "To do", "in-progress": "In progress", "in-review": "In review", "done": "Done",
+                "wont-do": "Won't do"}
+
+
+def release_group(kind: str, status: str) -> str | None:
+    """Where an issue that names a release goes in its notes: done work under New (a bug under Fixed), what is not done
+    under Still open. An issue closed as won't do is in none: it is not in the release."""
+    if status == "done":
+        return "Fixed" if kind == "Bug" else "New"
+    return None if status == "wont-do" else "Still open"
+
+
+def release_issues(hub, ref: str) -> list[dict]:
+    """The issues that name the release ``ref``: each its key, kind, title, status and the group of the notes it goes in."""
+    out = []
+    for t in hub.concrete(["Issue"]):
+        for r in hub.records.search(t, limit=None):
+            if schema.ref_of(r.get("release")) == ref:
+                key, status = (r.get("meta") or {}).get("key", ""), r.get("status", "")
+                out.append({"value": f"{t}/{r['id']}", "key": key, "kind": t, "title": r.get("title", ""),
+                            "status": status, "group": release_group(t, status),
+                            "label": f"{key} {r.get('title', '')} ({STATUS_WORDS.get(status, status)})"})
+    return out[:200]
+
+
+def provide_release_issues(engine, run, step, member):
+    """The issues that name the run's release (``release_issues``)."""
+    ref, _ = _issue(engine.hub, run)
+    return release_issues(engine.hub, ref) if ref else []
+
+
+def provide_issue(engine, run, step, member):
+    """The run's issue as an agent that reads it needs it: its key, kind, title and description. Not who raised it or
+    who has it (an agent given a person's id writes about the person), and not its ids."""
+    _, rec = _issue(engine.hub, run)
+    if not rec:
+        return []
+    return [{"key": (rec.get("meta") or {}).get("key", ""), "kind": rec.get("resourceType", ""),
+             "title": rec.get("title", ""), "description": rec.get("description") or ""}]
+
+
+def provide_sprints(engine, run, step, member):
+    """The planned sprints of the run's sprint's project, other than itself: where its unfinished issues may go."""
+    hub = engine.hub
+    me, rec = _issue(hub, run)
+    proj = schema.ref_of((rec or {}).get("project"))
+    return [{"value": f"Sprint/{r['id']}", "label": r.get("name") or r["id"]}
+            for r in hub.records.search("Sprint", limit=None)
+            if proj and schema.ref_of(r.get("project")) == proj and r.get("status") == "planned"
+            and f"Sprint/{r['id']}" != me]
+
+
+def provide_sprint_issues(engine, run, step, member):
+    """The issues of the run's sprint, each by its key, kind, title and ``state``, in words: Done, Won't do, or where it
+    was carried over to when the sprint was completed (the sprint keeps that, so it says so after the issue moves on)."""
+    hub = engine.hub
+    ref, sprint = _issue(hub, run)
+    sprint = sprint or {}
+    carried = {schema.ref_of(v) for v in sprint.get("carried") or []}
+    over = sprint.get("status") in ("closed", "archived")
+    to = schema.ref_of(sprint.get("carried_to"))
+    where = "the backlog"
+    if to and "/" in to:
+        target = hub.records.read(*to.split("/", 1))
+        where = (target or {}).get("name") or to
+    out = []
+    for t in hub.concrete(["Issue"]):
+        for r in hub.records.search(t, limit=None):
+            here = f"{t}/{r['id']}"
+            if schema.ref_of(r.get("sprint")) == ref or here in carried:
+                key, status = (r.get("meta") or {}).get("key", ""), r.get("status", "")
+                if here in carried:  # not finished when it was completed: where it went, not where it is now
+                    status, state, group = "carried", f"Carried over to {where} when the sprint was completed", "Carried over"
+                elif status in ("done", "wont-do"):
+                    state, group = STATUS_WORDS[status], STATUS_WORDS[status]
+                else:
+                    state = "Not finished" if over else STATUS_WORDS.get(status, status)
+                    group = "Not finished"
+                out.append({"value": here, "key": key, "kind": t, "title": r.get("title", ""), "status": status,
+                            "state": state, "group": group, "where": where, "points": r.get("points"),
+                            "label": f"{key} {r.get('title', '')} ({state})"})
+    return out[:300]
+
+
+PROVIDERS = {"projects-issue": provide_issue, "projects-components": provide_components, "projects-open-issues": provide_open_issues,
+             "projects-kinds": provide_kinds, "projects-release-issues": provide_release_issues, "projects-sprints": provide_sprints,
+             "projects-sprint-issues": provide_sprint_issues}
+
+
+# --------------------------------------------------------------------------------------------------------- actions
+def _agent_can(hub, skill: str) -> bool:
+    """Whether an active agent that holds project-assistant, with an active sponsor, has ``skill``."""
+    for m in hub.active_holders("project-assistant"):
+        sponsor = hub.db.members.get(m["sponsor"]) if m.get("sponsor") else None
+        if m["kind"] == "agent" and sponsor and sponsor.get("status") == "active" \
+                and skill in (m.get("profile") or {}).get("skills", []):
+            return True
+    return False
+
+
+def triage_wanted(engine, run, step, params, actor):
+    """Whether the new issue is to be triaged: its project turned triage on (Project.triage), and an agent could read it."""
+    hub = engine.hub
+    _, rec = _issue(hub, run)
+    proj = _project_of(hub, rec)
+    return {"wanted": bool(proj and proj.get("triage") is True and _agent_can(hub, "projects-triage"))}
+
+
+def assistant_can(engine, run, step, params, actor):
+    """Whether an agent could do the work of a skill (``skill``): a sprint's summary is asked for only then."""
+    return {"can": _agent_can(engine.hub, str(params.get("skill") or ""))}
+
+
+def close_sprint(engine, run, step, params, actor):
+    """The sprint's unfinished issues go to the sprint chosen (``carry_to``: a planned sprint of the project), or back to
+    the backlog; the issues done or won't do stay with the sprint, which is what its summary and its velocity count."""
+    hub = engine.hub
+    ref = run["record"]
+    to = str(params.get("carry_to") or "").strip() or None
+    if to and "/" not in to:
+        raise ValueError(f"where the issues go is a sprint, not {to!r}")
+    moved = []
+    for t in hub.concrete(["Issue"]):
+        for r in hub.records.search(t, limit=None):
+            if schema.ref_of(r.get("sprint")) == ref and r.get("status") in OPEN:
+                hub.update_record(actor, f"{t}/{r['id']}", {"sprint": {"reference": to} if to else None},
+                                  run_id=run["id"])
+                moved.append(f"{t}/{r['id']}")
+    if moved:  # and where they went, kept as it was then (the issues move on)
+        hub.update_record(actor, ref, {"carried": [{"reference": m} for m in moved],
+                                       "carried_to": {"reference": to} if to else None}, run_id=run["id"])
+    return {"moved": moved, "count": len(moved), "to": to or "backlog"}
+
+
+def check_one_active_sprint(record: dict, hub, record_type) -> list[str]:
+    """projects.one-active-sprint, a check on the move that starts a sprint: no other sprint of its project is active."""
+    proj = schema.ref_of(record.get("project"))
+    me = record.get("id")
+    for r in hub.records.search("Sprint", limit=None):
+        if r.get("status") == "active" and r["id"] != me and schema.ref_of(r.get("project")) == proj:
+            return [f"{r.get('name') or r['id']} of this project is still active"]
+    return []
+
+
+def _story_line(line) -> dict | None:
+    """One drafted story, ``Title | points | what it is`` (a bullet or a number before it is dropped), as a table row."""
+    text = re.sub(r"^\s*(?:[-*\u2022]|\d+[.)])\s*", "", str(line or "")).strip()
+    if not text:
+        return None
+    bits = [b.strip() for b in text.split("|")]
+    row = {"title": bits[0][:200]}
+    if len(bits) > 1 and re.fullmatch(r"\d+(\.\d+)?", bits[1]):
+        row["points"] = float(bits[1]) if "." in bits[1] else int(bits[1])
+        bits = [bits[0], *bits[2:]]
+    elif len(bits) > 1 and not bits[1]:
+        bits = [bits[0], *bits[2:]]
+    if len(bits) > 1 and bits[1]:
+        row["description"] = " | ".join(bits[1:])[:2000]
+    return row if row["title"] else None
+
+
+def draft_breakdown(engine, run, step, params, actor):
+    """The agent's lines, as the epic's Draft stories: the rows the project lead then keeps, changes or drops."""
+    hub = engine.hub
+    lines = params.get("stories")
+    if isinstance(lines, str):
+        lines = lines.splitlines()
+    rows = [r for r in (_story_line(x) for x in lines or []) if r][:12]
+    if not rows:
+        raise ValueError("there is no story in what the agent drafted")
+    ref = run["record"]
+    hub.update_record(actor, ref, {"breakdown": rows}, run_id=run["id"])
+    return {"rows": len(rows), "reference": ref}
+
+
+LINE = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])?\s*[*`]*([A-Z][A-Z0-9]*-\d+)[*`]*\s*(?:[|:\u2013\u2014-]\s*)?(.*)$")
+
+
+def agent_lines(lines) -> dict[str, str]:
+    """What the agent wrote for each issue of a release, by key: ``KEY | what it did`` (a bullet before it, or a colon
+    or dash after the key, is dropped)."""
+    if isinstance(lines, str):
+        lines = lines.splitlines()
+    out = {}
+    for line in lines or []:
+        m = LINE.match(str(line or ""))
+        if m and m.group(2).strip():
+            out.setdefault(m.group(1), " ".join(m.group(2).split())[:300])
+    return out
+
+
+HEADS = ("New", "Fixed", "Still open")
+
+
+def compose_notes(issues: list[dict], said: dict[str, str]) -> str:
+    """The sections of a release's notes, grouped from the issues' own states (done stories, tasks and subtasks under
+    New, done bugs under Fixed, whatever is not done under Still open; a section with nothing in it is left out, and an
+    issue closed as won't do is in none). A done issue's line is what was ``said`` for its key, else its title."""
+    def number(i):
+        m = re.search(r"(\d+)$", i["key"])
+        return int(m.group(1)) if m else 0
+    sections = []
+    for head in HEADS:
+        group = sorted((i for i in issues if i["group"] == head), key=number)
+        if group:
+            sections.append(f"### {head}\n" + "\n".join(
+                f"- {i['key']} " + (said.get(i["key"]) or i["title"]) if head != "Still open"
+                else f"- {i['key']} {i['title']} ({STATUS_WORDS.get(i['status'], i['status'])})" for i in group))
+    return "\n\n".join(sections)
+
+
+def release_notes(engine, run, step, params, actor):
+    """The release's notes (``compose_notes``). The agent writes only what a done issue did: its line, else the
+    issue's title."""
+    issues = provide_release_issues(engine, run, step, None)
+    return {"notes": compose_notes(issues, agent_lines(params.get("lines"))), "issues": len(issues)}
+
+
+HEAD = re.compile(r"^###\s+(.*?)\s*$")
+
+
+def recompose_notes(notes: str, issues: list[dict]) -> str:
+    """Notes kept earlier, with their sections (New, Fixed, Still open) composed again from the issues as they are now.
+    The wording of a line under New or Fixed is kept for its issue wherever the issue now goes (a done issue that was
+    still open then has none, so its line is its title); text before the first section and a section of the lead's own
+    (any other ### heading) stay where they were. Notes with no section of Nova's are left as written."""
+    blocks, head = [], None  # (heading or None, lines)
+    for line in notes.splitlines():
+        m = HEAD.match(line)
+        if m:
+            head = m.group(1)
+            blocks.append((head, []))
+        elif blocks:
+            blocks[-1][1].append(line)
+        else:
+            blocks.append((None, [line]))
+    if not any(h in HEADS for h, _ in blocks):
+        return notes
+    said = {}
+    for h, lines in blocks:
+        if h in ("New", "Fixed"):
+            for k, words in agent_lines(lines).items():
+                said.setdefault(k, words)
+    composed, out = compose_notes(issues, said), []
+    for h, lines in blocks:
+        if h in HEADS:
+            out, composed = out + ([composed] if composed else []), ""  # the sections, where the first of them was
+        else:
+            out.append("\n".join(([f"### {h}"] if h is not None else []) + lines).strip("\n"))
+    return "\n\n".join(x for x in out if x)
+
+
+def release_move_writes(record, hub, ref):
+    """What moving a release to released writes: its kept notes with their sections composed again from the issues as
+    they are now, so they never still say an issue is open that was closed since they were kept. A release with no
+    notes kept is not given any."""
+    notes = record.get("notes") or ""
+    if not notes.strip():
+        return {}
+    fresh = recompose_notes(notes, release_issues(hub, ref))
+    return {"notes": fresh} if fresh != notes else {}
+
+
+def _points(v) -> str:
+    """An issue's story points as the pages show them (3, 2.5), or nothing when it has none."""
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return ""
+    return f" ({n:g} point{'' if n == 1 else 's'})"
+
+
+def sprint_summary(engine, run, step, params, actor):
+    """The sprint's summary: the agent's short narrative (how it went against its goal), then what Nova knows from the
+    issues themselves: Done, Won't do, and Carried over to where they went (or Not finished, for a sprint not yet
+    completed), each issue its key, title and points. A section with nothing in it is left out, and the agent names no
+    issue, so it cannot get one's outcome wrong."""
+    issues = provide_sprint_issues(engine, run, step, None)
+
+    def number(i):
+        m = re.search(r"(\d+)$", i["key"])
+        return int(m.group(1)) if m else 0
+    parts = [" ".join(str(params.get("narrative") or "").split())]
+    for group in ("Done", "Won't do", "Carried over", "Not finished"):
+        rows = sorted((i for i in issues if i["group"] == group), key=number)
+        if rows:
+            head = f"Carried over to {rows[0]['where']}" if group == "Carried over" else group
+            parts.append(f"### {head}\n" + "\n".join(f"- {i['key']} {i['title']}{_points(i.get('points'))}" for i in rows))
+    return {"summary": "\n\n".join(p for p in parts if p), "issues": len(issues)}
+
+
+ACTIONS = {"projects.triage-wanted": triage_wanted, "projects.draft-breakdown": draft_breakdown,
+           "projects.release-notes": release_notes, "projects.sprint-summary": sprint_summary,
+           "projects.assistant-can": assistant_can, "projects.close-sprint": close_sprint}
+CHECKS = {"projects.one-active-sprint": check_one_active_sprint}
+WRITES = {"projects.release-notes": release_move_writes}
+
+
+# ---------------------------------------------------------------------------------------------------------- guards
+KEY = re.compile(r"\b([A-Z][A-Z0-9]{0,7})-(\d+)\b")
+
+
+def guard_triage(values, ctx):
+    """Triage's why names no issue that is not there, and every open issue it names as the same is in the duplicates.
+    A key of another project's code is not read as a key (UTF-8, ISO-9001 are not issues)."""
+    c = ctx.get("context") or {}
+    mine = next(iter(c.get("provider:projects-issue") or []), {}).get("key", "")
+    code = mine.rsplit("-", 1)[0] if "-" in mine else ""
+    open_issues = {m.group(0): o for o in c.get("provider:projects-open-issues") or []
+                   if (m := KEY.search(str(o.get("label") or "")))}
+    listed = {str(v) for v in values.get("duplicates") or []}
+    problems = []
+    for m in dict.fromkeys(x.group(0) for x in KEY.finditer(str(values.get("why") or ""))):
+        if m == mine or not code or not m.startswith(code + "-"):
+            continue
+        if m not in open_issues:
+            problems.append(f"why names {m}, which is not an open issue of the project: name only issues in the list "
+                            f"you were given")
+        elif open_issues[m]["value"] not in listed:
+            problems.append(f"why names {m}, but duplicates does not list it: put {open_issues[m]['value']} in "
+                            f"duplicates if it is the same as this issue, or take {m} out of why")
+    return problems
+
+
+def guard_breakdown(values, ctx):
+    """No story repeats the epic's own title or another story's."""
+    c = ctx.get("context") or {}
+    epic = next(iter(c.get("provider:projects-issue") or []), {}).get("title", "")
+    seen, problems = set(), []
+    for line in values.get("stories") or []:
+        row = _story_line(line)
+        if not row:
+            continue
+        title = row["title"].strip().lower()
+        if epic and title == epic.strip().lower():
+            problems.append(f"{row['title']!r} is the epic's own title: a story is a part of it")
+        elif title in seen:
+            problems.append(f"{row['title']!r} is given twice")
+        seen.add(title)
+    return problems
+
+
+def guard_release_notes(values, ctx):
+    """Each line is for a done issue of the release (a line for another key is invented)."""
+    c = ctx.get("context") or {}
+    done = {i["key"] for i in c.get("provider:projects-release-issues") or [] if i.get("group") in ("New", "Fixed")}
+    named = agent_lines(values.get("lines"))
+    problems = [f"{k} is not a done issue of this release: give a line only for the issues marked New or Fixed"
+                for k in named if k not in done]
+    lost = [str(x) for x in values.get("lines") or [] if str(x).strip() and not LINE.match(str(x))]
+    return problems + [f"{x[:60]!r} does not start with an issue's key: write KEY | what it did" for x in lost]
+
+
+def guard_sprint_summary(values, ctx):
+    """The narrative lists no issue: no key (Nova lists them, with the right outcome), no bullets, at most four sentences."""
+    c = ctx.get("context") or {}
+    text = str(values.get("narrative") or "").strip()
+    mine = {i.get("key") for i in c.get("provider:projects-sprint-issues") or []}
+    codes = {k.rsplit("-", 1)[0] for k in mine if k and "-" in k}
+    named = [m.group(0) for m in KEY.finditer(text) if m.group(1) in codes]
+    problems = []
+    if named:
+        problems.append(f"narrative names {', '.join(dict.fromkeys(named))}: name no issue, Nova lists them under Done, "
+                        f"Won't do and Carried over")
+    if re.search(r"^\s*(?:[-*\u2022#]|\d+[.)])\s", text, re.M):
+        problems.append("narrative is a list: write two or three plain sentences, not a list")
+    elif len([x for x in re.split(r"(?<=[.!?])\s+", text) if x.strip()]) > 4:
+        problems.append("narrative is longer than four sentences: write two or three")
+    return problems
+
+
+CHANGED = re.compile(r"\b(updated|changed|fixed|deployed|published|sent|installed|modified|replaced|corrected|applied|"
+                     r"edited|deleted|removed|uploaded|emailed|renamed|migrated|released)\b", re.I)
+
+
+def guard_work(values, ctx):
+    """An agent can only write, so it finishes an issue only with what it wrote (the deliverable): one that reports work
+    and carries none, or only the note again, did nothing Nova can see, and goes to a person (``FOR_A_PERSON``: asked
+    again, a small model would only word the claim differently). Stopping progress and closing as won't do are a
+    person's. A note that says something was changed is asked again, once. A person's answer is not checked."""
+    if (ctx.get("by") or {}).get("kind") != "agent":
+        return []
+    if values.get("outcome") != "finished":
+        return [f"{FOR_A_PERSON}stopping progress and closing an issue as won't do are a person's, not an agent's"]
+    note = str(values.get("note") or "")
+    made = str(values.get("deliverable") or "").strip()
+    if not made or made.lower() == note.strip().lower():
+        return [f"{FOR_A_PERSON}it reports the work finished but has nothing to show for it in Nova: an agent can only "
+                f"write, so a change made anywhere else is not done until a person makes it"]
+    if m := CHANGED.search(note):  # it wrote something, and says it also changed something it cannot reach: said again
+        return [f"the note reports a change ({m.group(0)}), but you can only write: say in it what you wrote (the "
+                f"deliverable), not a change to anything outside Nova"]
+    return []
+
+
+GUARDS = {"projects-triage": guard_triage, "projects-breakdown": guard_breakdown,
+          "projects-release-notes": guard_release_notes, "projects-sprint-summary": guard_sprint_summary,
+          "projects-work": guard_work}
+
+
+# ------------------------------------------------------------------------------------------------------ stand-ins
+def _ctx_issue(ctx):
+    c = ctx.get("context") or {}
+    return next((r for r in (c.get("provider:projects-issue") or []) + (c.get("record:project-work") or [])
+                 if r.get("title")), None)
+
+
+def standin_triage(ctx):
+    """The stand-in model's triage: words in the issue, matched to the project's components and open issues."""
+    rec = _ctx_issue(ctx)
+    if not rec:
+        return {"answer": {}, "escalate": True, "reason": "there is no issue to read"}
+    c = ctx.get("context") or {}
+    words = f"{rec.get('title') or ''} {rec.get('description') or ''}".lower()
+    kind = "bug" if any(w in words for w in ("broken", "wrong", "error", "crash", "fails", "stopped", "bug")) else \
+        "epic" if any(w in words for w in ("redesign", "rebuild", "overhaul", "programme")) else "task"
+    priority = "high" if any(w in words for w in ("urgent", "asap", "outage", "cannot", "stopped")) else (
+        "low" if "typo" in words else "medium")
+    offered = [k["value"] for k in c.get("provider:projects-kinds") or []]
+    kind = kind if kind in offered or not offered else offered[0]
+    answer = {"kind": kind, "priority": priority, "why": f"Read as {'a' if kind != 'epic' else 'an'} {kind} from its "
+                                                         f"words; {priority} because of how it is put."}
+    for comp in c.get("provider:projects-components") or []:
+        if str(comp["label"]).lower() in words:
+            answer["component"] = comp["value"]
+            break
+    dups = [o["value"] for o in c.get("provider:projects-open-issues") or []
+            if (rec.get("title") or "").strip().lower() and (rec["title"].strip().lower() in o["label"].lower())]
+    if dups:
+        answer["duplicates"] = dups[:3]
+    return {"answer": answer, "reason": "read from the words of the issue"}
+
+
+def standin_breakdown(ctx):
+    """The stand-in model's breakdown: a story for each sentence or line of the epic's description, else three steps."""
+    rec = _ctx_issue(ctx)
+    if not rec:
+        return {"answer": {}, "escalate": True, "reason": "there is no epic to break down"}
+    text = str(rec.get("description") or "")
+    parts = [p.strip(" -*") for p in re.split(r"[.\n]+", text) if len(p.strip(" -*")) > 8][:6]
+    title = rec.get("title") or "the epic"
+    if not parts:
+        parts = [f"Plan {title}", f"Build {title}", f"Check {title}"]
+    return {"answer": {"stories": [f"{p[:60]} | {3 if i else 5} | {p}." for i, p in enumerate(parts)]},
+            "reason": "a story for each part of the epic's description"}
+
+
+def standin_release_notes(ctx):
+    """The stand-in model's lines: a done issue's key and its title (Nova groups them)."""
+    c = ctx.get("context") or {}
+    issues = c.get("provider:projects-release-issues") or []
+    if not issues:
+        return {"answer": {}, "escalate": True, "reason": "no issue names this release"}
+    return {"answer": {"lines": [f"{i['key']} | {i['title']}" for i in issues if i.get("group") in ("New", "Fixed")]},
+            "reason": "from the issues that name the release"}
+
+
+def standin_work(ctx):
+    """The stand-in model's work: it says it did the issue and finishes it. (Nothing is really done: a demo agent.)"""
+    rec = _ctx_issue(ctx)
+    if not rec:
+        return {"answer": {}, "escalate": True, "reason": "there is no issue to work"}
+    if any(w in f"{rec.get('title')} {rec.get('description') or ''}".lower() for w in ("decide", "call ", "visit")):
+        return {"answer": {}, "escalate": True, "reason": "it needs a person's decision or a conversation"}
+    return {"answer": {"outcome": "finished", "note": f"Worked on “{rec.get('title')}” and finished it.",
+                       "deliverable": f"Notes on “{rec.get('title')}”: what the issue asks for, written out."},
+            "reason": "did what the issue asks"}
+
+
+def standin_sprint_summary(ctx):
+    """The stand-in model's narrative: how many were done, said against the goal, naming no issue."""
+    c = ctx.get("context") or {}
+    issues = c.get("provider:projects-sprint-issues") or []
+    goal = next((r.get("goal") for r in c.get("record:projects") or [] if isinstance(r, dict) and r.get("goal")), "")
+    done = len([i for i in issues if i.get("status") == "done"])
+    text = f"{done} of {len(issues)} issues were done"
+    text += f" against the goal: {str(goal).rstrip('.')}." if goal else "."
+    if len(issues) > done:
+        text += " The rest were dropped or carried on."
+    return {"answer": {"narrative": text}, "reason": "counted from the sprint's issues"}
+
+
+STANDINS = {"projects-triage": standin_triage, "projects-breakdown": standin_breakdown,
+            "projects-release-notes": standin_release_notes, "projects-work": standin_work,
+            "projects-sprint-summary": standin_sprint_summary}
+
+
+# ---------------------------------------------------------------------------------------------------- the demo
+def _open_item(hub, ref: str) -> dict | None:
+    """The work open on the issue now: its own workflow's, the one item its run walks."""
+    for run in hub.db.runs.find({"record": ref, "status": "running"}):
+        for row in hub.db.items.find({"run_id": run["id"], "status": {"$in": ["open", "claimed"]}}):
+            if row.get("kind") != "notice":
+                return row
+    return None
+
+
+def _count_open_work_from_now(hub) -> None:
+    """Work still open when the demo's back-dated history ends (a sprint's summary asked for when the sprint was
+    completed, days ago) is live: its time allowed counts from now, so nothing is overdue the moment the demo is
+    installed (and nobody is told it is). What was done in the past keeps its dates."""
+    from datetime import datetime, timezone
+
+    from nova import clock
+    zone, real = hub.engine.zone(), datetime.now(timezone.utc)
+    for row in hub.db.items.find({"status": {"$in": ["open", "claimed"]}, "kind": {"$ne": "notice"},
+                                  "due_at": {"$ne": None, "$lt": clock.stamp(real, zone)}}):
+        began = datetime.fromisoformat((row.get("step_started_at") or row["created_at"]).replace("Z", "+00:00"))
+        due = datetime.fromisoformat(row["due_at"].replace("Z", "+00:00"))
+        hub.db.items.set(row["id"], {"due_at": clock.stamp(real + (due - began), zone), "escalated": 0,
+                                     "escalate_next": None})
+        hub.engine._hist_update(row["id"], row["step_id"], due_at=clock.stamp(real + (due - began), zone))
+
+
+def demo(hub) -> None:
+    """Demo only: every person is a project member and the policy owners lead projects. Two projects, Website refresh
+    (WEB) on the simple workflow and Operations (OPS) on the one with a review, with their components, and issues at
+    every state: raised with nobody to do them yet, assigned, in progress, in review, done, closed as won't do, one
+    past its due date, an epic with stories and a subtask under it. WEB has a release that went out and one still to.
+    It is back-dated (``hub.as_of``): the work began three weeks ago, and its sprints have the history, and the points, of a
+    team that had worked them: one completed, one part-way through."""
+    from nova.hub import member_ref
+
+    people = [m for m in hub.members("person") if m.get("status") == "active"]
+    owners = [m for m in people if hub.is_policy_owner(m)]
+    if not owners:
+        return
+    me = {"id": "module:projects", "kind": "automation", "name": "Projects demo", "status": "active"}
+    hub.authz.write([("role:project-member", "assignee", member_ref(m["id"])) for m in people]
+                    + [("role:project-lead", "assignee", member_ref(m["id"])) for m in owners])
+    ids = [m["id"] for m in people]
+
+    def who(n):  # the n-th person, round again when there are fewer
+        return ids[n % len(ids)]
+
+    def else_than(n, *kept):  # the n-th person, or the next, who is not one of ``kept`` (a review is by someone else)
+        return next((p for p in (ids[(n + k) % len(ids)] for k in range(len(ids))) if p not in kept), None)
+
+    boss, other = owners[0]["id"], owners[-1]["id"]
+    for mid, row in (("projects-assistant", {"name": "Project assistant", "roles": ["project-assistant"],
+                                             "profile": {"max_risk": "low", "skills": [
+                                                 "projects-triage", "projects-breakdown", "projects-release-notes",
+                                                 "projects-sprint-summary"]}}),
+                     ("projects-agent", {"name": "Project agent", "roles": ["project-member"],
+                                         "profile": {"max_risk": "low", "skills": ["projects-work"]}})):
+        try:
+            hub.member(mid)
+        except Exception:  # noqa: BLE001 - not there yet: a sponsor, the narrowest roles and no model of its own (the hub's default)
+            hub._create_member(me, {"id": mid, "kind": "agent", "sponsor": boss, **row})
+    today = hub.engine.now().date().isoformat()
+
+    def make(rtype, values, by=me):
+        rt, rec = hub.record_type(rtype), {}
+        for name, v in values.items():
+            if v is not None:
+                f = rt.field(name)
+                rec = schema.set_in(rec, schema.locate(rec, f["path"], f["with"]).split("."), v, f["with"])
+        return f"{rtype}/{hub.create_record(by, rtype, rec)['id']}"
+
+    def ref(r):
+        return {"reference": r}
+
+    def later(n):
+        return shift_date(today, "+", n, "d")
+
+    def earlier(n):
+        return shift_date(today, "-", n, "d")
+
+    def step(r, outcome, assignee=None, review_by=None, **answer):
+        """The issue's open work done as its assignee (anyone who holds the role when it has none), as on its page:
+        ``assignee`` is who does the work it starts, ``review_by`` who reviews what it sends for review."""
+        item = _open_item(hub, r)
+        if item is None:
+            return
+        actor = hub.member(item["assignee"] or who(0))
+        pick = {"projects-review/review": review_by} if review_by else None
+        hub.engine.complete(actor, item["id"], {"outcome": outcome, **({"assignee": assignee} if assignee else {}),
+                                                **answer}, assign=pick, assign_required=bool(pick))
+
+    def at(days_ago, when="10:00"):
+        """The clock set back to that day, so what is written has the history a team that had worked a while would."""
+        return hub.as_of(days_ago, when)
+
+    # the work began three weeks ago: the projects, their sprints and the first backlog are entered then, and the
+    # issues move on over the days after, so the sprint's burndown and the cumulative flow have a past to draw
+    with at(22, "09:00"):
+        web = make("Project", {"name": "Website refresh", "code": "WEB", "lead": boss, "workflow": "projects-simple",
+                               "starts": earlier(40), "ends": later(60), "status": "active",
+                               "description": "Rebuild the public website: a faster checkout and tidier content."})
+        ops = make("Project", {"name": "Operations", "code": "OPS", "lead": other, "workflow": "projects-review",
+                               "starts": earlier(20), "ends": later(90), "status": "active",
+                               "description": "The office's own improvements. Each piece of work is reviewed by "
+                                              "someone other than whoever did it."})
+        checkout = make("Component", {"project": ref(web), "name": "Checkout", "lead": who(1)})
+        content = make("Component", {"project": ref(web), "name": "Content", "lead": who(2)})
+        supplies = make("Component", {"project": ref(ops), "name": "Supplies", "lead": who(2)})
+        first = make("Release", {"project": ref(web), "name": "1.0", "on": earlier(14)})
+        second = make("Release", {"project": ref(web), "name": "2.0", "on": later(30)})
+        spring = make("Release", {"project": ref(ops), "name": "Spring", "on": later(45)})
+
+        def issue(kind, project, title, **kw):
+            return make(kind, {"title": title, "project": ref(project), "reporter": who(0), **kw})
+
+        # Website refresh (simple): an epic with stories under it, a bug past its due date, work done and work dropped
+        epic = issue("Epic", web, "New checkout", priority="high", starts=earlier(30), due=later(30),
+                     release=ref(second), assignee=who(0))
+        guest = issue("Story", web, "Guest checkout", parent=ref(epic), priority="high", points=5,
+                      component=ref(checkout), release=ref(second), due=later(10), estimate="12.00", assignee=who(1),
+                      description="A visitor can pay without making an account.")
+        saved_carts = issue("Story", web, "Saved carts", parent=ref(epic), points=3, component=ref(checkout),
+                            release=ref(second), description="A cart is kept for a returning visitor.")  # nobody yet
+        tests = issue("Subtask", web, "Write the checkout tests", parent=ref(guest), assignee=who(1),
+                      priority="medium")
+        bug = issue("Bug", web, "Total is wrong with two coupons", priority="highest", component=ref(checkout),
+                    due=earlier(3), assignee=who(2), release=ref(second),
+                    description="Two coupons in one cart take the discount twice.")
+        done = issue("ProjectTask", web, "Update the footer links", priority="low", points=2, component=ref(content),
+                     release=ref(first), assignee=who(3))
+        dropped = issue("ProjectTask", web, "Retire the old blog", priority="lowest", points=1, component=ref(content),
+                        assignee=who(3))
+        agent_task = issue("ProjectTask", web, "Update the copyright year in the footer", priority="low",
+                           component=ref(content), assignee="projects-agent")
+        contact = issue("ProjectTask", web, "Fix the contact form", priority="medium", points=3,
+                        component=ref(content), assignee=who(1))
+        copy = issue("ProjectTask", web, "Tidy the home page copy", priority="low", points=2, component=ref(content),
+                     assignee=who(2))
+        hero = issue("ProjectTask", web, "Compress the hero image", priority="low", points=2, component=ref(content),
+                     assignee=who(3))
+        badge = issue("Bug", web, "Cart badge shows the wrong count", priority="medium", points=2,
+                      component=ref(checkout), assignee=who(1))
+        shipping = issue("ProjectTask", web, "Update the shipping page", priority="low", points=3,
+                         component=ref(content), assignee=who(2))
+
+    # sprints: WEB's first is completed (what it did not finish went to the second, which is active) and a third is
+    # planned; OPS has one active. The issues are in order: the backlog is what is in no sprint
+    def sprint_step(r, outcome, **answer):
+        item = _open_item(hub, r)
+        hub.engine.complete(hub.member(boss), item["id"], {"outcome": outcome, **answer})
+
+    def in_sprint(sprint_ref, *issues):
+        for i in issues:
+            hub.update_record(hub.member(boss), i, {"sprint": ref(sprint_ref)})
+
+    with at(22, "09:30"):
+        sprint1 = make("Sprint", {"project": ref(web), "name": "Sprint 1",
+                                  "goal": "Tidy the content and fix the footer.",
+                                  "starts": earlier(21), "ends": earlier(8)})
+        sprint2 = make("Sprint", {"project": ref(web), "name": "Sprint 2", "goal": "Guest checkout, with its tests.",
+                                  "starts": earlier(7), "ends": later(6)})
+        make("Sprint", {"project": ref(web), "name": "Sprint 3", "goal": "Saved carts and the coupon fix.",
+                        "starts": later(7), "ends": later(20)})
+    with at(22, "16:00"):
+        in_sprint(sprint1, done, dropped, saved_carts, contact, copy, hero)
+    with at(21, "09:00"):
+        sprint_step(sprint1, "started")
+    with at(20):
+        step(epic, "started", assignee=who(0))
+    with at(19):
+        step(done, "started", assignee=who(3))
+    with at(18):
+        step(contact, "started", assignee=who(1))
+    with at(17):
+        step(dropped, "dropped", reason="The new site keeps it, so there is nothing to retire.")
+    with at(16, "15:00"):
+        step(done, "finished", note="Links checked and fixed.")
+    with at(14):
+        step(copy, "started", assignee=who(2))
+    with at(14, "16:00"):  # a release goes out only once what names it is done, signed by a project lead
+        hub.move_record(hub.member(boss), first, "released",
+                        signature="I release this version: nothing open is left in it")
+    with at(13, "15:00"):
+        step(contact, "finished", note="The form sends again.")
+    with at(12):
+        step(hero, "started", assignee=who(3))
+    with at(11, "15:00"):
+        step(copy, "finished", note="Shorter, and in the same voice.")
+    with at(9, "15:00"):
+        step(hero, "finished", note="Down to a fifth of its size.")
+    with at(8, "17:00"):
+        sprint_step(sprint1, "completed", carry_to=sprint2)  # the saved carts were not finished: they go on to Sprint 2
+    with at(8, "17:30"):
+        in_sprint(sprint2, guest, tests, bug, agent_task, badge, shipping)
+    with at(7, "09:00"):
+        sprint_step(sprint2, "started")
+    with at(6):
+        step(guest, "started", assignee=who(1))
+        step(badge, "started", assignee=who(1))
+
+    # Operations (with a review): the work is done by one person and reviewed by another
+    with at(6, "11:00"):
+        ops_epic = issue("Epic", ops, "Office move", priority="medium", starts=earlier(5), due=later(60),
+                         description="Move the office to the new floor. Order and fit the shelving. Update the signs "
+                                     "and the address on the website.")
+        shelving = issue("ProjectTask", ops, "Order new shelving", component=ref(supplies), release=ref(spring),
+                         assignee=who(2), estimate="6.50", points=3)
+        sensor = issue("Bug", ops, "Door sensor stopped logging", priority="high", assignee=who(1), points=2)
+        switch = issue("Story", ops, "Switch to the new supplier", priority="medium", component=ref(supplies),
+                       assignee=who(0), points=5)
+        issue("ProjectTask", ops, "Draft the move checklist", priority="medium", due=later(20), assignee=who(2))
+        ops_sprint = make("Sprint", {"project": ref(ops), "name": "Sprint 1",
+                                     "goal": "Order the shelving and fix the sensor.",
+                                     "starts": earlier(5), "ends": later(9)})
+    with at(6, "16:00"):
+        in_sprint(ops_sprint, shelving, sensor, switch)
+    with at(5, "09:00"):
+        sprint_step(ops_sprint, "started")
+    with at(5):
+        step(tests, "started", assignee=who(1))
+        step(bug, "started", assignee=who(2))
+    with at(4):
+        step(shipping, "started", assignee=who(2))
+        step(shelving, "started", assignee=who(2))
+        step(sensor, "started", assignee=who(1))
+        step(switch, "started", assignee=who(0))
+    with at(4, "15:00"):
+        step(badge, "finished", note="The badge counts what is in the cart.")
+    with at(3):
+        step(agent_task, "started", assignee="projects-agent")
+    with at(3, "14:00"):
+        if else_than(0, who(1)) and else_than(0, who(0)):  # a review needs a second person
+            step(sensor, "finished", review_by=else_than(0, who(1)), note="Replaced the battery; it logged again.")
+            step(switch, "finished", review_by=else_than(1, who(0)),
+                 note="New account opened and the standing order moved.")
+    with at(3, "16:00"):
+        make("WorkLog", {"issue": ref(guest), "hours": "3.50", "on": earlier(3), "who": who(1),
+                         "note": "Sketched the flow"})
+    with at(2, "11:00"):
+        if else_than(0, who(1)) and else_than(0, who(0)):
+            step(switch, "approved", comment="Checked the first delivery against the order.")
+    with at(2, "15:00"):
+        step(shipping, "finished", note="The new rates are on the page.")
+    with at(2, "16:00"):
+        make("WorkLog", {"issue": ref(guest), "hours": "2.25", "on": earlier(2), "who": who(1),
+                         "note": "Built the form"})
+    with at(1, "16:00"):
+        make("WorkLog", {"issue": ref(tests), "hours": "1.00", "on": earlier(1), "who": who(1),
+                         "note": "First tests"})
+        make("WorkLog", {"issue": ref(bug), "hours": "0.75", "on": earlier(1), "who": who(2),
+                         "note": "Found the cause"})
+
+    # the project now asks for triage of what is raised
+    hub.update_record(hub.member(boss), web, {"triage": True})
+    issue("Bug", web, "Product photos load slowly on the checkout page", priority=None,
+          description="The photos on the checkout page take several seconds to appear.")
+
+    # a lead asks for an epic to be broken down and a release's notes to be drafted: the agent drafts, the lead decides
+    hub.engine.start(hub.member(boss), "projects-breakdown", record=ops_epic)
+    hub.engine.start(hub.member(boss), "projects-release-notes", record=second)
+    _count_open_work_from_now(hub)

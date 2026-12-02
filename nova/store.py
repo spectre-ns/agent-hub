@@ -46,7 +46,7 @@ from pymongo.errors import DuplicateKeyError, PyMongoError
 from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
-from . import decimals
+from . import clock, decimals
 
 ASC, DESC = pymongo.ASCENDING, pymongo.DESCENDING
 
@@ -74,7 +74,7 @@ def is_transient(exc: BaseException) -> bool:
 
 
 def utcnow() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return clock.instant().replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _sort(sort) -> list[tuple[str, int]]:

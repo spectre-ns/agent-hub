@@ -21,7 +21,7 @@ import urllib.request
 from typing import Protocol
 
 from .db import Database, utcnow
-from . import decimals
+from . import clock, decimals
 
 
 def subject_of(rec: dict, subject_types=frozenset()) -> str | None:
@@ -46,6 +46,13 @@ def subject_of(rec: dict, subject_types=frozenset()) -> str | None:
         if ref.split("/")[0] in subject_types:
             return ref
     return None
+
+
+def stamped() -> str:
+    """The instant a record row was written, to the microsecond (``updated_at``, which a list sorts on): two records
+    written in the same second still list newest first, where the record's own ``lastUpdated`` (to the second)
+    could not tell them apart."""
+    return clock.instant().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def new_id() -> str:
@@ -118,8 +125,9 @@ class LocalRecordStore:
         # each reader sees it (``[("_", without any of them), (class, with only that class's)]``) and a stamp of the
         # type's classes; a search by someone who may not read a class looks only in the parts they may read
         self.parts_fn = lambda rec: ([], "")
-        # and this: the key of a type's records (T1), or None for a type whose records have none
-        self.key_fn = lambda rtype: None
+        # and this: the key of a type's records (T1), or None for a type whose records have none; the record too, for a
+        # type keyed from the record it points at (WEB, the code of its client)
+        self.key_fn = lambda rtype, rec=None: None
         # and this: a record's own number, for a type that numbers its records ([number]), and the type whose series
         # it is in (the one that numbers them: a type under it numbers in its series), kept beside it, unique there
         self.number_fn = lambda rtype, rec: None
@@ -138,13 +146,16 @@ class LocalRecordStore:
             n += 1
         return n
 
-    def create(self, rtype, data, *, key=None):
+    def create(self, rtype, data, *, key=None, workflow=None):
         """A new record. It is given its key here (T1-12: its type's key and the next number in that type, never
         reused), in the transaction of the write that makes it: a write undone gives its number back. ``key``: the
-        key it keeps instead (a record moved to another type of its family, which shares its key and counter)."""
+        key it keeps instead (a record moved to another type of its family, which shares its key and counter).
+        ``workflow``: the workflow it follows, when its type's is chosen by a scope record (``Hub.type_for``)."""
         rec = {**data, "resourceType": rtype, "id": data.get("id") or new_id()}
         rec["meta"] = {"versionId": "1", "lastUpdated": utcnow()}
-        code, kn = self.key_fn(rtype), None
+        if workflow:
+            rec["meta"]["workflow"] = workflow
+        code, kn = self.key_fn(rtype, rec), None
         if key:
             kn = int(key.rsplit("-", 1)[1])
             rec["meta"]["key"] = key
@@ -152,10 +163,16 @@ class LocalRecordStore:
             kn = self.db.next_seq(f"key:{code}")
             rec["meta"]["key"] = f"{code}-{kn}"
         self.db.records.insert({"_id": f"{rtype}/{rec['id']}", "type": rtype, "id": rec["id"],
-                                "key": rec["meta"].get("key"), "kn": kn, **self._numbered(rtype, rec),
+                                "key": rec["meta"].get("key"), "kn": kn, **({"workflow": workflow} if workflow else {}),
+                                **self._numbered(rtype, rec),
                                 "subject": self.subject_fn(rec), "data": rec, "version": 1,
-                                "updated_at": rec["meta"]["lastUpdated"], **self._indexed(rec)})
+                                "updated_at": stamped(), **self._indexed(rec)})
         return rec
+
+    def pin(self, rtype: str, rid: str, workflow: str) -> None:
+        """The workflow a record follows from now on, with no new version: the record says nothing different."""
+        self.db.records.update({"_id": f"{rtype}/{rid}"},
+                               {"$set": {"workflow": workflow, "data.meta.workflow": workflow}})
 
     def _numbered(self, rtype: str, rec: dict) -> dict:
         number, of = self.number_fn(rtype, rec) or (None, None)
@@ -180,8 +197,8 @@ class LocalRecordStore:
         """Give a key to every record that has none (made before records had keys), in the order they were made (their
         first versions' times). Returns how many were keyed."""
         todo = []
-        for row in self.db.records.find({"key": None}, fields=["type", "id"]):
-            code = self.key_fn(row["type"])
+        for row in self.db.records.find({"key": None}, fields=["type", "id", "data"]):
+            code = self.key_fn(row["type"], row["data"])
             if code:
                 first = self.db.record_versions.find_one({"type": row["type"], "id": row["id"]}, sort="version",
                                                          fields=["at"])
@@ -204,25 +221,35 @@ class LocalRecordStore:
                 out[row["_id"]] = row["data"]
         return out
 
-    def update(self, rtype, rid, data):
+    def update(self, rtype, rid, data, *, key=None, workflow=None):
+        """Replace a record. It keeps its key, unless ``key`` gives it another (a record moved to the scope that
+        keys it otherwise), which is then its key from this version on. ``workflow``: the workflow the record
+        follows from now on (``Hub._hand_over``); else it keeps its own."""
         with self.db:
             row = self.db.records.get(f"{rtype}/{rid}")
             if not row:
                 raise KeyError(f"{rtype}/{rid}")
             version = row["version"] + 1
+            kept = key or row.get("key")
+            follows = workflow or row.get("workflow")
             rec = {**data, "resourceType": rtype, "id": rid, "meta": {"versionId": str(version), "lastUpdated": utcnow(),
-                                                                      **({"key": row["key"]} if row.get("key") else {})}}
+                                                                      **({"key": kept} if kept else {}),
+                                                                      **({"workflow": follows} if follows else {})}}
             self.db.records.set(row["_id"], {"data": rec, "subject": self.subject_fn(rec), "version": version,
+                                             **({"key": key, "kn": int(key.rsplit("-", 1)[1])} if key else {}),
+                                             **({"workflow": follows} if follows else {}),
                                              **self._numbered(rtype, rec),
-                                             "updated_at": rec["meta"]["lastUpdated"], **self._indexed(rec)})
+                                             "updated_at": stamped(), **self._indexed(rec)})
             return rec
 
     def search(self, rtype=None, *, subject=None, limit=200, text=None, field=None, since=None, until=None,
-               offset=0, visible=None, plain=None):
+               offset=0, visible=None, plain=None, match=None, order=None):
         """``visible`` (with ``plain``): the reader may not read some fields' data classes. Each word must then be
         in a part of the record they may read: one with a data class in ``visible``, or a record of a type in
         ``plain`` (whose fields have no classes of their own). A hidden field's value never matches. ``offset``:
-        skip that many (a page further on), counted in the database."""
+        skip that many (a page further on), counted in the database. ``match``: a database condition (an aggregation
+        expression over the stored document, ``nova/listing.py``) every record must meet; ``order``: ``{"_k": the
+        sort key's expression, "dir": 1 or -1}``, in place of newest first (records with no key last either way)."""
         flt: dict = {}
         if rtype:  # a type, or several (a type and those under it)
             flt["type"] = rtype if isinstance(rtype, str) else rtype[0] if len(rtype) == 1 else {"$in": list(rtype)}
@@ -247,6 +274,16 @@ class LocalRecordStore:
             if until:
                 rng["$lt"] = until
             flt[f"data.{field}"] = rng
+        if match is not None:
+            flt["$expr"] = match
+        if order is not None:
+            stages = [{"$match": flt}, {"$set": {"_k": order["_k"]}}, {"$set": {"_n": {"$cond": [{"$eq": ["$_k", None]}, 1, 0]}}},
+                      {"$sort": {"_n": 1, "_k": order["dir"], "updated_at": -1, "_id": 1}}]
+            if offset:
+                stages.append({"$skip": offset})
+            if limit:
+                stages.append({"$limit": limit})
+            return [r["data"] for r in self.db.records.aggregate(stages + [{"$project": {"data": 1}}])]
         return [r["data"] for r in self.db.records.find(flt, sort=[("updated_at", -1)], limit=limit,
                                                          skip=offset or 0, fields=["data"])]
 

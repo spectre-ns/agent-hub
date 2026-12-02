@@ -1,0 +1,36 @@
+id = "projects-release"
+title = "Release"
+summary = "The issues that name a release, how many are done, and what is still in the way of releasing it."
+of = "Release"
+
+[[widget]]
+kind = "count"
+title = "In it"
+type = "Issue"
+via = "release"
+grid = { x = 0, y = 0, w = 3, h = 1 }
+
+[[widget]]
+kind = "count"
+title = "Still open"
+type = "Issue"
+via = "release"
+where = "record.status in ['todo', 'in-progress', 'in-review']"
+grid = { x = 3, y = 0, w = 3, h = 1 }
+
+[[widget]]
+kind = "chart"
+title = "By status"
+type = "Issue"
+via = "release"
+group_by = "status"
+grid = { x = 6, y = 0, w = 6, h = 1 }
+
+[[widget]]
+kind = "table"
+title = "Its issues"
+type = "Issue"
+via = "release"
+columns = ["title", "project", "assignee", "status", "due"]
+sort = "status"
+grid = { x = 0, y = 1, w = 12, h = 1 }

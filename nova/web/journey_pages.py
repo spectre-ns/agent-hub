@@ -172,7 +172,11 @@ class JourneyPages:
                      else f'{_n(n, "change", "changes")} to {ln["classes"]} fields')
             return f'<li class="jr-line tl-hidden muted">{e(words)}, not shown to you</li>'
         if kind == "edit":
-            if ln["changed"]:
+            if ln.get("placed"):
+                text = ("Placed" if ln["placed"] == 1 else f"Placed {ln['placed']} times") \
+                    + (", changing " + ", ".join(ln["changed"]) if ln["changed"] else "") \
+                    + (" and fields you may not read" if ln["unread"] else "")
+            elif ln["changed"]:
                 text = "Changed " + ", ".join(ln["changed"]) + (" and fields you may not read" if ln["unread"] else "")
             elif ln["unread"]:
                 text = "Changed fields you may not read"
