@@ -57,7 +57,7 @@ A **pack** makes a Nova install a kind of practice. Four ship in `packs/`:
 | Pack | What it is |
 |---|---|
 | `general-practice` | a family medicine clinic: visits, lab results, renewals, referrals, claims |
-| `accounting-office` | an accounting office: personal tax, bookkeeping, corporate year-end, GST/HST, payroll |
+| `accounting-office` | an accounting office: personal tax, bookkeeping, corporate year-end, GST/HST, payroll, and compilation (CSRS 4200), review (CSRE 2400) and audit (CAS) engagements |
 | `medical-device` | a medical device maker's quality system (ISO 13485, 21 CFR 820): design, risk, production, complaints, adverse event reports, recalls ([medical-device.md](medical-device.md)) |
 | `project-management` | an organisation whose work is projects (a software or open-source services company, an agency, a consultancy): clients, directors and the people who do the work; the work itself is the projects module's, and the pack names no module |
 

@@ -102,7 +102,8 @@ second one both:
 # a clinic with document control, quality, a wiki and stock (an overlay, in overlays/: see the customization guide)
 NOVA_DATABASE_NAME=harbourview nova --state state-harbourview init --pack harbourview --demo
 
-# an accounting office: personal tax, bookkeeping, corporate year-end, GST/HST and payroll
+# an accounting office: personal tax, bookkeeping, corporate year-end, GST/HST, payroll, and compilation, review and
+# audit engagements
 NOVA_DATABASE_NAME=accounting nova --state state-accounting init --pack accounting-office --demo
 
 # a medical device maker's quality system (ISO 13485, 21 CFR 820); ironbound is the same with the company wiki
@@ -165,6 +166,27 @@ by the client on the portal; and, for a corporation, the T2's figures for keying
 Schedules 100 and 125, Schedule 1 and Schedule 8. In the demo, the bakery's first three GST/HST quarters are filed and
 its year's trial balance is final, the oven's amortization approved; its statements wait for Anne, and its T2
 figures and last quarter's return for Rob.
+
+A compilation (CSRS 4200), a review (CSRE 2400) or an audit (CAS) of a client's year has an engagement file. The
+engagement names its partner, its team and, for an audit the firm's policy gives a quality review (`[practice.assurance]
+quality_review`, every audit by default), a quality reviewer who is not on the team; each declares their independence
+before a partner accepts it (a review or an audit is not accepted while anyone is not independent). Code plans
+materiality from the benchmark and share the manager chooses; for an audit, performance materiality and what is
+clearly trivial too. Papers are prepared by one person and reviewed by another, a reviewer's question is a review note
+that blocks the report until cleared, and the file is final once archived. A review's analytical procedures flag the
+accounts and ratios that moved, the assurance agent words a question for each (never a figure), and management signs a
+representation letter on the portal. An audit adds, all in code except the people's judgement: the two presumed fraud
+risks and the firm's risks by area and assertion, answered by procedures from an approved library (a partner or manager
+signs each procedure's approval) that the audit plan lists; samples sized from performance materiality and selected by
+monetary unit or at random from a recorded seed, so the same sample is selected again; the journal entries to test (posted
+after the year end, round amounts, unusual accounts, weekends, unusual posters); requests to confirm bank and loan
+balances, released only by a signed approval of a partner or manager who did not prepare them and then sent by the outbox
+to the party's own address; misstatements from every item that differs and from a sample's projection, totalled
+against materiality (an opinion cannot be unmodified when what is not corrected reaches it); checklists for subsequent
+events and going concern; letters to those charged with governance; and the auditor's report from CAS 700, 705 and 706's
+templates. The engagement quality review is signed by the reviewer, never one of the team, before the report is dated.
+In the demo, Harbourview Bakery's year is compiled, Chen Design's is under review, and Bluenose Marine Supply's audit is
+in fieldwork, with Nicole Gallant (a second partner) its quality reviewer.
 
 Serve one by passing the same two settings to `serve`:
 

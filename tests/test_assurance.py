@@ -1192,7 +1192,8 @@ def test_an_audit_is_completed_weighed_against_materiality_reviewed_by_someone_o
         firm.update_record(rob, fref, {**_read(firm, fref), "team": ["anne", "priya", "nicole"]})
     with _no("the quality reviewer is not on the engagement team"):
         firm.create_record(rob, "QualityReview", {"file": fref, "client": cref, "reviewer": "priya",
-                                                  "team": ["anne", "priya"], "status": "reviewing"})
+                                                  "team": ["anne", "priya"], "status": "reviewing"},
+                           run_id="test")
     assert aud.reviewer_problems(firm, "audit", "priya", ["anne", "priya"]) == [
         "the engagement quality reviewer is on the engagement team: it names a reviewer off the team (CSQM 2)"]
     assert "name its quality reviewer, a partner who is not on the engagement team" in aud.reviewer_problems(
@@ -1233,3 +1234,28 @@ def test_an_audit_is_completed_weighed_against_materiality_reviewed_by_someone_o
         firm.update_record(rob, fref, {**f, "note": "Changed"})
     with _no("its file is archived"):
         firm.move_record(rob, _paper(firm, fref, "A-1")[0], "preparing", {"note": "One more thing."})
+
+
+def test_accounting_1_25_makes_the_audit_library_as_drafts_for_a_partner_or_manager_to_approve(firm):
+    mod = firm.pack.module
+    anne, rob = firm.member("anne"), firm.member("rob")
+    assert "1.25-audit-library" in mod.UPGRADES and mod.lib.audit.PROCEDURES
+    # a 1.24 hub has no library: the upgrade makes the pack's, each a draft; made again, it makes none twice
+    assert firm.records.search("AuditProcedure", limit=None) == []
+    got = mod.upgrade_audit_library(firm, anne)
+    assert len(got["procedures_made"]) == len(mod.lib.audit.PROCEDURES) == 13
+    assert {p["status"] for p in firm.records.search("AuditProcedure", limit=None)} == {"draft"}
+    assert mod.upgrade_audit_library(firm, anne) == {"procedures_made": []}
+    # a procedure is approved by whoever did not write it (the upgrade's author wrote them all), signed, and only by
+    # a partner or manager; approved, it is locked, and revised as a draft again
+    proc, p = _procedure(firm, "REV-1")
+    with _no("whoever wrote or changed this record does not also approve it"):
+        firm.move_record(anne, proc, "approved", signature=APPROVE_PROC)
+    firm.move_record(rob, proc, "approved", signature=APPROVE_PROC)
+    assert _read(firm, proc)["approved_by"] == "rob"
+    with _no("is not edited"):
+        firm.update_record(rob, proc, {**_read(firm, proc), "name": "Changed"})
+    firm.move_record(rob, proc, "draft", {"note": "Wording to change."})
+    assert _read(firm, proc)["status"] == "draft"
+    # a pack upgraded from 1.24 keeps the firm's policy default: every audit has a quality review
+    assert firm.pack.module.lib.audit.quality_review_kinds(firm) == ("audit",)
