@@ -4573,6 +4573,11 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 words = lambda on: "Yes: by hand, outside its work" if on else "No: only through its work"
                 rows.append(("Changes records directly", words(prof.get("direct_writes")),
                              words(new.get("direct_writes"))))
+            if bool(new.get("drafts_config")) != bool(prof.get("drafts_config")):
+                words = lambda on: ("Yes: in a chat it drafts changes to the practice's set-up; a person files them"
+                                    if on else "No")
+                rows.append(("Drafts configuration changes", words(prof.get("drafts_config")),
+                             words(new.get("drafts_config"))))
             if sorted(new.get("skills", [])) != sorted(prof["skills"]):
                 def skills(xs, other):  # the whole list, with what the change adds or takes away marked
                     return ", ".join(f'<b>{e(self.human(x))}</b>' if x not in other else e(self.human(x))
@@ -4630,7 +4635,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 f'{" (reads: " + e(v["profile"]["reading_model"]) + ")" if v["profile"].get("reading_model") else ""}'
                 f' · {e(v["profile"].get("max_risk", "low"))} · '
                 f'{e(", ".join(self.human(x) for x in v["profile"].get("skills", [])))}'
-                f'{" · changes records directly" if v["profile"].get("direct_writes") else ""}</td>'
+                f'{" · changes records directly" if v["profile"].get("direct_writes") else ""}'
+                f'{" · drafts configuration changes" if v["profile"].get("drafts_config") else ""}</td>'
                 f'<td>{self.who(v["author"]) if hub.db.members.get(v["author"]) else e(v["note"])}</td>'
                 f'<td>{self.who(v["approved_by"]) if v["approved_by"] else ""}</td></tr>' for v in versions)
             out.append(f'<details><summary>Profile versions ({len(versions)})</summary><div class="tablewrap"><table>'

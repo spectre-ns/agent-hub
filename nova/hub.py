@@ -6,6 +6,7 @@ the acting member passed in. There is no back door for agents: they call the sam
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import logging
@@ -52,6 +53,11 @@ APPROVAL_SOURCE = wfmod.acts_only_source(
 # the hub's own actors (a workflow, a module, a pack, a record type, a trigger, the command line): who did the work,
 # named as a member is, though no member is kept for them
 BUILT_IN_ACTORS = ("workflow:", "module:", "pack:", "type:", "trigger:", "cli:")
+
+
+# Who a proposal was drafted for, when a person files what an agent drafted in a chat (nova/config_chat.py): the
+# proposal's event on the track names the chat and the drafting agent beside the person who proposes it.
+PROPOSED_VIA: contextvars.ContextVar = contextvars.ContextVar("proposed_via", default=None)
 
 
 class HubError(Exception):
@@ -3044,7 +3050,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     # What an agent may do (its model, the skills and prompt blocks it takes, the highest risk) is a versioned record
     # under the same change control as a definition: proposed, approved by a second person who is a policy owner,
     # then in force. Nothing changes an agent's behaviour at once, and every version is kept.
-    PROFILE_KEYS = ("model", "vision_model", "reading_model", "max_risk", "skills", "direct_writes")
+    PROFILE_KEYS = ("model", "vision_model", "reading_model", "max_risk", "skills", "direct_writes", "drafts_config")
 
     def hosted_models(self, mid: str) -> dict:
         """``{spec: {provider, region}}``: the models off the premises the practice's pack lets this agent use
@@ -3094,6 +3100,15 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             out.pop("direct_writes", None)  # off is the absence of the key: a profile says only what it allows
         else:
             raise Invalid("direct_writes is true, or left out")
+        # drafts_config: in a chat with a policy owner or someone who manages members, the agent drafts changes to the
+        # practice's set-up (nova/config_chat.py); a person files them. It never files, approves or puts anything in force.
+        if out.get("drafts_config") is True:
+            if mid is not None and self.is_web_agent({"id": mid, "kind": "agent"}):
+                raise Invalid(web_access.barred_words({"id": mid}, "draft changes to the practice's set-up"))
+        elif out.get("drafts_config") in (None, False):
+            out.pop("drafts_config", None)
+        else:
+            raise Invalid("drafts_config is true, or left out")
         # vision_model: the model a step carrying a picture is answered by; reading_model: the model a picture is read
         # with first (its words, and the fields its skill's ``[reading]`` names), the step then answered from that
         for k in ("model", "vision_model", "reading_model"):
@@ -3129,6 +3144,18 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                               f"list it for {mid or 'this agent'} ([[models.hosted]]): only a reviewed upgrade "
                               f"of the pack adds a model there")
         return out
+
+    @staticmethod
+    def profile_reduction(profile: dict, current: dict) -> bool:
+        """Whether a profile only ever lets the agent do less than ``current`` (a lower ``max_risk``, skills taken away,
+        direct writes or drafting configuration taken away, the models as they are): such a change is in force at once."""
+        return (profile.get("model") == current.get("model")
+                and profile.get("vision_model") in (None, current.get("vision_model"))
+                and profile.get("reading_model") in (None, current.get("reading_model"))
+                and RISK_ORDER[profile["max_risk"]] <= RISK_ORDER[current["max_risk"]]
+                and set(profile["skills"]) <= set(current["skills"])
+                and (current.get("direct_writes") or not profile.get("direct_writes"))
+                and (current.get("drafts_config") or not profile.get("drafts_config")))
 
     @staticmethod
     def _profile_source(profile: dict) -> str:
@@ -3171,6 +3198,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         target = self.member(mid)
         if target["kind"] != "agent":
             raise Invalid("only agents have a profile")
+        self._drafting_agent_barred(actor, "propose a change to an agent's profile")
         by_upgrade = getattr(self, "_upgrading", False) and actor.get("id") == "hub"
         if not (by_upgrade or self.can(actor, "member_admin", "practice:main") or target["sponsor"] == actor["id"]):
             self.require(actor, "member_admin", "practice:main", "propose a change to an agent's profile")
@@ -3182,12 +3210,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         current = self._check_profile(now)
         if profile == current:
             raise Invalid("that is the profile in force: there is nothing to propose")
-        reduction = (profile.get("model") == current.get("model")
-                     and profile.get("vision_model") in (None, current.get("vision_model"))
-                     and profile.get("reading_model") in (None, current.get("reading_model"))
-                     and RISK_ORDER[profile["max_risk"]] <= RISK_ORDER[current["max_risk"]]
-                     and set(profile["skills"]) <= set(current["skills"])
-                     and (current.get("direct_writes") or not profile.get("direct_writes")))
+        reduction = self.profile_reduction(profile, current)
         with self.db:
             base = self._profile_in_force(actor, target)
             if reduction:
@@ -3204,7 +3227,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 "approved_by": None, "approved_at": None, "based_on": base["version"]})
             seq = self.track.append(actor, "agent.profile_proposed", member_ref(mid),
                                     data={"version": version, "note": note, "before": base["profile"],
-                                          "after": profile})
+                                          "after": profile, **(PROPOSED_VIA.get() or {})})
             self._tell_approvers(actor, seq, {mid}, f"A change to what {target['name']} may do waits for your approval",
                                  f"{actor.get('name') or actor['id']} proposed version {version} of "
                                  f"{target['name']}'s profile (its models, highest risk, skills and whether it may change "
@@ -6968,14 +6991,28 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     out.append(str(exc).split(":")[0] + ": its text does not match the track")
         return out
 
+    def _drafting_agent_barred(self, actor: dict, what: str) -> None:
+        """An agent whose profile says it drafts configuration (``drafts_config``) files nothing, whatever route it
+        came by: a person files what it drafts, in their own name (nova/config_chat.py)."""
+        if actor.get("kind") != "agent":
+            return
+        row = self.db.members.get(actor.get("id") or "") or {}
+        if (row.get("profile") or actor.get("profile") or {}).get("drafts_config"):
+            self.db.surviving(lambda: self.track.append(actor, "access.denied", f"member:{actor['id']}", data={
+                "relation": "drafts_config", "what": what, "why": "an agent that drafts configuration files nothing"}))
+            raise Denied(f"{actor.get('name') or actor['id']} drafts changes and files none: a person files "
+                         f"what it drafts, and another policy owner approves it")
+
     def _propose(self, kind: str, actor: dict, did: str, source: str, note: str, module: str | None = None) -> dict:
         table, col = self.KINDS[kind]
+        self._drafting_agent_barred(actor, f"propose a {kind}")
         with self.db:
             version = (self.db[table].max("version", {col: did}) or 0) + 1
             self.db[table].insert({"_id": f"{did}@{version}", col: did, "version": version, "status": "proposed",
                                    "source": source, "author": actor["id"], "note": note, "created_at": utcnow(),
                                    "approved_by": None, "approved_at": None, "module": module or ""})
-            self.track.append(actor, f"{kind}.proposed", f"{kind}:{did}", data={"version": version, "note": note})
+            self.track.append(actor, f"{kind}.proposed", f"{kind}:{did}",
+                              data={"version": version, "note": note, **(PROPOSED_VIA.get() or {})})
         return {f"{kind}_id": did, "version": version}
 
     def _approvable(self, kind: str, actor: dict, did: str, version: int) -> dict:

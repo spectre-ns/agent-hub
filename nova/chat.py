@@ -60,6 +60,11 @@ FIELDS = {"type": "object", "description": "the fields by name, as describe give
 COMMENT = {"type": "string", "maxLength": 2000, "description": "why (kept with the version)"}
 VERSION = {"type": "string", "description": "the version you read (from read): a change to another one is refused"}
 
+# What other parts of Nova add to a chat: each has ``tools(chat, offer)``, ``handles(name)``, ``run(chat, person, agent,
+# offer, cid, tool, args, cause)`` and ``prompt(chat, offer)`` (nova/config_chat.py, nova/sources.py). A tool of one is a
+# data call as any other: named from the list the model was given, checked against its schema, run as the member.
+CHAT_EXTENSIONS: list = []
+
 _RUNNING: set[str] = set()  # the chats this process is answering now
 _LOCK = threading.Lock()
 _NEWS = threading.Condition()  # told whenever a chat of this process has a new message or is free again
@@ -76,6 +81,7 @@ class Offer:
     by what it does (``("search", type)``, ``("start", workflow)``), with the person's own copy of it."""
 
     def __init__(self, hub, person: dict, agent: dict):
+        self.person, self.agent = person, agent
         self.calls: dict[tuple, tuple[str, dict, dict]] = {}
         self.ts: dict[str, list[dict]] = {}
         # an agent with internet access (the pack lists it, and the server allows it) is given its internet tools; any
@@ -215,7 +221,8 @@ class Chat:
 
     @staticmethod
     def _msg(m: dict) -> dict:
-        return {k: m.get(k) for k in ("id", "n", "role", "body", "tool", "args", "refs", "error", "at", "thinking")}
+        return {k: m.get(k) for k in ("id", "n", "role", "body", "tool", "args", "refs", "error", "at", "thinking",
+                                      "parts")}
 
     def _stale(self, cid: str, busy: dict) -> bool:
         if cid in _RUNNING:
@@ -316,7 +323,7 @@ class Chat:
                 offer = Offer(self.hub, person, agent)
                 tools = self.tools(offer) if made < MAX_CALLS else []
                 system = chat_system(agent, person, self.hub.practice.get("name") or "the practice",
-                                     self._rules(agent), self._menu(offer))
+                                     self._rules(agent, offer), self._menu(offer))
                 thought = _Thought(self, cid)
                 out = self.gateway.chat(agent, system, self._history(cid), tools, {"chat": cid},
                                         thinking=thought.thinking, audit=self._sent(agent, cid, cause))
@@ -337,7 +344,8 @@ class Chat:
                     got = self.call(person, agent, offer, cid, call, cause)
                     self._add(cid, "tool", got["body"][:got.get("limit", RESULT_CHARS)], tool=str(call.get("name") or "")[:64],
                               args=call.get("args") if isinstance(call.get("args"), dict) else None,
-                              refs=got.get("refs"), error=got.get("error"), thinking=thought.done("answered"))
+                              refs=got.get("refs"), error=got.get("error"), parts=got.get("parts"),
+                              thinking=thought.done("answered"))
                     made += 1
         except Exception as exc:  # noqa: BLE001 - however the turn fails, the person is told, and the track has it
             if isinstance(exc, Looped):
@@ -373,11 +381,13 @@ class Chat:
             self.db.chats.update({"_id": cid, "busy.host": socket.gethostname(), "busy.pid": os.getpid()},
                                  {"$set": {"busy.at": utcnow()}})
 
-    def _rules(self, agent: dict | None = None) -> list[str]:
+    def _rules(self, agent: dict | None = None, offer: Offer | None = None) -> list[str]:
         pack = self.hub.pack
         rules = list((pack.practice.get("agent_rules") if pack else None) or [])
         if agent is not None and self.hub.is_web_agent(agent):  # what it reads is untrusted; it writes only here
             rules += web_access.system_rules(self.hub, agent)
+        if offer is not None:
+            rules += [t for t in (ext.prompt(self, offer) for ext in CHAT_EXTENSIONS) if t]
         return rules
 
     def _menu(self, offer: Offer) -> dict:
@@ -447,6 +457,8 @@ class Chat:
                         "schema": _obj({"workflow": {"type": "string", "enum": offer.having("start")},
                                         "record": REF, "input": {"type": "object"}}, ["workflow"])})
         out += [{k: t[k] for k in ("name", "description", "schema")} for t in offer.web.values()]
+        for ext in CHAT_EXTENSIONS:
+            out.extend(ext.tools(self, offer))
         return out
 
     def call(self, person: dict, agent: dict, offer: Offer, cid: str, call: dict, cause: int) -> dict:
@@ -454,6 +466,10 @@ class Chat:
         or whose arguments are not that tool's, is told so and not run; a refusal is told why."""
         name, args = call.get("name"), call.get("args")
         spec = next((t for t in self.tools(offer) if t["name"] == name), None)
+        tool, a = spec or {"name": name}, args
+        for ext in CHAT_EXTENSIONS:
+            if ext.handles(tool["name"]):
+                return ext.run(self, person, agent, offer, cid, tool, a, cause)
         if spec is None:
             if web_access.is_internet_name(name):  # an internet tool it was not given: refused, and on the track
                 why = ("you have no internet access: you cannot search or read the web" if not self.hub.is_web_agent(agent)
@@ -709,3 +725,4 @@ def chat_of(hub, gateway=None) -> Chat:
     elif gateway is not None:
         c._gateway = gateway
     return c
+

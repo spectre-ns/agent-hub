@@ -118,7 +118,11 @@ SHAPES = {
                                 "resolved_at resolved_by"),
     # talking to an agent (chat.py): a conversation is its person's
     "chats": ("id", "id person agent title at updated_at busy n resources thinking"),
-    "chat_messages": ("id", "id chat n role body tool args refs error at thinking"),
+    "chat_messages": ("id", "id chat n role body tool args refs error at thinking parts"),
+    # a change to the practice's set-up an agent drafted in a chat (nova/config_chat.py): the exact text that would be
+    # proposed, kept with the conversation; nothing in force and no proposal until its person files it
+    "config_drafts": ("df-<12 hex>", "id chat person agent cause what target title summary own source base_sha "
+                                     "base_version problems state diff untrusted at updated_at proposal version note"),
     # work
     "runs": ("id", "id workflow_id version title record subject status ctx steps started_by root_event item refs "
                    "waits_on resting jobs picks at deadline_at deadline_missed_at created_at updated_at"),
@@ -175,6 +179,7 @@ INDEXES = {
     "live_comments": [("ref", "at")],
     "chats": [("person", "updated_at")],
     "chat_messages": [{"fields": ["chat", "n"], "unique": True}],
+    "config_drafts": [("chat", "at")],
     "runs": ["status", "record", "workflow_id", "refs", "waits_on", "jobs"],
     "items": ["status", "run_id", ("assignee", "status"), "n"],
     "thoughts": [("run_id", "step_id")],
