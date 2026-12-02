@@ -95,7 +95,7 @@ class Mentions:
         q = (q or "").casefold()
         out = []
         for m in self.hub.members():
-            if m.get("status") != "active" or m["kind"] not in ("person", "agent") or self.hub.is_web_agent(m):
+            if m.get("status") != "active" or m["kind"] not in ("person", "agent") or self.hub.is_answer_only(m):
                 continue  # an agent with internet access answers in a chat only: it is never given a mention
             if q and q not in m["id"].casefold() and q not in m["name"].casefold():
                 continue
@@ -111,7 +111,7 @@ class Mentions:
         """The agents that answer a mention on ``ref``: those active that may read it. None: a person mentioning an
         agent here is refused (:meth:`check`), so a page says only that people are told."""
         return [m for m in self.hub.members("agent")
-                if m.get("status") == "active" and not self.hub.is_web_agent(m) and self.may_see(m, ref)]
+                if m.get("status") == "active" and not self.hub.is_answer_only(m) and self.may_see(m, ref)]
 
     def resolve(self, ref: str, text: str, author: dict | None = None) -> tuple[list[dict], list[dict]]:
         """The members a text mentions: (those who may read ``ref``, those who may not). Ids of nobody are words, and
@@ -123,7 +123,7 @@ class Mentions:
                 m = self.hub.member(mid)
             except NotFound:
                 continue
-            if m.get("status") != "active" or m["kind"] not in ("person", "agent") or self.hub.is_web_agent(m):
+            if m.get("status") != "active" or m["kind"] not in ("person", "agent") or self.hub.is_answer_only(m):
                 continue  # (an agent with internet access is no one to mention: its words are only in a chat)
             if by_agent and m["kind"] == "agent":
                 continue

@@ -41,7 +41,7 @@ import socket
 import threading
 import time
 
-from . import mcp, visibility, web_access
+from . import mcp, sources, visibility, web_access
 from .db import utcnow
 from .hub import Denied, HubError, Invalid, NotFound
 
@@ -60,6 +60,7 @@ FIELDS = {"type": "object", "description": "the fields by name, as describe give
 COMMENT = {"type": "string", "maxLength": 2000, "description": "why (kept with the version)"}
 VERSION = {"type": "string", "description": "the version you read (from read): a change to another one is refused"}
 
+CHAT_EXTENSIONS: list = []  # what other modules add to a chat: each has tools, handles, run and prompt (``nova/sources.py``)
 _RUNNING: set[str] = set()  # the chats this process is answering now
 _LOCK = threading.Lock()
 _NEWS = threading.Condition()  # told whenever a chat of this process has a new message or is free again
@@ -76,6 +77,7 @@ class Offer:
     by what it does (``("search", type)``, ``("start", workflow)``), with the person's own copy of it."""
 
     def __init__(self, hub, person: dict, agent: dict):
+        self.person, self.agent = person, agent
         self.calls: dict[tuple, tuple[str, dict, dict]] = {}
         self.ts: dict[str, list[dict]] = {}
         # an agent with internet access (the pack lists it, and the server allows it) is given its internet tools; any
@@ -125,6 +127,8 @@ class Chat:
             raise Denied(f"{person['name']} is not an active person: only a person talks with an agent")
         if agent["kind"] != "agent" or agent["status"] != "active":
             raise Denied(f"{agent['name']} is not an active agent")
+        if not self.hub.may_talk(person, agent):  # an agent made for some roles (``nova/sources.py``)
+            raise Denied(f"{agent['name']} is not one you may talk with")
         sponsor = self.db.members.get(agent.get("sponsor") or "")
         if not sponsor or sponsor["kind"] != "person" or sponsor["status"] != "active":
             raise Denied(f"{agent['name']}'s sponsor is not active: it does nothing until it has one")
@@ -215,7 +219,8 @@ class Chat:
 
     @staticmethod
     def _msg(m: dict) -> dict:
-        return {k: m.get(k) for k in ("id", "n", "role", "body", "tool", "args", "refs", "error", "at", "thinking")}
+        return {k: m.get(k) for k in ("id", "n", "role", "body", "tool", "args", "refs", "error", "at", "thinking",
+                                      "parts")}
 
     def _stale(self, cid: str, busy: dict) -> bool:
         if cid in _RUNNING:
@@ -308,6 +313,7 @@ class Chat:
         c = self.db.chats.get(cid)
         agent_id, made, spec = c["agent"], 0, None
         thought = None  # the last call's thinking, until a message carries it
+        turn_parts: list[dict] = []  # what this turn's tools say the answer used (the ``sources`` parts)
         done = threading.Event()
         threading.Thread(target=self._beat, args=(cid, done), daemon=True).start()
         try:
@@ -316,7 +322,8 @@ class Chat:
                 offer = Offer(self.hub, person, agent)
                 tools = self.tools(offer) if made < MAX_CALLS else []
                 system = chat_system(agent, person, self.hub.practice.get("name") or "the practice",
-                                     self._rules(agent), self._menu(offer))
+                                     self._rules(agent) + [p for ext in CHAT_EXTENSIONS if (p := ext.prompt(self, offer))],
+                                     self._menu(offer))
                 thought = _Thought(self, cid)
                 out = self.gateway.chat(agent, system, self._history(cid), tools, {"chat": cid},
                                         thinking=thought.thinking, audit=self._sent(agent, cid, cause))
@@ -326,7 +333,7 @@ class Chat:
                 if not calls:
                     msg = self._add(cid, "agent", text or ("I used as many tools as I may for one answer: ask me "
                                                             "to go on." if made >= MAX_CALLS else "(no answer)"),
-                                    thinking=thought.done("answered"))
+                                    thinking=thought.done("answered"), parts=sources.merge(turn_parts))
                     self.hub.track.append(agent, "chat.answered", f"chat:{cid}", cause=cause,
                                           data={"chat": cid, "message": msg["id"], "calls": made, "model": spec})
                     return msg
@@ -335,6 +342,7 @@ class Chat:
                 for call in calls:
                     person, agent = self._pair(person_id, agent_id)
                     got = self.call(person, agent, offer, cid, call, cause)
+                    turn_parts += got.get("parts") or []
                     self._add(cid, "tool", got["body"][:got.get("limit", RESULT_CHARS)], tool=str(call.get("name") or "")[:64],
                               args=call.get("args") if isinstance(call.get("args"), dict) else None,
                               refs=got.get("refs"), error=got.get("error"), thinking=thought.done("answered"))
@@ -447,6 +455,8 @@ class Chat:
                         "schema": _obj({"workflow": {"type": "string", "enum": offer.having("start")},
                                         "record": REF, "input": {"type": "object"}}, ["workflow"])})
         out += [{k: t[k] for k in ("name", "description", "schema")} for t in offer.web.values()]
+        for ext in CHAT_EXTENSIONS:
+            out.extend(ext.tools(self, offer))
         return out
 
     def call(self, person: dict, agent: dict, offer: Offer, cid: str, call: dict, cause: int) -> dict:
@@ -469,6 +479,10 @@ class Chat:
         if name in offer.web:  # the web, or an outside tool: what comes back is untrusted, and it is on the track
             return web_access.run(self.hub, agent, person, cid, offer.web[name], args, cause)
         try:
+            tool, a = spec, args
+            for ext in CHAT_EXTENSIONS:
+                if ext.handles(tool["name"]):
+                    return ext.run(self, person, agent, offer, cid, tool, a, cause)
             return getattr(self, f"_{name}")(person, agent, offer, cid, args, cause)
         except (HubError, mcp.Refused) as exc:
             return {"body": str(exc) + (": " + "; ".join(exc.problems) if getattr(exc, "problems", None) else ""),
@@ -709,3 +723,6 @@ def chat_of(hub, gateway=None) -> Chat:
     elif gateway is not None:
         c._gateway = gateway
     return c
+
+
+sources.install()  # the document agents' two tools (``nova/sources.py``)
