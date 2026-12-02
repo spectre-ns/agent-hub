@@ -2727,7 +2727,7 @@ class RecordPages:
         elif tab == "history":
             main.append(self._history_panel(me, rt, ref))
         else:
-            runs = hub.engine.runs(mentions=ref)
+            runs = hub.engine.runs(mentions=ref, member=me)
 
             def work_name(r):
                 name = e(self.hub.run_title(req["me"], r))

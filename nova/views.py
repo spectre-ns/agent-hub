@@ -1374,7 +1374,7 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
             note = f"what {hidden} of these hold is not shown: it needs access you do not have"
         return rows, note
     statuses = w["status"] or list(RUN_STATUS)
-    runs = [r for r in hub.engine.runs(limit=1000) if r["status"] in statuses
+    runs = [r for r in hub.engine.runs(limit=1000, member=member) if r["status"] in statuses
             and (not w["workflow"] or r["workflow_id"] == w["workflow"])]
     rows = [{**{k: r[k] for k in ("id", "workflow_id", "version", "record", "status", "started_by", "created_at")},
              "title": hub.run_title(member, r)} for r in runs]

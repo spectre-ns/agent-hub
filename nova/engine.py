@@ -682,9 +682,12 @@ class Engine:
         return _plain(row)
 
     def runs(self, *, record: str | None = None, mentions: str | None = None, status: str | None = None,
-             limit: int = 100) -> list[dict]:
+             limit: int = 100, member: dict | None = None) -> list[dict]:
         """``record``: runs about that record. ``mentions``: runs about it or that carry it in their inputs or data
-        (a lab-result review is about the patient, and its input is the result)."""
+        (a lab-result review is about the patient, and its input is the result). ``member``: leave out the runs about a
+        record out of that member's reach under scopes (the one place a list of runs is limited by reach; the
+        newest ``limit`` of what they reach are returned). Without it nothing is left out: the hub's own automation
+        asks of all of them."""
         flt: dict = {}
         if record:
             flt["record"] = record
@@ -693,7 +696,27 @@ class Engine:
         order = [("created_at", -1)]
         if mentions:  # about it, or carrying it anywhere in its data: a run keeps the records it carries in ``refs``
             flt["refs"] = mentions
-        return [_plain(r) for r in self.hub.db.runs.find(flt, sort=order, limit=limit)]
+        reach = self.hub.reach(member) if member is not None else None
+        if reach is None or reach.sees_all:
+            return [_plain(r) for r in self.hub.db.runs.find(flt, sort=order, limit=limit)]
+        out: list[dict] = []
+        seen: dict[str, bool] = {}
+        chunk, skip = max(limit, 100), 0
+        while len(out) < limit:  # a page at a time, so what is left out does not shorten the answer
+            rows = self.hub.db.runs.find(flt, sort=order, limit=chunk, skip=skip)
+            for r in rows:
+                ref = r.get("record")
+                if ref and ref not in seen:
+                    seen[ref] = bool(reach.keeps_from(ref))
+                if ref and seen[ref]:
+                    continue
+                out.append(_plain(r))
+                if len(out) >= limit:
+                    break
+            if len(rows) < chunk:
+                break
+            skip += chunk
+        return out
 
     def _save(self, run: dict) -> None:
         # the people chosen, in the transition being made, for this run's work: kept on the run until that work
@@ -3693,15 +3716,15 @@ class Engine:
         member's data classes allow), and the shape of the answer."""
         from .hub import Denied
         item = self.item(item_id)
-        self._require_eligible(member, item)
         run, wf, step = self.step_of(item)
         hub = self.hub
         if run["record"] and kept_by_reach(hub, member, run["record"]):
-            # a notice or a hold about a record in a scope the member is not in: its words copy the record
+            # work about a record in a scope the member is not in (a step, a notice, a hold: its words copy the
+            # record): refused as the item's page refuses it, saying nothing of the step or the scope
             hub.track.append(member, "access.denied", f"item:{item_id}", run_id=run["id"],
                              data={"relation": "reader", "what": "read the work's inputs, out of their reach"})
-            raise Denied(f"{member.get('name') or member['id']} is not a member of this "
-                         f"{visibility.scope_word(hub, member, run['record']) or 'scope'}, so may not open the work")
+            raise Denied("this item is not yours to open")
+        self._require_eligible(member, item)
         if run["record"] and hub.kept_from(member, run["record"], reaching=True):
             # a step's inputs are copies of the file (a transcript, a result's value): never handed to an agent, or
             # to a person, the subject's directive keeps it from (MCP and the API read context through here too)
