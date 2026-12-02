@@ -5706,6 +5706,32 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             problems = [problems]
         return [str(p) for p in problems if p]
 
+    def code_move_writes(self, rt, t: dict, ref: str, rec: dict) -> dict:
+        """What a move that names code (``writes = "<id>"``: ``WRITES`` in a pack's or module's pack.py) writes besides
+        the fields it asks for: ``{field name: value}``, worked out from ``rec`` (the record as it would be once
+        moved, by its field names and as stored). It is given ``hub``, ``ref``, ``today`` and ``record_type`` when it
+        takes them, and reads, never writes. A field it names must be one of the type's, and not the state. It fails
+        closed: code that is not loaded refuses the move."""
+        code = t.get("writes")
+        if not code:
+            return {}
+        fn = (self.pack.writes if self.pack else {}).get(code)
+        if fn is None:
+            why = self.code_not_running("type", rt.id) if self.pack else None
+            raise Invalid(f"it cannot be moved now ({code}): the code that works out what it writes is not running"
+                          + (f" ({why})" if why else ""))
+        today = self.engine.now().date().isoformat()
+        said = fn({**schema._named_values(rt, rec), **rec},
+                  **packmod.taken(fn, hub=self, ref=ref, today=today, record_type=rt)) or {}
+        out = {}
+        for n, v in said.items():
+            f = rt.field(n)
+            if f is None or f["path"] == rt.lifecycle["path"]:
+                raise Invalid(f"{code} writes {n!r}, which is not a field of {schema.with_article(rt.label.lower())} "
+                              f"that a move may write")
+            out[n] = v
+        return out
+
     def _parts_for_check(self, ref: str, pid: str) -> list[dict]:
         """A record's parts of type ``pid`` as a move's check reads them: each ``{record, signed}``, ``signed``
         the meanings of its signatures that cover it as it is now."""

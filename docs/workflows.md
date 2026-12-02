@@ -83,7 +83,7 @@ of it has the same value (the same record, or the same value of that input) is r
 would start it, so pressing Start twice, or two people taking the same call, starts one. The refusal names the open
 item: its key with a link, who holds it and the work it is at (to whoever may see it). Only with `allow_duplicate =
 true` does the form offer **Start another anyway** (the API: `"allow_duplicate": true`); otherwise there is just the
-link. An event or a schedule always starts its run: a request that came in is never dropped. An empty value is never
+link. A record's page does not offer a workflow with `one_open_per = "record"` while a run of it is open there (unless `allow_duplicate = true`). An event or a schedule always starts its run: a request that came in is never dropped. An empty value is never
 a duplicate. Forms also post once: a second press while one is being sent does nothing.
 
 ### Cancelling a run

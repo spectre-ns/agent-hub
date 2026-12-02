@@ -2177,7 +2177,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                          f'</b></summary><div class="card">{self._context(rest, wf, me, said)}</div></details>')
         if ctx.get("draft"):
             by = ctx["draft"].get("by")
-            parts.append(f'<div class="section"><h2>Draft by {self.who(by)}</h2><div class="card">'
+            parts.append(f'<div class="section"><h2>Draft{f" by {self.who(by)}" if by else ""}</h2><div class="card">'
                          f'{self._values(ctx["draft"], me, ctx.get("draft_fields"))}</div></div>')
         q = urllib.parse.quote(back, safe="") if back else ""
         tail = f'&amp;_back={e(q)}' if q else ""

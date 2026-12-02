@@ -95,6 +95,7 @@ class Pack:
     standins: dict = field(default_factory=dict)
     guards: dict = field(default_factory=dict)
     checks: dict = field(default_factory=dict)     # id -> fn(record, ...): a move's check that is code (problems)
+    writes: dict = field(default_factory=dict)    # id -> fn(record, ...): what a move writes, as code (a dict of fields)
     upgrades: dict = field(default_factory=dict)   # id -> fn(hub, actor): None until it can run, then what it did
     block_sources: dict = field(default_factory=dict)
     type_sources: dict = field(default_factory=dict)
@@ -632,6 +633,7 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         pack.standins = dict(getattr(mod, "STANDINS", {}))
         pack.guards = dict(getattr(mod, "GUARDS", {}))
         pack.checks = dict(getattr(mod, "CHECKS", {}))
+        pack.writes = dict(getattr(mod, "WRITES", {}))
         pack.upgrades = dict(getattr(mod, "UPGRADES", {}))
     for m in pack.modules:
         add_module(pack, m)
@@ -762,7 +764,7 @@ def too_old(m: Pack, versions: dict) -> list[str]:
 
 
 # the code tables a part's pack.py brings (ACTIONS, PROVIDERS, STANDINS, GUARDS, CHECKS), merged into the practice's
-CODE_TABLES = ("actions", "providers", "standins", "guards", "checks")
+CODE_TABLES = ("actions", "providers", "standins", "guards", "checks", "writes")
 
 
 def add_module(pack: Pack, m: Pack) -> None:

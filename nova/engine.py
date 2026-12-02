@@ -822,13 +822,13 @@ class Engine:
                        "today": self.now().date().isoformat()},
                "input": values}
         with hub.db:  # checked in the transaction that starts it: two people pressing at once start one
-            self._refuse_duplicate(wf, record, values, by_hand=not via_automation and cause is None,
-                                   confirmed=allow_duplicate, subject=subject)
             self._refuse_second_owner_run(wf, record)
             if not via_automation and make is None:
                 self._refuse_start_over(wf, record)
-                if why := self.where_refusal(wf, record):
+                if why := self.where_refusal(wf, record):  # not for this record at all, before "already open for it"
                     raise Invalid(why)
+            self._refuse_duplicate(wf, record, values, by_hand=not via_automation and cause is None,
+                                   confirmed=allow_duplicate, subject=subject)
             if make is not None:  # the record is made in the same step: refused, nothing is left behind
                 record = self._make_record(wf, row, run_id, make, subject, ctx, cause)
                 ctx["run"]["record"] = record
