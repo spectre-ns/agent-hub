@@ -3183,28 +3183,36 @@ class Engine:
         return [s.split(":", 1)[1] for (_, _, s) in self.hub.authz.read(obj=f"role:{role}", relation="assignee")]
 
     def inbox(self, member: dict, *, include_ineligible: bool = False) -> list[dict]:
-        """Open items this member may take or is working on (and, optionally, role items it may not take, with why)."""
+        """Open items this member may take or is working on (and, optionally, role items it may not take, with why).
+        Work about a record out of their reach is not listed (a list says nothing of what it hides), unless it is
+        theirs, assigned or claimed: that is listed, with the reason they may not take it."""
         rows = self._open_items()
         out = []
         for r in rows:
             item = self.item(r["id"])
             if item["kind"] != "notice" and not item["assignee"] and item["role"] not in member["roles"]:
                 continue
+            run = self.run(item["run_id"])
+            if run["record"] and kept_by_reach(self.hub, member, run["record"]) and not (
+                    item["kind"] in ("task", "gate") and member["id"] in (item["assignee"], item.get("claimed_by"))):
+                continue  # about a record out of reach: not listed, but for work of theirs it holds them off from
             ok, why = self.eligibility(member, item)
             if ok or include_ineligible:
                 if item["kind"] == "notice" and not ok:
                     continue
-                run = self.run(item["run_id"])
                 item.update(eligible=ok, reason=why, run_title=self.hub.run_title(member, run), record=run["record"])
                 out.append(item)
         return out
 
     def queue(self, member: dict | None = None) -> list[dict]:
-        """Every open item, for the practice board (run titles name the record only for a member who may read it)."""
+        """Every open item, for the practice board (run titles name the record only for a member who may read it; work
+        about a record out of the member's reach is left out)."""
         out = []
         for r in self._open_items():
             item = self.item(r["id"])
             run = self.run(item["run_id"])
+            if member is not None and run["record"] and kept_by_reach(self.hub, member, run["record"]):
+                continue  # work about a record out of their reach is not on the board they see
             item.update(run_title=self.hub.run_title(member, run), record=run["record"])
             out.append(item)
         return out

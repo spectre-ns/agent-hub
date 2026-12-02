@@ -180,8 +180,12 @@ def test_work_about_a_record_out_of_reach_is_not_a_member_s_to_take_and_the_reas
     assert hub.engine.eligibility(kim, item) == (True, "")
     assert hub.engine.eligibility(amara, item) == (True, "")  # the override role
     assert item["id"] not in [i["id"] for i in hub.engine.inbox(liam)]
+    # a list says nothing of what it hides: not even as work held off from them
+    assert item["id"] not in [i["id"] for i in hub.engine.inbox(liam, include_ineligible=True)]
+    hub.db.items.set(item["id"], {"assignee": "dr-liam"})  # but work that is theirs is listed, with the reason
     held = [i for i in hub.engine.inbox(liam, include_ineligible=True) if i["id"] == item["id"]]
     assert held and held[0]["reason"] == "you are not a member of this team" and not held[0]["eligible"]
+    hub.db.items.set(item["id"], {"assignee": None})
     with pytest.raises(Denied, match="you are not a member of this team"):
         hub.engine.claim(liam, item["id"])
     assert [i["id"] for i in hub.engine.inbox(kim) if i["run_id"] == run["id"]] == [item["id"]]
