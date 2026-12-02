@@ -409,3 +409,15 @@ def test_a_story_and_a_bug_dragged_in_the_backlog_in_the_browser_are_placed_by_t
         assert code == 303, text
     assert titles() == ["Alpha", "Gamma", "Beta"]
     assert schema.ref_of(firm.read_record(lee, b)["sprint"]) == one
+
+
+def test_a_yes_or_no_field_may_start_a_new_form_at_yes_and_no_other_field_may():
+    """``default = true`` on a boolean field: the form (not the API) starts at Yes; a string field is refused."""
+    src = 'id = "Job"\nkey = "JOB"\ndata_class = "clinical"\n[[field]]\nname = "title"\n[[field]]\nname = "open"\ntype = "boolean"\n'
+    rt = schema.parse(src + "default = true\n")
+    assert rt.field("open")["form_default"] is True
+    assert schema.parse(src + "default = false\n").field("open")["form_default"] is False
+    for bad in (src + 'default = "yes"\n', src.replace('type = "boolean"', 'type = "string"') + "default = true\n"):
+        with pytest.raises(Exception) as why:
+            schema.parse(bad)
+        assert "a yes-or-no field (default = true or false)" in str(why.value)

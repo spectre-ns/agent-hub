@@ -245,6 +245,56 @@ def test_the_filter_names_the_scopes_not_in_when_they_are_fewer(hub):
     assert got == {refs["audit_bolt"], refs["audit_cove"]}
 
 
+def test_a_record_naming_a_scope_that_is_gone_is_hidden_the_same_in_every_form(hub):
+    """A record whose scope row is gone is out of reach: ``keeps_from`` (a ref and a record), the ``$in`` form of the
+    filter and the ``$nin`` form (a member of many scopes) all say so, for a person and not for automation."""
+    refs = _world(hub)
+    amara, liam = M(hub, "dr-amara"), M(hub, "dr-liam")
+    hub.db.records.delete({"_id": refs["cove"]})  # Cove is gone; its audit still names it
+    audit = refs["audit_cove"]
+    every = {r["_id"] for r in hub.db.records.find({}, fields=["_id"])}
+    for who in (liam, amara):  # Amara is in Acme and was in Cove: she keeps none of it, Liam never was
+        reach = hub.reach(who)
+        assert reach.keeps_from(audit) and reach.keeps_from(hub.records.read("Audit", audit.split("/")[1]))
+        got = {r["_id"] for r in hub.db.records.find(reach.filter() or {}, fields=["_id"])}
+        assert audit not in got and got == {ref for ref in every if not reach.keeps_from(ref)}
+    assert not hub.reach(AUTOMATION).keeps_from(audit) and hub.reach(AUTOMATION).filter() is None
+    # the same with so many open scopes that the filter names the ones left out (``$nin``)
+    for i in range(210):
+        hub.create_record(amara, "Client", {"name": f"Open {i}", "people": ["dr-amara"], "private": False})
+    every = {r["_id"] for r in hub.db.records.find({}, fields=["_id"])}
+    for who in (liam, amara):
+        reach = hub.reach(who)
+        flt = reach.filter()
+        assert "$nin" in flt["scope"] and refs["cove"] in flt["scope"]["$nin"], flt["scope"].keys()
+        got = {r["_id"] for r in hub.db.records.find(flt, fields=["_id"])}
+        assert audit not in got and got == {ref for ref in every if not reach.keeps_from(ref)}
+    assert hub.read_record(M(hub, "noor"), audit)["title"] == "Audit of cove"  # an override role reaches every scope
+
+
+def test_rows_are_given_their_scope_columns_before_anyone_is_served_from_them(hub):
+    """A row with no scope columns reads as open in a list, so every way a scoped type comes into force gives them first:
+    approving the type (in its transaction), and for the ways that do not approve (a module installed or upgraded, a pack
+    upgrade, a start after the types changed) ``Hub._scopes_ready``, which runs ``give_scopes`` once for the plan in force."""
+    refs = _world(hub)
+    liam = M(hub, "dr-liam")
+    want = hub.reach(liam).filter()
+    assert hub.db.get_setting("records_scoped")  # approving a scoped type kept what the columns were written for
+    # the columns are gone, as on a hub whose types were put in force without ``give_scopes`` (or never were)
+    for ref in (refs["acme"], refs["audit_acme"], refs["memo"]):
+        hub.db.records.update({"_id": ref}, {"$unset": {"scope": "", "scope_members": "", "scope_closed": ""}})
+    hub.db.del_setting("records_scoped")
+    assert hub.scope_problems()  # verify says so
+    hub._scopes_ready()
+    assert hub.scope_problems() == [] and _row(hub, refs["audit_acme"])["scope"] == refs["acme"]
+    assert hub.reach(liam).filter() == want
+    assert refs["audit_acme"] not in {r["_id"] for r in hub.db.records.find(hub.reach(liam).filter(["Audit"]))}
+    hub.db.records.update({"_id": refs["audit_acme"]}, {"$set": {"scope": "Client/elsewhere"}})
+    hub._scopes_ready()  # once for a plan: nothing is read or written again until the types change
+    assert _row(hub, refs["audit_acme"])["scope"] == "Client/elsewhere"
+    hub.db.records.update({"_id": refs["audit_acme"]}, {"$set": {"scope": refs["acme"]}})
+
+
 def test_a_record_made_or_changed_by_a_non_member_is_refused_and_automation_is_not_limited(hub):
     """Rule 5: a person cannot add to, change or move a record in a scope they are not in, in words and on the track;
     nothing is written. The hub's own automation is not limited."""

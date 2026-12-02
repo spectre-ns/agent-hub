@@ -255,6 +255,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if self.pack and pack is None:
             self._search_ready(self.db.records.distinct("type"))  # a type's classes may have changed while it was down
             self._keys_ready()
+            self._scopes_ready()
         from .models import ModelGateway
         self.models = models or ModelGateway(self)
         from .engine import Engine
@@ -446,6 +447,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     proposed.append({"kind": kind, "id": did, **self._propose(
                         kind, actor, did, src, f"The practice pack {p.version} changes this", module=None)})
             self._defs_reset()
+            self._scopes_ready()
             reach = self.reach_sweep(actor, f"the practice pack {p.version} changed what roles reach")
         # what this process's pack.py can do now (the new one runs after the restart), in batches of their own: the
         # upgrade stands whether or not they finish here, and what they did not finish goes on at the next start
@@ -952,6 +954,22 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 self.records.give_series()
                 self.db.set_setting("records_series", 1)
 
+    def _scopes_ready(self) -> None:
+        """Every row of a scoped type has its scope columns before anyone is served from them. A list is filtered on
+        the ``scope`` column (``Reach.filter``), and a row that lacks it reads as open, so a type put in force by any
+        way that does not go through ``approve`` (a module installed or upgraded, a pack upgrade, a start after the
+        types changed under a stopped hub) must have its rows given theirs first: ``give_scopes``, in the caller's
+        transaction. The plan the columns were last written for is kept (``records_scoped``), so this is one setting
+        read when nothing changed."""
+        if not hasattr(self.records, "give_scopes"):
+            return
+        stamp = reachmod.plan_stamp(self)
+        if (self.db.get_setting("records_scoped") or "") == stamp:
+            return
+        with self.db:
+            self.records.give_scopes()
+            self.db.set_setting("records_scoped", stamp)
+
     def resolve_ref(self, ref: str | None) -> str | None:
         """The record a reference names, as ``Type/id`` of its own type: one naming a type above it (``Party/7f3a``
         for a person) finds the record of that id in the type's family. None: there is none."""
@@ -1347,6 +1365,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 self._defs_reset()
                 self._install_definitions(actor, m, m.id, root)
                 self._install_extensions(actor, m, root)
+                self._defs_reset()
+                self._scopes_ready()
                 self._modules_changed()
                 reach = self.reach_sweep(actor, f"the {m.id} module was installed")
         except Exception:
@@ -1667,6 +1687,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                          **self._propose(kind, actor, did, src, note,
                                                          module=None if (kind, did) in new.extensions else new.id)})
                 self.module_problems.pop(new.id, None)
+                self._defs_reset()
+                self._scopes_ready()
                 self._modules_changed()
                 reach = self.reach_sweep(actor, f"the {new.id} module was upgraded")
         except Exception:
@@ -3390,11 +3412,30 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if not reach.keeps_from(rec):
             return
         ref, rtype = f"{rec['resourceType']}/{rec['id']}", rec["resourceType"]
+        self._deny_reach(member, ref, rtype, (reach.scope_of(rec) or "").partition("/")[0], what)
+
+    def _deny_reach(self, member: dict, ref: str, rtype: str, scope_type: str, what: str) -> None:
         scope = self._scope_label(rtype)
-        scope_type = (reach.scope_of(rec) or "").partition("/")[0]
         self.track.append(member, "access.denied", ref, data={"relation": "member", "what": what, "scope": scope_type})
         raise Denied(f"You are not a member of this {scope}, so you may not {what}. Ask someone on the {scope} to "
                      f"add you.")
+
+    def reached_record(self, member: dict, ref: str, what: str) -> dict | None:
+        """The raw record a call that is not a read is about (a run started on it, a link made to it), or Denied as
+        ``read_record`` refuses it when it is out of the member's reach. Where the type falls under a scope the member
+        does not reach everywhere, a record that is not there is refused the same way (the call must not say which
+        ids exist); elsewhere a missing record is None, for the caller to say so. Automation reaches all."""
+        rtype, rid = ref.split("/", 1)
+        rec = self.records.read(rtype, rid)
+        if rec is not None:
+            self._require_reach(member, rec, what)
+            return rec
+        reach = self.reach(member)
+        plan = reachmod.plan_of(self)
+        if not reach.sees_all and rtype in plan.scoped and not reach._all_of(rtype):
+            roots = plan.falls.get(rtype) or ()
+            self._deny_reach(member, ref, rtype, roots[0] if roots else "", what)
+        return None
 
     # ------------------------------------------------------------------ restrictions (restrictions.py)
     def withheld(self, member: dict | None, subject: str) -> dict:
@@ -3501,9 +3542,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if not text:
             recs = self.redact_all(member, self.records.search(kin, subject=subject, limit=limit, field=field,
                                                                since=since, until=until, offset=offset, **listed))
+            if member is None:
+                recs = self.reachable(recs)  # no member reaches nothing closed: a stub of it says it is there
             return self._readable_only(member, recs) if checked and not rtype else recs
         recs = self._search_words(member, kin, text=text, limit=limit, subject=subject, field=field,
                                   since=since, until=until, offset=offset, listed=listed)
+        if member is None:
+            recs = self.reachable(recs)
         if checked and not rtype:
             recs = self._readable_only(member, recs)
         if not self.restrictions.any():
@@ -3958,6 +4003,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         rt = self._type(rtype)
         if member.get("kind") != "automation":
             self.require_writer(member, rt, f"link {rtype} records", run_id=run_id)
+        # both ends are in the member's reach, and one that is missing is refused as one out of reach is: a link
+        # or an unlink must not tell which records exist (nor what is linked to them)
+        self.reached_record(member, ref, f"{'link' if make else 'unlink'} this {self._label_of(rtype)}")
         x = rt.link(rel)
         if not x:
             raise Invalid(f"a {rt.label.lower()} has no link {rel!r}"
@@ -3971,6 +4019,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if not trt or ("*" not in x["to"] and ttype not in self.concrete(x["to"])):
             raise Invalid(f"a {rt.label.lower()}'s {x['label'].lower()} is a {' or '.join(self._labels(x['to']))}, "
                           f"not a {trt.label.lower() if trt else ttype}")
+        self.reached_record(member, to, f"{'link to' if make else 'unlink from'} this {self._label_of(ttype)}")
         with self.db:
             rec = self.records.read(rtype, rid)
             if not rec:
@@ -6589,7 +6638,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         counts them): the file is never shown as if it were complete."""
         out, hidden, withheld = {}, 0, 0
         self.note_view(member, subject, how="chart")
-        for rec in self.records.search(subject=subject, limit=None):
+        # what is out of the member's reach under scopes is left out in the query: never shown, never counted
+        for rec in self.records.search(subject=subject, limit=None, **self._reach_arg(member, None)):
             if rec.get("resourceType") == subject.split("/")[0] and f"{rec['resourceType']}/{rec['id']}" == subject:
                 continue
             rt = self.record_type(rec["resourceType"])
@@ -6598,8 +6648,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             dc = rt.data_class
             if self.can(member, "reader", f"data_class:{dc}"):
                 shown = self.redact(member, rec)
-                out.setdefault(dc, []).append(shown)
                 gone = visibility.withheld(shown)
+                if gone and gone.get("scope"):
+                    continue  # out of reach (the query leaves these out already): not listed, not counted
+                out.setdefault(dc, []).append(shown)
                 if gone and gone.get("whole"):
                     withheld += 1
                     continue

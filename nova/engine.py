@@ -123,9 +123,9 @@ NEUTRAL_SCOPE_BODY = ("A message for you about a record you are not a member of 
 def _split_for_directive(hub, run, to: str):
     """For a message to ``role:<id>`` about a file that some of the role's holders are kept from, by a subject's
     directive or because the record is out of their reach (a scope they are not a member of): [(holder, kept)], one
-    per person on duty who holds it, ``kept`` being None, ``"directive"`` or ``"reach"``. None when nothing needs
-    splitting."""
-    if not to.startswith("role:") or not run.get("record"):
+    per person on duty who holds it, ``kept`` being None, ``"directive"`` or ``"reach"``. A message to one
+    ``member:<id>`` is the same, for that one. None when nothing needs splitting."""
+    if not to.startswith(("role:", "member:")) or not run.get("record"):
         return None
     subject = hub.restrictions.subject_of_ref(run["record"])
     directive = bool(subject and hub.restrictions.of_subject(subject))
@@ -133,7 +133,15 @@ def _split_for_directive(hub, run, to: str):
         return None
     ref = run["record"]
     marks = []
-    for m in hub.active_holders(to.split(":", 1)[1]):
+    if to.startswith("member:"):  # one person, named: out of reach, it goes out as a neutral notice, as a holder's does
+        from .hub import NotFound
+        try:
+            holders = [hub.member(to.split(":", 1)[1])]
+        except NotFound:
+            return None
+    else:
+        holders = hub.active_holders(to.split(":", 1)[1])
+    for m in holders:
         if kept_by_reach(hub, m, ref):
             marks.append((m, "reach"))
         else:
@@ -682,9 +690,12 @@ class Engine:
         return _plain(row)
 
     def runs(self, *, record: str | None = None, mentions: str | None = None, status: str | None = None,
-             limit: int = 100) -> list[dict]:
+             limit: int = 100, member: dict | None = None) -> list[dict]:
         """``record``: runs about that record. ``mentions``: runs about it or that carry it in their inputs or data
-        (a lab-result review is about the patient, and its input is the result)."""
+        (a lab-result review is about the patient, and its input is the result). ``member``: leave out the runs about a
+        record out of that member's reach under scopes (the one place a list of runs is limited by reach; the
+        newest ``limit`` of what they reach are returned). Without it nothing is left out: the hub's own automation
+        asks of all of them."""
         flt: dict = {}
         if record:
             flt["record"] = record
@@ -693,7 +704,27 @@ class Engine:
         order = [("created_at", -1)]
         if mentions:  # about it, or carrying it anywhere in its data: a run keeps the records it carries in ``refs``
             flt["refs"] = mentions
-        return [_plain(r) for r in self.hub.db.runs.find(flt, sort=order, limit=limit)]
+        reach = self.hub.reach(member) if member is not None else None
+        if reach is None or reach.sees_all:
+            return [_plain(r) for r in self.hub.db.runs.find(flt, sort=order, limit=limit)]
+        out: list[dict] = []
+        seen: dict[str, bool] = {}
+        chunk, skip = max(limit, 100), 0
+        while len(out) < limit:  # a page at a time, so what is left out does not shorten the answer
+            rows = self.hub.db.runs.find(flt, sort=order, limit=chunk, skip=skip)
+            for r in rows:
+                ref = r.get("record")
+                if ref and ref not in seen:
+                    seen[ref] = bool(reach.keeps_from(ref))
+                if ref and seen[ref]:
+                    continue
+                out.append(_plain(r))
+                if len(out) >= limit:
+                    break
+            if len(rows) < chunk:
+                break
+            skip += chunk
+        return out
 
     def _save(self, run: dict) -> None:
         # the people chosen, in the transition being made, for this run's work: kept on the run until that work
@@ -710,12 +741,14 @@ class Engine:
         return {"id": f"workflow:{run['workflow_id']}@v{run['version']}", "kind": "automation", "name": run["title"],
                 "status": "active"}
 
-    def _check_references(self, wf, record: str | None, values: dict) -> list[str]:
+    def _check_references(self, wf, record: str | None, values: dict, actor: dict | None = None) -> list[str]:
         """A record named on the start form exists, is of a type the input takes, and (for a workflow about a
         record, unless ``of_record = false``) is about that same record: a lab review never files another
         patient's result, a note never lands on another patient's visit. Checked before anything runs, so a
-        wrong reference never stops a signed decision halfway."""
+        wrong reference never stops a signed decision halfway. For ``actor`` (None: automation, which reaches all) a
+        record out of their reach is answered as one that is not there: the form says nothing of which ids exist."""
         hub, bad = self.hub, []
+        reach = hub.reach(actor) if actor else None
         about = None
         if record:
             rec = hub.records.read(*record.split("/", 1))
@@ -732,7 +765,7 @@ class Engine:
                     bad.append(f"{f['label']}: {val} is not a {' or '.join(allowed)}")
                     continue
             rec = hub.records.read(rtype, rid) if hub.record_type(rtype) else None
-            if not rec:
+            if not rec or (reach and reach.keeps_from(rec)):
                 bad.append(f"{f['label']}: there is no {val}")
                 continue
             if record and f.get("of_record", True) and hub.subject_of(rec) != about:
@@ -780,9 +813,13 @@ class Engine:
                         return walking[0]
             elif not record or not hub.is_a(record.split("/")[0], wf.record):
                 raise Invalid(f"{wf.title} is about a {wf.record}; say which one")
-            got = hub.records.read(*(record or subject).split("/", 1))
+            at = record or subject
+            # a run is started only on a record the starter reaches (as ``read_record`` refuses it), and one that is
+            # not there is refused the same where it falls under a scope: the call says nothing of which ids exist
+            got = hub.records.read(*at.split("/", 1)) if via_automation \
+                else hub.reached_record(actor, at, f"start work on this {hub._label_of(at.split('/')[0])}")
             if not got:
-                raise Invalid(f"there is no {record or subject}")
+                raise Invalid(f"there is no {at}")
             if record:
                 subject = hub.subject_of(got)
         given = dict(inputs or {})
@@ -799,7 +836,7 @@ class Engine:
             values = coerce([{**f, "required": False} for f in wf.inputs] if on_create else wf.inputs, given)
         except FieldError as exc:
             raise Invalid("the start form has problems", exc.problems) from None
-        bad = self._check_references(wf, record or subject, values)
+        bad = self._check_references(wf, record or subject, values, None if via_automation else actor)
         if bad:
             raise Invalid("the start form has problems", bad)
         run_id = _new_id("run")
@@ -3222,12 +3259,22 @@ class Engine:
             out.append(item)
         return out
 
+    def require_in_reach(self, member: dict, item: dict) -> None:
+        """Refuse an item about a record in a scope the member is not in, as the item's page refuses it ("this item is
+        not yours to open": no step, no scope type), whatever they asked to do with it (claim, take, pass, finish,
+        release, take over, a move on the board). Nothing for the hub's own automation or work they reach."""
+        from .hub import Denied
+        run = self.run(item["run_id"])
+        if run["record"] and kept_by_reach(self.hub, member, run["record"]):
+            raise Denied("this item is not yours to open")
+
     def _require_eligible(self, member: dict, item: dict) -> None:
         from .hub import Denied
         ok, why = self.eligibility(member, item)
         if not ok:
             self.hub.track.append(member, "item.refused", f"item:{item['id']}", run_id=item["run_id"],
                                   cause=item["cause"], data={"reason": why})
+            self.require_in_reach(member, item)  # out of reach, said without the step or the scope
             raise Denied(f"{member['name']} may not take '{self.what(item)}': {why}")
 
     def claim(self, member: dict, item_id: str) -> dict:
@@ -3402,6 +3449,7 @@ class Engine:
             return self.take_over_from_notice(member, item_id, note)
         with self.hub.db:
             item = self.item(item_id)
+            self.require_in_reach(member, item)
             if to:
                 if not self.may_reassign(member, item):
                     raise Denied(f"{member['name']} may not reassign this: the escalation role or a policy owner does")
@@ -3693,15 +3741,15 @@ class Engine:
         member's data classes allow), and the shape of the answer."""
         from .hub import Denied
         item = self.item(item_id)
-        self._require_eligible(member, item)
         run, wf, step = self.step_of(item)
         hub = self.hub
         if run["record"] and kept_by_reach(hub, member, run["record"]):
-            # a notice or a hold about a record in a scope the member is not in: its words copy the record
+            # work about a record in a scope the member is not in (a step, a notice, a hold: its words copy the
+            # record): refused as the item's page refuses it, saying nothing of the step or the scope
             hub.track.append(member, "access.denied", f"item:{item_id}", run_id=run["id"],
                              data={"relation": "reader", "what": "read the work's inputs, out of their reach"})
-            raise Denied(f"{member.get('name') or member['id']} is not a member of this "
-                         f"{visibility.scope_word(hub, member, run['record']) or 'scope'}, so may not open the work")
+            raise Denied("this item is not yours to open")
+        self._require_eligible(member, item)
         if run["record"] and hub.kept_from(member, run["record"], reaching=True):
             # a step's inputs are copies of the file (a transcript, a result's value): never handed to an agent, or
             # to a person, the subject's directive keeps it from (MCP and the API read context through here too)
@@ -4228,6 +4276,8 @@ class Engine:
         """An event from outside (a lab interface, a patient portal, a schedule) starts the workflows listening for it,
         when their ``trigger.when`` holds. The emitter must be a member allowed to start them."""
         from .hub import Conflict, Invalid
+        if record and "/" in record:  # an event about a record the sender does not reach is refused, as a start is
+            self.hub.reached_record(actor, record, f"send an event about this {self.hub._label_of(record.split('/')[0])}")
         seq = self.hub.track.append(actor, "event.received", record or "", data={"type": event_type, **(data or {})})
         started, refused = [], []
         rec = self.hub.records.read(*record.split("/", 1)) if record and "/" in record else None

@@ -487,7 +487,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
 
     def api_runs(self, req):
         q = req["query"]
-        runs = self.hub.engine.runs(record=q.get("record"), status=q.get("status"))
+        runs = self.hub.engine.runs(record=q.get("record"), status=q.get("status"), member=req["me"])
         return {"runs": [self._run_view(req["me"], r) for r in runs]}
 
     def _run_view(self, me, run):
@@ -507,6 +507,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
 
     def api_run(self, req, rid):
         run = self.hub.engine.run(rid)
+        if run.get("record"):
+            self.hub.require_reach(req["me"], run["record"])  # refused as opening the record is (no view is noted)
         self._note_run_view(req["me"], run)
         return {**self._run_view(req["me"], run), "events": Viewer(self.hub, req["me"]).events(self.hub.track.list(run_id=rid, limit=500))}
 
@@ -531,10 +533,19 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return {"events": Viewer(self.hub, req["me"]).events(evs)}
 
     def api_chain(self, req, seq):
-        if self.hub.track.get(int(seq)) and self.hub.track.get(int(seq))["action"] in Viewer.ACCESS_EVENTS \
-                and not self.hub.is_policy_owner(req["me"]):
+        return {"chain": Viewer(self.hub, req["me"]).events(self._chain_of(req["me"], seq))}
+
+    def _chain_of(self, me, seq) -> list[dict]:
+        """An event and its causes, first cause first; there is no such event (NotFound) to a member who may not see
+        it: an access event is a policy owner's, and one about a record out of reach is not theirs (only the
+        policy owner audits the whole track)."""
+        chain = self.hub.track.chain(int(seq))
+        if chain and not self.hub.is_policy_owner(me) \
+                and (chain[-1]["action"] in Viewer.ACCESS_EVENTS or not Viewer(self.hub, me).in_reach(chain[-1])):
+            chain = []
+        if not chain:
             raise NotFound(f"there is no event {seq}")
-        return {"chain": Viewer(self.hub, req["me"]).events(self.hub.track.chain(int(seq)))}
+        return chain
 
     def api_verify(self, req):
         """The track's verify, for a policy owner only: it reads every event. It checks the events since the last
@@ -1520,6 +1531,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         for r in done_rows:
             it = eng.item(r["id"])
             run = run_of(it["run_id"])
+            if reach.keeps_from(run.get("record")):
+                continue  # work about a record out of reach is not here, and not in the count of what is kept back
             it.update(run_title=self.hub.run_title(req["me"], run, reach), record=run["record"])
             items.append(it)
         # a card links to its item: show only those this member may open, and say how many others there are
@@ -1691,6 +1704,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         item = eng.item(iid)
         try:
             if to == "done":
+                eng.require_in_reach(me, item)
                 ok, why = eng.eligibility(me, item)
                 if not ok:
                     raise Denied(why)
@@ -1719,7 +1733,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if status not in ("running", "completed", "cancelled", "any"):
             status = "running"
         # "any" is a value of its own: an empty one is dropped from the query and would read as the default
-        runs = self.hub.engine.runs(status=None if status == "any" else status, limit=300)
+        runs = self.hub.engine.runs(status=None if status == "any" else status, limit=300, member=req["me"])
         if wid:
             runs = [r for r in runs if r["workflow_id"] == wid]
         if text:
@@ -2702,6 +2716,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         me, hub = req["me"], self.hub
         run = hub.engine.run(rid)
         ref = run.get("record")
+        if ref and "/" in ref:
+            hub.require_reach(me, ref)  # a run about a record out of reach is refused as the record is
         if ref and "/" in ref and self._may_read(me, ref.split("/", 1)[0]):
             raise Redirect(self.run_href(run))
         self._note_run_view(me, run)
@@ -3715,7 +3731,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if rt is None:
             raise Invalid(f"there is no record type {kind}")
         rec = self._from_form(rt, f, partial=False, op="create")
-        same = [] if f.get("_different") else self.hub.duplicates(kind, rec)
+        same = [] if f.get("_different") else self.hub.duplicates(kind, rec, me)
         if same:
             body = self._register_form(me, rec, f, same, kind=kind)
             return self.layout(req, f"Register {a_an(self.subj['label'].lower())}", body)
@@ -3762,7 +3778,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                       f'Who opened or changed this file</a>')
         parts.insert(1, f'<div class="file-tools" role="group" aria-label="This file">{tools}</div>')
         parts.append(self.comments_section(me, self.hub.record_type(st), p, ref))
-        runs = self.hub.engine.runs(record=ref)
+        runs = self.hub.engine.runs(record=ref, member=me)
         parts.append(f"<h2 id='work'>Work about this {e(self.subj['label'].lower())}</h2>" + (
             "<table>" + "".join(f'<tr><td><a href="{e(self.run_href(r))}">{e(self.hub.run_title(req["me"], r))}</a></td><td>{self._loz(self.RUN_STATUS, r["status"])}</td>'
                                 f'<td class="muted">{self._at(r["created_at"])}</td></tr>' for r in runs)
@@ -3774,7 +3790,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         # below the chart, the full width: the work under way about them, as cards (finished work is in the list above)
         panel = self.work_panel(me, ref)
         # urgent work about them goes directly under the banner, at every width: never below the fold of the chart
-        about = self.hub.engine.runs(mentions=ref, status="running", limit=200)  # its results' reviews too
+        about = self.hub.engine.runs(mentions=ref, status="running", limit=200, member=me)  # its results' reviews too
         band = self._urgent_band(me, self._record_urgent(me, ref, about), here=f"/{self.subj['path']}/{pid}", about=ref,
                                  records=self.urgent_records(me, ref))
         body = parts[0] + band + tabs + "".join(parts[1:])
@@ -4882,11 +4898,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return e(self.HOW_WORDS.get(how) or self.human(how)) if how else ""
 
     def page_chain(self, req, seq):
-        chain = self.hub.track.chain(int(seq))
-        if chain and chain[-1]["action"] in Viewer.ACCESS_EVENTS and not self.hub.is_policy_owner(req["me"]):
-            chain = []
-        if not chain:
-            raise NotFound(f"there is no event {seq}")
+        chain = self._chain_of(req["me"], seq)
         last = chain[-1]
         sig = ""
         att = (last.get("data") or {}).get("attested")

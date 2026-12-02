@@ -3,12 +3,15 @@ a member's reach is not theirs to take, whoever it is assigned to; the picker of
 removed from a scope has their open work there released to its role; an agent needs membership as a person does; a
 directive and reach both apply. Rules 6, 7 and 8 of the plan, on a neutral fixture: a Team (a scope, listing its
 members) and a Job under it (a record seen only by its team's members, and by whoever holds the override role)."""
+import json
+
 import pytest
 
 from nova import visibility
-from nova.hub import Denied, Invalid
+from nova.hub import Denied, Invalid, NotFound
 from nova.mentions import mentions_of
 from tests.conftest import M, item_for
+from test_web import call, server, token  # noqa: F401 - server is a fixture
 
 TEAM = '''id = "Team"
 label = "Team"
@@ -203,7 +206,7 @@ def test_there_is_no_exemption_for_whom_the_work_is_assigned_to(hub):
     assert hub.engine.eligibility(liam, item) == (False, "you are not a member of this team")
     assert not visibility.may_see_item(hub, liam, item, run)
     assert item["id"] not in [i["id"] for i in hub.engine.inbox(liam)]
-    with pytest.raises(Denied, match="you are not a member of this team"):
+    with pytest.raises(Denied, match="this item is not yours to open"):  # the item page's words, no step, no scope
         hub.engine.context(liam, item["id"])
     # in the scope, the same assignment is theirs
     run_a, item_a = _item(hub, amara, w["a"])
@@ -551,3 +554,348 @@ def test_emergency_access_to_a_record_out_of_reach_is_refused_and_its_notice_nam
     got = hub.break_glass(noor, ref, "Collapsed in the waiting room; need the file now again")
     seen = hub.db.items.find_one({"run_id": got["run"], "assignee": "rana", "kind": "notice"})
     assert "a record you are not a member of" not in seen["output"]["summary"] and seen["output"]["record"] == ref
+
+
+# ------------------------------------------------------------------------------- G7 (c): writes that must check reach
+LINKED = JOB + '''
+[[link]]
+rel = "relates"
+label = "Relates to"
+to = ["Job"]
+many = true
+'''
+REFFLOW = FLOW.replace('id = "job-flow"', 'id = "job-ref"').replace(
+    '[start]', '[[input]]\nname = "other"\nlabel = "Other job"\ntype = "reference"\ntarget = ["Job"]\n'
+              'of_record = false\n\n[start]', 1)
+GONE = "Job/000000000000"
+
+
+def test_starting_a_run_on_a_record_out_of_reach_is_refused_as_a_read_is_and_a_missing_id_is_refused_the_same(hub):
+    """Engine.start: a starter outside the scope cannot open work on a record in it, and the call does not say whether
+    the record exists. Automation is exempt."""
+    w = _world(hub)
+    liam, kim, amara = M(hub, "dr-liam"), M(hub, "kim"), M(hub, "dr-amara")
+    runs, items = hub.db.runs.count({}), hub.db.items.count({})
+    with pytest.raises(Denied) as read:
+        hub.read_record(liam, w["b"])
+    with pytest.raises(Denied) as out:
+        hub.engine.start(liam, "job-flow", record=w["b"])
+    with pytest.raises(Denied) as gone:
+        hub.engine.start(liam, "job-flow", record=GONE)
+    assert "not a member of this team" in str(out.value)
+    assert str(out.value).replace("start work on", "open") == str(read.value)
+    assert str(gone.value).replace(GONE, "X") == str(out.value) and "no Job" not in str(gone.value)
+    assert (hub.db.runs.count({}), hub.db.items.count({})) == (runs, items)  # no run, no work item
+    assert hub.engine.start(kim, "job-flow", record=w["b"])["workflow_id"] == "job-flow"  # a member
+    assert hub.engine.start(amara, "job-flow", record=w["a"])["workflow_id"] == "job-flow"  # the override role
+    robot = {"id": "workflow:x", "kind": "automation", "name": "x", "status": "active"}
+    assert hub.engine.start(robot, "job-flow", record=w["b"], via_automation=True)["workflow_id"] == "job-flow"
+    with pytest.raises(Denied):  # an event about it is refused before it is taken
+        hub.engine.emit(liam, "record.created:Job", record=w["b"], data={})
+    assert not hub.db.events.find({"action": "event.received", "subject": w["b"]})
+
+
+def test_a_run_started_over_the_api_on_a_record_out_of_reach_is_a_403_and_a_missing_id_is_the_same(hub, server):
+    w = _world(hub)
+    tk = token(hub, "dr-liam")
+    code, out = call(server, "POST", "/api/runs", tk, body={"workflow": "job-flow", "record": w["b"]})
+    code2, gone = call(server, "POST", "/api/runs", tk, body={"workflow": "job-flow", "record": GONE})
+    assert code == code2 == 403 and "Paint the shed" not in out
+    assert gone.replace(GONE, w["b"]) == out
+    assert call(server, "POST", "/api/runs", token(hub, "kim"), body={"workflow": "job-flow", "record": w["b"]})[0] == 200
+    code, _ = call(server, "POST", "/api/events", tk, body={"type": "record.created:Job", "record": w["b"]})
+    assert code == 403
+
+
+def test_a_reference_on_the_start_form_out_of_reach_is_answered_as_one_that_is_not_there(hub):
+    """_check_references: the same words for a record out of reach and a missing one; one in reach is taken."""
+    w = _world(hub)
+    _flow(hub, REFFLOW)
+    liam, amara = M(hub, "dr-liam"), M(hub, "dr-amara")
+    said = {}
+    for name, ref in (("kept", w["b"]), ("missing", GONE)):
+        with pytest.raises(Invalid) as exc:
+            hub.engine.start(liam, "job-ref", record=w["a"], inputs={"other": ref})
+        said[name] = exc.value.problems
+    assert said["kept"] == [f"Other job: there is no {w['b']}"]
+    assert [p.replace(GONE, w["b"]) for p in said["missing"]] == said["kept"]
+    assert "Paint the shed" not in str(said)
+    mine = hub.create_record(amara, "Job", {"title": "Mine too", "team": {"reference": w["alpha"]}})
+    assert hub.engine.start(liam, "job-ref", record=w["a"], inputs={"other": f"Job/{mine['id']}"})["id"]
+    assert hub.engine.start(amara, "job-ref", record=w["a"], inputs={"other": w["b"]})["id"]  # the override role
+
+
+def _linked_world(hub):
+    w = _world(hub)
+    _in_force(hub, LINKED)
+    amara, liam = M(hub, "dr-amara"), M(hub, "dr-liam")
+    mine = hub.create_record(amara, "Job", {"title": "Mine too", "team": {"reference": w["alpha"]}})
+    w["c"] = f"Job/{mine['id']}"
+    return w, liam, amara
+
+
+def test_link_and_unlink_need_reach_to_both_ends_and_a_missing_end_is_refused_the_same(hub):
+    """Hub._hand_link: no link from or to a record out of reach, none to a guessed id, and an unlink says nothing of
+    what is linked."""
+    w, liam, amara = _linked_world(hub)
+    hub.link(amara, w["b"], "relates", w["a"])  # a link made across the two, by one who reaches both
+    said = []
+    for call_ in (lambda: hub.link(liam, w["b"], "relates", w["c"]),      # from an end out of reach
+                  lambda: hub.link(liam, w["c"], "relates", w["b"]),      # to an end out of reach
+                  lambda: hub.link(liam, w["c"], "relates", GONE),        # to an id nothing has
+                  lambda: hub.unlink(liam, w["b"], "relates", w["a"]),    # unlink: from out of reach
+                  lambda: hub.unlink(liam, w["a"], "relates", w["b"]),    # unlink: to out of reach
+                  lambda: hub.unlink(liam, w["a"], "relates", GONE)):
+        with pytest.raises(Denied) as exc:
+            call_()
+        said.append(str(exc.value))
+    assert all("not a member of this team" in s and "linked" not in s.replace("link ", "") for s in said), said
+    assert hub.db.links.find_one({"_id": f"{w['b']}|relates|{w['a']}"})  # nothing was unlinked
+    assert not hub.db.links.find_one({"_id": f"{w['c']}|relates|{w['b']}"})  # nothing was linked
+    # in reach, both ways, as before
+    assert hub.link(liam, w["a"], "relates", w["c"])["changed"] is True
+    assert hub.unlink(liam, w["a"], "relates", w["c"])["changed"] is True
+    with pytest.raises(NotFound):
+        hub.unlink(liam, w["a"], "relates", w["c"])
+    assert hub.link(amara, w["b"], "relates", w["c"])["changed"] is True  # the override role reaches both
+
+
+def test_the_web_and_api_routes_for_a_link_refuse_a_record_out_of_reach(hub, server):
+    w, liam, amara = _linked_world(hub)
+    tk = token(hub, "dr-liam")
+    ref = w["c"]
+    for body in ({"rel": "relates", "to": w["b"]}, {"rel": "relates", "to": GONE}):
+        code, out = call(server, "POST", f"/api/records/{ref}/link", tk, body=body)
+        assert code == 403 and "Paint the shed" not in out, (code, out)
+        code, _ = call(server, "POST", f"/api/records/{ref}/unlink", tk, body=body)
+        assert code == 403
+    code, _ = call(server, "POST", f"/api/records/{w['b']}/link", tk, body={"rel": "relates", "to": ref})
+    assert code == 403
+    code, _ = call(server, "POST", f"/records/{ref}/link", tk, form={"rel": "relates", "to": w["b"]})
+    assert code in (401, 403)
+    assert call(server, "POST", f"/api/records/{ref}/link", tk, body={"rel": "relates", "to": w["a"]})[0] == 200
+
+
+def test_the_title_endpoint_checks_reach_before_it_compares_the_title(hub, server):
+    """api_record_title: a non-member gets the same refusal for the exact title and for another, so titles cannot be
+    guessed one at a time; a member's save still works, and an unchanged title writes nothing."""
+    w = _world(hub)
+    jid = w["b"].split("/")[1]
+    liam, kim = token(hub, "dr-liam"), token(hub, "kim")
+    got = [call(server, "POST", f"/api/records/Job/{jid}/title", liam, body={"title": t})
+           for t in ("Paint the shed", "Paint the barn")]
+    assert got[0][0] == got[1][0] == 403 and got[0][1] == got[1][1]
+    assert hub.records.read("Job", jid)["title"] == "Paint the shed"
+    code, _ = call(server, "POST", f"/api/records/Job/{jid}/title", kim, body={"title": "Paint the barn"})
+    assert code == 200 and hub.records.read("Job", jid)["title"] == "Paint the barn"
+    versions = hub.db.events.count({"action": "record.updated", "subject": w["b"]})
+    assert call(server, "POST", f"/api/records/Job/{jid}/title", kim, body={"title": "Paint the barn"})[0] == 200
+    assert hub.db.events.count({"action": "record.updated", "subject": w["b"]}) == versions
+
+
+# ---------------------------------------------------------------------------------------------- G7: runs and events
+def _runs_world(hub):
+    """The ``_world``, with a run of ``job-flow`` on each job (Alpha: Dr. Liam; Beta: Kim), both jobs about one patient
+    (so the patient's own pages are where their work might show). Other runs are the demo's own."""
+    w = _world(hub)
+    amara = M(hub, "dr-amara")
+    pid = hub.search_records(amara, "Patient", limit=1)[0]["id"]
+    for ref in (w["a"], w["b"]):
+        hub.update_record(amara, ref, {"patient": {"reference": f"Patient/{pid}"}})
+    run_a, _ = _item(hub, amara, w["a"])
+    run_b, item_b = _item(hub, amara, w["b"])
+    return {**w, "pid": pid, "run_a": run_a, "run_b": run_b, "item_b": item_b}
+
+
+def _auditor(hub) -> dict:
+    """A policy owner who is in no team and holds no override role: the track's reader, with no reach of their own."""
+    return next(m for m in hub.members() if m["kind"] == "person" and hub.is_policy_owner(m)
+                and not set(m["roles"]) & {"medical-director", "nurse"})
+
+
+def test_the_events_and_a_chain_leave_out_what_is_about_a_record_out_of_reach(hub, server):
+    """The events a member lists (``/api/events``) and a cause's chain hold none about a record out of their reach
+    (its subject, who, when and workflow are the record's): left out, not stubbed. The policy owner audits the whole
+    track, as on the track page, with the content withheld all the same."""
+    w = _runs_world(hub)
+    jb, ja = w["b"], w["a"]
+    liam, auditor = token(hub, "dr-liam"), token(hub, _auditor(hub)["id"])
+    code, body = call(server, "GET", "/api/events?limit=2000", liam)
+    mine = json.loads(body)["events"]
+    assert code == 200
+    assert not [e for e in mine if jb in json.dumps(e, default=str) or e.get("run_id") == w["run_b"]["id"]], "Job B"
+    assert any(e["subject"] == ja for e in mine) and any(e.get("run_id") == w["run_a"]["id"] for e in mine)
+    code, body = call(server, "GET", f"/api/events?run={w['run_b']['id']}", liam)
+    assert code == 200 and json.loads(body)["events"] == []
+    code, body = call(server, "GET", "/api/events?limit=2000", auditor)
+    seen = json.loads(body)["events"]
+    assert any(e["subject"] == jb for e in seen)  # the auditor's track is whole
+    assert "Paint the shed" not in json.dumps([e for e in seen if e["subject"] == jb], default=str)
+    made = next(e for e in seen if e["subject"] == jb and e["action"] == "record.created")
+    code, body = call(server, "GET", f"/api/events/{made['seq']}/chain", liam)
+    assert code == 404 and jb not in body
+    code, body = call(server, "GET", f"/api/events/{made['seq']}/chain", auditor)
+    assert code == 200 and json.loads(body)["chain"]
+    started = next(e for e in mine if e.get("run_id") == w["run_a"]["id"])
+    code, body = call(server, "GET", f"/api/events/{started['seq']}/chain", liam)
+    assert code == 200 and json.loads(body)["chain"]
+
+
+def test_a_member_s_events_are_dropped_by_the_record_they_are_about(hub):
+    """``Viewer.events`` is the one place events are dropped by reach: an event about a record out of reach, a refused
+    attempt on it too (which names it), and a run's events through the run's record; the override role reaches both."""
+    w = _runs_world(hub)
+    liam = M(hub, "dr-liam")
+    evs = hub.track.list(limit=2000)
+    shown = visibility.Viewer(hub, liam).events(evs)
+    assert all(w["b"] not in json.dumps(e, default=str) and e.get("run_id") != w["run_b"]["id"] for e in shown)
+    assert len(shown) < len(evs) and any(e["subject"] == w["a"] for e in shown)
+    with pytest.raises(Denied):
+        hub.read_record(liam, w["b"])  # writes access.denied, with the ref
+    denied = [e for e in hub.track.list(limit=2000) if e["action"] == "access.denied" and e["subject"] == w["b"]]
+    assert denied and not visibility.Viewer(hub, liam).events(denied)
+    assert visibility.Viewer(hub, _auditor(hub)).events(denied)
+    assert len(visibility.Viewer(hub, M(hub, "dr-amara")).events(evs)) >= len(shown)
+
+
+def test_the_runs_api_and_page_list_only_runs_about_records_in_reach_and_a_run_out_of_reach_is_refused(hub, server):
+    """``/api/runs`` and ``/runs`` hold no run about a record out of reach (no ref, workflow, step, who did it), a run
+    opened by its id is refused as the record is, and no view of it goes in the access report."""
+    w = _runs_world(hub)
+    liam, kim = token(hub, "dr-liam"), token(hub, "kim")
+    hub.engine.claim(M(hub, "kim"), w["item_b"]["id"])
+    hub.engine.complete(M(hub, "kim"), w["item_b"]["id"], {"note": "SECRET-NOTE"})
+    code, body = call(server, "GET", "/api/runs?status=running", liam)
+    ids = [r["id"] for r in json.loads(body)["runs"]]
+    assert code == 200 and w["run_a"]["id"] in ids and w["run_b"]["id"] not in ids
+    assert w["b"] not in body and "SECRET-NOTE" not in body and "Paint the shed" not in body
+    ids = {r["id"] for r in json.loads(call(server, "GET", "/api/runs?status=running", kim)[1])["runs"]}
+    assert w["run_b"]["id"] in ids and w["run_a"]["id"] not in ids
+    ids = {r["id"] for r in json.loads(call(server, "GET", "/api/runs?status=running", token(hub, "dr-amara"))[1])["runs"]}
+    assert {w["run_a"]["id"], w["run_b"]["id"]} <= ids
+    code, body = call(server, "GET", "/runs?status=any", liam)
+    assert code == 200 and w["b"].split("/")[1] not in body and w["run_b"]["id"] not in body and "Do the job" not in body
+    assert f"/records/{w['a']}" in body
+    before = hub.db.events.count({"action": "record.viewed", "subject": w["b"]})
+    for path in (f"/api/runs/{w['run_b']['id']}", f"/runs/{w['run_b']['id']}"):
+        code, body = call(server, "GET", path, liam)
+        assert code == 403 and "SECRET-NOTE" not in body and "Paint the shed" not in body, path
+    assert hub.db.events.count({"action": "record.viewed", "subject": w["b"]}) == before
+    assert call(server, "GET", f"/api/runs/{w['run_b']['id']}", kim)[0] == 200
+    assert call(server, "GET", f"/api/runs/{w['run_a']['id']}", liam)[0] == 200
+    # the engine, asked with no member, is whole: automation lists them all
+    assert {r["id"] for r in hub.engine.runs(status="running")} >= {w["run_a"]["id"], w["run_b"]["id"]}
+    ids = {r["id"] for r in hub.engine.runs(status="running", member=M(hub, "dr-liam"))}
+    assert w["run_a"]["id"] in ids and w["run_b"]["id"] not in ids
+
+
+def test_the_engine_runs_page_through_what_is_left_out_so_a_limit_is_still_full(hub):
+    """The newest ``limit`` runs a member reaches, whatever lies between them that they do not."""
+    w = _runs_world(hub)
+    amara, liam = M(hub, "dr-amara"), M(hub, "dr-liam")
+    for _ in range(3):
+        _item(hub, amara, w["b"], "job-sort", "sort")  # newer runs, out of Dr. Liam's reach
+    whole = [r["id"] for r in hub.engine.runs(limit=1000) if r.get("record") != w["b"]]
+    assert [r["id"] for r in hub.engine.runs(limit=1000, member=liam)] == whole
+    for n in (1, 2, 5, len(whole)):
+        assert [r["id"] for r in hub.engine.runs(limit=n, member=liam)] == whole[:n]
+
+
+def test_a_view_of_runs_lists_and_counts_what_the_reader_reaches(hub):
+    """The ``runs`` source of a view is reach-filtered as the ``items`` source is."""
+    from nova import views as viewmod
+    w = _runs_world(hub)
+
+    def shown(who, **kw):
+        one, wrong = viewmod.widget({"kind": "table", "title": "T", "source": "runs", "status": ["running"], **kw}, 0)
+        assert not wrong, wrong
+        return viewmod.compute(hub, M(hub, who), viewmod.View(id="t", title="T", widgets=[one]))[0]
+
+    def refs(who):
+        return {r["record"] for r in shown(who, columns=[{"path": "record"}])["rows"]}
+
+    assert w["a"] in refs("dr-liam") and w["b"] not in refs("dr-liam")
+    assert {w["a"], w["b"]} <= refs("dr-amara")
+    assert w["b"] in refs("kim") and w["a"] not in refs("kim")
+    assert "Paint the shed" not in json.dumps(shown("dr-liam", columns=[{"path": "title"}]), default=str)
+
+
+def test_work_about_a_record_out_of_reach_is_not_on_its_subject_s_page_or_work_tab(hub, server):
+    """A patient's page and Work tab list the runs about them, and a panel of open work: a run about a Job in a team the
+    viewer is not in is not there (its key, link, step, status); one in their team is."""
+    import re
+    w = _runs_world(hub)
+    ja, jb, pid = w["a"], w["b"], w["pid"]
+    liam, kim = token(hub, "dr-liam"), token(hub, "kim")
+    for path in (f"/patients/{pid}", f"/records/Patient/{pid}?tab=work"):
+        code, body = call(server, "GET", path, liam)
+        assert code == 200, path
+        assert f"/records/{jb}" not in body, path
+        assert f"/records/{ja}" in body, path  # their own team's is there
+        code, body = call(server, "GET", path, kim)
+        assert f"/records/{jb}" in body and f"/records/{ja}" not in body, path
+    panel = re.sub(r"\s+", " ", call(server, "GET", f"/patients/{pid}", liam)[1])
+    assert "Paint the shed" not in panel and jb.split("/")[1] not in panel
+    mentioned = {r["record"] for r in hub.engine.runs(mentions=f"Patient/{pid}", member=M(hub, "dr-liam"))}
+    assert ja in mentioned and jb not in mentioned
+
+
+def test_the_board_does_not_count_work_out_of_reach_as_kept_back(hub, server):
+    """Finished and waiting work about a record out of reach is not shown, and not in the footer's count of what a
+    member may not open: the board says nothing of it."""
+    import re
+    w = _runs_world(hub)
+    kim, liam = M(hub, "kim"), token(hub, "dr-liam")
+    run = w["run_b"]
+    for step in ("plan", "do"):
+        it = hub.engine.item(item_for(hub, hub.engine.run(run["id"]), step))
+        hub.engine.claim(kim, it["id"])
+        hub.engine.complete(kim, it["id"], {"note": "n"})
+    done = [i["id"] for i in hub.db.items.find({"run_id": run["id"], "status": "done"})]
+    assert done
+    for path in ("/board", "/board?who=mine"):
+        code, body = call(server, "GET", path, liam)
+        text = re.sub(r"\s+", " ", re.sub("<[^>]+>", " ", body))
+        assert code == 200 and "may not open" not in text and "Paint the shed" not in text, path
+        assert not [i for i in done if f"/items/{i}" in body], path
+    assert [i for i in done if f"/items/{i}" in call(server, "GET", "/board", token(hub, "kim"))[1]]  # whose it is
+
+
+def test_the_item_context_api_refuses_work_out_of_reach_as_the_item_page_does(hub, server):
+    """``/api/items/<id>/context`` of work about a record out of reach says only what the item's page says: it is not
+    theirs to open. It names no step and no scope type, and it is on the track as a refusal."""
+    w = _runs_world(hub)
+    item = w["item_b"]
+    liam, kim = token(hub, "dr-liam"), token(hub, "kim")
+    code, body = call(server, "GET", f"/api/items/{item['id']}/context", liam)
+    page_code, page = call(server, "GET", f"/items/{item['id']}", liam)
+    assert code in (403, 404) and "this item is not yours to open" in body
+    assert "this item is not yours to open" in page
+    assert "Plan the job" not in body and "team" not in body.lower() and "Paint the shed" not in body, body
+    assert any(e["subject"] == f"item:{item['id']}" for e in hub.track.list(actor="dr-liam", limit=50)
+               if e["action"] == "access.denied")
+    assert call(server, "GET", f"/api/items/{item['id']}/context", kim)[0] == 200  # a member of the team
+
+
+def test_claim_complete_release_and_take_over_of_work_out_of_reach_say_nothing_of_the_step_or_the_scope(hub):
+    """Every write on an item (claim, finish, release, take over) about a record in a scope the member is not in
+    refuses in the item page's words, "this item is not yours to open": not the step's title nor the scope type. Work
+    about a record they reach is claimed as before, and refused for another reason in that reason's words."""
+    w = _world(hub)
+    liam, amara, kim = M(hub, "dr-liam"), M(hub, "dr-amara"), M(hub, "kim")
+    _, item = _item(hub, amara, w["b"])  # a job of Beta, which Dr. Liam is not in
+    hub.db.items.set(item["id"], {"assignee": "dr-liam"})  # even work given to him by name
+    for act in (lambda: hub.engine.claim(liam, item["id"]),
+                lambda: hub.engine.complete(liam, item["id"], {"note": "done"}),
+                lambda: hub.engine.release(liam, item["id"], "no"),
+                lambda: hub.engine.take_over(liam, item["id"], "mine now", to="dr-liam")):
+        with pytest.raises(Denied) as e:
+            act()
+        assert str(e.value) == "this item is not yours to open", str(e.value)
+    assert hub.engine.item(item["id"])["status"] == "open"
+    assert hub.engine.claim(kim, item["id"])["claimed_by"] == "kim"  # a member of Beta takes it
+    _, mine = _item(hub, amara, w["a"])
+    assert hub.engine.claim(liam, mine["id"])["claimed_by"] == "dr-liam"
+    with pytest.raises(Denied) as e:  # a refusal that is not about reach keeps its own words
+        hub.engine.claim(M(hub, "jo"), mine["id"])
+    assert "may not take 'Plan the job'" in str(e.value)

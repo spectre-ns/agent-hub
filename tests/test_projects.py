@@ -2472,6 +2472,40 @@ def test_a_member_cannot_change_who_is_a_member_but_the_lead_and_a_project_admin
     firm.update_record(lee, walled["sec"], {"members": ["lee", "kim"], "description": "what it is for"})  # unchanged list: fine
 
 
+def test_only_the_lead_or_a_project_admin_opens_a_private_project_or_changes_its_lead(firm, walled, web):
+    lee, kim, ana, pat = (firm.member(m) for m in ("lee", "kim", "ana", "pat"))
+    firm.authz.write([("role:project-lead", "assignee", member_ref("kim"))])  # may write projects, is in SEC, is not its lead
+    said_private = "Private: only the lead or a project admin may change it"
+    said_lead = "Lead: only the lead or a project admin may change it"
+    # a member opening the project would show it to everyone who reads projects: refused, and nothing changes
+    assert refused(lambda: firm.update_record(kim, walled["sec"], {"private": False}), Denied) == [said_private]
+    assert _seen(firm, ana) == ["Issue in opn"]
+    # she holds the project-lead role and is a member, but cannot make herself the lead, alone or with the member list
+    assert refused(lambda: firm.update_record(kim, walled["sec"], {"lead": "kim"}), Denied) == [said_lead]
+    assert refused(lambda: firm.update_record(kim, walled["sec"], {"lead": "kim", "members": ["kim"]}), Denied) in (
+        [said_lead], ["Members: only the lead or a project admin may change it"])
+    assert refused(lambda: firm.update_record(kim, walled["sec"], {"lead": "kim", "private": False, "members": ["kim", "ana"]}),
+                   Denied)
+    sec = firm.read_record(lee, walled["sec"])
+    assert (sec["lead"], sec["private"], sec["members"]) == ("lee", True, ["lee", "kim"])
+    # the same through the API a client calls
+    code, out = call(web, "PATCH", f"/api/records/{walled['sec']}", token(firm, "kim"),
+                     {"private": False, "_version": sec["meta"]["versionId"]})
+    assert code == 403 and said_private in out
+    firm.update_record(kim, walled["sec"], {"description": "what it is"})  # the rest she may still change
+    # the lead opens it and closes it again; a project admin does too; the lead may hand the lead to another member
+    firm.update_record(lee, walled["sec"], {"private": False})
+    assert _seen(firm, ana) == ["Issue in opn", "Issue in sec"]
+    firm.update_record(pat, walled["sec"], {"private": True})
+    assert _seen(firm, ana) == ["Issue in opn"]
+    firm.update_record(lee, walled["sec"], {"lead": "kim"})
+    assert firm.read_record(lee, walled["sec"])["lead"] == "kim"
+    firm.update_record(kim, walled["sec"], {"private": False})  # now she is the lead, and Lee, a member, is not
+    assert refused(lambda: firm.update_record(lee, walled["sec"], {"private": True}), Denied) == [said_private]
+    firm.update_record(pat, walled["sec"], {"lead": "lee", "private": True})
+    assert firm.track.verify()["ok"]
+
+
 def test_the_demo_has_one_private_project_of_three_members_with_an_agent_and_one_open_that_everyone_sees(firm):
     code = next(m for m in firm.pack.modules if m.id == "projects").module
     code.demo(firm)
@@ -2509,4 +2543,32 @@ def test_a_new_project_form_starts_with_its_maker_as_lead_and_makes_them_a_membe
     assert code in (200, 303)
     made = next(r for r in firm.records.search("Project", limit=None) if r["code"] == "INT")
     assert made["members"] == ["lee"] and made["private"] is True
+    assert firm.track.verify()["ok"]
+
+
+def test_a_new_project_form_with_no_one_ticked_still_makes_its_maker_and_lead_members_and_starts_at_private(firm, web):
+    """The form sends a hidden empty ``members`` when no box is ticked: an empty list is no list, and the founder adds
+    the lead and the maker afterwards, so the check that the lead is a member does not refuse it. The Private box starts
+    at Yes, which is what a blank one comes to."""
+    from test_projects_polish import selected
+    tok = token(firm, "lee")
+    code, page = call(web, "GET", "/records/Project/new", tok)
+    assert code == 200 and selected(page, "private") == "true"
+    code, out = call(web, "POST", "/records/Project", tok, form={
+        "name": "Intranet", "code": "INT", "lead": "lee", "workflow": "projects-simple", "members": "", "private": "true"})
+    assert code in (200, 303), out
+    made = next(r for r in firm.records.search("Project", limit=None) if r["code"] == "INT")
+    assert made["members"] == ["lee"] and made["private"] is True and made["lead"] == "lee"
+    # a lead who is not the maker: both are in, whatever the form said about the list
+    firm.authz.write([("role:project-lead", "assignee", member_ref("kim"))])
+    code, out = call(web, "POST", "/records/Project", token(firm, "kim"), form={
+        "name": "Docs", "code": "DOC", "lead": "lee", "workflow": "projects-simple", "members": "", "private": "true"})
+    assert code in (200, 303), out
+    docs = next(r for r in firm.records.search("Project", limit=None) if r["code"] == "DOC")
+    assert sorted(docs["members"]) == ["kim", "lee"]
+    # and the API: a list that is empty, or none at all
+    code, out = call(web, "POST", "/api/records/Project", tok, {
+        "name": "Api", "code": "API", "lead": "lee", "workflow": "projects-simple", "members": []})
+    assert code in (200, 201), out
+    assert next(r for r in firm.records.search("Project", limit=None) if r["code"] == "API")["members"] == ["lee"]
     assert firm.track.verify()["ok"]
