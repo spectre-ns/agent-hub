@@ -3371,8 +3371,17 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def _scope_members_changed(self, actor: dict, scope_rec: dict, removed: list[str]) -> None:
         """Members were taken off a scope record (their ids in ``removed``). Called in the transaction that writes
-        the scope record, after it is written; nothing is done here: what follows (their open work on what falls
-        under it is released, say) is the work engine's."""
+        the scope record, after it is written. Their open work on what falls under it goes back to its role, with a note
+        (``Engine.release_scope_work``); nothing else is done."""
+        ref = f"{scope_rec['resourceType']}/{scope_rec['id']}"
+        for mid in removed:
+            if self.db.members.get(mid):
+                self.engine.release_scope_work(mid, ref, actor, "removed from the " + self._scope_word(scope_rec))
+
+    def _scope_word(self, scope_rec: dict) -> str:
+        """What a scope record's type is called, in lower case: for the note on work released when a member leaves it."""
+        rt = self.record_type_for_reading(scope_rec.get("resourceType") or "")
+        return rt.label.lower() if rt is not None else "scope"
 
     def search_records(self, member: dict, rtype: str | None = None, *, text: str | None = None,
                        limit: int | None = 200, subject: str | None = None, field: str | None = None,
