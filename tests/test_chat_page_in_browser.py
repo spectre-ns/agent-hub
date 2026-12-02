@@ -382,3 +382,47 @@ def test_a_finished_answer_is_announced_once_and_not_every_tool_line():
     assert got["said"] == "Config assistant answered: All done now."  # once, the words of the answer; not the tool line
     assert got["liveInLog"] is False and got["tools"] >= 1
     assert "data-chat-announce" in ChatPages.chat_dock(object(), {"kind": "person", "id": "p"})
+
+
+# ---- the join: a drafted change's card is drawn on the line of the tool that made it; the details of an agent that
+# answers from documents list the sources the viewer may read and count the rest
+TOOL_LINE = SCRIPT + """
+(async () => {
+  try {
+    await until(() => document.querySelector(".cp-item"), "the rail");
+    document.querySelector(".cp-item").click();
+    await until(() => document.querySelector(".chat-msg.tool .chat-draft"), "the card on the tool line");
+    const tool = document.querySelector(".chat-msg.tool");
+    out.card = { inTool: !!tool.querySelector(".chat-draft"), buttons: [...tool.querySelectorAll(".chat-draft-actions > .chat-draft-row .btn")].map((b) => b.textContent),
+                 sourcesOnTool: tool.querySelectorAll(".chat-sources").length, sourcesOnAnswer: document.querySelectorAll(".chat-msg.agent .chat-sources").length,
+                 cards: document.querySelectorAll(".chat-draft").length };
+    await until(() => document.querySelector(".cp-sources"), "the sources in the details");
+    const box = document.querySelector(".cp-sources");
+    out.docs = { items: [...box.querySelectorAll("li")].map((li) => li.textContent), hrefs: [...box.querySelectorAll("a")].map((a) => a.getAttribute("href")),
+                 text: box.textContent, heading: [...document.querySelectorAll(".cp-sec h3")].map((h) => h.textContent) };
+    say();
+  } catch (e) { out.error = e.message; say(); }
+})();
+"""
+
+
+def test_a_card_is_drawn_on_its_tool_line_and_a_document_agent_lists_the_sources_the_viewer_may_read():
+    facts = {**FACTS, "kinds": [{"id": "documents", "label": "Documents"}], "may": ["Answers only from the documents listed here."],
+             "documents": {"items": [{"id": "record:Document/d1", "kind": "record", "label": "Controlled document: POL-001 Handling client data",
+                                      "href": "/records/Document/d1", "documents": 1},
+                                     {"id": "type:WikiPage", "kind": "type", "label": "All wiki pages", "href": "", "documents": 4},
+                                     {"id": "x", "kind": "record", "label": "Bad link", "href": "javascript:window.injected=1", "documents": None}],
+                           "hidden": 2}}
+    tool = {"id": "cm-t", "n": 2, "role": "tool", "tool": "draft_change", "line": "Drafted a change to the workflow bug", "body": "Draft ok",
+            "parts": [part()]}
+    answer = {"id": "cm-a", "n": 3, "role": "agent", "body": "Drafted.", "parts": [SOURCES]}
+    messages = [{"id": "cm-1", "n": 1, "role": "person", "body": "Add a blocked state"}, tool, answer]
+    cfg = {"cid": CID, "messages": messages, "chats": CHATS, "agents": AGENTS, "facts": facts, "draft": part()}
+    got = _run(_doc(TOOL_LINE, ChatPages._chat_page_html(None, True, "pick"), cfg), 1440, 900)
+    assert "error" not in got, got
+    assert got["card"]["inTool"] and got["card"]["buttons"] == ["Propose", "Discard"] and got["card"]["cards"] == 1
+    assert got["card"]["sourcesOnTool"] == 0 and got["card"]["sourcesOnAnswer"] == 1
+    assert got["docs"]["heading"].count("Its sources (5)") == 1                    # three listed and two more
+    assert got["docs"]["items"][0].startswith("Controlled document: POL-001") and "1 document" in got["docs"]["items"][0]
+    assert got["docs"]["hrefs"] == ["/records/Document/d1"]                         # a link that is not safe is text
+    assert "2 more sources you may not read" in got["docs"]["text"]

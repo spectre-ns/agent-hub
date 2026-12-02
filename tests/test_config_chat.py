@@ -684,11 +684,12 @@ def test_ops_in_a_chat_make_a_valid_draft_with_a_code_made_diff(team):
 
 
 def test_a_workflow_state_with_edges_a_new_sprint_state_and_a_choice_field_are_valid_drafts(team):
-    ops_wf = [{"op": "add_state", "id": "on-hold", "label": "On hold", "tone": "waiting", "work": {"instructions": "Wait."}},
-              {"op": "add_edge", "id": "pause", "label": "Pause", "from": "in-progress", "to": "on-hold"},
-              {"op": "add_edge", "id": "resume", "label": "Resume", "from": "on-hold", "to": "in-progress"}]
+    # a sprint's own workflow (no scope record chooses it): its new state is the type's too, with nothing to add first
+    ops_wf = [{"op": "add_state", "id": "paused", "label": "Paused", "tone": "waiting", "work": {"instructions": "Wait."}},
+              {"op": "add_edge", "id": "pause", "label": "Pause", "from": "active", "to": "paused"},
+              {"op": "add_edge", "id": "resume", "label": "Resume", "from": "paused", "to": "active"}]
     chat, person, cid = _talk(team, "sophie", {"calls": [
-        {"name": "draft_change", "args": {"what": "workflow", "target": "projects-simple", "summary": "w", "ops": ops_wf}},
+        {"name": "draft_change", "args": {"what": "workflow", "target": "projects-sprint", "summary": "w", "ops": ops_wf}},
         {"name": "draft_change", "args": {"what": "type", "target": "Sprint", "summary": "s", "ops": [
             {"op": "add_state", "id": "cancelled", "label": "Cancelled", "tone": "ended", "final": True},
             {"op": "add_move", "from": ["*"], "to": "cancelled", "label": "Cancel"}]}},
