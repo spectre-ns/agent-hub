@@ -553,6 +553,11 @@ site". When the write changed the field they share and kept the reference, it sa
 is not of the same site as this parcel: clear crate or choose a crate of its own site" (the record's form clears the
 reference and changes the field in one save). A `[[check]]` reads only its own record, so it cannot say this.
 
+The other way round, a record that others name through a `same` reference does not change the field it shares while any
+of them is left at the old value: a bin moved to another depot with cartons still naming it is refused, naming the first
+few ("Depot: CAR-1 a, CAR-2 b have this bin as their bin, in its old depot: clear bin on them first"). Nothing is moved
+for them: they are cleared first, or moved to the same depot, in their own saves.
+
 ### Checks
 
 A type's `[[check]]` is a rule every write of its records keeps, whoever writes (a person, the API, MCP, a workflow,

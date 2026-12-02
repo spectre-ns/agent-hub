@@ -4106,14 +4106,54 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 else schema.first(there, tsf["path"])
             if theirs != mine:
                 name = self.title(there)
-                label, scope, one = f["label"], sf["label"].lower(), tt.label.lower()
+                one = (self.record_type(f["target"][0]) or tt).label.lower() if len(f["target"]) == 1 else tt.label.lower()
+                label, scope = f["label"], sf["label"].lower()
                 if not mine:
                     out.append(f"{label}: this {rt.label.lower()} has no {scope}, so it has no {one} to choose")
                     continue
                 # the field it shares changed while the reference stayed: say what to do about the one it kept
                 kept = bool(before) and to == schema.ref_of(schema.first(before, f["path"]))
                 out.append(f"{label}: {name} is not of the same {scope} as this {rt.label.lower()}: "
-                           + (f"clear {label.lower()} or " if kept else "") + f"choose a {one} of its own {scope}")
+                           + (f"clear {label.lower()} or " if kept else "") + f"choose {schema.with_article(one)} of its own {scope}")
+        return out
+
+    def _same_held_problems(self, rt: schema.RecordType, rec: dict, before: dict | None) -> list[str]:
+        """The other way round from ``_same_problems``: a record that others name through a reference with ``same``
+        (a crate its parcels are in) does not change the field it shares (its site) while any of them is left at
+        the old value, for they would then name one that is no longer of their own. Refused in words, naming the
+        first few and what to do: clear the reference on them first. Checked when a write changes the shared field
+        of a record that already is; a pack upgrade is taken as it was."""
+        if not before or not rec.get("id") or getattr(self, "_upgrading", False):
+            return []
+        me, out = f"{rt.id}/{rec['id']}", []
+
+        def value(r, fld):
+            v = schema.first(r, fld["path"])
+            return schema.ref_of(v) if fld["type"] == "reference" else v
+        for ot in sorted(self.record_types().values(), key=lambda t: t.id):
+            if ot.abstract:
+                continue
+            for f in ot.fields:
+                if f["type"] != "reference" or not f.get("same") or f.get("list") or "*" in f["path"] \
+                        or not any(rt.is_a(t) for t in f["target"]):
+                    continue
+                sf, osf = rt.field(f["same"]), ot.field(f["same"])
+                if sf is None or osf is None or value(rec, sf) == value(before, sf):
+                    continue
+                mine, stale = value(rec, sf), []
+                for row in self.db.links.find({"to_ref": me, "rel": f["rel"] or f["name"],
+                                               "from_ref": {"$regex": f"^{re.escape(ot.id)}/"}}):
+                    other = self.records.read(*row["from_ref"].split("/", 1))
+                    if other and value(other, osf) != mine:
+                        key = (other.get("meta") or {}).get("key")
+                        stale.append(f"{key} {self.title(other)}" if key else self.title(other))
+                if stale:
+                    stale.sort()
+                    shown = ", ".join(stale[:3]) + (f" and {len(stale) - 3} more" if len(stale) > 3 else "")
+                    many = len(stale) > 1
+                    out.append(f"{sf['label']}: {shown} {'have' if many else 'has'} this {rt.label.lower()} as "
+                               f"{'their' if many else 'its'} {f['label'].lower()}, in its old {sf['label'].lower()}: "
+                               f"clear {f['label'].lower()} on {'them' if many else 'it'} first")
         return out
 
     def _check_refs_readable(self, member: dict, rt: schema.RecordType, rec: dict, before: dict | None) -> None:
@@ -4181,7 +4221,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def _check_record(self, rt: schema.RecordType, rec: dict, before: dict | None = None) -> None:
         problems = schema.validate(rt, rec, members=self._member_ids(), is_a=self.is_a)
         problems += self._role_problems(rt, rec, before) + schema.provided_problems(rt, rec, before) \
-            + self._same_problems(rt, rec, before) if not problems else []
+            + self._same_problems(rt, rec, before) + self._same_held_problems(rt, rec, before) if not problems else []
         for a in _files_in(rec):  # a file is added first (``add_file``); a record names only one the hub has
             if self.db.file_meta(a["blob"]) is None:
                 problems.append(f"{rt.label}: no file {a['blob'][:12]}… was added to this practice")
