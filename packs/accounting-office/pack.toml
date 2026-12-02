@@ -188,7 +188,25 @@
 # 1.24: [subject] is written [[subjects]] (a practice may name more than one; the client is the main one), and the
 #  portal's sign-in date of birth is written as a check ([portal.identity] check). A practice installed before keeps
 #  its client as its subject on its own; the portal's sign-in waits for a policy owner's upgrade.
-version = "1.24"
+# 1.25: an audit (CAS). The engagement file of an audit plans performance materiality and what is clearly trivial
+#  beside materiality (code works all three out); code puts the two fraud risks the standard presumes on it (Risk:
+#  improper revenue recognition, management override), and the team answers each risk by procedures drawn from the
+#  firm's library (AuditProcedure: the pack's are made as drafts, a partner or manager approves each, signed:
+#  1.25-audit-library), which the audit plan paper lists in code; the assurance agent drafts the understanding memo
+#  and the memo on internal control, with no figure in either. With the year, code makes the journal entries to test
+#  (posted after the year end, round amounts, unusual accounts, weekends, unusual posters), a sample for each
+#  procedure that selects one (monetary-unit or random, from a seed it records, so the same sample is selected again),
+#  and requests to confirm each bank and loan balance (Confirmation, confirmation): released by a signed approval of a
+#  partner or manager who did not prepare it, and only then written and sent through the outbox to the party's own
+#  address, or on paper. An item tested that differs is a misstatement (Misstatement, misstatement), and the sample's
+#  projection another; code totals what is not corrected against materiality, and the opinion cannot be unmodified
+#  when it reaches it. The work done: checklists for subsequent events and going concern, management's representations
+#  (the representation letter, with fraud and uncorrected misstatements), a letter to those charged with governance
+#  at planning and at completion, and the auditor's report from CAS 700, 705 or 706's templates. Where the firm's
+#  policy says ([practice.assurance] quality_review: every audit), an engagement quality review (QualityReview,
+#  quality-review, CSQM 2) is signed, by a partner who is not on the team, before the report is dated. A second
+#  partner, Nicole Gallant, is in the demo to do it. The demo audits Bluenose Marine Supply's year for its lender.
+version = "1.25"
 
 # The models off the premises the firm has decided its data may be sent to, and the agents that may use them: a
 # profile naming one for any other agent is refused, and nothing is sent unless the hub's server allows it too.
@@ -228,6 +246,11 @@ agent_rules = [
 # the dollar, box 26 box 14 up to the maximum), for a firm whose clients' T4s all are; any other goes to a person.
 [practice.slips]
 t4_full_year = false
+
+# The firm's policy on assurance engagements: which kinds are given an engagement quality review (CSQM 2), by a partner
+# who is not on the engagement team, signed before the report is dated.
+[practice.assurance]
+quality_review = ["audit"]
 
 # How long a queued message may wait for its delivery connector before someone sends it by hand.
 [practice.outbox.email]
@@ -410,8 +433,9 @@ record_types = ["Engagement", "Invoice"]
 
 [[data_classes]]
 id = "engagement-file"
-name = "Engagement files: working papers, review notes, independence, the report"
-record_types = ["EngagementFile", "WorkingPaper", "ReviewNote", "Independence"]
+name = "Engagement files: working papers, review notes, independence, risks, misstatements, confirmations, the report"
+record_types = ["EngagementFile", "WorkingPaper", "ReviewNote", "Independence", "RepresentationLetter", "Risk",
+                "Misstatement", "Confirmation", "QualityReview", "AuditProcedure"]
 
 [[data_classes]]
 id = "correspondence"
@@ -705,6 +729,12 @@ name = "Anne Saulnier, CPA"
 title = "Partner"
 roles = ["partner"]
 owner = true
+
+[[members]]
+id = "nicole"
+name = "Nicole Gallant, CPA"
+title = "Partner (engagement quality reviewer)"
+roles = ["partner"]
 
 [[members]]
 id = "rob"

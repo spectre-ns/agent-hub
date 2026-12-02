@@ -20,6 +20,13 @@ on the portal (:func:`act_inquiries_send`); a flag the answer does not explain g
 report says the conclusion the engagement partner chose: unmodified, qualified, adverse or a disclaimer
 (:func:`review_report`).
 
+An audit (CAS, 1.25: lib/audit.py) is a review's file with more on it: performance materiality and what is clearly
+trivial, the risks and the audit plan that answers them from the firm's library of procedures, samples code selects
+from a seed it records, balances confirmed with outside parties, the journal entries code picks out, misstatements
+totalled against materiality, the checklists for subsequent events and going concern, a letter to those charged with
+governance, the engagement quality review where the firm's policy says, and the auditor's report in CAS 700, 705 or
+706's words.
+
 Every figure here is code's. The assurance agent words a memo or a question and never writes a figure: its words
 carry no digits (the guard). Agents never conclude and never sign.
 
@@ -71,6 +78,17 @@ PLANNING = {
          "audit)."),
     ],
 }
+PLANNING["audit"] = [
+    ("A-1", "Understanding of the entity and its environment", "planning", "memo", "agent",
+     "The understanding an audit needs (CAS 315): what the entity does, its accounting system and records, the basis "
+     "of accounting its statements use and what they are for, the areas where a material misstatement is likely "
+     "(including the presumed fraud risks, CAS 240), and the audit approach: a risk-based audit for an opinion of "
+     "reasonable assurance, with samples, confirmations, journal entry testing and written representations."),
+    ("A-2", "Understanding of internal control", "planning", "memo", "agent",
+     "The memo on controls (CAS 315): the entity's control environment, how it assesses risk, its information system "
+     "and the controls over financial reporting, its monitoring of them, and the deficiencies the firm expects to "
+     "find or has been told of; and so how far the audit relies on controls, and how far on substantive work."),
+]
 # a review's analytical procedures: an account is flagged when it changed by a tenth or more of last year and by half of
 # materiality or more; a ratio when it moved by a fifth. The earnings carried from the years before are left out (their
 # change is last year's income, on the statements already).
@@ -308,13 +326,17 @@ def _year_rows(hub, f: dict) -> list[dict]:
 
 def _materiality(hub, actor, run, file_ref: str) -> dict:
     """The file's materiality worked out again from its benchmark, its share and the year's figures, and written
-    when it changed. The file as it is after."""
+    when it changed; for an audit, performance materiality and what is clearly trivial too (CAS 320, 450), as their
+    shares of it (75 and 5 where none is chosen). The file as it is after."""
     f = pack._read(hub, file_ref) or {}
     if not (f.get("materiality_benchmark") and f.get("materiality_percent") is not None):
         return f
     base, mat = materiality_of(_year_rows(hub, f), f["materiality_benchmark"], f["materiality_percent"])
-    if (base, mat) != (pack._dec(f.get("materiality_base"), None), pack._dec(f.get("materiality"), None)):
-        lib.ledger._write(hub, actor, file_ref, run, f, {"materiality_base": base, "materiality": mat})
+    values = {"materiality_base": base, "materiality": mat}
+    if f.get("kind") == "audit":
+        values.update(lib.audit.levels(mat, f.get("performance_percent"), f.get("trivial_percent")))
+    if any(pack._dec(f.get(k), None) != v for k, v in values.items()):
+        lib.ledger._write(hub, actor, file_ref, run, f, values)
         f = pack._read(hub, file_ref) or f
     return f
 
@@ -373,10 +395,42 @@ def act_plan(engine, run, step, params, actor):
                                                 "instructions": what})
         if got:
             made.append(got)
+    if f.get("kind") == "audit":
+        made += audit_planning(hub, actor, run, f, _today(engine).isoformat())
     taken = take_year(hub, actor, run, ref)
     made += taken.get("made") or []
     return {"made": made, "summary": (", ".join(hub.key_of(m) or m for m in made) + " put on the file."
                                       if made else "The file's papers are on it already.")}
+
+
+def audit_planning(hub, actor, run, f: dict, today: str) -> list[str]:
+    """What an audit's planning starts with besides its memos: the firm's library of procedures, where it has none yet
+    (made as drafts, for a partner or manager to approve); the two fraud risks the standard presumes (CAS 240.26 and
+    .31), each once; and the audit plan paper (A-3), which lists each risk against its procedures as they are
+    answered."""
+    ref = _file_ref(f)
+    if not hub.records.search("AuditProcedure", limit=1):
+        lib.audit.seed_procedures(hub, actor)
+    have = {r.get("presumed") for r in lib.audit.risks_of(hub, ref) if r.get("presumed")}
+    made = []
+    for key, risk in lib.audit.FRAUD_RISKS.items():
+        if key in have:
+            continue
+        rec = hub.create_record(actor, "Risk", {
+            "file": ref, "client": pack._ref(f.get("client")), "area": risk["area"],
+            "assertions": risk["assertions"], "description": risk["description"], "inherent": risk["inherent"],
+            "significant": True, "fraud": True, "presumed": key, "status": "identified",
+            "identified_on": today}, run_id=run["id"])
+        made.append(f"Risk/{rec['id']}")
+    got = _paper(hub, actor, run, f, "A-3", {
+        "name": "Audit plan", "area": "planning", "kind": "plan", "prepare": "code",
+        "plan": lib.audit.plan_rows(hub, ref) or None,
+        "instructions": ("Listed in code from the risks on the file (CAS 300, 315, 330): each risk against the "
+                         "procedures from the firm's library that answer it, and the reasons a presumption is "
+                         "rebutted. It follows the risks as they are answered; reopen it, and have it reviewed again, "
+                         "if a risk is changed after it is reviewed. Say in your conclusion whether the plan answers "
+                         "the risks.")})
+    return made + ([got] if got else [])
 
 
 def act_again(engine, run, step, params, actor):
@@ -398,6 +452,10 @@ def act_materiality(engine, run, step, params, actor):
         said = (f"Materiality {pack._money(f['materiality'])}: {pack._plain(f.get('materiality_percent'))}% of "
                 f"{BENCHMARK_WORDS.get(f.get('materiality_benchmark'), 'the benchmark')} of "
                 f"{pack._money(f.get('materiality_base'))}.")
+        if f.get("kind") == "audit" and f.get("performance_materiality") is not None:
+            said += (f" Performance materiality {pack._money(f['performance_materiality'])} "
+                     f"({pack._plain(f.get('performance_percent'))}%), clearly trivial {pack._money(f.get('trivial'))} "
+                     f"({pack._plain(f.get('trivial_percent'))}%).")
     if made:
         said += " " + ", ".join(hub.key_of(m) or m for m in made) + " put on the file."
     return {"made": made, "summary": said}
@@ -456,21 +514,26 @@ def take_year(hub, actor, run, file_ref) -> dict:
                 "name": f"Lead sheet: {words.lower()}", "area": area, "kind": "lead-sheet", "prepare": "code",
                 "instructions": what, "trial_balance": tref, "figures": lead_rows(mine)})
             made += [got] if got else []
-    if f.get("kind") == "review" and f.get("materiality") is not None:
+    if f.get("kind") in ("review", "audit") and f.get("materiality") is not None:
         made += review_papers(hub, actor, run, f, tref, rows)
+    if f.get("kind") == "audit" and f.get("performance_materiality") is not None:
+        made += lib.audit.audit_papers(hub, actor, run, f, tref, rows)
     return {"made": made}
 
 
 def review_papers(hub, actor, run, f: dict, tref: str, rows: list[dict]) -> list[str]:
-    """A review's analytical procedures (C-1: each account and ratio this year and last, flagged in code against
-    materiality; management is asked about each flag) and its inquiries of management (C-2, a checklist)."""
+    """A review's or an audit's analytical procedures (C-1: each account and ratio this year and last, flagged in code
+    against materiality; management is asked about each flag; CSRE 2400, or CAS 520) and its inquiries of management
+    (C-2, a checklist)."""
     mat = pack._dec(f.get("materiality"), ZERO)
+    audit = f.get("kind") == "audit"
+    standard = "CAS 520" if audit else "CSRE 2400"
     made = []
     got = _paper(hub, actor, run, f, "C-1", {
         "name": "Analytical procedures", "area": "statements", "kind": "analytic", "prepare": "code",
         "trial_balance": tref, "figures": analytic_rows(rows, mat), "ratios": ratio_rows(rows),
         "instructions": (
-            f"Worked out in code from the year's final trial balance (CSRE 2400): each account this year and last, "
+            f"Worked out in code from the year's final trial balance ({standard}): each account this year and last, "
             f"flagged where it changed by a tenth or more of last year and by half of materiality "
             f"({pack._money(pack._cents(mat / 2))}) or more; and the ratios, flagged where they moved by a fifth or "
             f"more. Management is asked about each flag on the portal: record each answer and whether it explains "
@@ -479,9 +542,11 @@ def review_papers(hub, actor, run, f: dict, tref: str, rows: list[dict]) -> list
     got = _paper(hub, actor, run, f, "C-2", {
         "name": "Inquiries of management", "area": "statements", "kind": "checklist", "prepare": "person",
         "trial_balance": tref,
-        "instructions": ("Ask management each (CSRE 2400) and record what they said: yes where it holds, and a no "
-                         "says why, in its comment. What they say here is confirmed in the representation letter."),
-        "checklist": [{"item": i, "answer": None, "comment": None} for i in REVIEW_INQUIRIES]})
+        "instructions": (f"Ask management each ({'CAS 240, 250, 315, 540, 550, 560 and 570' if audit else 'CSRE 2400'}) "
+                         f"and record what they said: yes where it holds, and a no says why, in its comment. What "
+                         f"they say here is confirmed in the representation letter."),
+        "checklist": [{"item": i, "answer": None, "comment": None}
+                      for i in (lib.audit.AUDIT_INQUIRIES if audit else REVIEW_INQUIRIES)]})
     made += [got] if got else []
     return made
 
@@ -511,7 +576,8 @@ def for_memo(hub, wp: dict, f: dict) -> dict:
             "what_the_entity_does": "The file says only its name: what it does is to be found out from management.",
             "other_work_the_firm_does_for_it": [pack.SERVICE_WORDS.get(x, x).replace("your ", "its ")
                                                 for x in services if x not in ASSURANCE],
-            "paper": wp.get("name"), "what_it_is_for": wp.get("instructions")}
+            "paper": wp.get("name"), "topic": "controls" if wp.get("ref") == "A-2" else "understanding",
+            "what_it_is_for": wp.get("instructions")}
 
 
 def act_paper_open(engine, run, step, params, actor):
@@ -528,6 +594,10 @@ def act_paper_open(engine, run, step, params, actor):
         values["addendum_on"] = _today(engine).isoformat()
     if f.get("trial_balance") and not wp.get("trial_balance"):
         values["trial_balance"] = pack._ref(f["trial_balance"])
+    if wp.get("kind") == "plan":  # the audit plan, listed again from the risks as they are now
+        rows = lib.audit.plan_rows(hub, wp.get("file"))
+        if lib.audit._plain_plan(wp.get("plan")) != lib.audit._plain_plan(rows):
+            values["plan"] = rows or None
     if values:
         lib.ledger._write(hub, actor, ref, run, wp, values)
     prepare = values.get("prepare") or wp.get("prepare")
@@ -595,11 +665,12 @@ def act_inquiries_send(engine, run, step, params, actor):
     lib.ledger._write(hub, actor, ref, run, wp, values)
     client = pack._ref(f.get("client"))
     year = lib.reports._long_day(f.get("year_end"))
-    body = (f"As part of our review of your financial statements for the year ended {year}, we compared this "
+    word = "audit" if f.get("kind") == "audit" else "review"
+    body = (f"As part of our {word} of your financial statements for the year ended {year}, we compared this "
             f"year's figures with last year's. Some changed more than we expected: please tell us what explains "
             f"each (reply here on the portal).\n\n" + "\n\n".join(lines) + "\n\nThank you.")
     got = pack._communication(engine, run, actor, client, step=step, channel="portal", about=ref,
-                              subject=f"Questions from our review: the year ended {year}", body=body,
+                              subject=f"Questions from our {word}: the year ended {year}", body=body,
                               drafted_by=values.get("drafted_by"))
     return {**got, "asked": len(rows), "summary": f"{len(rows)} question{'' if len(rows) == 1 else 's'} sent to "
                                                   f"the client on the portal."}
@@ -623,7 +694,7 @@ def act_further(engine, run, step, params, actor):
         what = (f"The analytical procedures ({wp.get('ref')}) flagged {about}, and management's answer did not "
                 f"explain it.\n\nAsked: {str(q.get('question') or '')[:500]}\n\nAnswered: "
                 f"{str(q.get('answer') or '')[:600]}\n\nDesign and perform further procedures on it, enough to "
-                f"conclude whether the statements are materially misstated there (CSRE 2400): for example, vouch "
+                f"conclude whether the statements are materially misstated there ({'CAS 330' if f.get('kind') == 'audit' else 'CSRE 2400'}): for example, vouch "
                 f"the largest entries to their support, or recompute the balance. Say what you did and found.")
         got = _paper(hub, actor, run, f, f"{wp.get('ref')}.{i}", {
             "name": f"Further procedures: {about}"[:120], "area": GROUP_AREA.get(group.get(about) or "", "statements"),
@@ -688,7 +759,7 @@ def framework_words(basis) -> str:
     return "the basis of accounting described in Note 1 to the financial statements"
 
 
-def representation_text(f: dict, name: str, corp: bool, asked: int) -> str:
+def representation_text(f: dict, name: str, corp: bool, asked: int, uncorrected: list[dict] | None = None) -> str:
     """Management's written representations (CSRE 2400, CAS 580), in the standard's words: what the engagement is
     for, then what management confirms."""
     year = lib.reports._long_day(f.get("year_end"))
@@ -720,6 +791,19 @@ def representation_text(f: dict, name: str, corp: bool, asked: int) -> str:
         "and we have no plans or intentions that may materially affect the carrying value or classification of its "
         "assets and liabilities.",
         inquiries]
+    if audit:
+        listed = "\n".join(f"  - {str(m.get('description') or '').strip()}: {pack._money(m.get('amount'))}, "
+                           f"{'overstated' if m.get('effect') == 'overstated' else 'understated'}"
+                           for m in uncorrected or []) or "  - None."
+        confirm += [
+            "We acknowledge our responsibility for the design, implementation and maintenance of internal control to "
+            "prevent and detect fraud and error.",
+            "We have disclosed to you the results of our assessment of the risk that the financial statements may be "
+            "materially misstated as a result of fraud, and all information we have about fraud or suspected fraud, "
+            "and about allegations of fraud, affecting the entity.",
+            "We believe the effects of the uncorrected misstatements are immaterial, individually and in the "
+            "aggregate, to the financial statements as a whole. A summary of the uncorrected misstatements is "
+            "included here:\n" + listed]
     word = "audit" if audit else "review"
     return "\n\n".join([
         "## Representation letter", f"To {pack.FIRM}, Chartered Professional Accountants",
@@ -767,13 +851,17 @@ def act_letter_send(engine, run, step, params, actor):
     client = pack._ref(letter.get("client"))
     name = lib.reports._client_name(hub, client)
     asked = sum(len(w.get("inquiries") or []) for w in _papers(hub, fref) if w.get("kind") == "analytic")
-    text = representation_text(f, name, lib.importing.corporation(hub, client), asked)
+    trivial = pack._dec(f.get("trivial"), ZERO)
+    left = [m for m in lib.audit.misstatements_of(hub, fref) if m.get("status") in ("open", "uncorrected")
+            and abs(pack._dec(m.get("amount"), ZERO)) >= trivial] if f.get("kind") == "audit" else []
+    text = representation_text(f, name, lib.importing.corporation(hub, client), asked, left)
     year = lib.reports._long_day(letter.get("year_end"))
     stem = f"Representations-{str(letter.get('year_end'))[:10]}-{re.sub(r'[^A-Za-z0-9]+', '-', name).strip('-')}"
     doc = hub.add_file(actor, "RepresentationLetter", pdf.render(f"{name} · Representation letter", text),
                        f"{stem}.pdf", "application/pdf")
-    lib.ledger._write(hub, actor, ref, run, letter, {"body": text, "letter_pdf": doc,
-                                                     "sent_on": _today(engine).isoformat()})
+    lib.ledger._write(hub, actor, ref, run, letter, {
+        "body": text, "letter_pdf": doc, "sent_on": _today(engine).isoformat(),
+        **({"uncorrected": lib.audit.misstatement_totals(left)["not_corrected"]} if f.get("kind") == "audit" else {})})
     word = "audit" if letter.get("kind") == "audit" else "review"
     got = pack._communication(
         engine, run, actor, client, step=step, channel="portal", about=ref, files=[doc],
@@ -915,7 +1003,7 @@ def review_report(f: dict, name: str, corp: bool, not_independent: bool = False)
 
 
 REPORTS = {"compilation": lambda f, name, corp, ni: compilation_report(name, corp, f.get("year_end"), ni),
-           "review": review_report}
+           "review": review_report, "audit": lambda f, name, corp, ni: lib.audit.audit_report(f, name, corp, ni)}
 
 
 def act_report_draft(engine, run, step, params, actor):
@@ -933,8 +1021,9 @@ def act_report_draft(engine, run, step, params, actor):
                                                                                              "Independence")
                           if pack._ref(d.get("engagement")) == eng)
     text = make(f, lib.reports._client_name(hub, client), lib.importing.corporation(hub, client), not_independent)
-    lib.ledger._write(hub, actor, ref, run, f, {"report": text})
-    return {"summary": "The report drafted from its standard's wording."}
+    standard = lib.audit.report_standard(f) if f.get("kind") == "audit" else None
+    lib.ledger._write(hub, actor, ref, run, f, {"report": text, **({"report_standard": standard} if standard else {})})
+    return {"summary": f"The report drafted from its standard's wording{' (' + standard + ')' if standard else ''}."}
 
 
 def _report_pdf(hub, actor, f: dict) -> dict:
@@ -1030,7 +1119,49 @@ def standin_assurance_memo(ctx):
         return {"answer": {}, "escalate": True, "reason": "what the memo is for was not worked out"}
     who = "The company" if got.get("corporation") else "The business"
     kind = got.get("engagement") or "compilation"
-    if kind == "review":
+    if kind == "audit" and got.get("topic") == "controls":
+        body = "\n\n".join([
+            "### Internal control relevant to the audit",
+            "This memo records the firm's understanding of the entity's internal control (CAS 315). It is a "
+            "starting point for the team: each part is to be confirmed with management, by inquiry, observation and "
+            "walkthroughs, and what is found is written on this paper.",
+            "### The control environment",
+            f"{who} is run by its owners and a small staff. How management sets the tone, who oversees the financial "
+            f"reporting, and how far the owners are involved in the day-to-day work is to be found out; so is "
+            f"whether duties are separated where the entity's size allows.",
+            "### The entity's process for assessing risk",
+            "Whether management has a process to identify business risks relevant to financial reporting, and how it "
+            "responds to them, is to be found out from management.",
+            "### The information system and the controls over financial reporting",
+            "How transactions are recorded in the books, who keeps them, how journal entries are authorized and "
+            "approved, how bank accounts are reconciled and how the year's statements are prepared are to be found "
+            "out and walked through. Controls over revenue, purchases, payroll and cash are the first to look at.",
+            "### Monitoring of controls",
+            "Whether management or an outside party reviews the controls and the books, and how a deficiency is "
+            "reported and mended, is to be found out.",
+            "### What follows for the audit",
+            "Where a control is understood and found suitable, the team may plan to test it; otherwise the audit "
+            "relies on substantive procedures. Any deficiency found is written on this paper and considered for "
+            "communication to those charged with governance (CAS 265). The risk that management overrides controls "
+            "is always present, and is answered by testing journal entries and estimates."])
+        return {"body": _no_digits(body), "summary": "The controls memo drafted."}
+    if kind == "audit":
+        engagement = ("The firm audits the year's financial statements of the entity (an audit engagement, under the "
+                      "Canadian Auditing Standards): an opinion of reasonable assurance, from a risk-based audit. It "
+                      "is not a review.")
+        work = ["### Where a material misstatement is likely",
+                "Revenue (recognition and cut-off, a presumed fraud risk), receivables and valuation, payables and "
+                "accruals (completeness), inventory where there is any, debt and the lender's covenants, and "
+                "transactions with the shareholder or other related parties. Management override of controls is "
+                "always a risk (CAS 240). Each is to be confirmed with management.",
+                "### What we do",
+                "We plan materiality, assess the risks and plan procedures that answer each from the firm's "
+                "library. We confirm bank and loan balances directly with the bank and the lender, select samples "
+                "and test them against their support, test journal entries picked out by code, and read the "
+                "analytical procedures. We evaluate each misstatement found, obtain management's written "
+                "representations and, where the firm's policy says, have the engagement reviewed by a partner who is "
+                "not on the team, before the report is signed."]
+    elif kind == "review":
         engagement = ("The firm reviews the year's financial statements of the entity (a review engagement, CSRE "
                       "2400): limited assurance, from inquiry and analytical procedures. It is not an audit.")
         work = ["### The accounting system", "Management keeps the books; the year's trial balance is final before "

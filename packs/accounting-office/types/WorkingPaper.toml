@@ -5,7 +5,12 @@
 # signs it reviewed, or raises review notes (ReviewNote) and sends it back. Reviewed, it is locked; reopened, it is
 # prepared and reviewed again. Once its file is archived it is not reopened: a paper added after that is an addendum,
 # dated. A review's analytical procedures (1.23) are code's figures and ratios; the agent words a question for each
-# flag (no figure in it), asked of the client, and a flag the answer does not explain gets a paper of its own.
+# flag (no figure in it), asked of the client, and a flag the answer does not explain gets a paper of its own. An
+# audit's papers (1.25) add the audit plan (each risk against the procedures that answer it, listed in code), the
+# procedure papers with a sample code selected (CAS 530: by monetary unit or at random, from a seed it records, so it
+# is selected again the same) and the paper of journal entries code picked out by its criteria (CAS 240); each item
+# tested says whether it agrees, and an item that differs becomes a misstatement (Misstatement) when the paper is sent
+# for review, with the sample's projection.
 id = "WorkingPaper"
 key = "WP"
 label = "Working paper"
@@ -55,16 +60,16 @@ name = "area"
 label = "Area"
 type = "choice"
 choices = ["planning", "lead-sheets", "cash", "receivables", "inventory", "capital-assets", "payables", "debt",
-           "equity", "revenue", "expenses", "statements", "completion"]
-labels = { planning = "Planning", lead-sheets = "Lead sheets", cash = "Cash", receivables = "Receivables", inventory = "Inventory", capital-assets = "Capital assets", payables = "Payables and accruals", debt = "Debt", equity = "Equity", revenue = "Revenue", expenses = "Expenses", statements = "The statements", completion = "Completion" }
+           "equity", "revenue", "expenses", "journal-entries", "statements", "completion"]
+labels = { planning = "Planning", lead-sheets = "Lead sheets", cash = "Cash", receivables = "Receivables", inventory = "Inventory", capital-assets = "Capital assets", payables = "Payables and accruals", debt = "Debt", equity = "Equity", revenue = "Revenue", expenses = "Expenses", journal-entries = "Journal entries", statements = "The statements", completion = "Completion" }
 required = true
 
 [[field]]
 name = "kind"
 label = "Kind"
 type = "choice"
-choices = ["memo", "lead-sheet", "checklist", "procedure", "analytic", "letter"]
-labels = { memo = "Memo", lead-sheet = "Lead sheet", checklist = "Checklist", procedure = "Procedure", analytic = "Analytical review", letter = "Letter" }
+choices = ["memo", "lead-sheet", "checklist", "procedure", "analytic", "letter", "plan", "sample", "journal-entries"]
+labels = { memo = "Memo", lead-sheet = "Lead sheet", checklist = "Checklist", procedure = "Procedure", analytic = "Analytical review", letter = "Letter", plan = "Audit plan", sample = "Sample", journal-entries = "Journal entries tested" }
 required = true
 
 [[field]]
@@ -197,6 +202,117 @@ type = "choice"
 choices = ["yes", "no"]
 
 [[field]]
+name = "plan"
+label = "The audit plan"
+type = "table"
+help = """Listed in code from the file's risks: each against the procedures from the library that answer it (it is \
+listed again when the paper is sent for review, and the file's planning is not done while it differs)"""
+[[field.column]]
+name = "risk"
+label = "Risk"
+type = "text"
+[[field.column]]
+name = "area"
+label = "Area"
+type = "string"
+[[field.column]]
+name = "rating"
+label = "Rating"
+type = "string"
+[[field.column]]
+name = "procedure"
+label = "Procedure"
+type = "text"
+[[field.column]]
+name = "response"
+label = "Response planned"
+type = "text"
+
+[[field]]
+name = "sample_method"
+label = "Selected by"
+type = "choice"
+choices = ["mus", "random", "criteria"]
+labels = { mus = "Monetary unit sampling", random = "Random selection", criteria = "Journal entry criteria" }
+by = "workflow"
+
+[[field]]
+name = "population"
+label = "Population"
+type = "decimal"
+scale = 2
+by = "workflow"
+help = "Worked out in code: the total of the items the sample was selected from"
+
+[[field]]
+name = "population_count"
+label = "Items in the population"
+type = "number"
+by = "workflow"
+
+[[field]]
+name = "sample_factor"
+label = "Assurance factor"
+type = "decimal"
+scale = 2
+by = "workflow"
+help = "From the risk the procedure answers: 3.0 for high, 2.3 for moderate and 1.6 for low (zero misstatements expected)"
+
+[[field]]
+name = "sample_interval"
+label = "Sampling interval"
+type = "decimal"
+scale = 2
+by = "workflow"
+help = """Worked out in code: performance materiality over the assurance factor; an item as large is always \
+selected"""
+
+[[field]]
+name = "sample_seed"
+label = "Sample seed"
+type = "number"
+by = "workflow"
+help = "Recorded so the same sample is selected again from the same population"
+
+[[field]]
+name = "sample"
+label = "Items tested"
+type = "table"
+help = """Selected in code (a sample, or the journal entries picked out): each tested against its support, and \
+whether it agrees; one that differs says by how much, and becomes a misstatement"""
+[[field.column]]
+name = "item"
+label = "Item"
+type = "string"
+[[field.column]]
+name = "account"
+label = "Account"
+type = "string"
+[[field.column]]
+name = "amount"
+label = "Amount"
+type = "decimal"
+scale = 2
+[[field.column]]
+name = "why"
+label = "Why selected"
+type = "string"
+[[field.column]]
+name = "result"
+label = "Result"
+type = "choice"
+choices = ["agrees", "differs"]
+[[field.column]]
+name = "difference"
+label = "Overstated by"
+type = "decimal"
+scale = 2
+[[field.column]]
+name = "comment"
+label = "Comment"
+type = "text"
+
+[[field]]
 name = "checklist"
 label = "Checklist"
 type = "table"
@@ -291,9 +407,22 @@ label = "Prepared: send for review"
 asks = ["conclusion", "reviewer"]
 requires = ["conclusion", "reviewer"]
 stamp = ["prepared_by", "prepared_on"]
+writes = "assurance.plan-rows"   # the audit plan lists the risks as they are when it is sent for review
 [[lifecycle.transition.check]]
-must = "record.body != null or record.figures != null or record.checklist != null"
-message = "the paper says something first: its words, its figures or its checklist"
+must = "record.body != null or record.figures != null or record.checklist != null or record.plan != null or record.sample != null"
+message = "the paper says something first: its words, its figures, its checklist, its plan or the items it tested"
+[[lifecycle.transition.check]]
+when = "record.sample != null"
+must = "count(record.sample.*, it.result == null) == 0"
+message = "each item tested says whether it agrees with its support first"
+[[lifecycle.transition.check]]
+when = "record.sample != null"
+must = "count(record.sample.*, it.result == 'differs' and (it.difference == null or it.comment == null)) == 0"
+message = "an item that differs says by how much it is overstated (less than zero if understated), and why"
+[[lifecycle.transition.check]]
+when = "record.sample != null"
+must = "count(record.sample.*, it.result == 'agrees' and it.difference != null and it.difference != 0) == 0"
+message = "an item that agrees has no difference"
 [[lifecycle.transition.check]]
 when = "record.checklist != null"
 must = "count(record.checklist.*, it.answer == null) == 0"

@@ -103,7 +103,8 @@ their independence of the client before it is accepted."""
 name = "quality_reviewer"
 label = "Engagement quality reviewer"
 type = "member"
-help = """For an audit the firm's policy says needs one (CSQM 2): a partner who is not on the team reviews the \
+help = """For an engagement the firm's policy gives a quality review (every audit, [practice.assurance] \
+quality_review; CSQM 2): a partner who is not on the team reviews the \
 engagement before its report is signed. Not one of the team."""
 
 [[field]]
@@ -290,6 +291,8 @@ when = "record.quality_reviewer != null"
 must = """count(parts.Independence.*, it.record.status == 'declared' \
 and it.record.member == record.quality_reviewer) > 0"""
 message = "the engagement quality reviewer declares their independence of the client first"
+[[lifecycle.transition.check]]
+code = "assurance.quality-reviewer-named"
 
 [[lifecycle.transition]]
 from = ["acceptance", "independence"]

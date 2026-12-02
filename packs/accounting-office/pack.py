@@ -4907,12 +4907,13 @@ REPORTS_SUMMARIES = dict(lib.reports.SUMMARIES)
 
 
 # =====================================================================================================================
-# ASSURANCE: the engagement file of a compilation, a review or an audit (lib/assurance.py)
+# ASSURANCE: the engagement file of a compilation, a review or an audit (lib/assurance.py, lib/audit.py)
 # =====================================================================================================================
-ASSURANCE_ACTIONS = dict(lib.assurance.ACTIONS)
+ASSURANCE_ACTIONS = {**lib.assurance.ACTIONS, **lib.audit.ACTIONS}
 ASSURANCE_GUARDS = dict(lib.assurance.GUARDS)
 ASSURANCE_STANDINS = dict(lib.assurance.STANDINS)
-ASSURANCE_SUMMARIES = dict(lib.assurance.SUMMARIES)
+ASSURANCE_SUMMARIES = {**lib.assurance.SUMMARIES, **lib.audit.SUMMARIES}
+ASSURANCE_CHECKS = dict(lib.audit.CHECKS)
 for _service in lib.assurance.ASSURANCE:
     ENGAGEMENT_STARTERS[_service] = lib.assurance.start_assurance
 
@@ -4949,6 +4950,11 @@ STANDINS = {**FOUNDATION_STANDINS, **T1_STANDINS, **DOC_STANDINS, **BOOKS_STANDI
             **ASSURANCE_STANDINS, **T2_STANDINS, **GST_PAYROLL_STANDINS}
 SUMMARIES = {**FOUNDATION_SUMMARIES, **T1_SUMMARIES, **DOC_SUMMARIES, **BOOKS_SUMMARIES, **REPORTS_SUMMARIES,
              **ASSURANCE_SUMMARIES, **T2_SUMMARIES, **GST_PAYROLL_SUMMARIES}
+# rules a condition cannot say, which read the practice's settings or the records around one (a move's check that
+# names code)
+CHECKS = {**ASSURANCE_CHECKS}
+# fields a move writes, worked out from the records around it (a move that names code)
+WRITES = dict(lib.audit.WRITES)
 
 
 
@@ -5268,6 +5274,14 @@ def upgrade_assurance_agent_asks(hub, actor):
     return {"profiles_proposed": 1}
 
 
+def upgrade_audit_library(hub, actor):
+    """1.25: an audit (CAS) has its library of procedures (AuditProcedure) the audit plan links each risk to. The pack's
+    are made, as drafts: a partner or manager who did not write them approves each, signed, before a plan may link it. An
+    audit's engagement names its quality reviewer, a partner off the team, under the firm's policy (every audit,
+    ``[practice.assurance] quality_review``); nobody is added here to be one."""
+    return {"procedures_made": lib.audit.seed_procedures(hub, actor)}
+
+
 UPGRADES = {"1.7-rates-are-records": upgrade_rates_are_records, "1.8-clients-by-kind": upgrade_clients_by_kind,
             "1.9-documents-agent-sees": upgrade_documents_agent_sees,
             "1.10-documents-agent-reads": upgrade_documents_agent_reads,
@@ -5281,7 +5295,8 @@ UPGRADES = {"1.7-rates-are-records": upgrade_rates_are_records, "1.8-clients-by-
             "1.18-bookkeeping-agent-maps-accounts": upgrade_bookkeeping_agent_maps_accounts,
             "1.19-bookkeeping-agent-reports": upgrade_bookkeeping_agent_reports,
             "1.20-assurance-agent": upgrade_assurance_agent,
-            "1.23-assurance-agent-asks": upgrade_assurance_agent_asks}
+            "1.23-assurance-agent-asks": upgrade_assurance_agent_asks,
+            "1.25-audit-library": upgrade_audit_library}
 
 
 def summarize(rec: dict, is_a=None) -> str | None:

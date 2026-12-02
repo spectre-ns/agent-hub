@@ -1,0 +1,133 @@
+# One audit procedure in the firm's library (CAS 330, 500, 530): what to do to answer a risk in an area, and how it is
+# done: a sample code selects (by monetary unit or at random, CAS 530), balances confirmed with someone outside the
+# client (CAS 505), the journal entries code picks out (CAS 240), an inquiry, or any other procedure a person
+# performs. An audit plan links each risk to procedures drawn from here; only an approved one can be linked. The
+# library is records, not code: a partner or manager approves a procedure, signed, never whoever wrote or last
+# changed it, and the pack's own (seed_procedures) wait for that review as any other.
+id = "AuditProcedure"
+key = "PROC"
+label = "Audit procedure"
+plural = "Audit procedures"
+data_class = "engagement-file"
+strict = true
+title = "{code} {name}"
+order = 92
+unique = [["code"]]
+summary = "A procedure in the firm's audit library: reviewed, then linked to the risks it answers."
+
+[[field]]
+name = "code"
+label = "Code"
+type = "string"
+required = true
+max_length = 9
+help = "Where the procedure sits in the library: it is the reference of its working paper on a file (E-<code>)"
+
+[[field]]
+name = "name"
+label = "Procedure"
+type = "string"
+required = true
+max_length = 120
+
+[[field]]
+name = "area"
+label = "Area"
+type = "choice"
+choices = ["cash", "receivables", "inventory", "capital-assets", "payables", "debt", "equity", "revenue", "expenses",
+           "statements"]
+labels = { cash = "Cash", receivables = "Receivables", inventory = "Inventory", capital-assets = "Capital assets", payables = "Payables and accruals", debt = "Debt", equity = "Equity", revenue = "Revenue", expenses = "Expenses", statements = "The statements as a whole" }
+required = true
+
+[[field]]
+name = "assertions"
+label = "Assertions it addresses"
+type = "choice"
+list = true
+choices = ["existence", "occurrence", "completeness", "accuracy", "cut-off", "valuation", "rights", "presentation"]
+labels = { existence = "Existence", occurrence = "Occurrence", completeness = "Completeness", accuracy = "Accuracy", cut-off = "Cut-off", valuation = "Valuation and allocation", rights = "Rights and obligations", presentation = "Presentation and disclosure" }
+
+[[field]]
+name = "kind"
+label = "How it is done"
+type = "choice"
+choices = ["sample", "journal-entries", "confirmation", "inquiry", "other"]
+labels = { sample = "A sample code selects (CAS 530)", journal-entries = "Journal entries code picks out (CAS 240)", confirmation = "Balances confirmed with an outside party (CAS 505)", inquiry = "An inquiry (a checklist)", other = "Another procedure, done by a person" }
+required = true
+
+[[field]]
+name = "sample_method"
+label = "Sampling method"
+type = "choice"
+choices = ["mus", "random"]
+labels = { mus = "By monetary unit", random = "At random" }
+help = "For a sample: what code selects by, from a seed it records"
+
+[[field]]
+name = "instructions"
+label = "What the preparer does"
+type = "text"
+required = true
+max_length = 2000
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["draft", "approved", "retired"]
+required = true
+
+[[field]]
+name = "approved_by"
+label = "Approved by"
+type = "member"
+
+[[field]]
+name = "approved_on"
+label = "Approved on"
+type = "date"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[check]]
+when = "record.kind == 'sample'"
+must = "record.sample_method != null"
+message = "a procedure that selects a sample says how: by monetary unit or at random"
+
+[[signature]]
+meaning = "I reviewed this audit procedure and approve it for the library"
+roles = ["partner", "manager"]
+states = ["draft"]
+not_by = ["record.editors"]
+
+[lifecycle]
+field = "status"
+initial = "draft"
+in_use = "approved"
+final = ["retired"]
+# what a partner approved is what an audit plan links: revised as a draft, and approved again
+locked = ["approved"]
+
+[[lifecycle.transition]]
+from = ["draft"]
+to = "approved"
+label = "Approve for the library"
+sign = "I reviewed this audit procedure and approve it for the library"
+stamp = ["approved_by", "approved_on"]
+
+[[lifecycle.transition]]
+from = ["approved"]
+to = "draft"
+label = "Revise"
+asks = ["note"]
+requires = ["note"]
+
+[[lifecycle.transition]]
+from = ["draft", "approved"]
+to = "retired"
+label = "Retire"
+asks = ["note"]
+requires = ["note"]

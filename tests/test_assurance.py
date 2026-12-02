@@ -18,6 +18,8 @@ signs the representation letter on the portal, and the report is drafted in the 
 from datetime import date, timedelta
 from decimal import Decimal
 
+import pytest
+
 from conftest import quiet
 from test_accounting_office import ACCEPT, _sign
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
@@ -637,3 +639,597 @@ def test_accounting_1_21_proposes_the_assurance_agent_s_questions_skill(firm):
     assert firm.agent_profile_proposal("assurance-agent")["profile"]["skills"] == ["assurance-memo",
                                                                                    "assurance-inquiries"]
     assert mod.upgrade_assurance_agent_asks(firm, anne) == {"profiles_proposed": 0}
+
+
+# ================================================================================================ an audit (1.25)
+RELEASE = "I approve sending this confirmation"
+APPROVE_PROC = "I reviewed this audit procedure and approve it for the library"
+EQR_SIGN = "I completed the engagement quality review"
+
+
+def _audit_file(firm, **more):
+    """The print shop's 2025 audit: engagement partner Anne, with Priya on the team, Nicole (a partner off the team) its
+    quality reviewer; each declared their independence, Anne accepted it and the client signed. Its file, in planning."""
+    anne = firm.member("anne")
+    cref = _print_shop(firm)
+    eref = _assured(firm, cref, "audit", **({"quality_reviewer": "nicole"} | more))
+    firm.move_record(anne, eref, "independence")
+    run_all_local(firm, log=quiet)
+    for who in ("anne", "priya", "nicole"):
+        _declare(firm, cref, eref, who)
+    firm.move_record(anne, eref, "drafting", {"acceptance_note": "An audit for the bank; the team is independent."},
+                     signature=ACCEPT)
+    run_all_local(firm, log=quiet)
+    _sign(firm, cref, eref)
+    run_all_local(firm, log=quiet)
+    fref, _ = _one(firm, "EngagementFile", cref)
+    return cref, eref, fref
+
+
+def _risks(firm, fref):
+    return {r.get("presumed") or r["description"][:12]: (f"Risk/{r['id']}", r)
+            for r in firm.records.search("Risk", limit=None) if firm.pack.module._ref(r["file"]) == fref}
+
+
+def _procedure(firm, code):
+    got = [p for p in firm.records.search("AuditProcedure", limit=None) if p["code"] == code]
+    assert len(got) == 1, (code, got)
+    return f"AuditProcedure/{got[0]['id']}", got[0]
+
+
+def test_an_audit_is_accepted_with_a_quality_reviewer_off_its_team_who_declares_their_independence(firm):
+    anne, priya, sophie = firm.member("anne"), firm.member("priya"), firm.member("sophie")
+    cref = _print_shop(firm)
+    # the firm's policy gives every audit a quality review: its engagement names a reviewer, and not from the team
+    assert firm.pack.module.lib.audit.quality_review_kinds(firm) == ("audit",)
+    eref = _assured(firm, cref, "audit")
+    firm.move_record(anne, eref, "independence")
+    run_all_local(firm, log=quiet)
+    for who in ("anne", "priya"):
+        _declare(firm, cref, eref, who)
+    with _no("name its quality reviewer, a partner who is not on the engagement team"):
+        firm.move_record(anne, eref, "drafting", {"acceptance_note": "Known client."}, signature=ACCEPT)
+    with _no("the engagement quality reviewer is not one of the team"):
+        firm.update_record(sophie, eref, {**_read(firm, eref), "quality_reviewer": "priya"})
+    firm.update_record(sophie, eref, {**_read(firm, eref), "quality_reviewer": "nicole"})
+    # the reviewer is asked to declare, as the team is, and the audit waits for them
+    firm.move_record(anne, eref, "acceptance")
+    firm.move_record(anne, eref, "independence")
+    run_all_local(firm, log=quiet)
+    got = _declarations(firm, cref, eref)
+    assert sorted(got) == ["anne", "nicole", "priya"]
+    with _no("the engagement quality reviewer declares their independence of the client first"):
+        firm.move_record(anne, eref, "drafting", {"acceptance_note": "Known client."}, signature=ACCEPT)
+    _declare(firm, cref, eref, "nicole")
+    # a review is not given one: the firm's policy names audits
+    review = _assured(firm, cref, "review")
+    firm.move_record(anne, review, "independence")
+    run_all_local(firm, log=quiet)
+    assert sorted(_declarations(firm, cref, review)) == ["anne", "priya"]
+    firm.move_record(anne, eref, "drafting", {"acceptance_note": "An audit for the bank."}, signature=ACCEPT)
+    run_all_local(firm, log=quiet)
+    assert _read(firm, eref)["status"] == "proposed"
+
+
+def _approve(firm, code, who="rob"):
+    ref, p = _procedure(firm, code)
+    if p["status"] != "approved":
+        firm.move_record(firm.member(who), ref, "approved", signature=APPROVE_PROC)
+    return ref
+
+
+def _planned(firm, cref, fref):
+    """Planning done on the audit: the library's procedures approved, each risk answered, the papers reviewed and
+    materiality chosen (5% of income before taxes; performance materiality and clearly trivial at their usual shares),
+    and the file moved to the work. The refs of the risks."""
+    rob, priya = firm.member("rob"), firm.member("priya")
+    refs = {c: _approve(firm, c) for c in ("REV-1", "CASH-1", "JE-1", "MGT-1", "EXP-1")}
+    risks = _risks(firm, fref)
+    firm.move_record(priya, risks["revenue"][0], "responded", {
+        "response": "Vouch a sample of sales to invoices and cash, and test cut-off.",
+        "procedures": [refs["REV-1"]]})
+    firm.move_record(priya, risks["override"][0], "responded", {
+        "response": "Test the journal entries code picks out, and review estimates for bias.",
+        "procedures": [refs["JE-1"], refs["MGT-1"]]})
+    run_all_local(firm, log=quiet)
+    cash = firm.create_record(priya, "Risk", {
+        "file": fref, "area": "cash", "assertions": ["existence"], "description": "The bank balance is overstated.",
+        "inherent": "moderate", "status": "identified"})
+    firm.move_record(priya, f"Risk/{cash['id']}", "responded", {
+        "response": "Confirm the balance with the bank.", "procedures": [refs["CASH-1"]]})
+    run_all_local(firm, log=quiet)
+    for ref in ("A-1", "A-2", "A-3"):
+        _reviewed(firm, _paper(firm, fref, ref)[0])
+    f = _read(firm, fref)
+    firm.update_record(rob, fref, {**f, "materiality_benchmark": "pre-tax-income", "materiality_percent": D("5")})
+    firm.move_record(rob, fref, "fieldwork")
+    run_all_local(firm, log=quiet)
+    return refs
+
+
+def test_an_audit_plans_materiality_risks_and_procedures_from_the_library_before_the_work(firm):
+    asr, aud = _assurance(firm), firm.pack.module.lib.audit
+    anne, priya, rob, nicole = (firm.member(m) for m in ("anne", "priya", "rob", "nicole"))
+    cref, eref, fref = _audit_file(firm)
+    f = _read(firm, fref)
+    assert (f["kind"], f["status"], f["quality_reviewer"]) == ("audit", "planning", "nicole")
+
+    # the papers an audit's planning starts with: two memos the agent drafts (no figure in either), and the plan
+    a1, memo = _paper(firm, fref, "A-1")
+    a2, controls = _paper(firm, fref, "A-2")
+    a3, plan = _paper(firm, fref, "A-3")
+    assert "CAS 240" in memo["body"] and "reasonable assurance" in memo["body"] and "It is not a review." in memo["body"]
+    assert "### The control environment" in controls["body"] and "CAS 315" in controls["body"]
+    assert asr._figure_at(memo["body"]) is None and asr._figure_at(controls["body"]) is None
+    assert (memo["drafted_by"], controls["drafted_by"]) == ("assurance-agent", "assurance-agent")
+    assert (plan["kind"], plan["prepare"], plan["area"]) == ("plan", "code", "planning")
+    # the standard presumes two fraud risks: code puts them on the file, each significant
+    risks = _risks(firm, fref)
+    assert sorted(risks) == ["override", "revenue"]
+    assert all(r["significant"] and r["fraud"] and r["status"] == "identified" for _, r in risks.values())
+    assert risks["revenue"][1]["area"] == "revenue" and risks["override"][1]["area"] == "statements"
+    # the library, made as drafts: none is linked until a partner or manager approves it, signed
+    _, rev = _procedure(firm, "REV-1")
+    assert (rev["status"], rev["kind"], rev["sample_method"]) == ("draft", "sample", "mus")
+    with _no("is not approved in the library"):
+        firm.move_record(priya, risks["revenue"][0], "responded", {
+            "response": "Vouch sales.", "procedures": [_procedure(firm, "REV-1")[0]]})
+    # a procedure's approval is a signed one, never by whoever wrote it, and only a partner or manager gives it
+    with _no("whoever wrote or changed this record does not also approve it"):
+        proc = _procedure(firm, "JE-1")[0]
+        firm.update_record(rob, proc, {**_read(firm, proc), "name": "Journal entries: test those picked out"})
+        firm.move_record(rob, proc, "approved", signature=APPROVE_PROC)
+    with _no("needs the partner (CPA) or manager (reviewer) role"):
+        firm.move_record(priya, _procedure(firm, "REV-1")[0], "approved", signature=APPROVE_PROC)
+    _approve(firm, "JE-1", "nicole")
+    # the presumption of improper revenue recognition may be rebutted, with reasons; management override never
+    with _no("only the presumed risk of improper revenue recognition is rebutted"):
+        firm.move_record(priya, risks["override"][0], "rebutted", {"rebuttal": "No override risk here."})
+    with _no("a significant risk is answered by procedures from the library"):
+        firm.move_record(priya, risks["revenue"][0], "responded", {"response": "Test it."})
+
+    # planning is not done until each risk is answered, the plan lists them, materiality is chosen and the quality
+    # reviewer is off the team
+    for ref in ("A-1", "A-2"):
+        _reviewed(firm, _paper(firm, fref, ref)[0])
+    with _no("each risk on the file is answered first"):
+        firm.move_record(rob, fref, "fieldwork")
+    refs = {c: _approve(firm, c) for c in ("REV-1", "CASH-1", "MGT-1")}
+    refs["JE-1"] = _procedure(firm, "JE-1")[0]
+    firm.move_record(priya, risks["revenue"][0], "responded", {
+        "response": "Vouch a sample of sales to invoices and cash, and test cut-off.", "procedures": [refs["REV-1"]]})
+    firm.move_record(priya, risks["override"][0], "responded", {
+        "response": "Test the journal entries code picks out, and review estimates for bias.",
+        "procedures": [refs["JE-1"], refs["MGT-1"]]})
+    run_all_local(firm, log=quiet)
+    # the plan paper lists each risk against the procedures that answer it, in code
+    plan = _read(firm, a3)
+    assert [(r["area"], r["procedure"]) for r in plan["plan"]] == [
+        ("Revenue", "REV-1 Revenue: vouch sales to invoices and cash receipts"),
+        ("The statements as a whole", "JE-1 Journal entries: test those picked out"),
+        ("The statements as a whole", "MGT-1 Estimates and unusual transactions: review for management bias")]
+    assert plan["plan"][0]["rating"] == "High inherent risk, significant, fraud"
+    # a risk answered after the plan was reviewed leaves the plan out of date: it is reviewed again
+    _reviewed(firm, a3, "The plan answers each risk.")
+    cash = firm.create_record(priya, "Risk", {
+        "file": fref, "area": "cash", "assertions": ["existence"], "description": "The bank balance is overstated.",
+        "inherent": "moderate", "status": "identified"})
+    firm.move_record(priya, f"Risk/{cash['id']}", "responded", {
+        "response": "Confirm the balance with the bank.", "procedures": [_approve(firm, "CASH-1")]})
+    run_all_local(firm, log=quiet)
+    firm.update_record(rob, fref, {**_read(firm, fref), "materiality_benchmark": "pre-tax-income",
+                                   "materiality_percent": D("5")})
+    with _no("the audit plan paper (A-3) does not list the risks as they are now"):
+        firm.move_record(rob, fref, "fieldwork")
+    firm.move_record(anne, a3, "preparing", {"note": "The cash risk was added after the review."})
+    run_all_local(firm, log=quiet)
+    assert [r["procedure"][:6] for r in _read(firm, a3)["plan"]] == ["REV-1 ", "JE-1 J", "MGT-1 ", "CASH-1"]
+    _reviewed(firm, a3, "The plan answers each risk, the bank's too.")
+    # materiality, performance materiality and what is clearly trivial are code's: 5% of $19,600, then 75% and 5% of it
+    firm.move_record(rob, fref, "fieldwork")
+    run_all_local(firm, log=quiet)
+    f = _read(firm, fref)
+    assert (f["status"], f["materiality_base"], f["materiality"]) == ("fieldwork", D("19600.00"), D("980.00"))
+    assert (f["performance_percent"], f["performance_materiality"]) == (D("75"), D("735.00"))
+    assert (f["trivial_percent"], f["trivial"]) == (D("5"), D("49.00"))
+    # planning's letter went to those charged with governance (CAS 260), naming the significant risks
+    assert f["governance_planning_on"] and f["governance_planning_pdf"]
+    letter = next(c for c in firm.records.search("Communication", subject=cref, limit=None)
+                  if c["subject"].startswith("Our audit of the year ended December 31, 2025: its planned scope"))
+    assert letter["channel"] == "portal"
+
+
+def _finish_papers(firm, fref, skip=()):
+    """Each paper on the file not yet reviewed (but those in ``skip``, by reference) prepared as its kind asks and
+    reviewed by someone who did not prepare it: the flags answered and explained, the checklists and the items tested
+    agreeing, a procedure and a memo with its words."""
+    papers = sorted(firm.records.search("WorkingPaper", limit=None), key=lambda w: w["ref"])
+    for w in papers:
+        if firm.pack.module._ref(w["file"]) != fref or w["ref"] in skip or w["status"] == "reviewed":
+            continue
+        ref = f"WorkingPaper/{w['id']}"
+        values = {}
+        if w.get("inquiries"):
+            values["inquiries"] = [{**q, "answer": q.get("answer") or "As the business grew.",
+                                    "explained": q.get("explained") or "yes"} for q in w["inquiries"]]
+        if w["kind"] == "checklist":
+            values["checklist"] = [{**r, "answer": r.get("answer") or "yes"} for r in w["checklist"]]
+        if w.get("sample"):
+            values["sample"] = [{**r, "result": r.get("result") or "agrees"} for r in w["sample"]]
+        if not any((w.get("body"), w.get("figures"), w.get("checklist"), w.get("plan"), w.get("sample"), values)):
+            values["body"] = "Done: no exceptions."
+        if values:
+            firm.update_record(firm.member(w["preparer"]), ref, {**_read(firm, ref), **values})
+        _reviewed(firm, ref)
+
+
+def test_an_audit_selects_its_samples_tests_its_journal_entries_and_confirms_its_balances_in_code(firm):
+    aud = firm.pack.module.lib.audit
+    anne, priya, rob, nicole = (firm.member(m) for m in ("anne", "priya", "rob", "nicole"))
+    cref, eref, fref = _audit_file(firm)
+    _planned(firm, cref, fref)
+    _year_final(firm, cref)
+    # the year final, materiality is worked out again from it: 5% of $18,600, and performance and trivial from that
+    f = _read(firm, fref)
+    assert (f["materiality"], f["performance_materiality"], f["trivial"]) == (D("930.00"), D("697.50"), D("46.50"))
+    papers = {w["ref"]: w for w in firm.records.search("WorkingPaper", subject=cref, limit=None)}
+    # the papers an audit makes with the year: those of a review, the journal entries, a paper for each procedure the
+    # risks link (the sample, the confirmation, the estimates); none for the procedure that is the journal entries
+    assert sorted(papers) == ["A-1", "A-2", "A-3", "B-1", "B-2", "B-3", "B-4", "B-5", "B-6", "B-7", "B-8", "C-1",
+                              "C-2", "E-CASH-1", "E-MGT-1", "E-REV-1", "F-1"]
+    assert len(papers["C-2"]["checklist"]) == len(aud.AUDIT_INQUIRIES)
+    assert "CAS 520" in papers["C-1"]["instructions"] and papers["C-1"]["inquiries"]
+
+    # the sample: sized in code from performance materiality over the assurance factor of the risk it answers (revenue
+    # fraud is a high risk: 3.0), selected by monetary unit from a seed that is recorded, so it is selected again
+    rev_ref, rev = f"WorkingPaper/{papers['E-REV-1']['id']}", papers["E-REV-1"]
+    assert (rev["kind"], rev["sample_method"], rev["sample_factor"], rev["sample_interval"]) == (
+        "sample", "mus", D("3.00"), D("232.50"))
+    assert (rev["population"], rev["population_count"]) == (D("30000.00"), 1)
+    assert [(r["item"], r["amount"], r["why"]) for r in rev["sample"]] == [
+        ("JE-2025-0001 2025-03-31 By hand", D("30000.00"), "Larger than the interval: tested in full")]
+    entries = aud.year_entries(firm, cref, date(2025, 1, 1), date(2025, 12, 31))
+    accounts = firm.pack.module.lib.ledger.accounts_of(firm, cref)
+    again = aud.select(aud.gl_items(entries, accounts, "revenue"), "mus", rev["sample_interval"], rev["sample_seed"])
+    assert [(r["item"], r["amount"]) for r in again["rows"]] == [(r["item"], r["amount"]) for r in rev["sample"]]
+    # the cash procedure and the estimates are a person's: a paper each, with what to do
+    assert papers["E-CASH-1"]["kind"] == papers["E-MGT-1"]["kind"] == "procedure"
+    assert "Confirm each bank balance" in papers["E-CASH-1"]["instructions"]
+
+    # the journal entries code picked out, each by the criteria it meets (the entries were keyed in after the year
+    # end, so each was posted after it)
+    je = papers["F-1"]
+    assert (je["kind"], je["sample_method"], je["population_count"]) == ("journal-entries", "criteria", 8)
+    why = {r["item"].split()[0]: set(r["why"].split("; ")) for r in je["sample"]}
+    assert sorted(why) == [f"JE-2025-000{n}" for n in range(1, 9)]
+    assert "Weekend" in why["JE-2025-0003"] and "Weekend" in why["JE-2025-0004"]  # Saturday March 15, May 31
+    assert not any("Weekend" in w for k, w in why.items() if k not in ("JE-2025-0003", "JE-2025-0004"))
+    assert {k for k, w in why.items() if "Round amount" in w} == {f"JE-2025-000{n}" for n in (2, 3, 7, 8)}
+    assert why["JE-2025-0005"] == {"Posted after the year end"}
+
+    # the request to confirm the bank balance: drafted, with the books' balance, for the team to name the party on
+    cref_conf, conf = _one(firm, "Confirmation", cref)
+    assert (conf["kind"], conf["account"], conf["balance"], conf["as_of"], conf["status"], conf["send_how"]) == (
+        "bank", "1010 Bank", D("27100.00"), "2025-12-31", "draft", "email")
+    with _no("the party's own email address is named first"):
+        firm.move_record(priya, cref_conf, "approval", {"send_how": "email"})
+    firm.move_record(priya, cref_conf, "approval", {"send_how": "email", "email": "confirmations@firstbank.example"})
+    run_all_local(firm, log=quiet)
+    # the gate: nothing is sent until a partner or manager who did not prepare it signs its release
+    assert [m for m in firm.db.outbox.find({}) if m["recipient"] == cref_conf] == []
+    with _no("moving it to sent is signed 'I approve sending this confirmation': sign it with that meaning"):
+        firm.move_record(rob, cref_conf, "sent")
+    with _no("needs the partner (CPA) or manager (reviewer) role"):
+        firm.move_record(priya, cref_conf, "sent", signature=RELEASE)
+    with pytest.raises(ValueError, match="the release is not signed by a partner or manager"):
+        aud.act_confirmation_send(firm.engine, {"id": "x", "record": cref_conf}, None, {}, rob)
+    assert [m for m in firm.db.outbox.find({}) if m["recipient"] == cref_conf] == []
+    firm.move_record(rob, cref_conf, "sent", signature=RELEASE)
+    run_all_local(firm, log=quiet)
+    conf = _read(firm, cref_conf)
+    assert (conf["status"], conf["approved_by"], conf["prepared_by"]) == ("sent", "rob", "priya")
+    assert conf["letter_pdf"] and conf["sent_on"]
+    # sent through the outbox to the party's own address (never the client's), the request attached
+    out = [m for m in firm.db.outbox.find({}) if m["recipient"] == cref_conf]
+    assert len(out) == 1 and (out[0]["channel"], out[0]["address"], len(out[0]["files"])) == (
+        "email", "confirmations@firstbank.example", 1)
+    assert "please confirm to us directly the balance of the account (1010 Bank) as at December 31, 2025" in out[0]["body"]
+    assert "The entity's records show: $27,100.00." in out[0]["body"]
+    assert not [m for m in firm.db.outbox.find({}) if m["recipient"] == cref and "confirm" in m["subject"].lower()]
+    # whoever prepared one does not release it, whatever their role (the code's own gate too, from the track)
+    assert aud._release(firm, cref_conf, conf) == ("rob", None)
+    assert aud._release(firm, cref_conf, {**conf, "prepared_by": "rob"}) == (
+        None, "whoever prepared a confirmation does not release it")
+    other = firm.create_record(priya, "Confirmation", {
+        "file": fref, "party": "Harbour Lending Ltd.", "kind": "loan", "account": "Loan", "as_of": "2025-12-31",
+        "balance": D("5000.00"), "send_how": "paper", "status": "draft"})
+    paper_ref = f"Confirmation/{other['id']}"
+    run_all_local(firm, log=quiet)
+    firm.move_record(priya, paper_ref, "approval", {"send_how": "paper"})
+    run_all_local(firm, log=quiet)
+    firm.move_record(rob, paper_ref, "sent", signature=RELEASE)
+    run_all_local(firm, log=quiet)
+    # on paper, the letter is made for the firm to post: nothing goes to the outbox
+    paper = _read(firm, paper_ref)
+    assert (paper["status"], paper["approved_by"]) == ("sent", "rob") and paper["letter_pdf"]
+    assert [m for m in firm.db.outbox.find({}) if m["recipient"] == paper_ref] == []
+    # the replies are recorded (by email, or from the paper): a balance that differs says why
+    with _no("the balance they confirmed differs from the books: say why"):
+        firm.move_record(priya, cref_conf, "replied", {"confirmed_balance": D("26900.00"), "replied_on": "2026-01-20",
+                                                       "reply_how": "email"})
+    firm.move_record(priya, cref_conf, "replied", {"confirmed_balance": D("26900.00"), "replied_on": "2026-01-20",
+                                                   "reply_how": "email", "explanation": "A cheque of $200 was "
+                                                   "outstanding at the year end."})
+    run_all_local(firm, log=quiet)
+    replied = _read(firm, cref_conf)
+    assert replied["status"] == "replied" and aud.confirmation_difference(replied) == D("-200.00")
+    assert aud.summary_confirmation(replied) == "bank · $27,100.00 · differs by $200.00"
+    firm.move_record(priya, paper_ref, "no-reply", {"alternative": "Read the lender's statements and the loan "
+                                                                 "agreement; the balance agrees."})
+    # the work is not done while a request waits for its reply
+    third = firm.create_record(priya, "Confirmation", {"file": fref, "party": "The lawyer", "kind": "legal",
+                                                     "as_of": "2025-12-31", "send_how": "paper", "status": "draft"})
+    run_all_local(firm, log=quiet)
+    _finish_papers(firm, fref)
+    with _no("each confirmation is replied to first"):
+        firm.move_record(priya, fref, "completion")
+    firm.move_record(priya, f"Confirmation/{third['id']}", "withdrawn", {"note": "No claims: the client says so."})
+    firm.move_record(priya, fref, "completion")
+    assert _read(firm, fref)["status"] == "completion"
+
+
+def _audit_fieldwork(firm):
+    """The audit with its year final, in fieldwork: the papers made, nothing prepared yet."""
+    cref, eref, fref = _audit_file(firm)
+    _planned(firm, cref, fref)
+    _year_final(firm, cref)
+    return cref, eref, fref
+
+
+def test_misstatements_are_made_from_what_differs_and_projected_and_totalled_against_materiality(firm):
+    aud = firm.pack.module.lib.audit
+    anne, priya, rob = firm.member("anne"), firm.member("priya"), firm.member("rob")
+    cref, eref, fref = _audit_fieldwork(firm)
+    f = _read(firm, fref)
+    assert (f["materiality"], f["performance_materiality"], f["trivial"]) == (D("930.00"), D("697.50"), D("46.50"))
+    # a paper's items tested: each says whether it agrees, and one that differs says by how much, and why
+    rev, w = _paper(firm, fref, "E-REV-1")
+    with _no("each item tested says whether it agrees with its support first"):
+        firm.move_record(priya, rev, "review", {"conclusion": "Tested."})
+    row = {**w["sample"][0], "result": "agrees", "difference": D("5.00")}
+    firm.update_record(priya, rev, {**_read(firm, rev), "sample": [row]})
+    with _no("an item that agrees has no difference"):
+        firm.move_record(priya, rev, "review", {"conclusion": "Tested."})
+    row = {**row, "result": "differs", "difference": D("1200.00"), "comment": None}
+    firm.update_record(priya, rev, {**_read(firm, rev), "sample": [row]})
+    with _no("says by how much it is overstated"):
+        firm.move_record(priya, rev, "review", {"conclusion": "Tested."})
+    row["comment"] = "The invoice is for $28,800.00: sales were booked before a discount."
+    firm.update_record(priya, rev, {**_read(firm, rev), "sample": [row]})
+    firm.move_record(priya, rev, "review", {"conclusion": "One exception: the discount was not booked."})
+    run_all_local(firm, log=quiet)
+    mref, m = _one(firm, "Misstatement", cref)
+    assert (m["kind"], m["amount"], m["effect"], m["area"], m["status"], m["item"]) == (
+        "factual", D("1200.00"), "overstated", "revenue", "open", "E-REV-1#1")
+    assert firm.pack.module._ref(m["paper"]) == rev and m["found_on"]
+    # sent for review again, it makes no second misstatement
+    assert len(aud.misstatements_of(firm, fref)) == 1
+    firm.move_record(anne, rev, "reviewed", signature=REVIEWED)
+
+    # a sample of small items by monetary unit (interval $1,000 of a $60,000 population): an item that differs is a
+    # misstatement (not one below what is clearly trivial, $46.50), and each is projected to the population
+    small = firm.pack.module.lib.assurance._paper(firm, rob, {"id": "test"}, _read(firm, fref), "E-SMALL", {
+        "name": "Expenses: vouch to invoices", "area": "expenses", "kind": "sample", "prepare": "person",
+        "sample_method": "mus", "population": D("60000.00"), "population_count": 150, "sample_interval": D("1000.00"),
+        "sample_factor": D("2.30"), "sample_seed": 7,
+        "sample": [{"item": "a", "account": "5000 Purchases", "amount": D("400.00"), "why": "Selected at the interval",
+                    "result": "differs", "difference": D("40.00"), "comment": "Paid in the wrong month"},
+                   {"item": "b", "account": "5000 Purchases", "amount": D("500.00"), "why": "Selected at the interval",
+                    "result": "differs", "difference": D("-50.00"), "comment": "Freight not booked"},
+                   {"item": "c", "account": "5000 Purchases", "amount": D("300.00"), "why": "Selected at the interval",
+                    "result": "agrees", "difference": None, "comment": None}]})
+    run_all_local(firm, log=quiet)
+    firm.move_record(firm.member(_read(firm, small)["preparer"]), small, "review", {"conclusion": "Two exceptions."})
+    run_all_local(firm, log=quiet)
+    got = {x["item"]: x for x in aud.misstatements_of(firm, fref)}
+    assert sorted(got) == ["E-REV-1#1", "E-SMALL#2", "E-SMALL#projected-over", "E-SMALL#projected-under"]
+    assert [(got[k]["kind"], got[k]["amount"], got[k]["effect"]) for k in sorted(got)[1:]] == [
+        ("factual", D("50.00"), "understated"), ("projected", D("60.00"), "overstated"),
+        ("projected", D("50.00"), "understated")]  # $40 is clearly trivial: not gathered
+    # the total, gross (over- and understatements are not netted), against materiality of $930
+    totals = aud.misstatement_totals(aud.misstatements_of(firm, fref), f["trivial"])
+    assert (totals["not_corrected"], totals["over"], totals["under"], totals["factual"], totals["projected"]) == (
+        D("1360.00"), D("1260.00"), D("100.00"), D("1250.00"), D("110.00"))
+    assert aud.evaluate(totals["not_corrected"], f["materiality"], f["performance_materiality"]) == "material"
+    # management corrects the large one (the entry named): what is left is below performance materiality
+    adjusting, _ = _one(firm, "JournalEntry", cref, kind="adjusting")
+    with _no("fill in The correcting entry"):
+        firm.move_record(rob, mref, "corrected")
+    firm.move_record(rob, mref, "corrected", {"entry": adjusting})
+    run_all_local(firm, log=quiet)
+    totals = aud.misstatement_totals(aud.misstatements_of(firm, fref), f["trivial"])
+    assert (totals["corrected"], totals["not_corrected"]) == (D("1200.00"), D("160.00"))
+    assert aud.evaluate(totals["not_corrected"], f["materiality"], f["performance_materiality"]) == "clear"
+    # the thresholds, to the cent
+    assert aud.evaluate(D("929.99"), D("930.00"), D("697.50")) == "close"
+    assert aud.evaluate(D("930.00"), D("930.00"), D("697.50")) == "material"
+    assert aud.evaluate(D("697.49"), D("930.00"), D("697.50")) == "clear"
+
+
+def test_an_audit_is_completed_weighed_against_materiality_reviewed_by_someone_off_the_team_and_reported(firm):
+    asr, aud = _assurance(firm), firm.pack.module.lib.audit
+    anne, priya, rob, nicole = (firm.member(m) for m in ("anne", "priya", "rob", "nicole"))
+    cref, eref, fref = _audit_fieldwork(firm)
+    # one item differs by $1,200 (a misstatement), and a manager's tested journal entries all agree; the rest is clean
+    rev, w = _paper(firm, fref, "E-REV-1")
+    firm.update_record(priya, rev, {**w, "sample": [{**w["sample"][0], "result": "differs", "difference": D("1200.00"),
+                                                     "comment": "The invoice is for $28,800.00."}]})
+    firm.move_record(priya, rev, "review", {"conclusion": "One exception."})
+    run_all_local(firm, log=quiet)
+    firm.move_record(anne, rev, "reviewed", signature=REVIEWED)
+    run_all_local(firm, log=quiet)
+    mref, mis = _one(firm, "Misstatement", cref)
+    _finish_papers(firm, fref)
+    # the bank's confirmation is withdrawn (this test is of the opinion), and the work is done
+    firm.move_record(priya, _one(firm, "Confirmation", cref)[0], "withdrawn", {"note": "Confirmed by the bank's statement."})
+    firm.move_record(priya, fref, "completion")
+    run_all_local(firm, log=quiet)
+
+    # the work done: the checklists for subsequent events and going concern, and management's representation letter
+    d1, events = _paper(firm, fref, "D-1")
+    d2, going = _paper(firm, fref, "D-2")
+    assert (events["name"], events["area"], events["kind"]) == ("Subsequent events", "completion", "checklist")
+    assert len(events["checklist"]) == len(aud.SUBSEQUENT_ITEMS) and len(going["checklist"]) == len(aud.GOING_CONCERN_ITEMS)
+    lref, letter = _one(firm, "RepresentationLetter", cref)
+    assert (letter["kind"], letter["status"], letter["uncorrected"]) == ("audit", "with-client", D("1200.00"))
+    for words in ("your audit of the financial statements of Lighthouse Print Shop Ltd. for the year ended December 31, 2025",
+                  "expressing an opinion on whether the financial statements present fairly, in all material respects",
+                  "design, implementation and maintenance of internal control to prevent and detect fraud and error",
+                  "the effects of the uncorrected misstatements are immaterial, individually and in the aggregate",
+                  "- The invoice is for $28,800.00"[:2]):
+        assert words in letter["body"], words
+    assert "$1,200.00, overstated" in letter["body"]
+    _finish_papers(firm, fref)
+    # the statements approved, the representations signed
+    fs_ref = _one(firm, "FinancialStatements", cref)[0]
+    firm.move_record(anne, fs_ref, "with-client", signature=FS_SIGN)
+    run_all_local(firm, log=quiet)
+    _sign(firm, cref, fs_ref)
+    _sign(firm, cref, lref)
+    run_all_local(firm, log=quiet)
+    assert _read(firm, fref)["represented_on"]
+
+    # a reviewer's note left open keeps the report from being drafted
+    note = "ReviewNote/" + firm.create_record(anne, "ReviewNote", {
+        "paper": _paper(firm, fref, "A-1")[0], "note": "Which of the years' loans did we ask about?",
+        "answer_by": "priya", "status": "open"})["id"]
+    run_all_local(firm, log=quiet)
+    with _no("every review note is cleared first"):
+        firm.move_record(rob, fref, "report")
+    firm.move_record(priya, note, "answered", {"answer": "None: the shop has no loans."})
+    run_all_local(firm, log=quiet)
+    firm.move_record(anne, note, "cleared")
+    # the opinion and what the work on going concern supports are chosen; each misstatement is answered
+    with _no("the conclusion the work supports is chosen on the file first"):
+        firm.move_record(rob, fref, "report")
+    f = _read(firm, fref)
+    firm.update_record(rob, fref, {**f, "conclusion": "unmodified"})
+    with _no("what the work on going concern supports is chosen on the file first"):
+        firm.move_record(rob, fref, "report")
+    firm.update_record(rob, fref, {**_read(firm, fref), "going_concern": "no-uncertainty"})
+    with _no("management has answered each misstatement first"):
+        firm.move_record(rob, fref, "report")
+    # management leaves the misstatements: with the $1,200 among them, the total reaches materiality and the opinion
+    # cannot be unmodified, as a manager sees it from the file's own total
+    firm.move_record(rob, mref, "uncorrected", {"reason": "Management says the discount is immaterial."})
+    run_all_local(firm, log=quiet)
+    assert (_read(firm, mref)["status"], aud.misstatement_totals(aud.misstatements_of(firm, fref),
+                                                                 _read(firm, fref)["trivial"])["not_corrected"]) == (
+        "uncorrected", D("1200.00"))
+    with _no("the misstatements not corrected ($1,200.00) reach materiality ($930.00): the opinion is not unmodified"):
+        firm.move_record(rob, fref, "report")
+    # going concern: an uncertainty not disclosed cannot go with an unmodified opinion, nor can a basis not appropriate
+    firm.update_record(rob, fref, {**_read(firm, fref), "conclusion": "qualified",
+                                   "modification_basis": "Sales were overstated by $1,200.", "going_concern":
+                                   "uncertainty-not-disclosed"})
+    firm.update_record(rob, fref, {**_read(firm, fref), "going_concern": "not-appropriate"})
+    with _no("the going concern basis is not appropriate: the opinion is adverse"):
+        firm.move_record(rob, fref, "report")
+    with _no("names the note that discloses it"):
+        firm.update_record(rob, fref, {**_read(firm, fref), "going_concern": "uncertainty"})
+    # management corrects it after all (the adjusting entry named): the total falls below performance materiality
+    adjusting, _ = _one(firm, "JournalEntry", cref, kind="adjusting")
+    firm.move_record(rob, mref, "corrected", {"entry": adjusting})
+    run_all_local(firm, log=quiet)
+    assert aud.misstatement_totals(aud.misstatements_of(firm, fref), _read(firm, fref)["trivial"])[
+        "not_corrected"] == D("0.00")
+    firm.update_record(rob, fref, {**_read(firm, fref), "conclusion": "unmodified", "modification_basis": None,
+                                   "going_concern": "no-uncertainty"})
+    # a misstatement found since management represented: a larger total than the letter's refuses the report
+    late = "Misstatement/" + firm.create_record(rob, "Misstatement", {
+        "file": fref, "kind": "judgemental", "amount": D("2000.00"), "effect": "overstated",
+        "description": "The allowance for doubtful accounts is too low.", "status": "open"})["id"]
+    run_all_local(firm, log=quiet)
+    firm.move_record(rob, late, "uncorrected", {"reason": "Management disagrees."})
+    with _no("more than management represented on ($1,200.00)"):
+        firm.move_record(rob, fref, "report")
+    firm.move_record(rob, late, "withdrawn", {"note": "Management corrected the allowance in the books."})
+    firm.move_record(rob, fref, "report")
+    run_all_local(firm, log=quiet)
+    f = _read(firm, fref)
+    assert f["status"] == "report" and f["report_standard"] == "CAS 700"
+    # the report, from its templates: an unmodified opinion
+    for words in ("## Independent Auditor's Report", "To the shareholders of Lighthouse Print Shop Ltd.",
+                  "### Report on the Audit of the Financial Statements", "### Opinion",
+                  "In our opinion, the accompanying financial statements present fairly, in all material respects, the "
+                  "financial position of Lighthouse Print Shop Ltd. as at December 31, 2025",
+                  "### Basis for Opinion", "Canadian generally accepted auditing standards",
+                  "### Responsibilities of Management and Those Charged with Governance",
+                  "### Auditor's Responsibilities for the Audit of the Financial Statements",
+                  "reasonable assurance"):
+        assert words in f["report"], words
+    assert "Emphasis of Matter" not in f["report"] and "Basis for Qualified" not in f["report"]
+    # the letter to those charged with governance: what the audit found (CAS 260 and 265)
+    assert f["governance_on"] and f["governance_pdf"]
+    subjects = _subjects(firm, cref)
+    assert "Our audit of the year ended December 31, 2025: its findings" in subjects
+    assert "Our audit of the year ended December 31, 2025: its planned scope and timing" in subjects
+    text = aud.governance_letter(f, "completion", "Lighthouse Print Shop Ltd.", [], aud.misstatement_totals(
+        aud.misstatements_of(firm, fref)), [])
+    assert "We expect to issue an unmodified opinion, in the form of CAS 700." in text
+    assert "corrected, totalling $1,200.00" in text and "We identified no significant deficiency" in text
+
+    # the engagement quality review (CSQM 2), made with the report: for the reviewer the file names, a partner off the
+    # team, with the team copied onto it
+    qref, qr = _one(firm, "QualityReview", cref)
+    assert (qr["reviewer"], qr["team"], qr["engagement_partner"], qr["status"]) == (
+        "nicole", ["anne", "priya"], "anne", "reviewing")
+    assert len(qr["checklist"]) == len(aud.QUALITY_ITEMS) and all(r["answer"] is None for r in qr["checklist"])
+    # the report is not signed until the review is, and the reviewer is never one of the team
+    with _no("the engagement quality review is completed and signed first, by the reviewer the file names"):
+        firm.move_record(anne, fref, "issued", signature=REPORT_SIGN)
+    with _no("is not edited"):  # the file is locked while its report waits for the partner's signature
+        firm.update_record(rob, fref, {**_read(firm, fref), "team": ["anne", "priya", "nicole"]})
+    with _no("the quality reviewer is not on the engagement team"):
+        firm.create_record(rob, "QualityReview", {"file": fref, "client": cref, "reviewer": "priya",
+                                                  "team": ["anne", "priya"], "status": "reviewing"})
+    assert aud.reviewer_problems(firm, "audit", "priya", ["anne", "priya"]) == [
+        "the engagement quality reviewer is on the engagement team: it names a reviewer off the team (CSQM 2)"]
+    assert "name its quality reviewer, a partner who is not on the engagement team" in aud.reviewer_problems(
+        firm, "audit", None, ["anne"])[0]
+    assert aud.reviewer_problems(firm, "audit", "nicole", ["anne", "priya"]) == []
+    assert aud.reviewer_problems(firm, "review", None, ["anne"]) == []  # the firm's policy names audits
+    # a member of the team cannot sign it, a partner though Anne is: the reviewer completes it
+    rows = [{**r, "answer": "yes"} for r in qr["checklist"]]
+    firm.update_record(nicole, qref, {**_read(firm, qref), "checklist": rows})
+    with _no("does not also do this"):
+        firm.move_record(anne, qref, "completed", {"conclusion": "The judgements were appropriate."},
+                         signature=EQR_SIGN)
+    with _no("needs the partner (CPA) role"):
+        firm.move_record(priya, qref, "completed", {"conclusion": "The judgements were appropriate."},
+                         signature=EQR_SIGN)
+    firm.move_record(nicole, qref, "completed", {"conclusion": "Nothing leads me to believe the team's significant "
+                                                                "judgements, or its conclusions, were not appropriate."},
+                     signature=EQR_SIGN)
+    run_all_local(firm, log=quiet)
+    qr = _read(firm, qref)
+    assert (qr["status"], qr["completed_by"]) == ("completed", "nicole")
+
+    # the engagement partner signs the report, dated after the review: it goes to the client with the statements
+    firm.move_record(anne, fref, "issued", signature=REPORT_SIGN)
+    run_all_local(firm, log=quiet)
+    f = _read(firm, fref)
+    assert (f["status"], f["issued_by"]) == ("issued", "anne") and f["issued_on"] >= qr["completed_on"]
+    assert f["report_pdf"] and "Our audit engagement report: the year ended December 31, 2025" in _subjects(firm, cref)
+    assert _read(firm, eref)["status"] == "closed" and asr.footer_for("audit") == "See the independent auditor's report"
+
+    # assembled and archived: the file is final, and a paper added after is a dated addendum
+    firm.move_record(rob, fref, "archived")
+    run_all_local(firm, log=quiet)
+    f = _read(firm, fref)
+    assert f["status"] == "archived"
+    assert {w["archived_on"] for w in firm.records.search("WorkingPaper", subject=cref, limit=None)} == {f["archived_on"]}
+    with _no("is final"):
+        firm.update_record(rob, fref, {**f, "note": "Changed"})
+    with _no("its file is archived"):
+        firm.move_record(rob, _paper(firm, fref, "A-1")[0], "preparing", {"note": "One more thing."})

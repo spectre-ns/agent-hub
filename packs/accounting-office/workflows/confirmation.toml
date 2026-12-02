@@ -1,0 +1,128 @@
+id = "confirmation"
+title = "Confirm a balance with someone outside the client"
+record = "Confirmation"
+summary = """
+A request to someone outside the client to confirm a balance (CAS 505), from the draft to their reply. A senior names
+the party and their own address and asks for approval; a partner or manager who did not prepare it signs the release
+on its page, and only then does code write the request on the firm's letterhead and send it by email, through the
+outbox, straight to the party, so the client never handles it (a request on paper is made as a letter for the firm to
+post). The reply comes back to the firm: whoever prepared it records it, by email or from the paper reply (a balance
+that differs says why), or, with none in three weeks, the alternative procedures done instead.
+"""
+
+[trigger]
+starters = ["partner", "manager", "senior"]
+
+[start]
+to = "draft"
+label = "Drafted"
+
+[[start.do]]
+id = "open"
+title = "Put its client and year on it"
+action = "assurance.confirmation_open"
+
+[[state]]
+id = "draft"
+label = "Draft"
+tone = "active"
+
+[[state.work]]
+id = "prepare"
+title = "Name who confirms the balance, and their address"
+kind = "task"
+role = "senior"
+persons_only = true
+when = "record.status == 'draft'"
+moves = ["withdrawn"]
+due = "1w"
+instructions = """Name the party asked (the bank, the lender, a customer, a supplier) and their own email address, as
+the firm found it (their website, a statement, a call to their office), never one the client gave without checking.
+Check the balance against the books, and ask for approval to send it on its page. A manager who did not prepare it
+signs its release."""
+[[state.work.fields]]
+name = "prepare_note"
+label = "Where the address came from"
+type = "text"
+
+[[edge]]
+id = "ready"
+label = "Asked for approval"
+from = "draft"
+to = "approval"
+
+[[state]]
+id = "approval"
+label = "Waiting for approval"
+tone = "attention"
+
+[[state.work]]
+id = "approve"
+title = "Approve sending the confirmation"
+kind = "task"
+role = "manager"
+persons_only = true
+when = "record.status == 'approval'"
+moves = ["draft", "withdrawn"]
+due = "3d"
+instructions = """Check the party, their address and the balance against the books. If right, approve and send it on
+its page (you sign its release; whoever prepared it does not); code then writes the request and emails it to the
+party, or makes the letter for the firm to post. If not, send it back to draft, saying what is wrong."""
+[[state.work.fields]]
+name = "approve_note"
+label = "Note"
+type = "text"
+
+[[edge]]
+id = "approved"
+label = "Approved and sent"
+from = "approval"
+to = "sent"
+
+[[edge.do]]
+id = "send"
+title = "Write the request and email it to the party"
+action = "assurance.confirmation_send"
+
+[[state]]
+id = "sent"
+label = "Sent"
+tone = "waiting"
+
+[[state.work]]
+id = "await-reply"
+title = "Record the reply, or the alternative procedures"
+kind = "task"
+assign_to = "{{record.prepared_by}}"
+persons_only = true
+when = "record.status == 'sent'"
+moves = ["no-reply"]
+due = "3w"
+instructions = """When the party replies to the firm, record the balance they confirmed and the day on the
+confirmation's page; one that differs from the books says why. With no reply in three weeks (after a second
+request), record the alternative procedures done instead."""
+[[state.work.fields]]
+name = "reply_note"
+label = "Note"
+type = "text"
+
+[[edge]]
+id = "replied"
+label = "Replied"
+from = "sent"
+to = "replied"
+
+[[state]]
+id = "replied"
+label = "Replied"
+tone = "done"
+
+[[state]]
+id = "no-reply"
+label = "No reply"
+tone = "done"
+
+[[state]]
+id = "withdrawn"
+label = "Withdrawn"
+tone = "ended"

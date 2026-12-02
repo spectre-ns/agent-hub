@@ -1,0 +1,165 @@
+# A risk of material misstatement an audit plans for (CAS 315): in one area, for the assertions it touches, with its
+# inherent risk and whether it is significant. Part of its engagement file. A fraud risk (CAS 240) is significant;
+# code puts the two the standard presumes on every audit file when it is planned (improper revenue recognition, and
+# management overriding controls). Each risk is answered before the work starts: by the response planned for it and
+# the procedures that carry it out (chosen from the firm's reviewed library, AuditProcedure), or (revenue recognition
+# only, never management override) by the reasons the presumption is rebutted. The audit plan (a working paper)
+# lists each risk against its procedures, and code makes a paper for each procedure once the file takes the year.
+id = "Risk"
+key = "RISK"
+label = "Risk"
+plural = "Risks"
+data_class = "engagement-file"
+strict = true
+title = "{description}"
+date = "identified_on"
+part_of = "file"
+order = 3
+summary = "A risk of material misstatement an audit plans for, and the response to it."
+workflow = { id = "risk", when = "record.status == 'identified'" }
+
+[[field]]
+name = "file"
+label = "Engagement file"
+type = "reference"
+target = ["EngagementFile"]
+required = true
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+by = "workflow"
+
+[[field]]
+name = "area"
+label = "Area"
+type = "choice"
+choices = ["cash", "receivables", "inventory", "capital-assets", "payables", "debt", "equity", "revenue", "expenses",
+           "statements"]
+labels = { cash = "Cash", receivables = "Receivables", inventory = "Inventory", capital-assets = "Capital assets", payables = "Payables and accruals", debt = "Debt", equity = "Equity", revenue = "Revenue", expenses = "Expenses", statements = "The statements as a whole" }
+required = true
+
+[[field]]
+name = "assertions"
+label = "Assertions"
+type = "choice"
+list = true
+choices = ["existence", "occurrence", "completeness", "accuracy", "cut-off", "valuation", "rights", "presentation"]
+labels = { existence = "Existence", occurrence = "Occurrence", completeness = "Completeness", accuracy = "Accuracy", cut-off = "Cut-off", valuation = "Valuation and allocation", rights = "Rights and obligations", presentation = "Presentation and disclosure" }
+help = "What could be wrong: the assertions the risk touches"
+
+[[field]]
+name = "description"
+label = "The risk"
+type = "text"
+required = true
+max_length = 1000
+
+[[field]]
+name = "inherent"
+label = "Inherent risk"
+type = "choice"
+choices = ["low", "moderate", "high"]
+labels = { low = "Low", moderate = "Moderate", high = "High" }
+required = true
+
+[[field]]
+name = "significant"
+label = "A significant risk"
+type = "boolean"
+help = "One that needs special audit consideration: code makes a paper for its response"
+
+[[field]]
+name = "fraud"
+label = "A fraud risk"
+type = "boolean"
+
+[[field]]
+name = "presumed"
+label = "Presumed by the standard"
+type = "choice"
+choices = ["revenue", "override"]
+labels = { revenue = "Improper revenue recognition (CAS 240.26)", override = "Management override of controls (CAS 240.31)" }
+by = "workflow"
+
+[[field]]
+name = "response"
+label = "The response planned"
+type = "text"
+max_length = 2000
+help = "The procedures that answer it: their nature, timing and extent"
+
+[[field]]
+name = "procedures"
+label = "Procedures that answer it"
+type = "reference"
+target = ["AuditProcedure"]
+list = true
+help = "From the firm's approved library: the audit plan lists each against this risk, and code makes its paper"
+
+[[field]]
+name = "rebuttal"
+label = "Why the presumption is rebutted"
+type = "text"
+max_length = 2000
+
+[[field]]
+name = "identified_on"
+label = "Identified on"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["identified", "responded", "rebutted"]
+required = true
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[check]]
+when = "record.fraud == true"
+must = "record.significant == true"
+message = "a fraud risk is a significant risk (CAS 240.28)"
+
+[lifecycle]
+field = "status"
+initial = "identified"
+
+[[lifecycle.transition]]
+from = ["identified"]
+to = "responded"
+label = "Plan the response"
+asks = ["response", "procedures"]
+requires = ["response"]
+[[lifecycle.transition.check]]
+when = "record.significant == true"
+must = "record.procedures != null"
+message = "a significant risk is answered by procedures from the library (CAS 330.21), as well as the response planned"
+[[lifecycle.transition.check]]
+when = "record.procedures != null"
+code = "assurance.risk-procedures"
+
+[[lifecycle.transition]]
+from = ["identified"]
+to = "rebutted"
+label = "Rebut the presumption"
+asks = ["rebuttal"]
+requires = ["rebuttal"]
+[[lifecycle.transition.check]]
+must = "record.presumed == 'revenue'"
+message = "only the presumed risk of improper revenue recognition is rebutted (CAS 240.26), never management override"
+
+[[lifecycle.transition]]
+from = ["responded", "rebutted"]
+to = "identified"
+label = "Plan it again"
+asks = ["note"]
+requires = ["note"]

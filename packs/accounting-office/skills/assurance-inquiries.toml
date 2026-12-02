@@ -1,7 +1,7 @@
 id = "assurance-inquiries"
 title = "Word the questions for management about a review's flags"
 instructions = """
-A review's analytical procedures flagged accounts and ratios that changed from last year more than expected. For
+A review's or an audit's analytical procedures flagged accounts and ratios that changed from last year more than expected. For
 each one in the open step's for_asking (to_ask: its number, what it is about and how it moved), write one plain,
 polite question for management asking what explains it: what happened in the business, or how it was recorded. Ask
 about what it is about, in words; code puts this year's and last year's figures beside each question when it is sent.

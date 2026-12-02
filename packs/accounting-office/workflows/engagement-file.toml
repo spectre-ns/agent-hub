@@ -11,10 +11,25 @@ from the benchmark and share the manager chooses, and again from the final trial
 procedures and inquiries of management are put on the file with the lead sheets; once its work is done, code writes
 management's representation letter and sends it to the client to sign.
 
+An audit (CAS) also plans performance materiality and what is clearly trivial (code works both out), and code puts the
+two fraud risks the standard presumes on the file (Risk: improper revenue recognition, management override). Each
+risk is answered before the work starts, by procedures drawn from the firm's approved library, and the audit plan
+lists each against them; the file names its quality reviewer, a partner off the team, where the firm's policy says
+(every audit); and planning's letter goes to those charged with governance (CAS 260). With the year, code makes the
+lead sheets, the analytical procedures, the journal entries to test (CAS 240, by its criteria), a paper with a sample
+(CAS 530) for each procedure that selects one, and requests to confirm its bank and loan balances (Confirmation,
+CAS 505); an item tested that differs becomes a misstatement (Misstatement, CAS 450). Once its work is done:
+checklists for subsequent events (CAS 560) and going concern (CAS 570).
+
 The work done and reviewed, the file is completed: every review note cleared, and management's acknowledgement of
-the statements on file (the client approving them on the portal); for a review, management's representations signed
-and the conclusion chosen. Code then drafts the report from its standard's wording (a review's, in its conclusion's); the engagement partner signs it, and it goes to the client with the statements. Within 60 days a manager
-assembles and archives the file: it is final, and a paper added after that is a dated addendum.
+the statements on file (the client approving them on the portal); for a review or an audit, management's
+representations signed and the conclusion chosen; for an audit, each misstatement answered (and the total not
+corrected weighed against materiality), each confirmation replied to and going concern concluded. Code then drafts the
+report from its standard's wording (a review's, an audit's CAS 700, 705 or 706, in its conclusion's), writes to those
+charged with governance (CAS 260 and 265) and, where the firm's policy says, starts the engagement quality review,
+completed by a reviewer off the team before the report is dated. The engagement partner signs it, and it goes to the
+client with the statements. Within 60 days a manager assembles and archives the file: it is final, and a paper added
+after that is a dated addendum.
 """
 
 [trigger]
@@ -58,9 +73,12 @@ due = "2w"
 escalate_to = "partner"
 context = ["plan"]
 instructions = """The planning papers are on the file's page: each is prepared and reviewed on its own page (the
-assurance agent drafts the understanding memo; someone on the team reviews it). For a review, choose materiality's
-benchmark and its share on the file's page (code works out the amount). Once each is reviewed, move the file on to
-the work on its page."""
+assurance agent drafts the understanding memo, and for an audit the memo on internal control; someone on the team
+reviews it). For a review or an audit, choose materiality's benchmark and its share on the file's page (code works
+out the amount; for an audit, also performance materiality and what is clearly trivial). For an audit, answer each
+risk on the file on its page (the response planned and its procedures from the library, or why the presumption of
+revenue fraud is rebutted), adding any others the understanding found, and name the quality reviewer, a partner off
+the team. Once each is done, move the file on to the work on its page."""
 [[state.work.fields]]
 name = "plan_note"
 label = "What you planned"
@@ -76,6 +94,13 @@ to = "fieldwork"
 id = "materiality"
 title = "Work out materiality, and take the year if its trial balance is final"
 action = "assurance.materiality"
+
+[[edge.do]]
+id = "governance-planning"
+title = "Write to those charged with governance about the audit's scope and timing (an audit)"
+action = "assurance.governance"
+[edge.do.params]
+stage = "planning"
 
 [[state]]
 id = "fieldwork"
@@ -111,6 +136,11 @@ id = "representations"
 title = "Send management the representation letter to sign (a review or an audit)"
 action = "assurance.representations"
 
+[[edge.do]]
+id = "completion-papers"
+title = "Put the subsequent events and going concern checklists on the file (an audit)"
+action = "assurance.completion_papers"
+
 [[state]]
 id = "completion"
 label = "Completion"
@@ -128,9 +158,13 @@ due = "3w"
 escalate_to = "partner"
 instructions = """Clear every review note on the file, and see that management acknowledged the final statements
 (the client approved them on the portal, or their approval on paper is recorded on the statements' page). For a
-review, see that management signed the representation letter, and choose on the file's page the conclusion the work
-supports (a modified one says its basis). Then move the file on for its report on its page: the report is drafted
-from its standard's wording. If more work is needed, send it back to the work, saying what."""
+review or an audit, see that management signed the representation letter, and choose on the file's page the
+conclusion the work supports (a modified one says its basis). For an audit, see that management answered each
+misstatement and each confirmation was replied to, weigh the total not corrected against materiality, say what the
+work on going concern supports and any emphasis of matter or other matter for the report, and list the significant
+deficiencies in internal control. Then move the file on for its report on its page: the report is drafted from its
+standard's wording (and, for an audit, the quality reviewer reviews it and the letter to those charged with
+governance is sent). If more work is needed, send it back to the work, saying what."""
 [[state.work.fields]]
 name = "complete_note"
 label = "What you completed"
@@ -147,6 +181,18 @@ id = "draft-report"
 title = "Draft the report from its standard's wording"
 action = "assurance.report_draft"
 
+[[edge.do]]
+id = "governance-letter"
+title = "Write to those charged with governance about what the audit found (an audit)"
+action = "assurance.governance"
+[edge.do.params]
+stage = "completion"
+
+[[edge.do]]
+id = "quality-review"
+title = "Start the engagement quality review, where the firm's policy says"
+action = "assurance.quality_review"
+
 [[state]]
 id = "report"
 label = "Report"
@@ -162,7 +208,8 @@ when = "record.status == 'report'"
 moves = ["fieldwork"]
 due = "1w"
 instructions = """Read the file, the statements and the report drafted from its standard's wording. If you agree,
-sign the report on the file's page: it is dated today and goes to the client with the statements. If not, send the
+sign the report on the file's page (once the engagement quality reviewer, where the firm's policy names one, has
+completed and signed their review): it is dated today and goes to the client with the statements. If not, send the
 file back to the work, saying what."""
 [[state.work.fields]]
 name = "sign_note"

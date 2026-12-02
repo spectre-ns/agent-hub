@@ -3,7 +3,9 @@
 # all transactions recorded, related parties, subsequent events, fraud, claims, laws and regulations, going concern,
 # the answers to the firm's inquiries), sent to the client on the portal to sign. Part of its engagement file; signed,
 # the day goes on the file, and the report is not drafted without it. Not signed in two weeks, the office follows up
-# and records a signature given on paper.
+# and records a signature given on paper. An audit's (1.25, CAS 580 and 450) adds management's acknowledgement of its
+# responsibility for fraud prevention and detection, and that the effects of the misstatements not corrected are
+# immaterial, with them listed in the letter; the total is kept, and the file's report waits if it grows after.
 id = "RepresentationLetter"
 key = "RL"
 label = "Representation letter"
@@ -70,6 +72,14 @@ name = "letter_pdf"
 label = "The letter (PDF)"
 type = "attachment"
 by = "workflow"
+
+[[field]]
+name = "uncorrected"
+label = "Misstatements not corrected, as the letter lists them"
+type = "decimal"
+scale = 2
+by = "workflow"
+help = "An audit's letter: the total (CAS 450.14) management represented on when it was written"
 
 [[field]]
 name = "sent_on"

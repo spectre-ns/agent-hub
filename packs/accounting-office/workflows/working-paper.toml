@@ -7,9 +7,11 @@ One working paper on an engagement file, from preparing it to its review. A memo
 checklist or a procedure is a person's. A review's analytical procedures (code's figures and ratios) ask management
 about each flag: the agent words the questions (no figure in them), code adds the figures and sends them to the client
 on the portal, and the preparer records each answer and whether it explains the flag; one it does not gets a paper of
-further procedures when this one is sent for review. The paper names who prepares it and who reviews it (someone
-else); the preparer sends it for review on its page. The reviewer signs it reviewed, or raises review notes (on its page) and
-sends it back, and it is prepared again. Reopened, it is prepared and reviewed again.
+further procedures when this one is sent for review. An audit's paper with items tested (a sample, or the journal
+entries code picked out) records a misstatement for each that differs, and the sample's projection, when it is sent
+for review. The paper names who prepares it and who reviews it (someone else); the preparer sends it for review on
+its page. The reviewer signs it reviewed, or raises review notes (on its page) and sends it back, and it is prepared
+again. Reopened, it is prepared and reviewed again.
 """
 
 [trigger]
@@ -117,8 +119,10 @@ due = "1w"
 context = ["open"]
 instructions = """Prepare the paper on its page, as it says it is for: read and complete what the agent drafted,
 complete the checklist, or look at each figure flagged on the lead sheet. For a question asked of management, record
-their answer and whether it explains the flag (one that does not gets a paper of further procedures). Write your
-conclusion and send it for review on its page. Someone else on the team reviews it."""
+their answer and whether it explains the flag (one that does not gets a paper of further procedures). For items
+tested, check each against its support and say whether it agrees (one that differs says by how much, and why: it
+becomes a misstatement). Write your conclusion and send it for review on its page. Someone else on the team reviews
+it."""
 [[state.work.fields]]
 name = "prepare_note"
 label = "What you did"
@@ -134,6 +138,11 @@ to = "review"
 id = "further"
 title = "A paper of further procedures for each flag management's answer did not explain"
 action = "assurance.further"
+
+[[edge.do]]
+id = "misstatements"
+title = "A misstatement for each item tested that differs, and the sample's projection (an audit)"
+action = "assurance.misstatements"
 
 [[state]]
 id = "review"
