@@ -636,6 +636,16 @@ def test_a_reference_filter_finds_no_record_the_reader_may_not_read_by_any_name_
         sealed.save_filter(M(sealed, "dr-liam"), "Peek", "Brief", {"f.matter": ids["SEAL"]})
 
 
+def test_records_made_in_the_same_second_list_newest_first_every_time(sealed):
+    amara = M(sealed, "dr-amara")
+    ids = sealed.ids
+    for n in range(6):
+        sealed.create_record(amara, "Brief", {"title": f"Later {n}", "matter": {"reference": ids["OPEN"]}, "vault": {"reference": ids["VAULT"]}})
+    want = [f"Later {n}" for n in reversed(range(6))] + ["Open brief", "Sealed brief"]
+    assert titles(sealed, "dr-amara", {"f.vault": ids["VAULT"]}, "Brief")[0] == want
+    assert sealed.search_records(M(sealed, "dr-amara"), "Brief", limit=None)[0]["title"] == "Later 5"
+
+
 def test_the_list_page_says_no_more_of_a_withheld_record_than_of_one_nothing_has(sealed, server):
     ids = sealed.ids
     key = sealed.key_of(ids["SEAL"])

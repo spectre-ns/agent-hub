@@ -21,7 +21,7 @@ import urllib.request
 from typing import Protocol
 
 from .db import Database, utcnow
-from . import decimals
+from . import clock, decimals
 
 
 def subject_of(rec: dict, subject_types=frozenset()) -> str | None:
@@ -46,6 +46,13 @@ def subject_of(rec: dict, subject_types=frozenset()) -> str | None:
         if ref.split("/")[0] in subject_types:
             return ref
     return None
+
+
+def stamped() -> str:
+    """The instant a record row was written, to the microsecond (``updated_at``, which a list sorts on): two records
+    written in the same second still list newest first, where the record's own ``lastUpdated`` (to the second)
+    could not tell them apart."""
+    return clock.instant().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def new_id() -> str:
@@ -159,7 +166,7 @@ class LocalRecordStore:
                                 "key": rec["meta"].get("key"), "kn": kn, **({"workflow": workflow} if workflow else {}),
                                 **self._numbered(rtype, rec),
                                 "subject": self.subject_fn(rec), "data": rec, "version": 1,
-                                "updated_at": rec["meta"]["lastUpdated"], **self._indexed(rec)})
+                                "updated_at": stamped(), **self._indexed(rec)})
         return rec
 
     def pin(self, rtype: str, rid: str, workflow: str) -> None:
@@ -232,7 +239,7 @@ class LocalRecordStore:
                                              **({"key": key, "kn": int(key.rsplit("-", 1)[1])} if key else {}),
                                              **({"workflow": follows} if follows else {}),
                                              **self._numbered(rtype, rec),
-                                             "updated_at": rec["meta"]["lastUpdated"], **self._indexed(rec)})
+                                             "updated_at": stamped(), **self._indexed(rec)})
             return rec
 
     def search(self, rtype=None, *, subject=None, limit=200, text=None, field=None, since=None, until=None,
