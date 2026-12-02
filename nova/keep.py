@@ -1,0 +1,286 @@
+"""Keeping one answer from a chat: as a new record of a type that says it can be made from kept text, or as a comment on
+a record the person names.
+
+The click is the write. A person keeps an answer in their own name and under their own grants, through the same
+form and the same calls any record is made or commented on by; no agent is given a tool for it (``CHAT_EXTENSIONS`` in
+``nova/chat.py`` stays as it is) and an agent with internet access still writes nothing. What this module adds:
+
+* ``types``: the kinds of record this person may make from kept text (a type's ``[keep]``, ``nova/schema.py``).
+* ``answer``: the one agent message, read only through the person's own chat, with where it came from.
+* ``compose``: the title and the text a kept answer becomes, with a note on where it came from and, when the agent
+  read the web first, a warning.
+* ``seed``: the new-record form of such a type, started with that title and text (the person may change either
+  before they create it).
+* ``kept``: after the person's create, the track event ``chat.answer_kept`` (ids and counts, never the words) and a
+  ``kept`` part on the message, so the chat shows where it went.
+* ``keep_on``: the comment path: the answer, kept as a comment on a record the person reaches.
+
+Nothing here reads a record raw: a record is read through ``Hub.read_record`` (reach and redaction apply), a key is
+found through ``Hub.find_key``, and whether the person may make a record of a type is ``Hub.may_create``.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+
+from . import markup, schema, visibility, web_access
+from .hub import Denied, HubError, Invalid, NotFound
+from .store import utcnow
+
+MAX_SOURCES = 20
+MAX_COMMENT = 5000  # what a comment holds (``Live.comment``)
+TITLE_WORDS = 80    # a title made from a first line is cut here (a heading is not cut short of the field's own limit)
+HEADING_CUT = 200
+CHECK_WORDS = "It read pages on the web, so check what it says before you rely on it."
+
+_ADDRESS = re.compile(r"https?://[^\s<>()\[\]\"'`]+", re.I)
+_HEADING = re.compile(r"^#[ \t]+(.+?)[ \t]*#*[ \t]*$")
+_FENCE = re.compile(r"^\s*(```|~~~)")
+
+
+# ----------------------------------------------------------------------------------------------------------- types
+def types(hub, person: dict) -> list[dict]:
+    """The types a person may keep an answer as: those with a ``[keep]`` that this person may make a record of by hand
+    (they may write it, and it is not one only a workflow makes), as ``{"type", "label"}``, in the order the
+    practice's types come."""
+    if person.get("kind") != "person":
+        return []
+    out = []
+    for tid, rt in hub.record_types().items():
+        if rt.keep and not rt.abstract and hub.may_create(person, tid):
+            out.append({"type": tid, "label": rt.label})
+    return out
+
+
+# --------------------------------------------------------------------------------------------------------- answer
+def _load(hub, chat, person: dict, mid) -> tuple[dict, dict]:
+    """The chat message and its chat, for its person only: another person's chat is "no such conversation" (the chat's
+    own refusal), and what is not an agent's answer is not one to keep."""
+    msg = hub.db.chat_messages.get(mid) if isinstance(mid, str) and mid else None
+    if not msg:
+        raise NotFound("there is no such message")
+    c = chat.get(person, msg["chat"])  # NotFound unless it is the person's own chat
+    if msg.get("role") != "agent":
+        raise Invalid("only an agent's answer can be kept")
+    if msg.get("error"):
+        raise Invalid("that message is an error, not an answer: there is nothing to keep")
+    if not str(msg.get("body") or "").strip():
+        raise Invalid("that message has no words to keep")
+    return c, msg
+
+
+def _day(hub, at) -> str:
+    """The date of a message, as the practice reads it (its own time zone)."""
+    try:
+        when = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+        return when.astimezone(hub.engine.zone()).date().isoformat()
+    except Exception:  # noqa: BLE001 - a date is only for the note; never a reason to refuse
+        return str(at or "")[:10]
+
+
+def _earlier(hub, c: dict, msg: dict) -> list[dict]:
+    return hub.db.chat_messages.find({"chat": c["id"], "n": {"$lt": msg["n"]}}, sort=[("n", 1)])
+
+
+def _outside(rows: list[dict]) -> bool:
+    """Whether the agent read the web, or an outside tool, before this answer. These rows are Nova's own, made when
+    a tool was called (a model cannot write one), so a model cannot hide that it read outside content, nor claim
+    it did. A call that failed brought nothing in. See ``config_chat._outside_words``: the same question for a drafted
+    configuration change, which also counts the records a chat read; this one is only about words from outside."""
+    return any(m.get("role") == "tool" and web_access.is_internet_name(m.get("tool")) and not m.get("error")
+               for m in rows)
+
+
+def _fetched(rows: list[dict]) -> list[str]:
+    """The addresses this turn's ``web_fetch`` calls read (the turn is what followed the person's last message)."""
+    start = max((m["n"] for m in rows if m.get("role") == "person"), default=0)
+    out = []
+    for m in rows:
+        if m["n"] > start and m.get("role") == "tool" and m.get("tool") == "web_fetch" and not m.get("error"):
+            url = str((m.get("args") or {}).get("url") or "").strip()
+            if re.match(r"https?://", url, re.I):
+                out.append(url)
+    return out
+
+
+def _addresses(text: str) -> list[str]:
+    return [a.rstrip(".,;:!?") for a in _ADDRESS.findall(text or "")]
+
+
+def _used(hub, msg: dict) -> list[str]:
+    """What the answer's ``sources`` parts name: a record as ``[[Type/id]]``, anything else by its title."""
+    out = []
+    for p in msg.get("parts") or []:
+        if not isinstance(p, dict) or p.get("kind") != "sources":
+            continue
+        for it in p.get("items") or []:
+            if not isinstance(it, dict):
+                continue
+            base = str(it.get("ref") or "").partition("#")[0]
+            title = " ".join(str(it.get("title") or "").split())
+            if schema.REF_TEXT.fullmatch(base) and hub.record_type(base.split("/", 1)[0]):
+                out.append(f"[[{base}]]")
+            elif title:
+                out.append(title)
+    return out
+
+
+def answer(hub, chat, person: dict, mid) -> dict:
+    """The agent's answer ``mid`` as the person may keep it: ``{chat, message, agent, agent_name, date, text,
+    outside, sources}``. Only an agent's message with words and no error, in the person's own chat; anyone else's
+    chat is "there is no such conversation". ``sources``: what the answer's own source parts name, the addresses this
+    turn's ``web_fetch`` calls read and the addresses in its words, each once, at most ``MAX_SOURCES``."""
+    c, msg = _load(hub, chat, person, mid)
+    rows = _earlier(hub, c, msg)
+    text = str(msg["body"]).strip()
+    try:
+        name = hub.member(c["agent"])["name"]
+    except HubError:  # an agent removed since: the answer is still the person's to keep
+        name = c["agent"]
+    seen, sources = set(), []
+    for s in _used(hub, msg) + _fetched(rows) + _addresses(text):
+        if s.casefold() not in seen:
+            seen.add(s.casefold())
+            sources.append(s)
+    return {"chat": c["id"], "message": msg["id"], "agent": c["agent"], "agent_name": name,
+            "date": _day(hub, msg.get("at")), "text": text, "outside": _outside(rows),
+            "sources": sources[:MAX_SOURCES]}
+
+
+# --------------------------------------------------------------------------------------------------------- compose
+def compose(text: str, *, agent_name: str, date: str, outside: bool, sources) -> tuple[str, str]:
+    """``(title, body)`` for a kept answer. The title is the first ``# Heading`` line (taken out of the body), else the
+    first line without its marks, cut at 80 characters. The body starts with a quoted note, "Kept from a conversation
+    with <agent> on <date>." and, when the agent read the web, that it should be checked. A ``## Sources`` section
+    follows, only for sources the text does not already hold. Pure: the same words in, the same words out."""
+    lines = str(text or "").replace("\r\n", "\n").replace("\r", "\n").strip().split("\n")
+    title, at, fenced = "", None, False
+    for i, ln in enumerate(lines):
+        if _FENCE.match(ln):
+            fenced = not fenced
+        elif not fenced and (m := _HEADING.match(ln)):
+            title, at = " ".join(m.group(1).split())[:HEADING_CUT], i
+            break
+    if at is not None:
+        lines = lines[:at] + lines[at + 1:]
+    rest = "\n".join(lines).strip()
+    if not title:
+        title, fenced = "", False
+        for ln in rest.split("\n"):
+            if _FENCE.match(ln):
+                fenced = not fenced
+            elif not fenced and (title := markup.plain(ln, TITLE_WORDS)):
+                break
+        title = title or "Kept answer"
+    note = f"Kept from a conversation with {' '.join(str(agent_name).split())} on {date}."
+    if outside:
+        note += " " + CHECK_WORDS
+    body = f"> {note}\n\n{rest}" if rest else f"> {note}"
+    held = str(text or "").casefold()
+    missing = [s for s in dict.fromkeys(str(s) for s in sources or ()) if s and s.casefold() not in held]
+    if missing:
+        body += "\n\n## Sources\n\n" + "\n".join(f"- {s}" for s in missing)
+    return title, body
+
+
+def _comment_text(got: dict, person: dict) -> str:
+    """What the answer says as a comment: who said it and who kept it, the warning when it read the web, then its
+    words as they were."""
+    head = f"From {' '.join(got['agent_name'].split())}, kept by {' '.join(str(person.get('name') or person['id']).split())}."
+    if got["outside"]:
+        head += " " + CHECK_WORDS
+    return f"{head}\n\n{got['text']}"
+
+
+# ----------------------------------------------------------------------------------------------------------- seed
+def seed(hub, chat, person: dict, mid, rt, start: dict | None = None) -> dict:
+    """The new-record form of ``rt``, started from the answer ``mid``: its title, its text and, when the type names
+    one, the person keeping it. ``start`` is what the form holds already, kept (nothing but these fields is touched).
+    The person may change every word before they create it; nothing is made here."""
+    if not rt.keep:
+        raise Invalid(f"{rt.plural} are not made from a kept answer")
+    if not hub.may_create(person, rt.id):
+        raise Denied(f"{person.get('name') or person['id']} may not add {rt.plural.lower()}")
+    got = answer(hub, chat, person, mid)
+    title, body = compose(got["text"], agent_name=got["agent_name"], date=got["date"], outside=got["outside"],
+                          sources=got["sources"])
+    out = {"resourceType": rt.id, **(start or {})}
+    out = schema.put(out, rt.keep["title"], title)
+    out = schema.put(out, rt.keep["text"], body)
+    by = rt.keep.get("by")
+    f = next((x for x in rt.fields if x["path"] == by), None) if by else None
+    if f and visibility.may_field(hub, person, f, write=True):
+        out = schema.put(out, by, person["id"])
+    return out
+
+
+# ----------------------------------------------------------------------------------------------------------- kept
+def _tell(hub, person: dict, got: dict, ref: str, how: str, rtype: str) -> dict:
+    """The track event and the part on the message: ids and counts, never what was said."""
+    part = {"kind": "kept", "ref": ref, "how": how, "at": utcnow()}
+    hub.track.append(person, "chat.answer_kept", f"chat:{got['chat']}", data={
+        "chat": got["chat"], "message": got["message"], "agent": got["agent"], "person": person["id"], "ref": ref,
+        "how": how, "type": rtype, "outside": got["outside"], "sources": len(got["sources"]),
+        "chars": len(got["text"])})
+    hub.db.chat_messages.update({"_id": got["message"]}, {"$push": {"parts": part}})
+    return part
+
+
+def kept(hub, chat, person: dict, mid, ref: str, rtype: str) -> dict | None:
+    """After the person's own create of a record from a kept answer: say so on the track and on the message. The
+    message and the person are checked again (a form could carry any message id). Never fails the create: what cannot
+    be said (it was not an answer, not their chat) is left unsaid and None is returned."""
+    try:
+        got = answer(hub, chat, person, mid)
+        rt = hub.record_type(rtype)
+        if rt is None or not rt.keep or ref.partition("/")[0] != rtype:
+            return None
+    except Exception:  # noqa: BLE001 - the record is made; a note about it is never a reason to refuse it
+        return None
+    try:
+        return _tell(hub, person, got, ref, "new", rtype)
+    except Exception:  # noqa: BLE001 - as above; a lost transaction is the store's to run again
+        import traceback
+        traceback.print_exc()
+        return None
+
+
+# ----------------------------------------------------------------------------------------------------------- keep on
+def _target(hub, person: dict, to) -> str:
+    """The record the person names, by key or as ``Type/id``, as they may see it; one out of their reach is "not
+    there", as for any lookup."""
+    text = str(to or "").strip()
+    if not text:
+        raise Invalid("say which record: its key, or its address as Type/id")
+    found = hub.find_key(person, text)
+    ref = found["ref"] if found and found.get("ref") else None
+    if ref is None and schema.REF_TEXT.fullmatch(text):
+        ref = hub.resolve_ref(text)
+    if ref is None or not hub.record_type(ref.partition("/")[0]):
+        raise NotFound(f"there is no record {text}")
+    try:
+        hub.read_record(person, ref)
+    except (NotFound, Denied):
+        raise NotFound(f"there is no record {text}") from None
+    return ref
+
+
+def keep_on(hub, chat, person: dict, cid: str, mid, to) -> dict:
+    """Keep the answer ``mid`` of the chat ``cid`` as a comment, in the person's own name, on the record ``to`` names
+    (as they reach it). Returns the ``kept`` part. The words of the answer are not read for ``@`` names: they stay
+    plain words (``Live.comment`` with ``kept``), so what an agent wrote cannot call another agent in the person's
+    name. A comment holds 5000 characters and an answer is never cut: a longer one is refused, in words."""
+    from .live import live_of
+    got = answer(hub, chat, person, mid)
+    if got["chat"] != cid:
+        raise NotFound("there is no such message in this conversation")
+    ref = _target(hub, person, to)
+    text = _comment_text(got, person)
+    if len(text) > MAX_COMMENT:
+        more = " Or keep it as a new record, if the practice offers one." if types(hub, person) else ""
+        raise Invalid(f"That answer is {len(text):,} characters and a comment holds at most {MAX_COMMENT:,}; Nova "
+                      f"does not cut it. Ask the agent for a shorter write-up.{more}")
+    with hub.db:
+        live_of(hub).comment(person, ref, text, kept=True)
+        return _tell(hub, person, got, ref, "comment", ref.partition("/")[0])

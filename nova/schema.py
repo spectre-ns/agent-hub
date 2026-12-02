@@ -101,6 +101,10 @@ answer that becomes a record, an engine calling the API.
     followers = ["owner", "reviewer"]   # member fields: the people in them follow its records without asking
                                   #   (nova/following.py): a move, a comment or a change by someone else sends each
                                   #   one notice, counting repeats, naming the record by its key and never the values
+    [keep]                        # a person may keep a chat answer as a record of it (nova/keep.py): the click is
+    text = "body"                 #   the write, in their name; the markdown or text field the answer goes in,
+    title = "title"               #   the string field its first heading names, and (optional) the member field
+    by = "owner"                  #   that is the person keeping it
     layout = "page"               # "record" (the default) or "page": its formatted text is the page, read first, with
                                   #   the other fields and the controls in a bar above it, and edited in place
     alert = false                 # show active records of this type in a banner on the subject's page
@@ -494,6 +498,7 @@ class RecordType:
     consent: dict | None = None  # {"kind", "date", "source", "withdrawn": paths, "lasts": {kind: "2y" or ""}}
     contact: dict = field(default_factory=dict)  # {channel or "*": path}: where a message to a record of it goes
     followers: list[str] = field(default_factory=list)  # paths of the member fields whose people follow its records
+    keep: dict | None = None  # {"text", "title", "by": paths}: a person keeps a chat answer as one (_check_keep)
     booking: dict = field(default_factory=dict)  # a Booking type's [booking]: see _check_booking
     workflow: dict | None = None  # {"id", "when", "again", "from"}: the workflow a new record of it starts, about it
     #   (_check_workflow); with "from" ("<reference field>.<choice field>") "id" is the default, and each record
@@ -630,7 +635,7 @@ KEYS = {
          "field", "lifecycle", "summary", "signature", "abstract", "extends", "base", "title", "short_title", "screen", "parent",
          "part_of", "slug", "link", "key",
          "navigator", "layout", "standard", "consent", "booking", "workflow", "unique", "number", "reverses", "covers",
-         "period", "closing", "check", "contact", "followers", "adds", "members", "access"},
+         "period", "closing", "check", "contact", "followers", "keep", "adds", "members", "access"},
     "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "choices_from", "labels",
               "tones", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
@@ -653,6 +658,7 @@ KEYS = {
     "access": {"scope"},
     "period": {"closed_by", "date", "scope"},
     "closing": {"through", "states", "scope"},
+    "keep": {"text", "title", "by"},
     "booking": {"marked", "overbook", "overbook_label", "overbook_reason", "overbook_priority", "request",
                 "request_inputs"},
 }
@@ -1554,6 +1560,8 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
             t["check"], more = _check_checks(rt, t["check"], f"lifecycle.transition to {t['to']!r}: check",
                                              parts=True)
             problems += more
+    if doc.get("keep") is not None:  # after the checks: whether only a workflow makes it reads them
+        problems += _check_keep(rt, doc["keep"])
     std = doc.get("standard")
     if std is not None:
         problems += _check_standard(rt, std)
@@ -2294,6 +2302,43 @@ def _check_followers(rt: RecordType, names) -> list[str]:
             paths.append(f["path"])
     if not out:
         rt.followers = paths
+    return out
+
+
+def _check_keep(rt: RecordType, raw) -> list[str]:
+    """``[keep]``: a person may keep a chat answer as a record of the type (``nova/keep.py``). ``text`` names the
+    markdown or text field the answer goes in, ``title`` the string field its first heading goes in, and ``by`` (not
+    required) the member field that says who kept it. Each is a field of one value that anyone who may write the
+    record may write (not one only a workflow or a move gives), and the type is one a person makes by hand. Sets
+    ``rt.keep`` (their paths)."""
+    if not isinstance(raw, dict):
+        return ['keep: a table, as in [keep] text = "body", title = "title": the fields a kept answer fills in']
+    out = _unknown("keep", raw, "keep")
+    if out:
+        return out
+    if rt.abstract:
+        out.append(f"keep: {rt.label} is abstract, so nobody makes a record of it; give [keep] to a type under it")
+    elif made_only_by_workflow(rt):
+        out.append(f"keep: a person makes no {rt.label.lower()} by hand ({made_only_by_workflow(rt)}); only a workflow does")
+    paths = {}
+    for key, what, types, need in (("text", "a markdown or text field of one value", ("markdown", "text"), True),
+                                   ("title", "a string field of one value", ("string",), True),
+                                   ("by", "a member field of one value", ("member",), False)):
+        name = raw.get(key)
+        if name is None and not need:
+            continue
+        f, why = _one_field(rt, name, what, types, f"keep.{key}")
+        if f is None and name is None:
+            why = f'keep: say which field takes the {key}, as in {key} = "{"body" if key == "text" else key}"'
+        if why is None and written_by(rt, f) != "anyone":
+            why = (f"keep.{key}: {f['name']} is written by a {written_by(rt, f)}, not by whoever makes the "
+                   f"{rt.label.lower()}; name one a person may write")
+        if why:
+            out.append(why)
+        else:
+            paths[key] = f["path"]
+    if not out:
+        rt.keep = paths
     return out
 
 
