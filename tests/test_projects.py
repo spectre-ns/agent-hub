@@ -1133,6 +1133,7 @@ def test_the_record_form_refuses_a_move_that_keeps_a_component_release_or_parent
     for name in ("Component: Checkout", "Release: 2.0", "Parent: New checkout"):
         assert name in said(page)
     assert code == 422 and schema_ref(firm.read_record(lee, a)["project"]) == web_p
+    assert "<p>Can&#x27;t save this story</p>" in page and "has problems" not in page  # plainly, the reasons below it
     code, page = save(project=ops, component="", release="", parent="")  # cleared in the same save: it moves
     assert code == 303, page
     rec = firm.read_record(lee, a)
@@ -1708,3 +1709,25 @@ def test_the_dialog_for_an_edge_confirms_with_the_edges_own_name(firm):
     assert '<button class="primary">Start the sprint</button>' in page and "Done" not in page.split("<form", 1)[1]
     item_page = app.handle("GET", f"/records/{one}", headers, b"")[2].decode()
     assert ">Start the sprint…</a>" in item_page and ">Done…</a>" not in item_page
+
+
+def test_a_refused_release_says_cant_release_with_the_reason_below_and_not_the_signing_prompt(firm, web):
+    """Moving a release to released with an issue open, or by someone who is not a lead, is refused on a page headed
+    ``Can't release 3.0``: the reason is said once under it, not the tick-to-sign prompt, and the move's word and the
+    record's name are not said twice."""
+    lee, kim = firm.member("lee"), firm.member("kim")
+    proj = project(firm, lee, "WEB")
+    rel = f"Release/{firm.create_record(lee, 'Release', {'project': {'reference': proj}, 'name': '3.0'})['id']}"
+    issue(firm, lee, proj, "Open one", release={"reference": rel}, assignee="kim")
+    for who, why in (("lee", "every issue that names it is done or won't do first"),
+                     ("kim", "signing 'i release this version: nothing open is left in it' needs the")):
+        for form in ({"to": "released"}, {"to": "released", "_screen": "1", "_sign_ok": "1"}):
+            code, page = call(web, "POST", f"/records/{rel}/move", token(firm, who), form=form)
+            assert code == 403, (who, form, code)
+            assert [html.unescape(h) for h in re.findall(r"<h1>([^<]*)</h1>", page)] == ["Can't release 3.0"], who
+            assert "<title>Can&#x27;t release 3.0 \u00b7" in page, who
+            main = html.unescape(page.split("<main", 1)[1]).lower()
+            assert why in main and "tick that you have read" not in main and "passphrase" not in main
+            assert main.count(why.strip()) == 1  # said once
+            assert "Release Release" not in re.sub(r"<[^>]+>", " ", main).replace("  ", " ")
+    assert firm.read_record(lee, rel)["status"] == "unreleased"

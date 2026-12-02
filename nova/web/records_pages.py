@@ -126,12 +126,16 @@ class _Without:
 
 class RecordPages:
     @staticmethod
-    def refusal_html(error, lead: str = "") -> str:
+    def refusal_html(error, lead: str = "", doing: str = "") -> str:
         """A refusal in words, as every page that was refused shows it: its message (after ``lead``), then each of
         the reasons it carries (``HubError.problems``) that is not the message itself, as a list: what was wrong, not
-        only that something was. ``error``: the refusal, or its words."""
+        only that something was. ``error``: the refusal, or its words. ``doing``: for a record's form ("save",
+        "create"), the refusal that only says "the bug has problems" reads "Can't save this bug" instead."""
         msg = str(error)
-        probs = list(dict.fromkeys(str(p) for p in (getattr(error, "problems", None) or []) if str(p) not in ("", msg)))
+        probs_of = getattr(error, "problems", None)
+        if doing and probs_of and (m := re.fullmatch(r"the (.+) has problems", msg)):
+            msg = f"Can't {doing} this {m.group(1)}"
+        probs = list(dict.fromkeys(str(p) for p in (probs_of or []) if str(p) not in ("", msg)))
         return (f"<p>{e(lead)}{e(msg)}</p>"
                 + (f'<ul class="problems">{"".join(f"<li>{e(p)}</li>" for p in probs)}</ul>' if probs else ""))
 
@@ -1720,7 +1724,7 @@ class RecordPages:
             if (f["type"] == "reference" and not f["path"].endswith(".*") and isinstance(got, str)
                     and got.split("/", 1)[0] in self.hub.concrete(f["target"]) and not (kept or {}).get(f["path"])):
                 seed = schema.put({"resourceType": rtype, **(seed or {})}, f["path"], {"reference": got})
-        err = f'<div class="flash error" role="alert">{self.refusal_html(error)}</div>' if error else ""
+        err = f'<div class="flash error" role="alert">{self.refusal_html(error, doing="create")}</div>' if error else ""
         crumbs = [("/records", "Records"), (f"/records/{rtype}", rt.plural), (None, "Create")]
         skip, own, cancel, back = (), "", f"/records/{e(rtype)}", '<a class="btn subtle back" href="/start" data-modal>← Back</a>'
         if rt.part_of:  # a part is added to its owner: which one, first
@@ -2572,7 +2576,7 @@ class RecordPages:
         editing = tab == "details" and editable and bool(req["query"].get("edit"))
         typed = (kept or {}).get("_typed") if editing else None  # a refused edit: what was typed, not what is saved
         shown = typed or rec
-        refused = (f'<div class="flash error" role="alert">{self.refusal_html(error)}</div>'
+        refused = (f'<div class="flash error" role="alert">{self.refusal_html(error, doing="save")}</div>'
                    if editing and error else "")
         is_page = rt.layout == "page"
         edit_btn = (self.follow_button(me, ref) + f'<a class="btn secondary" href="{url}/export" data-modal>Export</a>'
@@ -3113,12 +3117,19 @@ class RecordPages:
             if no is None:
                 raise Invalid(f"{a_an(rt.label.lower())} does not move to {rt.state_label(to).lower()} from "
                               f"{rt.state_label(screen['state']).lower()}")
+            # refused: it reads "Can't release 3.0" (the move's one word and the record), then why, said once; a move
+            # of several words ("Send for review") keeps the record to the line below
+            said = str(problem) == no["why"]
+            lead = no["label"][:1].lower() + no["label"][1:]
+            heading = f"Can't {lead}" + (f" {hub.short_title(rec)}" if " " not in no["label"].strip() else "")
+            why = no["why"][:1].upper() + no["why"][1:]
             body = (f'<div data-modal-body>' + (f'<div class="flash error" role="alert">{self.refusal_html(problem)}'
-                                                 f'</div>' if problem else "")
-                    + f'<p>{e(hub.short_title(rec))} is {here}. You may not move it to '
-                    f'{self._state_loz(to, rt)}: {e(no["why"])}.</p><div class="filters"><a class="btn secondary" '
+                                                 f'</div>' if problem and not said else "")
+                    + f'<div class="flash error" role="alert"><p>{e(why)}{"" if why[-1:] in ".!?" else "."}</p></div>'
+                    f'<p>{e(hub.short_title(rec))} is {here}.</p>'
+                    f'<div class="filters"><a class="btn secondary" '
                     f'href="{e(back or url)}" data-modal-close>Back</a></div></div>')
-            return self.layout(req, no["label"], body, crumbs=crumbs + [(None, no["label"])])
+            return self.layout(req, heading, body, crumbs=crumbs + [(None, heading)])
         t = rt.transition(screen["state"], to)
         names = [a["name"] for a in m["asks"]]
         shown = rec
@@ -3226,6 +3237,10 @@ class RecordPages:
             q = urllib.parse.urlencode({"to": to, **({"_back": back} if back else {})})
             raise self._redirect(f"/records/{rtype}/{rid}/move?{q}")
         try:
+            if t:  # a move this member may not make is refused for that, before anything asked of them
+                no = next((x for x in hub.transition_screen(me, ref)["may_not"] if x["to"] == to), None)
+                if no:
+                    raise Denied(no["why"])
             values = {}
             if asked:
                 changes = self._from_form(rt, f, partial=True, before=rec, only=asked)

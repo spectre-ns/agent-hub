@@ -70,7 +70,10 @@ workflow does not have (an issue In review cannot move to a project on `projects
 A release is released by the project lead's signed move (the signature "I release this version: nothing open is left in
 it", held by `project-lead`, which also stamps who released it and when). It is refused while any issue that names it
 is not done or won't do (`linked.Issue.release`), in these words: "to move a release to released: every issue that
-names it is done or won't do first". A released release is locked; it can then be archived.
+names it is done or won't do first". A released release is locked; it can then be archived. A move the member may not
+make, or that is refused, is shown on a page headed "Can't release 3.0" with the reason below it, once (a person who is
+not a lead is told that first, never asked to tick to sign); a refused save of an edit form reads "Can't save this
+story", with each reason in a list under it.
 
 ## Work logs and the due sweep
 
