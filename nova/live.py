@@ -712,6 +712,7 @@ class Live:
     def _comment(self, member, ref, cid) -> dict:
         rtype = ref.split("/", 1)[0]
         self.hub.require(member, "reader", f"data_class:{self.hub.class_of(rtype)}", f"read {rtype} records")
+        self.hub.require_reach(member, ref)
         c = self.db.live_comments.get(cid)
         if not c or c["ref"] != ref:
             raise NotFound("there is no such comment")
@@ -733,6 +734,7 @@ class Live:
         if not rt:
             raise NotFound(f"there is no record type {rtype}")
         self.hub.require(member, "writer", f"data_class:{rt.data_class}", f"write {rtype} records")
+        self.hub.require_reach(member, ref)
         if self.editing(ref):
             raise Invalid("people are editing it now: restore a version once they are done")
         row = self.db.record_versions.get(f"{ref}@{int(version)}")

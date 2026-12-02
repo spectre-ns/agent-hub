@@ -47,6 +47,7 @@ class ActivityMixin:
         viewer who may read the message. A run whose workflow version cannot be read gives no moves."""
         rtype = ref.split("/", 1)[0]
         self.require(viewer, "reader", f"data_class:{self.class_of(rtype)}", f"read {rtype} records")
+        self.require_reach(viewer, ref)
         view = visibility.Viewer(self, viewer)
         runs = self.db.runs.find({"record": ref})
         if not runs:
@@ -178,7 +179,7 @@ class ActivityMixin:
         act, subject = str(cause.get("action") or ""), str(cause.get("subject") or "")
         if seen and not withheld and act.startswith("record.") and "/" in subject:
             out["ref"], out["change"] = subject, act.split(".", 1)[1].split(":", 1)[0]
-            out["readable"] = self._readable_type(viewer, subject.split("/", 1)[0])
+            out["readable"] = self._readable_type(viewer, subject.split("/", 1)[0], subject)
             if out["change"] == "transitioned":
                 out["to"] = (cause.get("data") or {}).get("to")
             m = self.db.members.get(str(cause.get("actor") or "")) if out["readable"] else None
@@ -187,7 +188,7 @@ class ActivityMixin:
             if m and m.get("kind") in ("person", "agent", "service"):
                 out["by"] = cause["actor"]
             elif "/" in rec and rec != subject and not view.run_withheld(other) \
-                    and self._readable_type(viewer, rec.split("/", 1)[0]):
+                    and self._readable_type(viewer, rec.split("/", 1)[0], rec):
                 out["via"] = rec  # changed by an automation of the work on another record
         return out
 
@@ -291,7 +292,7 @@ class ActivityMixin:
             if key in seen:
                 continue
             seen.add(key)
-            readable = bool(ref) and "/" in ref and self._readable_type(viewer, ref.split("/", 1)[0])
+            readable = bool(ref) and "/" in ref and self._readable_type(viewer, ref.split("/", 1)[0], ref)
             found.append({"ref": ref, "run": (row or {}).get("id"), "readable": readable,
                           "status": (row or {}).get("status")})
         return found
@@ -321,9 +322,10 @@ class ActivityMixin:
                 continue
         return False
 
-    def _readable_type(self, viewer, rtype: str) -> bool:
+    def _readable_type(self, viewer, rtype: str, ref: str | None = None) -> bool:
+        """Whether the viewer may be told of a record of this type and, of the record ``ref``, reach it."""
         try:
-            return bool(self.may_read(viewer, rtype))
+            return bool(self.may_read(viewer, rtype)) and not (ref and self.reach(viewer).keeps_from(ref))
         except Exception:  # noqa: BLE001 - a type no longer installed is not one they may read
             return False
 

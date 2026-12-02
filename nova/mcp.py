@@ -824,7 +824,7 @@ def _run(hub, sid, member, what, target, a, seq, how) -> dict:
         about = None
         if a.get("about"):  # the record they are about, as the hub keeps it (a ref may name a type above its own)
             about = hub.resolve_ref(a["about"])
-            if not about:
+            if not about or hub.reach(member).keeps_from(about):  # one out of their reach is answered as one not there
                 raise NotFound(f"there is no {a['about']}")
         recs = hub.search_records(member, target, limit=None if a.get("state") else limit,
                                   text=(a.get("text") or None), subject=about)
@@ -838,6 +838,8 @@ def _run(hub, sid, member, what, target, a, seq, how) -> dict:
         rt = hub.record_type(target)
         hub.require(member, "reader", f"data_class:{rt.data_class}", f"read {target} records")
         ref = hub.resolve_ref(f"{target}/{a['id']}")  # a type takes in those under it: the record's own type
+        if ref:
+            hub.require_reach(member, ref)  # out of their reach is refused as opening the record is
         rec = hub.redact(member, hub.records.read(*ref.split("/", 1))) if ref else None
         if not rec:
             raise NotFound(f"there is no {target}/{a['id']}")
@@ -853,6 +855,7 @@ def _run(hub, sid, member, what, target, a, seq, how) -> dict:
         rt = hub.record_type(target)
         ref = f"{target}/{a['id']}"
         hub.require(member, "reader", f"data_class:{rt.data_class}", f"read {target} records")
+        hub.require_reach(member, ref)
         before = hub.records.read(target, a["id"])
         if not before:
             raise NotFound(f"there is no {ref}")
@@ -957,7 +960,7 @@ def read_resource(hub, sid: str, member: dict, uri: str) -> dict:
                               "text": json.dumps(record_schema(hub, rt), indent=1, default=decimals.jsonable)}]}
     lc = rt.lifecycle or {}
     rec = hub.redact(member, hub.records.read(tid, rid))
-    if not rec or not lc.get("in_use"):
+    if not rec or not hub.reachable([rec]) or not lc.get("in_use"):  # out of their reach: not found, as a key is
         raise RpcError(-32002, "Resource not found", {"uri": uri})
     hub.note_view(member, f"{tid}/{rid}", how=f"mcp {sid}/resource")
     if schema.first(rec, lc["path"]) != lc["in_use"]:  # being revised: the version in force is the one to follow

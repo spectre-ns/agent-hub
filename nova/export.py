@@ -231,7 +231,7 @@ def _fhir_instant(at: str) -> str:
 
 
 # ================================================================================================ words
-def _item_words(hub, member, f, item) -> str:
+def _item_words(hub, member, f, item, reach=None) -> str:
     """A value as plain words for a cell: a record by its title (when the member may read it), a member by name."""
     if item in (None, "", [], {}):
         return ""
@@ -240,7 +240,7 @@ def _item_words(hub, member, f, item) -> str:
     if isinstance(item, decimals.Decimal):
         return decimals.words(item, f and f.get("unit")) + (f" {f['unit']}" if f and f.get("unit") else "")
     if isinstance(item, list):
-        return "; ".join(w for w in (_item_words(hub, member, f, x) for x in item) if w)
+        return "; ".join(w for w in (_item_words(hub, member, f, x, reach) for x in item) if w)
     if f and f["type"] == "member" and isinstance(item, str):
         mid = item.removeprefix("member:")
         try:
@@ -254,7 +254,7 @@ def _item_words(hub, member, f, item) -> str:
         return f"{words} (role)" if kind == "role" else words
     ref = schema.ref_of(item)
     if ref and (not isinstance(item, dict) or set(item) <= {"reference", "display", "type"}):
-        return ref_words(hub, member, ref)
+        return ref_words(hub, member, ref, reach)
     if isinstance(item, bool):
         return "yes" if item else "no"
     if isinstance(item, dict):
@@ -262,7 +262,7 @@ def _item_words(hub, member, f, item) -> str:
     return str(item)
 
 
-def ref_words(hub, member, ref: str) -> str:
+def ref_words(hub, member, ref: str, reach=None) -> str:
     t, _, rid = ref.partition("/")
     if t in hub.member_types():
         try:
@@ -272,13 +272,13 @@ def ref_words(hub, member, ref: str) -> str:
     rt = hub.record_type_for_reading(t)
     if rt is None or not hub.may_read(member, t):
         return ref
-    rec = hub.records.read(t, rid)
+    rec = None if (reach or hub.reach(member)).keeps_from(ref) else hub.records.read(t, rid)  # out of reach: only its ref
     return f"{hub.title(rec)} ({ref})" if rec else ref
 
 
-def value_words(hub, member, f, rec) -> str:
+def value_words(hub, member, f, rec, reach=None) -> str:
     vals = [v for v in schema.get(rec, schema.locate(rec, f["path"], f.get("with"))) if v not in (None, "", [], {})]
-    return "; ".join(w for w in (_item_words(hub, member, f, v) for v in vals) if w)
+    return "; ".join(w for w in (_item_words(hub, member, f, v, reach) for v in vals) if w)
 
 
 def record_rows(hub, member, rt, rec) -> list[tuple[str, str]]:
@@ -292,6 +292,7 @@ def record_rows(hub, member, rt, rec) -> list[tuple[str, str]]:
                   and not (lc and f["path"] == lc["path"])
                   and not (f["type"] == "list" and any(g["path"] == f["path"] + ".*" for g in rt.fields))]
     fields = visibility.shown(hub, member, rt, fields)
+    reach = hub.reach(member)
     rows = []
     gone = visibility.withheld(rec)
     if gone:  # never silently incomplete
@@ -301,7 +302,7 @@ def record_rows(hub, member, rt, rec) -> list[tuple[str, str]]:
     if lc:
         rows.append(("Status", str(schema.first(rec, lc["path"]) or "")))
     for f in fields:
-        w = value_words(hub, member, f, rec)
+        w = value_words(hub, member, f, rec, reach)
         if w:
             rows.append((f["label"], w))
     meta = rec.get("meta") or {}
@@ -314,6 +315,7 @@ def list_table(hub, member, rt, recs) -> tuple[list[str], list[list]]:
     """The list's columns (its title, status and the fields the list shows), then id and dates: header and rows."""
     lc = rt.lifecycle
     cols = visibility.shown(hub, member, rt, schema.list_columns(rt))
+    reach = hub.reach(member)  # once for the whole list: a reference to a record out of reach shows its ref only
     kinds = any(r.get("resourceType", rt.id) != rt.id for r in recs)  # a family's list says each one's own type
     header = ([rt.label] + (["Type"] if kinds else []) + (["Status"] if lc else []) + [f["label"] for f in cols]
               + ["id", "Date", "Last updated", "Version"])
@@ -325,7 +327,7 @@ def list_table(hub, member, rt, recs) -> tuple[list[str], list[list]]:
         for f in cols:
             v = schema.first(r, f["path"]) if f["type"] in ("number", "decimal") and "*" not in f["path"] else None
             row.append(v if isinstance(v, (int, float, decimals.Decimal)) and not isinstance(v, bool)
-                       else value_words(hub, member, f, r))
+                       else value_words(hub, member, f, r, reach))
         row += [r.get("id", ""), schema.record_date(rt, r), meta.get("lastUpdated", ""), meta.get("versionId", "")]
         rows.append(row)
     return header, rows
@@ -546,9 +548,7 @@ def record(hub, member, ref: str, fmt: str) -> Export:
         raise NotFound(f"there is no {ref}")
     _check_format(fmt, offered(hub, rtype, "record"), f"{a_label(rt)}")
     hub.require(member, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
-    rec = hub.redact(member, hub.records.read(rtype, rid))  # without the fields they may not read
-    if not rec:
-        raise NotFound(f"there is no {ref}")
+    rec = hub.read_record(member, ref)  # without the fields they may not read; refused when out of their reach
     base = f"{rtype}-{rid}"
     if fmt == "fhir":
         body = json.dumps(fhir_resource(hub, rt, rec), indent=1, ensure_ascii=False, default=decimals.jsonable).encode()
@@ -576,13 +576,11 @@ def trace(hub, member, ref: str, graph: str, way: str) -> Export:
     if rt is None or rtype in hub.member_types():
         raise NotFound(f"there is no {ref}")
     hub.require(member, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
-    rec = hub.redact(member, hub.records.read(rtype, rid))
-    if not rec:
-        raise NotFound(f"there is no {ref}")
+    hub.read_record(member, ref)  # refused when it is out of their reach, as opening it is
     group = next((g for g in rt.graph_groups if any(graph in (f["path"], f["name"]) for f in g["fields"])), None)
     if group is None or way not in ("down", "up"):
         raise NotFound(f"{a_label(rt)} has no graph {graph!r} to trace {way}")
-    got = hub.reach(member, ref, group["rels"], way, limit=TRACE_ROWS)
+    got = hub.graph_reach(member, ref, group["rels"], way, limit=TRACE_ROWS)
     label = {f["rel"]: f["label"] for f in group["fields"]}
     header = ["level", "record", "title", "status", "reached from", "by", "with"]
     rows, refs = [], []
@@ -620,6 +618,8 @@ def records_list(hub, member, rtype: str, fmt: str, *, text: str | None = None, 
         hub.require(member, "policy_owner", "practice:main", f"export every {rt.label.lower()} record (a bulk export)")
     hub.require(member, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
     recs = hub.search_records(member, rtype, limit=None if every else limit, text=None if every else (text or None))
+    # a bulk export says how many it left out for want of reach (a list's own page says nothing of them)
+    left = (hub.db.records.count({"type": {"$in": hub.family(rtype)}}) - hub.count_records(member, rtype)) if every else 0
     refs = [f"{r.get('resourceType') or rtype}/{r['id']}" for r in recs]
     stamp = utcnow()[:10]
     if fmt == "ndjson":
@@ -637,9 +637,9 @@ def records_list(hub, member, rtype: str, fmt: str, *, text: str | None = None, 
             body = print_html(rt.plural, [("h1", what), ("note", f"{len(recs)} records. {_stamp(hub, member)}"),
                                           ("table", header, rows)]).encode()
     _log(hub, member, refs, fmt, what=f"records:{rtype}",
-         data={"type": rtype, "bulk": every, **({"search": text} if text and not every else {}), "left_out": 0})
+         data={"type": rtype, "bulk": every, **({"search": text} if text and not every else {}), "left_out": left})
     return Export(body, fmt, safe_filename(f"{rtype}-{'all' if every else 'list'}-{stamp}", FORMATS[fmt][2]),
-                  len(recs), 0)
+                  len(recs), left)
 
 
 def gather(hub, member, ref: str) -> tuple[list[dict], int]:
@@ -650,9 +650,7 @@ def gather(hub, member, ref: str) -> tuple[list[dict], int]:
     if rtype not in hub.subject_types():
         raise Invalid(f"{rtype} is not what the practice's work is about; export one record instead")
     hub.require(member, "reader", f"data_class:{hub.class_of(rtype)}", f"read {rtype} records")
-    subject = hub.redact(member, hub.records.read(rtype, rid))
-    if not subject:
-        raise NotFound(f"there is no {ref}")
+    subject = hub.read_record(member, ref)  # refused when out of their reach, as opening it is
     members = hub.member_types()
     got: dict[str, dict] = {ref: subject}
     hidden: set[str] = set()
@@ -673,7 +671,11 @@ def gather(hub, member, ref: str) -> tuple[list[dict], int]:
             return False
         rec = rec or hub.records.read(*r.split("/", 1))
         if rec:
-            got[r] = hub.redact(member, rec)
+            shown = hub.redact(member, rec)
+            if not hub.reachable([shown]):  # out of their reach under scopes: left out, and counted with the rest
+                hidden.add(r)
+                return False
+            got[r] = shown
             return True
         return False
     for rec in hub.records.search(subject=ref, limit=None):
@@ -766,7 +768,9 @@ def everything(hub, member, fmt: str = "ndjson") -> tuple[dict[str, bytes], dict
             if n:
                 left_out.append({"type": t, "count": n})
             continue
-        recs = hub.redact_all(member, hub.records.search(t, limit=None))
+        recs = hub.redact_all(member, hub.records.search(t, limit=None, **hub._reach_arg(member, [t])))
+        if n > len(recs):  # what is outside the scopes they are in: said by how many, never which
+            left_out.append({"type": t, "count": n - len(recs), "reason": "outside what you may reach"})
         if not recs:
             continue
         if fmt == "csv":

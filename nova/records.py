@@ -288,8 +288,10 @@ class LocalRecordStore:
             return rec
 
     def search(self, rtype=None, *, subject=None, limit=200, text=None, field=None, since=None, until=None,
-               offset=0, visible=None, plain=None, match=None, order=None):
-        """``visible`` (with ``plain``): the reader may not read some fields' data classes. Each word must then be
+               offset=0, visible=None, plain=None, match=None, order=None, reach=None):
+        """``reach``: a database condition (``Reach.filter``) every record must meet, ANDed into the query itself, so
+        a record out of the reader's reach is never read and offsets, limits and counts leave it out.
+        ``visible`` (with ``plain``): the reader may not read some fields' data classes. Each word must then be
         in a part of the record they may read: one with a data class in ``visible``, or a record of a type in
         ``plain`` (whose fields have no classes of their own). A hidden field's value never matches. ``offset``:
         skip that many (a page further on), counted in the database. ``match``: a database condition (an aggregation
@@ -321,6 +323,8 @@ class LocalRecordStore:
             flt[f"data.{field}"] = rng
         if match is not None:
             flt["$expr"] = match
+        if reach:
+            flt = {"$and": [flt, reach]} if flt else dict(reach)
         if order is not None:
             stages = [{"$match": flt}, {"$set": {"_k": order["_k"]}}, {"$set": {"_n": {"$cond": [{"$eq": ["$_k", None]}, 1, 0]}}},
                       {"$sort": {"_n": 1, "_k": order["dir"], "updated_at": -1, "_id": 1}}]
@@ -331,6 +335,19 @@ class LocalRecordStore:
             return [r["data"] for r in self.db.records.aggregate(stages + [{"$project": {"data": 1}}])]
         return [r["data"] for r in self.db.records.find(flt, sort=[("updated_at", -1)], limit=limit,
                                                          skip=offset or 0, fields=["data"])]
+
+
+    def count(self, rtype=None, *, subject=None, reach=None) -> int:
+        """How many records the same query as :meth:`search` finds (a type or several, a subject, ``reach``), counted
+        in the database, so a count beside a list is the list's own."""
+        flt: dict = {}
+        if rtype:
+            flt["type"] = rtype if isinstance(rtype, str) else rtype[0] if len(rtype) == 1 else {"$in": list(rtype)}
+        if subject:
+            flt["subject"] = subject
+        if reach:
+            flt = {"$and": [flt, reach]} if flt else dict(reach)
+        return self.db.records.count(flt)
 
 
 class MedplumRecordStore:
@@ -393,7 +410,7 @@ class MedplumRecordStore:
         return self._call("PUT", f"{rtype}/{urllib.parse.quote(rid)}", {**rec, "resourceType": rtype, "id": rid})
 
     def search(self, rtype=None, *, subject=None, limit=200, text=None, field=None, since=None, until=None,
-               offset=0, **_):
+               offset=0, reach=None, **_):
         """FHIR search; the text and time filters are applied here, over pages of results, so none is cut short.
         Several types (a type and those under it) are searched one by one, newest first together."""
         if rtype is not None and not isinstance(rtype, str):

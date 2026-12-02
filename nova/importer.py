@@ -594,6 +594,7 @@ def run(hub, member: dict, spec, data: bytes, *, name: str = "", dry_run: bool =
         report["records"] = len(groups)
         n = hub.db.next_seq("imports")
         cells = _Cells(hub, member)
+        reach = hub.reach(member)  # a row matches only what the importer reaches under scopes
         for nos, grp in groups:
             where = _rows_words(nos)
             prov = {"import": n, "row": nos[0] if len(nos) == 1 else f"{nos[0]}-{nos[-1]}"}
@@ -606,6 +607,8 @@ def run(hub, member: dict, spec, data: bytes, *, name: str = "", dry_run: bool =
                         report["created"].append(f"{made.get('resourceType') or m.rt.id}/{made['id']}")
                         continue
                     ref = f"{there.get('resourceType') or m.rt.id}/{there['id']}"
+                    if reach.keeps_from(ref):  # not theirs to see, so not theirs to match: refused as the write is
+                        hub.require_reach(member, ref)
                     if m.on_match == "refuse":
                         raise Invalid(f"there is a {m.rt.label.lower()} with that "
                                       f"{' and '.join(m.rt.field(k)['label'] if k != 'id' else 'id' for k in m.match)}"

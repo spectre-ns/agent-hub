@@ -258,7 +258,7 @@ def _read_rows(coll, flt: dict, limit: int) -> list[dict]:
         return list(coll.c.find(flt, limit=limit, session=coll.store.session()))
 
 
-def _versions(hub, kin: list[str], bounds: list[str], about: list[str] | None):
+def _versions(hub, kin: list[str], bounds: list[str], about: list[str] | None, member=None):
     """Each record's versions that matter, ``{id: [row, ...]}`` oldest first: the latest before the window (one) and
     those written in it; with ``about``, every version of each record that ever named it, up to the window's end.
     Raises ValueError, in words, past the limits."""
@@ -271,7 +271,7 @@ def _versions(hub, kin: list[str], bounds: list[str], about: list[str] | None):
         rows = _read_rows(vs, {"type": t, "id": {"$in": ids}, "at": {"$lt": bounds[-1]}}, MAX_CHANGES + 1) \
             if ids else []
     else:
-        count = hub.db.records.count({"type": t})
+        count = hub.count_records(member, kin)  # of those they reach: what a message says is never more
         if count > MAX_RECORDS:
             raise ValueError(f"a history chart reads at most {MAX_RECORDS:,} records, and there are {count:,} of "
                              f"these")
@@ -328,7 +328,7 @@ def history_numbers(hub, member, w: dict, ctx: dict | None = None) -> tuple[dict
     kin = hub.family(rt.id)
     about = (ctx or {}).get("about")
     try:
-        found = _versions(hub, kin, bounds, about)
+        found = _versions(hub, kin, bounds, about, member)
     except ValueError as exc:
         return empty(str(exc)), []
     about_set = set(about or [])
@@ -364,6 +364,10 @@ def history_numbers(hub, member, w: dict, ctx: dict | None = None) -> tuple[dict
                 steps.append((r["at"], stood if f"{r['type']}/{rid}" in kept else None))
                 continue
             seen = hub.redact(member, data)
+            if (visibility.withheld(seen) or {}).get("scope"):  # out of their reach: counted nowhere, said nowhere
+                stood = None
+                steps.append((r["at"], None))
+                continue
             if visibility.withheld(seen) and visibility.withheld(seen).get("whole"):
                 withheld.add(rid)
                 stood = None

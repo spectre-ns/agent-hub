@@ -8,10 +8,9 @@ right:
 * a function that reads a record raw (``records.read``, ``records.search``, ``db.records``) and does not itself go
   through ``redact``, ``kept_from``/``keeps_from``, ``Hub.reach`` or the hub's reading calls (``read_record``,
   ``search_records``) is on the allow-list below, with the reason it is right: it is the engine's own step, it makes
-  a decision and shows no content, or the caller has already asked. An entry marked "G2" is a read site the reads
-  builder owns (lists, views, pages, export): it is here until that change lands, and it may then go.
+  a decision and shows no content, or the caller has already asked.
 
-An entry that no longer matches code fails too (except a "G2" one), so the list stays the list of what is left."""
+An entry that no longer matches code fails too, so the list stays the list of what is left."""
 import ast
 from pathlib import Path
 
@@ -19,13 +18,14 @@ ROOT = Path(__file__).resolve().parent.parent / "nova"
 
 # What makes a function safe to read raw: it hands nothing to a member without one of these.
 GUARDS = {"redact", "redact_all", "kept_from", "keeps_from", "reach", "kept_by_reach", "search_records",
-          "read_record", "_seen", "_require_reach"}  # _seen: chat's reading for both the person and the agent (redact for each)
+          "read_record", "_seen", "_require_reach", "require_reach", "reachable", "within_reach", "_reach_arg",
+          "reach_filter", "reach_of"}  # _seen: chat's reading for both the person and the agent (redact for each)
 
 # Modules where every raw read is the module's own business, and why.
 MODULES = {
     "nova/reach.py": "reach itself: it reads the scope records and the rows it filters by",
     "nova/hub.py": "the hub's choke points (read_record, search_records, redact, kept_from) and its own checks: "
-                   "G1 and G2 own the read sites in it (linked, tree, children, parts)",
+                   "its read sites (linked, tree, children, parts, find_key) ask reach or redact in the same change",
     "nova/records.py": "the record store itself: what every reader is built on",
     "nova/restrictions.py": "a subject's directives are read here, as the hub itself",
     "nova/catalog.py": "checks of a proposed type against the records it would change, for a policy owner's proposal",
@@ -42,7 +42,7 @@ MODULES = {
                       "message is asked of message_restricted (reach and directive)",
 }
 
-# (module, function) -> why that raw read is right. "G2": the reads builder's, to be fixed in its change.
+# (module, function) -> why that raw read is right.
 FUNCTIONS = {
     ("nova/mentions.py", "_send"): "the mentioned member was checked for reach by resolve/check before this; the "
                                    "title is of a record they reach",
@@ -52,31 +52,23 @@ FUNCTIONS = {
                                          "member's own, no content",
     ("nova/web/server.py", "page_access"): "the privacy officer's access report: an auditor's page, under the "
                                            "admin prefixes (the plan leaves it unchanged)",
-    # G2: lists, views, pages, export, import: the reads builder's
-    ("nova/export.py", "ref_words"): "G2",
-    ("nova/importer.py", "_existing"): "G2",
-    ("nova/views.py", "ref_words"): "G2",
-    ("nova/views.py", "_mark_current"): "G2",
-    ("nova/views.py", "value"): "G2",
-    ("nova/views_history.py", "_versions"): "G2",
-    ("nova/views_query.py", "records_numbers"): "G2",
-    ("nova/views_query.py", "__init__"): "G2",
-    ("nova/web/calendar_pages.py", "booked_confirmation"): "G2",
-    ("nova/web/calendar_pages.py", "_run_bookings"): "G2",
-    ("nova/web/journey_pages.py", "_journey_html"): "G2",
-    ("nova/web/live_pages.py", "api_record_title"): "G2",
-    ("nova/web/live_pages.py", "live_parts"): "G2",
-    ("nova/web/records_pages.py", "record_link"): "G2",
-    ("nova/web/records_pages.py", "_ref_options"): "G2",
-    ("nova/web/records_pages.py", "_with_scope"): "G2",
-    ("nova/web/records_pages.py", "_input"): "G2",
-    ("nova/web/records_pages.py", "record_banner"): "G2",
-    ("nova/web/records_pages.py", "_link_choices"): "G2",
-    ("nova/web/records_pages.py", "_move_page"): "G2",
-    ("nova/web/records_pages.py", "_record_moves"): "G2",
-    ("nova/web/records_pages.py", "resolve"): "G2",
-    ("nova/web/records_pages.py", "shown"): "G2",
-    ("nova/web/records_pages.py", "walk"): "G2",
+    ("nova/importer.py", "_existing"): "the row's match, which run() then asks of the importer's reach (keeps_from, "
+                                       "refused as the write is) before anything is said of it or done with it",
+    ("nova/views.py", "_mark_current"): "only for the sign-off rows signature_rows listed, which it made from records "
+                                        "redacted for the reader and left out when out of reach",
+    ("nova/views_query.py", "records_numbers"): "the aggregation is built by Pipeline, whose first match and each "
+                                                "followed reference carry the reader's reach condition",
+    ("nova/web/calendar_pages.py", "_run_bookings"): "only the refs of what a run booked and whether they hold a "
+                                                    "time; booked_confirmation asks reach before it says any",
+    ("nova/web/journey_pages.py", "_journey_html"): "reads the version of the record the page was opened on, after "
+                                                    "the route's read_record (and the journey's own require_reach)",
+    ("nova/web/live_pages.py", "api_record_title"): "compares the title with what is typed and writes through "
+                                                    "update_record, which refuses a record out of the writer's reach; "
+                                                    "nothing read is shown",
+    ("nova/web/records_pages.py", "_move_page"): "the record was opened by read_record above; the raw copy is what its "
+                                                 "signature covers (never shown)",
+    ("nova/web/records_pages.py", "_record_moves"): "a card of a list or board already reached (search_records); the "
+                                                   "raw copy is what the moves are worked out from, never shown",
 }
 
 
@@ -149,7 +141,7 @@ def test_a_function_that_reads_a_record_raw_goes_through_redact_or_reach_or_says
                 found.append(f"{rel}:{lines[0]} {fn.name}")
     assert found == [], ("a raw record read with no redact or reach: use redact/kept_from, or add it to FUNCTIONS "
                          "with the reason it is right:\n" + "\n".join(found))
-    stale = [k for k, why in FUNCTIONS.items() if k not in seen and why != "G2"]
+    stale = [k for k, why in FUNCTIONS.items() if k not in seen]
     assert stale == [], f"allow-listed, and no longer a raw read without a guard: {stale}"
 
 
@@ -159,4 +151,4 @@ def test_every_allow_listed_module_exists_and_says_why():
         assert len(why) > 20, f"{rel}: say why its raw reads are right"
     for key, why in FUNCTIONS.items():
         assert (ROOT.parent / key[0]).exists(), key
-        assert why == "G2" or len(why) > 20, f"{key}: say why it is right"
+        assert len(why) > 20, f"{key}: say why it is right"

@@ -1009,14 +1009,16 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 out[rt.key] = rt.label
         return out
 
-    def find_key(self, member: dict | None, text: str) -> dict | None:
+    def find_key(self, member: dict | None, text: str, *, reach=None) -> dict | None:
         """What a key names, for a member who may see it: ``{"key", "ref"}`` for a record (T1-12, in any case, with
         or without spaces around it; the key a record had before it was converted into another type, or moved to
         another scope that keys it otherwise, finds the record it became), ``{"key", "ref", "number"}`` for a record by its own number (``[number]``: INV-2026-0012),
         ``{"key", "item"}`` for work on no record by the practice's code and its number (HFM-40). None: the text names
-        nothing, or the member may not see what it names (told no more than that nothing has it). ``member`` None: the
-        hub's own lookup, unchecked."""
+        nothing, or the member may not see what it names (told no more than that nothing has it: a record out of their
+        reach under scopes is answered exactly as a key nothing has). ``member`` None: the hub's own lookup, unchecked.
+        ``reach``: the member's reach, when the caller looks up several."""
         m = KEY_TEXT.fullmatch(text or "")
+        reach = reach if reach is not None or member is None else self.reach(member)
         if m:
             asked = key = f"{m.group(1).upper()}-{int(m.group(2))}"
             seen = set()
@@ -1024,7 +1026,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 seen.add(key)
                 row = self.db.records.find_one({"key": key}, fields=["_id"])
                 if row:
-                    if not self._may_find(member, row["_id"].split("/", 1)[0]):
+                    if not self._may_find(member, row["_id"].split("/", 1)[0], ref=row["_id"], reach=reach):
                         return None
                     return {"key": key, "ref": row["_id"], **({"was": asked} if key != asked else {})}
                 ev = self.db.events.find_one({"action": {"$in": ["record.converted", "record.rekeyed"]},
@@ -1040,9 +1042,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 rt = self.record_type_for_reading(rtype)
                 # a scoped type's number names one record only within its scope: its key finds it, not that
                 if rt is not None and rt.number and not rt.number.get("scope") \
-                        and self._may_find(member, rtype, rt.field(rt.number["field"])):
+                        and self._may_find(member, rtype, rt.field(rt.number["field"]), ref=row["_id"], reach=reach):
                     return {"key": row.get("key") or row["number"], "ref": row["_id"], "number": row["number"]}
-            got = self._find_identifier(member, number)
+            got = self._find_identifier(member, number, reach=reach)
             if got:
                 return got
         if not m or m.group(1).upper() != self.practice_code():
@@ -1055,7 +1057,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             return None
         return {"key": asked, "item": item["id"]}
 
-    def _find_identifier(self, member: dict | None, text: str) -> dict | None:
+    def _find_identifier(self, member: dict | None, text: str, *, reach=None) -> dict | None:
         """``{"key", "ref", "identifier"}`` for the record a field marked ``identifier`` names (a document's number,
         SOP-014, in any case): of several (a number used again once its document was withdrawn), the one changed last
         that the member may find. None: no such record they may find."""
@@ -1069,7 +1071,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         for row in rows:
             for t, f in fields:
                 v = schema.first(row.get("data") or {}, f["path"])
-                if t == row.get("type") and v in said and self._may_find(member, t, f):
+                if t == row.get("type") and v in said and self._may_find(member, t, f, ref=row["_id"], reach=reach):
                     return {"key": row.get("key") or v, "ref": row["_id"], "identifier": v}
         return None
 
@@ -1084,15 +1086,18 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             return []
         start = re.escape(said)
         types = self.record_types()
+        reach = self.reach(member) if member is not None else None
         keyed = sorted(t for t in types if self._may_find(member, t))
         numbered = sorted(t for t, rt in types.items() if rt.number and not rt.number.get("scope")
                           and self._may_find(member, t, rt.field(rt.number["field"])))
         named = [(t, f) for t, rt in types.items() for f in rt.fields
                  if f.get("identifier") and "*" not in f["path"] and self._may_find(member, t, f)]
         names: set[str] = set()
+        frag = reach.filter(None) if reach is not None else None  # only the names of records they may reach
 
         def shortest(flt: dict, field: str) -> None:  # the first ``limit`` by length, then as written
             n = f"${field}"
+            flt = {"$and": [flt, frag]} if frag else flt
             names.update(r["n"] for r in self.db.records.aggregate([
                 {"$match": flt},
                 {"$project": {"n": n, "len": {"$cond": [{"$eq": [{"$type": n}, "string"]}, {"$strLenCP": n}, 999]}}},
@@ -1105,7 +1110,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             shortest({"type": t, f"data.{f['path']}": {"$regex": "^" + start, "$options": "i"}}, f"data.{f['path']}")
         out, refs = [], set()
         for name in sorted(names, key=lambda n: (len(n), n.upper(), n)):
-            got = self.find_key(member, name)
+            got = self.find_key(member, name, reach=reach)
             if got and got.get("ref") and got["ref"] not in refs:
                 refs.add(got["ref"])
                 out.append({"name": name, "key": got["key"], "ref": got["ref"]})
@@ -1123,12 +1128,16 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         out += [v for f in rt.fields if f.get("identifier") for v in schema.get(rec, f["path"])]
         return [str(v).strip() for v in out if isinstance(v, str) and v.strip()]
 
-    def _may_find(self, member: dict | None, rtype: str, field: dict | None = None) -> bool:
+    def _may_find(self, member: dict | None, rtype: str, field: dict | None = None, *, ref: str | None = None,
+                  reach=None) -> bool:
         """Whether a member may be told which record a key or a number names: they read records of its type (and the
-        field the number is in, when that has a class of its own)."""
+        field the number is in, when that has a class of its own) and, of the record ``ref`` a lookup found, it is in
+        their reach under scopes (without ``ref``: of the type's records at large, as a name's start asks)."""
         if member is None:
             return True
         if not self.can(member, "reader", f"data_class:{self.class_of(rtype)}"):
+            return False
+        if ref is not None and (reach if reach is not None else self.reach(member)).keeps_from(ref):
             return False
         return not (field or {}).get("data_class") or self.can(member, "reader", f"data_class:{field['data_class']}")
 
@@ -3411,14 +3420,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         return [visibility.redact(self, member, r, reach=reach) for r in recs]
 
     # ------------------------------------------------------------------ access scoped to a record's members (reach.py)
-    def reach(self, member: dict | None, ref: str | None = None, rels=None, way: str = "down",
-              limit: int | None = None):
+    def reach(self, member: dict | None):
         """What the member may reach under scopes (``[members]`` and ``[access]``), for one request or call: build it
         where it is used and let it go; nothing is kept between requests, so a member removed from a scope loses it
-        on their next one. (With ``ref`` and ``rels`` it is a graph's walk from a record: ``graph_reach``, which this
-        name has always been.)"""
-        if ref is not None:
-            return self.graph_reach(member, ref, rels, way, limit)
+        on their next one."""
         return reachmod.Reach(self, member)
 
     def kept_from(self, member: dict | None, ref: str | None, reaching: bool = False) -> bool:
@@ -3475,6 +3480,11 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if listed and not hasattr(self.records, "reindex"):
             raise Invalid("a list is filtered and sorted in Nova's own record store, and this practice keeps its "
                           "records elsewhere")
+        # reach: what the member may reach under scopes, in the query itself, so the rows, the offsets and every count
+        # beside them leave out what is out of reach (a store that cannot be filtered keeps no scoped types)
+        frag = self.reach_filter(member, kin)
+        if frag:
+            listed["reach"] = frag
         if not text:
             recs = self.redact_all(member, self.records.search(kin, subject=subject, limit=limit, field=field,
                                                                since=since, until=until, offset=offset, **listed))
@@ -3489,6 +3499,72 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         from .records import search_text, words_of
         words = words_of(text)
         return [r for r in recs if not visibility.withheld(r) or all(w in search_text(r) for w in words)]
+
+    def reach_filter(self, member: dict | None, types=None) -> dict | None:
+        """The database condition that leaves out of a query on ``records`` what the member may not reach under
+        scopes (``Reach.filter``), or None: no limit (the hub's own automation, no member, no scoped type, a store
+        that is not Nova's own). AND it into every query a member's list, count, search or export is made of."""
+        if member is None or not hasattr(self.records, "reindex"):
+            return None
+        frag = self.reach(member).filter(list(types) if types else None)
+        return self._indexed_form(frag, types) if frag and types else frag
+
+    @staticmethod
+    def _indexed_form(frag: dict, types) -> dict:
+        """``frag`` (``Reach.filter``) for a query on ``types`` as the database reads it by the index on ``(scope,
+        updated_at)``: the branch that lets through the types that are not scoped can never hold when every type asked
+        for is, and an ``$or`` that has it makes the planner read the index on type and filter, which for a member
+        of a few scopes is a walk down every record of the type. Left as it is for any other form."""
+        try:
+            ors = frag["$or"]
+            limited = set(ors[0]["type"]["$nin"])
+        except (KeyError, IndexError, TypeError):
+            return frag
+        if not set(types) <= limited:
+            return frag
+        rest = ors[1:]
+        if len(rest) == 1:
+            return rest[0]
+        nulls = [b for b in rest if b == {"scope": None}]
+        ins = [b for b in rest if isinstance(b.get("scope"), dict) and set(b["scope"]) == {"$in"}]
+        if len(nulls) == 1 and len(ins) == 1 and len(rest) == 2:  # a record under no scope is open: null is in the set
+            return {"scope": {"$in": [None, *ins[0]["scope"]["$in"]]}}
+        return {"$or": rest}
+
+    def count_records(self, member: dict | None, rtype=None, *, subject: str | None = None) -> int:
+        """How many records :meth:`search_records` would list for the member (a type and those under it, or every
+        type), counted in the database with the same reach condition, so a count never differs from its list."""
+        kin = self.family(rtype) if isinstance(rtype, str) else list(rtype) if rtype else None
+        if not hasattr(self.records, "count"):
+            return len(self.records.search(kin, subject=subject, limit=None))
+        return self.records.count(kin, subject=subject, reach=self.reach_filter(member, kin))
+
+    def _reach_arg(self, member: dict | None, types) -> dict:
+        """``{"reach": <condition>}`` for a call to the store's search, or nothing: what a member's own listing adds."""
+        frag = self.reach_filter(member, types)
+        return {"reach": frag} if frag else {}
+
+    def require_reach(self, member: dict | None, ref: str) -> None:
+        """Refuse, as opening the record is refused, when ``ref`` is out of the member's reach under scopes: for what
+        reads a record's versions, comments or live text without reading the record (``read_record`` is the one
+        that says why, and writes ``access.denied``). Nothing for the hub's own automation or a record they reach."""
+        if member is not None and self.reach(member).keeps_from(ref):
+            self.read_record(member, ref)  # raises the refusal
+            raise Denied(f"{member.get('name', 'they')} may not open {ref}")  # (read_record always raises here)
+
+    def within_reach(self, member: dict | None, recs) -> list[dict]:
+        """``recs`` (unredacted, as the store gives them) without those out of the member's reach under scopes: for a
+        caller that looked a record up as no one in particular (``member`` None: all of them, unchecked)."""
+        if member is None:
+            return list(recs)
+        reach = self.reach(member)
+        return [r for r in recs if not reach.keeps_from(r)]
+
+    def reachable(self, recs) -> list[dict]:
+        """``recs`` (records redacted for a member) without those that are out of the member's reach, which
+        ``redact`` leaves as a stub: a list of what links to, sits under or is part of a record says nothing of
+        them."""
+        return [r for r in recs if not ((visibility.withheld(r) or {}).get("scope"))]
 
     def _readable_only(self, member: dict, recs: list[dict]) -> list[dict]:
         seen: dict[str, bool] = {}
@@ -3608,6 +3684,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         (:meth:`answers_off_premises`)."""
         rtype, _, rid = ref.partition("/")
         self.require(member, "reader", f"data_class:{self.class_of(rtype)}", f"read {rtype} records")
+        self.require_reach(member, ref)  # before the file is looked up: out of reach is refused as the record is
         if self.answers_off_premises(member):
             self.track.append(member, "access.denied", ref, data={
                 "relation": "reader", "what": "read a file: its model is off the premises, and a file stays here"})
@@ -3637,7 +3714,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         rtype, _, rid = ref.partition("/")
         dc = self.class_or_none(rtype)
         if not rid or dc is None or not self.can(member, "reader", f"data_class:{dc}") \
-                or self.answers_off_premises(member):
+                or self.answers_off_premises(member) or self.reach(member).keeps_from(ref):
             return False
         cur = self.records.read(rtype, rid)
         if cur is None:
@@ -3757,6 +3834,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def record_history(self, member: dict, ref: str) -> list[dict]:
         rtype, rid = ref.split("/", 1)
         self.require(member, "reader", f"data_class:{self.class_of(rtype)}", f"read {rtype} records")
+        self.require_reach(member, ref)
         self.note_view(member, ref, how="history")
         rows = self.db.record_versions.find({"type": rtype, "id": rid}, sort=[("version", DESC)])
         return [{**{k: v for k, v in r.items() if k not in ("_id", "refs")}, "data": self.redact(member, r["data"])}
@@ -3940,12 +4018,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         return [(self.record_type(t).label.lower() if self.record_type(t) else t) for t in types]
 
     def linked(self, member: dict, ref: str) -> list[dict]:
-        """Records that point at this one, that the member may read: (rel, ref)."""
-        out = []
+        """Records that point at this one, that the member may read and reach: (rel, ref). One out of their reach
+        under scopes is not among them, nor counted."""
+        out, reach = [], self.reach(member)
         for r in self.db.links.find({"to_ref": ref}, sort=[("from_ref", ASC), ("rel", ASC)]):
             t = r["from_ref"].split("/")[0]
             rt = self.record_type(t)
-            if rt and self.can(member, "reader", f"data_class:{rt.data_class}"):
+            if rt and self.can(member, "reader", f"data_class:{rt.data_class}") and not reach.keeps_from(r["from_ref"]):
                 out.append({"rel": r["rel"], "ref": r["from_ref"]})
         return out
 
@@ -4045,7 +4124,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             seen.add(up)
             rec = self.records.read(*up.split("/", 1))
             if rec and self.may_read(member, rec["resourceType"]):
-                out.append(self.redact(member, rec))
+                shown = self.redact(member, rec)
+                if not self.reachable([shown]):  # above one they may not reach: the way up ends there
+                    break
+                out.append(shown)
             elif rec is None or not self.may_read(member, up.split("/", 1)[0]):
                 break
         return list(reversed(out)) if self.may_read(member, t) else []
@@ -4065,7 +4147,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             rel = krt.field(krt.parent)["rel"] or krt.parent
             kids += [self.records.read(*r["from_ref"].split("/", 1)) for r in self.db.links.find(
                 {"to_ref": ref, "rel": rel, "from_ref": {"$regex": f"^{re.escape(kt)}/"}})]
-        return sorted((self.redact(member, k) for k in kids if k), key=lambda r: self.title(r).casefold())
+        return sorted(self.reachable(self.redact(member, k) for k in kids if k), key=lambda r: self.title(r).casefold())
 
     # ------------------------------------------------------------------ parts and links
     def part_types(self, rtype: str) -> list[schema.RecordType]:
@@ -4112,7 +4194,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                                "from_ref": {"$regex": f"^{re.escape(rt.id)}/"}})
                 continue
             recs = self._part_records(ref, rt, exact=True)
-            shown = self.redact_all(member, recs)
+            shown = self.reachable(self.redact_all(member, recs))
             for r in shown:
                 if not visibility.withheld(r) or not visibility.withheld(r).get("whole"):
                     self.note_view(member, f"{rt.id}/{r['id']}", how=f"part of {ref}")
@@ -4127,7 +4209,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if not rt or not self.may_read(member, rtype):
             return []
         recs = [r for t in self.tree_types(rtype) if self.may_read(member, t)
-                for r in self.redact_all(member, self.records.search(t, limit=None)) if where is None or where(r)]
+                for r in self.redact_all(member, self.records.search(t, limit=None, **self._reach_arg(member, [t])))
+                if where is None or where(r)]
         ids = {f"{r['resourceType']}/{r['id']}" for r in recs}
         under: dict = {}
         for r in recs:
@@ -4498,6 +4581,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         hidden: set = set()
         more = False
         seen_ok: dict[str, dict | None] = {}  # each record read and judged once
+        apart: set = set()  # those out of the member's reach under scopes: left out, and not counted as hidden
 
         def kin(t: str) -> bool:  # a graph is between records of one type (or types of one family)
             return t == family or self.is_a(t, family) or self.is_a(family, t)
@@ -4509,6 +4593,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             got = self.records.read_many(readable) if readable else {}
             for r in todo:
                 rec = self.redact(member, got.get(r)) if r in got else None
+                if (visibility.withheld(rec) or {}).get("scope"):
+                    apart.add(r)
                 seen_ok[r] = None if not rec or (visibility.withheld(rec) or {}).get("whole") else rec
 
         def walk(cur: str, depth: int, path: frozenset) -> None:
@@ -4525,7 +4611,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             for x in links:
                 rec = seen_ok[x[far]]
                 if rec is None:
-                    hidden.add(x[far])
+                    if x[far] not in apart:
+                        hidden.add(x[far])
                     continue
                 kids.append((self.title(rec).lower(), x[far], rec, x["rel"]))
             for _, r, rec, rel in sorted(kids, key=lambda k: (k[0], k[1], k[3])):

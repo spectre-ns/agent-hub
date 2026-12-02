@@ -188,7 +188,7 @@ class LivePages:
         if why is None:
             out["edit"] = (f'<a class="btn primary" href="{url}?edit=1#edit" data-live-edit accesskey="e" '
                            f'aria-keyshortcuts="Alt+E">Edit</a>')
-            titles = sorted({hub.title(r) for r in hub.records.search(rt.id, limit=300)})
+            titles = sorted({hub.title(r) for r in hub.records.search(rt.id, limit=300, **hub._reach_arg(me, [rt.id]))})
             out["after"] = ('<datalist id="live-titles">' + "".join(f'<option value="{e(t)}">' for t in titles)
                             + "</datalist>")
         out["side"], bottom = self._comments_panel(me, rt, rec, ref)
@@ -447,7 +447,8 @@ class LivePages:
             t = rec.get("resourceType") or ""
             ref = f"{t}/{rec.get('id')}"
             rrt = hub.record_type(t)
-            if ref in seen or rrt is None or (t in kin and not target) or not hub.may_read(me, t):
+            if ref in seen or rrt is None or (t in kin and not target) or not hub.may_read(me, t) \
+                    or not hub.reachable([rec]):
                 return
             seen.add(ref)
             shown.append(rec)
