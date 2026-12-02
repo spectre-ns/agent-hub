@@ -1759,7 +1759,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         def choices(rtype):
             if rtype not in records:
                 rt = hub.record_type(rtype)
-                records[rtype] = (rt, hub.records.search(rtype, limit=1) if rt and self._may_read(me, rtype) else [])
+                records[rtype] = (rt, hub.search_records(me, rtype, limit=1) if rt and self._may_read(me, rtype) else [])
             return records[rtype]
 
         if q.get("workflow"):  # one workflow's start form (the dialog loads it; without the script it is a page)
@@ -1794,7 +1794,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             want = q.get("record", "") or (kept or {}).get("_record", "")
             on = hub.engine.start_on(wf)
             fixed = (q.get("record") or (kept or {}).get("_fixed")) and want.split("/", 1)[0] in on \
-                and self._may_read(me, want.split("/", 1)[0]) and hub.records.read(*want.split("/", 1))
+                and self._may_read(me, want.split("/", 1)[0]) and not hub.kept_from(me, want) \
+                and hub.records.read(*want.split("/", 1))
             if fixed:  # opened from the record itself: it is what the work is about, shown, not asked
                 about = want
                 pick = (f'<input type="hidden" name="_record" value="{e(want)}"><input type="hidden" name="_fixed" '
@@ -2791,7 +2792,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             rtype, rid = run["record"].split("/", 1)
             rt = hub.record_type(rtype)
             try:
-                r = hub.records.read(rtype, rid)
+                r = hub.redact(me, hub.records.read(rtype, rid))
             except HubError:
                 r = None
             field = ((rt.lifecycle or {}).get("field") if rt else None)
@@ -3402,7 +3403,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         text = rt.label
         if self._may_read(me, rtype):
             try:
-                rec = self.hub.records.read(rtype, rid)
+                rec = self.hub.redact(me, self.hub.records.read(rtype, rid))
             except HubError:
                 rec = None
             if rec:
@@ -4914,7 +4915,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         line nor its body, both of which may quote the file."""
         if not self.hub.message_restricted(me, r):
             return None
-        return f'<span class="muted">{e(self.hub.message_kept_note(r))}.</span>'
+        return f'<span class="muted">{e(self.hub.message_kept_note(r, me))}.</span>'
 
     OUTBOX_STATUS = {"queued": "Waiting for the connector", "sending": "Being sent", "sent": "Sent",
                      "failed": "Failed", "delivered": "Delivered by hand",
@@ -4936,7 +4937,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if "/" in to and self.hub.record_type(to.split("/", 1)[0]) is not None \
                 and self.hub.may_read(me, to.split("/", 1)[0]):
             own = self.hub.resolve_ref(to)
-            rec = self.hub.records.read(*own.split("/", 1)) if own else None
+            rec = self.hub.redact(me, self.hub.records.read(*own.split("/", 1))) if own else None
             if rec is not None:
                 return self._family_link(own, rec)
         return e(to)

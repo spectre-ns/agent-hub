@@ -1320,7 +1320,7 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
         rows.sort(key=lambda r: schema.record_date(rt, r), reverse=True)
         return rows, note
     if w["source"] == "items":
-        from .visibility import Viewer
+        from .visibility import Viewer, kept_by_reach
         statuses = w["status"] or ["open", "claimed"]
         rows, viewer, hidden = [], Viewer(hub, member), 0
         # work, not what someone was told about it (a reassignment, an escalation): a notice is listed only by a
@@ -1331,6 +1331,8 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
                                    limit=1000, fields=["id"]):
             it = hub.engine.item(r["id"])
             run = hub.engine.run(it["run_id"])
+            if kept_by_reach(hub, member, run.get("record")):
+                continue  # out of reach: not listed, not counted, whoever it is addressed to
             if w["workflow"] and run["workflow_id"] != w["workflow"]:
                 continue
             if w["role"] and it["role"] != w["role"]:
@@ -1343,7 +1345,7 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
                 wf = viewer.workflow_of_run(run["id"])
                 ok = bool(wf) and (viewer.step_visible(wf, it["step_id"])[0] if it.get("step_id") else True)
             if ok and not (it["kind"] == "notice" and it.get("assignee") == member.get("id")) \
-                    and hub.restrictions.withholds_from(member, run.get("record")):
+                    and hub.kept_from(member, run.get("record")):
                 ok = False
             if not ok:
                 hidden += 1

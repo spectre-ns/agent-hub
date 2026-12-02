@@ -194,6 +194,12 @@ def _chain_docs(pack, tid: str) -> list[tuple[str, dict]]:
     return out
 
 
+def _scoped_doc(chain) -> bool:
+    """Whether a type (its source and its parents') says ``[members]`` or ``[access]``: its records fall under a
+    scope, which a person on the portal is no member of."""
+    return any(doc.get("members") is not None or doc.get("access") is not None for _, doc in chain)
+
+
 def _workflow(pack, wid: str):
     """The pack's workflow ``wid``, parsed; None when there is none; a list of problems when it does not parse."""
     from .workflows import DefinitionError, parse
@@ -512,6 +518,9 @@ def checklist_problems(w: str, c, pack, up: list[str]) -> list[str]:
     chain = _chain_docs(pack, tid) if isinstance(tid, str) else []
     if not chain:
         return out + [f"{w}.type: there is no record type {tid!r}"]
+    if _scoped_doc(chain):
+        return out + [f"{w}.type: a {tid} falls under a scope ([members] or [access]): a person on the portal is no "
+                      f"member of one, so a checklist is never about it"]
     fields = {f.get("name"): f for _, doc in reversed(chain) for f in doc.get("field") or [] if isinstance(f, dict)}
     if not any(f.get("type") == "reference" and f.get("rel") == "subject"
                and set(up) & set([f["target"]] if isinstance(f.get("target"), str) else f.get("target") or [])
@@ -562,6 +571,9 @@ def upload_problems(w: str, u, pack, up: list[str], roles: set[str], mid) -> lis
     if not chain:
         out.append(f"{w}.type: there is no record type {tid!r}")
         return out
+    if _scoped_doc(chain):
+        out.append(f"{w}.type: a {tid} falls under a scope ([members] or [access]): a person on the portal is no "
+                   f"member of one, so an upload is never filed as one")
     fields = {f.get("name"): f for _, doc in reversed(chain) for f in doc.get("field") or [] if isinstance(f, dict)}
     if chain[0][1].get("abstract"):
         out.append(f"{w}.type: {tid} is abstract: name a type under it")
@@ -732,6 +744,9 @@ def about_problems(w: str, ab, pack, up: list[str], names: dict, given: set) -> 
     chain = _chain_docs(pack, tid) if isinstance(tid, str) else []
     if not chain:
         out.append(f"{w}.about.type: there is no record type {tid!r}")
+    elif _scoped_doc(chain):
+        out.append(f"{w}.about.type: a {tid} falls under a scope ([members] or [access]): a person on the portal is "
+                   f"no member of one, so a kind is never about it")
     elif not any(f.get("rel") == "subject" and set(up) & set([f["target"]] if isinstance(f.get("target"), str)
                                                               else f.get("target") or [])
                  for _, doc in chain for f in doc.get("field") or [] if isinstance(f, dict)):

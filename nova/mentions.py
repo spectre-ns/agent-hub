@@ -77,10 +77,11 @@ class Mentions:
         """Whether ``member`` may read ``ref`` here: its class, and no directive of its subject's keeping it from them
         (a thread's quotes and words are copies of the record)."""
         return (self.hub.can(member, "reader", f"data_class:{self._class(ref)}")
-                and not self.hub.restrictions.withholds_from(member, ref, reaching=True))
+                and not self.hub.kept_from(member, ref, reaching=True))
 
     def candidates(self, member: dict, ref: str, q: str = "") -> list[dict]:
-        """Whom ``member`` may mention on ``ref``: active people and agents, each with whether they may read it."""
+        """Whom ``member`` may mention on ``ref``: active people and agents, each with whether they may read it. A
+        member out of reach of ``ref`` (not in the scope it is under) is not offered at all."""
         self.hub.require(member, "reader", f"data_class:{self._class(ref)}", "read this record")
         q = (q or "").casefold()
         out = []
@@ -89,6 +90,8 @@ class Mentions:
                 continue
             if q and q not in m["id"].casefold() and q not in m["name"].casefold():
                 continue
+            if visibility.kept_by_reach(self.hub, m, ref):
+                continue  # out of the scope the record is in: not offered, and not said to be kept out
             ok = self.may_see(m, ref)
             out.append({"id": m["id"], "name": m["name"], "kind": m["kind"], "title": m.get("title") or "",
                         "may_read": ok, "why": "" if ok else f"{m['name']} may not read this"})
@@ -235,7 +238,13 @@ the file in ``field`` it is about, when it is about a file rather than the field
         if row["member"] != member["id"]:
             raise Denied("this mention is for someone else")
         ref = row["ref"]
-        if self.hub.restrictions.withholds_from(member, ref, reaching=True):  # a directive made since is respected
+        if visibility.kept_by_reach(self.hub, member, ref):  # removed from the scope since: no longer theirs to read
+            self.hub.track.append(member, "access.denied", ref, data={
+                "relation": "reader", "what": "read where they were mentioned, out of their reach"})
+            raise Denied(f"{member.get('name') or member['id']} is not a member of this "
+                         f"{visibility.scope_word(self.hub, member, ref) or 'scope'}, so may not read where they "
+                         f"were mentioned")
+        if self.hub.kept_from(member, ref, reaching=True):  # a directive made since is respected
             self.hub.track.append(member, "access.denied", ref, data={
                 "relation": "reader", "what": f"read where they were mentioned, withheld at the "
                                               f"{self.hub.subject_word()}'s request"})

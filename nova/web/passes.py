@@ -274,7 +274,7 @@ class PassPages:
             if rt is None or not self._may_read(me, rtype):
                 rows.append('<li class="muted">A record you may not read</li>')
                 continue
-            rec = hub.records.read(*ref.split("/", 1))
+            rec = hub.redact(me, hub.records.read(*ref.split("/", 1)))
             if not rec:
                 continue
             state = rt.state_label(schema.first(rec, rt.lifecycle["path"])) if rt.lifecycle else ""

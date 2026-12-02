@@ -111,22 +111,53 @@ def from_files(hub, member: dict | None, rt) -> list[dict]:
     return got if got and hub.answers_off_premises(member) else []
 
 
-def redact(hub, member: dict | None, rec: dict | None) -> dict | None:
+def redact(hub, member: dict | None, rec: dict | None, *, reach=None) -> dict | None:
     """What the member may see of a record: without the fields whose data class they may not read, without the words
-    of its files for an agent answered off the premises (:func:`from_files`), and without what a restriction of its
+    of its files for an agent answered off the premises (:func:`from_files`), without what a restriction of its
     subject withholds from them (``nova/restrictions.py``: a record it masks becomes a stub saying so,
-    ``meta.withheld``)."""
+    ``meta.withheld``), and nothing at all of a record out of their reach (``nova/reach.py``: the member is not in the
+    scope it falls under; a stub that says nothing of the record, ``meta.withheld.scope``). ``reach``: the member's
+    :class:`~nova.reach.Reach`, when the caller has one for the lot."""
     if not rec or not isinstance(rec, dict):
         return rec
     rt = hub.record_type_for_reading(rec.get("resourceType") or "")
     hidden = hidden_fields(hub, member, rt) + from_files(hub, member, rt)
     out = strip(rec, hidden) if hidden else rec
-    return hub.restrictions.apply(member, out) if hasattr(hub, "restrictions") else out
+    out = hub.restrictions.apply(member, out) if hasattr(hub, "restrictions") else out
+    reach = reach or hub.reach(member)
+    # asked of the record whole: the field that names its scope may be one the member's data class hides
+    return reach.stub(rec) if reach.keeps_from(rec) else out
 
 
 def withheld(rec: dict | None) -> dict | None:
     """What a record handed out says is withheld from it at its subject's request: ``{"note", "whole", "fields"}``."""
     return ((rec or {}).get("meta") or {}).get("withheld") if isinstance(rec, dict) else None
+
+
+def kept_by_reach(hub, member: dict | None, ref: str | None) -> bool:
+    """Whether the record ``ref`` is out of the member's reach: it falls under a scope whose members do not include
+    them (``nova/reach.py``). Apart from a subject's directive, which ``Hub.kept_from`` asks of together with this."""
+    return bool(ref) and "/" in str(ref) and bool(hub.reach(member).keeps_from(ref))
+
+
+def scope_word(hub, member: dict | None, ref: str | None) -> str:
+    """What the scope type of the record ``ref`` is called, in lower case (``team``), for a sentence said to a
+    member who is not in it; "" when the record, or its scope, cannot be found. Only for words that go to someone
+    already refused: it never names the scope itself."""
+    try:
+        rtype, _, rid = str(ref or "").partition("/")
+        rec = hub.records.read(rtype, rid) if rid else None
+        scope = hub.reach(member).scope_of(rec) if rec else None
+        rt = hub.record_type_for_reading(scope.split("/", 1)[0]) if scope else None
+        return rt.label.lower() if rt is not None else ""
+    except Exception:  # noqa: BLE001 - words for a refusal: never the reason for another
+        return ""
+
+
+def reach_note(hub, member: dict | None, ref: str | None) -> str:
+    """The line shown in place of a record's content when it is out of the member's reach (no name of the scope)."""
+    word = scope_word(hub, member, ref)
+    return f"You are not a member of this {word}" if word else "You are not a member of the scope this is in"
 
 
 def shown(hub, member: dict | None, rt, fields: list[dict]) -> list[dict]:
@@ -248,7 +279,10 @@ def may_see_item(hub, me: dict, item: dict, run: dict) -> bool:
     """Whether a member may see a work item: a notice only whom (or whose role) it is for; a step only who may see
     that step on its run's page; neither past a subject's directive on the record it is about, except for whom the
     item is (urgent work on a lockboxed file is not a dead end: its page shows the directive's note in place of the
-    content, and points to emergency access)."""
+    content, and points to emergency access). Work about a record out of the member's reach (under a scope they are not
+    a member of) is not seen by anyone out of it, the one it is assigned to included."""
+    if run.get("record") and kept_by_reach(hub, me, run["record"]):
+        return False  # work about a record out of reach is not theirs to see, even where it is addressed to them
     if item["kind"] == "notice":
         ok = item.get("assignee") == me.get("id") or (item.get("role") or None) in (me.get("roles") or [])
     else:
@@ -260,7 +294,7 @@ def may_see_item(hub, me: dict, item: dict, run: dict) -> bool:
         return True  # told by name (a break-glass review goes to whom it is for)
     if item.get("assignee") == me.get("id") or (ok and item.get("role") and item["role"] in (me.get("roles") or [])):
         return True
-    return ok and not hub.restrictions.withholds_from(me, run.get("record"))
+    return ok and not hub.kept_from(me, run.get("record"))
 
 
 class Viewer:
@@ -277,6 +311,7 @@ class Viewer:
         self._by_event: dict[str, set] = {}
         self._withheld: dict[str, bool] = {}
         self._withheld_subject: str | None = None
+        self._withheld_ref: str | None = None
         self._run_record: dict[str, str | None] = {}
 
     def reads(self, dc: str) -> bool:
@@ -442,7 +477,10 @@ class Viewer:
             if data and self._file_withheld(ev, data):
                 keep = {k: data[k] for k in ("step", "action", "workflow", "version", "how", "status", "signed")
                         if k in data}
-                return {**ev, "data": {**keep, "hidden": self.hub.restrictions.note(self._withheld_subject).lower()}}
+                said = (reach_note(self.hub, self.me, self._withheld_ref)
+                        if kept_by_reach(self.hub, self.me, self._withheld_ref)
+                        else self.hub.restrictions.note(self._withheld_subject))
+                return {**ev, "data": {**keep, "hidden": said.lower()}}
             return ev
         keep = {k: data[k] for k in ("step", "action", "workflow", "version", "title", "type", "signed", "message",
                                      "channel", "how", "status", "with", "over") if k in data}
@@ -453,7 +491,7 @@ class Viewer:
         """Whether the event is about a file a directive withholds from the member: then what it says of it (a
         break-glass reason, a step's output, a change) is not shown, on the track as anywhere else."""
         r = self.hub.restrictions
-        if not r.any():
+        if not r.any() and not self.hub.scoped_types():
             return False
         refs = []
         if isinstance(data.get("subject"), str):
@@ -473,11 +511,12 @@ class Viewer:
         for ref in refs:
             if ref not in self._withheld:
                 try:
-                    self._withheld[ref] = bool(r.withholds_from(self.me, ref, reaching=True))
+                    self._withheld[ref] = bool(self.hub.kept_from(self.me, ref, reaching=True))
                 except Exception:  # noqa: BLE001
                     self._withheld[ref] = False
             if self._withheld[ref]:
                 self._withheld_subject = data.get("subject") if isinstance(data.get("subject"), str) else None
+                self._withheld_ref = ref
                 return True
         return False
 
@@ -487,15 +526,17 @@ class Viewer:
         stubs, so the work about that file must not show the content itself. None when nothing is withheld."""
         ref = (run or {}).get("record")
         r = self.hub.restrictions
-        if not ref or not r.any():
+        if not ref or (not r.any() and not self.hub.scoped_types()):
             return None
         if ref not in self._withheld:
             try:
-                self._withheld[ref] = bool(r.withholds_from(self.me, ref, reaching=True))
+                self._withheld[ref] = bool(self.hub.kept_from(self.me, ref, reaching=True))
             except Exception:  # noqa: BLE001
                 self._withheld[ref] = False
         if not self._withheld[ref]:
             return None
+        if kept_by_reach(self.hub, self.me, ref):  # out of reach: the reason is not a directive's
+            return reach_note(self.hub, self.me, ref)
         subject = ref
         try:
             rec = self.hub.records.read(*ref.split("/", 1))
