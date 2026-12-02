@@ -542,6 +542,117 @@ def test_a_reference_filter_that_finds_nothing_shows_no_rows_keeps_its_chip_and_
     assert shown(page) == ["Web audit", "Web review"]
 
 
+MATTER_T = """id = "Matter"
+label = "Matter"
+plural = "Matters"
+key = "MTR"
+data_class = "visits"
+title = "{name}"
+[[field]]
+name = "name"
+required = true
+[[field]]
+name = "code"
+required = true
+key_code = true
+[[field]]
+name = "patient"
+type = "reference"
+target = ["Patient"]
+rel = "subject"
+"""
+VAULT_T = """id = "Vault"
+label = "Vault"
+plural = "Vaults"
+data_class = "clinical"
+title = "{name}"
+[[field]]
+name = "name"
+required = true
+"""
+BRIEF_T = """id = "Brief"
+label = "Brief"
+plural = "Briefs"
+data_class = "visits"
+title = "{title}"
+[[field]]
+name = "title"
+required = true
+[[field]]
+name = "matter"
+type = "reference"
+target = ["Matter"]
+[[field]]
+name = "vault"
+type = "reference"
+target = ["Vault"]
+"""
+
+
+@pytest.fixture
+def sealed(hub):
+    """A matter in a file a directive withholds from all but one physician, one in an open file, a vault of a class
+    the receptionist-grade reader cannot read, and a brief of each."""
+    for src in (MATTER_T, VAULT_T, BRIEF_T):
+        _in_force(hub, src, re.search(r'id = "(\w+)"', src).group(1))
+    amara = M(hub, "dr-amara")
+    p1, p2 = _patients(hub)
+    ids = {}
+    for name, code, patient in (("Sealed matter", "SEAL", p1), ("Open matter", "OPEN", p2)):
+        ids[code] = f"Matter/{hub.create_record(amara, 'Matter', {'name': name, 'code': code, 'patient': {'reference': patient}})['id']}"
+    ids["VAULT"] = f"Vault/{hub.create_record(amara, 'Vault', {'name': 'Strongroom'})['id']}"
+    for title, code in (("Sealed brief", "SEAL"), ("Open brief", "OPEN")):
+        hub.create_record(amara, "Brief", {"title": title, "matter": {"reference": ids[code]}, "vault": {"reference": ids["VAULT"]}})
+    _lockbox(hub, p1, withhold_classes=["visits"], allow_members=[{"reference": "Practitioner/dr-amara"}])
+    hub.ids = ids
+    return hub
+
+
+def test_a_reference_filter_finds_no_record_the_reader_may_not_read_by_any_name_for_it(sealed):
+    ids = sealed.ids
+    key = sealed.key_of(ids["SEAL"])
+    assert key and key.startswith("MTR-")
+    for typed in (ids["SEAL"], key, key.lower(), "SEAL", "Sealed matter"):  # the one allowed to read it finds it
+        got, lst = titles(sealed, "dr-amara", {"f.matter": typed}, "Brief")
+        assert got == ["Sealed brief"] and not lst.problems, typed
+    gone, lst = titles(sealed, "dr-amara", {"f.matter": "Nonesuch"}, "Brief")
+    nothing = lst.problems[0]
+    for typed in (ids["SEAL"], key, "SEAL", "Sealed matter"):  # to the others, it is no record, said as one that is not there
+        got, lst = titles(sealed, "dr-liam", {"f.matter": typed}, "Brief")
+        assert got == [] and [c.unresolved for c in lst.chips] == [True], typed
+        assert len(lst.problems) == 1 and lst.problems[0].startswith("Matter: no matter ")
+        assert "SEAL" not in lst.problems[0].replace(f"'{typed}'", "")  # it names no more than what was typed
+    assert titles(sealed, "dr-liam", {"f.matter": ids["SEAL"]}, "Brief")[1].problems == \
+        [f"Matter: no matter has the address {ids['SEAL']!r}: write its name, its key or its code, or pick one from the list"]
+    assert titles(sealed, "dr-liam", {"f.matter": "Nonesuch"}, "Brief")[1].problems == [nothing]
+    assert titles(sealed, "dr-liam", {"f.matter": ids["OPEN"]}, "Brief")[0] == ["Open brief"]  # an open one still works
+    assert titles(sealed, "dr-liam", {"f.matter": f"{ids['OPEN']},{ids['SEAL']}"}, "Brief")[0] == []  # one bad value: none shown
+    # a record of a class they may not read is no record to them either
+    assert titles(sealed, "dr-amara", {"f.vault": ids["VAULT"]}, "Brief")[0] == ["Open brief", "Sealed brief"]
+    for typed in (ids["VAULT"], "Strongroom"):
+        got, lst = titles(sealed, "jo", {"f.vault": typed}, "Brief")
+        assert got == [] and len(lst.problems) == 1 and lst.problems[0].startswith("Vault: no vault ")
+    with pytest.raises(Invalid, match="no matter has the address"):  # and it cannot be saved
+        sealed.save_filter(M(sealed, "dr-liam"), "Peek", "Brief", {"f.matter": ids["SEAL"]})
+
+
+def test_the_list_page_says_no_more_of_a_withheld_record_than_of_one_nothing_has(sealed, server):
+    ids = sealed.ids
+    key = sealed.key_of(ids["SEAL"])
+    rows = lambda page: sorted(re.findall(r'<td><a href="/records/Brief/[^"]+">([^<]+)</a></td>', page))
+    tok = token(sealed, "dr-liam")
+    page = call(server, "GET", f"/records/Brief?f.matter={urllib.parse.quote(ids['SEAL'])}", tok)[1]
+    assert rows(page) == [] and f"no matter has the address &#x27;{ids['SEAL']}&#x27;" in page
+    assert "Sealed" not in page and 'class="chip on bad"' in page
+    for typed in (key, "SEAL", "Sealed+matter"):
+        page = call(server, "GET", f"/records/Brief?f.matter={typed}", tok)[1]
+        assert rows(page) == [] and "no matter is called" in page and "Sealed brief" not in page, typed
+    page = call(server, "GET", f"/records/Brief?f.matter={urllib.parse.quote(ids['OPEN'])}", tok)[1]
+    assert rows(page) == ["Open brief"] and 'class="chip on bad"' not in page
+    page = call(server, "GET", f"/records/Brief?f.matter={urllib.parse.quote(ids['SEAL'])}", token(sealed, "dr-amara"))[1]
+    assert rows(page) == ["Sealed brief"]
+
+
 def test_the_chip_of_a_reference_filter_says_the_records_name_and_key(firms, server):
     tok = token(firms, "dr-amara")
     page = call(server, "GET", "/records/Engagement?f.client=Website+refresh", tok)[1]
