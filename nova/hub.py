@@ -2282,7 +2282,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if not self.is_document_agent(agent):
             return True
         ver = self.db.agent_source_versions.find_one({"agent_id": agent["id"], "status": "active"})
-        return bool(ver) and bool(set(ver.get("talk_roles") or []) & set(person.get("roles") or []))
+        return bool(ver) and bool(set(ver.get("talk_roles") or []) & (set(person.get("roles") or []) | {EVERYONE}))
 
     def may_read_file(self, member: dict, ref: str, blob: str) -> bool:
         """Whether the member may be shown this file through the record ``ref`` now (``read_file``'s own rule, without

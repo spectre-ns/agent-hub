@@ -44,6 +44,7 @@ MAX_DOCS = 3000          # documents one agent's sources may name
 TARGET = 1200            # characters of a passage: about 300 tokens, so six fit a small model's context many times over
 MAX_PASSAGE = 1800
 MIN_PASSAGE = 250
+MIN_PAGE = 80            # a page shorter than this (characters) shares a passage with the next
 OVERLAP = 160
 EXTRACTOR = "1"          # changes when the way a document is split changes, so every one is rebuilt
 K1, B = 1.2, 0.75
@@ -131,23 +132,23 @@ def passages(blocks: list[dict], title: str = "") -> list[dict]:
     out: list[dict] = []
     heads: list[tuple[int, str]] = []
     buf: list[str] = []
-    size, pages, snap = 0, set(), None
+    size, pages, start = 0, set(), None
 
     def flush():
-        nonlocal buf, size, pages, snap
+        nonlocal buf, size, pages, start
         if buf:
-            out.append({"text": "\n\n".join(buf), "where": snap[0] or "", "heads": snap[1]})
-        buf, size, pages, snap = [], 0, set(), None
+            out.append({"text": "\n\n".join(buf), "where": _where(start, pages),
+                        "heads": " > ".join(h for _, h in start)})
+        buf, size, pages, start = [], 0, set(), None
 
     def add(text, page=None):
-        nonlocal size, snap
+        nonlocal size, start
         if not buf:
-            snap = (None, "")
+            start = list(heads)  # where it begins: a short section carried into the next keeps its own heading
         buf.append(text)
         size += len(text) + 2
         if page:
             pages.add(page)
-        snap = (_where(heads, pages), " > ".join(h for _, h in heads))
 
     for b in blocks:
         text, level, page = b["text"], b.get("level") or 0, b.get("page")
@@ -165,8 +166,8 @@ def passages(blocks: list[dict], title: str = "") -> list[dict]:
                 add(piece, page)
                 flush()
             continue
-        if buf and size + len(text) > TARGET:
-            flush()
+        if buf and (size + len(text) > TARGET or (page and pages and page not in pages and size >= MIN_PAGE)):
+            flush()  # full, or a new page: a page keeps its own passage unless it was only a few words
         add(text, page)
     flush()
     return out
