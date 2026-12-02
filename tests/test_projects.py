@@ -56,7 +56,8 @@ def today(h):
 
 
 def project(h, who, code, flow="projects-simple", **more):
-    data = {"name": f"Project {code}", "code": code, "workflow": flow, "lead": who["id"], **more}
+    data = {"name": f"Project {code}", "code": code, "workflow": flow, "lead": who["id"],
+            "private": False, **more}  # open, as projects were before 9: the older tests are not about who sees what
     return f"Project/{h.create_record(who, 'Project', data)['id']}"
 
 
@@ -2416,13 +2417,16 @@ def test_an_agent_listed_as_a_member_sees_the_private_project(firm, walled):
 def test_whoever_makes_a_project_is_a_member_of_it_and_its_lead_is_too_and_a_new_project_is_private(firm):
     lee, kim, ana = firm.member("lee"), firm.member("kim"), firm.member("ana")
     firm.authz.write([("role:project-lead", "assignee", member_ref("kim"))])
-    mine = firm.read_record(lee, project(firm, lee, "MIN"))
+    def made(who, code, **more):  # as the form sends it: no members, and Private left blank
+        data = {"name": f"Project {code}", "code": code, "workflow": "projects-simple", "lead": who["id"], **more}
+        return f"Project/{firm.create_record(who, 'Project', data)['id']}"
+    mine = firm.read_record(lee, made(lee, "MIN"))
     assert mine["lead"] == "lee" and mine["members"] == ["lee"] and mine["private"] is True
     # Kim makes one that Lee leads: she is in it, and so is he
-    named = firm.read_record(kim, project(firm, kim, "KIM", lead="lee"))
+    named = firm.read_record(kim, made(kim, "KIM", lead="lee"))
     assert named["lead"] == "lee" and sorted(named["members"]) == ["kim", "lee"]
     # what was typed is kept: a project that says it is open stays open, and members named stay
-    open_ = firm.read_record(lee, project(firm, lee, "OPE", private=False, members=["lee", "ana"]))
+    open_ = firm.read_record(lee, made(lee, "OPE", private=False, members=["lee", "ana"]))
     assert open_["private"] is False and sorted(open_["members"]) == ["ana", "lee"]
     # and it is private from the first: Ana, not in MIN, does not see it
     assert "Project MIN" not in _seen(firm, ana, "Project")

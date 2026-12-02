@@ -650,9 +650,9 @@ def demo(hub) -> None:
         return next((p for p in (ids[(n + k) % len(ids)] for k in range(len(ids))) if p not in kept), None)
 
     boss, other = owners[0]["id"], owners[-1]["id"]
-    mate = else_than(1, other, boss)  # the one other person in OPS, who reviews its lead's work and is reviewed by them
+    mate = else_than(1, other)  # the one other person in OPS, who reviews its lead's work and is reviewed by them
     p0, p1 = other, mate or other     # (none when there is only one person: nothing is then sent for review)
-    ops_members = list(dict.fromkeys([other, boss, *([mate] if mate else []), "projects-assistant"]))
+    ops_members = list(dict.fromkeys([other, *([mate] if mate else []), "projects-assistant"]))
     for mid, row in (("projects-assistant", {"name": "Project assistant", "roles": ["project-assistant"],
                                              "profile": {"max_risk": "low", "skills": [
                                                  "projects-triage", "projects-breakdown", "projects-release-notes",
@@ -752,13 +752,13 @@ def demo(hub) -> None:
 
     # sprints: WEB's first is completed (what it did not finish went to the second, which is active) and a third is
     # planned; OPS has one active. The issues are in order: the backlog is what is in no sprint
-    def sprint_step(r, outcome, **answer):
+    def sprint_step(r, outcome, by=boss, **answer):
         item = _open_item(hub, r)
-        hub.engine.complete(hub.member(boss), item["id"], {"outcome": outcome, **answer})
+        hub.engine.complete(hub.member(by), item["id"], {"outcome": outcome, **answer})
 
-    def in_sprint(sprint_ref, *issues):
+    def in_sprint(sprint_ref, *issues, by=boss):
         for i in issues:
-            hub.update_record(hub.member(boss), i, {"sprint": ref(sprint_ref)})
+            hub.update_record(hub.member(by), i, {"sprint": ref(sprint_ref)})
 
     with at(22, "09:30"):
         sprint1 = make("Sprint", {"project": ref(web), "name": "Sprint 1",
@@ -820,9 +820,9 @@ def demo(hub) -> None:
                                      "goal": "Order the shelving and fix the sensor.",
                                      "starts": earlier(5), "ends": later(9)})
     with at(6, "16:00"):
-        in_sprint(ops_sprint, shelving, sensor, switch)
+        in_sprint(ops_sprint, shelving, sensor, switch, by=other)
     with at(5, "09:00"):
-        sprint_step(ops_sprint, "started")
+        sprint_step(ops_sprint, "started", by=other)
     with at(5):
         step(tests, "started", assignee=who(1))
         step(bug, "started", assignee=who(2))
@@ -862,6 +862,6 @@ def demo(hub) -> None:
           description="The photos on the checkout page take several seconds to appear.")
 
     # a lead asks for an epic to be broken down and a release's notes to be drafted: the agent drafts, the lead decides
-    hub.engine.start(hub.member(boss), "projects-breakdown", record=ops_epic)
+    hub.engine.start(hub.member(other), "projects-breakdown", record=ops_epic)
     hub.engine.start(hub.member(boss), "projects-release-notes", record=second)
     _count_open_work_from_now(hub)
