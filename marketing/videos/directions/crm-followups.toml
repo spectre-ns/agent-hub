@@ -1,0 +1,191 @@
+# directions/crm-followups.toml: "Keeping in touch" (scripts/crm-followups.md). Targets from out/v3/crm/walk.md.
+# Product fixes are coming (the due badge shows full days; crm 11: the renewal's fields required, its due the lapse
+# day, interaction kinds in words): boxes go round blocks and rows, never round words that will change.
+sign = ["anne"]
+ack = ["anne"]
+dev = false
+track = ["Logged", "Being followed up", "To send", "Not sent"]
+
+[scene.1.card]
+kind = "problem"
+title = "Keeping in touch."
+lines = [
+  "Who to call back, and when: a spreadsheet.",
+  "A date is missed. Nobody notices.",
+  "A marketing email, to someone who never agreed to one.",
+  "It can break Canada's anti-spam law.",
+]
+foot = "A spreadsheet. Whoever remembers."
+reveal = [3, 4, 6, 7]
+foot_at = 8
+
+[scene.2]
+prep = [{goto = "/workflows/crm-follow-up"}]
+steps = [
+  {at = 1, point = "Tidewater Chartered Professional Accountants"},
+  {at = 2, point = "exact=Follow up an interaction"},
+  {at = 2, track = true},
+  {at = 3, box = 1, on = "css=svg.wf-graph g.wf-node[data-state=logged]"},
+  {at = 4, unbox = 1},
+  {at = 4, box = 2, on = "css=svg.wf-graph g.wf-node[data-state=follow-up]"},
+  {at = 5, unbox = 2},
+  {at = 5, box = 3, on = "css=svg.wf-graph g.wf-node[data-state=to-send]"},
+  {at = 6, box = 4, on = "css=svg.wf-graph g.wf-node[data-state=not-sent]"},
+  {at = "end", unbox = "all"},
+]
+
+[scene.3]
+# recorded before the morning's tick: "Due now 2"
+prep = [{goto = "/views/crm-follow-ups"}]
+steps = [
+  {at = 1, stage = "Logged"},
+  {at = 1, point = "css=tr:has-text('Annual partnership review')"},
+  {at = 2, click = "css=tr:has-text('Annual partnership review') a", nav = true},
+  {at = 3, box = 1, on = "row=Follow up on"},
+  {at = 4, box = 2, on = "css=.rec-status"},
+  {at = "end", unbox = "all"},
+]
+
+[scene.4]
+# the morning's check, off camera: "started 3 scheduled run(s)" (the two follow-up dates, Raj's consent)
+prep = [
+  {tick = true},
+  {goto = "/INTR-1"},
+]
+steps = [
+  {at = 1, stage = "Being followed up"},
+  {at = 1, box = 1, on = "css=details.ra-fold", place = "below"},
+  {at = 2, point = "Note that the follow-up was asked for"},
+  {at = 3, box = 2, on = "Find the owner and whom to write to"},
+  {at = 4, unbox = 2},
+  {at = 4, box = 3, on = "css=.rec-status"},
+  {at = 5, point = "automations ran"},
+  {at = "end", unbox = "all"},
+]
+
+[scene.5]
+# the relationship agent drafts both follow-ups, off camera
+prep = [
+  {agents = "relationship-agent"},
+  {goto = "/"},
+]
+steps = [
+  {at = 1, stage = "To send"},
+  {at = 1, box = 1, on = "INTR-1 && Follow up an interaction"},
+  {at = 1, after = true, unbox = "all"},
+  {at = 1, after = true, click = "css=tr:has(span.key:text-is('INTR-1')) td:nth-child(2) a", nav = true},
+  {at = 1, after = true, box = 2, on = "css=div.section:has(> h2:has-text('Draft by'))"},
+  {at = 2, unbox = "all"},
+  {at = 2, click = "Send it by email…", dialog = true},
+  {at = 2, type = "\nAnne", into = "css=dialog[open] textarea[name=body]", end = true, newline = true},
+  {at = 2, box = 3, on = "css=dialog[open] button.primary"},
+  {at = 2, after = true, unbox = "all"},
+  {at = 2, after = true, click = "css=dialog[open] button.primary", nav = true},
+  {at = 2, after = true, stage = "Logged"},
+  {at = 2, after = true, lower = "Demonstration. No email leaves Schooner."},
+  {at = 3, click = "Ines Arsenault · Member services manager", nav = true},
+  {at = 3, box = 4, on = "row=How consent was given"},
+  {at = 4, unbox = "all"},
+  {at = 4, cut = [{goto = "/INTR-1"}]},
+  {at = 4, box = 5, on = "css=details.ra-fold"},
+  {at = "end", unbox = "all"},
+  {at = "end", lower = ""},
+]
+
+[scene.6]
+prep = [{goto = "/INTR-2"}]
+steps = [
+  {at = 1, stage = "To send"},
+  {at = 1, point = "row=Spoke with"},
+  {at = 2, click = "Send it by email…", dialog = true},
+  {at = 2, after = true, click = "css=dialog[open] button.primary", nav = true},
+  {at = 3, stage = "Not sent"},
+  {at = 3, box = 1, on = "css=details.ra-fold"},
+  {at = 4, unbox = "all"},
+  {at = 4, click = "Dana Comeau · Branch lead", nav = true},
+  {at = 4, point = "row=Not filled in"},
+  {at = 5, cut = [{goto = "/INTR-2"}]},
+  {at = 5, box = 2, on = "css=.rec-status"},
+  {at = 6, unbox = "all"},
+  {at = 6, click = "Followed up another way…", dialog = true},
+  {at = 6, box = 3, on = "css=dialog[open] button.primary"},
+  {at = 7, unbox = "all"},
+  {at = 7, click = "css=dialog[open] button.primary", nav = true},
+  {at = 7, stage = "Logged"},
+  {at = 7, box = 4, on = "css=details.ra-fold"},
+  # "and says so." is shorter than the move's page load: held, so the box is read rather than flashed
+  {at = "end", wait = 2.0},
+  {at = "end", unbox = "all"},
+]
+
+[scene.7]
+prep = [{goto = "/"}]
+steps = [
+  {at = 1, track = ["To renew", "Renewed"], stage = "To renew"},
+  {at = 1, point = "CON-2 && Implied consent lapsing"},
+  {at = 1, after = true, click = "css=tr:has(span.key:text-is('CON-2')) td:nth-child(2) a", nav = true},
+  {at = 2, point = "row=Consent to commercial messages"},
+  {at = 2, wait = 1.2},
+  {at = 2, point = "row=How consent was given"},
+  {at = 2, wait = 1.2},
+  {at = 2, point = "row=Consent given on"},
+  {at = 3, box = 2, on = "row=Consent"},
+  {at = 4, unbox = "all"},
+  {at = 4, box = 1, on = "css=details.ra-fold"},
+  {at = 5, unbox = "all"},
+  {at = 5, click = "Express: they said yes…", dialog = true},
+  {at = 5, lower = "Illustration only. Nothing here is legal advice."},
+  {at = 6, fill = "{today}", into = "css=dialog[open] input[name=date]"},
+  {at = 7, type = "Said yes on a call with Anne", into = "css=dialog[open] input[name=source]"},
+  {at = 7, box = 3, on = "css=dialog[open] button.primary"},
+  {at = 7, after = true, unbox = "all"},
+  {at = 7, after = true, click = "css=dialog[open] button.primary", nav = true},
+  {at = 7, after = true, stage = "Renewed"},
+  {at = 7, after = true, box = 4, on = "css=details.ra-fold"},
+  {at = 8, unbox = "all"},
+  # the lower third would cover the lapse path on the diagram, so it goes before the cut
+  {at = 8, lower = ""},
+  {at = 8, cut = [{goto = "/workflows/crm-consent-expiry"}]},
+  # above, the label covers the workflow's title
+  {at = 8, box = 5, on = "Once it lapses", place = "below"},
+  {at = "end", unbox = "all"},
+]
+
+[scene.8]
+# the strip comes down for the proof
+prep = [
+  {track = []},
+  {goto = "/INTR-1"},
+]
+steps = [
+  {at = 1, click = "exact=History", nav = true},
+  {at = 2, box = 1, on = "css=ol.jr-stages"},
+  {at = 2, point = "The follow-up date came"},
+  {at = 2, wait = 1.0},
+  {at = 2, point = "Relationship agent"},
+  {at = 2, wait = 1.0},
+  {at = 2, point = "Send it by email"},
+  {at = 3, unbox = "all"},
+  # a key's address drops ?tab=, so the History tab is clicked, off camera
+  {at = 3, cut = [{goto = "/INTR-2"}, {click = "exact=History", nav = true}]},
+  {at = 3, box = 2, on = "css=div.jr-move.jr-failed"},
+  {at = 4, unbox = "all"},
+  {at = 4, cut = [{goto = "/outbox"}]},
+  {at = 4, box = 3, on = "refused, not delivered"},
+  {at = 5, unbox = "all"},
+  {at = 5, cut = [{goto = "/track"}]},
+  {at = 5, box = 4, on = "The track verifies"},
+  {at = "end", unbox = "all"},
+]
+
+[scene.9.card]
+kind = "recap"
+title = "Keeping in touch"
+columns = [
+  {who = "person", head = "Anne", items = ["1 follow-up sent", "1 phone call instead", "1 consent renewed"]},
+  {who = "agent", head = "The agent", items = ["2 drafts"]},
+  {who = "hub", head = "Schooner", items = ["Brought 3 dates round", "Found each owner", "Checked consent on 2 emails", "Refused 1 it couldn't send"]},
+]
+line = "None of it depended on anyone remembering."
+reveal = [2, 3, 4]
+line_at = 6

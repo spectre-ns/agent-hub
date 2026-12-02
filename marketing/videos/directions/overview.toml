@@ -1,0 +1,285 @@
+# What the browser does in the overview's scenes; pipeline/directions.py gives the format. Recorded on its own fresh
+# demo (scratch_video_overview): Kayla creates CMP-3 on camera, the real complaint agent reads it (a cut), Omar decides
+# its reportability with his passphrase, Kayla investigates, the agent drafts both reports (a cut), Omar signs each
+# ready to file and records its filing, and closes the complaint with a corrective action. A re-take needs a fresh
+# install. Each dialog's picker and tick are filled in a cut; the passphrase is typed on camera. A page opened or a
+# signed move sent is a cut too (the cursor points at what is clicked first): the recording is real time, and a
+# submit can take many seconds on a loaded machine.
+
+sign = ["omar"]
+ack = ["omar", "kayla"]
+track = ["Received", "Triage", "Reportability", "Investigation", "Reporting", "Closing", "Closed"]
+
+[scene.1.card]
+kind = "problem"
+title = "A complaint comes in."
+lines = [
+  "Someone writes it down.",
+  "Someone works out how serious it is.",
+  "Someone decides: does the regulator have to be told?",
+  "Someone files the report. Within 30 days.",
+]
+foot = "Four inboxes. One spreadsheet. Whoever remembers to chase."
+clock = "30 days"
+clock_at = 4
+reveal = [5, 6, 7, 8]
+foot_at = 9
+
+[scene.2]
+# The complaint workflow's diagram (its SVG has no text a target can find: the edge labels are 1 "Triaged" and 2
+# "Reportability decided"; the 9th node is "Open the FDA 30-day report"): its states and moves at the top; a quarter screen down, the automations under
+# "Reportability decided" with Triage (the agent's step) still in frame; then Closing, the signed decision.
+prep = [{goto = "/workflows/md-complaint"}]
+steps = [
+  {at = 2, point = "css=svg.wf-graph g.wf-node.k-state[data-state=triage]"},
+  {at = 3, point = "css=svg.wf-graph g.wf-elabel:nth-of-type(1)"},
+  {at = 4, point = "css=svg.wf-graph g.wf-elabel:nth-of-type(2)"},
+  {at = 5, scroll = 350},
+  {at = 5, box = 1, on = "css=svg.wf-graph g.wf-node.k-do:nth-of-type(9)", place = "right"},
+  {at = 6, box = 2, on = "css=svg.wf-graph g.wf-node.k-state[data-state=triage]", place = "right"},
+  {at = 7, unbox = "all"},
+  {at = 7, scroll = "css=svg.wf-graph g.wf-node[data-state=closing]"},
+  {at = 7, box = 3, on = "css=svg.wf-graph g.wf-node[data-state=closing]", place = "right"},
+  {at = "end", track = true},
+]
+
+[scene.3]
+# As Kayla: the summary typed, the rest filled in a cut; Create starts the workflow at Triage.
+prep = [{goto = "/records/Complaint/new"}]
+steps = [
+  {at = 1, stage = "Received"},
+  {at = 1, type = "SpiroLite handle overheated on its charger; therapist's fingers burned", into = "css=main form [name=summary]", cps = 40},
+  {at = 1, cut = [
+    {select = "SpiroLite (SL-100)", into = "css=main form select[name=device]"},
+    {fill = "{today}", into = "css=main form input[name=received]"},
+    {select = "Clinician", into = "css=main form select[name=source]"},
+    {fill = "Respiratory therapist, Valley Respiratory Clinic", into = "css=main form [name=reporter]"},
+    {fill = "SL-2610-001", into = "css=main form [name=lot]"},
+    {fill = "Left on its charger overnight. In the morning the handle was hot, and the therapist's fingers blistered when she picked it up. First aid at the clinic.", into = "css=main form [name=description]"},
+  ]},
+  {at = 1, box = 1, on = "row=Received on"},
+  {at = 2, unbox = "all"},
+  {at = 2, point = "css=main form button:text-is('Create')"},
+  {at = 2, cut = [{click = "css=main form button:text-is('Create')", nav = true}]},
+  {at = 3, stage = "Triage"},
+  {at = 3, box = 2, on = "css=.rec-status"},
+]
+
+[scene.4]
+# CMP-3 after the real complaint agent read it (a cut: it runs before the scene), as Kayla; then Omar's notice.
+prep = [
+  {agents = true},
+  {expect = {key = "CMP-3", field = "may_be_reportable", value = ["True", "true"]}},
+  {goto = "/CMP-3"},
+]
+steps = [
+  {at = 2, box = 1, on = "css=details.ra-fold"},
+  {at = 4, unbox = "all"},
+  {at = 4, point = "row=Harm"},
+  {at = 4, point = "row=Malfunction"},
+  {at = 5, box = 2, on = "row=May be reportable", place = "below"},
+  {at = 6, unbox = "all"},
+  {at = 6, switch = "omar", to = "/"},
+  {at = 6, box = 3, on = "CMP-3 && Complaint agent did"},
+]
+
+[scene.5]
+# Omar's list, then the decision: both regulators, the reason, the investigator picked (a cut), his signature.
+prep = [{goto = "/"}]
+steps = [
+  {at = 1, stage = "Reportability"},
+  {at = 1, box = 1, on = "CMP-3 && a person must do this"},
+  {at = 2, point = "css=tr:has-text('a person must do this'):has-text('CMP-3') a"},
+  {at = 2, unbox = "all"},
+  {at = 2, cut = [
+    {click = "css=tr:has-text('a person must do this'):has-text('CMP-3') a", nav = true},
+    {click = "Decide reportability…", dialog = true},
+  ]},
+  {at = 2, lower = "Fictional complaint. Illustrative decision."},
+  # box 3 a sentence before the pick (the rehearsal of 2026-11-30: put up after sentence 4's typing, its reading time
+  # ran into sentence 5's and the signature ran 0.8 s past the scene's end); it comes down as box 2 goes up
+  {at = 3, box = 3, on = "row=Who does"},
+  {at = 4, unbox = "all"},
+  {at = 4, box = 2, on = "Report to the FDA && Report to Health Canada"},
+  {at = 4, click = "30-day report (803.50)"},
+  {at = 4, click = "30-day report (could cause one if it recurred)"},
+  {at = 4, type = "The handle overheated on charge and burned a user. It could cause a serious injury if it happened again.", into = "css=dialog[open] textarea[name=reportability_reason]", cps = 60},
+  {at = 4, unbox = "all"},
+  {at = 4, cut = [{select = "Kayla Doucet", into = "css=dialog[open] select[name^='assign:']"}]},
+  {at = 5, unbox = "all"},
+  {at = 5, cut = [{check = "I have read it, and I sign it"}]},
+  {at = 5, box = 4, on = "css=dialog[open] .sign-move"},
+  {at = 5, passphrase = "omar"},
+  {at = 5, after = true, unbox = "all"},
+  {at = 5, after = true, point = "css=dialog[open] button.primary"},
+  {at = 5, after = true, lower = ""},
+  {at = 5, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+]
+
+[scene.6]
+# What the signature set off: the block of automations, the deadlines, Kayla given the investigation, the agent the
+# drafts (the FDA report's own page).
+prep = [{goto = "/CMP-3"}]
+steps = [
+  {at = 1, stage = "Investigation"},
+  {at = 1, point = "After “Reportability decided”"},
+  {at = 2, box = 1, on = "Open the FDA 30-day report && Open the Health Canada 30-day report"},
+  {at = 3, unbox = "all"},
+  {at = 3, box = 2, on = "FDA 30-day report, due"},
+  {at = 4, unbox = "all"},
+  {at = 4, box = 3, on = "css=.rec-status"},
+  {at = 5, unbox = "all"},
+  {at = 5, point = "FDA 30-day report, due"},
+  {at = 5, cut = [{click = "FDA 30-day report, due", nav = true}]},
+  {at = 5, box = 4, on = "css=.rec-status"},
+]
+
+[scene.7]
+# As Kayla: her list, the Done dialog (opened and filled in a cut, the switch on camera), then the complaint waiting.
+prep = [{goto = "/"}]
+steps = [
+  {at = 1, point = "css=tr:has-text('a person must do this'):has-text('CMP-3') a"},
+  {at = 1, cut = [{click = "css=tr:has-text('a person must do this'):has-text('CMP-3') a", nav = true}]},
+  {at = 2, point = "Done…"},
+  {at = 2, cut = [
+    {click = "Done…", dialog = true},
+    {fill = "Tested the returned unit: on charge its handle reached 58 °C. The battery's temperature sensor was not seated, so charging never cut off. The lot's production record shows no deviation.", into = "css=dialog[open] textarea[name=investigation]"},
+    {fill = "The sensor's connector can be left half seated at assembly: WI-210 has no check for it.", into = "css=dialog[open] [name=root_cause]"},
+    {fill = "Phoned the clinic the day it was received: the unit is replaced, and they will hear what we find.", into = "css=dialog[open] [name=reply]"},
+  ]},
+  {at = 2, box = 1, on = "css=dialog[open] form"},
+  {at = 3, check = "Corrective action needed"},
+  {at = 4, unbox = "all"},
+  {at = 4, point = "css=dialog[open] button.primary"},
+  {at = 4, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 4, stage = "Reporting"},
+  {at = 5, box = 2, on = "css=ul.wait-records"},
+]
+
+[scene.8]
+# The agent drafted both reports (a cut: it runs before the scene). Omar on the FDA report: the draft, what it
+# doesn't know, the review's due date; Ready to file (the dialog and its picker in a cut); Record the filing (its
+# date in a cut, the tick in a cut); then the complaint, waiting at Reporting for the Health Canada report.
+prep = [
+  {agents = true},
+  {expect = {key = "AER-3", field = "status", value = "review"}},
+  {expect = {key = "AER-4", field = "status", value = "review"}},
+  {goto = "/AER-3"},
+]
+steps = [
+  {at = 1, box = 1, on = "css=details.ra-fold"},
+  {at = 2, unbox = "all"},
+  {at = 2, box = 2, on = "row=Not yet known"},
+  {at = 3, unbox = "all"},
+  {at = 3, top = true},
+  {at = 4, box = 3, on = "FDA 30-day report, due && Due in"},
+  {at = 6, unbox = "all"},
+  {at = 6, cut = [
+    {click = "Ready to file…", dialog = true},
+    {select = "Omar Haddad", into = "css=dialog[open] select[name^='assign:']"},
+  ]},
+  {at = 6, box = 4, on = "Deciding is your electronic signature"},
+  {at = 6, passphrase = "omar"},
+  {at = 7, unbox = "all"},
+  {at = 7, cut = [
+    {click = "css=dialog[open] button.primary", nav = true},
+    {click = "Record the filing…", dialog = true},
+  ]},
+  {at = 7, lower = "Demonstration. Nothing is sent to a regulator."},
+  {at = 7, box = 5, on = "The hub sends nothing to a regulator"},
+  {at = 8, unbox = "all"},
+  {at = 8, cut = [{fill = "{today}", into = "css=dialog[open] input[name=submitted_on]"}]},
+  {at = 8, type = "DEMO-0001: fictional", into = "css=dialog[open] input[name=regulator_reference]", cps = 30},
+  {at = 9, lower = ""},
+  {at = 9, cut = [{check = "I have read it, and I sign it"}]},
+  {at = 9, box = 6, on = "css=dialog[open] .sign-move"},
+  {at = 9, passphrase = "omar"},
+  {at = 10, unbox = "all"},
+  {at = 10, cut = [{click = "css=dialog[open] button.primary", nav = true}, {goto = "/CMP-3"}]},
+  {at = 10, box = 7, on = "css=ul.wait-records", place = "below"},
+]
+
+[scene.9]
+# The Health Canada report goes the same way before the scene (off camera). As Kayla: the complaint at Closing, and
+# why she may not close it; cut to Omar, who signs the close with a corrective action.
+prep = [
+  {switch = "omar", to = "/AER-4"},
+  {click = "Ready to file…", dialog = true},
+  {select = "Omar Haddad", into = "css=dialog[open] select[name^='assign:']"},
+  {passphrase = "omar"},
+  {click = "css=dialog[open] button.primary", nav = true},
+  {click = "Record the filing…", dialog = true},
+  {fill = "{today}", into = "css=dialog[open] input[name=submitted_on]"},
+  {fill = "DEMO-0002: fictional", into = "css=dialog[open] input[name=regulator_reference]"},
+  {check = "I have read it, and I sign it"},
+  {passphrase = "omar"},
+  {click = "css=dialog[open] button.primary", nav = true},
+  {expect = {key = "CMP-3", field = "status", value = "closing"}},
+  {switch = "kayla", to = "/CMP-3"},
+]
+steps = [
+  {at = 1, stage = "Closing"},
+  # the block under the status line: moved on by itself, and the filing that ended the wait
+  {at = 1, box = 1, on = "css=details.ra-fold"},
+  {at = 2, unbox = "all"},
+  {at = 2, click = "What you may not do here, and why"},
+  {at = 2, box = 2, on = "Close: you did"},
+  {at = 3, switch = "omar", to = "/CMP-3"},
+  {at = 3, point = "Close, with a corrective action…"},
+  {at = 4, cut = [
+    {click = "Close, with a corrective action…", dialog = true},
+    {fill = "The cause is found and is not yet being corrected.", into = "css=dialog[open] textarea"},
+  ]},
+  {at = 4, box = 3, on = "Deciding is your electronic signature"},
+  {at = 4, passphrase = "omar"},
+  {at = 5, unbox = "all"},
+  {at = 5, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 5, stage = "Closed"},
+  {at = 5, box = 4, on = "Open a corrective action && Corrective action: From complaint"},
+]
+
+[scene.10]
+# The complaint's History (its stage rail, a screen at a time), the track's banner, process analytics.
+prep = [{goto = "/CMP-3"}]
+steps = [
+  {at = 1, point = "exact=History"},
+  {at = 1, cut = [{click = "exact=History", nav = true}]},
+  {at = 2, box = 1, on = "css=#journey ol.jr-strip"},
+  {at = 3, scroll = 520},
+  {at = 3, scroll = 520},
+  {at = 4, unbox = "all"},
+  {at = 4, track = []},
+  {at = 4, cut = [{goto = "/track"}]},
+  {at = 4, box = 2, on = "The track verifies"},
+  {at = 5, unbox = "all"},
+  {at = 5, cut = [{goto = "/settings/analytics"}]},
+  {at = 5, box = 3, on = "css=section.pa-flow:has(h2:text-is('Complaint handling'))"},
+]
+
+[scene.11.card]
+kind = "recap"
+title = "One complaint, start to finish"
+columns = [
+  {who = "person", head = "People", items = ["1 investigation", "4 decisions", "6 signatures"]},
+  {who = "agent", head = "The agent", items = ["1 reading", "2 drafts"]},
+  {who = "hub", head = "Schooner", items = ["Routed 11 steps", "Set 11 deadlines", "Opened 3 records", "Wrote the audit trail"]},
+]
+line = "Nobody chased anything."
+reveal = [2, 3, 4]
+line_at = 6
+
+[scene.12]
+# The practice: one pack (Who the practice is, at the Practice page's foot), then the Modules page with the lower
+# third (on the Practice page it would cover the pack's rows), then the closing line on a card.
+prep = [{goto = "/settings/practice"}, {scroll = "Who the practice is"}]
+steps = [
+  {at = 3, box = 1, on = "Who the practice is && Data stays in", place = "above"},
+  {at = 3, point = "exact=Modules"},
+  {at = 4, unbox = "all"},
+  {at = 4, cut = [{click = "exact=Modules", nav = true}]},
+  {at = 4, lower = "You validate it for your own use."},
+  {at = 4, box = 2, on = "css=main table", place = "below"},
+  {at = 5, unbox = "all"},
+  {at = 5, lower = ""},
+  {at = 5, card = ["The same core runs an accounting office."]},
+]

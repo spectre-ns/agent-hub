@@ -1,0 +1,237 @@
+# What the browser does in the plm video (design inputs you can trace, the first of two; scripts/plm-change.md is the
+# second); pipeline/directions.py gives the format. Recorded on its own fresh medical-device demo: June writes REQ-5,
+# Omar approves it; June plans and runs VER-2, Paul passes it; the proof is the Requirements view's Trace, REQ-5's
+# approval signature and VER-2's sign-off. Keys are a fresh install's: REQ-5, VER-2. A re-take starts from a fresh demo.
+#
+# Two strips, changed at each hand-over: the requirement's (the top-level one) and the verification's. Forms are found
+# by field name and always under `main form` (the chat panel has a textarea named body too). A rich text field is
+# typed into its visible surface, one line only; the verification's three-line Steps is filled in its Markdown view,
+# in a cut.
+#
+# Every click that loads a page (Create, Save, a dialog's primary button, a link out of Your work) is in a cut: on this
+# hub each takes 7 to 17 seconds to settle, a held shot. So is each dialog's opening (pointed at first, then cut).
+
+sign = ["omar", "paul"]
+track = ["Draft", "In review", "Approved", "Verified"]
+track_name = "Requirement"
+
+[scene.1.card]
+kind = "problem"
+title = "The week before the audit."
+lines = [
+  "Who approved this requirement?",
+  "Was it ever tested?",
+  "What has changed since?",
+]
+foot = "One spreadsheet. One trace matrix, built by hand."
+reveal = [5, 6, 7]
+foot_at = 9
+
+[scene.2]
+# June's Requirements list: the four design inputs, each a record with a key and a status.
+min = 13
+prep = [{switch = "june", to = "/records/Requirement"}]
+steps = [
+  {at = 2, point = "css=main table tbody tr >> nth=0"},
+  {at = 3, box = 1, on = "css=main table th:text-is('Status')"},
+]
+
+[scene.3.card]
+kind = "map"
+title = "A design input, written to verified"
+stages = [
+  {name = "Write", who = "person", does = "the requirement, as a draft"},
+  {name = "Approve", who = "person", does = "the change board signs"},
+  {name = "Verify", who = "person", does = "one runs it, another signs"},
+  {name = "Trace", who = "hub", does = "kept as the work is done"},
+]
+between = "Schooner routes each step, numbers the revision and keeps the trace."
+reveal = [1, 1, 1, 5]
+between_at = 5
+
+[scene.4]
+# June writes REQ-5: title, statement and acceptance typed; the rest filled in cuts; Create; Send for review to Omar.
+min = 28
+prep = [{goto = "/records/Requirement/new"}]
+steps = [
+  {at = 1, track = true, stage = "Draft"},
+  {at = 1, type = "Runs a day of visits on one charge", into = "css=main form input[name=title]", cps = 36},
+  {at = 2, type = "The device shall complete at least 30 tests on one battery charge.", into = "css=main form div.md-field:has(textarea[name=statement]) .md-surface", cps = 50},
+  {at = 3, cut = [
+    {select = "Product", into = "css=main form select[name=kind]"},
+    {select = "Carried on a home visit", into = "css=main form select[name=parent]"},
+    {fill = "On home visits there is nowhere to recharge between patients.", into = "css=main form div.md-field:has(textarea[name=rationale]) .md-surface"},
+  ]},
+  {at = 3, type = "Five prototypes each complete 30 tests from a full charge.", into = "css=main form div.md-field:has(textarea[name=acceptance]) .md-surface", cps = 50},
+  {at = 3, click = "css=main form label.radio:has(input[name=method][value=test])"},
+  {at = 3, box = 1, on = "row=Verified by"},
+  {at = 4, unbox = "all"},
+  {at = 4, cut = [
+    {select = "SL-200 SpiroLite Mini", into = "css=main form select[name=product]"},
+    {fill = "DP-1", into = "css=main form input[name=of]"},
+    {click = "css=main form label.radio.multi:has(input[name=satisfied_by]):has(span:text-is('SL-200 SpiroLite Mini'))"},
+    {click = "css=main form label.radio.multi:has(input[name=satisfied_by]):has(span:text-is('SPEC-301 SpiroLite Mini SL-200: device specification'))"},
+    {select = "June Pyke", into = "css=main form select[name=owner]"},
+    {click = "css=main form button:text-is('Create')", nav = true},
+  ]},
+  {at = 4, point = "Send for review…"},
+  {at = 4, cut = [{click = "Send for review…", dialog = true}]},
+  {at = 4, select = "Omar Haddad", into = "css=dialog[open] select[name^='assign:']"},
+  {at = 4, box = 2, on = "row=Who does"},
+  {at = 5, unbox = "all"},
+  {at = 5, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 5, stage = "In review"},
+  {at = 5, box = 3, on = "css=.rec-status"},
+]
+
+[scene.5]
+# Omar: REQ-5 in his list; Approve…, his comment and passphrase; approved, numbered revision 1, and locked.
+# (The script's Signatures tab shot is left out: the scene has no sentence for it.)
+min = 28
+prep = [{goto = "/"}]
+steps = [
+  {at = 1, box = 1, on = "REQ-5 && Approve a requirement: Runs a day of visits on one charge"},
+  {at = 1, after = true, unbox = "all"},
+  {at = 1, after = true, cut = [{click = "Approve a requirement: Runs a day of visits on one charge", nav = true}]},
+  {at = 2, point = "Approve…"},
+  {at = 2, cut = [{click = "Approve…", dialog = true}]},
+  {at = 2, type = "Clear, and it can be tested.", into = "css=dialog[open] textarea[name=comment]", cps = 40},
+  {at = 3, passphrase = "omar", cps = 24},
+  {at = 4, box = 2, on = "Deciding is your electronic signature"},
+  {at = 4, after = true, unbox = "all"},
+  {at = 4, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 5, stage = "Approved"},
+  {at = 5, box = 3, on = "css=details.ra-fold"},
+  {at = 6, unbox = "all"},
+  {at = 6, box = 4, on = "is not edited"},
+]
+
+[scene.6]
+# June plans VER-2: the verification's strip; title typed, the rest in a cut; Create; its page; the Trace row.
+min = 27
+prep = [{goto = "/records/Verification/new"}]
+steps = [
+  {at = 1, track = ["Planned", "Executed", "Passed"], track_name = "Verification", stage = "Planned"},
+  {at = 2, type = "Count tests on one charge, five prototypes", into = "css=main form input[name=title]", cps = 40},
+  {at = 2, cut = [
+    {click = "css=main form label.radio.multi:has(input[name=requirements]):has(span:text-is('Runs a day of visits on one charge'))"},
+    {click = "css=main form label.radio:has(input[name=method][value=test])"},
+    {click = "css=main form div.md-field:has(textarea[name=steps]) button:text-is('Markdown')"},
+    {fill = "1. Charge each unit fully.\n2. Run tests until it shuts down.\n3. Record the count.", into = "css=main form textarea[name=steps]"},
+    {click = "css=main form div.md-field:has(textarea[name=steps]) button:text-is('Visual')"},
+    {fill = "Each of the five completes 30 tests or more.", into = "css=main form div.md-field:has(textarea[name=acceptance]) .md-surface"},
+    {select = "June Pyke", into = "css=main form select[name=executor]"},
+  ]},
+  {at = 2, point = "css=main form div.md-field:has(textarea[name=steps]) .md-surface"},
+  {at = 2, after = true, cut = [{click = "css=main form button:text-is('Create')", nav = true}]},
+  {at = 3, point = "css=details.ra-fold"},
+  {at = 4, box = 1, on = "css=.rec-status"},
+  {at = 5, unbox = "all"},
+  {at = 5, box = 2, on = "css=details.ra-fold"},
+  {at = 7, unbox = "all"},
+  {at = 7, cut = [{goto = "/views/plm-requirements"}, {scroll = "css=div.section:has(h2:has-text('Trace')) table"}]},
+  {at = 7, box = 3, on = "css=div.section:has(h2:has-text('Trace')) tr:has-text('Runs a day of visits on one charge')"},
+]
+
+[scene.7]
+# June records the result: Pass, what she found; Paul the only reviewer offered; "Not June Pyke"; Executed.
+min = 26
+prep = [{goto = "/VER-2"}]
+steps = [
+  {at = 1, point = "Record the result…"},
+  {at = 1, cut = [{click = "Record the result…", dialog = true}]},
+  {at = 1, click = "css=dialog[open] label.radio:has(input[name=result][value=pass])"},
+  {at = 1, type = "Five prototypes ran 44, 46, 45, 47 and 44 tests on one charge.", into = "css=dialog[open] div.md-field:has(textarea[name=findings]) .md-surface", cps = 60},
+  {at = 1, box = 1, on = "css=dialog[open] div.md-field:has(textarea[name=findings])"},
+  {at = 2, unbox = "all"},
+  # the dialog is at its scroll end here, so "Not June Pyke" stays at its foot, in the burned captions' band: the
+  # label goes right, beside the dialog and above that band (left to itself it went above, under the caption)
+  {at = 2, scroll = "css=dialog[open] select[name^='assign:']"},
+  {at = 3, select = "Paul LeBlanc", into = "css=dialog[open] select[name^='assign:']"},
+  {at = 4, box = 2, on = "Not June Pyke", place = "right"},
+  {at = 4, after = true, unbox = "all"},
+  {at = 4, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 5, stage = "Executed"},
+  {at = 5, box = 3, on = "row=Run by"},
+  {at = 5, box = 4, on = "css=.rec-status"},
+]
+
+[scene.8]
+# Paul: VER-2 in his list; Passed…, signed; three automations; the requirement under Verified on the board.
+min = 24
+prep = [{goto = "/"}]
+steps = [
+  {at = 1, box = 1, on = "VER-2 && Verify requirements: Count tests on one charge, five prototypes"},
+  {at = 1, after = true, unbox = "all"},
+  {at = 1, after = true, cut = [{click = "Verify requirements: Count tests on one charge, five prototypes", nav = true}]},
+  {at = 2, point = "Passed…"},
+  {at = 2, cut = [
+    {click = "Passed…", dialog = true},
+    {fill = "Counts match the bench log; all five over 30.", into = "css=dialog[open] textarea[name=comment]"},
+  ]},
+  {at = 2, passphrase = "paul", cps = 30},
+  {at = 2, box = 2, on = "Deciding is your electronic signature"},
+  {at = 2, after = true, unbox = "all"},
+  {at = 2, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 3, stage = "Passed"},
+  {at = 3, point = "css=details.ra-fold"},
+  {at = 4, box = 3, on = "css=details.ra-fold"},
+  {at = 5, unbox = "all"},
+  {at = 5, cut = [{goto = "/views/plm-requirements"}]},
+  {at = 5, track = true, stage = "Verified"},
+  {at = 6, point = "css=section.col[data-col=verified] .tile:has-text('Runs a day of visits on one charge')"},
+]
+
+[scene.9]
+# The proof: REQ-5 under Verified; its Trace row (scrolled up, clear of the chat button); Omar's approval on REQ-5's
+# Signatures tab (the view has no approval sign-offs); VER-2 run by June, signed off by Paul; the Trace again. The
+# strip comes down.
+min = 30
+prep = [{switch = "june", to = "/views/plm-requirements"}]
+steps = [
+  {at = 1, point = "css=section.col[data-col=verified] .tile:has-text('Runs a day of visits on one charge')"},
+  {at = 2, scroll = "css=div.section:has(h2:has-text('Trace')) table"},
+  {at = 2, box = 1, on = "css=div.section:has(h2:has-text('Trace')) table"},
+  {at = 2, point = "css=div.section:has(h2:has-text('Trace')) tr:has-text('Runs a day of visits on one charge') td >> nth=1"},
+  {at = 2, point = "css=div.section:has(h2:has-text('Trace')) tr:has-text('Runs a day of visits on one charge') td >> nth=3"},
+  {at = 2, point = "css=div.section:has(h2:has-text('Trace')) tr:has-text('Runs a day of visits on one charge') td >> nth=5"},
+  {at = 2, point = "css=div.section:has(h2:has-text('Trace')) tr:has-text('Runs a day of visits on one charge') td >> nth=6"},
+  {at = 3, unbox = "all"},
+  {at = 3, cut = [
+    {goto = "/REQ-5"},
+    {click = "css=nav.tabs a[href='?tab=signatures']", nav = true},
+    {scroll = "css=main table tr:has-text('I approve this requirement')"},
+  ]},
+  {at = 3, box = 2, on = "css=main table tr:has-text('I approve this requirement')"},
+  {at = 5, unbox = "all"},
+  {at = 5, cut = [{goto = "/views/plm-requirements"}, {scroll = "css=div.section:has(h2:has-text('Verification sign-offs'))"}]},
+  {at = 5, box = 3, on = "css=div.section:has(h2:has-text('Verifications')) tr:has-text('Count tests on one charge, five prototypes')"},
+  {at = 6, point = "css=div.section:has(h2:has-text('Verifications')) tr:has-text('Count tests on one charge, five prototypes') td >> nth=5"},
+  # the view's sign-offs sit at the page's foot, where any label lands under the burned captions (the overlay keeps
+  # labels 150 px clear of the foot; the captions take about 280): Paul's sign-off is boxed on VER-2's Signatures tab
+  {at = 7, unbox = "all"},
+  {at = 7, cut = [
+    {goto = "/VER-2"},
+    {click = "css=nav.tabs a[href='?tab=signatures']", nav = true},
+    {scroll = "css=main table tr:has-text('I confirm this verification passed')"},
+  ]},
+  {at = 7, box = 4, on = "css=main table tr:has-text('I confirm this verification passed')"},
+  {at = 8, unbox = "all"},
+  {at = 8, cut = [{goto = "/views/plm-requirements"}, {scroll = "css=div.section:has(h2:has-text('Trace')) table"}]},
+  {at = 8, box = 1, on = "css=div.section:has(h2:has-text('Trace')) table"},
+  {at = 10, track = []},
+  {at = 10, lower = "You validate it for your own use."},
+  {at = "end", lower = ""},
+]
+
+[scene.10.card]
+kind = "recap"
+title = "One design input, written to verified"
+columns = [
+  {who = "person", head = "People", items = ["1 engineer, 2 reviewers", "2 signatures"]},
+  {who = "agent", head = "Agents", items = ["None in this one"]},
+  {who = "hub", head = "Schooner", items = ["Routed 3 steps, each with a due date", "Numbered the approved revision", "Wrote the test onto the requirement", "Kept the trace"]},
+]
+line = "The matrix was never built. It was just there."
+reveal = [2, 4, 5]
+line_at = 7

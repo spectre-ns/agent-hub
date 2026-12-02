@@ -1,0 +1,196 @@
+# What the browser does in the dms video (document control, the first of two); pipeline/directions.py gives the
+# format. Recorded on its own fresh medical-device demo, as shipped: Ines revises SOP-110 (DOC-5) and sends it to
+# Omar; Omar approves it and signs; Ines reads it and signs; Omar signs it as read on the document itself. Records
+# are found by their titles, not their keys, except SOP-110 (DOC-5 on every fresh install). A re-take starts from a
+# fresh demo. What comes round by itself afterwards is directions/dms-upkeep.toml.
+
+sign = ["omar", "ines"]
+track = ["Draft", "In review", "Approved", "Proposed obsolete", "Obsolete"]
+
+[scene.1.card]
+kind = "problem"
+title = "A procedure changes."
+lines = [
+  "Someone saves a new file, and calls it final.",
+  "Someone emails everyone: please read this.",
+  "Someone keeps a spreadsheet of who replied.",
+]
+foot = "Which version is in force? Who has read it?"
+reveal = [3, 4, 5]
+foot_at = 6
+
+[scene.2]
+# The Documents board, by status; then the "Control a document" workflow: a signed decision in In review, the
+# automations on the Approve edge, "Agents may do: nothing"; the document's strip comes up, nothing lit.
+min = 30
+prep = [{expect = {key = "DOC-5", field = "status", value = "approved"}}, {goto = "/views/dms-documents"}]
+steps = [
+  {at = 2, point = "Complaint handling && SOP-110"},
+  {at = 3, point = "exact=Approved"},
+  {at = 4, goto = "/workflows/dms-review"},
+  {at = 4, box = 1, on = "css=svg.wf-graph g.wf-node[data-state=in-review]"},
+  {at = 5, unbox = "all"},
+  {at = 5, box = 2, on = "css=svg.wf-graph g.wf-node.k-do:has-text('Publish the approved document')"},
+  {at = 6, unbox = "all"},
+  {at = 6, top = true},
+  {at = 6, box = 3, on = "row=Agents may do"},
+  {at = 7, track = true},
+]
+
+[scene.3]
+# DOC-5 at revision 4, the locked note; Revise; the hub numbers revision 5, puts the writing in her list, and keeps
+# revision 4 in front of everyone.
+min = 22
+prep = [{goto = "/DOC-5"}]
+steps = [
+  {at = 1, point = "row=Revision"},
+  {at = 2, box = 1, on = "is not edited. Revise to change it"},
+  {at = 3, unbox = "all"},
+  {at = 3, top = true},
+  {at = 3, click = "exact=Revise", dialog = true},
+  {at = 3, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 3, after = true, stage = "Draft"},
+  {at = 4, box = 2, on = "css=details.ra-fold"},
+  {at = 5, point = "row=Revision"},
+  {at = 6, unbox = "all"},
+  {at = 6, box = 3, on = "css=.rec-status"},
+  {at = 7, unbox = "all"},
+  {at = 7, box = 4, on = "css=section.card.in-use"},
+]
+
+[scene.4]
+# Ines edits Body and What changed, saves, and sends it for review to Omar, the one document controller.
+min = 26
+prep = [{goto = "/DOC-5"}, {click = "exact=Edit", nav = true}]
+steps = [
+  # clicked into, then typed at its end with no `into`: a quiet replay (--scenes 5 onwards) types it too, not fills
+  {at = 1, click = "css=main form div.md-surface"},
+  {at = 1, type = "A complaint that mentions heat, smoke or a burn is read the day it arrives.", end = true, newline = true, cps = 40},
+  {at = 2, fill = "", into = "css=main form textarea[name=change_summary]"},
+  {at = 2, type = "Heat, smoke or burn complaints are read the day they arrive. Replaces QN-031.", into = "css=main form textarea[name=change_summary]", cps = 48},
+  {at = 2, box = 1, on = "row=What changed"},
+  {at = 2, after = true, unbox = "all"},
+  {at = 2, after = true, cut = [{click = "css=main form button:text-is('Save')", nav = true}]},
+  # the dialog loads from the hub: opened in a cut, so a slow load is not a held shot
+  {at = 3, cut = [{click = "Send for review…", dialog = true}]},
+  {at = 4, box = 2, on = "row=Who does"},
+  {at = 4, select = "Omar Haddad", into = "css=dialog[open] select[name^='assign:']"},
+  {at = 4, after = true, unbox = "all"},
+  {at = 4, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 5, stage = "In review"},
+  {at = 5, box = 3, on = "css=.rec-status"},
+]
+
+[scene.5]
+# Omar: the review in his list; the step he decides; what changed; Approve… with his comment and passphrase.
+min = 24
+prep = [{goto = "/"}]
+steps = [
+  {at = 1, box = 1, on = "Control a document: SOP-110 Complaint handling"},
+  {at = 1, after = true, unbox = "all"},
+  {at = 1, after = true, cut = [{click = "Control a document: SOP-110 Complaint handling", nav = true}]},
+  {at = 3, box = 2, on = "css=#work .rw-step h3"},
+  {at = 4, unbox = "all"},
+  {at = 4, box = 3, on = "css=details:has(summary:has-text('What changed since the version in use'))"},
+  {at = 5, unbox = "all"},
+  {at = 5, top = true},
+  # the dialog's form loads from the hub: opened in a cut, so a slow load is not a held shot
+  {at = 5, cut = [{click = "Approve…", dialog = true}]},
+  {at = 5, type = "Clear, and it's what we do now.", into = "css=dialog[open] textarea[name=comment]", cps = 36},
+  {at = 6, box = 4, on = "Deciding is your electronic signature", place = "right"},
+  {at = 7, passphrase = "omar"},
+  {at = 7, after = true, unbox = "all"},
+  {at = 7, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+]
+
+[scene.6]
+# DOC-5 approved: the two automations, in force today and reviewed a year on, the two readers asked, and Ines's
+# unread copy of revision 4 withdrawn.
+min = 26
+prep = [{goto = "/DOC-5"}]
+steps = [
+  {at = 1, stage = "Approved"},
+  {at = 2, box = 1, on = "css=details.ra-fold"},
+  {at = 3, unbox = "all"},
+  {at = 3, box = 2, on = "row=Effective from"},
+  {at = 3, after = true, point = "row=Review by"},
+  {at = 4, unbox = "all"},
+  {at = 4, scroll = "css=section#link-TrainingRecord"},
+  {at = 4, box = 3, on = "css=section#link-TrainingRecord"},
+  {at = 5, unbox = "all"},
+  {at = 5, point = "SOP-110 Complaint handling, revision 4: Ines Doucet"},
+  # the answer's label comes with the answer
+  {at = 6, box = 4, on = "SOP-110 Complaint handling, revision 4: Ines Doucet"},
+]
+
+[scene.7]
+# Ines: the reading in her own list; her training record; "Read and understood…", signed with her passphrase; final.
+min = 20
+prep = [{goto = "/"}]
+steps = [
+  {at = 1, track = ["To read", "Read and understood"], stage = "To read"},
+  {at = 1, box = 1, on = "Read a controlled document: SOP-110 Complaint handling, revision 5"},
+  {at = 1, after = true, unbox = "all"},
+  {at = 1, after = true, cut = [{click = "Read a controlled document: SOP-110 Complaint handling, revision 5", nav = true}]},
+  {at = 2, box = 2, on = "css=.rec-status"},
+  {at = 3, unbox = "all"},
+  # the dialog loads from the hub: opened in a cut, so a slow load is not a held shot
+  {at = 3, cut = [{click = "Read and understood…", dialog = true}]},
+  {at = 3, check = "I have read it, and I sign it"},
+  {at = 4, box = 3, on = "Moving it is your electronic signature", place = "right"},
+  {at = 4, passphrase = "ines"},
+  {at = 4, after = true, unbox = "all"},
+  {at = 4, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 5, stage = "Read and understood"},
+  {at = 5, point = "row=Signed by"},
+  {at = 6, box = 4, on = "is final: nothing changes it"},
+]
+
+[scene.8]
+# Omar signs revision 5 as read on the document itself; the hub completes his training record; both readings signed.
+min = 18
+prep = [{goto = "/DOC-5"}, {click = "exact=Signatures", nav = true}]
+steps = [
+  {at = 1, stage = "To read"},
+  {at = 2, box = 1, on = "exact=Sign this version"},
+  {at = 2, passphrase = "omar", into = "css=main form[action$='/sign'] input[name=passphrase]"},
+  {at = 2, after = true, unbox = "all"},
+  {at = 2, after = true, cut = [{click = "css=main form[action$='/sign'] button.primary", nav = true}]},
+  {at = 3, stage = "Read and understood"},
+  {at = 3, box = 2, on = "css=details.ra-fold"},
+  {at = 4, unbox = "all"},
+  {at = 4, cut = [{click = "exact=Details", nav = true}, {scroll = "css=section#link-TrainingRecord"}]},
+  {at = 4, box = 3, on = "css=section#link-TrainingRecord"},
+]
+
+[scene.9]
+# The proof: revision 5 on the board; who has read it, in the Training view; the History; the Track's banner.
+min = 22
+prep = [{goto = "/views/dms-documents"}]
+steps = [
+  {at = 1, track = []},
+  {at = 2, box = 1, on = "css=section.col[data-col=approved] .tile:has-text('SOP-110')"},
+  {at = 4, unbox = "all"},
+  {at = 4, cut = [{goto = "/views/dms-training"}, {scroll = "Training records, by document"}]},
+  {at = 5, box = 2, on = "css=div.dash-cell:has(h2:has-text('Training records, by document'))"},
+  {at = 7, unbox = "all"},
+  {at = 7, cut = [{goto = "/DOC-5"}, {click = "exact=History", nav = true}]},
+  # the last "Approve" line: the demo's own approval of revision 4 is higher up the same History
+  {at = 7, box = 3, on = "css=li.jr-line.jr-person:has-text('Approve the document for use') >> nth=-1"},
+  {at = 8, unbox = "all"},
+  {at = 8, cut = [{goto = "/track"}]},
+  {at = 8, box = 4, on = "The track verifies"},
+  {at = "end", wait = 1.2},
+]
+
+[scene.10.card]
+kind = "recap"
+title = "One revision, start to finish"
+columns = [
+  {who = "person", head = "People", items = ["1 revision written", "1 signed decision", "2 readings signed"]},
+  {who = "agent", head = "The agent", items = ["None in this one"]},
+  {who = "hub", head = "Schooner", items = ["Numbered the revision", "Published it, set its review", "Asked 2 readers", "Withdrew 1 unread copy", "Wrote the audit trail"]},
+]
+line = "Nobody chased a signature."
+reveal = [2, 3, 4]
+line_at = 8

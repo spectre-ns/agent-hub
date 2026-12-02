@@ -1,0 +1,232 @@
+# What the browser does in the wiki-sop video (a wiki page becomes a procedure, the second of two; scripts/wiki.md is
+# the first); pipeline/directions.py gives the format. Recorded on its own fresh ironbound demo. Off camera, in scene
+# 2's prep, the first half's moves are made as its walk made them (Ken's question and the agent's answer, the flag to
+# Omar, Ken's fix to step 2, Omar's signed check), so Line clearance (WIKI-5) is checked and current. Then Ines makes
+# it a controlled document, SOP-240 (DOC-8), names its readers and sends it to Omar; Omar approves it and signs; Ken
+# reads it and signs (TRN-4). The keys are the same on every fresh install. A re-take starts from a fresh demo.
+#
+# The filed PDF is shown nowhere: the recorder's browser opens no PDF and the pipeline has no inset action yet. The
+# file is fetched (clicked) as Ines in scene 5, as Omar in scene 7 and as Ken in scene 9, in cuts, so the History's
+# "Who viewed it" lists all three in scene 10. A click that opens a page on camera is a point then a cut: a page load
+# settles in 8 to 13 seconds on a record page, which no sentence covers.
+
+sign = ["omar", "ken"]
+track = ["Filed in document control", "Draft", "In review", "Approved"]
+
+[scene.1.card]
+kind = "problem"
+title = "It's in the wiki."
+lines = [
+  "A wiki page isn't a procedure.",
+  "Nobody approved it. Nobody has checked it in months.",
+  "So someone retypes it into a template.",
+  "Now there are two versions.",
+]
+foot = "One that people read. One that was approved. Which one is true?"
+reveal = [3, 4, 6, 7]
+foot_at = 8
+
+[scene.2]
+# Off camera: the first half (scripts/wiki.md, scenes 3 to 7). On camera: the Wiki view; the sidebar's Controlled
+# documents and Wiki pages; Line clearance, checked and signed; the strip comes up, nothing lit.
+min = 16
+prep = [
+  {goto = "/WIKI-5"},
+  {type = "@wiki", into = "css=form#c-new textarea[name=body]"},
+  {wait = 0.8},
+  {press = "Enter"},
+  {type = "who signs the line clearance?"},
+  {click = "css=form#c-new button.primary", nav = true},
+  {agents = "wiki-agent"},
+  {goto = "/WIKI-5"},
+  {click = "Flag as out of date…", dialog = true},
+  {select = "Omar Haddad", into = "css=dialog[open] select[name^='assign:']"},
+  {click = "css=dialog[open] button.primary", nav = true},
+  {expect = {key = "WIKI-5", field = "status", value = "needs-check"}},
+  {click = "exact=Edit"},
+  {click = "css=.live-editor .live-surface ol li:nth-child(2)"},
+  {press = "End"},
+  {type = " And the torque driver's."},
+  {wait = 1.5},
+  {click = "exact=Update", nav = true},
+  {switch = "omar", to = "/WIKI-5"},
+  {click = "Confirm it is current…", dialog = true},
+  {passphrase = "omar"},
+  {click = "css=dialog[open] button.primary", nav = true},
+  {expect = {key = "WIKI-5", field = "status", value = "published"}},
+  {switch = "ken", to = "/views/wiki-home"},
+]
+steps = [
+  {at = 1, point = "Spaces and pages"},
+  {at = 2, point = "exact=Controlled documents"},
+  {at = 2, after = true, point = "exact=Wiki pages"},
+  {at = 3, point = "exact=Line clearance"},
+  {at = 3, after = true, cut = [{click = "exact=Line clearance", nav = true}]},
+  {at = 4, track = true},
+  {at = 4, point = "Last checked"},
+]
+
+[scene.3.card]
+kind = "map"
+title = "From wiki page to controlled procedure"
+stages = [
+  {name = "Make a controlled document", who = "hub", does = "files a fixed copy as a draft"},
+  {name = "Control a document", who = "person", does = "a controller approves, and signs"},
+  {name = "Read a controlled document", who = "person", does = "each reader signs"},
+]
+between = "Schooner routes each step to a named person, files the copy, sets the dates and asks the readers."
+reveal = [1, 2, 3]
+between_at = 4
+
+[scene.4]
+# Ines on the checked page; her one more button; SOP-240 typed, nothing else; the hub files the PDF as a draft that
+# is hers, in her work, with a due date.
+min = 44
+prep = [{expect = {key = "WIKI-5", field = "status", value = "published"}}, {goto = "/WIKI-5"}]
+steps = [
+  {at = 1, point = "Last checked"},
+  {at = 1, after = true, point = "1 signature"},
+  {at = 2, point = "And the torque driver's."},
+  {at = 4, top = true},
+  {at = 4, point = "exact=Make a controlled document"},
+  {at = 5, box = 1, on = "exact=Make a controlled document"},
+  {at = 6, unbox = "all"},
+  {at = 6, click = "exact=Make a controlled document", dialog = true},
+  {at = 7, type = "SOP-240", into = "css=dialog[open] input[name=number]", cps = 14},
+  {at = 7, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 8, stage = "Filed in document control"},
+  {at = 8, box = 2, on = "css=details.ra-fold"},
+  {at = 9, unbox = "all"},
+  {at = 9, box = 3, on = "css=ul.ra-started li"},
+  {at = "end", unbox = "all"},
+]
+
+[scene.5]
+# SOP-240, the draft: its File (Ines fetches it in a cut, where the inset goes); "Made from the wiki page …
+# (version 5)"; "Started by Line clearance". (The PDF's inset, and callout 1 on its footer, wait for the pipeline: the
+# cursor rests on the File row instead.)
+min = 26
+prep = [{expect = {key = "DOC-8", field = "status", value = "draft"}}, {goto = "/WIKI-5"}]
+steps = [
+  {at = 1, point = "exact=SOP-240 Line clearance"},
+  {at = 1, after = true, cut = [{click = "exact=SOP-240 Line clearance", nav = true}]},
+  {at = 2, stage = "Draft"},
+  {at = 2, cut = [{click = "exact=SOP-240 Line clearance.pdf"}]},
+  {at = 2, point = "row=File"},
+  {at = 4, box = 2, on = "The controlled text is the PDF under File"},
+  {at = 5, box = 3, on = "css=p.wp-started-by"},
+  {at = "end", unbox = "all"},
+]
+
+[scene.6]
+# Ines names who must read it (Edit, two role ids, Save), then sends it for review to Omar; In review, locked.
+min = 30
+prep = [{expect = {key = "DOC-8", field = "status", value = "draft"}}, {goto = "/SOP-240"}]
+steps = [
+  {at = 1, point = "exact=Edit"},
+  {at = 1, after = true, cut = [{click = "exact=Edit", nav = true}, {scroll = "css=main form textarea[name=trainees]"}]},
+  {at = 2, type = "production", into = "css=main form textarea[name=trainees]", cps = 30},
+  {at = 3, type = "quality-manager", newline = true, cps = 40},
+  {at = 3, cut = [{click = "css=main form button:text-is('Save')", nav = true}]},
+  {at = 3, box = 1, on = "row=Who must read it"},
+  {at = 4, unbox = "all"},
+  {at = 4, click = "Send for review…", dialog = true},
+  {at = 5, box = 2, on = "row=Who does"},
+  {at = 5, select = "Omar Haddad", into = "css=dialog[open] select[name^='assign:']"},
+  {at = 5, after = true, unbox = "all"},
+  {at = 5, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 6, stage = "In review"},
+  {at = 6, box = 3, on = "css=div.rec-status", place = "below"},
+  {at = 6, wait = 1.2},
+  {at = 6, box = 4, on = "is not edited"},
+  {at = "end", unbox = "all"},
+]
+
+[scene.7]
+# Omar: the approval in his list; the step, never the author's; he opens the file (a cut); "Approve…": what follows,
+# his signature.
+min = 27
+prep = [{expect = {key = "DOC-8", field = "status", value = "in-review"}}, {goto = "/"}]
+steps = [
+  {at = 1, box = 1, on = "Control a document: SOP-240 Line clearance && Due in"},
+  {at = 1, after = true, unbox = "all"},
+  {at = 1, after = true, cut = [{click = "Control a document: SOP-240 Line clearance", nav = true}]},
+  {at = 2, box = 2, on = "css=#work .rw-step h3"},
+  {at = 4, unbox = "all"},
+  {at = 4, cut = [{click = "exact=SOP-240 Line clearance.pdf"}, {top = true}]},
+  {at = 4, point = "Approve…"},
+  {at = 5, cut = [{click = "Approve…", dialog = true}]},
+  {at = 5, box = 3, on = "css=dialog[open] ul.then"},
+  {at = 6, box = 4, on = "Deciding is your electronic signature"},
+  {at = 6, passphrase = "omar"},
+  {at = 7, after = true, unbox = "all"},
+  {at = 7, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+]
+
+[scene.8]
+# SOP-240 approved: the two automations; in force today, reviewed a year on; the three readers asked.
+min = 27
+prep = [{expect = {key = "DOC-8", field = "status", value = "approved"}}, {goto = "/SOP-240"}]
+steps = [
+  {at = 1, stage = "Approved"},
+  {at = 2, box = 1, on = "css=details.ra-fold"},
+  {at = 3, unbox = "all"},
+  {at = 3, box = 2, on = "row=Effective from"},
+  {at = 3, after = true, point = "row=Review by"},
+  {at = 4, unbox = "all"},
+  {at = 4, scroll = "css=section#link-TrainingRecord"},
+  {at = 4, box = 3, on = "css=section#link-TrainingRecord"},
+  {at = "end", unbox = "all"},
+]
+
+[scene.9]
+# Ken: the reading in his list; its due date; he opens the approved copy (a cut); "Read and understood…", signed;
+# final.
+min = 28
+prep = [{expect = {key = "TRN-4", field = "status", value = "assigned"}}, {goto = "/"}]
+steps = [
+  {at = 1, track = ["To read", "Read and understood"], stage = "To read"},
+  {at = 2, box = 1, on = "Read a controlled document: SOP-240 Line clearance"},
+  {at = 2, after = true, unbox = "all"},
+  {at = 2, after = true, cut = [{click = "Read a controlled document: SOP-240 Line clearance", nav = true}]},
+  {at = 3, box = 2, on = "row=Due"},
+  {at = 4, unbox = "all"},
+  {at = 4, cut = [{goto = "/SOP-240"}, {click = "exact=SOP-240 Line clearance.pdf"}, {goto = "/TRN-4"}]},
+  {at = 4, click = "Read and understood…", dialog = true},
+  {at = 4, check = "I have read it, and I sign it"},
+  {at = 5, box = 3, on = "css=dialog[open] div.sign-move"},
+  {at = 5, passphrase = "ken"},
+  {at = 5, after = true, unbox = "all"},
+  {at = 5, after = true, cut = [{click = "css=dialog[open] button.primary", nav = true}]},
+  {at = 6, stage = "Read and understood"},
+  {at = 6, box = 4, on = "is final"},
+]
+
+[scene.10]
+# The proof, as Omar: SOP-240's History; who opened its file; the Track's banner.
+min = 22
+prep = [{expect = {key = "TRN-4", field = "status", value = "completed"}}, {goto = "/SOP-240"}]
+steps = [
+  {at = 1, track = []},
+  {at = 1, point = "exact=History"},
+  {at = 1, after = true, cut = [{click = "exact=History", nav = true}]},
+  {at = 2, box = 1, on = "css=section#journey"},
+  {at = 3, unbox = "all"},
+  {at = 3, box = 2, on = "css=h3:text-is('Who viewed it') + div.tablewrap"},
+  {at = 4, unbox = "all"},
+  {at = 4, cut = [{goto = "/track"}]},
+  {at = 4, box = 3, on = "The track verifies"},
+  {at = "end", wait = 1.2},
+]
+
+[scene.11.card]
+kind = "recap"
+title = "One page, from how-to to procedure"
+columns = [
+  {who = "person", head = "People", items = ["Ines: 1 number typed, 2 roles named", "2 signatures: Omar's approval, Ken's reading"]},
+  {who = "agent", head = "The agent", items = ["None in this part"]},
+  {who = "hub", head = "Schooner", items = ["Filed 1 PDF, opened 4 records", "Routed 5 pieces of work", "Set 5 due dates, 1 review date", "Ran 3 automations", "Wrote the audit trail"]},
+]
+line = "One page. One signed copy. Nothing retyped."
+reveal = [2, 5, 6]
+line_at = 8
