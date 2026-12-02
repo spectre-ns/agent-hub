@@ -821,6 +821,17 @@ A record's own events start a workflow too: `trigger.event = "record.created:<Ty
 page, with `event.meaning`, `event.by`, `event.seq` and `event.version` for `trigger.when`). A signed move is heard as
 the move it makes. A type above the record's own hears its records' events as well.
 
+An event workflow about a record may say `trigger.where` too: it starts only for a record the condition holds for. The
+condition reads `record` and, for a type keyed from another record (`key = { from = ... }`), `scope`, that other record as
+stored: `where = "scope.review == true"` is for the records whose scope asks for it. With `trigger.ends_when_not =
+true` the condition must go on holding while the run is unbegun: each time its record is saved, a run (of this workflow,
+about this record) whose record no longer meets `where` is withdrawn if nobody has begun it: no work of it was claimed,
+held, taken over, passed on, answered or decided, an agent's included (the track has no `item.claimed`, `item.held`,
+`item.taken_over`, `item.passed_on`, `item.completed` or `gate.decided` for it). Its open work is cancelled and
+`run.stopped` goes on the track with the reason "withdrawn: the record no longer meets its start condition", which the
+record's History shows. A run someone has begun is left alone, and one whose record still meets the condition is not
+touched. Needs `where` and a `record`.
+
 A late run is flagged once, `run.deadline_missed` on the track, and keeps `deadline_at` and `deadline_missed_at` (a
 run that finishes late before the tick sees it is marked too). Schedules: `hourly`, `every 15m` to `every 24h`
 (stretches counted from midnight), `daily 07:00`, `weekdays 07:00`, `weekly mon 08:00` or `weekly mon,wed,fri 08:00`,

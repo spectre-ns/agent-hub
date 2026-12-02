@@ -970,6 +970,16 @@ class Engine:
         if why:
             raise Invalid(why)
 
+    def where_context(self, rec: dict) -> dict:
+        """What ``trigger.where`` reads: the ``record``; its ``scope`` (the record its type's key is made from, as
+        stored; empty when its type has none or it names none); and ``run.today``, the practice's date."""
+        rt = self.hub.record_type(rec.get("resourceType") or "")
+        scope = {}
+        if rt is not None and rt.key_from:
+            ref = self.hub.resolve_ref(schema.ref_of(schema.first(rec, rt.key_from["path"])))
+            scope = (self.hub.records.read(*ref.split("/", 1)) if ref else None) or {}
+        return {"record": rec, "scope": scope, "run": {"today": self.now().date().isoformat()}}
+
     def where_refusal(self, wf, record: str | None) -> str | None:
         """Why ``wf`` is not started by hand about ``record``, or None. A workflow its schedule starts for each
         record of ``trigger.for_each`` where ``trigger.where`` holds is for those records alone: started by hand on
@@ -982,7 +992,7 @@ class Engine:
         rtype, rid = record.split("/", 1)
         scope = wf.for_each or wf.record
         rec = self.hub.records.read(rtype, rid) if scope and self.hub.is_a(rtype, scope) else None
-        if rec is None or expr.holds(wf.where, {"record": rec, "run": {"today": self.now().date().isoformat()}}):
+        if rec is None or expr.holds(wf.where, self.where_context(rec)):
             return None
         rt = self.hub.record_type(rtype)
         if not wf.for_each:
@@ -4184,6 +4194,8 @@ class Engine:
         if change == "transitioned" and rt.is_final(state):
             self.close_notices_about([f"{t}/{rec['id']}" for t in kin], actor, cause,
                                      f"the {rt.label.lower()} it is about is {rt.state_label(state).lower()}")
+        if change in ("updated", "transitioned"):
+            self.withdraw_unmet(rec, ref, actor, cause)
         events = {f"record.{change}:{t}" for t in kin}
         if change == "transitioned":
             events |= {f"record.updated:{t}" for t in kin}
@@ -4196,7 +4208,7 @@ class Engine:
                 continue
             ctx = {"event": {**(event or {}), "type": wf.event, "change": change, "ref": ref}, "record": rec,
                    "before": before or {}}
-            if not self._starts_on(wf, wf.event, ctx):
+            if not self._starts_on(wf, wf.event, ctx) or (wf.where and not self._where_holds(wf, rec)):
                 continue
             starter = actor if actor.get("kind") in ("person", "agent", "service") else self.automation_actor_for(wf)
             inputs = {f["name"]: rec.get(f["name"]) for f in wf.inputs if f["name"] in rec}
@@ -4208,6 +4220,33 @@ class Engine:
                                       data={"workflow": wf.id, "event": wf.event, "error": str(exc)})
         self.recheck_waits(cause, ref)
         return started
+
+    def _where_holds(self, wf, rec: dict) -> bool:
+        try:
+            return expr.holds(wf.where, self.where_context(rec))
+        except expr.ExprError:
+            return False
+
+    BEGUN = ("item.claimed", "item.held", "item.taken_over", "item.passed_on", "item.completed", "gate.decided")
+
+    def withdraw_unmet(self, rec: dict, ref: str, actor: dict, cause: int | None) -> list[str]:
+        """A record was saved: each running run about it of a workflow with ``trigger.ends_when_not`` whose record no
+        longer meets ``trigger.where`` is withdrawn (``stop``, with the reason), provided nobody has begun it: no work
+        of it was claimed, held, taken over, passed on, answered or decided (an agent's reading started, a person's
+        answer given), as its track says. A run someone has acted on is left to them, and one whose record still meets
+        the condition is not touched. The ids withdrawn."""
+        ids = [w["workflow"].id for w in self.hub.workflows() if w["workflow"].ends_when_not and w["workflow"].where]
+        if not ids:
+            return []
+        out = []
+        for run in self.hub.db.runs.find({"record": ref, "status": "running", "workflow_id": {"$in": ids}},
+                                         fields=["id", "workflow_id", "version"]):
+            wf = self.hub.workflow(run["workflow_id"], run["version"])[0]
+            if wf.ends_when_not and wf.where and not self._where_holds(wf, rec) and not self.hub.db.events.find_one(
+                    {"run_id": run["id"], "action": {"$in": self.BEGUN}}, fields=["seq"]):
+                self.stop(actor, run["id"], "withdrawn: the record no longer meets its start condition", cause)
+                out.append(run["id"])
+        return out
 
     def close_notices_about(self, refs: list[str], actor: dict, cause: int | None, why: str) -> list[str]:
         """The notices about a record (``about``: its reference, by its own type or one above it) are done once it
@@ -4287,7 +4326,7 @@ class Engine:
             seq = hub.track.append(actor, "schedule.fired", f"workflow:{wf.id}", data={"slot": slot})
             if wf.for_each:
                 for rec in hub.records.search(hub.family(wf.for_each), limit=None):
-                    if wf.where and not expr.holds(wf.where, {"record": rec, "run": {"today": now.date().isoformat()}}):
+                    if wf.where and not expr.holds(wf.where, {**self.where_context(rec), "run": {"today": now.date().isoformat()}}):
                         continue
                     ref = f"{rec['resourceType']}/{rec['id']}"
                     on = wf.record and hub.is_a(rec["resourceType"], wf.record)

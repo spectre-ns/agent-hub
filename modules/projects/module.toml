@@ -55,7 +55,8 @@ notes are grouped by Nova, and a sprint is completed to the person who started i
 
 Finding and following: the reporter and the assignee follow an issue, and the boards have quick filters (mine,
 unassigned, bugs, overdue). The roadmap draws epics, sprints and releases over time, a band for each project. An epic
-has a start date. Any issue may be part of any other, at any depth. Versions approved before keep running as they were."""
+has a start date. Any issue may be part of any other, at any depth. A triage no one has begun is withdrawn when its issue moves
+to a project that does not ask for it. Versions approved before keep running as they were."""
 summary = "Projects and their issues: keys per project, a workflow each project picks, sprints, releases, work logs and agents that triage and draft."
 requires = []
 shortcuts = ["Project", "Sprint", "Epic", "Story", "Bug", "ProjectTask", "Release"]

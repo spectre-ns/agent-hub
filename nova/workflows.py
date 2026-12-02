@@ -34,7 +34,13 @@ or one from the practice's event catalogue) when ``trigger.when`` holds, or on a
 once per slot), once per record of ``trigger.for_each`` matching ``trigger.where``. Such a workflow that people may
 also start by hand is offered, and started, only on a record ``trigger.where`` holds for (``Engine.where_refusal``). A
 workflow started by hand alone may say ``trigger.where`` too: it is then offered, and started, only on a record of its own
-type where that holds.
+type where that holds, and so may one that starts on an event: it starts only for a record where that holds. ``where`` reads
+``record`` and, for a record of a type keyed from another (``key = { from = ... }``), ``scope``: that other record, as stored
+(``scope.review == true``: only for a record whose scope asks for it). ``trigger.ends_when_not = true`` keeps the condition
+true for the life of the run: each time the record is saved, a run of the workflow that has not been acted on (no work of it
+claimed, finished or held) whose record no longer meets ``trigger.where`` is withdrawn, its open work cancelled, and the
+record's History says why (``run.stopped``: "withdrawn: the record no longer meets its start condition"). A run someone
+has begun is never withdrawn.
 
 A ``[deadline]`` table (``within = "5d"``, ``escalate_to = "<role>"``) gives every run a time to be done by: a run still
 open after it is flagged once (``run.deadline_missed``, a notice to that role) and keeps ``deadline_missed_at``.
@@ -298,7 +304,8 @@ class Workflow:
     when: str | None = None          # trigger.when: a condition over ``event`` (and ``record`` for record events)
     schedule: str | None = None
     for_each: str | None = None      # a record type: one run per matching record when the schedule fires
-    where: str | None = None         # trigger.where: a condition over ``record`` for for_each
+    where: str | None = None         # trigger.where: a condition over ``record`` (and ``scope``) for for_each, or an event
+    ends_when_not: bool = False      # trigger.ends_when_not: an untouched run is withdrawn once its record leaves ``where``
     deadline: str | None = None      # [deadline] within: a run still open this long after it started is late
     deadline_escalate_to: str | None = None  # [deadline] escalate_to: the role told when it is
     one_open_per: str | None = None  # trigger.one_open_per: "record" or "input.<name>": one open run per value
@@ -415,9 +422,14 @@ def parse(source: str, catalog=None) -> Workflow:
         problems.append("trigger.allow_duplicate: lets a starter start another run anyway; it needs one_open_per")
     if trig.get("for_each") and not trig.get("schedule"):
         problems.append("trigger.for_each: needs a schedule (one run per record each time it fires)")
-    if trig.get("where") and not trig.get("for_each") and not (doc.get("record") and trig.get("starters")):
+    if trig.get("where") and not trig.get("for_each") and not (doc.get("record") and (trig.get("starters") or trig.get("event"))):
         problems.append("trigger.where: says which records of for_each get a run, or which records of its own type "
-                        "a workflow started by hand is for; add for_each, or starters and a record")
+                        "a workflow started by hand or on an event is for; add for_each, or starters or an event and a record")
+    if "ends_when_not" in trig and not isinstance(trig["ends_when_not"], bool):
+        problems.append("trigger.ends_when_not: true or false")
+    elif trig.get("ends_when_not") is True and not (trig.get("where") and doc.get("record")):
+        problems.append("trigger.ends_when_not: withdraws a run whose record no longer meets trigger.where; it needs "
+                        "a where and a record the workflow is about")
     inputs = []
     for spec in doc.get("input", []) or []:
         problems += check_spec(spec)
@@ -696,6 +708,7 @@ def parse(source: str, catalog=None) -> Workflow:
                   record=doc.get("record"), starters=list(trig.get("starters", []) or []), event=trig.get("event"),
                   inputs=inputs, steps=steps, source=source, when=trig.get("when"), schedule=trig.get("schedule"),
                   for_each=trig.get("for_each"), where=trig.get("where"),
+                  ends_when_not=trig.get("ends_when_not") is True,
                   deadline=deadline.get("within") or None, deadline_escalate_to=deadline.get("escalate_to") or None,
                   one_open_per=one or None, allow_duplicate=trig.get("allow_duplicate") is True,
                   one_open_while=while_ or None, new_record=dict(new_record),
