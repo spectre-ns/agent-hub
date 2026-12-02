@@ -484,3 +484,40 @@ def test_work_handed_from_an_agent_to_people_goes_only_to_people_in_reach(hub):
     _, theirs = _item(hub, amara, w["b"], "job-sort", "sort")
     assert hub.engine._to_people(theirs) == ("clinical-assistant", "dr-amara")  # not the practice manager's role
     assert not hub.engine.eligibility(M(hub, "rana"), {**theirs, "role": "practice-manager"})[0]
+
+
+def test_a_list_of_work_reads_each_scope_once_not_once_per_item(hub, monkeypatch):
+    """One Reach serves a whole inbox, queue or eligibility pass: the scope records it reads are read once each, so the
+    reads are bounded by the scopes the list touches, not by its items (a fresh Reach per item read one per item)."""
+    w = _world(hub)
+    amara, liam, kim = M(hub, "dr-amara"), M(hub, "dr-liam"), M(hub, "kim")
+    gamma = hub.create_record(amara, "Team", {"name": "Gamma", "private": True, "members": ["kim"]})
+    teams = [w["alpha"], w["beta"], f"Team/{gamma['id']}"]
+    items = []
+    for n, team in enumerate(teams * 5):  # fifteen jobs, five under each of three teams
+        job = hub.create_record(amara, "Job", {"title": f"Job {n}", "team": {"reference": team}})
+        items.append(_item(hub, amara, f"Job/{job['id']}")[1])
+    reads: list[str] = []
+    real = hub.db.records.get
+
+    def counted(_id):
+        if str(_id).startswith("Team/"):
+            reads.append(str(_id))
+        return real(_id)
+    monkeypatch.setattr(hub.db.records, "get", counted)
+
+    mine = hub.engine.inbox(liam, include_ineligible=True)
+    assert len([i for i in mine if i["record"] and i["id"] in {x["id"] for x in items}]) == 5  # only Alpha's five
+    assert len(reads) <= len(teams) and set(reads) <= set(teams), reads
+    reads.clear()
+    board = hub.engine.queue(liam)
+    assert {i["id"] for i in board} >= {x["id"] for x in items if x["run_id"] in {m["run_id"] for m in mine}}
+    assert len(reads) <= len(teams), reads
+    reads.clear()
+    reach = hub.reach(liam)
+    assert [hub.engine.eligibility(liam, i, reach)[0] for i in items].count(True) == 5
+    assert len(reads) <= len(teams), reads
+    reads.clear()  # a Reach for each item (what every list did) reads the scope again for each
+    for i in items:
+        hub.engine.eligibility(liam, i)
+    assert len(reads) >= len(items), reads

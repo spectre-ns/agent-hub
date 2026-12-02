@@ -2964,10 +2964,10 @@ class Engine:
         rows.sort(key=_queue_key)
         return rows
 
-    def eligibility(self, member: dict, item: dict) -> tuple[bool, str]:
+    def eligibility(self, member: dict, item: dict, reach=None) -> tuple[bool, str]:
         """Whether this member may take this item, and if not, why (in words a person can act on): the first of
-        ``_refusals``."""
-        for why in self._refusals(member, item):
+        ``_refusals``. ``reach``: the member's Reach, built once by a caller that asks of many items in one pass."""
+        for why in self._refusals(member, item, reach=reach):
             return False, why
         return True, ""
 
@@ -3009,10 +3009,12 @@ class Engine:
                         f"whoever did '{title}' does not also do this")
         return None
 
-    def _refusals(self, member: dict, item: dict, *, you: bool = False):
+    def _refusals(self, member: dict, item: dict, *, you: bool = False, reach=None):
         """Each reason this member may not take this item, in the order ``eligibility`` judges them. ``you``: the
-        reasons a person's own history gives (``not_by``) said to them, and only the first of those."""
+        reasons a person's own history gives (``not_by``) said to them, and only the first of those. ``reach``: the
+        member's Reach, one for all the questions this asks about the run's record (and for a caller's many items)."""
         hub = self.hub
+        reach = reach or hub.reach(member)
         if member.get("status") != "active":
             yield f"{member['name']} is not active"
             return
@@ -3070,15 +3072,15 @@ class Engine:
                 for dc in sorted(step_classes(wf, wf.step(ref))):
                     if not hub.can(member, "reader", f"data_class:{dc}"):
                         yield f"it reads '{wf.step(ref).title}', which holds {dc} data"
-        out_of_reach = bool(run["record"]) and kept_by_reach(hub, member, run["record"])
+        out_of_reach = bool(run["record"]) and kept_by_reach(hub, member, run["record"], reach)
         if out_of_reach:
             # work about a record under a scope the member is not in: no exception for whom it is assigned to (a
             # member removed from the scope does not keep reading its records through work they were given)
-            word = visibility.scope_word(hub, member, run["record"]) or "scope"
+            word = visibility.scope_word(hub, member, run["record"], reach) or "scope"
             yield (f"{member['name']} is not a member of this {word}" if is_agent
                    else f"you are not a member of this {word}")
         if (not is_agent and run["record"] and not out_of_reach
-                and hub.kept_from(member, run["record"], reaching=True)):
+                and hub.kept_from(member, run["record"], reaching=True, reach=reach)):
             # the work shows the file's content: a member a directive keeps from it takes it only in an emergency
             yield (f"what it is about is withheld from you at the {hub.subject_word()}'s request: use "
                    f"emergency access on the file first, or leave it to someone the directive allows")
@@ -3086,7 +3088,7 @@ class Engine:
             if member["kind"] == "service":
                 yield "services do not take work items"
                 return
-            if run["record"] and not out_of_reach and hub.kept_from(member, run["record"], reaching=True):
+            if run["record"] and not out_of_reach and hub.kept_from(member, run["record"], reaching=True, reach=reach):
                 # the subject's directive gives an agent nothing of what it withholds: the work's inputs copy it
                 yield (f"what it is about is withheld from agents at the {hub.subject_word()}'s request: "
                        f"a person must do this")
@@ -3188,19 +3190,21 @@ class Engine:
         theirs, assigned or claimed: that is listed, with the reason they may not take it."""
         rows = self._open_items()
         out = []
+        reach = self.hub.reach(member)  # one for the whole list: what it reads of the scopes is read once
         for r in rows:
             item = self.item(r["id"])
             if item["kind"] != "notice" and not item["assignee"] and item["role"] not in member["roles"]:
                 continue
             run = self.run(item["run_id"])
-            if run["record"] and kept_by_reach(self.hub, member, run["record"]) and not (
+            if run["record"] and kept_by_reach(self.hub, member, run["record"], reach) and not (
                     item["kind"] in ("task", "gate") and member["id"] in (item["assignee"], item.get("claimed_by"))):
                 continue  # about a record out of reach: not listed, but for work of theirs it holds them off from
-            ok, why = self.eligibility(member, item)
+            ok, why = self.eligibility(member, item, reach)
             if ok or include_ineligible:
                 if item["kind"] == "notice" and not ok:
                     continue
-                item.update(eligible=ok, reason=why, run_title=self.hub.run_title(member, run), record=run["record"])
+                item.update(eligible=ok, reason=why, run_title=self.hub.run_title(member, run, reach),
+                            record=run["record"])
                 out.append(item)
         return out
 
@@ -3208,12 +3212,13 @@ class Engine:
         """Every open item, for the practice board (run titles name the record only for a member who may read it; work
         about a record out of the member's reach is left out)."""
         out = []
+        reach = self.hub.reach(member) if member is not None else None  # one for the whole board
         for r in self._open_items():
             item = self.item(r["id"])
             run = self.run(item["run_id"])
-            if member is not None and run["record"] and kept_by_reach(self.hub, member, run["record"]):
+            if member is not None and run["record"] and kept_by_reach(self.hub, member, run["record"], reach):
                 continue  # work about a record out of their reach is not on the board they see
-            item.update(run_title=self.hub.run_title(member, run), record=run["record"])
+            item.update(run_title=self.hub.run_title(member, run, reach), record=run["record"])
             out.append(item)
         return out
 

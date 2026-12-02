@@ -439,9 +439,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             raise NotFound(f"nothing you may open has the key {key.upper()}")
         return {**found, "href": self._key_href(found)}
 
-    def may_see_item(self, me, item: dict, run: dict) -> bool:
+    def may_see_item(self, me, item: dict, run: dict, reach=None) -> bool:
         from ..visibility import may_see_item
-        return may_see_item(self.hub, me, item, run)
+        return may_see_item(self.hub, me, item, run, reach)
 
     # ================================================================================================ API
     def api_me(self, req):
@@ -1344,7 +1344,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         work = [eng.item(r["_id"]) for r in self.hub.db.items.find(
             {"run_id": {"$in": list(open_runs)}, "status": {"$in": ["open", "claimed"]},
              "kind": {"$in": ["task", "gate"]}}, fields=["_id"])]
-        work = [w for w in work if self._is_urgent(w) and self.may_see_item(me, w, open_runs[w["run_id"]])]
+        reach = self.hub.reach(me)  # one for the list
+        work = [w for w in work if self._is_urgent(w) and self.may_see_item(me, w, open_runs[w["run_id"]], reach)]
         notices = [n for n in eng.inbox(me) if n["kind"] == "notice" and n["run_id"] in open_runs]
         return self._urgent(me, work + notices)
 
@@ -1495,6 +1496,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
     def page_board(self, req):
         me, eng, q = req["me"], self.hub.engine, req["query"]
         who, group = q.get("who", ""), q.get("group", "")
+        reach = self.hub.reach(me)  # one for the board: each scope is read once, not once per card
         items = [i for i in eng.queue(req["me"]) if i["kind"] != "notice"]
         wid = q.get("workflow", "") if group == "step" else ""
         flt = {"run_id": {"$in": [r["_id"] for r in self.hub.db.runs.find({"workflow_id": wid}, fields=["_id"],
@@ -1518,10 +1520,10 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         for r in done_rows:
             it = eng.item(r["id"])
             run = run_of(it["run_id"])
-            it.update(run_title=self.hub.run_title(req["me"], run), record=run["record"])
+            it.update(run_title=self.hub.run_title(req["me"], run, reach), record=run["record"])
             items.append(it)
         # a card links to its item: show only those this member may open, and say how many others there are
-        shown = [i for i in items if self.may_see_item(me, i, run_of(i["run_id"]))]
+        shown = [i for i in items if self.may_see_item(me, i, run_of(i["run_id"]), reach)]
         kept_back, items = len(items) - len(shown), shown
         agents = [m for m in self.hub.members("agent") if m["status"] == "active"]
         agent_ok: dict = {}
@@ -1537,7 +1539,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             return agent_ok[it["id"]]
 
         if who == "mine":
-            items = [i for i in items if i["claimed_by"] == me["id"] or (i["status"] == "open" and eng.eligibility(me, i)[0])]
+            items = [i for i in items if i["claimed_by"] == me["id"] or (i["status"] == "open" and eng.eligibility(me, i, reach)[0])]
         elif who == "agents":
             items = [i for i in items if agent_work(i)]
         elif who == "people":

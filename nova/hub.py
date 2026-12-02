@@ -2033,7 +2033,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         row["holders"] = [self.member(h) for h in holders]
         return row
 
-    def run_title(self, member: dict | None, run: dict) -> str:
+    def run_title(self, member: dict | None, run: dict, reach=None) -> str:
         """A run's title as this member may see it, and who or what it is about only if they may read that record's
         data class (a name and birth date are themselves personal health information).
 
@@ -2041,13 +2041,14 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         record, as an issue is, then for whom it is about: "Lab result HbA1c 6.6 % · Ellen MacLeod". One who may not
         read the record's class is told only what kind of record it is ("Lab result"). A record whose own title
         already names whom it is about ("Referral 2026 · Ellen MacLeod") is not followed by their name again. Any
-        other run is named for its workflow and whom it is about: "Privacy request: Ellen MacLeod"."""
+        other run is named for its workflow and whom it is about: "Privacy request: Ellen MacLeod". ``reach``: the
+        member's Reach already built, for a list of many runs."""
         base = str(run.get("title") or "").split(": ", 1)[0]
         own, subj = run.get("record") or "", run.get("subject") or ""
         if member and self.pack and "/" in own and "/" in subj and own != subj:
-            name = self._own_record_name(member, own)
+            name = self._own_record_name(member, own, reach)
             if name:
-                who = self.run_title(member, {"title": "", "subject": subj}).lstrip(": ")
+                who = self.run_title(member, {"title": "", "subject": subj}, reach).lstrip(": ")
                 said = who and re.search(rf"(?<!\w){re.escape(who)}(?!\w)", name, re.IGNORECASE)
                 return f"{name} · {who}" if who and not said else name
         ref = subj or own
@@ -2057,7 +2058,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         dc = self.class_or_none(rtype)
         if dc and not self.can(member, "reader", f"data_class:{dc}"):
             return base
-        if visibility.kept_by_reach(self, member, ref):  # a record out of their reach is not named to them
+        if visibility.kept_by_reach(self, member, ref, reach):  # a record out of their reach is not named to them
             return base
         try:
             rec = self.records.read(rtype, rid)
@@ -2069,7 +2070,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         # a title that already starts with what the work is ("Internal audit: purchasing") does not say it twice
         return short if base and short.lower().startswith(base.lower()) else f"{base}: {short}"
 
-    def _own_record_name(self, member: dict, ref: str) -> str:
+    def _own_record_name(self, member: dict, ref: str, reach=None) -> str:
         """What a run walking ``ref`` is called: its type's label and the record's short title ("Lab result HbA1c
         6.6 %"; a title that already starts with the label, "Visit Mon Nov 23, 09:00", is not said twice), or the
         label alone to one who may not read its class. "" when the type is unknown."""
@@ -2078,7 +2079,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if rt is None:
             return ""
         dc = self.class_or_none(rtype)
-        if dc and not self.can(member, "reader", f"data_class:{dc}") or visibility.kept_by_reach(self, member, ref):
+        if dc and not self.can(member, "reader", f"data_class:{dc}") \
+                or visibility.kept_by_reach(self, member, ref, reach):
             return rt.label
         try:
             rec = self.records.read(rtype, rid)
@@ -3426,12 +3428,14 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         on their next one."""
         return reachmod.Reach(self, member)
 
-    def kept_from(self, member: dict | None, ref: str | None, reaching: bool = False) -> bool:
+    def kept_from(self, member: dict | None, ref: str | None, reaching: bool = False, reach=None) -> bool:
         """Whether a record (or a subject) at ``ref`` is out of the member's reach: what a subject's directive
         withholds from them (``Restrictions.withholds_from``), or a scope they are not in (``Hub.reach``). The one
         question to ask of a ref that is not read: a copy of its content made elsewhere (a step's output, a notice,
-        a message) is shown only when it is no. ``reaching``: as ``withholds_from`` has it."""
-        return bool(ref) and (self.restrictions.withholds_from(member, ref, reaching) or self.reach(member).keeps_from(ref))
+        a message) is shown only when it is no. ``reaching``: as ``withholds_from`` has it. ``reach``: the member's
+        Reach already built (for one pass over many refs; ``self.reach(member)`` is made once and given to each)."""
+        return bool(ref) and (self.restrictions.withholds_from(member, ref, reaching)
+                              or (reach or self.reach(member)).keeps_from(ref))
 
     def _scope_columns(self, rec: dict, strict: bool = False) -> dict:
         """What the record store keeps for scopes with a record (``nova/reach.py``, ``columns``); ``strict``: worked
