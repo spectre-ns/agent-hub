@@ -20,6 +20,7 @@ from nova.models import ModelGateway
 from nova.web.server import App
 from pdfs import make_pdf
 from test_web import token
+from test_web import token as api_token
 
 SOPHIE, DANIEL, ETHAN, CHLOE, JACOB = "sophie", "daniel", "ethan", "chloe", "jacob"
 PURPOSE = "Answer questions about how OpenTeams works, from the handbook and the pages chosen for you, and say so when they do not cover a question."
@@ -419,3 +420,125 @@ def test_a_long_pdf_is_read_to_its_last_page_and_a_part_can_be_read_whole(team):
     assert hit["where"] == "p. 58" and "north car park" in hit["text"]
     got = sources.read(h, h.member(CHLOE), aid, hit["doc"], hit["n"])
     assert got["parts"] > 30 and "north car park" in got["text"] and got["part"] == hit["n"]
+
+
+# ----------------------------------------------------------------------------------------------- it only answers
+from test_internet_isolation import arm, head, mcp_token, own_events, rpc, story as story_of, SERVER  # noqa: E402
+from nova.mentions import mentions_of  # noqa: E402
+from nova import web_access  # noqa: E402
+
+
+def docs_agent(h):
+    a = page(h, "Vacation", "Every employee gets twenty days of paid vacation a year.")
+    return made(h, [f"record:{a}"])
+
+
+def test_a_document_agent_is_refused_at_every_mutation_path_even_when_forced_to_hold_every_write_role(team):
+    h = team
+    ref, proj = story_of(h)
+    aid = docs_agent(h)
+    control = arm(h, "projects-agent")
+    assert h.can(control, "writer", "data_class:project-work")  # the control: the same powers on an agent that writes
+    R = arm(h, aid)
+    assert "director" in R["roles"] and R["profile"]["direct_writes"]
+    for rel, obj in (("writer", "data_class:project-work"), ("writer", "data_class:clients"),
+                     ("policy_owner", "practice:main"), ("member_admin", "practice:main"),
+                     ("break_glass", "practice:main"), ("starter", "workflow:projects-simple")):
+        assert not h.can(R, rel, obj), (rel, obj)
+    assert h.can(R, "reader", "data_class:projects")
+    task = h.db.items.find({"status": "open", "kind": "task", "role": "project-member"}, limit=1)[0]
+    h.db.items.set(task["id"], {"assignee": aid})
+    notice = h.db.items.find({"status": "open", "kind": "notice"}, limit=1)[0]
+    before, n_stories = head(h), len(h.records.search("Story", limit=None))
+    version = h.records.read(*ref.split("/"))["meta"]["versionId"]
+    paths = {
+        "create a record": lambda: h.create_record(R, "Story", {"title": "No", "project": {"reference": proj}}),
+        "update a record": lambda: h.update_record(R, ref, {"title": "No"}),
+        "move a record": lambda: h.move_record(R, ref, "in-progress"),
+        "start a workflow": lambda: h.engine.start(R, "projects-simple", record=ref),
+        "take work": lambda: h.engine.claim(R, task["id"]),
+        "answer work": lambda: h.engine.complete(R, task["id"], {}),
+        "answer a notice": lambda: h.engine.acknowledge(R, notice["id"]),
+        "mention someone": lambda: mentions_of(h).mention(R, ref, "@daniel a word"),
+        "give itself a role": lambda: h.set_roles(R, aid, ["director"]),
+        "write the track": lambda: h.track.append(R, "record.created", ref),
+        "write a notice": lambda: h.track.append(R, "notice.sent", f"member:{aid}"),
+        "use the internet": lambda: h.track.append(R, "agent.internet", f"chat:x"),
+        "propose its own profile": lambda: h.propose_agent_profile(M(h, SOPHIE), aid, {"direct_writes": True}),
+    }
+    for what, call in paths.items():
+        with pytest.raises((Denied, Invalid)) as err:
+            call()
+        assert str(err.value), what
+    for what in ("create a record", "update a record", "start a workflow", "mention someone",
+                 "write the track", "use the internet"):
+        with pytest.raises(Denied, match="answers from documents"):
+            paths[what]()
+    for task in h.db.items.find({"status": "open", "kind": "task", "role": "project-member"}, limit=50):
+        h.db.items.set(task["id"], {"assignee": aid})  # work forced onto it: on one it may see, it is refused
+        try:
+            h.engine.claim(R, task["id"])
+        except Denied as exc:
+            if "answers from documents" in str(exc):
+                break
+    else:
+        pytest.fail("no open task the document agent could see to be refused")
+    assert len(h.records.search("Story", limit=None)) == n_stories
+    assert h.records.read(*ref.split("/"))["meta"]["versionId"] == version
+    assert h.db.items.get(task["id"])["status"] == "open"
+    allowed = (web_access.ALLOWED_ACTIONS - {"agent.internet"}) | {"agent.sources"}
+    assert {e["action"] for e in own_events(h, aid, before)} <= allowed
+    # it is given no work and no mention, and holds no role anyone's work goes to
+    ok, why = h.engine.eligibility(M(h, aid), {**h.db.items.find({"status": "open", "kind": "task"}, limit=1)[0]})
+    assert not ok and "answers from documents, so it is given no work" in why
+    assert aid not in {c["id"] for c in mentions_of(h).candidates(M(h, DANIEL), ref)}
+    assert aid not in {m["id"] for m in mentions_of(h).answerers(ref)}
+    assert aid not in {m["id"] for m in h.active_holders("director")}
+
+
+def test_a_document_agent_s_token_reads_over_http_and_over_mcp_and_writes_nothing(team):
+    h = team
+    ref, proj = story_of(h)
+    aid = docs_agent(h)
+    h.set_roles(M(h, DANIEL), aid, ["wiki-reader"])  # a role that reads, so that MCP lets it connect at all
+    h.approve_roles(M(h, SOPHIE), aid)
+    tok = api_token(h, aid)
+    mtok = mcp_token(h, aid)
+    R = arm(h, aid)
+    app = App(h)
+    headers = {"authorization": f"Bearer {tok}", "content-type": "application/json"}
+
+    def call(method, path, body=None):
+        st, _, out = app.handle(method, path, headers, json.dumps(body).encode() if body is not None else b"")
+        return st, json.loads(out)
+    n = len(h.records.search("Story", limit=None))
+    for method, path, body in (("POST", "/api/records/Story", {"title": "No", "project": {"reference": proj}}),
+                               ("PATCH", f"/api/records/{ref}", {"title": "No"}),
+                               ("POST", "/api/runs", {"workflow": "projects-simple", "record": ref}),
+                               ("POST", "/api/chats", {"agent": "projects-assistant"}),
+                               ("POST", f"/api/members/{aid}/roles", {"roles": ["director"]})):
+        st, got = call(method, path, body)
+        assert st == 403 and "answers from documents" in got["error"], (method, path, st, got)
+    names = {t["name"] for t in rpc(h, R, "tools/list")["result"]["tools"]}
+    assert not [x for x in names if x.split("_")[0] in ("create", "update", "move", "start", "claim", "complete")]
+    for what, target in (("create", "Story"), ("update", "Story"), ("move", "Story"), ("start", "projects-simple")):
+        with pytest.raises(Denied, match="answers from documents"):
+            mcp._run(h, SERVER, R, what, target, {}, 0, "test")
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": "create_story", "arguments": {"title": "No",
+                                                                         "project": {"reference": proj}}}}).encode()
+    st, _, out = app.handle("POST", f"/mcp/{SERVER}", {"authorization": f"Bearer {mtok}",
+                                                      "content-type": "application/json"}, body)
+    assert st == 200 and json.loads(out)["result"]["isError"]
+    assert len(h.records.search("Story", limit=None)) == n
+
+
+def test_a_document_agent_holds_no_role_and_is_given_none_that_writes(team):
+    h = team
+    aid = docs_agent(h)
+    assert h.member(aid)["roles"] == [] and h.member(aid)["sponsor"] == SOPHIE
+    with pytest.raises(Denied, match="cannot hold a role"):
+        h.set_roles(M(h, DANIEL), aid, ["project-member"])
+    h.set_roles(M(h, DANIEL), aid, ["wiki-reader"])  # a role that only reads is allowed (and approved): it is never needed
+    h.approve_roles(M(h, SOPHIE), aid)
+    assert h.member(aid)["roles"] == ["wiki-reader"]
