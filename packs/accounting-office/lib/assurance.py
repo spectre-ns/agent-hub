@@ -11,8 +11,17 @@ Then code drafts the report from its standard's wording (:func:`act_report_draft
 and it goes to the client with the statements (:func:`act_issue`); the file is archived within sixty days
 (:func:`act_archive`) and is final from then on.
 
-Every figure here is code's. The assurance agent words a memo and never writes a figure: its words carry no digits
-(the guard). Agents never conclude and never sign.
+A review (CSRE 2400, 1.23) plans its materiality (:func:`act_materiality`: code works it out from the benchmark and
+share the manager chooses), and once the year is taken code makes its analytical procedures (each account and ratio
+this year and last, flagged against materiality: :func:`analytic_rows`, :func:`ratio_rows`) and its checklist of
+inquiries of management. The assurance agent words a question for each flag; code adds the figures and asks the client
+on the portal (:func:`act_inquiries_send`); a flag the answer does not explain gets a paper of further procedures
+(:func:`act_further`). Management signs a representation letter code writes (:func:`act_representations`), and the
+report says the conclusion the engagement partner chose: unmodified, qualified, adverse or a disclaimer
+(:func:`review_report`).
+
+Every figure here is code's. The assurance agent words a memo or a question and never writes a figure: its words
+carry no digits (the guard). Agents never conclude and never sign.
 
 Run as a module of the pack's code (the hub hashes it with pack.py): it sees ``pack`` and ``lib``.
 """
@@ -54,7 +63,39 @@ PLANNING = {
          "statements use and what they are for, and that the firm compiles them from management's information and "
          "gives no assurance on them."),
     ],
+    "review": [
+        ("A-1", "Understanding of the engagement", "planning", "memo", "agent",
+         "The understanding a review needs (CSRE 2400): what the entity does, its accounting system and records, the "
+         "basis of accounting its statements use and what they are for, the areas where a material misstatement is "
+         "likely, and the procedures that address them (inquiry and analytical procedures: limited assurance, not an "
+         "audit)."),
+    ],
 }
+# a review's analytical procedures: an account is flagged when it changed by a tenth or more of last year and by half of
+# materiality or more; a ratio when it moved by a fifth. The earnings carried from the years before are left out (their
+# change is last year's income, on the statements already).
+ANALYTIC_SHARE = Decimal("0.10")
+RATIO_SHARE = Decimal("0.20")
+EARNINGS_GROUPS = ("retained-earnings", "owner-capital")
+BENCHMARK_WORDS = {"revenue": "revenue", "expenses": "total expenses", "total-assets": "total assets",
+                   "pre-tax-income": "income before income taxes", "equity": "equity"}
+QUESTION_LIMIT = 400
+# the inquiries of management a review makes beyond the analytical procedures (CSRE 2400)
+REVIEW_INQUIRIES = [
+    "Going concern: management knows of no event or condition that casts doubt on the entity's ability to continue "
+    "in business for the coming year.",
+    "Related parties: management named every related party, and every transaction with one is recorded and "
+    "disclosed.",
+    "Subsequent events: nothing happened after the year end that needs adjusting or disclosing in the statements.",
+    "Commitments and contracts: every significant commitment, contract, guarantee and contingency is disclosed.",
+    "Fraud: management knows of no fraud or suspected fraud, and of no allegation of one, affecting the entity.",
+    "Litigation and claims: management knows of no claim or lawsuit, actual or threatened, beyond those disclosed.",
+    "Laws and regulations: management knows of no breach that would affect the statements (taxes and remittances "
+    "included).",
+    "Accounting policies: the basis of accounting and the policies applied are the same as last year, or the change "
+    "is disclosed.",
+    "Significant or unusual transactions: management told us of each, and how it is accounted for.",
+]
 # reading the compiled statements (CSRS 4200): the practitioner considers whether they are false or misleading
 COMPILATION_CHECKLIST = [
     "The statements were compiled from the final trial balance on this file, and agree to it.",
@@ -107,22 +148,22 @@ def _natural(r, prior: bool = False) -> Decimal:
     return v if r.get("kind") in ("asset", "expense") else -v
 
 
-def lead_rows(rows: list[dict]) -> list[dict]:
+def lead_rows(rows: list[dict], floor: Decimal = LEAD_FLOOR, share: Decimal = LEAD_SHARE) -> list[dict]:
     """A lead sheet's figures: each account, this year and last and the change, flagged when it changed by at least
-    LEAD_SHARE of last year and by LEAD_FLOOR (or is new, or gone, by that much)."""
+    ``share`` of last year and by ``floor`` (or is new, or gone, by that much)."""
     out = []
     for r in rows:
         cur, pri = pack._cents(_natural(r)), pack._cents(_natural(r, prior=True))
         change = pack._cents(cur - pri)
         flag = None
-        if abs(change) >= LEAD_FLOOR:
+        if abs(change) >= floor:
             if pri == 0:
                 flag = "New this year"
             elif cur == 0:
                 flag = "Nothing this year"
-            elif abs(change) >= abs(pri) * LEAD_SHARE:
-                share = (change / abs(pri) * 100).quantize(Decimal(1))
-                flag = f"{'Up' if change > 0 else 'Down'} {abs(share)}%"
+            elif abs(change) >= abs(pri) * share:
+                pct = (change / abs(pri) * 100).quantize(Decimal(1))
+                flag = f"{'Up' if change > 0 else 'Down'} {abs(pct)}%"
         out.append({"account": f"{r.get('number') or ''} {r.get('name') or ''}".strip(), "current": cur,
                     "prior": pri, "change": change, "flag": flag})
     return out
@@ -148,6 +189,134 @@ def _paper(hub, actor, run, f: dict, ref: str, values: dict) -> str | None:
         "file": fref, "client": pack._ref(f.get("client")), "ref": ref, "status": "preparing",
         "preparer": preparer, "reviewer": reviewer, **values}, run_id=run["id"])
     return f"WorkingPaper/{rec['id']}"
+
+
+# ------------------------------------------------------------------------------------------ a review's figures
+def _total(rows, test, prior: bool = False) -> Decimal:
+    return sum((_natural(r, prior) for r in rows if test(r)), ZERO)
+
+
+def _year_sums(rows, prior: bool = False) -> dict:
+    """The year's sums a review reads, each as it is shown (revenue and liabilities positive)."""
+    def group(*gs):
+        return _total(rows, lambda r: r.get("group") in gs, prior)
+    revenue = _total(rows, lambda r: r.get("kind") == "revenue", prior)
+    expenses = _total(rows, lambda r: r.get("kind") == "expense", prior)
+    return {"revenue": revenue, "expenses": expenses, "income": revenue - expenses,
+            "income-tax": group("income-tax"), "cost-of-sales": group("cost-of-sales"),
+            "assets": _total(rows, lambda r: r.get("kind") == "asset", prior),
+            "liabilities": _total(rows, lambda r: r.get("kind") == "liability", prior),
+            "current-assets": group(*lib.reports.CURRENT_ASSETS),
+            "current-liabilities": group(*lib.reports.CURRENT_LIABILITIES),
+            "receivables": group("receivables"), "payables": group("payables"), "inventory": group("inventory")}
+
+
+def benchmark(rows: list[dict], which: str) -> Decimal | None:
+    """The year's amount of a materiality benchmark, from a trial balance's rows."""
+    y = _year_sums(rows)
+    got = {"revenue": y["revenue"], "expenses": y["expenses"], "total-assets": y["assets"],
+           "pre-tax-income": y["income"] + y["income-tax"], "equity": y["assets"] - y["liabilities"]}.get(which)
+    return pack._cents(got) if got is not None else None
+
+
+def materiality_of(rows: list[dict], which, percent) -> tuple[Decimal | None, Decimal | None]:
+    """The benchmark for the year and materiality, its share (``percent`` of it; a loss's size, when it is one)."""
+    base = benchmark(rows, which) if which else None
+    pct = pack._dec(percent, None)
+    if base is None or pct is None:
+        return base, None
+    return base, pack._cents(abs(base) * pct / 100)
+
+
+def analytic_rows(rows: list[dict], materiality) -> list[dict]:
+    """A review's figures: each account this year and last, flagged when it changed by a tenth or more of last year
+    and by half of materiality or more (new or gone by that much); the earnings carried from the years before are left
+    out."""
+    floor = pack._cents(pack._dec(materiality, ZERO) / 2)
+    return lead_rows([r for r in rows if r.get("group") not in EARNINGS_GROUPS], floor=floor, share=ANALYTIC_SHARE)
+
+
+def _ratio(top: Decimal, bottom: Decimal, times=1) -> Decimal | None:
+    return pack._cents(top / bottom * times) if bottom else None
+
+
+def ratio_rows(rows: list[dict]) -> list[dict]:
+    """A review's ratios, this year and last, each flagged when it moved by a fifth or more of last year's: the
+    margins, the current ratio, and the days of receivables, payables and inventory (a ratio of nothing is left
+    out). Days payable are of cost of sales, or of all expenses where there is none."""
+    out = []
+    years = [_year_sums(rows), _year_sums(rows, prior=True)]
+    sold = any(y["cost-of-sales"] for y in years)
+    stock = any(y["inventory"] for y in years)
+
+    def add(name, fn):
+        cur, pri = fn(years[0]), fn(years[1])
+        if cur is None and pri is None:
+            return
+        flag = None
+        if cur is not None and pri is not None and pri and abs(cur - pri) >= abs(pri) * RATIO_SHARE:
+            share = ((cur - pri) / abs(pri) * 100).quantize(Decimal(1))
+            flag = f"{'Up' if cur > pri else 'Down'} {abs(share)}%"
+        out.append({"ratio": name, "current": cur, "prior": pri, "flag": flag})
+    if sold:
+        add("Gross margin (%)", lambda y: _ratio(y["revenue"] - y["cost-of-sales"], y["revenue"], 100))
+    add("Net margin (%)", lambda y: _ratio(y["income"], y["revenue"], 100))
+    add("Current ratio (times)", lambda y: _ratio(y["current-assets"], y["current-liabilities"]))
+    add("Days receivable", lambda y: _ratio(y["receivables"], y["revenue"], 365))
+    add("Days payable", lambda y: _ratio(y["payables"], y["cost-of-sales"] if sold else y["expenses"], 365))
+    if stock:
+        add("Days in inventory", lambda y: _ratio(y["inventory"], y["cost-of-sales"], 365))
+    return out
+
+
+def _bare(name: str) -> str:
+    """An account's name as the agent is given it: its number and any word with a digit in it left out."""
+    return " ".join(w for w in str(name or "").split() if not DIGIT.search(w)) or "An account"
+
+
+def _moved(flag: str) -> str:
+    if flag.startswith("Up"):
+        return "went up"
+    if flag.startswith("Down"):
+        return "went down"
+    return "is new this year" if flag == "New this year" else "has nothing in it this year"
+
+
+def to_ask(wp: dict) -> list[dict]:
+    """What an analytical review asks management about: each flagged account, then each flagged ratio, numbered from
+    one, with its name and how it moved (never a figure)."""
+    got = [(r.get("account"), r.get("flag")) for r in wp.get("figures") or [] if r.get("flag")]
+    got += [(r.get("ratio"), r.get("flag")) for r in wp.get("ratios") or [] if r.get("flag")]
+    return [{"n": i, "about": _bare(name), "label": name, "moved": _moved(flag)}
+            for i, (name, flag) in enumerate(got, 1)]
+
+
+def _year_rows(hub, f: dict) -> list[dict]:
+    """The rows the file's materiality is worked out from: its trial balance, else the year's final one, else the
+    year as the books stand (before the year is final)."""
+    tb = pack._read(hub, f.get("trial_balance"))
+    if tb:
+        return tb.get("rows") or []
+    client, day = pack._ref(f.get("client")), str(f.get("year_end") or "")[:10]
+    tbs = [t for t in pack._client_records(hub, client, "TrialBalance")
+           if t.get("status") == "final" and str(t.get("as_of") or "")[:10] == day]
+    if tbs:
+        return tbs[-1].get("rows") or []
+    end = pack._as_day(day)
+    return lib.reports.trial_balance(hub, client, end).get("rows") or [] if end else []
+
+
+def _materiality(hub, actor, run, file_ref: str) -> dict:
+    """The file's materiality worked out again from its benchmark, its share and the year's figures, and written
+    when it changed. The file as it is after."""
+    f = pack._read(hub, file_ref) or {}
+    if not (f.get("materiality_benchmark") and f.get("materiality_percent") is not None):
+        return f
+    base, mat = materiality_of(_year_rows(hub, f), f["materiality_benchmark"], f["materiality_percent"])
+    if (base, mat) != (pack._dec(f.get("materiality_base"), None), pack._dec(f.get("materiality"), None)):
+        lib.ledger._write(hub, actor, file_ref, run, f, {"materiality_base": base, "materiality": mat})
+        f = pack._read(hub, file_ref) or f
+    return f
 
 
 # -------------------------------------------------------------------------------------------- opening the file
@@ -215,11 +384,31 @@ def act_again(engine, run, step, params, actor):
     return {"summary": "Back to the work."}
 
 
+def act_materiality(engine, run, step, params, actor):
+    """assurance.materiality: planning done: a review's or an audit's materiality worked out in code, from the
+    benchmark and share chosen and the year's figures (the books as they stand, until the year's trial balance is
+    final); and the year taken onto the file if it is final (:func:`take_year`)."""
+    hub, ref = engine.hub, run["record"]
+    f = _materiality(hub, actor, run, ref)
+    made = take_year(hub, actor, run, ref).get("made") or []
+    f = pack._read(hub, ref) or f
+    if f.get("kind") == "compilation" or f.get("materiality") is None:
+        said = "A compilation plans no materiality." if f.get("kind") == "compilation" else "No materiality planned."
+    else:
+        said = (f"Materiality {pack._money(f['materiality'])}: {pack._plain(f.get('materiality_percent'))}% of "
+                f"{BENCHMARK_WORDS.get(f.get('materiality_benchmark'), 'the benchmark')} of "
+                f"{pack._money(f.get('materiality_base'))}.")
+    if made:
+        said += " " + ", ".join(hub.key_of(m) or m for m in made) + " put on the file."
+    return {"made": made, "summary": said}
+
+
 # ---------------------------------------------------------------------------------------------- taking the year
 def take_year(hub, actor, run, file_ref) -> dict:
     """The year's final trial balance (pinned) and the statements made from it, on the file; and the papers that
     are made from them: the lead sheets, worked out in code (one for a compilation; one an area for a review or an
-    audit), and for a compilation the checklist for reading the statements. Nothing before the trial balance is
+    audit), and for a compilation the checklist for reading the statements; for a review with its materiality
+    planned, the analytical procedures and the inquiries of management too. Nothing before the trial balance is
     final; nothing made twice."""
     f = pack._read(hub, file_ref) or {}
     client = pack._ref(f.get("client"))
@@ -238,6 +427,8 @@ def take_year(hub, actor, run, file_ref) -> dict:
     if pack._ref(f.get("trial_balance")) != tref or (fss and pack._ref(f.get("statements")) != values["statements"]):
         lib.ledger._write(hub, actor, file_ref, run, f, values)
         f = pack._read(hub, file_ref) or f
+    if f.get("kind") != "compilation":
+        f = _materiality(hub, actor, run, file_ref)
     made = []
     rows = tb.get("rows") or []
     what = ("Worked out in code from the year's final trial balance: each account this year and last, and the "
@@ -265,7 +456,34 @@ def take_year(hub, actor, run, file_ref) -> dict:
                 "name": f"Lead sheet: {words.lower()}", "area": area, "kind": "lead-sheet", "prepare": "code",
                 "instructions": what, "trial_balance": tref, "figures": lead_rows(mine)})
             made += [got] if got else []
+    if f.get("kind") == "review" and f.get("materiality") is not None:
+        made += review_papers(hub, actor, run, f, tref, rows)
     return {"made": made}
+
+
+def review_papers(hub, actor, run, f: dict, tref: str, rows: list[dict]) -> list[str]:
+    """A review's analytical procedures (C-1: each account and ratio this year and last, flagged in code against
+    materiality; management is asked about each flag) and its inquiries of management (C-2, a checklist)."""
+    mat = pack._dec(f.get("materiality"), ZERO)
+    made = []
+    got = _paper(hub, actor, run, f, "C-1", {
+        "name": "Analytical procedures", "area": "statements", "kind": "analytic", "prepare": "code",
+        "trial_balance": tref, "figures": analytic_rows(rows, mat), "ratios": ratio_rows(rows),
+        "instructions": (
+            f"Worked out in code from the year's final trial balance (CSRE 2400): each account this year and last, "
+            f"flagged where it changed by a tenth or more of last year and by half of materiality "
+            f"({pack._money(pack._cents(mat / 2))}) or more; and the ratios, flagged where they moved by a fifth or "
+            f"more. Management is asked about each flag on the portal: record each answer and whether it explains "
+            f"the flag. One it does not explain gets a paper of further procedures when this one goes for review.")})
+    made += [got] if got else []
+    got = _paper(hub, actor, run, f, "C-2", {
+        "name": "Inquiries of management", "area": "statements", "kind": "checklist", "prepare": "person",
+        "trial_balance": tref,
+        "instructions": ("Ask management each (CSRE 2400) and record what they said: yes where it holds, and a no "
+                         "says why, in its comment. What they say here is confirmed in the representation letter."),
+        "checklist": [{"item": i, "answer": None, "comment": None} for i in REVIEW_INQUIRIES]})
+    made += [got] if got else []
+    return made
 
 
 def on_year_final(hub, actor, run, client_ref, year_end) -> dict | None:
@@ -281,8 +499,9 @@ def on_year_final(hub, actor, run, client_ref, year_end) -> dict | None:
 # ----------------------------------------------------------------------------------------------- the papers
 def for_memo(hub, wp: dict, f: dict) -> dict:
     """What the assurance agent needs to word a memo: the kind of engagement, the basis of accounting, whether the
-    entity is a corporation, what the file says of its business (its name: the firm's services for it are named apart,
-    so they are not taken for what it does), and what the paper is for (no figure)."""
+    entity is a corporation, what the file says of its business (its name: the firm's other work for it is named
+    apart, so it is not taken for what the entity does or for part of this engagement), and what the paper is for (no
+    figure)."""
     client = pack._ref(f.get("client"))
     services = (pack._read(hub, client) or {}).get("services") or []
     return {"engagement": f.get("kind"), "basis": f.get("basis") or "aspe",
@@ -290,7 +509,8 @@ def for_memo(hub, wp: dict, f: dict) -> dict:
             "intended_use": f.get("intended_use"), "corporation": lib.importing.corporation(hub, client),
             "entity": f.get("client_name"),
             "what_the_entity_does": "The file says only its name: what it does is to be found out from management.",
-            "what_the_firm_does_for_it": [pack.SERVICE_WORDS.get(x, x).replace("your ", "its ") for x in services],
+            "other_work_the_firm_does_for_it": [pack.SERVICE_WORDS.get(x, x).replace("your ", "its ")
+                                                for x in services if x not in ASSURANCE],
             "paper": wp.get("name"), "what_it_is_for": wp.get("instructions")}
 
 
@@ -312,9 +532,106 @@ def act_paper_open(engine, run, step, params, actor):
         lib.ledger._write(hub, actor, ref, run, wp, values)
     prepare = values.get("prepare") or wp.get("prepare")
     draft = prepare == "agent" and not wp.get("body")
-    return {"draft": draft, "prepare": prepare, "for_memo": for_memo(hub, wp, f) if draft else None,
-            "summary": "The assurance agent drafts it." if draft else
-            ("An addendum to the archived file." if values.get("addendum_on") else "Open to prepare.")}
+    flags = to_ask(wp) if wp.get("kind") == "analytic" and not wp.get("inquiries") else []
+    ask = bool(flags) and not draft
+    if draft:
+        said = "The assurance agent drafts it."
+    elif ask:
+        said = f"The assurance agent words a question for management about each of its {len(flags)} flags."
+    else:
+        said = "An addendum to the archived file." if values.get("addendum_on") else "Open to prepare."
+    return {"draft": draft, "ask": ask, "prepare": prepare, "for_memo": for_memo(hub, wp, f) if draft else None,
+            "for_asking": for_asking(hub, f, flags) if ask else None, "summary": said}
+
+
+def for_asking(hub, f: dict, flags: list[dict]) -> dict:
+    """What the assurance agent needs to word the questions for management: the entity, and each flag's number,
+    what it is about and how it moved (never a figure: code adds them when the questions are sent)."""
+    client = pack._ref(f.get("client"))
+    return {"engagement": f.get("kind"), "entity": f.get("client_name"),
+            "corporation": lib.importing.corporation(hub, client),
+            "to_ask": [{"n": a["n"], "about": a["about"], "moved": a["moved"]} for a in flags]}
+
+
+def _question(text) -> str | None:
+    words = " ".join(str(text or "").split())
+    return words[:QUESTION_LIMIT] or None
+
+
+def _figures_of(wp: dict, label: str) -> str:
+    """A flag's figures in words, for management: this year's, last year's and how it moved."""
+    row = next((r for r in wp.get("figures") or [] if r.get("account") == label), None)
+    if row is not None:
+        return (f"{pack._money(row.get('current'))} this year, {pack._money(row.get('prior'))} last year "
+                f"({str(row.get('flag') or '').lower()})")
+    row = next((r for r in wp.get("ratios") or [] if r.get("ratio") == label), None) or {}
+    def num(v):
+        return "—" if v is None else f"{pack._cents(v):,}"
+    flag = str(row.get("flag") or "").lower()
+    return f"{num(row.get('current'))} this year, {num(row.get('prior'))} last year ({flag})"
+
+
+def act_inquiries_send(engine, run, step, params, actor):
+    """assurance.inquiries_send: the questions the agent worded (``questions``, one a line: its number and the
+    question; ``by``, who worded them), each flag's figures added in code, asked of the client on the portal in one
+    message, and recorded on the paper for the preparer to write management's answers against. A flag with no
+    question worded is asked in code's own words."""
+    hub, ref = engine.hub, run["record"]
+    wp = pack._read(hub, ref) or {}
+    f = pack._read(hub, wp.get("file")) or {}
+    flags = to_ask(wp)
+    if not flags or wp.get("inquiries"):
+        return {"summary": "Nothing to ask." if not flags else "Asked already."}
+    words, _ = pack.parse_questions(params.get("questions"))
+    rows, lines = [], []
+    for a in flags:
+        q = _question(words.get(a["n"])) or f"What explains the change in {a['about'].lower()} from last year?"
+        rows.append({"about": a["label"], "question": q, "answer": None, "explained": None})
+        lines.append(f"{a['n']}. {a['label']}: {_figures_of(wp, a['label'])}.\n   {q}")
+    values = {"inquiries": rows}
+    by = str(params.get("by") or "")
+    if by and hub.db.members.get(by):
+        values["drafted_by"] = by
+    lib.ledger._write(hub, actor, ref, run, wp, values)
+    client = pack._ref(f.get("client"))
+    year = lib.reports._long_day(f.get("year_end"))
+    body = (f"As part of our review of your financial statements for the year ended {year}, we compared this "
+            f"year's figures with last year's. Some changed more than we expected: please tell us what explains "
+            f"each (reply here on the portal).\n\n" + "\n\n".join(lines) + "\n\nThank you.")
+    got = pack._communication(engine, run, actor, client, step=step, channel="portal", about=ref,
+                              subject=f"Questions from our review: the year ended {year}", body=body,
+                              drafted_by=values.get("drafted_by"))
+    return {**got, "asked": len(rows), "summary": f"{len(rows)} question{'' if len(rows) == 1 else 's'} sent to "
+                                                  f"the client on the portal."}
+
+
+def act_further(engine, run, step, params, actor):
+    """assurance.further: the paper went for review: a flag management's answer did not explain gets a paper of
+    further procedures of its own (``<ref>.<n>``, in the area of its account), unless it has one."""
+    hub, ref = engine.hub, run["record"]
+    wp = pack._read(hub, ref) or {}
+    f = pack._read(hub, wp.get("file")) or {}
+    if not f:
+        return {"made": [], "summary": "No file."}
+    rows = (pack._read(hub, wp.get("trial_balance") or f.get("trial_balance")) or {}).get("rows") or []
+    group = {f"{r.get('number') or ''} {r.get('name') or ''}".strip(): r.get("group") for r in rows}
+    made = []
+    for i, q in enumerate(wp.get("inquiries") or [], 1):
+        if q.get("explained") != "no":
+            continue
+        about = str(q.get("about") or "a flag")
+        what = (f"The analytical procedures ({wp.get('ref')}) flagged {about}, and management's answer did not "
+                f"explain it.\n\nAsked: {str(q.get('question') or '')[:500]}\n\nAnswered: "
+                f"{str(q.get('answer') or '')[:600]}\n\nDesign and perform further procedures on it, enough to "
+                f"conclude whether the statements are materially misstated there (CSRE 2400): for example, vouch "
+                f"the largest entries to their support, or recompute the balance. Say what you did and found.")
+        got = _paper(hub, actor, run, f, f"{wp.get('ref')}.{i}", {
+            "name": f"Further procedures: {about}"[:120], "area": GROUP_AREA.get(group.get(about) or "", "statements"),
+            "kind": "procedure", "prepare": "person", "trial_balance": pack._ref(wp.get("trial_balance")) or None,
+            "instructions": what[:2000]})
+        made += [got] if got else []
+    return {"made": made, "summary": (", ".join(hub.key_of(m) or m for m in made) + " put on the file."
+                                      if made else "Each flag is explained.")}
 
 
 def act_paper_write(engine, run, step, params, actor):
@@ -363,6 +680,124 @@ def act_fs_acknowledged(engine, run, step, params, actor):
     return {"file": _file_ref(f), "summary": f"Management's acknowledgement on {key}."}
 
 
+# ---------------------------------------------------------------------------------- management's representations
+def framework_words(basis) -> str:
+    """The financial reporting framework, as a report or a letter names it."""
+    if (basis or "aspe") == "aspe":
+        return "Canadian accounting standards for private enterprises"
+    return "the basis of accounting described in Note 1 to the financial statements"
+
+
+def representation_text(f: dict, name: str, corp: bool, asked: int) -> str:
+    """Management's written representations (CSRE 2400, CAS 580), in the standard's words: what the engagement is
+    for, then what management confirms."""
+    year = lib.reports._long_day(f.get("year_end"))
+    frame = framework_words(f.get("basis"))
+    audit = f.get("kind") == "audit"
+    purpose = ("expressing an opinion on whether the financial statements present fairly, in all material respects, "
+               f"the financial position of {name} as at {year}, and the results of its operations and its cash flows "
+               f"for the year then ended in accordance with {frame}") if audit else \
+        ("expressing a conclusion on whether anything has come to your attention that causes you to believe that "
+         f"the financial statements are not prepared, in all material respects, in accordance with {frame}")
+    inquiries = (f"The answers we gave to your inquiries, including those about the {asked} matters your "
+                 f"analytical procedures raised, are complete and accurate." if asked else
+                 "The answers we gave to your inquiries are complete and accurate.")
+    confirm = [
+        f"We have fulfilled our responsibilities, as set out in the terms of the engagement, for the preparation of "
+        f"the financial statements in accordance with {frame}.",
+        "We have provided you with all relevant information and access as agreed in the terms of the engagement, "
+        "and all transactions have been recorded and are reflected in the financial statements.",
+        "Related party relationships and transactions have been appropriately accounted for and disclosed.",
+        f"All events after the date of the financial statements for which {frame} requires adjustment or disclosure "
+        f"have been adjusted or disclosed.",
+        "We have no knowledge of any fraud or suspected fraud affecting the entity involving management, employees "
+        "or others, where the fraud could have a material effect on the financial statements.",
+        "All known actual or possible litigation and claims whose effects should be considered in preparing the "
+        "financial statements have been disclosed to you, and accounted for and disclosed.",
+        "We have disclosed to you all known instances of non-compliance or suspected non-compliance with laws and "
+        "regulations whose effects should be considered in preparing the financial statements.",
+        "We have disclosed to you all information relevant to the entity's ability to continue as a going concern, "
+        "and we have no plans or intentions that may materially affect the carrying value or classification of its "
+        "assets and liabilities.",
+        inquiries]
+    word = "audit" if audit else "review"
+    return "\n\n".join([
+        "## Representation letter", f"To {pack.FIRM}, Chartered Professional Accountants",
+        f"This representation letter is provided in connection with your {word} of the financial statements of "
+        f"{name} for the year ended {year}, for the purpose of {purpose}.",
+        "We confirm that, to the best of our knowledge and belief, having made such inquiries as we considered "
+        "necessary for the purpose of appropriately informing ourselves:",
+        "\n".join(f"- {c}" for c in confirm),
+        f"Signed for the management of {name}, on the day shown with the signature."])
+
+
+def _letter_for(hub, file_ref: str) -> dict | None:
+    f = pack._read(hub, file_ref) or {}
+    have = [r for r in pack._client_records(hub, pack._ref(f.get("client")), "RepresentationLetter")
+            if pack._ref(r.get("file")) == file_ref and r.get("status") != "withdrawn"]
+    return have[-1] if have else None
+
+
+def act_representations(engine, run, step, params, actor):
+    """assurance.representations: the work on a review's or an audit's file is done: management's representation
+    letter is made, and its workflow writes it and sends it to the client to sign (none for a compilation; none made
+    twice)."""
+    hub, ref = engine.hub, run["record"]
+    f = pack._read(hub, ref) or {}
+    if f.get("kind") not in ("review", "audit"):
+        return {"letter": None, "summary": "A compilation has no representation letter."}
+    have = _letter_for(hub, ref)
+    if have:
+        return {"letter": f"RepresentationLetter/{have['id']}", "summary": "The representation letter is out already."}
+    rec = hub.create_record(actor, "RepresentationLetter", {
+        "file": ref, "client": pack._ref(f.get("client")), "client_name": f.get("client_name") or "",
+        "kind": f["kind"], "year_end": str(f.get("year_end"))[:10], "status": "with-client"}, run_id=run["id"])
+    lref = f"RepresentationLetter/{rec['id']}"
+    return {"letter": lref, "summary": f"{hub.key_of(lref) or lref} goes to the client to sign."}
+
+
+def act_letter_send(engine, run, step, params, actor):
+    """assurance.letter_send: the representation letter written in the standard's words (counting the matters the
+    analytical procedures asked about), made a PDF, and sent to the client on the portal to sign."""
+    from nova import pdf
+    hub, ref = engine.hub, run["record"]
+    letter = pack._read(hub, ref) or {}
+    fref = pack._ref(letter.get("file"))
+    f = pack._read(hub, fref) or {}
+    client = pack._ref(letter.get("client"))
+    name = lib.reports._client_name(hub, client)
+    asked = sum(len(w.get("inquiries") or []) for w in _papers(hub, fref) if w.get("kind") == "analytic")
+    text = representation_text(f, name, lib.importing.corporation(hub, client), asked)
+    year = lib.reports._long_day(letter.get("year_end"))
+    stem = f"Representations-{str(letter.get('year_end'))[:10]}-{re.sub(r'[^A-Za-z0-9]+', '-', name).strip('-')}"
+    doc = hub.add_file(actor, "RepresentationLetter", pdf.render(f"{name} · Representation letter", text),
+                       f"{stem}.pdf", "application/pdf")
+    lib.ledger._write(hub, actor, ref, run, letter, {"body": text, "letter_pdf": doc,
+                                                     "sent_on": _today(engine).isoformat()})
+    word = "audit" if letter.get("kind") == "audit" else "review"
+    got = pack._communication(
+        engine, run, actor, client, step=step, channel="portal", about=ref, files=[doc],
+        subject=f"Please sign: management's representations for our {word}",
+        body=f"Our {word} of your financial statements for the year ended {year} is nearly done. As the standard "
+             f"requires, management confirms in writing what it told us: please read the letter (attached) and sign "
+             f"it on the portal, or tell us what you would like to ask first.")
+    return {**got, "summary": "The representation letter sent to the client on the portal to sign."}
+
+
+def act_represented(engine, run, step, params, actor):
+    """assurance.represented: management signed the representation letter: the day, and how, on its engagement
+    file."""
+    hub, ref = engine.hub, run["record"]
+    letter = pack._read(hub, ref) or {}
+    fref = pack._ref(letter.get("file"))
+    f = pack._read(hub, fref) or {}
+    if not letter.get("client_signed_on") or not f:
+        return {"summary": "Not signed: nothing recorded on the file."}
+    lib.ledger._write(hub, actor, fref, run, f, {"represented_on": str(letter["client_signed_on"])[:10],
+                                                 "represented_how": letter.get("client_signed_how") or "portal"})
+    return {"file": fref, "summary": f"Management's representations on {hub.key_of(fref) or 'the file'}."}
+
+
 # ---------------------------------------------------------------------------------------------- the report
 def _compiled_what(name: str, corp: bool, year_end) -> str:
     equity = "retained earnings" if corp else "owner's equity"
@@ -394,12 +829,99 @@ def compilation_report(name: str, corp: bool, year_end, not_independent: bool) -
     return "\n\n".join(out)
 
 
-REPORTS = {"compilation": compilation_report}
+def _addressee(name: str, corp: bool) -> str:
+    return f"To the shareholders of {name}" if corp else f"To the owner of {name}"
+
+
+REVIEW_HEADINGS = {"qualified": "Qualified Conclusion", "qualified-scope": "Qualified Conclusion",
+                   "adverse": "Adverse Conclusion", "disclaimer": "Disclaimer of Conclusion"}
+
+
+def review_report(f: dict, name: str, corp: bool, not_independent: bool = False) -> str:
+    """The Independent Practitioner's Review Engagement Report (CSRE 2400), in its standard words, for the conclusion
+    chosen on the file: unmodified, qualified (a misstatement, or evidence not obtained), adverse, or a disclaimer of
+    conclusion (its basis paragraph in the file's words). A special-purpose basis says so, and why."""
+    form = f.get("conclusion") or "unmodified"
+    special = (f.get("basis") or "aspe") != "aspe"
+    frame = framework_words(f.get("basis"))
+    year = lib.reports._long_day(f.get("year_end"))
+    equity = "retained earnings" if corp else "owner's equity"
+    what = (f"the accompanying financial statements of {name} that comprise the balance sheet as at {year}, and the "
+            f"statements of income, {equity} and cash flows for the year then ended, and a summary of significant "
+            f"accounting policies and other explanatory information")
+    # what the statements do not do: nothing suggests it (unmodified), or it is so (adverse)
+    if special:
+        holds = f"are not prepared, in all material respects, in accordance with {frame}"
+    else:
+        holds = (f"do not present fairly, in all material respects, the financial position of {name} as at {year}, "
+                 f"and the results of its operations and its cash flows for the year then ended in accordance with "
+                 f"{frame}")
+    standards = "Canadian generally accepted standards for review engagements"
+    fair = "preparation" if special else "preparation and fair presentation"
+    out = ["## Independent Practitioner's Review Engagement Report", _addressee(name, corp),
+           (f"We were engaged to review {what}." if form == "disclaimer" else f"We have reviewed {what}."),
+           "### Management's Responsibility for the Financial Statements",
+           f"Management is responsible for the {fair} of these financial statements in accordance with {frame}, and "
+           f"for such internal control as management determines is necessary to enable the preparation of financial "
+           f"statements that are free from material misstatement, whether due to fraud or error.",
+           "### Practitioner's Responsibility"]
+    if form == "disclaimer":
+        out.append(f"Our responsibility is to express a conclusion on the accompanying financial statements based on "
+                   f"conducting the review in accordance with {standards}. Because of the matter described in the "
+                   f"Basis for Disclaimer of Conclusion paragraph, however, we were not able to obtain sufficient "
+                   f"appropriate evidence to provide a basis for a review conclusion on these financial statements.")
+    else:
+        out += [f"Our responsibility is to express a conclusion on the accompanying financial statements based on our "
+                f"review. We conducted our review in accordance with {standards}, which require us to comply with "
+                f"relevant ethical requirements.",
+                f"A review of financial statements in accordance with {standards} is a limited assurance engagement. "
+                f"The practitioner performs procedures, primarily consisting of making inquiries of management and "
+                f"others within the entity, as appropriate, and applying analytical procedures, and evaluates the "
+                f"evidence obtained.",
+                "The procedures performed in a review are substantially less in extent than, and vary in nature "
+                "from, those performed in an audit conducted in accordance with Canadian generally accepted "
+                "auditing standards. Accordingly, we do not express an audit opinion on these financial statements."]
+    if form != "unmodified":
+        out += [f"### Basis for {REVIEW_HEADINGS[form]}", str(f.get("modification_basis") or "").strip() or "—"]
+    out.append(f"### {REVIEW_HEADINGS.get(form, 'Conclusion')}")
+    if form == "qualified":
+        out.append(f"Based on our review, except for the effects of the matter described in the Basis for Qualified "
+                   f"Conclusion paragraph, nothing has come to our attention that causes us to believe that the "
+                   f"financial statements {holds}.")
+    elif form == "qualified-scope":
+        out.append(f"Based on our review, except for the possible effects of the matter described in the Basis for "
+                   f"Qualified Conclusion paragraph, nothing has come to our attention that causes us to believe "
+                   f"that the financial statements {holds}.")
+    elif form == "adverse":
+        out.append(f"Based on our review, due to the significance of the matter described in the Basis for Adverse "
+                   f"Conclusion paragraph, the financial statements {holds}.")
+    elif form == "disclaimer":
+        out.append("Because of the significance of the matter described in the Basis for Disclaimer of Conclusion "
+                   "paragraph, we have not been able to obtain sufficient appropriate evidence to provide a basis for "
+                   "a review conclusion on the financial statements. Accordingly, we do not express a conclusion on "
+                   "these financial statements.")
+    else:
+        out.append(f"Based on our review, nothing has come to our attention that causes us to believe that the "
+                   f"financial statements {holds}.")
+    if special:
+        use = str(f.get("intended_use") or "").strip().rstrip(".")
+        out += ["### Emphasis of Matter – Basis of Accounting",
+                f"Without modifying our conclusion, we draw attention to Note 1 to the financial statements, which "
+                f"describes the basis of accounting. The financial statements are prepared "
+                f"{'for ' + use[0].lower() + use[1:] if use else 'for a special purpose'}. As a result, the financial "
+                f"statements may not be suitable for another purpose."]
+    out.append(f"{pack.FIRM}, Chartered Professional Accountants  \n{FIRM_PLACE}")
+    return "\n\n".join(out)
+
+
+REPORTS = {"compilation": lambda f, name, corp, ni: compilation_report(name, corp, f.get("year_end"), ni),
+           "review": review_report}
 
 
 def act_report_draft(engine, run, step, params, actor):
-    """assurance.report_draft: the report, in its standard's words (for a compilation, CSRS 4200's; it says so when
-    anyone on the team said they are not independent), for the engagement partner to read and sign."""
+    """assurance.report_draft: the report, in its standard's words (for a compilation, CSRS 4200's, saying so when
+    anyone on the team said they are not independent; for a review, CSRE 2400's, in the conclusion chosen on the
+    file), for the engagement partner to read and sign."""
     hub, ref = engine.hub, run["record"]
     f = pack._read(hub, ref) or {}
     make = REPORTS.get(f.get("kind"))
@@ -410,8 +932,7 @@ def act_report_draft(engine, run, step, params, actor):
     not_independent = any(d.get("status") == "not-independent" for d in pack._client_records(hub, client,
                                                                                              "Independence")
                           if pack._ref(d.get("engagement")) == eng)
-    text = make(lib.reports._client_name(hub, client), lib.importing.corporation(hub, client), f.get("year_end"),
-                not_independent)
+    text = make(f, lib.reports._client_name(hub, client), lib.importing.corporation(hub, client), not_independent)
     lib.ledger._write(hub, actor, ref, run, f, {"report": text})
     return {"summary": "The report drafted from its standard's wording."}
 
@@ -509,21 +1030,96 @@ def standin_assurance_memo(ctx):
         return {"answer": {}, "escalate": True, "reason": "what the memo is for was not worked out"}
     who = "The company" if got.get("corporation") else "The business"
     kind = got.get("engagement") or "compilation"
+    if kind == "review":
+        engagement = ("The firm reviews the year's financial statements of the entity (a review engagement, CSRE "
+                      "2400): limited assurance, from inquiry and analytical procedures. It is not an audit.")
+        work = ["### The accounting system", "Management keeps the books; the year's trial balance is final before "
+                "the work on the statements begins. How the records are kept, and who keeps them, is to be found "
+                "out from management.",
+                "### Where a material misstatement is likely",
+                "Revenue and receivables (cut-off, and amounts not collected), payables and accruals (completeness), "
+                "and transactions with the shareholder or other related parties. Each is to be confirmed with "
+                "management.",
+                "### What we do",
+                "We ask management about the statements and how they are prepared, compare the year's figures and "
+                "ratios with last year's and ask about what changed more than expected, do further procedures where "
+                "an answer does not explain a change, and obtain management's written representations before the "
+                "report is signed."]
+    else:
+        engagement = (f"The firm compiles the year's financial statements of the entity from the information "
+                      f"management provides (a {kind} engagement). We do not audit or review that information, and "
+                      f"we give no assurance on it.")
+        work = ["### What we do",
+                "We compile the statements from the final trial balance, read them for anything obviously false or "
+                "misleading, and obtain management's acknowledgement of its responsibility before the report is "
+                "signed."]
     body = "\n\n".join([
-        "### The engagement",
-        f"The firm compiles the year's financial statements of the entity from the information management provides "
-        f"(a {kind} engagement). We do not audit or review that information, and we give no assurance on it.",
+        "### The engagement", engagement,
         "### The entity",
         f"{who} carries on business in Canada. Its books are kept so that its year's trial balance is final before "
-        f"the statements are compiled from it.",
+        f"the statements are made from it.",
         "### The basis of accounting and what the statements are for",
         str(got.get("basis_words") or ""),
         "The statements are for the use agreed in the engagement letter. Management is responsible for them, for "
-        "the information they are compiled from, and for the basis of accounting.",
-        "### What we do",
-        "We compile the statements from the final trial balance, read them for anything obviously false or "
-        "misleading, and obtain management's acknowledgement of its responsibility before the report is signed."])
-    return {"body": DIGIT.sub("", body), "summary": "The understanding memo drafted."}
+        "the information they are made from, and for the basis of accounting.", *work])
+    return {"body": _no_digits(body), "summary": "The understanding memo drafted."}
+
+
+def _no_digits(text: str) -> str:
+    """Words with no figure in them: a standard named by its number keeps it."""
+    keep = {m.span(): m.group(0) for m in NAMED.finditer(text)}
+    out, at = [], 0
+    for (a, b), named in sorted(keep.items()):
+        out += [DIGIT.sub("", text[at:a]), named]
+        at = b
+    return "".join(out) + DIGIT.sub("", text[at:])
+
+
+def guard_assurance_inquiries(values, ctxview, hub=None):
+    """The questions the assurance agent words for management: one for each flag it was given, by its number, and no
+    other; with no figure in them (code adds each flag's figures), in plain text, short, and quoting no SIN or business
+    number."""
+    asking = ((ctxview.get("context") or {}).get("open") or {}).get("for_asking") or {}
+    wanted = [int(a["n"]) for a in asking.get("to_ask") or [] if a.get("n") is not None]
+    rows = pack._rows(values.get("questions"))
+    words, out = pack.parse_questions(rows)
+    seen: dict[int, int] = {}
+    for raw in rows:
+        m = re.match(r"^\s*#?(\d+)", raw)
+        if m:
+            seen[int(m[1])] = seen.get(int(m[1]), 0) + 1
+    out += [f"question {n} is written {k} times: write one for each number" for n, k in sorted(seen.items()) if k > 1]
+    out += [f"there is no flag {n} (they are {', '.join(str(x) for x in wanted) or 'none'}): ask only about those"
+            for n in sorted(words) if n not in wanted]
+    missing = [str(n) for n in wanted if not (words.get(n) or "").strip()]
+    if missing:
+        out.append(f"no question for {', '.join(missing)}: write one for each number ({missing[0]}: what explains "
+                   f"the change?)")
+    for n, q in sorted(words.items()):
+        at = _figure_at(q)
+        if at is not None:
+            out.append(f"question {n} has a figure in it, {at}: write no amount, date, year, percentage or number "
+                       f"(code adds the figures); say \"this year\" and \"last year\"")
+        if TAG.search(q):
+            out.append(f"question {n} has an HTML tag in it: write plain text")
+        if len(q) > QUESTION_LIMIT:
+            out.append(f"question {n} is {len(q)} characters: keep it to {QUESTION_LIMIT}")
+    return out + pack.guard_no_identifiers({"questions": "\n".join(rows), "summary": values.get("summary")}, ctxview)
+
+
+def standin_assurance_inquiries(ctx):
+    """Stands in for the assurance agent: a plain question for each flag, by what it is about and how it moved."""
+    got = (ctx["context"].get("open") or {}).get("for_asking")
+    if not got or not got.get("to_ask"):
+        return {"answer": {}, "escalate": True, "reason": "there was nothing flagged to ask about"}
+    def asked(a):
+        moved = str(a.get("moved") or "changed")
+        since = " compared with last year" if moved.startswith("went") else ""
+        return _no_digits(f"{a['about']} {moved}{since}. What explains the change: what happened in the business, "
+                          f"or how it was recorded?")
+    words = [asked(a) for a in got["to_ask"]]
+    return {"questions": [f"{a['n']}: {w[:1].upper()}{w[1:]}" for a, w in zip(got["to_ask"], words)],
+            "summary": "A question worded for each of the flags."}
 
 
 # ------------------------------------------------------------------------------------------------ summaries
@@ -555,8 +1151,11 @@ ACTIONS = {"assurance.independence": act_independence, "assurance.plan": act_pla
            "assurance.paper_open": act_paper_open, "assurance.paper_write": act_paper_write,
            "assurance.note_open": act_note_open, "assurance.fs_acknowledged": act_fs_acknowledged,
            "assurance.report_draft": act_report_draft, "assurance.issue": act_issue,
-           "assurance.archive": act_archive}
-GUARDS = {"assurance-memo": guard_assurance_memo}
-STANDINS = {"assurance-memo": standin_assurance_memo}
+           "assurance.archive": act_archive, "assurance.materiality": act_materiality,
+           "assurance.inquiries_send": act_inquiries_send, "assurance.further": act_further,
+           "assurance.representations": act_representations, "assurance.letter_send": act_letter_send,
+           "assurance.represented": act_represented}
+GUARDS = {"assurance-memo": guard_assurance_memo, "assurance-inquiries": guard_assurance_inquiries}
+STANDINS = {"assurance-memo": standin_assurance_memo, "assurance-inquiries": standin_assurance_inquiries}
 SUMMARIES = {"EngagementFile": summary_file, "WorkingPaper": summary_paper, "ReviewNote": summary_note,
              "Independence": summary_independence}

@@ -1,0 +1,105 @@
+id = "representation-letter"
+title = "Management's written representations"
+record = "RepresentationLetter"
+summary = """
+Management's written representations for a review or an audit, from the letter to management's signature. Made
+when the work on the file is done. Code writes the letter in the standard's words and sends it to the client on the
+portal to sign; signed there (or recorded from paper on its page), the day goes on the engagement file, and the
+report can be drafted. Not signed in two weeks, the office follows up.
+"""
+
+[trigger]
+starters = ["partner", "manager", "senior"]
+
+[deadline]
+within = "4w"
+escalate_to = "partner"
+
+[start]
+to = "with-client"
+label = "Sent"
+
+[[start.do]]
+id = "send"
+title = "Write the letter and send it to the client to sign"
+action = "assurance.letter_send"
+
+[[state]]
+id = "with-client"
+label = "With the client"
+tone = "waiting"
+
+[[state.work]]
+id = "await-signature"
+title = "Wait for management to sign it"
+kind = "wait"
+until = "record.client_signed_on != null or record.status in ['signed', 'withdrawn']"
+timeout = "14d"
+
+[[edge]]
+id = "withdrawn"
+label = "Withdrawn"
+from = "with-client"
+to = "withdrawn"
+when = "record.status == 'withdrawn'"
+
+[[edge]]
+id = "signed"
+label = "Signed"
+from = "with-client"
+to = "signed"
+when = "record.client_signed_on != null or record.status == 'signed'"
+
+[[edge.do]]
+id = "represented"
+title = "Management's representations on the engagement file"
+action = "assurance.represented"
+
+[[edge]]
+id = "late"
+label = "Not signed in two weeks"
+from = "with-client"
+to = "overdue"
+
+[[state]]
+id = "overdue"
+label = "Signature overdue"
+tone = "attention"
+
+[[state.work]]
+id = "chase"
+title = "Get management's signed representations"
+kind = "task"
+role = "manager"
+persons_only = true
+when = "record.status == 'overdue'"
+moves = ["withdrawn"]
+due = "5d"
+escalate_to = "partner"
+instructions = """Management has not signed the representation letter on the portal. Call them; record their
+signature (on paper or a signed copy by email) on the letter's page, or withdraw it, saying what is to change."""
+[[state.work.fields]]
+name = "chase_note"
+label = "What management said"
+type = "text"
+
+[[edge]]
+id = "signature-recorded"
+label = "Signature recorded"
+from = "overdue"
+to = "signed"
+
+[[edge.do]]
+id = "represented-recorded"
+title = "Management's representations on the engagement file"
+action = "assurance.represented"
+
+[[state]]
+id = "signed"
+label = "Signed"
+tone = "done"
+
+[[state]]
+id = "withdrawn"
+label = "Withdrawn"
+tone = "ended"

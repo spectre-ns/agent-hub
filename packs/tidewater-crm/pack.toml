@@ -8,6 +8,7 @@
 # on 1.21: its agents work only on the firm's own model, in Canada (no [[models.hosted]]), and its portal says what
 #  an enquiry is used for (a reply and, with consent, the firm's news) and that what clients send is worked on here
 #  ([portal] privacy and the slips notice; the rest of [portal] is the base's, copied).
+# on 1.23: the portal copies the base's new kind for signing management's representations (a review or an audit).
 base = "accounting-office"
 
 # organisations, contacts, interactions, enquiries and consent to commercial messages: installed with the practice
@@ -94,6 +95,25 @@ input = "about"
 input = "answer"
 label = "Your answer"
 choices = { approve = "I have read the financial statements and approve them", question = "I have a question first" }
+
+[portal.kinds.sign-representations]
+label = "Sign management's representations"
+description = """
+The letter in which management confirms in writing what it told us during our review or audit of your financial statements (attached to our message). Signing it is the last step before our report."""
+mode = "request"
+slot = "none"
+workflow = "client-sign"
+max_upcoming = 3
+
+[portal.kinds.sign-representations.about]
+type = "RepresentationLetter"
+when = "record.status in ['with-client', 'overdue'] and record.client_signed_on == null"
+input = "about"
+
+[[portal.kinds.sign-representations.questions]]
+input = "answer"
+label = "Your answer"
+choices = { approve = "I have read the representation letter and sign it for management", question = "I have a question first" }
 
 # The questions about the client's year that the return needs beyond their slips: answered once a year, for a return
 # still gathering. Each is a choice, a figure or a date (nothing in their own words, so nothing to screen); what they
