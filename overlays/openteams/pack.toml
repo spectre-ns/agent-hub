@@ -206,12 +206,13 @@ read = ["projects", "project-work", "wiki"]
 write = ["wiki"]
 
 [grants.pr-reviewer]
-read = ["projects", "project-work", "github"]
+read = ["projects", "project-work"]
 
 # ------------------------------------------------------------------------------------------------------------ people
 # A list here replaces the base's whole, so every member is written. The directors are the two policy owners. A person
 # holds the base's roles and the modules' (project-lead leads a project, project-member works issues, project-admin sees
-# every project, private or not: only the managing director holds it).
+# every project, private or not: only the managing director holds it). github-reader lets a person read the pull requests
+# (their titles are written by strangers): it is given to people only, never to an agent.
 
 [[members]]
 id = "sophie"
@@ -224,25 +225,25 @@ owner = true
 id = "ethan"
 name = "Ethan Bouchard"
 title = "Senior engineer"
-roles = ["team-member", "project-member", "wiki-editor", "document-author"]
+roles = ["team-member", "project-member", "wiki-editor", "document-author", "github-reader"]
 
 [[members]]
 id = "chloe"
 name = "Chloe Campbell"
 title = "Engineer"
-roles = ["team-member", "project-member", "wiki-editor"]
+roles = ["team-member", "project-member", "wiki-editor", "github-reader"]
 
 [[members]]
 id = "noah"
 name = "Noah Wilson"
 title = "Engineer"
-roles = ["team-member", "project-member", "wiki-editor"]
+roles = ["team-member", "project-member", "wiki-editor", "github-reader"]
 
 [[members]]
 id = "hannah"
 name = "Hannah Roy"
 title = "Engineer"
-roles = ["team-member", "project-member", "wiki-editor"]
+roles = ["team-member", "project-member", "wiki-editor", "github-reader"]
 
 [[members]]
 id = "jacob"
@@ -254,19 +255,19 @@ roles = ["account-manager", "team-member", "relationship-manager", "enquiry-read
 id = "daniel"
 name = "Daniel MacDonald"
 title = "Director of delivery"
-roles = ["director", "team-member", "project-lead", "project-member", "wiki-editor", "document-author"]
+roles = ["director", "team-member", "project-lead", "project-member", "wiki-editor", "document-author", "github-reader"]
 
 [[members]]
 id = "olivia"
 name = "Olivia Gagnon"
 title = "Open-source programme lead"
-roles = ["team-member", "project-lead", "project-member", "wiki-editor", "document-author"]
+roles = ["team-member", "project-lead", "project-member", "wiki-editor", "document-author", "github-reader"]
 
 [[members]]
 id = "priya"
 name = "Priya Singh"
 title = "Engagement lead"
-roles = ["team-member", "project-lead", "project-member", "wiki-editor", "document-author"]
+roles = ["team-member", "project-lead", "project-member", "wiki-editor", "document-author", "github-reader"]
 
 [[members]]
 id = "projects-assistant"

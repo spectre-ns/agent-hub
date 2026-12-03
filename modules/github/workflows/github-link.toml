@@ -1,7 +1,9 @@
 id = "github-link"
-title = "Link a pull request to a story"
-summary = """A member links a pull request to a story of the same project by hand (or takes a link they made off), for a pull
-request that does not name its story by key. The story then follows the pull request as any other: its GitHub state is
+title = "Link this pull request to an issue"
+summary = """A member links a pull request to an issue of the same project by hand (or removes a link they made), for a pull
+request that does not name its issue by key, or that Nova did not link because of who opened it. A link by hand counts for a
+pull request by anyone. An issue that cannot be linked (another project's, or not linked by hand) ends the run with “Not
+linked” and why, never as a failure. The issue then follows the pull request as any other: its GitHub state is
 worked out again and it moves as the pull request asks. A link made by the story's key in the pull request's title, branch
 or description is not taken off here: the key comes out of the text on GitHub."""
 record = "PullRequest"
@@ -22,12 +24,13 @@ name = "change"
 label = "What to do"
 type = "choice"
 choices = ["link", "unlink"]
-labels = { link = "Link it to this pull request", unlink = "Take the link I made off" }
+labels = { link = "Link it", unlink = "Remove a link made by hand" }
+default = "link"
 required = true
 
 # Only acts: the pull request is not changed but for its link, which is the workflow's to write (nobody else may).
 [start]
-label = "A story was linked or unlinked"
+label = "Link changed"
 
 [[start.do]]
 id = "link"

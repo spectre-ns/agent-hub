@@ -24,12 +24,17 @@ version = "1"
 changes = """New. Pull requests (GHPR) of the repositories a practice names, read from GitHub by polling with a read-only
 token held in an environment variable (named in [practice.github], never in git). Each is linked to the stories its
 title, branch or description names (a key of the repository's own project; in the description only on a line that
-starts Closes, Fixes, Resolves, For or Story) and a person may link or unlink one by hand. A story shows GitHub State
+starts Closes, Fixes, Resolves, For or Story), but only when Nova knows who opened it (a login the practice mapped, or one
+GitHub says the repository's own people know) and it names at most five; any other is kept as a pull request whose issues
+are left alone, and the project lead is told once how to link them. A person may link or unlink one by hand (for any
+author); a review counts only from the same kind of reviewer. A story shows GitHub State
 rolled up over all its pull requests, and follows them: To do to In progress once there is a live pull request and
 someone to work it, In progress to In review when a review is asked for, back to In progress when changes are requested,
 and to Done once a pull request is merged and none is still open. A pull request linked to a finished story tells the
 project lead and the assignee; nothing is reopened. A person can send a comment to a pull request, signed with their
 name; a missing write token or a refusal by GitHub is said in words and the text kept. Nothing here approves or merges.
+Pull requests are read by people only: the class is given to the role github-reader (a pack gives it to its people, never
+to an agent), project-lead and project-admin, and not to project-member.
 A repository may opt in to the review agent (review = "comment" in [practice.github]): when a review is asked for on a
 pull request within the caps, an agent holding github-reviewer and the github-review skill reads the change (framed as
 words from outside) and posts its findings as a comment signed as the agent's, with a token of its own (review_env) and no
@@ -42,9 +47,19 @@ shortcuts = ["PullRequest"]
 [[data_classes]]
 id = "github"
 name = "GitHub"
-description = "Pull requests read from GitHub: their title, who opened them, their review and checks, and the comments sent to them from Nova. Text written outside the practice (a pull request's title and branch name): not shared with assistant agents. Nothing about the people the practice serves."
+description = "Pull requests read from GitHub: their title, who opened them, their review and checks, and the comments sent to them from Nova. The title and branch name are written by whoever opened the pull request: read by people only, never given to an agent (see the role github-reader). Nothing about the people the practice serves."
 
-[grants.project-member]   # reads the pull requests of the stories they work; writes none (the sync and workflows do)
+# The class is read by PEOPLE: the core cannot limit a grant to people, so it is given to a role of its own that a pack
+# gives to people only (never to an agent: what a stranger wrote in a title could steer an agent that reads it), and not
+# to project-member, which agents hold. No role the module defines for an agent reads it, the review agent's included
+# (it is shown the pull request itself, as words from outside). A core-level limit would be stronger: a grant that agents
+# cannot hold.
+[[roles]]
+id = "github-reader"
+name = "Pull request reader"
+description = "Reads the pull requests Nova follows (their title, branch, review and checks). Give it to people only, never to an agent: a pull request's title and branch name are written by whoever opened it, and an agent that reads them can be steered by them."
+
+[grants.github-reader]
 read = ["github"]
 
 [grants.project-lead]
@@ -56,7 +71,4 @@ read = ["github"]
 [[roles]]
 id = "github-reviewer"
 name = "Pull request review agent"
-description = "For the agent that reviews a pull request and posts its findings on it as a comment. Reads pull requests (their numbers, no description or diff: it is shown those when it reviews) and writes nothing in Nova: its one act is the comment the workflow posts after it, with a token of its own. Give it only to an agent, never to a person's account."
-
-[grants.github-reviewer]
-read = ["github"]
+description = "For the agent that reviews a pull request and posts its findings on it as a comment. Reads no record in Nova and writes none: it is shown the pull request (as words from outside) when it reviews, and its one act is the comment the workflow posts after it, with a token of its own. Give it only to an agent, never to a person's account."

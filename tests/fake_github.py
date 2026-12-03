@@ -12,22 +12,25 @@ def sha_of(repo: str, number: int) -> str:
 
 def pull(repo: str, number: int, title: str = "A change", *, state="open", draft=False, merged=False, login="ethan-b",
          body="", branch="topic", updated="2026-12-01T10:00:00Z", reviews=None, checks="success", asked=(), size=(10, 2, 3),
-         files=None) -> dict:
-    """One pull request as GitHub's list gives it, with its reviews and check runs attached."""
+         files=None, association="MEMBER") -> dict:
+    """One pull request as GitHub's list gives it, with its reviews and check runs attached. ``association``: what GitHub
+    says of its author (``author_association``): MEMBER by default (the repository's own people), NONE for a stranger."""
     runs = [] if checks is None else [{"name": "tests", "status": "completed" if checks != "pending" else "in_progress",
                                        "conclusion": None if checks == "pending" else checks}]
     return {"number": number, "title": title, "state": "closed" if merged else state, "draft": draft,
             "merged_at": updated if merged else None, "updated_at": updated, "created_at": updated,
-            "user": {"login": login}, "head": {"ref": branch, "sha": sha_of(repo, number)},
+            "user": {"login": login}, "author_association": association, "head": {"ref": branch, "sha": sha_of(repo, number)},
             "body": body, "requested_reviewers": [{"login": a} for a in asked], "requested_teams": [],
             "reviews": list(reviews or []), "check_runs": runs, "combined_status": {"state": "success", "statuses": []},
             "additions": size[0], "deletions": size[1], "changed_files": size[2],
             "base": {"ref": "main", "repo": {"private": False}}, **({"files": files} if files else {})}
 
 
-def review(login: str, state: str, at="2026-12-01T11:00:00Z") -> dict:
-    return {"id": abs(hash((login, state, at))) % 10**6, "user": {"login": login}, "state": state, "submitted_at": at,
-            "body": "ok"}
+def review(login: str, state: str, at="2026-12-01T11:00:00Z", association="MEMBER") -> dict:
+    """A review as GitHub lists it. Its id comes from a hash that is the same in every process (``hash()`` is salted)."""
+    digest = int(hashlib.sha1(f"{login}|{state}|{at}".encode()).hexdigest()[:8], 16) % 10**6
+    return {"id": digest, "user": {"login": login}, "author_association": association, "state": state,
+            "submitted_at": at, "body": "ok"}
 
 
 class FakeGitHub:

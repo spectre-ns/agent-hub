@@ -37,29 +37,40 @@ DEFAULT_API = "https://api.github.com"
 TITLE_CAP = 200
 REVIEWS_PER_PULL = 3         # reviews the review agent makes of one pull request
 REVIEW_LINES, REVIEW_FILES, REVIEW_HOURLY = 1500, 40, 10
-# characters that are controls, or that reorder or hide what is read (bidi marks and overrides, zero-width spaces)
-_HIDDEN = {*range(0x200B, 0x2010), *range(0x202A, 0x202F), *range(0x2060, 0x2065), *range(0x2066, 0x206A), 0xFEFF}
+TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")   # GitHub's own word (``author_association``) for someone the repository knows
+MAX_KEYS = 5                                    # story keys one pull request may name and still be matched to them
+# what is dropped from words that come from outside: every control character and every format character (Unicode
+# category Cf: bidi marks and overrides, zero-width spaces, soft hyphens, tag characters, ...), which reorder, hide or
+# smuggle what is read. A new line and a tab are kept by ``block``; ``plain`` makes all white space single spaces.
+_DROP = ("Cc", "Cf")
 
 
 def plain(text, cap: int) -> str:
-    """Words from outside, made safe to keep and show: no control characters or hidden marks, white space as single
-    spaces, cut at ``cap`` characters."""
+    """Words from outside, made safe to keep and show: no control characters or format characters (category Cc or Cf),
+    white space as single spaces, cut at ``cap`` characters."""
     out = "".join(" " if c in "\t\r\n\u2028\u2029" else c for c in str(text or "")
-                  if c in "\t\r\n\u2028\u2029" or (unicodedata.category(c) != "Cc" and ord(c) not in _HIDDEN))
+                  if c in "\t\r\n\u2028\u2029" or unicodedata.category(c) not in _DROP)
     return " ".join(out.split())[:cap]
 
 
 def block(text, cap: int) -> str:
-    """The same for a longer text that keeps its lines (a description, a patch): no control characters but a new line and
-    a tab, no hidden marks, cut at ``cap`` characters."""
+    """The same for a longer text that keeps its lines (a description, a patch): no control or format characters but a
+    new line and a tab, cut at ``cap`` characters."""
     return "".join(c for c in str(text or "").replace("\r\n", "\n").replace("\r", "\n")
-                   if c in "\n\t" or (unicodedata.category(c) != "Cc" and ord(c) not in _HIDDEN))[:cap]
+                   if c in "\n\t" or unicodedata.category(c) not in _DROP)[:cap]
 
 
 def login_of(text) -> str:
     """A GitHub login as given, or '' when it is not one (a login is letters, digits and dashes, 39 at most)."""
     s = str(text or "").strip()
     return s if LOGIN.fullmatch(s) else ""
+
+
+def trusted(cfg: dict, login, association=None) -> bool:
+    """Whether Nova knows who this GitHub account is: its login is one the practice mapped (``[practice.github.logins]``),
+    or GitHub itself says the repository's own people know it (``author_association`` OWNER, MEMBER or COLLABORATOR). Only
+    what such a person wrote is matched to stories, and only such a reviewer's review counts toward a story's state."""
+    return str(login or "").lower() in cfg["logins"] or str(association or "").upper() in TRUSTED
 
 
 def web_base(api: str, given: str | None = None) -> str:
@@ -104,7 +115,7 @@ def settings(hub) -> dict:
     if web and (urlsplit(str(web)).scheme not in ("https", "http") or TOKENISH.search(str(web))):
         raise ValueError("[practice.github] web is the address of GitHub's own pages, such as https://github.com")
     try:
-        poll = int(raw.get("poll_seconds") or 60)
+        poll = int(60 if raw.get("poll_seconds") is None else raw.get("poll_seconds"))
     except (TypeError, ValueError):
         raise ValueError("[practice.github] poll_seconds is a whole number of seconds, at least 30") from None
     if poll < MIN_POLL:
@@ -114,7 +125,7 @@ def settings(hub) -> dict:
     for key, default in (("review_max_lines", REVIEW_LINES), ("review_max_files", REVIEW_FILES),
                          ("review_per_hour", REVIEW_HOURLY)):
         try:
-            limits[key] = int(raw.get(key) or default)
+            limits[key] = int(default if raw.get(key) is None else raw.get(key))
         except (TypeError, ValueError):
             limits[key] = 0
         if limits[key] < 1:

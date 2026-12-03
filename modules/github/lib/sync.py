@@ -10,7 +10,14 @@ while it lasts; the rest is raised once at the end, so the core logs it as ``tic
 
 What is kept between polls, in ``settings["github_sync"]``: ``last_run``, and for each repository its ``cursor`` (the
 latest ``updated_at`` read), its first page's ``etag``, ``backoff_until``, ``check_from`` (where the next round of checks
-read again starts) and, under the demo's stand-in, the canned pull requests (``stand_in``)."""
+read again starts), ``pending_follow`` (the pull requests written whose ``github-follow`` has not started yet: a poll that
+cannot start one keeps it and the next poll starts it again) and, under the demo's stand-in, the canned pull requests
+(``stand_in``) and ``stand_in_told`` (the one notice that a hub that is not a demo reads nothing from GitHub).
+
+Whose pull requests count: a pull request is matched to stories by its keys only when its author is one the practice
+mapped (``[practice.github.logins]``) or GitHub says the repository knows (``author_association`` OWNER, MEMBER or
+COLLABORATOR), and a review counts only from such a reviewer; a pull request that names more than ``MAX_KEYS`` stories is
+matched to none. Any other is still a pull request record, its stories untouched, and the lead is told once (``held_back``)."""
 
 import time
 from datetime import datetime, timedelta, timezone
@@ -23,7 +30,10 @@ MAX_STALE = 30           # open pull requests whose checks one poll reads again
 FIRST_PAGES = 1          # a first poll reads the most recent page only: the history before Nova was there is not fetched
 BUDGET = 40.0            # seconds of reading one poll spends before it stops and goes on next time
 BACKOFF = 60             # seconds to wait when GitHub limits the token and says no time
-LISTS = ("stories", "keyed", "hand_linked")   # a record's fields compared as lists of references
+FOLLOW_TRIES = 10        # polls a follow that will not start is tried again, before it is given up (and said so)
+STAND_IN_NOTICE = ("GitHub is a stand-in here: nothing is read from GitHub and no comment is sent until `stand_in` is taken "
+                   "out of [practice.github] by a pack upgrade.")
+LISTS = ("stories", "keyed", "hand_linked", "held_back")   # a record's fields compared as lists of references
 
 
 # ---------------------------------------------------------------------------------------------------- what is kept
@@ -129,8 +139,9 @@ def _fields(hub, cfg: dict, row: dict, project: str, p: dict, have: dict | None)
         asked = [lb.config.login_of((u or {}).get("login")) for u in p.get("requested_reviewers") or []
                  if isinstance(u, dict)]
         teams = [t for t in p.get("requested_teams") or [] if isinstance(t, dict)]
-        out["review"] = lb.rollup.review_of(p.get("reviews"), [a for a in asked if a] + teams)
-        standing = list(lb.rollup.decided(p.get("reviews")))
+        known = lambda login, assoc: lb.config.trusted(cfg, login, assoc)   # noqa: E731 - only the practice's own people's reviews count
+        out["review"] = lb.rollup.review_of(p.get("reviews"), [a for a in asked if a] + teams, known)
+        standing = list(lb.rollup.decided(p.get("reviews"), known))
         out["reviewer"] = next((m for m in (_member(hub, cfg, x) for x in [*asked, *reversed(standing)]) if m), None)
     if "check_runs" in p or "combined_status" in p:
         out["checks"] = lb.rollup.checks_of(p.get("check_runs"), p.get("combined_status")) or "none"
@@ -144,10 +155,30 @@ def _fields(hub, cfg: dict, row: dict, project: str, p: dict, have: dict | None)
         out["repo_private"] = private
     from nova import schema
     hand = [schema.ref_of(r) for r in (have or {}).get("hand_linked") or [] if schema.ref_of(r)]
-    keyed = lb.match.keyed(hub, row["project"], project, title=title, branch=branch, body=p.get("body"))
+    named = lb.match.keyed(hub, row["project"], project, title=title, branch=branch, body=p.get("body"))
+    # a pull request is matched to stories by its keys only when Nova knows who opened it, and only a few at once; any
+    # other is kept as a pull request whose stories are untouched, and the lead is told (``follow.act_tell``)
+    stranger = bool(named) and not lb.config.trusted(cfg, login, p.get("author_association"))
+    many = len(named) > lb.config.MAX_KEYS
+    keyed = [] if stranger or many else named
+    held = [r for r in named if r not in keyed and r not in hand]
     out["keyed"] = keyed
+    out["held_back"] = held
+    out["held_why"] = held_words(hub, f"{name}#{number}", login, held, stranger) if held else None
     out["stories"] = sorted({*keyed, *hand})
     return out
+
+
+def held_words(hub, where: str, login: str, held: list[str], stranger: bool) -> str:
+    """Why a pull request's stories are not linked, in words (kept on the pull request and told to the lead once)."""
+    keys = [hub.key_of(r) or r for r in held]
+    shown = ", ".join(keys[:8]) + (f" and {len(keys) - 8} more" if len(keys) > 8 else "")
+    how = "open it and choose “Link this pull request to an issue”"
+    if stranger:
+        return (f"Pull request {where} names {shown} but was opened by someone Nova does not know ({login or 'unknown'}). "
+                f"To follow it, {how}.")
+    return (f"Pull request {where} names {len(keys)} issues ({shown}), more than the {lib.config.MAX_KEYS} Nova follows from one pull "
+            f"request, so none are linked. To follow it, {how} for each issue it is for.")
 
 
 def _review(cfg: dict, repo_cfg: dict, p: dict, rec: dict | None, new: dict, asked: int) -> tuple[dict, bool]:
@@ -179,8 +210,8 @@ def apply_pulls(hub, repo_cfg: dict, payloads: list[dict], actor: dict, *, now=N
     cfg = lb.config.settings(hub)
     project = lb.match.project_ref(hub, repo_cfg["project"])
     if project is None:
-        raise ValueError(f"{repo_cfg['name']}: there is no project coded {repo_cfg['project']}: make it, or correct the "
-                         f"repository's project in [practice.github]")
+        raise ValueError(f"{repo_cfg['name']}: there is no project coded {repo_cfg['project']}: make it, or correct "
+                         f"project of [[practice.github.repo]] {repo_cfg['name']}")
     numbers = []
     for p in payloads:
         try:
@@ -217,7 +248,7 @@ def apply_pulls(hub, repo_cfg: dict, payloads: list[dict], actor: dict, *, now=N
                 asked += 1
                 starts.append(stamp)
         if rec is None:
-            made = hub.create_record(actor, "PullRequest", {k: v for k, v in new.items() if v not in (None, "", False)
+            made = hub.create_record(actor, "PullRequest", {k: v for k, v in new.items() if v is not None and v != ""
                                                             and k != "review_wanted"} | {"seen_at": stamp})
             ref = f"PullRequest/{made['id']}"
             changed.append(ref)
@@ -246,11 +277,11 @@ def apply_pulls(hub, repo_cfg: dict, payloads: list[dict], actor: dict, *, now=N
 
 
 def start_follow(hub, ref: str, actor: dict | None = None) -> str | None:
-    """Start ``github-follow`` on a pull request that has stories to follow; None when it has none. A failure to start
-    is the caller's to report."""
+    """Start ``github-follow`` on a pull request that has stories to follow, or issues it names but is not linked to
+    (the lead is told of those); None when it has neither. A failure to start is the caller's to report."""
     from nova import schema
     rec = hub.records.read(*ref.split("/", 1))
-    if rec is None or not [r for r in rec.get("stories") or [] if schema.ref_of(r)]:
+    if rec is None or not ([r for r in rec.get("stories") or [] if schema.ref_of(r)] or rec.get("held_back")):
         return None
     return hub.engine.start(actor or ACTOR, FOLLOW, record=ref, via_automation=True)["id"]
 
@@ -308,6 +339,59 @@ def _read_repo(hub, cfg: dict, row: dict, rs: dict, t: datetime, deadline: float
     return payloads, keep, {n for n, _ in picked} if openn else set()
 
 
+def _pending(rs: dict, add: list[str]) -> list[dict]:
+    """The repository's follows still to start (``{"ref", "tries"}``): what it kept, then ``add`` (new ones)."""
+    have = [dict(x) for x in rs.get("pending_follow") or [] if isinstance(x, dict) and x.get("ref")]
+    return have + [{"ref": r, "tries": 0} for r in dict.fromkeys(add) if r not in {x["ref"] for x in have}]
+
+
+def _retry_follows(hub, names: list[str], errors: list[str]) -> None:
+    """Start ``github-follow`` on each pull request the repositories ``names`` still have waiting for it. One that starts
+    (or has nothing to follow now) is taken off the list; one that raises stays, and is said in ``errors``, until it has
+    been tried ``FOLLOW_TRIES`` times. A failure never keeps the others from starting."""
+    state = load_state(hub)
+    for name in names:
+        rs = repo_state(state, name)
+        left = []
+        for item in _pending(rs, []):
+            try:
+                start_follow(hub, item["ref"])
+            except Exception as exc:  # noqa: BLE001 - said at the end of the poll; tried again at the next
+                item["tries"] = int(item.get("tries") or 0) + 1
+                errors.append(f"{name}: the follow-up of {item['ref']} did not start: {str(exc)[:200]}")
+                if item["tries"] < FOLLOW_TRIES:
+                    left.append(item)
+        if rs.get("pending_follow") or left:
+            rs["pending_follow"] = left
+    save_state(hub, state)
+
+
+def _follow(hub, name: str, refs: list[str], errors: list[str]) -> None:
+    """Keep ``refs`` (pull requests that changed) to be followed, and follow them."""
+    state = load_state(hub)
+    rs = repo_state(state, name)
+    rs["pending_follow"] = _pending(rs, refs)
+    save_state(hub, state)
+    _retry_follows(hub, [name], errors)
+
+
+def _say_stand_in(hub, state: dict) -> None:
+    """On a hub that is not a demo, the first poll under the stand-in tells the escalation role, once, that nothing is read
+    from GitHub: an overlay copied from the demo keeps ``stand_in = true`` until a pack upgrade takes it out."""
+    if state.get("stand_in_told"):
+        return
+    if hub.is_demo():   # a demo says nothing (and a hub never becomes one later: not asked again)
+        state["stand_in_told"] = True
+        save_state(hub, state)
+        return
+    from nova.engine import UNHANDLED_WORKFLOW, home_run
+    with hub.db:
+        run_id = home_run(hub, UNHANDLED_WORKFLOW, title="GitHub is a stand-in here", started_by="clock", cause=None)
+        hub.engine.alert({"id": run_id}, None, STAND_IN_NOTICE, role=hub.practice.get("escalation_role"))
+    state["stand_in_told"] = True
+    save_state(hub, state)
+
+
 def sync(hub, now=None) -> dict:
     """The clock's poll (``TICKS["github.sync"]``). Returns what it did (``{"changed": [...], ...}``) for a test; raises
     one error, in words, naming each repository that could not be read, so the core logs it."""
@@ -322,17 +406,23 @@ def sync(hub, now=None) -> dict:
         return {"skipped": "not yet"}
     state["last_run"] = _iso(t)
     save_state(hub, state)
+    errors = []
+    _retry_follows(hub, [r["name"] for r in cfg["repos"]], errors)   # the follows an earlier poll could not start
+    state = load_state(hub)
     if cfg["stand_in"]:   # no call at all: what the demo made is read again through the same path (nothing changes)
+        _say_stand_in(hub, state)
         changed = []
         for held in state.get("stand_in") or []:
             row = lb.config.repo_of(cfg, held.get("repo"))
             if row:
-                changed += apply_pulls(hub, row, held.get("pulls") or [], ACTOR, now=t)
-        for ref in changed:
-            start_follow(hub, ref)
+                refs = apply_pulls(hub, row, held.get("pulls") or [], ACTOR, now=t)
+                _follow(hub, row["name"], refs, errors)
+                changed += refs
+        if errors:
+            raise RuntimeError("; ".join(dict.fromkeys(errors)))
         return {"stand_in": True, "changed": changed}
     o = lb.client._outside()
-    errors, changed, deadline = [], [], time.monotonic() + BUDGET
+    changed, deadline = [], time.monotonic() + BUDGET
     for row in cfg["repos"]:
         rs = repo_state(state, row["name"])
         until = _parse(rs.get("backoff_until"))
@@ -344,17 +434,16 @@ def sync(hub, now=None) -> dict:
             state = load_state(hub)   # apply_pulls keeps the repository's review count in it: this poll's changes go on that
             rs = repo_state(state, row["name"])
             rs.update(keep, backoff_until=None)
+            # the pull requests that changed are kept to be followed BEFORE they are, so one whose follow cannot start
+            # now is started again at a later poll (the poll that wrote it will not see it changed again)
+            rs["pending_follow"] = _pending(rs, [r for r in refs if (hub.records.read(*r.split("/", 1)) or {}).get("number")
+                                                 not in again])
             save_state(hub, state)
-            for ref in refs:
-                try:
-                    if (hub.records.read(*ref.split("/", 1)) or {}).get("number") in again:
-                        continue   # only its checks moved: nothing a story follows
-                    start_follow(hub, ref)
-                except Exception as exc:  # noqa: BLE001 - said once at the end; the others are still followed
-                    errors.append(f"{row['name']}: the follow-up of {ref} did not start: {str(exc)[:200]}")
+            _retry_follows(hub, [row["name"]], errors)
             changed += refs
         except o.RateLimited as exc:
             until = lb.client.until_of(exc) or t + timedelta(seconds=BACKOFF)
+            state = load_state(hub)
             for r in cfg["repos"]:   # a token's limit is every repository's
                 repo_state(state, r["name"])["backoff_until"] = _iso(until)
             save_state(hub, state)
@@ -373,7 +462,8 @@ def demo_pulls(hub, repo_name: str, keys, *, authors=None, reviewers=None) -> li
     """For a demo (``stand_in = true``): make the stand-in's canned pull requests of the repository against the demo's real
     story keys, through ``apply_pulls`` as the sync does, then run ``github-follow`` on each, so the stories move as they
     would. ``keys``: the story key each is for, a table by scenario (``draft``, ``review``, ``changes``, ``approved``,
-    ``merged``, ``failing``, ``closed``, ``finished``) or a list in that order. ``authors`` and ``reviewers``: GitHub
+    ``merged``, ``failing``, ``closed``, ``finished``, and ``stranger``: one opened by someone Nova does not know, made only
+    when it is named) or a list in that order. ``authors`` and ``reviewers``: GitHub
     logins (the practice's mapped ones, in turn, when none are given). Returns the references of the pull requests."""
     lb = lib   # noqa: F821
     cfg = lb.config.settings(hub)
@@ -386,7 +476,13 @@ def demo_pulls(hub, repo_name: str, keys, *, authors=None, reviewers=None) -> li
     authors = list(authors or logins)
     reviewers = list(reviewers or (logins[1:] + logins[:1] if len(logins) > 1 else ["demo-reviewer"]))
     t = instant(hub)
-    pulls = lb.standin.stand_in_pulls(row["name"], keys, authors=authors, reviewers=reviewers, now=_iso(t))
+    titles = {}   # each story's own title, so a canned pull request reads like the story it is for
+    for key in (keys.values() if isinstance(keys, dict) else keys or []):
+        found = hub.find_key(None, str(key)) if key else None
+        story = hub.records.read(*found["ref"].split("/", 1)) if found and "/" in str(found.get("ref")) else None
+        if story and story.get("title"):
+            titles[str(key)] = lb.config.plain(story["title"], lb.config.TITLE_CAP)
+    pulls = lb.standin.stand_in_pulls(row["name"], keys, authors=authors, reviewers=reviewers, now=_iso(t), titles=titles)
     refs = apply_pulls(hub, row, pulls, ACTOR, now=t)
     state = load_state(hub)
     held = [h for h in state.get("stand_in") or [] if str(h.get("repo")).lower() != row["name"].lower()]

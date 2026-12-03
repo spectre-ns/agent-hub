@@ -14,7 +14,7 @@ data_class = "github"
 object_references = true
 flag = "state"
 order = 45
-title = "{title}"
+title = "#{number} {title}"
 summary = "A pull request read from GitHub: who opened it, its review and checks, and the stories it is for."
 
 [access]
@@ -67,7 +67,7 @@ name = "author"
 label = "Opened by"
 type = "member"
 by = "workflow"
-help = "the member the GitHub login is mapped to in [practice.github.logins]; empty when it is mapped to no one"
+help = "the member this GitHub login belongs to; empty when Nova does not know"
 
 [[field]]
 name = "reviewer"
@@ -95,7 +95,7 @@ name = "state"
 label = "State"
 type = "choice"
 choices = ["draft", "open", "merged", "closed"]
-labels = { draft = "Draft", open = "Open", merged = "Merged", closed = "Closed" }
+labels = { draft = "Draft", open = "Open", merged = "Merged", closed = "Closed without merging" }
 tones = { draft = "waiting", open = "active", merged = "done", closed = "ended" }
 by = "workflow"
 
@@ -153,6 +153,23 @@ rel = "linked-by-hand"
 by = "workflow"
 show = "record.hand_linked != null and record.hand_linked != []"
 
+# issues the pull request names that Nova did not link: it was opened by someone Nova does not know (not mapped in
+# [practice.github.logins], and GitHub does not say the repository knows them), or it names too many. They stay as they
+# are; the project lead is told once and may link them by hand ("Link this pull request to an issue").
+[[field]]
+name = "held_back"
+label = "Issues named but not linked"
+list = true
+by = "workflow"
+show = false
+
+[[field]]
+name = "held_why"
+label = "Why its issues are not linked"
+by = "workflow"
+max_length = 600
+show = "record.held_why != null and record.held_why != ''"
+
 # what github-follow has already told the project lead about (so the same news is not told at every poll): one entry for
 # each story and kind of news that holds now
 [[field]]
@@ -164,11 +181,11 @@ show = false
 
 [[field]]
 name = "comments_sent"
-label = "Comments sent from Nova"
+label = "Comments from Nova"
 type = "table"
 by = "workflow"
 show = "record.comments_sent != null and record.comments_sent != []"
-help = "what a person sent to this pull request from Nova: when, who, the text, and whether it really reached GitHub"
+help = "what was sent to this pull request from Nova: when, by whom, the words, and whether it reached GitHub"
 
 [[field.column]]
 name = "at"
@@ -230,7 +247,7 @@ show = false
 # comment is. NEVER what it found: its words are in the review run's History and on GitHub, and in no record.
 [[field]]
 name = "review_wanted"
-label = "Review agent to review"
+label = "Waiting for the review agent"
 type = "boolean"
 by = "workflow"
 show = "record.review_wanted == true"
@@ -266,7 +283,7 @@ show = "record.review_url != null and record.review_url != ''"
 
 [[field]]
 name = "seen_at"
-label = "Last changed on GitHub, as read"
+label = "Last change on GitHub"
 type = "datetime"
 by = "workflow"
 

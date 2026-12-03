@@ -17131,6 +17131,34 @@ def test_a_pull_request_is_matched_to_a_story_only_by_its_own_project_s_key_or_a
     t.test_a_pull_request_is_linked_to_the_stories_its_title_branch_or_body_name_by_key(gh)
 
 
+def test_only_a_pull_request_from_someone_nova_knows_is_matched_to_stories_and_only_such_a_review_counts(gh):
+    """A mapped login, or GitHub's OWNER, MEMBER or COLLABORATOR: its keys link stories (five at most) and its reviews count;
+    any other is recorded, its stories are untouched and the lead is told once; a person's link counts for any author
+    (tests/test_github.py)."""
+    import test_github as t
+    t.test_a_pull_request_from_someone_nova_does_not_know_is_recorded_and_moves_no_story_and_the_lead_is_told_once(gh)
+    gh.db.set_setting("github_sync", {})   # one hub for all of them: read the fake's repositories afresh each time
+    t.test_a_pull_request_that_names_more_than_five_stories_is_matched_to_none_and_five_are_all_matched(gh)
+    gh.db.set_setting("github_sync", {})
+    t.test_a_person_may_link_what_a_stranger_opened_and_it_then_counts_but_a_strangers_review_never_does(gh)
+
+
+def test_the_pull_request_class_is_read_by_people_only_and_a_stand_in_hub_says_so_once(gh, monkeypatch):
+    import test_github as t
+    t.test_the_pull_request_class_is_read_by_people_and_not_by_the_role_agents_hold(gh)
+    t.test_a_hub_that_is_not_a_demo_is_told_once_that_nothing_is_read_from_github_and_a_demo_is_not(gh, monkeypatch)
+
+
+def test_a_follow_that_could_not_start_is_started_again_by_a_later_poll(gh, monkeypatch):
+    import test_github as t
+    t.test_a_follow_that_could_not_start_is_started_again_by_a_later_poll(gh, monkeypatch)
+
+
+def test_a_move_the_story_s_workflow_refuses_leaves_nothing_behind_and_the_lead_is_told_why(gh, monkeypatch):
+    import test_github as t
+    t.test_a_move_the_story_s_workflow_refuses_says_why_in_words_leaves_no_trace_and_is_told_once(gh, monkeypatch)
+
+
 def test_the_poll_reads_with_the_read_token_alone_and_a_comment_goes_to_the_comments_address_only(gh):
     import test_github as t
     t.test_a_comment_goes_to_the_comments_path_only_is_signed_and_is_kept_on_the_pull_request(gh)

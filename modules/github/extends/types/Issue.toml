@@ -5,7 +5,7 @@
 # (changes requested, then review requested, then approved, then open, then draft).
 [[field]]
 name = "github_state"
-label = "Pull requests"
+label = "Pull request state"
 type = "choice"
 choices = ["none", "draft", "open", "review-requested", "changes-requested", "approved", "merged", "closed"]
 labels = { none = "None", draft = "Draft", open = "Open", review-requested = "Review requested", changes-requested = "Changes requested", approved = "Approved", merged = "Merged", closed = "Closed without merging" }
