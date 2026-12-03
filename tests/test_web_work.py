@@ -25,7 +25,7 @@ from nova.engine import Engine
 from nova.hub import Denied, Hub, Invalid, member_ref
 from test_internet_isolation import BOT as PACK_BOT  # noqa: E402
 from test_internet_isolation import PEOPLE  # noqa: E402
-from test_internet_isolation import (RESEARCHER, WORK_REFUSED, fake_pack, fakes, flow, internet_on,  # noqa: F401 - fixtures
+from test_internet_isolation import (RESEARCHER, WORK_REFUSED, an_open_task, fake_pack, fakes, flow, internet_on,  # noqa: F401 - fixtures
                                      team)
 
 PACK = SimpleNamespace(outside={"mail": "the text of an email someone outside wrote"},
@@ -887,9 +887,9 @@ def test_a_step_with_no_internet_tools_reads_nothing_and_a_refused_call_sends_th
 def test_a_forged_work_event_on_a_step_a_web_agent_may_not_draft_is_refused(team):
     h = team
     R = M(h, RESEARCHER)
-    # any open task for a role, not one given to a person (which is refused for that first, whichever it finds first)
-    task = next(t for t in h.db.items.find({"status": "open", "kind": "task"}, limit=1000)
-                if t.get("role") and t["role"] not in h.web_roles() and not t.get("assignee") and not t.get("claimed_by"))
+    # a step it may not draft: an open task for a role it does not hold, given to no one, about a record it reaches
+    # (the other tasks are refused for another reason first, whichever the database lists first)
+    task = an_open_task(h)
     for action in ("item.claimed", "item.completed", "item.released", "item.model_used", "agent.internet",
                    "record.created", "gate.decided", "workflow.started"):
         with pytest.raises(Denied):

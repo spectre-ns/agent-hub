@@ -314,9 +314,19 @@ def test_a_real_overlay_that_gives_the_web_agent_a_write_role_is_not_loaded(tmp_
 
 def an_open_task(h):
     """An open task for a role, given to no one and taken by no one, and for a role the web agents do not hold: what a web
-    agent is refused for its own reason (another's work is refused first, whichever the database lists first)."""
+    agent is refused for its own reason (another's work is refused first, whichever the database lists first), and about
+    a record the researcher's scopes reach (one out of its reach is refused first of all, as not its to open)."""
+    R = M(h, RESEARCHER)
+
+    def reached(t):
+        try:
+            h.engine.require_in_reach(R, t)
+            return True
+        except Denied:
+            return False
     return next(t for t in h.db.items.find({"status": "open", "kind": "task"}, limit=1000)
-                if t.get("role") and t["role"] not in h.web_roles() and not t.get("assignee") and not t.get("claimed_by"))
+                if t.get("role") and t["role"] not in h.web_roles() and not t.get("assignee") and not t.get("claimed_by")
+                and reached(t))
 
 
 def test_a_web_agent_is_given_no_write_role_by_the_team_page_nor_when_it_is_made(team):
