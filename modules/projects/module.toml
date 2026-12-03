@@ -53,7 +53,7 @@
 #  members, who the lead is, or whether it is private. A project made before this stays open to everyone who may read projects until someone makes it private.
 # 10: An epic from a page, and its progress and closure. An issue says what it was planned from (Planned from: a page,
 #  a document or any record; the breakdown agent reads it, framed as content and never as instructions, when its
-#  reader has access), a breakdown is drafted once at a time for an open epic, takes at most 12 stories, and gives each
+#  reader has access), a breakdown is drafted once at a time for an open epic, takes at most 20 stories (one for each stage the source lays out), and gives each
 #  story the epic's source, priority, labels, component and release. An epic's page counts and charts everything under it
 #  at every level, with its story points. An epic closes by itself once everything under it, at any level, is complete
 #  and at least one is done (projects-epic-close), through a review where the project has one; closing one by hand
@@ -65,11 +65,11 @@ name = "Projects"
 version = "10"
 changes = """An epic can be planned from a page. An issue has a new field, Planned from: the page, document or record the
 work was planned from, linked from both pages. When an epic is broken into stories, the agent that drafts them reads that
-record as content to read (as the agent may read it, framed, cut at 8000 characters, never as instructions: an agent
-without access to it is shown nothing), and each story made takes the epic's source, priority, labels, component and
+record as content to read (as the agent may read it, framed, never as instructions, and a long page by its sections, the ones that lay the work out first, in
+at most 24,000 characters: an agent without access to it is shown nothing), and each story made takes the epic's source, priority, labels, component and
 release (not its sprint, assignee or due date). Breaking an epic down is offered only while the epic is open and not while
-a breakdown is already open on it; a draft is at most 12 stories, said to the agent so it merges the smaller ones and
-tries again.
+a breakdown is already open on it; a draft is at most 20 stories, said to the agent so it merges the smaller ones and
+tries again, and where the source lays the work out as stages the draft has one story for each, in order.
 
 An epic's page counts every issue under it at every level, not only those directly under it (the counts, the chart and the
 tree now agree), and adds its story points: points done, points in total and points by status.

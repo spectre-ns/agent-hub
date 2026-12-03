@@ -60,10 +60,19 @@ TOO_LATE_ARCHIVED = ("Can't keep it: the page was archived while the draft waite
                      "choose Drop it.")
 
 
+OFF = ("Internet access is off on this server, so an agent cannot research this page. "
+       "An owner turns it on (`NOVA_ALLOW_INTERNET`).")
+
+
 def question_asked(engine, run, step, params, actor):
     """``wiki-research.question``: the question the agent is shown: the one the person asked, else the page's own title
     (read as that person, who asked). Asked of a search outside the practice, so what it is is said back in the run's
-    own words."""
+    own words. Fails, in words, while the server's internet access is off (``web_access.server_allows``, the one
+    switch): no agent could take the step, and nothing would end the wait, so the work is never offered. (A refusal
+    of the start itself needs a start guard in the core: ``Engine.start`` after ``_check_references``.)"""
+    from nova import web_access
+    if not web_access.server_allows():  # no agent can read the web: say so now, not after a wait nobody ends
+        raise ValueError(OFF)
     given = " ".join(str(params.get("question") or "").split())
     if not given:
         ref, page = str(run.get("record") or ""), None
@@ -102,8 +111,9 @@ def file_page(engine, run, step, params, actor):
     words), then the text, what the
     agent could not establish, and a Sources list for any source the text does not name. It is written through the
     core's ``record.update``, so the write is checked, versioned and in the page's History. The page keeps its status:
-    it stays a draft, and a person publishes it with the page's own move. Refused if the page has been written, or
-    archived, since the research was asked for."""
+    it stays a draft, and a person publishes it with the page's own move. A page made of what an agent
+    read outside is marked as such (``keep.mark_kept``); a person's own draft is not. Refused if the page has been
+    written, or archived, since the research was asked for."""
     from nova import keep
     from nova.engine import CORE_ACTIONS
     hub = engine.hub
@@ -140,6 +150,8 @@ def file_page(engine, run, step, params, actor):
     how = _note(agent, date, " ".join(str(params.get("person") or "").split()), mark.get("kind") if outside else "")
     _, kept = keep.compose(text, agent_name=agent, date=date, outside=outside, sources=sources, how=how)
     CORE_ACTIONS["record.update"](engine, run, step, {"ref": ref, "set": {"title": title, "body": kept}}, actor)
+    if outside:  # the hub's own mark: any agent that reads the page later is given its words framed as content
+        keep.mark_kept(hub, ref, by=agent, outside=True)
     return {"reference": ref, "title": title, "sources": len(sources),
             "summary": f"Kept the researched page “{title}” on the wiki page, still a draft."}
 

@@ -17048,11 +17048,35 @@ def test_closing_an_epic_by_hand_is_refused_while_anything_under_it_is_open(proj
     t.test_closing_an_epic_by_hand_is_refused_while_anything_under_it_is_open_at_any_level(projects_firm)
 
 
-def test_a_breakdown_of_more_than_twelve_stories_is_refused(projects_firm):
-    """A breakdown is given what the epic was planned from, as the agent may read it, framed and cut; it drafts at most
-    12 stories (tests/test_projects.py)."""
+def test_a_breakdown_of_more_than_twenty_stories_is_refused(projects_firm):
+    """A breakdown drafts at most 20 stories, said to the model so it merges the smaller ones (tests/test_projects.py)."""
     import test_projects as t
-    t.test_a_breakdown_of_more_than_twelve_stories_is_refused_so_the_model_merges_them(projects_firm)
+    t.test_a_breakdown_of_more_than_twenty_stories_is_refused_so_the_model_merges_them(projects_firm)
+
+
+def test_a_long_planning_source_is_given_by_its_sections_and_the_stages_are_never_the_part_left_out(projects_firm):
+    """A page over 24,000 characters is its outline, the sections that lay the work out, its goal and scope, then the
+    rest in page order; what is left out or cut says so in its place, and a plan's stages past the 30,000th character
+    are all there; a page with no such section is cut from the top; a heading cannot imitate the frame (tests/test_projects.py)."""
+    import test_projects as t
+    t.test_a_long_page_is_given_by_its_sections_and_every_stage_is_in_what_the_agent_reads(projects_firm)
+
+
+def test_a_planning_source_with_no_stages_is_cut_from_the_top_and_says_so(projects_firm):
+    import test_projects as t
+    t.test_a_page_with_no_section_that_lays_out_the_work_is_cut_from_the_top_and_says_so(projects_firm)
+
+
+def test_no_heading_of_a_long_planning_source_or_its_outline_imitates_the_frame(projects_firm):
+    import test_projects as t
+    t.test_a_heading_cannot_imitate_the_frame_in_a_long_page_or_its_outline(projects_firm)
+
+
+def test_a_breakdown_from_a_source_with_stages_is_one_story_for_each_in_its_order(projects_firm):
+    """The stand-in drafts a story for each stage the source lays out, titled as the stage is, behind its phase
+    (tests/test_projects.py)."""
+    import test_projects as t
+    t.test_the_stand_in_drafts_one_story_for_each_stage_of_the_source_in_its_order_and_the_guard_takes_them(projects_firm)
 
 
 def test_the_stories_of_a_breakdown_take_the_epic_s_source_priority_labels_component_and_release(projects_firm):
@@ -17077,6 +17101,20 @@ def test_a_wiki_page_is_written_only_when_the_person_who_asked_keeps_the_agent_s
     they keep it, and a source the agent never read is refused (tests/test_wiki_research.py)."""
     import test_wiki_research as t
     t.test_the_page_is_unchanged_until_the_person_keeps_the_draft(research_firm, internet)
+
+
+def test_a_page_kept_from_an_agent_s_research_is_marked_and_a_person_s_own_draft_is_not(research_firm, internet):
+    """The kept page carries ``meta.kept`` with ``outside`` true, through a person's edit; and with the server's internet
+    access off the research's first step says so in words (tests/test_wiki_research.py)."""
+    import test_wiki_research as t
+    t.test_a_kept_research_page_is_marked_as_an_agent_s_words_read_outside_and_a_person_s_own_draft_is_not(research_firm, internet)
+
+
+def test_with_internet_off_on_the_server_the_research_says_so_in_words_and_asks_nothing_of_the_web(research_firm, internet,
+                                                                                                    monkeypatch):
+    import test_wiki_research as t
+    t.test_with_internet_off_on_the_server_the_run_says_so_at_its_first_step_and_asks_nothing_of_the_web(
+        research_firm, internet, monkeypatch)
 
 
 def test_keeping_a_draft_is_refused_when_the_person_answers_once_the_page_has_text(research_firm, internet):

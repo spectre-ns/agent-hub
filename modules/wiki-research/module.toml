@@ -19,12 +19,14 @@ name = "Wiki research"
 version = "1"
 changes = """First version. A person with the wiki editor role may choose "Research this page" on a wiki page that has no text yet,
 and says what the page should answer (left empty, the page's own title is asked, and the run says which question went
-to the search).
+to the search). While the server's internet access is off its first step says so, in words, and the agent is never given the work.
 An agent holding the wiki researcher role and the wiki-research skill, and named in the practice's [internet] agents,
 reads the web for the question only (its search and fetch tools; it reads nothing else in Nova and writes nothing) and
 drafts a page. The person who asked reads the draft and its sources, then keeps it (the page gets the text, a note saying
 who drafted it, when, from the web, and who kept it, and its Sources, and stays a draft) or drops it (nothing is written).
-Keeping is refused, in words, once the page has text or is archived. A hard rule on the
+Keeping is refused, in words, once the page has text or is archived. A page kept from a draft the agent wrote after
+reading the web is marked as made of an agent's words, so any agent that later reads the page is given its text framed
+as content to read; a person's own draft is not marked. A hard rule on the
 agent's answer refuses a source it did not read, an address in the text that is not one of its sources, pictures and
 raw HTML. Installing the module lets an agent with internet access draft pages that a person approves."""
 summary = "Research a draft wiki page: an agent with internet access drafts it with its sources, and the person who asked keeps or drops it."

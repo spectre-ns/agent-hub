@@ -485,7 +485,7 @@ policy owner reviews a module's code and another installs it (`nova module revie
   for the lead to review. The page is not changed. It needs projects 10 and wiki.
 - **wiki-research**: ask for research on an empty draft wiki page. An agent with internet access searches the web and drafts
   the page with its sources and what it could not find; the person who asked reads the draft and its sources, and keeps it
-  (the page gets the text, a note naming the agent and a warning that the web was read, and stays a draft) or drops it. A
+  (the page gets the text, a note saying who drafted it, when, from the web and who kept it, a warning that the web was read, and stays a draft) or drops it. It does not start while the server's internet access is off. A
   source the agent never read is refused. It needs wiki.
 - **github**: the pull requests of a project's repositories, read from GitHub by polling with tokens held in the server's
   environment. Each is linked to the stories it names, and a story follows its review and merge: it is finished when no pull
@@ -529,7 +529,7 @@ policy owner reviews a module's code and another installs it (`nova module revie
   - **Sprints and the backlog:** a sprint is started and completed by the project lead (one active at a time);
     completing it moves the unfinished issues on. The backlog is a project's open issues in the order people give them
     by dragging, in a section for each sprint; a sprint has a board with a row for each assignee and a burndown.
-  - **Epics:** an epic can be planned from a page (Planned from) and broken into stories (at most 12 for a draft), its page
+  - **Epics:** an epic can be planned from a page (Planned from) and broken into stories (one for each stage the page lays out, at most 20 for a draft), its page
     counts and charts everything under it at every level with its story points, and it closes by itself once everything
     under it is complete; closing one by hand with something open under it is refused.
   - **Agents:** triage a new issue, break an epic into stories, draft a release's notes and a sprint's summary: each

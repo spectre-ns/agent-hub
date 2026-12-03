@@ -571,7 +571,7 @@ settled here."""
                                             "https://notes.example.net/plugin-load-order"])
         with hub.as_of(3, "10:00"):
             research = page(keeper, title, body)
-        # a question for "Research this": an empty draft page, titled as the question
+        # a question for "Research this page": an empty draft page, titled as the question
         page(me, "Which licences do plugin authors usually choose?", "")
 
     if _runs(hub, "wiki-epic") and _runs(hub, "projects") and made.get("comm"):
@@ -583,25 +583,46 @@ settled here."""
         plan = f"""## Goal
 
 Sandpiper starts quickly with ten plugins and slowly with fifty. Plugin authors and the people who run the library
-should not wait on loading.
+should not wait on loading, and a plugin that fails to load should be named. This matters now because the next release
+adds a dozen plugins.
 
-## Scope
+## Design
 
-- Load plugins from a list of names in the settings, in a fixed order
-- Name a plugin that fails to load in the error
-- Show how long each plugin took to load
+Plugins are loaded from an ordered list of names in the settings, not found by looking through a folder. The loader reads
+the list, loads each plugin in turn, times it, and says which one failed and why.
+
+Decisions:
+
+- The list in the settings is the one source of truth: a plugin that is installed and not in the list is not loaded.
+- Loading stays one plugin after another: the order is fixed, so two runs behave alike.
+- A plugin that fails to load stops the start and is named in the error.
+
+## Stages
+
+### Stage 1: Load plugins from the settings' list
+
+- Builds the loader that reads the list of names in the settings and loads each plugin in that order.
+- Checked by a test that loads three plugins and sees them in the order of the list.
+
+### Stage 2: Name the plugin that failed to load
+
+- Builds the error that names the plugin that failed and says why it failed.
+- Checked by a test with one broken plugin: the error names it, and the ones before it are loaded.
+
+### Stage 3: Show the load time of each plugin
+
+- Builds a line in the start-up log for each plugin, with the time it took to load.
+- Checked by a test that a slow plugin shows its time.
+
+### Stage 4: Document the load order for plugin authors
+
+- Builds a page for plugin authors on how the list is read and what the order means.
+- Checked by following the page with a new plugin, from an empty settings file.
 
 ## Out of scope
 
 - Loading plugins in parallel
 - A plugin store
-
-## Stories in outline
-
-- Load plugins from the settings' list, in order
-- Name the plugin that failed to load in the error
-- Show the load time of each plugin
-- Document the load order for plugin authors
 
 ## Risks
 
@@ -612,6 +633,11 @@ should not wait on loading.
 
 - Should a plugin that is installed and not in the list be loaded?
 - How long is too long to load, for the people who run it?
+
+## Verification
+
+Start Sandpiper with fifty plugins: it starts in the time the settings allow, every plugin is in the log with its time,
+and a plugin taken out of the list is not loaded.
 
 ## Sources
 
