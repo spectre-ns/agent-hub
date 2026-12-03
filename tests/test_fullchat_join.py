@@ -39,7 +39,7 @@ def _scripted(hub, *script):
         seen.append(ctx)
         step = steps.pop(0) if steps else {"text": "That is all."}
         return step(ctx) if callable(step) else step
-    chat_of(hub, ModelGateway(hub, standins={**hub.pack.standins, "chat": chat}))
+    chat_of(hub, ModelGateway(hub, standins={**hub.pack.standins, "chat": chat}, scripted=True))
     return seen
 
 

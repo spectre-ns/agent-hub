@@ -153,6 +153,7 @@ CTX = {"run": {"title": "Draft"}, "step": {"id": "draft", "title": "Draft", "kin
 
 def test_claude_is_sent_the_profile_s_level_as_its_effort_and_unsaid_its_own(monkeypatch):
     monkeypatch.delenv("NOVA_MODEL_EFFORT", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")  # a hosted model with no key is not ready; the call itself is stubbed
     gw, bodies, told = ModelGateway(None, allow_external=True), [], []
 
     def message(body, thinking):
