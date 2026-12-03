@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from conftest import snapshot_hub
+from conftest import openteams_demo
 from nova import config_chat
 from nova.chat import chat_of
 from nova.hub import Denied, Invalid, NotFound
@@ -26,8 +26,7 @@ BUG_FIELD = {"old": 'summary = "Something that does not work as it should."\n',
 
 @pytest.fixture
 def team(monkeypatch):
-    monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    return snapshot_hub("pm:openteams", OVERLAY, lambda h: h.install(OVERLAY, demo=True))
+    return openteams_demo(monkeypatch)
 
 
 def _script(hub, *steps):

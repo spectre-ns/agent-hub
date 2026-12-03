@@ -16565,10 +16565,12 @@ def test_a_move_may_name_code_that_works_out_fields_it_writes_and_code_not_loade
 
 # ===================================================================== the rules of the epic workflow's work
 # Each of these states one row of AGENTS.md and holds the hub to it by running the behaviour tests that prove it. The
-# behaviour tests are in the files named; they are imported when the rule runs, since some of those files import this one.
+# behaviour tests are in the files named; they are imported when the rule runs, since those files reach this one by their
+# own imports (test_keep through test_chat_web). Each such test runs here and again in its own file.
 @pytest.fixture
 def keep_team(monkeypatch):
-    """The openteams demo, as tests/test_keep.py builds it (that file imports this one, so it is built here too)."""
+    """The openteams demo, as tests/test_keep.py builds it (that file reaches this one through test_chat_web, so its
+    fixture is not imported but built again here)."""
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
     monkeypatch.delenv(web_access.ENV, raising=False)
     web_access.forget_tools()
@@ -16655,6 +16657,7 @@ def test_a_step_reads_the_web_in_a_first_stage_of_eight_calls_at_addresses_it_ha
 def test_the_bottom_refuses_a_forged_work_event_of_a_web_agent_and_the_install_event_says_what_goes_unread(web_team):
     import test_web_work as t
     t.test_a_forged_work_event_on_a_step_a_web_agent_may_not_draft_is_refused(web_team)
+    t.test_the_install_event_carries_what_the_code_lets_go_unread(web_team)
 
 
 def test_a_workflow_finishes_the_open_work_of_another_record_s_run_by_the_edge_to_a_state(chores):
@@ -16684,6 +16687,7 @@ def test_record_advance_never_takes_work_that_decides_on_an_agent_s_outside_draf
 def test_record_advance_runs_a_guard_on_the_workflow_s_answer_and_a_guard_that_is_not_running_leaves_the_work(guarded, monkeypatch):
     import test_advance as t
     t.test_a_guard_that_refuses_fails_the_calling_step_in_its_words_and_changes_nothing(guarded, monkeypatch)
+    t.test_a_guard_whose_code_is_not_running_leaves_the_work_not_taken(guarded, monkeypatch)
 
 
 def test_another_workflow_still_cannot_write_a_walked_record_s_status(chores):
@@ -16728,9 +16732,16 @@ def test_the_outside_client_sends_the_named_token_only_to_its_own_host_and_never
     t.test_a_redirect_is_never_followed_with_a_credential(reach)
 
 
-def test_every_outside_call_is_on_the_track_without_a_header_or_a_body_and_an_agent_that_only_answers_cannot_make_one(hub, reach):
+def test_every_outside_call_is_on_the_track_without_a_header_or_a_body(hub, reach):
     import test_outside as t
     t.test_a_post_is_always_on_the_track_and_never_with_a_token_or_a_body(hub, reach)
+
+
+def test_an_agent_that_only_answers_cannot_make_an_outside_call(reach, monkeypatch):
+    """A web agent of a pack and a document agent are both refused ``Hub.outside`` (tests/test_outside.py)."""
+    import test_outside as t
+    t.test_a_web_agent_of_a_pack_does_not_reach_the_outside(reach, monkeypatch)
+    t.test_a_document_agent_does_not_reach_the_outside(reach, monkeypatch)
 
 
 def test_nothing_secret_is_in_an_outside_exception(reach):
@@ -16743,6 +16754,7 @@ def test_a_records_widget_whose_via_is_its_own_tree_field_reads_the_whole_subtre
     count, a chart, a measure and the tree agree); a record the reader may not read is left out (tests/test_view_via.py)."""
     import test_view_via as t
     t.test_a_trees_via_its_own_tree_field_shows_every_level_below_the_record_it_is_of(hub, server)
+    t.test_via_reads_the_links_of_a_record_found_by_a_type_above_its_own(hub)  # any other field: one level
 
 
 def test_an_epic_closes_by_itself_when_nothing_under_it_is_open_and_by_hand_it_is_refused_while_anything_is(projects_firm):
@@ -16763,11 +16775,16 @@ def test_closing_an_epic_by_hand_is_refused_while_anything_under_it_is_open(proj
     t.test_closing_an_epic_by_hand_is_refused_while_anything_under_it_is_open_at_any_level(projects_firm)
 
 
-def test_a_breakdown_of_more_than_twelve_stories_is_refused_and_the_stories_take_the_epic_s_source(projects_firm):
+def test_a_breakdown_of_more_than_twelve_stories_is_refused(projects_firm):
     """A breakdown is given what the epic was planned from, as the agent may read it, framed and cut; it drafts at most
-    12 stories; each story takes the epic's source, priority, labels, component and release (tests/test_projects.py)."""
+    12 stories (tests/test_projects.py)."""
     import test_projects as t
     t.test_a_breakdown_of_more_than_twelve_stories_is_refused_so_the_model_merges_them(projects_firm)
+
+
+def test_the_stories_of_a_breakdown_take_the_epic_s_source_priority_labels_component_and_release(projects_firm):
+    import test_projects as t
+    t.test_stories_made_from_an_epic_take_its_source_priority_labels_component_and_release(projects_firm)
 
 
 def test_an_epic_is_planned_from_a_page_which_it_names_as_its_source(plan):

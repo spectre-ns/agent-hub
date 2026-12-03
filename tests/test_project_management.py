@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import item_for, quiet, snapshot_hub
+from conftest import item_for, openteams_demo, quiet, snapshot_hub
 from nova import pack as packmod
 from nova.agents.runner import run_all_local
 from nova.hub import Denied, Invalid
@@ -35,8 +35,7 @@ def shop(monkeypatch):
 @pytest.fixture
 def team(monkeypatch):
     """OpenTeams as its demo leaves it."""
-    monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    return snapshot_hub("pm:openteams", OVERLAY, lambda h: h.install(OVERLAY, demo=True))
+    return openteams_demo(monkeypatch)
 
 
 def _seen(h, who, rtype="Issue"):
