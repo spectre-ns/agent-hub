@@ -263,8 +263,7 @@ shown: 27,112 characters)"), fenced code going first. Where the source lays the 
 the breakdown is one story for each, in the same order, with the item's own title and its points, and a draft may be up to
 20 stories. Each story the breakdown makes takes the epic's source too.
 
-The `wiki-epic` module (`modules/wiki-epic`, it needs projects 10 and the wiki) starts it from the page. On a wiki page that is
-not archived, a project lead chooses **Plan an epic from this page**. The form asks only for the project (one they can
+The `wiki-epic` module (`modules/wiki-epic`, it needs projects 10 and the wiki) starts it from the page. On a published wiki page, a project lead chooses **Plan an epic from this page**. The form asks only for the project (one they can
 reach) and the epic's title, which starts as the page's title (the epic is called it without a leading "Plan:" and with
 a capital first letter; left empty, it is called what the page is), and says what happens next: the project assistant
 drafts stories from the page, and the lead approves them before any story is made (a call may still give a goal, or
@@ -286,7 +285,10 @@ where the plan needs facts and cites each page. When they say the planning is co
 Goal, Design (with its decisions), Stages (`### Stage N: title`), Out of scope, Risks, Open questions, Verification and
 Sources. The person keeps it with "Keep…" under the answer, then "Keep as a wiki page": a draft in their own name, with a note that it was
 kept from the researcher after it read the web and should be checked, and the page is marked so (docs/packs.md, `[keep]`). The page stays
-a draft until a person publishes it, and "Plan an epic from this page" starts from it. So the path reads: research in a
+a draft until its owner (the person who kept it) publishes it, or a holder of the **Wiki owner** role when the owner has left: no
+other wiki editor does, so whoever keeps an agent's answer is the one who checks its outside words first. "Plan an epic from
+this page" starts only from a published page (on a draft it is not offered, and a start is refused: "Publish the page
+first"). So the path reads: research in a
 chat (kept as a page, or drafted by wiki-research), plan in a chat with the same researcher, its answer kept as a page, the epic, its
 stories, their pull requests (docs/github.md), and the epic closing by itself.
 

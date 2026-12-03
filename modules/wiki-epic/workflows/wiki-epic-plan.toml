@@ -10,7 +10,8 @@ record = "WikiPage"
 # the project and the title; the lead who started it lands on the new epic ([start] open).
 [trigger]
 starters = ["project-lead"]
-where = "record.status != 'archived'"
+where = "record.status == 'published'"
+where_says = "publish the page first: an epic is planned only from a published page"
 
 [[input]]
 name = "project"

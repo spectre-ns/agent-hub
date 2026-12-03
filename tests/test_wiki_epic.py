@@ -44,8 +44,14 @@ def plan(monkeypatch):
     return snapshot_hub("wiki-epic:firm", PACK, build, modules=["wiki", "projects", "wiki-epic"])
 
 
-def page(h, title="Checkout plan", body="- Take card payments at checkout\n- Keep a saved cart for a week"):
-    return f"WikiPage/{h.create_record(h.member('lee'), 'WikiPage', {'title': title, 'body': body})['id']}"
+def page(h, title="Checkout plan", body="- Take card payments at checkout\n- Keep a saved cart for a week",
+         publish=True):
+    """A page of Lee's, published (an epic is planned only from a published page) unless ``publish`` is false."""
+    lee = h.member("lee")
+    ref = f"WikiPage/{h.create_record(lee, 'WikiPage', {'title': title, 'body': body, 'owner': 'lee'})['id']}"
+    if publish:
+        h.move_record(lee, ref, "published")
+    return ref
 
 
 def plan_it(h, who, ref, proj, title="New checkout", **more):
@@ -119,6 +125,21 @@ def test_it_is_started_only_by_project_leads_and_not_offered_on_an_archived_page
     assert "/start/wiki-epic-plan" not in app.start_buttons(lee, "WikiPage", src)
     assert refused(lambda: plan_it(plan, lee, src, web, stories=False), Exception)
     assert epics(plan) == []
+
+
+def test_an_epic_is_planned_only_from_a_published_page_and_a_draft_is_told_to_publish_first(plan):
+    lee = plan.member("lee")
+    web = project(plan, lee, "WEB")
+    src = page(plan, publish=False)
+    app = App(plan, dev=False)
+    assert "/start/wiki-epic-plan" not in app.start_buttons(lee, "WikiPage", src)  # not offered on a draft
+    said = refused(lambda: plan_it(plan, lee, src, web, stories=False), Exception)
+    assert said == ["Publish the page first: an epic is planned only from a published page."], said
+    assert epics(plan) == []
+    plan.move_record(lee, src, "published")
+    assert "/start/wiki-epic-plan" in app.start_buttons(lee, "WikiPage", src)
+    plan_it(plan, lee, src, web, stories=False)
+    assert len(epics(plan)) == 1
 
 
 def test_an_epic_with_no_title_given_is_called_what_the_page_is_and_the_run_links_it(plan):

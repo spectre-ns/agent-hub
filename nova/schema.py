@@ -253,6 +253,9 @@ answer that becomes a record, an engine calling the API.
                                   #   record as it would be once moved (a move made by hand). Not loaded, it refuses
     # today = ["amended_on"]      # dates it asks for that its screen starts at the practice's today while the
                                   #   record holds none: the mover may change them (one a mover may not: stamp)
+    # only_by = { fields = ["owner"], roles = ["admin"] }   # a person makes it only if named in one of these member
+                                  #   fields (as the record stands before the move) or holding one of these roles; a
+                                  #   workflow's own move and Nova itself are not limited. The refusal names who may
     # by = "workflow"             # not by hand: see below
     # [[lifecycle.transition.check]]   # the move is made only while this holds, whoever makes it (a person, a
     # must = "count(parts.Point.*, it.record.status != 'closed') == 0"   # workflow, a signature): a condition over
@@ -647,7 +650,7 @@ KEYS = {
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
-                   "check", "stamp", "today", "writes"},
+                   "check", "stamp", "today", "writes", "only_by"},
     "check": {"when", "must", "message", "code"},
     "signature": {"meaning", "roles", "states", "moves_to", "readers", "not_by"},
     "link": {"rel", "label", "to", "many", "help", "back"},
@@ -1305,6 +1308,12 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
                 problems.append(f"{where}: writes names code in a pack's or module's pack.py (WRITES) that gives the "
                                 f"fields the move writes, e.g. writes = \"<module>.<writes>\"")
                 writes = None
+            only_by = t.get("only_by")
+            if only_by is not None and not _change_by_shape(only_by):
+                problems.append(f"{where}: only_by is a table of who may make the move: "
+                                f"{{ fields = [\"owner\"], roles = [\"admin\"] }} (fields: member fields of the record, "
+                                f"whoever they name; roles: role ids)")
+                only_by = None
             trans.append(move_row(frm, to, by=by, label=str(t.get("label") or labels.get(to) or state_words(to)),
                                   asks=asks, requires=requires,
                                   screen=t.get("screen") if isinstance(t.get("screen"), str) else None,
@@ -1314,6 +1323,8 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
                                   **({"check": t["check"]} if t.get("check") is not None else {}),
                                   **({"stamp": list(stamp)} if stamp else {}),
                                   **({"writes": writes.strip()} if writes else {}),
+                                  **({"only_by": {"fields": list(only_by.get("fields") or []),
+                                                  "roles": list(only_by.get("roles") or [])}} if only_by else {}),
                                   **({"today": list(today)} if today else {})))
         # further states a person may make a new record in, besides the initial one (a record of work already done,
         # filed after the fact), each starting whatever the type's workflow starts for it
@@ -1558,6 +1569,12 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
     for f in rt.fields:
         for name in (f.get("change_by") or {}).get("fields", []):
             _, why = _one_field(rt, name, "a member field of one value", ("member",), f"field {f['name']}: change_by")
+            if why:
+                problems.append(why)
+    for t in (rt.lifecycle or {}).get("transition", []):
+        for name in (t.get("only_by") or {}).get("fields", []):
+            _, why = _one_field(rt, name, "a member field of one value", ("member",),
+                                f"lifecycle.transition to {t['to']!r}: only_by")
             if why:
                 problems.append(why)
     if sum(1 for f in rt.fields if f.get("rank")) > 1:

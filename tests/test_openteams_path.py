@@ -483,7 +483,8 @@ def test_the_demo_has_a_researchers_kept_answer_as_a_draft_page(team):
 
 def test_the_demo_has_the_researchers_plan_kept_by_the_lead_from_its_answer(team):
     page = one(team, "WikiPage", title=PLAN)
-    assert page["status"] == "draft" and page["owner"] == OLIVIA
+    # kept as a draft in the lead's name; she, its owner, published it before planning the epic from it
+    assert page["status"] == "published" and page["owner"] == OLIVIA
     assert [e["actor"] for e in team.db.events.find({"subject": ref_of(page), "action": "record.created"})] == [OLIVIA]
     mark = team.records.read("WikiPage", page["id"])["meta"]["kept"]
     assert mark["by"] == RESEARCHER and mark["outside"] is True              # kept from the researcher, after the web

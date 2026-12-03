@@ -7,7 +7,8 @@ form and the same calls any record is made or commented on by; no agent is given
 
 * ``types``: the kinds of record this person may make from kept text (a type's ``[keep]``, ``nova/schema.py``).
 * ``answer``: the one agent message, read only through the person's own chat, with where it came from.
-* ``compose``: the title and the text a kept answer becomes, with a note on where it came from and, when the agent
+* ``compose``: the title and the text a kept answer becomes (the title is the answer's heading, else the person's
+  question), with a note on where it came from and, when the agent
   read the web first, a warning.
 * ``seed``: the new-record form of such a type, started with that title and text (the person may change either
   before they create it).
@@ -41,6 +42,14 @@ CHECK_WORDS = "It read pages on the web, so check what it says before you rely o
 _ADDRESS = re.compile(r"https?://[^\s<>()\[\]\"'`]+", re.I)
 _HEADING = re.compile(r"^#[ \t]+(.+?)[ \t]*#*[ \t]*$")
 _FENCE = re.compile(r"^\s*(```|~~~)")
+# What a chat says to the person before the answer proper ("Here is the plan:", "I did not search Nova for this"): a
+# short lead-in before a heading that opens like this is the agent talking to the person, not part of the page.
+_LEAD_IN = re.compile(
+    r"^(?:here(?:'s|\u2019s| is| are)\b|sure\b|certainly\b|of course\b|okay\b|ok\b|absolutely\b|great\b|below\b"
+    r"|based on (?:my|what|the)\b|i (?:did not|didn't|have not|haven't|could not|couldn't|cannot|can't|searched|looked|"
+    r"checked|found|wrote|read|used|put together|drafted|made|have|had)\b|i(?:'ve|\u2019ve|'ll|\u2019ll|'m|\u2019m)\b)",
+    re.I)
+LEAD_IN_CHARS = 400  # a lead-in longer than this is content, whatever it says
 
 
 # ----------------------------------------------------------------------------------------------------------- types
@@ -134,9 +143,11 @@ def _used(hub, msg: dict) -> list[str]:
 
 def answer(hub, chat, person: dict, mid) -> dict:
     """The agent's answer ``mid`` as the person may keep it: ``{chat, message, agent, agent_name, date, text,
-    outside, sources}``. Only an agent's message with words and no error, in the person's own chat; anyone else's
-    chat is "there is no such conversation". ``sources``: what the answer's own source parts name, the addresses this
-    turn's ``web_fetch`` calls read and the addresses in its words, each once, at most ``MAX_SOURCES``."""
+    outside, sources, question, chat_title}``. Only an agent's message with words and no error, in the person's own
+    chat; anyone else's chat is "there is no such conversation". ``sources``: what the answer's own source parts name, the addresses this
+    turn's ``web_fetch`` calls read and the addresses in its words, each once, at most ``MAX_SOURCES``. ``question``:
+    what the person last asked before the answer, and ``chat_title``: the chat's own title, for a title to name a page
+    by when the answer has no heading (``compose``'s ``fallback``)."""
     c, msg = _load(hub, chat, person, mid)
     rows = _earlier(hub, c, msg)
     text = str(msg["body"]).strip()
@@ -149,16 +160,21 @@ def answer(hub, chat, person: dict, mid) -> dict:
         if s.casefold() not in seen:
             seen.add(s.casefold())
             sources.append(s)
+    asked = next((str(m.get("body") or "") for m in reversed(rows) if m.get("role") == "person"
+                  and str(m.get("body") or "").strip()), "")
     return {"chat": c["id"], "message": msg["id"], "agent": c["agent"], "agent_name": name,
             "date": _day(hub, msg.get("at")), "text": text, "outside": _outside(rows),
-            "sources": sources[:MAX_SOURCES]}
+            "sources": sources[:MAX_SOURCES], "question": asked, "chat_title": str(c.get("title") or "")}
 
 
 # --------------------------------------------------------------------------------------------------------- compose
-def compose(text: str, *, agent_name: str, date: str, outside: bool, sources, how: str | None = None) -> tuple[str, str]:
-    """``(title, body)`` for a kept answer. The title is the first ``# Heading`` line (taken out of the body), else the
-    first line without its marks, cut at 80 characters. The body starts with a quoted note, "Kept from a conversation
-    with <agent> on <date>." and, when the agent read the web, that it should be checked. ``how``: the note's own
+def compose(text: str, *, agent_name: str, date: str, outside: bool, sources, how: str | None = None,
+            fallback: str | None = None) -> tuple[str, str]:
+    """``(title, body)`` for a kept answer. The title is the first ``# Heading`` line (taken out of the body, with a
+    short chat lead-in before it: "Here is the plan:", "I did not search Nova for this"), else ``fallback`` (the
+    person's question that led to the answer, or the chat's title) shortened at a word, else the first line that is
+    not chat filler ("Here is...", "Sure...") without its marks, cut at a word at 80 characters. The body starts with a
+    quoted note, "Kept from a conversation with <agent> on <date>." and, when the agent read the web, that it should be checked. ``how``: the note's own
     words, whole, where the answer was not kept from a conversation (a draft an agent made for a person to keep says
     who drafted it, when and who kept it); the chat path leaves it out. A ``## Sources`` section follows, only for
     sources the text does not already hold. Pure: the same words in, the same words out."""
@@ -171,14 +187,17 @@ def compose(text: str, *, agent_name: str, date: str, outside: bool, sources, ho
             title, at = " ".join(m.group(1).split())[:HEADING_CUT], i
             break
     if at is not None:
-        lines = lines[:at] + lines[at + 1:]
+        lead = "\n".join(lines[:at]).strip()
+        lines = ([] if _is_lead_in(lead) else lines[:at]) + lines[at + 1:]
     rest = "\n".join(lines).strip()
     if not title:
-        title, fenced = "", False
-        for ln in rest.split("\n"):
+        title = _short(markup.plain(str(fallback or ""), 100_000)) if fallback else ""
+        fenced = False
+        for ln in rest.split("\n") if not title else ():
             if _FENCE.match(ln):
                 fenced = not fenced
-            elif not fenced and (title := _short(markup.plain(ln, 100_000))):
+            elif not fenced and (said := _short(markup.plain(ln, 100_000))) and not _LEAD_IN.match(said):
+                title = said
                 break
         title = title or "Kept answer"
     note = " ".join(str(how).split()) if how and str(how).strip() \
@@ -191,6 +210,14 @@ def compose(text: str, *, agent_name: str, date: str, outside: bool, sources, ho
     if missing:
         body += "\n\n## Sources\n\n" + "\n".join(f"- {_source(s)}" for s in missing)
     return title, body
+
+
+def _is_lead_in(text: str) -> bool:
+    """Whether the words before a heading are only the agent talking to the person: short, and every paragraph of them
+    opens the way a chat does. Anything else is the page's own."""
+    if not text or len(text) > LEAD_IN_CHARS or re.search(r"^\s*(```|~~~)", text, re.M):
+        return False
+    return all(_LEAD_IN.match(" ".join(p.split())) for p in re.split(r"\n\s*\n", text) if p.strip())
 
 
 _STOP = " \t.,;:!?-\u2013\u2014\u2026(\"'\u201c\u2018"
@@ -250,7 +277,7 @@ def seed(hub, chat, person: dict, mid, rt, start: dict | None = None) -> dict:
         raise Denied(f"{person.get('name') or person['id']} may not add {rt.plural.lower()}")
     got = answer(hub, chat, person, mid)
     title, body = compose(got["text"], agent_name=got["agent_name"], date=got["date"], outside=got["outside"],
-                          sources=got["sources"])
+                          sources=got["sources"], fallback=got["question"] or got["chat_title"])
     out = {"resourceType": rt.id, **(start or {})}
     out = schema.put(out, rt.keep["title"], title)
     out = schema.put(out, rt.keep["text"], body)

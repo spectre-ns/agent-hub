@@ -1306,6 +1306,8 @@ class Engine:
         if rec is None or expr.holds(wf.where, self.where_context(rec)):
             return None
         rt = self.hub.record_type(rtype)
+        if wf.where_says and not wf.for_each:
+            return wf.where_says[:1].upper() + wf.where_says[1:].rstrip(".") + "."
         if not wf.for_each:
             return f"{wf.title} is not for this {rt.label.lower()} as it is now"
         return (f"{wf.title} is not for this {rt.label.lower()} as it is now: it is for the {rt.plural.lower()} its "

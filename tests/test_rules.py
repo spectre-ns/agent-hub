@@ -306,6 +306,30 @@ def test_a_workflow_started_by_hand_alone_is_offered_only_on_a_record_its_where_
     assert any(p.startswith("trigger.where:") for p in bad.value.problems)
 
 
+def test_a_start_the_where_refuses_may_say_why_in_the_workflows_own_words(hub):
+    """``trigger.where_says``: the words a start by hand is refused in when ``trigger.where`` does not hold, said as a
+    sentence of their own; the page does not offer the start either. Without it the refusal is the general one. It
+    needs a where."""
+    from nova.web.server import App
+    jo, rana = M(hub, "jo"), M(hub, "rana")
+    pats = hub.records.search("Patient", limit=None)
+    picked, other = (next(f"Patient/{p['id']}" for p in pats if p.get("gender") == g) for g in ("female", "male"))
+    src = ('id = "greet"\ntitle = "Greet"\nrecord = "Patient"\n[trigger]\nstarters = ["front-desk"]\n'
+           'where = "record.gender == \'female\'"\nwhere_says = "choose a patient the clinic greets first"\n'
+           '[start]\nto = "greeting"\n[[state]]\nid = "done"\n[[edge]]\nid = "greeted"\nfrom = "greeting"\nto = "done"\n'
+           '[[state]]\nid = "greeting"\n[[state.work]]\nid = "greet"\ntitle = "Greet"\nkind = "task"\nrole = "front-desk"\n'
+           '[[state.work.fields]]\nname = "met"\ntype = "boolean"\n')
+    hub.approve_workflow(rana, "greet", hub.propose_workflow(jo, src, "greetings")["version"])
+    assert "/start/greet" not in App(hub, dev=False).start_buttons(jo, "Patient", other)
+    with pytest.raises(Invalid) as no:
+        hub.engine.start(jo, "greet", record=other)
+    assert str(no.value) == "Choose a patient the clinic greets first."
+    assert hub.engine.start(jo, "greet", record=picked)["record"] == picked
+    with pytest.raises(Invalid) as bad:
+        hub.propose_workflow(jo, src.replace('where = "record.gender == \'female\'"\n', ""), "no where")
+    assert any(p.startswith("trigger.where_says:") for p in bad.value.problems)
+
+
 def test_a_workflow_that_ends_when_not_withdraws_an_unbegun_run_once_its_record_leaves_its_where(hub):
     """``trigger.where`` on an event trigger: the workflow starts only for a record where it holds. With
     ``ends_when_not``, a run nobody has begun is withdrawn (``run.stopped``, with why) when its record is saved so that

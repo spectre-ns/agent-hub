@@ -227,6 +227,43 @@ def test_compose_takes_the_title_from_the_first_heading_and_notes_where_it_came_
     assert keep.compose("# " + "x" * 300, **args)[0] == "x" * 200
 
 
+def test_compose_strips_only_a_short_chat_lead_in_before_a_heading_and_never_real_content():
+    args = {"agent_name": "A", "date": "D", "outside": False, "sources": []}
+    lead = "Here is the plan you asked for:\n\nI did not search Nova for this, so check the names.\n\n"
+    title, body = keep.compose(lead + "# Plan\n\nGoal: ship.", **args)
+    assert title == "Plan" and body == "> Kept from a conversation with A on D.\n\nGoal: ship."
+    for real in ("Intro first.", "Plugins are loaded from a list.",           # the page's own words
+                 "Here is the plan:\n\n" + "Real content. " * 40,            # too long to be a lead-in
+                 "Here is the plan:\n\nPlugins are loaded from a list."):    # one paragraph is not a lead-in's
+        title, body = keep.compose(real + "\n\n# Plan\n\nGoal.", **args)
+        assert title == "Plan" and real.split("\n")[0] in body, real
+    assert "```" in keep.compose("Here is it:\n```\n# x\n```\n\n# Plan\n\nGoal.", **args)[1]
+
+
+def test_an_answer_with_no_heading_is_titled_by_the_question_never_by_chat_filler_or_a_cut_sentence():
+    args = {"agent_name": "A", "date": "D", "outside": False, "sources": []}
+    said = "Approaches: Token bucket allows bursts up to a set size, then refills at a steady rate."
+    title, body = keep.compose(said, fallback="How do other libraries limit rates? I need three approaches.", **args)
+    assert title == "How do other libraries limit rates" and said in body
+    long = "Compare the three rate limiting approaches that libraries use and say which suits a small service best today"
+    title, _ = keep.compose("Anything.", fallback=long, **args)
+    assert len(title) <= 80 and long.startswith(title) and long[len(title)] == " "          # cut at a word
+    assert keep.compose("# Own heading\n\nWords.", fallback="A question", **args)[0] == "Own heading"
+    # no question to go by: the first line that is not chat filler
+    assert keep.compose("Here is how the three compare:\n\nToken bucket suits bursts.", **args)[0] == \
+        "Token bucket suits bursts"
+    assert keep.compose("Sure, here you go.", **args)[0] == "Kept answer"
+
+
+def test_keeping_an_answer_with_no_heading_is_titled_by_what_the_person_asked(team):
+    h = team
+    cid, mid = _kept_answer(h, text="Here is how the three compare. Token bucket allows bursts up to a set size, then "
+                                    "refills at a steady rate.")
+    seeded = keep.seed(h, chat_of(h), h.member(ETHAN), mid, h.record_type("WikiPage"))
+    assert seeded["title"] == "Write it up"        # what ethan asked (talk() asks that), not the answer's first words
+    assert "Here is how the three compare" in seeded["body"]
+
+
 def test_sources_are_links_only_for_http_and_https_and_the_words_are_escaped():
     args = {"agent_name": "A", "date": "D", "outside": True}
     body = keep.compose("# T\n\nWords.", **args, sources=[

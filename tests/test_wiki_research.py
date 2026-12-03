@@ -113,7 +113,7 @@ def internet(monkeypatch):
 
 
 def a_page(h, who="kim", title="Hand washing", **more):
-    return f"WikiPage/{h.create_record(h.member(who), 'WikiPage', {'title': title, **more})['id']}"
+    return f"WikiPage/{h.create_record(h.member(who), 'WikiPage', {'title': title, 'owner': who, **more})['id']}"
 
 
 def ask(h, who, ref, question=QUESTION):
@@ -329,7 +329,7 @@ def test_keeping_the_draft_writes_the_title_the_text_the_note_and_the_sources_an
     assert keep.CHECK_WORDS in body  # the agent read the web: the page says to check it
     assert version_of(firm, ref) != start  # a new version, written through the core's update: in the page's History
     assert firm.engine.run(run_id)["status"] == "completed"
-    # the person publishes it with the page's own move, as any page
+    # its owner (the one who kept it) publishes it with the page's own move, as any page
     firm.update_record(firm.member("kim"), ref, {"status": "published"})
     assert page_of(firm, ref)["status"] == "published"
 

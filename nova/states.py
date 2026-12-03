@@ -90,7 +90,7 @@ KEYS = {
     "workflow": {"id", "title", "summary", "record", "trigger", "input", "deadline", "new_record", "on_cancel",
                  "cancel_by", "start", "state", "edge"},
     "trigger": {"starters", "event", "when", "schedule", "for_each", "where", "one_open_per", "allow_duplicate",
-                "one_open_while", "one_open_within", "one_open_same", "ends_when_not", "start_guard"},
+                "one_open_while", "one_open_within", "one_open_same", "ends_when_not", "start_guard", "where_says"},
     "start": {"to", "label", "do", "open"},
     "work": {"id", "title", "kind", "role", "when", "risk", "skill", "instructions", "context", "own_record_only",
              "fields", "review_of",
