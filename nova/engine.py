@@ -827,6 +827,10 @@ def home_run(hub, wid: str, *, title: str, started_by: str, cause, record: str |
     return run_id
 
 
+PAGES_KEPT = 16  # step visits whose fetched pages an engine holds in memory (``Engine._pages_of``), the latest
+_PAGES_LOCK = threading.Lock()
+
+
 class Engine:
     def __init__(self, hub):
         self.hub = hub
@@ -4309,9 +4313,21 @@ class Engine:
                        "not read: search for it, or read a page that names it")
         if refusal:
             return web_access.refused(hub, member, None, subject, str(name), args, cause, refusal)
-        got = web_access.run(hub, member, None, subject, spec, args, cause)
+        got = web_access.run(hub, member, None, subject, spec, args, cause, pages=self._pages_of(item))
         body = self._internet_keep(item, state, str(got.get("body") or ""))
         return {"body": body, "error": bool(got.get("error"))}
+
+    def _pages_of(self, item: dict) -> dict:
+        """The pages fetched in this visit to the item's step, by address, so one read in parts (``start``) is fetched
+        once: held in this process's memory only, for the latest ``PAGES_KEPT`` visits, and never written."""
+        with _PAGES_LOCK:
+            kept = self.__dict__.setdefault("_pages", {})
+            key = (item["id"], item.get("step_id"), item.get("step_started_at"))
+            pages = kept.pop(key, None)
+            kept[key] = pages = {} if pages is None else pages
+            while len(kept) > PAGES_KEPT:
+                kept.pop(next(iter(kept)))
+            return pages
 
     def web_work_ok(self, item_id: str, member: dict) -> bool:
         """The bottom guard's question (``Hub.web_barred``): whether this web agent may write what it is writing on

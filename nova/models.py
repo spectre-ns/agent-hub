@@ -88,7 +88,7 @@ ANTHROPIC_EFFORT = {"claude-opus-5-5": "medium", "claude-sonnet-5-5": "high", "c
 # Claude models that show their thinking when asked (``thinking.display: "summarized"``); others are not asked
 ANTHROPIC_SUMMARIZED = ("claude-fable-5", "claude-mythos-5", "claude-opus-5", "claude-opus-4-7", "claude-opus-4-8",
                         "claude-sonnet-5", "claude-haiku-5")
-ANSWER_TOKENS = 32000  # the room a step's answer has on Claude, its thinking included
+ANSWER_TOKENS = 32000  # the room a step's or a chat's answer has on Claude, its thinking included (streamed)
 
 PICTURE_TYPES = frozenset({"image/png", "image/jpeg", "image/webp"})
 MAX_SHOWN = 20 * 1024 * 1024  # bytes of pictures shown with one step, all told (sent as base64, a third more)
@@ -1077,7 +1077,7 @@ class Anthropic:
                 msgs[-1]["content"] += blocks
             elif blocks:
                 msgs.append({"role": role, "content": blocks})
-        body = {"model": model, "max_tokens": 16000,
+        body = {"model": model, "max_tokens": ANSWER_TOKENS,
                 "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
                 "messages": msgs, "output_config": {"effort": self.effort_for(model)}}
         if self.thinking_for(model):

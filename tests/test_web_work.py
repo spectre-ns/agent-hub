@@ -686,14 +686,14 @@ def reading(monkeypatch):
         hub=SimpleNamespace(is_web_agent=lambda m: True, db=SimpleNamespace(items=Items(rows))),
         item=lambda i: rows[i], step_of=lambda item: ({}, None, SimpleNamespace(internet=["search", "fetch"])),
         context=lambda m, i: {"context": {"input": {"note": "also see https://given.example/page"}}})
-    for name in ("_internet_state", "_internet_reserve", "_internet_keep", "internet"):
+    for name in ("_internet_state", "_internet_reserve", "_internet_keep", "internet", "_pages_of"):
         setattr(eng, name, types.MethodType(getattr(Engine, name), eng))
     ran, eng.pad = [], ["x" * 5000]   # what each result is padded with
     monkeypatch.setattr(web_access, "work_barred", lambda *a, **kw: None)
     monkeypatch.setattr(web_access, "step_tools", lambda *a, **kw: [SEARCH, FETCH])
     monkeypatch.setattr(web_access, "server_allows", lambda: True)
 
-    def run(hub, member, cid, subject, spec, args, cause):
+    def run(hub, member, cid, subject, spec, args, cause, pages=None):
         ran.append((spec["name"], args))
         return {"body": "Result. See https://found.example/a and https://found.example/b. " + eng.pad[0], "error": False}
     monkeypatch.setattr(web_access, "run", run)

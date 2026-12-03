@@ -175,3 +175,14 @@ def test_thinking_that_loops_stops_the_stream(api):
     api.said = events(thinking="Box 14 is employment income, so I check box 14 again. " * 400)
     with pytest.raises(models.Looped):
         api.claude()("claude-opus-5-5", "sys", "prompt", {"type": "object"}, {}, thinking=models.Thinking())
+
+
+def test_a_chat_answer_on_claude_has_the_room_a_step_s_answer_has(monkeypatch):
+    """A long final page given as a chat's answer, with its thinking, fits: the chat asks for as many tokens as a step
+    does (sent streamed, as every call is). Nothing is sent anywhere: the call is caught before it would be."""
+    sent = []
+    monkeypatch.setattr(models.Anthropic, "_message", lambda self, body, thinking=None: sent.append(body) or {
+        "content": [{"type": "text", "text": "Done."}], "stop_reason": "end_turn", "model": "claude-opus-5-5"})
+    out = models.Anthropic(api_key="test-key", base_url="http://127.0.0.1:9").chat(
+        "claude-opus-5-5", "sys", [{"role": "user", "text": "Write the plan."}], [], {})
+    assert out["text"] == "Done." and sent[0]["max_tokens"] == models.ANSWER_TOKENS == 32000
