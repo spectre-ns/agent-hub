@@ -329,7 +329,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     # ------------------------------------------------------------------ the practice pack, under change control
     PACK_CONFIG = ("practice", "subjects", "calendar", "events", "record_labels", "roles", "data_classes", "grants",
-                   "portal", "models")
+                   "portal", "models", "internet")
 
     # A setting an older hub pinned under another name or shape, carried over when the new one is first pinned: the
     # setting, the one it was, and how the old value is read as the new. Only what a policy owner already put into
@@ -383,15 +383,15 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         disk say now. A change on disk waits for ``pack review`` and ``pack upgrade``, by two policy owners."""
         trusted = self._pack_in_force()
         if trusted is None:  # installed (it is in the settings) with no sealed record of what: fail closed
-            p = packmod.load(name, run_code=False)
+            p = packmod.load(name, run_code=False, in_force=True)
             self.pack_problem = ("there is no signed record of the practice pack put into force, so its code is not "
                                  "run: a policy owner reviews it and another upgrades to it (pack review / pack upgrade)")
             trusted = {}
         else:
             try:
-                p = packmod.load(name, expect_sha256=trusted.get("pack_py_sha256"), run_modules=False)
+                p = packmod.load(name, expect_sha256=trusted.get("pack_py_sha256"), run_modules=False, in_force=True)
             except ValueError as exc:
-                p = packmod.load(name, run_code=False)  # its definitions only; its code is not run
+                p = packmod.load(name, run_code=False, in_force=True)  # its definitions only; its code is not run
                 self.pack_problem = str(exc)
         cfg = self.db.get_setting("pack_config")
         if cfg is None:
@@ -415,6 +415,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     # files that differ from those put into force (or no record of them): the new setting starts
                     # empty, and what the files say of it waits for review and upgrade like any other change
                     pinned = {k: type(disk[k])() if isinstance(disk[k], (dict, list)) else None for k in new_keys}
+                    if "internet" in pinned:  # empty would free its web agents: they stay web agents, with no tool
+                        pinned["internet"] = web_access.first_pin(disk["internet"])
                 cfg = {**cfg, **pinned}
                 self.db.set_setting("pack_config", cfg)
             changed = sorted(k for k in self.PACK_CONFIG if k in cfg and cfg[k] != self._pack_config(p)[k])
@@ -427,12 +429,20 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                      + (f" ({', '.join(changed)})" if changed else "")
                                      + ": the change is not used until a policy owner reviews it and another "
                                        "upgrades to it (nova pack review / pack upgrade)")
+        self._no_tools_said(p)
         if self.pack_problem:
             last = self.db.events.find_one({"action": "practice.refused"}, sort=[("seq", DESC)])
             if not last or last["data"].get("problem") != self.pack_problem:
                 self.track.append({"id": "hub", "kind": "automation", "name": "Nova"}, "practice.refused",
                                   f"practice:{p.practice.get('id', p.id)}", data={"problem": self.pack_problem})
         return p
+
+    def _no_tools_said(self, p: packmod.Pack) -> None:
+        """An outside server in force that names no tool (a pack written for an earlier core) gives none, and is said
+        where a pack's problems are said, for owners to name its tools and upgrade."""
+        said = web_access.no_tools(p.internet)
+        if said:
+            self.pack_problem = "; ".join(filter(None, [self.pack_problem, *said]))
 
     def pack_reviewers(self, digest: str) -> list[str]:
         rows = self.track.trusted({"action": "practice.code_approved", "data.digest": digest})

@@ -11,7 +11,8 @@
     transport   "http" (streamable HTTP) | "stdio"
     url         http: the endpoint (https://..., or http:// only for a server with no credentials)
     command     stdio: the argv list, e.g. ["uvx", "mcp-server-fetch"]; never run through a shell
-    tools       optional allow-list of tool names; empty = every tool the server lists
+    tools       allow-list of tool names; empty = every tool the server lists (a practice pack never gives an empty one:
+                ``web_access`` gives a server that names none no tool)
     auth_env    http, optional: the NAME of an environment variable holding a token. It is sent as
                 ``Authorization: Bearer <value>``, and only to the host the url names (never after a redirect to
                 another host, never over plain http). Naming a variable that is unset is an error, not a silent

@@ -792,7 +792,7 @@ def cmd_module_review(args):
 
 def cmd_pack_status(args):
     hub = build_hub(args)
-    p = packmod.load(hub._pack_path(), run_code=False)
+    p = packmod.load(hub._pack_path(), run_code=False, in_force=True)
     force = hub._pack_in_force() or {}
     print(f"practice pack {p.id} {p.version}: on disk {p.digest[:12]}, in force {(force.get('digest') or '?')[:12]}")
     if hub.pack_problem:

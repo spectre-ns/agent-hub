@@ -16879,6 +16879,28 @@ def test_a_call_by_name_for_a_tool_the_agent_is_not_limited_to_is_refused(monkey
     t.test_chat_and_step_tools_are_the_ones_an_agent_is_limited_to(monkeypatch)
 
 
+def test_the_internet_table_is_pinned_and_changes_only_by_a_reviewed_upgrade(tmp_path, monkeypatch):
+    """``[internet]`` is in ``Hub.PACK_CONFIG``: files edited on disk (a removed ``[internet.only]`` line, a new outside
+    server or web agent) change nothing in force after a restart and are listed as a changed setting until a policy owner
+    reviews them and another upgrades (tests/test_internet_isolation.py)."""
+    import test_internet_isolation as t
+    t.test_internet_is_pinned_so_an_edit_of_the_files_changes_nothing_in_force_until_it_is_reviewed(tmp_path, monkeypatch)
+
+
+def test_a_hub_made_before_the_internet_pin_takes_no_unreviewed_change_at_its_first_open(tmp_path, monkeypatch):
+    """At its first open on this version a hub with no ``internet`` pinned pins the files when they are those put into
+    force, and when they are not, keeps its web agents (isolated) with no tool and nothing else of the files."""
+    import test_internet_isolation as t
+    t.test_a_hub_made_before_the_pin_keeps_what_the_files_it_runs_say_and_never_takes_an_unreviewed_change(tmp_path, monkeypatch)
+
+
+def test_an_outside_server_in_force_that_names_no_tool_gives_none_and_is_told_but_new_files_are_refused(tmp_path, monkeypatch):
+    """A pack written for an earlier core with an empty ``tools`` list opens, its server gives no tool (never every tool)
+    and the hub says so with its pack problems; review, install, upgrade and the load of a pack refuse it."""
+    import test_internet_isolation as t
+    t.test_an_old_pack_whose_server_names_no_tool_opens_gives_none_and_says_so_but_is_refused_at_review(tmp_path, monkeypatch)
+
+
 def test_outside_and_unread_are_literal_tables_read_never_run_and_must_agree_with_what_runs(tmp_path):
     """``OUTSIDE`` and ``UNREAD`` are written as literal tables in pack.py: read with ``ast`` from the bytes that are hashed,
     for the checks on workflows and what owners are shown, where the code is not run; a pack.py whose run tables differ
