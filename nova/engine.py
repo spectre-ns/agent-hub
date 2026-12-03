@@ -1450,6 +1450,16 @@ class Engine:
         if rec is None:
             raise ValueError(f"state: there is no {ref}")
         now = schema.first(rec, rt.lifecycle["path"])
+        if now != step.state and self._outside_work_behind(run, step):
+            # what an agent wrote from outside words is a draft until a person decides on it: its work moves the record
+            # nowhere and copies none of its answer into it (``asks``), whatever the workflow says. The run goes on to
+            # where the person decides, as for a stop the record has no value for; their own step moves the record
+            run["at"] = step.state
+            hub.db.runs.set(run["id"], {"at": step.state})
+            hub.track.append(actor, "step.not_moved", f"step:{step.id}", run_id=run["id"], cause=cause,
+                             data={"step": step.id, "state": step.state, "record": ref, "was": now,
+                                   "why": "an agent that reads outside words did the work: the record waits for a person"})
+            return
         if now != step.state:
             moved = schema.put(rec, rt.lifecycle["path"], step.state)
             t = rt.transition(now, step.state)
@@ -1466,6 +1476,27 @@ class Engine:
                            if (run["steps"].get(s) or {}).get("by")), by)
             mover = hub.db.members.get(by) if isinstance(by, str) and t and t.get("stamp") else None
             hub.update_record(actor, ref, moved, cause=cause, run_id=run["id"], _mover=mover)
+
+    def _outside_work_behind(self, run: dict, step) -> bool:
+        """Whether the move this step makes follows work an agent did from outside words (``_outside_marked``): the step
+        itself, or, for the step that moves the record along an edge, any step it waits for."""
+        hub = self.hub
+        wf = hub.workflow(run["workflow_id"], run["version"])[0]
+        ids = [step.id, *((step.needs or []) if step.on_edge and step.kind == "automation" else [])]
+        for sid in ids:
+            by = (run["steps"].get(sid) or {}).get("by")
+            member = hub.db.members.get(by) if isinstance(by, str) else None
+            if member and any(s.id == sid for s in wf.steps) and self._outside_kind(member, wf.step(sid)):
+                return True
+        return False
+
+    def _outside_kind(self, member: dict, step) -> str | None:
+        """``"web"`` or ``"words"`` when ``member`` (an agent) doing ``step`` reads outside words, else None."""
+        hub = self.hub
+        if member.get("kind") != "agent":
+            return None
+        kind = web_access.outside_kind(step, hub.web_roles(), web_access.outside_of(hub.pack))
+        return None if kind == "web" and not (hub.is_web_agent(member) or step.internet) else kind
 
     def _signed_move(self, run: dict, step) -> tuple[str, str, str] | None:
         """(record label, state label, meaning) when the move a step with ``state`` makes from where its record is
@@ -4522,11 +4553,7 @@ class Engine:
         wrote)}``. Worked out here, never taken from the model (an ``outside`` of its own is written over). It goes into
         the run, the event and what the person who decides on the draft is shown, which says where it came from."""
         hub = self.hub
-        if member.get("kind") != "agent":
-            return values
-        kind = web_access.outside_kind(step, hub.web_roles(), web_access.outside_of(hub.pack))
-        if kind == "web" and not (hub.is_web_agent(member) or step.internet):
-            kind = None
+        kind = self._outside_kind(member, step)
         if not kind:
             return values
         calls = self._internet_state(hub.db.items.get(item["id"]) or item)["calls"]

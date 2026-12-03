@@ -2584,6 +2584,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         "step.queued": "put an automatic step in the queue", "step.started": "began an automatic step",
         "step.requeued": "put a step that was cut short back in the queue",
         "step.late": "got the answer to a step after it was over",
+        "step.not_moved": "left the record where it is, for a person to decide",
         "item.claimed": "took the work", "item.released": "gave the work back", "item.escalated": "passed the work up",
         "item.overdue": "noted the work is late", "item.taken_over": "took the work over", "item.held": "held the work "
         "for approval", "item.passed_on": "passed the work on", "item.refused": "refused the work",

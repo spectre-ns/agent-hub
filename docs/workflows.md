@@ -800,7 +800,11 @@ person has decided on it:
 - that edge leads to a state all of whose work is for a person only (`persons_only = true`, a decision with `signer =
   "person"`, or a task with `assign_to` and no role), and each piece lists the agent's step in its `context`, so the person
   is shown the draft;
-- nothing else reads the draft: no other state's work, edge, `when`, `[start]` or `on_cancel`.
+- nothing else reads the draft: no other state's work, edge, `when`, `[start]` or `on_cancel`;
+- the edge does not move the record: the state it leads to is not a value of the record type's state field (nor of a type
+  under it), so finishing the agent's work would not change the record, copy the draft into it through the move's `asks`,
+  or start other workflows before the person decides. A workflow already in force that does is held at run time: the record
+  stays as it is, the run goes on to where the person decides, and the track says `step.not_moved`.
 
 An automation that says `unread = true` is the one exception: it sends the agent's words as they are, and is allowed only
 on an action its module lists in `UNREAD`, as the only automation on that edge, with each parameter one placeholder over the
