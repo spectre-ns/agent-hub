@@ -13106,6 +13106,31 @@ def test_a_model_is_asked_for_every_field_of_its_step_in_the_step_s_order():
     assert got == {"text": None, "kind": "a", "tax": None, "tags": [], "size": None}
 
 
+def test_a_model_s_choice_that_differs_from_an_allowed_value_only_in_case_or_edge_spaces_is_that_value():
+    """Rule: a model's answer (not a person's form) that chooses a value differing from an allowed one only in case or
+    in spaces at either end is taken as the allowed one, stored as the field's own list writes it, where exactly one
+    allowed value matches so (two that differ only in case: the exact one). Claude's structured output does not
+    keep the capitals of an enum value. Reference values (keys) are the same; anything else is refused."""
+    from nova import fields as fieldmod
+    spec = [{"name": "size", "label": "Size", "type": "choice", "choices": ["Small", "medium"]},
+            {"name": "ref", "label": "Issue", "type": "choice", "choices_from": "keys"},
+            {"name": "dups", "label": "Repeats", "type": "list", "choices_from": "keys"},
+            {"name": "mode", "label": "Mode", "type": "choice", "choices": ["Fast", "fast", "slow"]}]
+    ctx = {"keys": ["WEB-14", "WEB-15"]}
+    ask = {"size": " small ", "ref": "web-14", "dups": ["Web-15", " WEB-14"], "mode": "fast"}
+    got = fieldmod.coerce(spec, ask, ctx, model=True)
+    assert got == {"size": "Small", "ref": "WEB-14", "dups": ["WEB-15", "WEB-14"], "mode": "fast"}
+    with pytest.raises(fieldmod.FieldError) as e:  # two allowed values alike but for case: no guess
+        fieldmod.coerce(spec, {**ask, "mode": "FAST"}, ctx, model=True)
+    assert e.value.problems == ["Mode: FAST is not one of the allowed values"]
+    assert fieldmod.coerce(spec, {**ask, "mode": "Fast"}, ctx, model=True)["mode"] == "Fast"
+    with pytest.raises(fieldmod.FieldError) as e:  # a person's value is taken as typed
+        fieldmod.coerce(spec, {**ask, "mode": "slow"}, ctx)
+    assert sorted(p.split(":")[0] for p in e.value.problems) == ["Issue", "Repeats", "Size"]
+    with pytest.raises(fieldmod.FieldError, match="Issue: web-99 is not one"):
+        fieldmod.coerce(spec, {**ask, "ref": "web-99"}, ctx, model=True)
+
+
 def test_claude_is_asked_the_same_answer_in_the_form_its_structured_output_takes():
     """Rule: Claude is sent the answer a model is asked for in the form its structured output takes: a field it may
     leave empty is ``anyOf`` its schema and null (no type array, no null in an enum, no empty enum), and past sixteen
