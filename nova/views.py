@@ -66,6 +66,33 @@
                                    #   a condition as a widget's where reads (at most 8 chips)
 
     [[widget]]
+    kind = "chart"
+    type = "Task"
+    via = "parent"
+    group_by = "status"
+    stack = true                   # one bar split into its groups (a lifecycle's in its order), each group's words and
+    [[widget.column]]              #   number under it; optional parts as a board's columns (label, states; no wip),
+    label = "Done"                 #   a lifecycle's part in its first state's tone
+    states = ["done"]
+
+    [[widget]]
+    kind = "tree"
+    type = "Task"
+    via = "parent"
+    columns = ["status", "assignee"]   # lined up on the right of each row, under their names; a state as its lozenge
+    add = "Task"                   # "Add a task": that type's create screen, its via field naming the viewed record
+    empty = "No tasks yet."        # what a widget with nothing to show says (else "Nothing yet.")
+
+    [[widget]]
+    kind = "timeline"
+    type = "Milestone"
+    start = "starts"
+    end = "due"
+    progress = { type = "Task", via = "milestone", done = "record.status == 'done'", where = "record.status != 'dropped'" }
+                                   # each bar: how many of the records of type whose via names it (and hold where)
+                                   # hold done, "4 of 9 done", its done share drawn solid
+
+    [[widget]]
     kind = "links"                 # links: places to go, not records
     title = "Shortcuts"
     links = [{ label = "Results", href = "/records/Observation" }]
@@ -387,8 +414,12 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
         problems += window_problems(w, where)
     else:
         for k in ("days", "window", "stack", "guide", "kept"):
-            if w.get(k) is not None:
-                problems.append(f"{where}: {k} is for a history chart")
+            if k == "stack" and kind == "chart":  # a bar chart's one bar, split into its groups
+                if not isinstance(w.get(k, False), bool):
+                    problems.append(f"{where}: stack is true or false: one bar split into the chart's groups")
+            elif w.get(k) is not None:
+                problems.append(f"{where}: {k} is for a history chart" + (" (or stack, a bar chart)" if k == "stack"
+                                                                         else ""))
     cols = []
     for c in w.get("columns", []) or []:
         if isinstance(c, str):
@@ -417,8 +448,10 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
         problems.append(f"{where}: limit is a whole number")
         limit = 25
     grid = _grid(w.get("grid"), where, problems)
-    own_columns = _board_columns(w.get("column"), kind, where, problems)
+    own_columns = _board_columns(w.get("column"), "board" if kind == "chart" and w.get("stack") is True else kind,
+                                 where, problems, wip=kind == "board")
     quick = _quick(w.get("quick"), kind, where, problems)
+    add, empty, progress = _add_empty_progress(w, kind, src, via, where, problems)
     return ({"kind": kind, "source": src, "title": str(w.get("title", "")), "type": w.get("type"),
              "workflow": w.get("workflow"), "status": status, "role": w.get("role"), "where": w.get("where"),
              "via": via.strip() if via else None, "columns": cols, "group_by": w.get("group_by"), "sort": sort,
@@ -428,17 +461,70 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
              "board_columns": own_columns, "order": order, "sections": sections,
              "sections_where": sections_where, "unsectioned": unsectioned, "quick": quick, "days": w.get("days"), "window": w.get("window"),
              "stack": bool(w.get("stack")), "guide": bool(w.get("guide")), "kept": w.get("kept"),
-             "start": w.get("start"), "end": w.get("end")}, problems)
+             "start": w.get("start"), "end": w.get("end"), "add": add, "empty": empty, "progress": progress}, problems)
 
 
-def _board_columns(raw, kind: str, where: str, problems: list[str]) -> list[dict]:
-    """A board's own columns (``[[widget.column]]``) as written: a label, the states it holds and its limit. Which
-    states there are, that none is in two columns and that a limit is a positive whole number are
-    ``catalog.check_view``'s, which knows the type."""
+def _add_empty_progress(w: dict, kind: str, src, via, where: str, problems: list[str]):
+    """A widget's ``add`` (the type of record it offers to add, its ``via`` field naming the viewed record), its
+    ``empty`` (what it says when it shows nothing) and a timeline's ``progress`` (how much of what is under each bar is
+    done), as written; ``catalog.check_view`` resolves the types and fields."""
+    add = w.get("add")
+    if add is not None and (not isinstance(add, str) or not add):
+        problems.append(f"{where}: add is the record type it offers to add (add = \"Task\")")
+        add = None
+    elif add is not None and not via:
+        problems.append(f"{where}: add is for a widget of records with via: the new record's via field names the "
+                        f"record the view is of")
+        add = None
+    empty = w.get("empty")
+    if empty is not None and (not isinstance(empty, str) or not empty.strip()):
+        problems.append(f"{where}: empty is the words it says when it has nothing to show")
+        empty = None
+    elif empty is not None and kind == "links":
+        problems.append(f"{where}: empty is for a widget that can have nothing to show (a links widget has its links)")
+        empty = None
+    raw = w.get("progress")
+    progress = None
+    if raw is not None and kind != "timeline":
+        problems.append(f"{where}: progress is for a timeline: how much of what is under each bar is done")
+    elif raw is not None:
+        say = f"{where}: progress"
+        if not isinstance(raw, dict):
+            problems.append(f"{say} is a table: type, via, done and where (progress = {{ type = \"Task\", via = "
+                            f"\"project\", done = \"record.status == 'done'\" }})")
+        else:
+            for k in raw:
+                if k not in ("type", "via", "done", "where"):
+                    problems.append(f"{say}: it has no key {k!r} (its keys: type, via, done, where)")
+            for k in ("type", "via", "done"):
+                if not isinstance(raw.get(k), str) or not raw[k].strip():
+                    problems.append(f"{say}: it needs {k}" + {
+                        "type": ": the record type counted under each bar",
+                        "via": ": that type's field that points at a bar's record",
+                        "done": ": the condition a counted record is done by"}[k])
+            for k in ("done", "where"):
+                if isinstance(raw.get(k), str) and raw[k].strip():
+                    try:
+                        expr.check(raw[k], reader=True)
+                    except expr.ExprError as exc:
+                        problems.append(f"{say}: {k}: {exc}")
+                elif k == "where" and raw.get(k) is not None:
+                    problems.append(f"{say}: where is a condition, as text")
+            if not any(p.startswith(say) for p in problems):
+                progress = {"type": raw["type"].strip(), "via": raw["via"].strip(), "done": raw["done"].strip(),
+                            "where": (raw.get("where") or "").strip() or None}
+    return add, empty, progress
+
+
+def _board_columns(raw, kind: str, where: str, problems: list[str], wip: bool = True) -> list[dict]:
+    """A board's own columns (``[[widget.column]]``) as written: a label, the states it holds and its limit; or a
+    stacked bar chart's parts (``wip``: False, a part has no limit). Which states there are, that none is in two
+    columns and that a limit is a positive whole number are ``catalog.check_view``'s, which knows the type."""
     if raw is None:
         return []
     if kind != "board":
-        problems.append(f"{where}: column is for a board: its columns, each holding some states")
+        problems.append(f"{where}: column is for a board (its columns, each holding some states) or a stacked bar "
+                        f"chart (its parts)")
         return []
     if not isinstance(raw, list) or not raw or not all(isinstance(c, dict) for c in raw):
         problems.append(f"{where}: column is a list of tables ([[widget.column]]), each with label, states and wip")
@@ -448,8 +534,9 @@ def _board_columns(raw, kind: str, where: str, problems: list[str]) -> list[dict
         named = f"{where}: column {c['label']!r}" if isinstance(c.get("label"), str) and c["label"] else \
             f"{where}: column {i + 1}"
         for k in c:
-            if k not in ("label", "states", "wip"):
-                problems.append(f"{named}: a column has no key {k!r} (its keys: label, states, wip)")
+            if k not in ("label", "states", "wip") or (k == "wip" and not wip):
+                problems.append(f"{named}: a column has no key {k!r} (its keys: label, states"
+                                + (", wip)" if wip else "; wip is a board's)"))
         states = c.get("states")
         if not isinstance(states, list) or not states or not all(isinstance(x, str) and x for x in states):
             problems.append(f"{named}: states is a list of the states it holds, like [\"in-progress\"]")
@@ -866,7 +953,8 @@ def placed(widgets: list[dict]) -> list[dict]:
 TOP = ("id", "title", "summary", "of", "period", "lead", "nav", "roles")
 WIDGET_KEYS = ("kind", "title", "source", "type", "via", "workflow", "role", "status", "where", "rows", "measure", "x",
                "series", "columns", "group_by", "lanes", "stack", "days", "window", "kept", "guide", "sort", "descending", "limit",
-               "links", "grid", "column", "order", "sections", "unsectioned", "quick", "start", "end")
+               "links", "grid", "column", "order", "sections", "unsectioned", "quick", "start", "end", "add", "empty",
+               "progress")
 _BARE = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -1391,11 +1479,12 @@ def _day(v) -> date | None:
         return None
 
 
-def timeline_of(hub, member: dict, w: dict, rows: list[dict], value) -> dict:
+def timeline_of(hub, member: dict, w: dict, rows: list[dict], value, ctx: dict | None = None) -> dict:
     """What a timeline widget draws from its rows: ``bars``, each ``{ref, title, start, end, group}`` (``start`` and
     ``end`` days; one of them None for a record that holds only the other, which is drawn as a point), the most the
     widget's limit says, ``cut`` (dated records past it), ``undated`` (records holding neither date, counted and not
-    drawn) and ``rows`` (the records drawn, for the member's access trail)."""
+    drawn) and ``rows`` (the records drawn, for the member's access trail). With ``progress`` each bar also has
+    ``done`` and ``of`` (``progress_of``)."""
     rt = hub.record_type(w["type"])
     paths = [(rt.field(w[k]) or {}).get("path") for k in ("start", "end")]  # a field since removed holds no date
     both = [(r, *(_day(schema.first(r, p)) if p else None for p in paths)) for r in rows]
@@ -1405,8 +1494,26 @@ def timeline_of(hub, member: dict, w: dict, rows: list[dict], value) -> dict:
         group = value(r, w["group_by"]) if w.get("group_by") else None
         bars.append({"ref": f"{r.get('resourceType') or w['type']}/{r['id']}", "title": hub.title(r),
                      "start": a, "end": b, "group": str(group) if group not in (None, "") else ""})
+        if w.get("progress"):
+            bars[-1].update(progress_of(hub, member, w["progress"], bars[-1]["ref"], r, ctx))
     return {"bars": bars, "cut": max(0, len(dated) - len(bars)), "undated": len(both) - len(dated),
             "rows": [r for r, _, _ in dated[: w["limit"]]]}
+
+
+def progress_of(hub, member: dict, spec: dict, ref: str, rec: dict, ctx: dict | None = None) -> dict:
+    """How much of what is under one record is done (a timeline's ``progress``): ``of``, the records of
+    ``spec["type"]`` whose ``via`` field names it (its whole subtree when that is the type's own tree field, as a
+    widget's ``via`` reads it) that hold ``where``, and ``done``, those of them that hold ``done``; only what the
+    member may read is counted (``rows_for``)."""
+    rt = hub.record_type(ref.split("/", 1)[0])
+    rid = ref.split("/", 1)[1]
+    sub = {**(ctx or {}), "of": rec, "ref": ref,
+           "about": [f"{x}/{rid}" for x in (rt.id, *rt.ancestors)] if rt else [ref]}
+    rows, _ = rows_for(hub, member, {"source": "records", "kind": "count", "type": spec["type"], "via": spec["via"],
+                                     "where": spec.get("where"), "limit": 0}, sub)
+    today = hub.engine.now().date().isoformat()
+    done = sum(1 for r in rows if expr.holds(spec["done"], {"record": r, "row": r, "today": today, **scope(sub)}))
+    return {"done": done, "of": len(rows)}
 
 
 def _mark_current(hub, rows: list[dict], member: dict) -> None:
@@ -1703,7 +1810,7 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None, quick: dict[
             d["tree"] = [(dep, r) for dep, r in hub.tree(member, w["type"], where=lambda r: r["id"] in keep)][: w["limit"]]
             d["rows"] = [r for _, r in d["tree"]]
         elif w["kind"] == "timeline":
-            d.update(timeline_of(hub, member, w, rows, value))
+            d.update(timeline_of(hub, member, w, rows, value, ctx))
         elif w["kind"] in ("board", "chart"):
             groups: dict = {}
             for r in rows:
@@ -1734,4 +1841,7 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None, quick: dict[
             if named:  # each row shows the title of the record it is on
                 hub.note_list(member, list({id(x): x for x in named}.values()), how="view", what=f"view:{view.id}")
         out.append(d)
+    for d in out:  # a widget that offers to add a record says which one its new record's via field names
+        if d.get("add") and ctx.get("ref"):
+            d["add_of"] = ctx["ref"]
     return out

@@ -98,9 +98,22 @@ def asked(field: dict, outcome) -> bool:
     return field.get("outcomes") is None or outcome in field["outcomes"]
 
 
-def coerce(fields: list[dict], raw: dict, ctx: dict | None = None) -> dict:
+def canonical(value, allowed: list) -> str:
+    """``value`` as the field's own list writes it, when it differs only in case or in spaces at either end and
+    exactly one allowed value matches so (two that differ only in case: only the exact one matches); else as it is."""
+    value = str(value)
+    names = [str(a) for a in allowed]
+    if value in names:
+        return value
+    like = [a for a in names if a.strip().casefold() == value.strip().casefold()]
+    return like[0] if len(set(like)) == 1 else value
+
+
+def coerce(fields: list[dict], raw: dict, ctx: dict | None = None, *, model: bool = False) -> dict:
     """Coerce and validate ``raw`` against ``fields``. Raises FieldError listing every problem. A field the answer's
-    ``outcome`` does not ask (``asked``) is left empty, whatever was sent for it."""
+    ``outcome`` does not ask (``asked``) is left empty, whatever was sent for it. ``model``: ``raw`` is a model's
+    answer, whose structured output may change the case of a value it chooses (Claude's does) or add spaces: a value
+    that differs from one allowed only so is taken as that one (:func:`canonical`). A person's value is taken as typed."""
     ctx = ctx or {}
     out, problems = {}, []
     for f in fields:
@@ -159,6 +172,8 @@ def coerce(fields: list[dict], raw: dict, ctx: dict | None = None) -> dict:
                     continue
             allowed = choices_for(f, ctx)
             if allowed is not None:
+                if model:
+                    val = [canonical(v, allowed) for v in val] if isinstance(val, list) else canonical(val, allowed)
                 vals = val if isinstance(val, list) else [val]
                 bad = [v for v in vals if v not in [str(a) for a in allowed]]
                 if bad:

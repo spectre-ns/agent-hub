@@ -13106,6 +13106,46 @@ def test_a_model_is_asked_for_every_field_of_its_step_in_the_step_s_order():
     assert got == {"text": None, "kind": "a", "tax": None, "tags": [], "size": None}
 
 
+def test_a_model_s_choice_that_differs_from_an_allowed_value_only_in_case_or_edge_spaces_is_that_value():
+    """Rule: a model's answer (not a person's form) that chooses a value differing from an allowed one only in case or
+    in spaces at either end is taken as the allowed one, stored as the field's own list writes it, where exactly one
+    allowed value matches so (two that differ only in case: the exact one). Claude's structured output does not
+    keep the capitals of an enum value. Reference values (keys) are the same; anything else is refused."""
+    from nova import fields as fieldmod
+    spec = [{"name": "size", "label": "Size", "type": "choice", "choices": ["Small", "medium"]},
+            {"name": "ref", "label": "Issue", "type": "choice", "choices_from": "keys"},
+            {"name": "dups", "label": "Repeats", "type": "list", "choices_from": "keys"},
+            {"name": "mode", "label": "Mode", "type": "choice", "choices": ["Fast", "fast", "slow"]}]
+    ctx = {"keys": ["WEB-14", "WEB-15"]}
+    ask = {"size": " small ", "ref": "web-14", "dups": ["Web-15", " WEB-14"], "mode": "fast"}
+    got = fieldmod.coerce(spec, ask, ctx, model=True)
+    assert got == {"size": "Small", "ref": "WEB-14", "dups": ["WEB-15", "WEB-14"], "mode": "fast"}
+    with pytest.raises(fieldmod.FieldError) as e:  # two allowed values alike but for case: no guess
+        fieldmod.coerce(spec, {**ask, "mode": "FAST"}, ctx, model=True)
+    assert e.value.problems == ["Mode: FAST is not one of the allowed values"]
+    assert fieldmod.coerce(spec, {**ask, "mode": "Fast"}, ctx, model=True)["mode"] == "Fast"
+    with pytest.raises(fieldmod.FieldError) as e:  # a person's value is taken as typed
+        fieldmod.coerce(spec, {**ask, "mode": "slow"}, ctx)
+    assert sorted(p.split(":")[0] for p in e.value.problems) == ["Issue", "Repeats", "Size"]
+    with pytest.raises(fieldmod.FieldError, match="Issue: web-99 is not one"):
+        fieldmod.coerce(spec, {**ask, "ref": "web-99"}, ctx, model=True)
+
+
+def test_claude_is_asked_the_same_answer_in_the_form_its_structured_output_takes():
+    """Rule: Claude is sent the answer a model is asked for in the form its structured output takes: a field it may
+    leave empty is ``anyOf`` its schema and null (no type array, no null in an enum, no empty enum), and past sixteen
+    such fields the rest may be left out; the answer is checked by the field rules as before. Ollama and LiteLLM are
+    given the schema as they were."""
+    from nova import fields as fieldmod, models
+    spec = [{"name": "size", "label": "Size", "type": "choice", "choices": ["s", "m"]},
+            {"name": "none", "label": "None", "type": "choice", "choices_from": "nowhere"}]
+    ask = models.envelope(fieldmod.json_schema(spec, {"nowhere": []}))
+    got = models.anthropic_schema(ask)["properties"]["answer"]["properties"]
+    assert got["size"] == {"anyOf": [{"type": "string", "enum": ["s", "m"]}, {"type": "null"}]}
+    assert got["none"] == {"type": "null"}
+    assert ask["properties"]["answer"]["properties"]["size"] == {"type": ["string", "null"], "enum": ["s", "m", None]}
+
+
 def test_a_field_asked_only_for_some_of_its_task_s_outcomes_is_required_and_taken_only_for_them():
     """Rule: a task's field that names ``outcomes`` is asked only when the answer ends one of those ways: there a
     required one must be filled in; any other way, it is neither required nor taken, whatever was sent. Its outcomes
@@ -17145,6 +17185,37 @@ def test_a_records_widget_whose_via_is_its_own_tree_field_reads_the_whole_subtre
     t.test_via_reads_the_links_of_a_record_found_by_a_type_above_its_own(hub)  # any other field: one level
 
 
+def test_a_stacked_bar_chart_is_one_bar_split_into_its_parts_by_their_share_in_their_states_tones(projects_firm):
+    """``stack = true`` on a chart: one bar, its parts (``[[widget.column]]``, each some states) as wide as their share,
+    a lifecycle's part in its first state's tone; a chart of states lists them in the lifecycle's order, counted or
+    worked out, so the epic's bars, numbers, charts and table agree (tests/test_projects_epic_page.py)."""
+    import test_projects_epic_page as t
+    with t.served(projects_firm) as web:
+        t.test_the_epic_says_how_far_it_is_by_issue_and_by_points_and_the_bars_agree_with_its_numbers(projects_firm, web)
+    t.test_the_new_view_options_are_checked_as_any_view_s_are(projects_firm)
+
+
+def test_a_widgets_add_offers_a_create_naming_the_viewed_record_only_to_whoever_may_create_one(projects_firm, monkeypatch):
+    """A widget's ``add`` links that type's create screen with its ``via`` field naming the viewed record (the person
+    makes it, as any create), only for a member who may create one; ``empty`` is its words with nothing to show
+    (tests/test_projects_epic_page.py)."""
+    import test_projects_epic_page as t
+    with t.served(projects_firm) as web:
+        t.test_add_a_story_opens_the_create_with_the_epic_and_its_project_filled_in(projects_firm, web)
+        lee = projects_firm.member("lee")  # an epic of its own: the first made the project WEB
+        epic = t.issue(projects_firm, lee, t.project(projects_firm, lee, "ADD"), "Search", kind="Epic")
+        t.test_add_is_offered_only_to_someone_who_may_create_one(projects_firm, web, monkeypatch, epic=epic)
+
+
+def test_a_timelines_progress_counts_what_is_done_under_each_bar_of_what_the_reader_may_read(projects_firm):
+    """A timeline's ``progress`` counts, under each bar, the records of its type whose ``via`` names the bar's record
+    (the whole subtree by a tree field) that hold ``where``, and of those the ones that hold ``done``; only what the
+    reader may read (tests/test_projects_epic_page.py)."""
+    import test_projects_epic_page as t
+    with t.served(projects_firm) as web:
+        t.test_the_roadmap_says_how_much_of_each_epic_is_done_of_what_the_reader_may_read(projects_firm, web)
+
+
 def test_an_epic_closes_by_itself_when_nothing_under_it_is_open_and_by_hand_it_is_refused_while_anything_is(projects_firm):
     """``projects-epic-close`` closes an epic through its own project's workflow once nothing under it at any level is
     open and at least one is done; closing it by hand with anything open under it is refused, naming what is open
@@ -17607,3 +17678,20 @@ def test_a_link_that_reads_back_lists_only_what_the_reader_may_read_and_a_start_
     t.test_a_field_s_back_is_a_few_words_on_a_reference_field()
     t.test_a_start_s_open_names_an_automation_that_makes_a_record()
     t.test_a_start_input_read_from_the_record_reads_it_as_the_starter_and_is_empty_with_no_record(plan)
+
+
+def test_a_module_s_own_page_is_not_found_where_the_module_says_it_is_not_there_and_refused_to_who_may_not_use_it(gh, monkeypatch):
+    """``PAGES``: checked at load; ``/pages/<module>/<name>`` is a 404 where the module's ``exists`` says no, refused (403)
+    in words to a person its ``may`` says no to, every word escaped, and a change is only a POST that carries a verb; the
+    GitHub stand-in's page is the one use: its acts change the stand-in's own data, go on the track as stand-in acts of
+    the person, never as GitHub, and reach Nova only through the sync (tests/test_github_standin.py)."""
+    import test_github_standin as t
+    t.test_a_pack_s_own_pages_are_checked_when_it_loads()
+    web = t.ghweb.__wrapped__(gh)
+    base = next(web)
+    try:
+        t.test_the_page_is_not_found_unless_the_hub_is_a_stand_in_and_is_refused_to_who_may_not_change_project_work(gh, base)
+        t.test_a_module_page_escapes_every_word_it_is_given(gh, base, monkeypatch)
+    finally:
+        next(web, None)
+    t.test_every_act_is_on_the_track_as_the_person_on_the_stand_in_and_nothing_as_github(gh)

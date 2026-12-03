@@ -1200,7 +1200,8 @@ def test_a_wiki_page_reads_as_a_page_with_its_place_in_the_tree_and_its_links(hu
     sam = token(hub, "sam")
 
     view = call(server, "GET", "/views/wiki-home", sam)[1]
-    assert "<ul class='tree'>" in view and '--depth:1"' in view and "On-call guide" in view
+    # its status column lines up under its name (a tree with columns, contract 1.7)
+    assert "<ul class='tree cols'>" in view and '--depth:1"' in view and "On-call guide" in view
 
     oncall = pages["On-call guide"]
     page = call(server, "GET", f"/records/WikiPage/{oncall['id']}", sam)[1]

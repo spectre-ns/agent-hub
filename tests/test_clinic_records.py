@@ -216,6 +216,18 @@ def test_a_result_sent_for_the_patient_is_filed_and_walked_from_to_sort_to_close
     assert len([i for i in _items(hub, run) if i["parent_id"] is None]) == 1
 
 
+def test_an_agent_s_choice_that_differs_from_an_allowed_value_only_in_case_is_taken_as_the_allowed_one(hub):
+    """Claude's structured output may change the case of a value it chooses: the agent's ``Normal `` is the step's
+    ``normal``, which is what is stored; a value that is none of them is still refused."""
+    pat = _pat(hub)
+    run = hub.engine.run(hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=pat, inputs=LAB)["id"])
+    item = item_for(hub, run, "sort")
+    with pytest.raises(Invalid):
+        hub.engine.complete(M(hub, "clinical-admin-agent"), item, {"category": "Norm", "rationale": "in range"})
+    hub.engine.complete(M(hub, "clinical-admin-agent"), item, {"category": " Normal ", "rationale": "in range"})
+    assert hub.engine.item(item)["output"]["category"] == "normal"
+
+
 def test_a_result_the_lab_files_starts_its_review_and_the_lab_still_corrects_it(hub):
     """Filing a lab result starts its review on that result; the same result sent again walks the same run; the lab
     may still move its own status while it is reviewed; a vital sign starts no review."""

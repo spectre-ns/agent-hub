@@ -439,6 +439,12 @@ ul.tree{list-style:none;padding:0;margin:0}
 ul.tree li{padding:4px 0 4px calc(var(--depth,0) * 20px);border-bottom:1px solid var(--border)}
 ul.tree li::before{content:"";display:inline-block;width:6px;height:6px;margin-right:8px;border-radius:1px;
   background:var(--border-bold);vertical-align:middle}
+/* a tree with columns: each row's name takes the room, its columns line up on the right, named once above them */
+ul.tree.cols li{display:flex;align-items:center;gap:8px}ul.tree.cols li::before{flex:none;margin-right:0}
+ul.tree.cols li>a{flex:1 1 auto;min-width:0}ul.tree.cols li>.key{flex:none}
+ul.tree.cols .tree-c{flex:none;width:9rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--subtle)}
+ul.tree.cols li.tree-head{font-size:12px;font-weight:600;color:var(--subtle)}ul.tree.cols li.tree-head::before{visibility:hidden}
+ul.tree.cols li.tree-head>span:first-of-type{flex:1 1 auto}
 ul.toc li.l2{padding-left:12px}ul.toc li.l3,ul.toc li.l4{padding-left:24px}
 section.children h2{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 section.back-links{margin:0 0 16px}section.back-links li{padding:2px 0}
@@ -661,6 +667,17 @@ table.chart{margin:0}table.chart th{width:30%;font-weight:400;border-bottom:0}ta
 /* a bar's row: the bar (in a track the width of the row, so its share of it is exact), then its value on the same line */
 .bar-row{display:flex;align-items:center;gap:8px}.bar-track{flex:1 1 auto;min-width:0}.bar-n{flex:none}
 .bar-track>.bar{display:block}.bar{display:inline-block;height:12px;border-radius:2px;background:var(--brand);vertical-align:middle}
+/* a stacked bar (stack = true): one bar split into its parts, each in its state's tone, then each part's words and number */
+.stackbar{display:flex;height:12px;border-radius:3px;overflow:hidden;background:var(--neutral);margin:4px 0 8px}
+.stack-part,.stack-key{display:block;background:var(--lozb-default-bg)}.stack-part{height:100%}
+.stack-part[class*=vl-s],.stack-key[class*=vl-s]{background:currentColor}
+.stack-part.inprogress,.stack-key.inprogress{background:var(--lozb-inprogress-bg)}
+.stack-part.success,.stack-key.success{background:var(--lozb-success-bg)}
+.stack-part.removed,.stack-key.removed{background:var(--lozb-removed-bg)}
+.stack-part.moved,.stack-key.moved{background:var(--lozb-moved-bg)}
+.stack-legend{display:flex;flex-wrap:wrap;gap:4px 16px;list-style:none;margin:0;padding:0;font-size:12px;color:var(--subtle)}
+.stack-legend li{display:flex;align-items:center;gap:6px}.stack-legend b{color:var(--fg)}
+.stack-key{width:10px;height:10px;border-radius:2px;flex:none}
 .vl{margin:0}.line-chart{width:100%;height:auto;display:block;overflow:visible}
 .vl-grid{stroke:var(--grid);stroke-width:1}.vl-zero{stroke:var(--border-bold);stroke-width:1}
 .vl-tick{fill:var(--subtlest);font-size:12px}.vl-label{fill:var(--fg);font-size:12px}
@@ -675,6 +692,7 @@ table.chart{margin:0}table.chart th{width:30%;font-weight:400;border-bottom:0}ta
 .tl-tick{fill:var(--subtlest);font-size:12px}.tl-band{fill:var(--fg);font-size:12px;font-weight:600}
 .tl-today{stroke:var(--danger-fg);stroke-width:2;stroke-dasharray:5 3}.tl-todaylabel{fill:var(--danger-fg);font-size:11px;font-weight:700}
 .tl-mark{fill:currentColor;stroke:var(--sunken);stroke-width:1}
+.tl-mark.tl-part{fill-opacity:.35}.tl-done{fill:currentColor;pointer-events:none}
 .tl-name{fill:var(--fg);font-size:12px;paint-order:stroke;stroke:var(--sunken);stroke-width:3px;stroke-linejoin:round}
 .tl-bar:hover .tl-mark,.tl-bar:focus .tl-mark{stroke:var(--fg);stroke-width:2}.tl-bar:focus{outline:none}
 .tl-bar:hover .tl-name{text-decoration:underline}
@@ -6138,6 +6156,16 @@ PANEL_CSS = """
 .side-panel .sp-note{margin:8px 0 0}
 """
 CSS = CSS + PANEL_CSS
+
+MODULE_PAGE_CSS = """
+.mp-intro{max-width:720px}.mp-section{margin:20px 0 0}.mp-section h2{margin:0 0 8px}
+.mp-rows{list-style:none;margin:0;padding:0}.mp-rows>li{padding:10px 0;border-top:1px solid var(--border)}
+.mp-rows>li:first-child{border-top:0}.mp-rows .mp-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;align-items:flex-start}
+.mp-acts form.inline{margin:0}.mp-acts details>form{margin-top:6px;padding:10px;border:1px solid var(--border);border-radius:4px;
+background:var(--surface);min-width:260px}
+.mp-open{padding:12px;border:1px solid var(--border);border-radius:4px;background:var(--surface);max-width:560px}
+"""
+CSS = CSS + MODULE_PAGE_CSS
 
 PANEL_JS = r"""
 // A side panel's copy button (data-copy, nova/web/records_pages.py _side_panels): its text goes on the clipboard, and

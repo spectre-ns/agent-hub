@@ -2,7 +2,7 @@
 
 The projects module (`modules/projects`) keeps projects and the issues in them, the way an issue tracker does. An issue
 goes from To do to Done on its own page, each move is validated and kept in its History, and the work in each state is
-in its assignee's inbox. It installs alone (`requires = []`, core 1.9) and assumes no kind of practice: a clinic, a firm
+in its assignee's inbox. It installs alone (`requires = []`, core 1.10) and assumes no kind of practice: a clinic, a firm
 and a workshop run the same module. This page says what it holds, how an issue is walked, and what is not built yet.
 
 ## What it holds

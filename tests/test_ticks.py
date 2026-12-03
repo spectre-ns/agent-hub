@@ -90,6 +90,17 @@ def test_what_a_ticks_table_may_say():
         check([("pollers.sync", ok)], "pollers", "the module pollers")
 
 
+def test_a_tick_may_be_given_a_name_in_words_and_it_is_checked_at_load():
+    run = lambda hub, now: None  # noqa: E731
+    check = packmod._ticks
+    got = check({"pollers.sync": {"every": 30, "run": run, "name": "Poller sync"}}, "pollers", "the module pollers")
+    assert got["pollers.sync"]["name"] == "Poller sync"
+    assert "name" not in check({"pollers.sync": {"every": 30, "run": run}}, "pollers", "the module pollers")["pollers.sync"]
+    for bad in ("", "  ", " padded", "x" * 61, 5, ["a"]):
+        with pytest.raises(ValueError, match="name is a few words"):
+            check({"pollers.sync": {"every": 30, "run": run, "name": bad}}, "pollers", "the module pollers")
+
+
 def test_a_clash_between_two_parts_is_refused_in_words(hub):
     mine = packmod.forked(hub.pack)
     mine.ticks = {"dms.poll": {"every": 60, "run": lambda hub, now: None}}

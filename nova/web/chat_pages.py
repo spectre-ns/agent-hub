@@ -310,10 +310,37 @@ class ChatPages:
                 "read_definition": lambda: f"Read the {self._defs_noun(s('what'))} {s('target')}",
                 "draft_change": lambda: f"Drafted a change to the {self._defs_noun(s('what'))} {s('target')}",
                 "sources_search": lambda: f"Searched its documents for “{s('query')}”",
-                "sources_read": lambda: "Read more of a document"
+                "sources_read": lambda: "Read more of a document",
+                # the web: what was searched for, and the site read (never the whole address)
+                "web_search": lambda: f"Searched the web for “{s('query')}”",
+                "web_fetch": lambda: f"Read {self._host(s('url'))}"
                 }.get(m.get("tool") or "")
-        text = line() if line else f"Tried {m.get('tool') or 'a tool'}"
-        return text + (": refused" if m.get("error") else "")
+        text = line() if line else f"Used {m.get('tool') or 'a tool'}"
+        if not m.get("error"):
+            return text
+        # "Tried" is only for a call that failed or was refused, and it says why
+        for past, plain in self._TRIED:
+            if text.startswith(past + " ") or text == past:
+                text = "to " + plain + text[len(past):]
+                break
+        else:
+            text = "to " + text[0].lower() + text[1:]
+        why = " ".join(str(m.get("body") or "").split())
+        why = why.split(". ")[0].rstrip(".")
+        why = why if len(why) <= 120 else why[:119].rstrip() + "…"
+        return f"Tried {text}" + (f": {why}" if why else "")
+
+    _TRIED = (("Looked up", "look up"), ("Looked at", "look at"), ("Searched", "search"), ("Read", "read"),
+              ("Created", "create"), ("Changed", "change"), ("Moved", "move"), ("Started", "start"),
+              ("Listed", "list"), ("Drafted", "draft"), ("Used", "use"))
+
+    @staticmethod
+    def _host(url: str) -> str:
+        from urllib.parse import urlsplit
+        try:
+            return urlsplit(url).hostname or "a web page"
+        except ValueError:
+            return "a web page"
 
     @staticmethod
     def _defs_noun(what: str) -> str:

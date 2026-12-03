@@ -199,7 +199,7 @@ def test_a_source_the_text_does_not_name_is_listed_under_sources(monkeypatch):
     firm_module().ACTIONS["wiki-research.file"](eng, {"record": "WikiPage/p1"}, None, params, {"id": "kim"})
     body = wrote[0]["set"]["body"]
     assert "## What it could not establish\n\nNothing on soap types." in body
-    assert body.split("## Sources", 1)[1].strip() == f"- {OTHER}"  # only the one the text lacks
+    assert body.split("## Sources", 1)[1].strip() == "- [example.org/other](https://example.org/other)"  # only the one the text lacks, as a link
 
 
 def firm_module():

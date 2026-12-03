@@ -8,6 +8,7 @@ lead = true
 # the next tab, and the Open count sits under it. The issues whose Project is this one (via), a column for each state
 # of the workflow the project's issues walk (a project on projects-simple has no In review: its column is left out,
 # as one no card can reach is). A card opens its issue, where the work in its state is done. In progress says how many of 5 it holds, said and never enforced.
+# A card ends with what it is part of (its Parent: a story's epic, a task's story), by key and title.
 [[widget]]
 kind = "count"
 title = "Open"
@@ -23,7 +24,7 @@ type = "Issue"
 via = "project"
 group_by = "status"
 order = "rank"
-columns = ["title", "priority", "assignee", "due"]
+columns = ["title", "priority", "assignee", "due", "parent"]
 grid = { x = 0, y = 0, w = 12, h = 9 }
 
 [[widget.quick]]
