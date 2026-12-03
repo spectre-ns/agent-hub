@@ -42,7 +42,7 @@ class Refused(Exception):
     """The hub said no (403) or the agent is not active."""
 
 
-RESEARCH_CALLS = 8      # tool calls the loop before an answer makes, at most (the hub counts them too)
+RESEARCH_CALLS = 100    # tool calls the loop before an answer makes, at most (the hub counts them too: web_access.MAX_CALLS)
 RESEARCH_SYSTEM = (
     "You are gathering what one step of a workflow needs, from the web, for {name}. You have only the tools listed. "
     "Search, then read the pages a search result or a page gave you; the practice's system refuses an address it has "

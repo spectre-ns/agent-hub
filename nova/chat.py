@@ -50,7 +50,7 @@ from . import mcp, sources, visibility, web_access
 from .db import utcnow
 from .hub import Denied, HubError, Invalid, NotFound
 
-MAX_CALLS = 8          # tool calls in one answer
+MAX_CALLS = 100        # tool calls in one answer: a backstop against a model calling in a loop, not a budget
 HISTORY = 20           # messages of the conversation the model is given
 RESULT_CHARS = 4000    # of one tool's result, for a model on the premises (a small local model's room)
 HOSTED_RESULT_CHARS = 24000   # of one tool's result, for a model off the premises (a hosted model has room for more)

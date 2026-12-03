@@ -15437,7 +15437,7 @@ def test_a_chat_model_s_calls_are_data(hub):
     assert [m["body"].split(":")[0] for m in bad] == [
         "there is no tool called 'drop_everything'", "the arguments have problems", "the arguments have problems",
         "the arguments have problems", "the arguments have problems"]
-    assert len(_tool_messages(ch, amara, c["id"])) == 5 + (MAX_CALLS - 5)  # the rest of the eight were not made
+    assert len(_tool_messages(ch, amara, c["id"])) == 5 + (MAX_CALLS - 5)  # the rest were not made
     assert hub.db.events.count({"action": "mcp.called", "data.how": "chat"}) == MAX_CALLS - 5
     assert given[-1]["tools"] == []  # its last turn: no tools left, it answers
     assert ch.messages(amara, c["id"])[-1]["body"] == "Done."
@@ -17034,13 +17034,13 @@ def test_only_a_person_decides_on_what_an_agent_wrote_from_outside_words_and_no_
     t.test_only_a_person_decides_on_a_draft_so_no_workflow_takes_that_work()
 
 
-def test_a_step_reads_the_web_in_a_first_stage_of_eight_calls_at_addresses_it_has_seen():
-    """A step names ``internet = [...]``, reads in a first stage of at most 8 calls and a number of characters, fetches
+def test_a_step_reads_the_web_in_a_first_stage_of_max_calls_calls_at_addresses_it_has_seen():
+    """A step names ``internet = [...]``, reads in a first stage of at most ``MAX_CALLS`` calls and a number of characters, fetches
     only an address a search, a page or the step's own context named, drops the model's own words in that stage, and
     the hub puts its own ``outside`` mark on the draft (tests/test_web_work.py)."""
     import test_web_work as t
     t.test_the_model_reads_in_rounds_with_only_the_step_s_tools_and_its_own_words_are_dropped()
-    t.test_the_model_makes_at_most_eight_calls_whatever_it_asks_for()
+    t.test_the_model_makes_at_most_research_calls_calls_whatever_it_asks_for()
     t.test_a_step_with_no_internet_tools_reads_nothing_and_a_refused_call_sends_the_step_to_a_person()
     t.test_the_hub_puts_its_mark_on_a_draft_and_takes_none_from_the_model()
 

@@ -88,7 +88,7 @@ WHY = ("an agent with internet access writes nothing in Nova but its reply in th
 # a step's ``internet`` list: what a step may read, and the most one step reads
 STEP_TOOLS = ("search", "fetch")
 MCP_TOOL = re.compile(r"mcp:[a-z][a-z0-9_-]{0,31}")
-MAX_CALLS = 8          # tool calls in one step
+MAX_CALLS = 100        # tool calls in one step: a backstop against a loop; the characters read are the real limit
 MAX_TOTAL = 24000      # characters of results, in all, in one step
 MAX_SEEN = 200         # addresses kept on the item
 URL = re.compile(r"https?://[^\s\"'<>\)\]\}]+")

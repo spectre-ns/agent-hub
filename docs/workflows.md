@@ -637,7 +637,7 @@ with a button per edge (unsigned).
 - `review_of = "draft"`: the person sees earlier work's output as a draft, prefilled into the form.
 - `persons_only = true`: agents may not take it.
 - `internet = ["search", "fetch", "mcp:<server id>"]`: what an agent that reads the web may read for this step, and only a
-  plain skill task for a role a web agent holds may say it. It is read in a first stage of at most 8 calls and 24000 characters,
+  plain skill task for a role a web agent holds may say it. It is read in a first stage of at most 100 calls and 24000 characters,
   of addresses the step has already seen, before the agent answers. See "An agent that reads outside words" below.
 - `people_role`: when an agent's work here goes back to people (its sponsor rejected it, or the agent gave it up),
   it goes to this role. A step that reads the web (`internet`) goes to it (when a person holds it), for people only, while the server's internet
