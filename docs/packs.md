@@ -1226,7 +1226,9 @@ the key a skill is for the steps that name it (and, for an agent with internet a
 The instructions go to the model with the step's context, marked as data. The output fields become a JSON schema
 for structured output, and the answer is validated against them. The model is asked for every field, in the order
 the skill lists them, and answers null for one it leaves empty: a field it may leave out is still asked, in its
-place. So a skill that has the model write something down before reading from it (a document's words, then what
+place. Claude is sent the same asked answer in the form its structured output takes (a field it may leave empty is
+"its values, or null"; one with no values to choose from yet is only null; past 16 such fields the rest may be left out),
+and what comes back is checked against the field rules like any other. So a skill that has the model write something down before reading from it (a document's words, then what
 they say) lists that field first.
 
 A skill whose step carries a picture can say how it is read first, by the agent's `reading_model`
