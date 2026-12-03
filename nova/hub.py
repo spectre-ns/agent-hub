@@ -2410,7 +2410,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             wf = w["workflow"]
             if not any(s.role in roles for s in wf.steps):
                 continue
-            bad = web_access.work_problems(wf, held, self.pack)
+            bad = web_access.problems_in(self, wf, held)
             if bad:
                 raise Denied(f"{target.get('name') or target['id']} has internet access, so it cannot hold a role "
                              f"whose work does not lead what it writes to a person first: the workflow {wf.title} "
@@ -7436,7 +7436,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         problems += [p for p in self._link_problems(wf) if p not in problems]
         problems += [p for p in self._linked_each_problems(wf) if p not in problems]
         # an agent that reads outside words writes a draft, and the workflow leads it to a person first
-        problems += [p for p in web_access.work_problems(wf, self.web_roles(), self.pack) if p not in problems]
+        problems += [p for p in web_access.problems_in(self, wf, self.web_roles()) if p not in problems]
         if problems:
             raise wfmod.DefinitionError(problems)
         return wf

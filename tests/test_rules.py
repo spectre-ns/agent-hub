@@ -16621,6 +16621,25 @@ def test_an_agent_that_reads_outside_words_is_given_work_only_as_a_draft_a_perso
     t.test_giving_a_web_agent_a_role_is_refused_while_a_workflow_of_that_role_does_not_lead_to_a_person()
 
 
+from test_web_work import note_pack  # noqa: E402,F401 - the fixture of the rule below
+
+
+def test_the_edge_out_of_an_agent_s_outside_work_never_moves_or_writes_the_record(monkeypatch, note_pack):
+    """An agent that reads outside words writes no record: finishing its work does not move the record it is about, and
+    none of its answer is copied into it (the move's ``asks``), before a person has decided on the draft. Refused when a
+    workflow is checked (the state its edge leads to is one of the record type's own states: a pack loaded, a workflow
+    proposed or approved, a role given, the work taken), and, for one already in force or one the check does not see,
+    held at the bottom by ``Engine._move_record``: the record stays as it is, the run goes on to where the person decides,
+    and the track says so (``step.not_moved``)."""
+    import test_web_work as t
+    t.test_outside_work_may_not_sit_on_an_edge_that_moves_the_record()
+    t.test_the_states_of_the_record_s_type_are_those_of_its_family_and_none_without_a_type()
+    t.test_a_pack_whose_outside_work_moves_the_record_is_refused_at_load_saying_why(note_pack)
+    t.test_a_workflow_that_moves_the_record_on_an_agent_s_draft_is_refused_when_proposed_given_a_role_and_taken(
+        monkeypatch, note_pack)
+    t.test_an_agent_s_draft_does_not_move_the_record_or_write_into_it_before_a_person_decides_on_it(monkeypatch, note_pack)
+
+
 def test_the_one_exception_is_an_unread_automation_its_module_lists_and_its_failure_falls_to_a_person_shown_the_draft():
     """``unread = true`` is allowed only on an action a module lists in ``UNREAD``, the only one in the workflow, with
     parameters that are one placeholder over the draft; its ``on_fail`` is a state for a person only whose work lists
