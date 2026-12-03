@@ -76,3 +76,32 @@ def test_a_read_on_a_session_cookie_from_another_origin_is_not_refused(session):
     req = urllib.request.Request(base + "/api/me", headers={"Cookie": cookie, "Origin": "http://127.0.0.1:9999"})
     with opener.open(req) as r:
         assert r.status == 200
+
+
+def test_the_json_content_type_is_the_media_type_not_a_word_in_the_header(session):
+    base, cookie = session
+    for ctype, code in (("application/json; charset=utf-8", 200), ("APPLICATION/JSON", 200),
+                        ("application/vnd.api+json", 200), ("text/plain; x=application/json", 422),
+                        ("text/json", 422), ("multipart/form-data; boundary=json", 422)):
+        got, said = post(base, "/api/events", {"Cookie": cookie, "Origin": base, "Content-Type": ctype})
+        assert got == code, (ctype, got, said)
+
+
+def test_a_forwarded_host_is_believed_only_from_a_proxy_and_its_first_item_and_the_scheme_is_asked():
+    from nova.web.server import App, PROXIED_HEADER
+    same = App.same_origin
+    base = {"host": "nova.internal:8200", "origin": "https://nova.example.org"}
+    assert not same(base)  # the Host it was reached by is another; nothing says otherwise
+    assert not same({**base, "x-forwarded-host": "nova.example.org"})  # not from a proxy: not believed
+    proxied = {**base, "x-forwarded-host": "nova.example.org, nova.internal:8200", PROXIED_HEADER: "1"}
+    assert same(proxied)  # the first of a list, from a proxy; no scheme said: either
+    assert same({**proxied, "x-forwarded-proto": "https"})
+    assert not same({**proxied, "x-forwarded-proto": "http"})  # the proxy speaks http to this site: https is another
+    assert not same({**proxied, "x-forwarded-host": "evil.example.org, nova.example.org"})  # only the first is read
+    assert not same({"host": "127.0.0.1:8200", "origin": "https://127.0.0.1:8200"})  # direct: http only
+    assert same({"host": "127.0.0.1:8200", "origin": "http://127.0.0.1:8200"})
+
+
+def test_the_live_editor_leaves_with_a_text_plain_beacon_which_a_browser_sends_cross_safelisted():
+    from nova.web import assets
+    assert 'sendBeacon(base + "/leave", new Blob(["{}"], { type: "text/plain" }))' in assets.JS

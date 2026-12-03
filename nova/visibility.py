@@ -146,18 +146,46 @@ def kept_by_reach(hub, member: dict | None, ref: str | None, reach=None) -> bool
 _REF_IN_WORDS = re.compile(r"\b([A-Z][A-Za-z0-9]*)/([A-Za-z0-9][A-Za-z0-9_.-]*)")
 
 
+class KeptMemo:
+    """A :class:`~nova.reach.Reach` that remembers each record it was asked about, for one page or one pass over many
+    events (a record is read once, however many times it is named). Built where the pass starts; it lives no longer."""
+
+    def __init__(self, reach):
+        self.reach = reach
+        self.sees_all = reach.sees_all
+        self._asked: dict[str, bool] = {}
+
+    def keeps_from(self, ref) -> bool:
+        if not isinstance(ref, str):
+            return bool(self.reach.keeps_from(ref))
+        if ref not in self._asked:
+            self._asked[ref] = bool(self.reach.keeps_from(ref))
+        return self._asked[ref]
+
+
+def _memo(hub, member, reach) -> KeptMemo:
+    reach = reach or hub.reach(member)
+    return reach if isinstance(reach, KeptMemo) else KeptMemo(reach)
+
+
 def refs_named(hub, value) -> list[str]:
-    """Every record named anywhere in ``value`` (a string, or lists and objects of them, their keys too): a whole
-    reference (``Type/e8e5``, or a FHIR ``{"reference": ...}``) or one inside a sentence ("Made it Type/e8e5.").
-    Only types the hub has; a member (``member:id``) is not a record. In the order first named."""
+    """Every record of a type that falls under a scope named anywhere in ``value`` (a string, or lists and objects of
+    them, their keys too): a whole reference (``Type/e8e5``, or a FHIR ``{"reference": ...}``) or one inside a
+    sentence ("Made it Type/e8e5."). A type that falls under no scope is never out of anyone's reach, so it is not
+    looked for (no lookup of types is made per word). In the order first named."""
+    from .reach import plan_of
+    scoped = plan_of(hub).scoped
     out: dict[str, None] = {}
+    if not scoped:
+        return []
 
     def walk(v) -> None:
         if isinstance(v, str):
+            if "/" not in v:
+                return
             for m in _REF_IN_WORDS.finditer(v):
-                ref = m.group(0).rstrip("._-")
-                if ref not in out and hub.record_type(m.group(1)) is not None:
-                    out[ref] = None
+                if m.group(1) in scoped:
+                    out.setdefault(m.group(0).rstrip("._-"))
         elif isinstance(v, dict):
             for k, x in v.items():
                 walk(k)
@@ -175,30 +203,21 @@ def names_kept(hub, member: dict | None, value, reach=None) -> bool:
     ask of any copy of record data made elsewhere (a run's input, a step's output or params, an event's data, a
     sentence a step says) before it is shown, counted or linked. A hub with no scope, and a member who reaches all
     of it, are never kept from anything."""
-    reach = reach or hub.reach(member)
-    if getattr(reach, "sees_all", False):
+    reach = _memo(hub, member, reach)
+    if reach.sees_all:
         return False
     return any(reach.keeps_from(ref) for ref in refs_named(hub, value))
 
 
 def without_kept(hub, member: dict | None, value, reach=None):
-    """``value`` without what names a record out of the member's reach: a list item, an object's entry, or a string
-    that does is left out whole (a sentence that names one says what it did to it), never shown blanked. ``None``
-    when all of it goes (a top-level string, or an object or list left empty by it)."""
-    reach = reach or hub.reach(member)
-    if getattr(reach, "sees_all", False):
+    """``value`` without what names a record out of the member's reach. A string, or an object, that names one
+    goes whole, with what sits beside it (a ``display`` next to the ``reference``, the ``title`` next to the
+    ``project``: they are the record's words too); of a list, each item goes whole. ``None`` when all of it goes."""
+    reach = _memo(hub, member, reach)
+    if reach.sees_all:
         return value
-    if isinstance(value, dict):
-        out = {}
-        for k, x in value.items():
-            if names_kept(hub, member, k, reach):
-                continue
-            kept = without_kept(hub, member, x, reach)
-            if kept is not None or x is None:
-                out[k] = kept
-        return out if out or not value else None
     if isinstance(value, (list, tuple)):
-        out = [x for x in (without_kept(hub, member, x, reach) for x in value) if x is not None]
+        out = [x for x in value if not names_kept(hub, member, x, reach)]
         return out if out or not value else None
     return None if names_kept(hub, member, value, reach) else value
 
@@ -376,14 +395,42 @@ class Viewer:
         self._withheld: dict[str, bool] = {}
         self._withheld_subject: str | None = None
         self._withheld_ref: str | None = None
-        self._run_record: dict[str, str | None] = {}
+        self._run_rows: dict[str, dict | None] = {}
         self._run_tainted: dict[str, bool] = {}
-        self._reach = None  # one Reach for this page's worth of events
+        self._reach = None  # one Reach for this page's worth of events, remembering what it was asked
 
     def reach(self):
         if self._reach is None:
-            self._reach = self.hub.reach(self.me)
+            self._reach = KeptMemo(self.hub.reach(self.me))
         return self._reach
+
+    def run(self, run_id: str) -> dict | None:
+        """The run, read once for this Viewer (None when there is none)."""
+        if run_id not in self._run_rows:
+            try:
+                self._run_rows[run_id] = self.hub.engine.run(run_id)
+            except Exception:  # noqa: BLE001
+                self._run_rows[run_id] = None
+        return self._run_rows[run_id]
+
+    def run_names_kept(self, run) -> bool:
+        """Whether a run's input, or anything its steps made, names a record out of the member's reach: then none of
+        the run's free words (a title or a note made from it, an error that quotes it, a sentence that tells what was
+        done) is theirs to read, and its events keep only their structure. The track's audit (a policy
+        owner) is asked apart (``Viewer.events``).
+        ``run``: the run, or its id."""
+        row = self.run(run) if isinstance(run, str) else run
+        if not row or self.reach().sees_all:
+            return False
+        rid = row.get("id") or row.get("_id")
+        if rid not in self._run_tainted:
+            self._run_tainted[rid] = names_kept(self.hub, self.me, [row.get("ctx"), row.get("input")], self.reach())
+        return self._run_tainted[rid]
+
+    def _is_owner(self) -> bool:
+        if self._owner is None:
+            self._owner = bool(self.me) and self.hub.is_policy_owner(self.me)
+        return self._owner
 
     def reads(self, dc: str) -> bool:
         if dc not in self._reads:
@@ -413,7 +460,7 @@ class Viewer:
     def workflow_of_run(self, run_id: str) -> Workflow | None:
         if run_id not in self._runs:
             try:
-                run = self.hub.engine.run(run_id)
+                run = self.run(run_id)
                 key = (run["workflow_id"], run["version"])
                 if key not in self._wf:
                     self._wf[key] = self.hub.workflow(*key)[0]
@@ -566,26 +613,13 @@ class Viewer:
     # what an event of a run that touches a record out of reach still says of itself: which step, doing what
     STRUCTURE = ("step", "action", "workflow", "version", "how", "status", "signed")
 
-    def _run_names_kept(self, rid: str) -> bool:
-        """Whether a run's input, or anything its steps made, names a record out of the member's reach: every
-        step event of such a run keeps only its structure (a title or a project in one step's params is also in
-        its input and another's result, and only the run as a whole says which)."""
-        if rid not in self._run_tainted:
-            try:
-                run = self.hub.engine.run(rid)
-                self._run_tainted[rid] = names_kept(self.hub, self.me, [run.get("ctx"), run.get("input")],
-                                                    self.reach())
-            except Exception:  # noqa: BLE001 - a run that cannot be read names nothing to show
-                self._run_tainted[rid] = False
-        return self._run_tainted[rid]
-
     def _names_kept(self, ev: dict, data: dict) -> bool:
         """Whether an event's data, or the run it is of, names a record out of the member's reach (not its subject or
         the keys ``in_reach`` asks of: such an event is left out whole)."""
-        if self.reach().sees_all or self._owner:
+        if self.reach().sees_all or self._is_owner():
             return False
         return names_kept(self.hub, self.me, data, self.reach()) or bool(ev.get("run_id")
-                                                                         and self._run_names_kept(ev["run_id"]))
+                                                                         and self.run_names_kept(ev["run_id"]))
 
     def _file_withheld(self, ev: dict, data: dict) -> bool:
         """Whether the event is about a file a directive withholds from the member: then what it says of it (a
@@ -601,13 +635,9 @@ class Viewer:
             refs.append(subj)
         if ev.get("run_id"):
             rid = ev["run_id"]
-            if rid not in self._run_record:
-                try:
-                    self._run_record[rid] = self.hub.engine.run(rid).get("record")
-                except Exception:  # noqa: BLE001
-                    self._run_record[rid] = None
-            if self._run_record[rid]:
-                refs.append(self._run_record[rid])
+            rec = (self.run(rid) or {}).get("record")
+            if rec:
+                refs.append(rec)
         for ref in refs:
             if ref not in self._withheld:
                 try:
@@ -657,13 +687,9 @@ class Viewer:
                 if isinstance(v, str) and "/" in v and ":" not in v.split("/", 1)[0]]
         rid = ev.get("run_id")
         if rid:
-            if rid not in self._run_record:
-                try:
-                    self._run_record[rid] = self.hub.engine.run(rid).get("record")
-                except Exception:  # noqa: BLE001
-                    self._run_record[rid] = None
-            if self._run_record[rid]:
-                refs.append(self._run_record[rid])
+            rec = (self.run(rid) or {}).get("record")
+            if rec:
+                refs.append(rec)
         return refs
 
     def in_reach(self, ev: dict) -> bool:
@@ -678,8 +704,7 @@ class Viewer:
         """What the member may see of these events. Who opened which file is itself personal health information:
         only a policy owner (the privacy officer) sees views and access reports, wherever events are listed. An
         event about a record out of the member's reach (a scope they are not in) is left out, not stubbed; the
-        policy owner, who audits the whole track, is shown them all (their content is withheld all the same)."""
-        if self._owner is None:
-            self._owner = bool(self.me) and self.hub.is_policy_owner(self.me)
+        policy owner, who audits the whole track, is shown them all, with their content (what the data classes, and a
+        subject's directive, keep from them is kept all the same)."""
         return [self.event(e) for e in evs
-                if self._owner or (e["action"] not in self.ACCESS_EVENTS and self.in_reach(e))]
+                if self._is_owner() or (e["action"] not in self.ACCESS_EVENTS and self.in_reach(e))]

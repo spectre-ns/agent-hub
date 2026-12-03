@@ -4745,7 +4745,7 @@ function liveEditor(article, cfg) {
     location.href = cfg.url;
   }
   window.addEventListener("pagehide", () => {
-    if (editing && !stopped) navigator.sendBeacon(base + "/leave", new Blob(["{}"], { type: "application/json" }));
+    if (editing && !stopped) navigator.sendBeacon(base + "/leave", new Blob(["{}"], { type: "text/plain" }));
   });
 
   let polling = false;

@@ -233,6 +233,7 @@ class _Journey:
         steps = run.get("steps") or {}
         running = run.get("status") == "running"
         withheld = bool(view.run_withheld(run))
+        named = view.run_names_kept(run)  # its words name a record out of the viewer's reach: none of them is theirs
         full = view.full(wf)
         out_of = {s["id"]: s.get("out") or [] for s in shape.get("states") or []}
         labels = {x["id"]: x.get("label") or x["id"] for x in shape.get("edges") or []}
@@ -301,15 +302,14 @@ class _Journey:
                     "at": last["at"] if last else None,
                     "ms": (steps.get(sid) or {}).get("ms"),
                     "since": (steps.get(sid) or {}).get("started_at") or (steps.get(sid) or {}).get("queued_at"),
-                    "error": (steps.get(sid) or {}).get("error") if status == "failed" and not withheld else None,
-                    "said": said_of(output) if status == "done" and not withheld
-                    and not visibility.names_kept(hub, self.viewer, said_of(output)) else None,
+                    "error": (steps.get(sid) or {}).get("error") if status == "failed" and not withheld and not named else None,
+                    "said": said_of(output) if status == "done" and not withheld and not named else None,
                     "retried": [{"at": e["at"], "by": self.who(e["actor"], e.get("actor_kind")),
                                  "reason": (e.get("data") or {}).get("reason") or None}
                                 for e in mine if e["action"] == "step.retried"],
                     "message": None if withheld else message,
                     "message_id": None if withheld else msg.get("id"),
-                    "message_why": None if withheld else msg.get("why"),
+                    "message_why": None if withheld or named else msg.get("why"),
                     "started": [] if withheld else [{k: s[k] for k in ("ref", "run", "readable")} for s in started]})
             if busy and running:
                 self.busy = True
@@ -600,7 +600,7 @@ class _Journey:
             where["_lines"].append((seq, {"kind": "fold", "what": "step", "count": 1,
                                           "classes": " and ".join(missing), "titles": []}))
             return
-        withheld = bool(self.view.run_withheld(run))
+        withheld = bool(self.view.run_withheld(run)) or self.view.run_names_kept(run)  # (a run naming what is kept)
         thoughts = [] if withheld else self.thought_lines(self.thoughts.get((run["id"], sid)) or [])
         opened = next((e for e in evs if e["action"] in ("step.activated", "step.waiting", "step.queued")), first)
         claimed = next((e for e in reversed(evs) if e["action"] == "item.claimed"), None)
