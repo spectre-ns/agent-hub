@@ -115,7 +115,9 @@ after:
    The demo's stand-in follows through the same list.
 
 What is kept between polls (the cursor, the ETag, a back-off when GitHub limits the token, the follows still to start) is in
-the setting `github_sync`. A slow or refusing repository does not stop the others. A rate limit sets a back-off and says nothing while
+the setting `github_sync`. The poll runs on the clock's thread and the stand-in page's acts on the server's, so every change of
+that setting is one load, change and save under one lock, never held while a follow runs: a follow that is slow does not
+write back an old copy over what another thread did meanwhile. A slow or refusing repository does not stop the others. A rate limit sets a back-off and says nothing while
 it lasts. Anything else is raised once at the end, so the core logs it as `tick.failed` on the track and, on the third
 failure in a row, gives the practice's escalation role one notice that the next success clears. Calls are on the track
 as `outside.called` (a poll that finds nothing changed leaves none): the service, the method, the path without its query and the
@@ -282,6 +284,9 @@ whose pull request was closed without merging; the story's own description says 
 A caller may also name a story for a ninth, `stranger`: a pull request from a login the practice has not mapped and the
 repository does not know, which names that story and moves nothing (the lead is told how to link it). A comment "sent" is
 kept on the pull request and marked as not really sent, and the page says so. Nothing leaves Nova and no token is needed.
+The stand-in's held pull requests are in a setting of their own, `github_stand_in`, apart from the poll's `github_sync`: the
+poll only reads them and the page's acts and `demo_pulls` only write them, so a click on the page while a poll is following
+is never lost. A demo built when they were kept in `github_sync` is moved to the new setting the first time they are read.
 Pointing a practice at real GitHub is a configuration step: take `stand_in` out, and set the tokens in the server's
 environment.
 

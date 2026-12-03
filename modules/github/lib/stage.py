@@ -1,6 +1,6 @@
 """What a person does on the demo's GitHub stand-in page: each act changes only the stand-in's own pull requests (the
-canned ones kept in ``settings["github_sync"]["stand_in"]``, in GitHub's own shapes), and the sync reads them as it reads
-GitHub's: the next poll, or ``sync_now``, takes them through ``apply_pulls`` and starts ``github-follow``. Nothing here
+canned ones kept in the setting ``github_stand_in``, apart from the poll's own state, in GitHub's own shapes), and the sync
+reads them as it reads GitHub's: the next poll, or ``sync_now``, takes them through ``apply_pulls`` and starts ``github-follow``. Nothing here
 writes a record of Nova's, calls anyone, or goes on the track as GitHub: an act goes on the track as an act of the person
 on the stand-in (``stand_in.<act>``), with the words that say nothing left Nova."""
 
@@ -39,23 +39,21 @@ def held(hub) -> list[dict]:
     practice names (a repository with nothing held yet has an empty list)."""
     lb = _lb()
     cfg = lb.config.settings(hub)
-    have = {str(h.get("repo")).lower(): h for h in lb.sync.load_state(hub).get("stand_in") or []}
+    have = {str(h.get("repo")).lower(): h for h in lb.sync.load_stand_in(hub)}
     return [{"repo": r["name"], "project": r["project"], "pulls": list((have.get(r["name"].lower()) or {}).get("pulls") or [])}
             for r in cfg["repos"]]
 
 
 def _mutate(hub, repo: str, change):
-    """Run ``change(entry)`` on the repository's held row and keep it. Returns what it returns."""
-    lb = _lb()
-    state = lb.sync.load_state(hub)
-    rows = state.setdefault("stand_in", [])
-    row = next((h for h in rows if str(h.get("repo")).lower() == repo.lower()), None)
-    if row is None:
-        row = {"repo": repo, "pulls": []}
-        rows.append(row)
-    out = change(row)
-    lb.sync.save_state(hub, state)
-    return out
+    """Run ``change(entry)`` on the repository's held row and keep it, under the sync's lock, in the stand-in's own setting
+    (the poll never writes it). Returns what it returns."""
+    def go(rows):
+        row = next((h for h in rows if str(h.get("repo")).lower() == repo.lower()), None)
+        if row is None:
+            row = {"repo": repo, "pulls": []}
+            rows.append(row)
+        return change(row)
+    return _lb().sync.update_stand_in(hub, go)
 
 
 def _row(hub, repo: str) -> dict:
@@ -228,9 +226,7 @@ def sync_now(hub, member) -> str:
     """Run the sync now, as it would run on the clock (nothing in it is the stand-in's): the pull requests read are the
     stand-in's, through ``apply_pulls``, and ``github-follow`` starts on each that changed."""
     lb = _lb()
-    state = lb.sync.load_state(hub)
-    state["last_run"] = None   # now, not when the poll is next due
-    lb.sync.save_state(hub, state)
+    lb.sync.update_state(hub, lambda st: st.__setitem__("last_run", None))   # now, not when the poll is next due
     try:
         got = lb.sync.sync(hub)
     except RuntimeError as exc:

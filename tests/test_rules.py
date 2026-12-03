@@ -17755,3 +17755,13 @@ def test_a_module_s_own_page_is_not_found_where_the_module_says_it_is_not_there_
     finally:
         next(web, None)
     t.test_every_act_is_on_the_track_as_the_person_on_the_stand_in_and_nothing_as_github(gh)
+
+
+def test_the_stand_in_keeps_its_pull_requests_apart_from_the_poll_s_state_so_neither_save_takes_the_other_back(gh, monkeypatch):
+    """The stand-in's held pull requests are in a setting of their own (``github_stand_in``), which the poll only reads, and
+    every change of the poll's own state (``github_sync``) is one load, change and save under one lock that no follow holds:
+    an act made on the page while the poll follows is not lost, nor is another thread's change of the poll's state; a demo
+    built before the split is moved on its first read (tests/test_github_standin.py)."""
+    import test_github_standin as t
+    t.test_an_act_on_the_page_during_a_follow_of_the_poll_is_not_lost_and_the_poll_keeps_its_own_waiting_follows(gh, monkeypatch)
+    t.test_the_stand_in_s_pull_requests_are_in_a_setting_of_their_own_and_a_demo_built_before_is_moved_on_its_first_read(gh)

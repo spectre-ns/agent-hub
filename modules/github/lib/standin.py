@@ -171,7 +171,7 @@ def stand_in_pulls(repo: str = "openteams/web", keys=None, *, authors=None, revi
 def detail(hub, cfg: dict, repo: str, number: int) -> dict:
     """``read_pull``'s answer for a canned pull request (the ones ``demo_pulls`` made), with a canned change to read."""
     lb = lib   # noqa: F821 - the module loader's ``lib``
-    rows = [r for r in lb.sync.load_state(hub).get("stand_in") or [] if str(r.get("repo")).lower() == repo.lower()]
+    rows = [r for r in lb.sync.load_stand_in(hub) if str(r.get("repo")).lower() == repo.lower()]
     held = [p for r in rows for p in r.get("pulls") or [] if p.get("number") == number]
     if not held:
         raise ValueError(f"the demo's stand-in for GitHub has no pull request {repo}#{number}")
