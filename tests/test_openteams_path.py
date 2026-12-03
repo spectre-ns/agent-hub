@@ -15,7 +15,7 @@ import json
 
 import pytest
 
-from conftest import item_for, quiet, snapshot_hub
+from conftest import item_for, openteams_demo, quiet
 from nova import pack as packmod
 from nova import web_access
 from nova.agents.runner import run_all_local
@@ -33,10 +33,7 @@ QUESTION = "Which licences do plugin authors usually choose?"
 @pytest.fixture
 def team(monkeypatch):
     """OpenTeams as its demo leaves it (the same build as test_project_management's)."""
-    monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    monkeypatch.delenv(web_access.ENV, raising=False)
-    web_access.forget_tools()
-    return snapshot_hub("pm:openteams", "openteams", lambda h: h.install("openteams", demo=True))
+    return openteams_demo(monkeypatch)
 
 
 def one(h, rtype, **where):

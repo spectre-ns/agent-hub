@@ -101,6 +101,8 @@ def build_hub(args, pack: str | None = None) -> Hub:
             [(f"the {m} module", w) for m, w in hub.module_problems.items()]:
         # its code is not run, so its actions, guards and data providers are not loaded: said where it is seen first
         print(f"warning: {what} is not running: {why}", file=sys.stderr)
+    for why in hub.pack_warnings:
+        print(f"warning: the practice pack: {why}", file=sys.stderr)
     return hub
 
 
@@ -785,26 +787,43 @@ def cmd_export(args):
 
 def cmd_module_review(args):
     hub = build_hub(args)
-    out = hub.approve_module_code(_person(hub, args.as_member), args.name)
+    me = _person(hub, args.as_member)
+    # said before the signature, not after: what the code lets send an agent's words unread is what the reviewer signs for
+    try:
+        unread = hub.module_plan(args.name).get("unread")
+    except (FileNotFoundError, ValueError):
+        unread = None  # approve_module_code says what is wrong with the name or the files
+    if unread:
+        print(f"{args.name} names text strangers wrote, or may send an agent's words unread:")
+        _say_unread(unread)
+    out = hub.approve_module_code(me, args.name)
     print(f"reviewed {out['module']} {out['version']} ({out['digest'][:12]}): another policy owner can install or "
           f"upgrade it now")
 
 
 def cmd_pack_status(args):
     hub = build_hub(args)
-    p = packmod.load(hub._pack_path(), run_code=False)
+    p = packmod.load(hub._pack_path(), run_code=False, in_force=True)
     force = hub._pack_in_force() or {}
     print(f"practice pack {p.id} {p.version}: on disk {p.digest[:12]}, in force {(force.get('digest') or '?')[:12]}")
     if hub.pack_problem:
         print("  " + hub.pack_problem)
+    for why in hub.pack_warnings:
+        print("  " + why)
     reviewers = hub.pack_reviewers(p.digest)
     if p.digest != force.get("digest"):
         print("  reviewed by " + ", ".join(reviewers) if reviewers else "  not reviewed yet")
+        _say_unread(web_access.unread_declared(p))  # what the files on disk name, for whoever reviews or upgrades
 
 
 def cmd_pack_review(args):
     hub = build_hub(args)
-    out = hub.review_pack(_person(hub, args.as_member))
+    me = _person(hub, args.as_member)
+    unread = web_access.unread_declared(packmod.load(hub._pack_path(), run_code=False))
+    if unread:  # said before the signature: it is what the reviewer signs for
+        print("The practice pack names text strangers wrote, or may send an agent's words unread:")
+        _say_unread(unread)
+    out = hub.review_pack(me)
     print(f"reviewed the practice pack {out['pack']} {out['version']} ({out['digest'][:12]}): another policy owner "
           f"can upgrade to it now")
 

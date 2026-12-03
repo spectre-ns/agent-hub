@@ -13,8 +13,10 @@ from pathlib import Path
 
 import pytest
 
+from conftest import openteams_demo
 from nova import internet, mcp_client, outside
 from nova.hub import Denied
+from test_source_agents import made, page
 
 READ, WRITE = "read-token-AAAA1111", "write-token-BBBB2222"
 ROOT = Path(__file__).resolve().parent.parent / "nova"
@@ -424,26 +426,54 @@ def test_the_outside_client_in_a_transaction_that_is_undone_still_leaves_its_eve
     assert len(_calls(hub)) == 1
 
 
-def test_an_agent_that_only_answers_does_not_reach_the_outside(hub, reach, monkeypatch):
-    monkeypatch.setattr(hub, "is_web_agent", lambda m: True)
-    with pytest.raises(Denied):
-        _client(hub, reach, actor={"id": "researcher", "kind": "agent", "name": "R"})
-    assert reach.hits == [] and _calls(hub) == []
+def test_a_web_agent_of_a_pack_does_not_reach_the_outside(reach, monkeypatch):
+    team = openteams_demo(monkeypatch)
+    researcher = team.member("projects-researcher")
+    assert team.is_web_agent(researcher) and not team.is_document_agent(researcher)  # the pack lists it
+    with pytest.raises(Denied, match="only answers"):
+        _client(team, reach, actor=researcher)
+    assert reach.hits == [] and _calls(team) == []
+    assert _client(team, reach, actor=team.member("projects-planner"))  # an agent that works is not refused
+
+
+def test_a_document_agent_does_not_reach_the_outside(reach, monkeypatch):
+    team = openteams_demo(monkeypatch)
+    aid = made(team, [f"record:{page(team, 'Handbook', 'Offices open at nine.')}"])  # proposed and approved, as a person does it
+    agent = team.member(aid)
+    assert team.is_document_agent(agent) and not team.is_web_agent(agent)  # the other branch of the refusal
+    with pytest.raises(Denied, match="only answers"):
+        _client(team, reach, actor=agent)
+    assert reach.hits == [] and _calls(team) == []
 
 
 # ------------------------------------------------------------------------------------------------------ the pins
 def _names_used(path: Path) -> set[str]:
-    """Where a file imports the outside client or reaches ``.outside`` (by syntax: its words in prose do not count)."""
+    """Where a file imports the outside client or calls ``.outside(...)`` (by syntax: its words in prose do not
+    count, nor does a field of the same name, as a pack's ``OUTSIDE`` table read as ``pack.outside``)."""
+    return _outside_uses(path.read_text())
+
+
+def _outside_uses(source: str) -> set[str]:
     found = set()
-    for n in ast.walk(ast.parse(path.read_text())):
+    for n in ast.walk(ast.parse(source)):
         if isinstance(n, ast.ImportFrom) and ((n.module or "").split(".")[-1] == "outside"
                                               or any(a.name == "outside" for a in n.names)):
             found.add(f"import line {n.lineno}")
         elif isinstance(n, ast.Import) and any(a.name.split(".")[-1] == "outside" for a in n.names):
             found.add(f"import line {n.lineno}")
-        elif isinstance(n, ast.Attribute) and n.attr == "outside":
-            found.add(f"attribute line {n.lineno}")
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "outside":
+            found.add(f"call line {n.lineno}")
     return found
+
+
+def test_the_walker_flags_a_call_an_import_and_not_a_field_of_the_same_name():
+    """So the pin above cannot go vacuous: it sees ``x.outside(...)`` and the imports, and ignores ``pack.outside``."""
+    assert _outside_uses("def f(hub):\n    return hub.outside()\n") == {"call line 2"}
+    assert _outside_uses("x = self.hub.outside(1, a=2)\n") == {"call line 1"}
+    assert _outside_uses("from .outside import Outside\n") == {"import line 1"}
+    assert _outside_uses("from . import outside\n") == {"import line 1"}
+    assert _outside_uses("import nova.outside\n") == {"import line 1"}
+    assert _outside_uses("pack.outside = dict(getattr(mod, 'OUTSIDE', {}))\nx = {'a': pack.outside}\n") == set()
 
 
 @pytest.mark.parametrize("name", ["chat.py", "web_access.py", "mcp.py", "config_chat.py", "sources.py", "mentions.py"])

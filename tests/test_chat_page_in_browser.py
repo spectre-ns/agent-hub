@@ -80,7 +80,7 @@ window.fetch = (url, opts) => {
     window.posts.push({ url, body: opts.body });
     if (/\\/messages$/.test(url)) { window.turn = 1; return json({ message: { n: 99, role: "person", body: "hi" } }); }
     const keepOn = /\\/messages\\/([^/]+)\\/keep-on$/.exec(url);
-    if (keepOn && CFG.keepFail) return json({ error: "No record has the key \u201c" + JSON.parse(opts.body).to + "\u201d. Its key is at the top of its page, for example COMM-12." }, false, 404);
+    if (keepOn && CFG.keepFail) return json({ error: "No record has the key \u201c" + JSON.parse(opts.body).to + "\u201d. A record's key is at the top of its page." }, false, 404);
     if (keepOn && CFG.slow) return new Promise((ok) => setTimeout(() => { window.slowDone = true; ok({ ok: true, status: 200, json: () => Promise.resolve({ part: { kind: "kept", how: "comment", ref: "WikiPage/w1", label: "WIKI-1 \u00b7 A page", href: "/records/WikiPage/w1", at: "2026-12-02T10:00:00Z" } }) }); }, 300));
     if (keepOn) return json({ part: { kind: "kept", how: "comment", ref: "WikiPage/w1", label: "WIKI-1 \u00b7 A page",
                                       href: "/records/WikiPage/w1", at: "2026-12-02T10:00:00Z" } });
@@ -545,11 +545,11 @@ def test_keep_on_a_record_is_found_by_typing_and_the_field_carries_its_help_and_
     assert got["opened"] == {"expanded": "true", "hidden": False, "focus": True, "controls": True, "links": 2}
     assert got["escaped"] == {"expanded": "false", "hidden": True, "focus": True}
     f = got["field"]
-    assert f["label"] == "Record (its key, such as COMM-12, or start typing its name)" and f["labelFor"] is True
+    assert f["label"] == "Record (its key, or start typing its name)" and f["labelFor"] is True
     assert f["hint"] == "It is added as a comment in your name. An @name in the answer notifies no one."
     assert f["placeholder"] == "" and f["ariaInvalid"] is None
     e = got["empty"]
-    assert e["said"] == "Say which record: its key, such as COMM-12, or start typing its name." and e["posts"] == 0 and e["role"] == "alert"
+    assert e["said"] == "Say which record: type its key, or start typing its name and pick it." and e["posts"] == 0 and e["role"] == "alert"
     assert e["invalid"] == "true" and e["describedBy"].endswith(" " + e["errId"]) and e["describedBy"].startswith(f["hint"] and e["describedBy"].split()[0])
     m = got["menu"]
     assert m["options"] == ["Faster plugin loadingWiki page \u00b7 WIKI-1", "Faster startWiki page \u00b7 WIKI-2"] and m["combobox"] == "combobox"
@@ -576,7 +576,7 @@ def test_a_refused_keep_on_is_said_in_the_form_tied_to_the_box_and_adds_no_part(
 })();
 """
     got = _keep_page(1024, 768, script=script, keepFail=True)
-    assert got["said"] == "No record has the key \u201cNOPE-9\u201d. Its key is at the top of its page, for example COMM-12."
+    assert got["said"] == "No record has the key \u201cNOPE-9\u201d. A record's key is at the top of its page."
     assert got["still"] == {"open": True, "kept": 2, "value": "NOPE-9", "enabled": True, "invalid": "true", "described": True, "focus": True}
 
 

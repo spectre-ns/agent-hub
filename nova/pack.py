@@ -55,7 +55,7 @@ from .fields import check_spec, normalize
 
 PACKS_DIR = Path(os.environ.get("NOVA_PACKS") or Path(__file__).resolve().parent.parent / "packs")
 # Custom overlays (a practice's own choices on a shipped pack, with a ``base``) live apart from the packs: normally in
-# the client's own repository, found through NOVA_OVERLAYS (a path list, os.pathsep) or passed by path. The directory
+# the client's own tree, found through NOVA_OVERLAYS (a path list, os.pathsep) or passed by path. The directory
 # beside the source holds the examples and demos.
 OVERLAYS_DIRS: list[Path] = ([Path(d) for d in os.environ["NOVA_OVERLAYS"].split(os.pathsep) if d]
                              if os.environ.get("NOVA_OVERLAYS")
@@ -667,10 +667,12 @@ def _files_digest(pack_dir: Path) -> str:
 
 
 def load(name_or_path: str, kind: str = "practice", expect_sha256: str | None = None, *, run_modules: bool | None = None,
-         run_code: bool = True) -> Pack:
+         run_code: bool = True, in_force: bool = False) -> Pack:
+    """``in_force``: read for a hub that already has the pack installed (``Hub``'s open), where an ``[[internet.mcp]]``
+    server that names no tool, as an earlier core allowed, opens and gives none (``web_access.parse``)."""
     pack_dir = find(name_or_path, kind)
     try:
-        return _load(pack_dir, kind, expect_sha256, run_code, run_modules)
+        return _load(pack_dir, kind, expect_sha256, run_code, run_modules, in_force)
     except (KeyError, TypeError, AttributeError, tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
         # a file without an id, or not TOML at all: named, so the practice can say which module is broken
         raise ValueError(f"the {kind} {pack_dir.name} has a file that does not read: {type(exc).__name__} {exc}") \
@@ -678,7 +680,7 @@ def load(name_or_path: str, kind: str = "practice", expect_sha256: str | None = 
 
 
 def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
-          run_modules: bool | None = None) -> Pack:
+          run_modules: bool | None = None, in_force: bool = False) -> Pack:
     layers = _layers(pack_dir, kind)
     code_dir = layers[0]  # a custom overlay runs its base's code
     code = _code(code_dir)
@@ -728,7 +730,7 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
                 requires_version={r: v for r, v in needs if v},
                 extensions=_merged_ext(layers), portal=dict(doc.get("portal") or {}),
                 models=_models(doc.get("models"), f"the {kind} {pack_dir.name}"),
-                internet=_internet(doc.get("internet"), f"the {kind} {pack_dir.name}"),
+                internet=_internet(doc.get("internet"), f"the {kind} {pack_dir.name}", in_force),
                 base=str(docs[-1].get("base") or "") if len(layers) > 1 else "",
                 named_modules={m: "overlay" if len(layers) > 1 and "modules" in docs[-1] else "pack"
                                for m in doc.get("modules", []) or []} if kind == "practice" else {})
@@ -813,11 +815,11 @@ def _ticks(table, module: str | None, where: str) -> dict:
     return out
 
 
-def _internet(doc, where: str) -> dict:
+def _internet(doc, where: str, in_force: bool = False) -> dict:
     """``[internet]``, pinned with the pack's other settings (``nova/web_access.py``). A module has none: only the
     practice says which of its agents reach the internet."""
     from .web_access import parse
-    return parse(doc, where)
+    return parse(doc, where, in_force=in_force)
 
 
 HOSTED_BACKENDS = ("anthropic", "litellm", "ollama")  # a backend whose models may be listed as hosted

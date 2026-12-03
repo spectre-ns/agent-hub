@@ -7,7 +7,9 @@ comment to a pull request from Nova, and a repository may opt in to a review of 
 comment. This page says what it holds, how it is set up, how a pull request finds its story, what it does to the story,
 how the review works, and what it will never do. It needs the projects module (`requires = ["projects>=10"]`) and
 core 1.6, for the clock work it polls with, the outside client it reads with and the action that moves a story by its
-own workflow. It assumes no kind of practice.
+own workflow. It assumes no kind of practice. On a hub that is already running, install it after approving everything the
+projects upgrade proposed (the `Issue` type and the epic view): the install is refused until then. A pack upgrade installs
+no module and adds no agent; the steps are in docs/customizing.md, "Change what is already installed".
 
 ## What it holds
 
@@ -36,7 +38,8 @@ does). The data class `github` is read by `project-member`, `project-lead` and `
 ## Settings: `[practice.github]`
 
 The practice says which repositories to read, and with which tokens, under `[practice.github]` in its pack or overlay. A
-module's settings change by a reviewed pack upgrade, as any practice setting does.
+module's settings change by a reviewed pack upgrade, as any practice setting does, and the upgrade replaces the whole
+`[practice]` table: take `[practice.github]` out of the pack and upgrade, and the module names no repository and polls nothing.
 
 ```toml
 [practice.github]
@@ -64,7 +67,9 @@ ethan-b = "ethan"
   link a story. A repository named twice is refused.
 - **A token is never written down.** The settings name an environment variable and the server holds the value. A value
   that looks like a token (`ghp_...`, `github_pat_...`) in the place of a name is refused, in words. Nothing of a token is
-  in git, the track or a record.
+  in git, the track or a record. Set the variables for every process that ticks the clock or runs agents (`nova serve`, `nova tick`
+  from cron, `nova agents run`), not only the web server: a process without the read token cannot poll, and one without the
+  review token cannot post a review. `deploy/env.example` lists them.
 - **Three tokens, three jobs.** The read token is sent on every read and nowhere else. The write token is sent on a person's
   comment and nowhere else. The review token is sent on the review agent's comment and nowhere else. None falls back to
   another, and once a repository opts in, `review_env` must name a variable that is neither `read_env` nor `write_env`. A variable that is not set is said in words and nothing
@@ -231,8 +236,8 @@ lists the provider as `OUTSIDE`): the agent writes no record, sends nothing and 
 output, a verdict and its findings.
 
 **How its findings are posted.** The one thing that happens without a person reading the findings first is the module's one
-`unread` automation, `github.post-review` (listed by the module in `UNREAD`, and listed to the owners who approve the workflow
-and at install and upgrade). It takes the findings and the verdict and nothing else, and posts them to the issue-comments
+`unread` automation, `github.post-review` (listed by the module in `UNREAD`, and listed to the owners who approve the workflow, on the
+module's page and in `nova module review` before they sign, and again at install and upgrade). It takes the findings and the verdict and nothing else, and posts them to the issue-comments
 address of that one pull request with the review token (`review_env`, a variable of its own), as one comment.
 
 **The findings are checked twice**, once as the agent hands them in and once by the action that posts them, which also

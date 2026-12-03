@@ -19,7 +19,7 @@ from nova.models import PICTURE_TYPES, ModelError, ModelGateway, default_model
 from conftest import snapshot_hub
 from nova import web_access
 # fixtures of the behaviour tests that the rules below stand on (none of these files imports this one at its top)
-from test_advance import chores, guarded  # noqa: F401 - fixtures
+from test_advance import barred, chores, guarded  # noqa: F401 - fixtures
 from test_internet_isolation import team as web_team  # noqa: F401 - the openteams team of the web agent's rules
 from test_outside import fake, other, reach  # noqa: F401 - fixtures: a fake outside service, and a second one
 from test_projects import firm as projects_firm  # noqa: F401 - fixture: the firm with projects
@@ -1697,6 +1697,26 @@ def test_an_upgrade_retires_what_the_module_no_longer_has_and_keeps_what_others_
     hub.approve(amara, "type", "Document", p["version"])
     assert hub.record_type("Document").label.startswith("Controlled")
     assert hub.record_type("Document").field("site")  # dms-site's field stayed on through dms's upgrade
+
+
+def test_a_module_is_not_installed_while_one_it_builds_on_has_upgrade_changes_waiting_for_approval(hub, mods):
+    """Rule: what a module adds goes on top of the version in force, so a proposal made before it can no longer be
+    approved. Installing a module is refused, naming what to approve, while a module it builds on has proposals waiting
+    from its upgrade; once they are approved it installs."""
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    install(hub, "dms")
+    doc = next(p for p in (mods / "dms" / "types").glob("*.toml") if 'id = "Document"' in p.read_text())
+    doc.write_text(doc.read_text().replace('label = "', 'label = "Controlled ', 1))
+    hub.approve_module_code(amara, "dms")
+    (p,) = [x for x in hub.upgrade_module(rana, "dms")["proposed"] if x["id"] == "Document"]
+    hub.approve_module_code(amara, "qms")
+    with pytest.raises(Invalid) as e:
+        hub.install_module(rana, "qms")
+    assert "dms" in str(e.value) and "type Document" in str(e.value) and "approve them first" in str(e.value)
+    assert "qms" not in hub.installed_modules()
+    hub.approve(amara, "type", "Document", p["version"])
+    hub.install_module(rana, "qms")
+    assert "qms" in hub.installed_modules() and hub.record_type("Document").label.startswith("Controlled")
 
 
 def test_an_upgrade_does_not_bring_back_what_the_practice_retired(hub, mods):
@@ -11145,6 +11165,13 @@ def test_a_notice_about_a_record_is_done_once_that_record_is_final(hub):
     assert ev["data"]["why"] == "the posting it is about is posted"
 
 
+def test_a_notice_about_a_record_is_also_done_when_its_workflow_marks_the_state_done_or_ended(chores):
+    """A type with no ``final`` state (an issue) is done with a notice once the record reaches a state its lifecycle,
+    with its workflow's states' tones, marks ``done`` or ``ended`` (tests/test_advance.py)."""
+    import test_advance as t
+    t.test_a_notice_about_a_record_closes_when_it_reaches_a_state_its_workflow_marks_done(chores)
+
+
 # ------------------------------------------------------------------- a lab result: closed by its review, not by hand
 def test_a_reviewed_result_is_closed_by_its_review_and_never_by_hand(hub):
     """A result its review is walking is moved only along the review's edges: nobody closes it by hand. The
@@ -16565,10 +16592,12 @@ def test_a_move_may_name_code_that_works_out_fields_it_writes_and_code_not_loade
 
 # ===================================================================== the rules of the epic workflow's work
 # Each of these states one row of AGENTS.md and holds the hub to it by running the behaviour tests that prove it. The
-# behaviour tests are in the files named; they are imported when the rule runs, since some of those files import this one.
+# behaviour tests are in the files named; they are imported when the rule runs, since those files reach this one by their
+# own imports (test_keep through test_chat_web). Each such test runs here and again in its own file.
 @pytest.fixture
 def keep_team(monkeypatch):
-    """The openteams demo, as tests/test_keep.py builds it (that file imports this one, so it is built here too)."""
+    """The openteams demo, as tests/test_keep.py builds it (that file reaches this one through test_chat_web, so its
+    fixture is not imported but built again here)."""
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
     monkeypatch.delenv(web_access.ENV, raising=False)
     web_access.forget_tools()
@@ -16642,6 +16671,25 @@ def test_an_agent_that_reads_outside_words_is_given_work_only_as_a_draft_a_perso
     t.test_giving_a_web_agent_a_role_is_refused_while_a_workflow_of_that_role_does_not_lead_to_a_person()
 
 
+from test_web_work import note_pack  # noqa: E402,F401 - the fixture of the rule below
+
+
+def test_the_edge_out_of_an_agent_s_outside_work_never_moves_or_writes_the_record(monkeypatch, note_pack):
+    """An agent that reads outside words writes no record: finishing its work does not move the record it is about, and
+    none of its answer is copied into it (the move's ``asks``), before a person has decided on the draft. Refused when a
+    workflow is checked (the state its edge leads to is one of the record type's own states: a pack loaded, a workflow
+    proposed or approved, a role given, the work taken), and, for one already in force or one the check does not see,
+    held at the bottom by ``Engine._move_record``: the record stays as it is, the run goes on to where the person decides,
+    and the track says so (``step.not_moved``)."""
+    import test_web_work as t
+    t.test_outside_work_may_not_sit_on_an_edge_that_moves_the_record()
+    t.test_the_states_of_the_record_s_type_are_those_of_its_family_and_none_without_a_type()
+    t.test_a_pack_whose_outside_work_moves_the_record_is_refused_at_load_saying_why(note_pack)
+    t.test_a_workflow_that_moves_the_record_on_an_agent_s_draft_is_refused_when_proposed_given_a_role_and_taken(
+        monkeypatch, note_pack)
+    t.test_an_agent_s_draft_does_not_move_the_record_or_write_into_it_before_a_person_decides_on_it(monkeypatch, note_pack)
+
+
 def test_the_one_exception_is_an_unread_automation_its_module_lists_and_its_failure_falls_to_a_person_shown_the_draft():
     """``unread = true`` is allowed only on an action a module lists in ``UNREAD``, the only one in the workflow, with
     parameters that are one placeholder over the draft; its ``on_fail`` is a state for a person only whose work lists
@@ -16676,6 +16724,7 @@ def test_a_step_reads_the_web_in_a_first_stage_of_eight_calls_at_addresses_it_ha
 def test_the_bottom_refuses_a_forged_work_event_of_a_web_agent_and_the_install_event_says_what_goes_unread(web_team):
     import test_web_work as t
     t.test_a_forged_work_event_on_a_step_a_web_agent_may_not_draft_is_refused(web_team)
+    t.test_the_install_event_carries_what_the_code_lets_go_unread(web_team)
 
 
 def test_a_workflow_finishes_the_open_work_of_another_record_s_run_by_the_edge_to_a_state(chores):
@@ -16705,6 +16754,42 @@ def test_record_advance_never_takes_work_that_decides_on_an_agent_s_outside_draf
 def test_record_advance_runs_a_guard_on_the_workflow_s_answer_and_a_guard_that_is_not_running_leaves_the_work(guarded, monkeypatch):
     import test_advance as t
     t.test_a_guard_that_refuses_fails_the_calling_step_in_its_words_and_changes_nothing(guarded, monkeypatch)
+    t.test_a_guard_whose_code_is_not_running_leaves_the_work_not_taken(guarded, monkeypatch)
+
+
+def test_record_advance_keeps_who_held_the_work_and_not_by_still_binds_them(barred):
+    """The step's history says the workflow did it (``by``) and keeps who held the work (``holder``: the claimer, else the
+    assignee); a later ``not_by`` counts the holder as having done it, by eligibility and at completion, and nothing
+    shows them as the doer (tests/test_advance.py)."""
+    import test_advance as t
+    t.test_whoever_held_the_work_an_advance_finished_is_still_barred_from_the_work_after_it(barred, "claimed")
+    t.test_the_holder_is_not_shown_as_the_one_who_did_it(barred)
+
+
+def test_record_advance_checks_the_picks_before_anything_is_on_the_track_and_its_events_are_caused_by_the_calling_run(chores):
+    import test_advance as t
+    t.test_a_pick_that_is_refused_leaves_nothing_of_the_move_on_the_track(chores)
+    t.test_the_events_of_the_move_are_caused_by_the_calling_run(chores)
+
+
+def test_record_advance_says_why_it_did_not_advance_in_a_code_a_caller_tests_and_never_in_words(chores, monkeypatch):
+    import test_advance as t
+    t.test_the_codes_of_a_refusal_are_the_same_whatever_the_words(chores)
+    t.test_a_signed_move_has_its_code_too(chores, monkeypatch)
+
+
+def test_record_advance_joins_the_real_outside_draft_rule_on_a_real_outside_work_workflow(research_firm, internet):
+    import test_advance as t
+    t.test_the_work_that_decides_on_an_outside_draft_is_not_taken_by_the_real_predicate(research_firm, internet)
+
+
+def test_record_advance_moves_only_the_run_s_own_record_one_it_names_or_one_above_it_and_says_nothing_of_the_rest(chores):
+    """The target is the run's record, a record one of its reference fields names, or one above it by its type's own tree
+    field at any level; any other, there or not, is refused in the same words (tests/test_advance.py)."""
+    import test_advance as t
+    t.test_a_run_advances_only_its_own_record_one_it_names_and_the_ones_above_it(chores)
+    t.test_any_other_record_is_refused_in_the_same_words_whether_it_is_there_or_not(chores)
+    t.test_a_run_about_no_record_advances_none(chores)
 
 
 def test_another_workflow_still_cannot_write_a_walked_record_s_status(chores):
@@ -16739,6 +16824,13 @@ def test_the_third_failure_in_a_row_gives_the_escalation_role_one_notice_the_nex
     t.test_the_third_failure_in_a_row_gives_the_escalation_role_one_notice(pollers)
 
 
+def test_two_tickers_do_not_both_run_the_same_clock_work_in_one_period(pollers):
+    """A tick function's last run is claimed with one atomic compare-and-set on its stamp: a second ticker that read
+    the same stamp does not run it (tests/test_ticks.py)."""
+    import test_ticks as t
+    t.test_two_tickers_do_not_both_run_the_same_clock_work_in_one_period(pollers)
+
+
 def test_the_outside_client_sends_the_named_token_only_to_its_own_host_and_never_follows_a_redirect(reach, monkeypatch):
     """A module's code reaches an outside service only through ``Hub.outside``: https and public addresses, the bearer
     from the variable the module names (read for a GET, write for a POST, never the other, never unauthenticated), no
@@ -16749,9 +16841,16 @@ def test_the_outside_client_sends_the_named_token_only_to_its_own_host_and_never
     t.test_a_redirect_is_never_followed_with_a_credential(reach)
 
 
-def test_every_outside_call_is_on_the_track_without_a_header_or_a_body_and_an_agent_that_only_answers_cannot_make_one(hub, reach):
+def test_every_outside_call_is_on_the_track_without_a_header_or_a_body(hub, reach):
     import test_outside as t
     t.test_a_post_is_always_on_the_track_and_never_with_a_token_or_a_body(hub, reach)
+
+
+def test_an_agent_that_only_answers_cannot_make_an_outside_call(reach, monkeypatch):
+    """A web agent of a pack and a document agent are both refused ``Hub.outside`` (tests/test_outside.py)."""
+    import test_outside as t
+    t.test_a_web_agent_of_a_pack_does_not_reach_the_outside(reach, monkeypatch)
+    t.test_a_document_agent_does_not_reach_the_outside(reach, monkeypatch)
 
 
 def test_nothing_secret_is_in_an_outside_exception(reach):
@@ -16764,6 +16863,7 @@ def test_a_records_widget_whose_via_is_its_own_tree_field_reads_the_whole_subtre
     count, a chart, a measure and the tree agree); a record the reader may not read is left out (tests/test_view_via.py)."""
     import test_view_via as t
     t.test_a_trees_via_its_own_tree_field_shows_every_level_below_the_record_it_is_of(hub, server)
+    t.test_via_reads_the_links_of_a_record_found_by_a_type_above_its_own(hub)  # any other field: one level
 
 
 def test_an_epic_closes_by_itself_when_nothing_under_it_is_open_and_by_hand_it_is_refused_while_anything_is(projects_firm):
@@ -16784,11 +16884,16 @@ def test_closing_an_epic_by_hand_is_refused_while_anything_under_it_is_open(proj
     t.test_closing_an_epic_by_hand_is_refused_while_anything_under_it_is_open_at_any_level(projects_firm)
 
 
-def test_a_breakdown_of_more_than_twelve_stories_is_refused_and_the_stories_take_the_epic_s_source(projects_firm):
+def test_a_breakdown_of_more_than_twelve_stories_is_refused(projects_firm):
     """A breakdown is given what the epic was planned from, as the agent may read it, framed and cut; it drafts at most
-    12 stories; each story takes the epic's source, priority, labels, component and release (tests/test_projects.py)."""
+    12 stories (tests/test_projects.py)."""
     import test_projects as t
     t.test_a_breakdown_of_more_than_twelve_stories_is_refused_so_the_model_merges_them(projects_firm)
+
+
+def test_the_stories_of_a_breakdown_take_the_epic_s_source_priority_labels_component_and_release(projects_firm):
+    import test_projects as t
+    t.test_stories_made_from_an_epic_take_its_source_priority_labels_component_and_release(projects_firm)
 
 
 def test_an_epic_is_planned_from_a_page_which_it_names_as_its_source(plan):
@@ -16898,6 +17003,28 @@ def test_a_call_by_name_for_a_tool_the_agent_is_not_limited_to_is_refused(monkey
     import test_web_work as t
     t.test_a_call_by_name_does_not_get_past_the_limit(monkeypatch)
     t.test_chat_and_step_tools_are_the_ones_an_agent_is_limited_to(monkeypatch)
+
+
+def test_the_internet_table_is_pinned_and_changes_only_by_a_reviewed_upgrade(tmp_path, monkeypatch):
+    """``[internet]`` is in ``Hub.PACK_CONFIG``: files edited on disk (a removed ``[internet.only]`` line, a new outside
+    server or web agent) change nothing in force after a restart and are listed as a changed setting until a policy owner
+    reviews them and another upgrades (tests/test_internet_isolation.py)."""
+    import test_internet_isolation as t
+    t.test_internet_is_pinned_so_an_edit_of_the_files_changes_nothing_in_force_until_it_is_reviewed(tmp_path, monkeypatch)
+
+
+def test_a_hub_made_before_the_internet_pin_takes_no_unreviewed_change_at_its_first_open(tmp_path, monkeypatch):
+    """At its first open on this version a hub with no ``internet`` pinned pins the files when they are those put into
+    force, and when they are not, keeps its web agents (isolated) with no tool and nothing else of the files."""
+    import test_internet_isolation as t
+    t.test_a_hub_made_before_the_pin_keeps_what_the_files_it_runs_say_and_never_takes_an_unreviewed_change(tmp_path, monkeypatch)
+
+
+def test_an_outside_server_in_force_that_names_no_tool_gives_none_and_is_told_but_new_files_are_refused(tmp_path, monkeypatch):
+    """A pack written for an earlier core with an empty ``tools`` list opens, its server gives no tool (never every tool)
+    and the hub says so with its pack problems; review, install, upgrade and the load of a pack refuse it."""
+    import test_internet_isolation as t
+    t.test_an_old_pack_whose_server_names_no_tool_opens_gives_none_and_says_so_but_is_refused_at_review(tmp_path, monkeypatch)
 
 
 def test_outside_and_unread_are_literal_tables_read_never_run_and_must_agree_with_what_runs(tmp_path):

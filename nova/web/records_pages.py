@@ -15,6 +15,7 @@ import urllib.parse
 from .. import pack as packmod
 from .. import export as exportmod
 from .. import listing, schema, visibility
+from ..schema import a_an  # noqa: F401  (said here too: pages and web modules import it from this module)
 from ..hub import Conflict, HubError, Denied, Invalid, NotFound
 from .. import clock, decimals
 
@@ -98,20 +99,6 @@ PICK = 300  # options a picker lists; past this it is a search box
 REQ = '<span class="req" aria-hidden="true"> *</span>'  # a required field's marker (the control says required)
 REQ_NOTE = f'<p class="muted req-note">{REQ.replace(" *", "*")} required</p>'
 _IDS = itertools.count(1)  # control ids: unique on a page, and against a page a dialog opens over
-
-
-def a_an(words: str) -> str:
-    """The words with "a" or "an" before them, by how they are said: an appointment, a unit, an SOP."""
-    w = words.strip()
-    first = w.split(" ", 1)[0] if w else ""
-    if len(first) > 1 and first.isupper():  # an acronym is said letter by letter
-        return ("an " if first[0] in "AEFHILMNORSX" else "a ") + w
-    low = w.lower()
-    if low.startswith(("uni", "use", "usu", "uti", "eu", "one", "once")):
-        return "a " + w
-    if low.startswith(("hour", "honest", "honour", "heir")):
-        return "an " + w
-    return ("an " if low[:1] in "aeiou" else "a ") + w
 
 
 class _Without:
@@ -3893,6 +3880,8 @@ class RecordPages:
                         f'<td>{e(", ".join(adds))}</td><td>{e(", ".join(packmod.needs_words(m)) or "—")}</td><td>{act}</td></tr>')
         warn = (f'<div class="card error" role="alert"><b>The practice pack</b>: {e(hub.pack_problem)}</div>'
                 if hub.pack_problem and may else "")
+        warn += "".join(f'<div class="card" role="status"><b>The practice pack</b>: {e(w)}</div>'
+                        for w in getattr(hub, "pack_warnings", []) if may)
         body = (warn + "<p class='muted'>A module adds roles, record types, workflows and views, and may add fields to "
                 "types another module owns (shown with +). Modules build on each other: one module's records can point "
                 "at another's, and its workflow can send them there for review.</p>"
@@ -3930,7 +3919,8 @@ class RecordPages:
                        f'{e(st["next"])}.</p></div>')
         if plan is None:
             return self.layout(req, f"Module {mid}", "".join(out), crumbs=[("/modules", "Modules")])
-        rows = [("clashes", "Refused: these belong to someone else, so the module cannot change them"),
+        rows = [("unread", "Its code sends an agent's words unread, or reads words strangers wrote"),
+                ("clashes", "Refused: these belong to someone else, so the module cannot change them"),
                 ("new", "Arrive active"), ("changed", "Proposed, for another policy owner to approve"),
                 ("kept", "Proposed: the practice had changed these itself, so compare before approving"),
                 ("pending", "Already proposed, waiting for approval"),

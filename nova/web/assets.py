@@ -6412,7 +6412,7 @@ CHAT_JS = r"""
     if (links.childNodes.length) panel.append(links);
     const form = node("form", "chat-keep-form");
     form.noValidate = true;  // the box is told in words, tied to it, not by the browser's own bubble
-    const label = node("label", "", "Record (its key, such as COMM-12, or start typing its name)"), to = node("input");
+    const label = node("label", "", "Record (its key, or start typing its name)"), to = node("input");
     label.setAttribute("for", id + "-to");
     to.id = id + "-to"; to.name = "to"; to.maxLength = 100; to.autocomplete = "off";
     to.setAttribute("aria-required", "true");
@@ -6470,7 +6470,7 @@ CHAT_JS = r"""
       if (working) return;
       clear();
       const words = to.value.trim();
-      if (!words) { refuse(new Error("Say which record: its key, such as COMM-12, or start typing its name.")); to.focus(); return; }
+      if (!words) { refuse(new Error("Say which record: type its key, or start typing its name and pick it.")); to.focus(); return; }
       busy(true);
       announce(root(), "Keeping it…");
       try {

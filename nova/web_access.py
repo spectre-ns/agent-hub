@@ -28,7 +28,9 @@ Where the isolation is enforced (a tool list is not enough; the core refuses, wh
   passes :func:`work_problems`). Its answer is saved as the step's output and nothing else; the edges that follow run as
   the workflow's own automation, which is why the workflow is checked, when it is proposed or approved
   (``Hub.check_workflow``), when a pack is loaded (:func:`check_pack`), when a web agent is given a role
-  (``Hub._refuse_web_roles``), and when the work is taken.
+  (``Hub._refuse_web_roles``), and when the work is taken. Among the edges that follow is the move of the record along
+  the one edge out of the agent's work, so that edge may not lead to one of the record type's own states (the move would
+  write the record before a person decides); ``Engine._move_record`` holds it again at run time.
 * ``nova/mcp.py``: a web agent's tools are the read ones, and no other is run for it.
 * ``nova/web/server.py``: its token reads over the HTTP API and writes only the routes of a step it holds
   (``Hub.web_route_ok``).
@@ -97,10 +99,15 @@ def server_allows() -> bool:
 
 
 # ------------------------------------------------------------------------------------------------ the pack's table
-def parse(doc, where: str) -> dict:
+def parse(doc, where: str, *, in_force: bool = False) -> dict:
     """``[internet]`` and its ``[[internet.mcp]]``: which agents are web agents, the domains they may read, the search
-    and the outside MCP servers approved for them. Pinned with the pack's other settings, so it changes only by a
-    reviewed upgrade. ``{}`` for a pack with none."""
+    and the outside MCP servers approved for them. Pinned with the pack's other settings (``Hub.PACK_CONFIG``), so it
+    changes only by a reviewed upgrade. ``{}`` for a pack with none. It holds names only (agents, hosts, environment
+    variable NAMES), never a secret.
+
+    ``in_force``: the table is read where a hub opens, for a pack already installed. A server whose ``tools`` is
+    empty or missing (a pack written for an earlier core, which allowed it) is then kept with no tool and
+    :func:`no_tools` names it; everywhere else (review, install, upgrade, a check) it is refused."""
     if doc is None:
         return {}
     if not isinstance(doc, dict) or set(doc) - TOP_KEYS:
@@ -154,7 +161,7 @@ def parse(doc, where: str) -> dict:
             raise ValueError(f"{at}: {', '.join(outside)} {'is' if len(outside) == 1 else 'are'} not in "
                              f"[internet] agents: only an agent with internet access may use an outside MCP server")
         tools = e.get("tools") or []
-        if not isinstance(tools, list) or not tools or not all(isinstance(t, str) and t for t in tools):
+        if not isinstance(tools, list) or not all(isinstance(t, str) and t for t in tools) or not (tools or in_force):
             raise ValueError(f"{at}: tools is the list of the tool names allowed, and is never empty: an outside "
                              f"server may have tools that write, so each tool a web agent may use is named")
         extra = {}
@@ -187,7 +194,7 @@ def parse(doc, where: str) -> dict:
 def _only(table, where: str, agents: list, servers: list) -> dict:
     """``[internet.only]``: an agent id -> the internet tools it is given, by the names a step's ``internet`` list uses
     (``search``, ``fetch``, ``mcp:<server id>``). An agent listed here has only those, in a chat and in a step; one that
-    is not has all that its pack gives it. For an agent that reads one outside source (a pull request) and must not
+    is not has all that its pack gives it. For an agent that reads one outside source (text someone outside wrote) and must not
     carry what it read into a search or an address."""
     if table is None:
         return {}
@@ -212,6 +219,24 @@ def _only(table, where: str, agents: list, servers: list) -> dict:
                 raise ValueError(f"{at}: {n} is not an approved outside server that lists {aid}")
         out[aid] = sorted(set(names))
     return out
+
+
+def no_tools(table) -> list[str]:
+    """The outside servers of an ``[internet]`` table that name no tool: each gives a web agent none (an old pack
+    allowed the empty list as "every tool"; now each tool is named, so it fails closed). In words, for the owners."""
+    return [f"outside server {m.get('id')}: no tools are named, so it gives none. Name the tools it may use in "
+            f"[[internet.mcp]] tools and upgrade the pack"
+            for m in (table or {}).get("mcp") or [] if not m.get("tools")]
+
+
+def first_pin(table: dict) -> dict:
+    """What a hub that predates the pin keeps of an on-disk ``[internet]`` that differs from what was put into force
+    (nobody can say what was): its web agents stay web agents, so the isolation holds, and each is given no tool (an
+    ``only`` of none) until a policy owner reviews the files and another upgrades. The search, the domains and the
+    outside servers are not taken from files nobody reviewed."""
+    agents = list(table.get("agents") or [])
+    return ({"agents": agents, "allow_domains": [], "search": {"provider": "none"}, "mcp": [],
+             "only": {a: [] for a in agents}} if agents else {})
 
 
 def only_of(pack, agent_id: str) -> list | None:
@@ -406,7 +431,19 @@ def check_pack(pack) -> None:
     else:
         workflows = _workflows(pack, quick=not outside_of(pack))
     roles = web_roles_of(pack)
-    problems = [f"workflow {wid}: {p}" for wid, wf in workflows.items() for p in work_problems(wf, roles, pack)]
+    types = None   # the record types, read once and only if some workflow has outside work
+    problems = []
+    for wid, wf in workflows.items():
+        if wf.record and has_outside_work(wf, roles, pack):
+            if types is None:
+                try:
+                    types = pack_types(pack)
+                except Exception as exc:  # noqa: BLE001 - a type that does not read is named in words, never skipped
+                    raise ValueError(f"{where}: the record types cannot be read to check where an agent that reads "
+                                     f"outside words moves a record: {exc}") from None
+            problems += [f"workflow {wid}: {p}" for p in work_problems(wf, roles, pack, record_states(wf, types))]
+        else:
+            problems += [f"workflow {wid}: {p}" for p in work_problems(wf, roles, pack)]
     if problems:
         raise ValueError(f"{where}: " + "; ".join(problems[:6]) + (f" (and {len(problems) - 6} more)"
                                                                     if len(problems) > 6 else ""))
@@ -456,6 +493,36 @@ def outside_kind(s, web_roles, outside) -> str | None:
     return None
 
 
+def has_outside_work(wf, web_roles, pack) -> bool:
+    return any(outside_kind(s, web_roles, outside_of(pack)) for s in wf.steps)
+
+
+def record_states(wf, types) -> frozenset:
+    """The values of the state field of the workflow's record type and of every type under it (a record of a family may
+    be any of them), as ``Engine._move_record`` reads them (``rt.states()``); none when the workflow names no type or
+    the type has no lifecycle. ``types``: the record types by id (``Hub.record_types()``, or :func:`pack_types`)."""
+    if not wf.record:
+        return frozenset()
+    return frozenset(s for rt in types.values() if rt.id == wf.record or rt.is_a(wf.record) for s in rt.states())
+
+
+def pack_types(pack) -> dict:
+    """The record types of a pack and its modules, read together without a hub (``schema.parse_all``)."""
+    from . import schema
+    return schema.parse_all({tid: src for p in pack.all_parts() for tid, src in p.type_sources.items()})
+
+
+def states_for(hub, wf, web_roles) -> frozenset:
+    """:func:`record_states` for a hub, read only when the workflow has outside work (nothing else needs it)."""
+    return record_states(wf, hub.record_types()) if wf.record and has_outside_work(wf, web_roles, hub.pack) \
+        else frozenset()
+
+
+def problems_in(hub, wf, web_roles) -> list[str]:
+    """:func:`work_problems` for a workflow of this hub, with its record type's lifecycle as the hub has it now."""
+    return work_problems(wf, web_roles, hub.pack, states_for(hub, wf, web_roles))
+
+
 _STRUCTURE = {"id", "title", "kind", "role", "after", "needs", "not_by", "at_state", "on_edge", "state", "moves",
               "outcomes", "outcome_labels", "edge_label", "internet", "unread"}
 _CONDITIONS = ("when", "agent_criteria", "where", "until")
@@ -493,7 +560,7 @@ def reads(s, sid: str) -> bool:
     return _holds(json.dumps(d, default=str), sid)
 
 
-def work_problems(wf, web_roles, pack) -> list[str]:
+def work_problems(wf, web_roles, pack, lifecycle=frozenset()) -> list[str]:
     """Why this workflow may not stand while an agent reads outside words in it (the web, or text a stranger wrote),
     in words; none when it may. The rule: an agent's answer to such a step is only that step's output, a draft, and the
     workflow must lead it to a person's own decision before any edge saves, sends, posts or starts anything.
@@ -508,6 +575,9 @@ def work_problems(wf, web_roles, pack) -> list[str]:
     * E leads to a state T all of whose work is for a person only (:func:`person_only`), and each piece of it lists W's
       id in its ``context``, so the person is shown the draft (what a decision's signature covers is what they were
       shown);
+    * E does not move the record: T is not a value of the state field of the workflow's record type (``lifecycle``:
+      :func:`record_states`), which is when ``Engine._move_record`` writes the record as the agent's work is done (the
+      move's ``asks`` copy the agent's answer into it, its stamps name the agent, and it starts other workflows);
     * nothing else reads W's output but T's work, T's edges and what they carry: not another state's work, another
       edge, a ``when``, ``[start]``, or ``on_cancel`` (the cancel renders the live run, so it is a path).
 
@@ -579,6 +649,11 @@ def work_problems(wf, web_roles, pack) -> list[str]:
                             f"the agent wrote goes to a person and nowhere else")
             continue
         e = outs[0]
+        if e["to"] in lifecycle:
+            problems.append(f"{at}: {w.title} is done by an agent that reads outside words, and finishing it would move "
+                            f"the record {f'from {w.at_state} ' if w.at_state in lifecycle else ''}to {e['to']}. Its "
+                            f"draft must reach a person before the record changes: put the person's decision in a state "
+                            f"that is not one of the record's own states ({', '.join(sorted(lifecycle))})")
         do = [a for a in e["do"] if isinstance(a, dict)]
         t_work = work_in.get(e["to"], [])
         t_people = bool(t_work) and all(person_only(x) for x in t_work)
@@ -601,7 +676,7 @@ def work_problems(wf, web_roles, pack) -> list[str]:
             for e2 in edges_from.get(e["to"], []):
                 readers |= {x.id for x in by_edge.get(e2["id"], [])}
         elif marks and state_of.get(e["to"], {}).get("automated") and t_work:
-            pass   # the bookkeeping that follows an unread send reads what that made, never W
+            pass   # the record-keeping that follows an unread send reads what that made, never W
         else:
             problems.append(f"{at}: the edge {e['id']} leads to {e['to']}, where not everything is for a person only "
                             f"(persons_only = true, or a decision with signer = \"person\", or a task assigned to one "
@@ -741,21 +816,22 @@ def unread_declared(pack) -> list[str]:
 
 
 # ------------------------------------------------------------------------------------------------ taking the work
-_CHECKED: dict = {}   # (workflow source digest, roles, outside, unread, servers) -> its problems: the check is pure
+_CHECKED: dict = {}   # (workflow source digest, roles, outside, unread, servers, record states) -> its problems: the check is pure
 
 
 def checked(hub, wf, web_roles=None) -> list[str]:
     pack = getattr(hub, "pack", None)
     roles = frozenset(web_roles if web_roles is not None else hub.web_roles())
+    states = states_for(hub, wf, roles)   # a type's lifecycle changes by a reviewed version: it is part of the key
     key = (hashlib.sha256((wf.source or f"{wf.id}\n{wf.steps!r}\n"
                           + json.dumps(wf.shape, sort_keys=True, default=str)).encode()).hexdigest(), roles, tuple(sorted(outside_of(pack))),
            json.dumps(unread_of(pack), sort_keys=True, default=str),
-           tuple(m["id"] for m in (getattr(pack, "internet", None) or {}).get("mcp", [])))
+           tuple(m["id"] for m in (getattr(pack, "internet", None) or {}).get("mcp", [])), tuple(sorted(states)))
     got = _CHECKED.get(key)
     if got is None:
         if len(_CHECKED) > 500:
             _CHECKED.clear()
-        got = _CHECKED[key] = work_problems(wf, roles, pack)
+        got = _CHECKED[key] = work_problems(wf, roles, pack, states)
     return got
 
 
@@ -899,7 +975,7 @@ def chat_tools(hub, agent: dict) -> list[dict]:
             continue
         for t in _outside_tools(srv):
             tool = str(t.get("name") or "")
-            if not tool or (srv["tools"] and tool not in srv["tools"]):
+            if not tool or tool not in (srv.get("tools") or ()):  # a server that names no tool gives none
                 continue
             name = f"mcp_{slug(srv['id'])}_{slug(tool)}"[:64]
             if name in names:
@@ -993,6 +1069,9 @@ def run(hub, agent: dict, person: dict, cid: str, spec: dict, args: dict, cause)
             source = str(got.get("url") or args["url"])
         else:
             server = next(s for s in cfg.get("mcp") or [] if s["id"] == spec["server"])
+            if spec["tool"] not in (server.get("tools") or ()):  # never "every tool" (the client's own empty list)
+                return refused(hub, agent, person, cid, spec["name"], args, cause,
+                               f"{server['title']} names no such tool for this practice")
             got = client.call_tool(server, spec["tool"], dict(args))
             text, source = str(got.get("text") or ""), f"{server['title']}, an outside tool"
             if got.get("is_error"):

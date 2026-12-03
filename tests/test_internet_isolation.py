@@ -12,6 +12,7 @@ when its roles and profile are forced to say it may write (the guard is at the b
 
 import json
 import re
+import shutil
 import sys
 import types
 from pathlib import Path
@@ -23,7 +24,7 @@ from conftest import M, snapshot_hub
 from nova import mcp, web_access
 from nova import pack as packmod
 from nova.chat import Offer, chat_of
-from nova.hub import Denied, Invalid, NotFound, member_ref
+from nova.hub import Denied, Hub, Invalid, NotFound, member_ref
 from nova.mentions import mentions_of
 from nova.models import ModelGateway
 from nova.web.server import App
@@ -361,7 +362,7 @@ def test_a_web_agent_is_refused_at_every_mutation_path_even_when_forced_to_hold_
         "answer a notice": lambda: h.engine.acknowledge(R, notice["id"]),
         "send through the outbox": lambda: h.outbox_pending(R),
         "mention someone": lambda: mentions_of(h).mention(R, ref, "@daniel a word"),
-        "chat to someone else": lambda: chat_of(h).start(R, "projects-assistant"),
+        "chat to someone else": lambda: chat_of(h).start(R, "config-assistant"),
         "give itself a role": lambda: h.set_roles(R, RESEARCHER, ["projects-researcher"]),
         "write the track": lambda: h.track.append(R, "record.created", ref),
         "write a notice": lambda: h.track.append(R, "notice.sent", f"member:{RESEARCHER}"),
@@ -420,7 +421,7 @@ def test_a_web_agent_s_token_reads_over_http_and_writes_nothing(team):
             ("POST", f"/api/items/{task['id']}/complete", {"output": {}}),
             ("POST", "/api/outbox/1/claim", {}),
             ("POST", "/api/events", {"event": "x"}),
-            ("POST", "/api/chats", {"agent": "projects-assistant"}),
+            ("POST", "/api/chats", {"agent": "config-assistant"}),
             ("POST", "/api/members", {"id": "x", "name": "X"}),
             ("POST", f"/api/members/{RESEARCHER}/roles", {"roles": ["director"]})):
         st, got = call(method, path, body)
@@ -515,8 +516,8 @@ def test_a_web_agent_is_given_the_reads_and_the_web_and_the_approved_outside_too
     got = tool_names(h, RESEARCHER)
     assert got == READS | {"web_search", "web_fetch", "mcp_docs_lookup"}  # delete-all is not on the tools allow-list
     assert not got & {"create", "update", "move", "start"}
-    web_mcp(h, monkeypatch, tools=())  # no allow-list: every tool the server lists
-    assert tool_names(h, RESEARCHER) >= {"mcp_docs_lookup", "mcp_docs_delete_all"}
+    web_mcp(h, monkeypatch, tools=())  # a server in force that names no tool (an older pack's) gives none, never every
+    assert tool_names(h, RESEARCHER) == READS | {"web_search", "web_fetch"}
     # the search tool is there only when the pack says where its search is
     monkeypatch.setattr(h.pack, "internet", {**h.pack.internet, "search": {"provider": "none"}})
     assert "web_search" not in tool_names(h, RESEARCHER) and "web_fetch" in tool_names(h, RESEARCHER)
@@ -526,7 +527,7 @@ def test_an_agent_that_is_not_a_web_agent_is_never_given_an_internet_tool(team, 
     h = team
     web_mcp(h, monkeypatch)
     arm(h, "projects-agent")
-    for mid in ("projects-agent", "projects-assistant"):
+    for mid in ("projects-agent", "config-assistant"):
         got = tool_names(h, mid)
         assert not {n for n in got if n.startswith(("web_", "mcp_"))}, mid
     assert {"create", "update", "move"} <= tool_names(h, "projects-agent")  # it keeps what it had
@@ -738,3 +739,155 @@ def test_search_results_are_kept_to_the_allowed_domains_and_a_client_failure_is_
         sys.modules["nova.internet"].InternetError("the connection was refused"))
     out = chat.call(p, a, Offer(h, p, a), c["id"], {"name": "web_fetch", "args": {"url": "https://python.org/"}}, None)
     assert out["error"] and "the connection was refused" in out["body"]
+
+
+# ------------------------------------------------------------------------------------------------ pinned, under review
+def _installed(tmp_path, monkeypatch):
+    """OpenTeams installed from a copy of its files (the state, and the copy's pack.toml)."""
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
+    monkeypatch.delenv(web_access.ENV, raising=False)
+    copy = tmp_path / "packs" / "openteams"
+    shutil.copytree(ROOT / "overlays" / "openteams", copy, ignore=shutil.ignore_patterns("__pycache__"))
+    state = tmp_path / "state"
+    Hub(state, pack=str(copy)).install(str(copy))
+    return state, copy / "pack.toml"
+
+
+DOCS = ('\n[[internet.mcp]]\nid = "docs"\ntransport = "http"\nurl = "https://example.org/mcp"\n'
+        'agents = ["projects-researcher"]\ntools = ["lookup"]\n')
+
+
+def _loosened(toml):
+    """The files as someone with file access would loosen them: the reviewer's tool limit removed, an outside server
+    added for the researcher, and another agent made a web agent."""
+    text = toml.read_text()
+    out = text.replace('pr-reviewer = ["mcp:github"]\n', "").replace(
+        'agents = ["projects-researcher", "pr-reviewer"]', 'agents = ["projects-researcher", "pr-reviewer", "config-assistant"]')
+    assert out.count("config-assistant") == text.count("config-assistant") + 1 and "mcp:github" not in out.split(
+        "[internet.only]")[1].split("[[internet.mcp]]")[0]
+    return out + DOCS
+
+
+def test_internet_is_pinned_so_an_edit_of_the_files_changes_nothing_in_force_until_it_is_reviewed(tmp_path, monkeypatch):
+    """Rule: ``[internet]`` is pinned with the pack's other settings. Removing an ``[internet.only]`` line, adding an
+    outside server or a web agent in the files changes nothing in force after a restart; the hub says the setting
+    changed (``practice.refused``), and a policy owner's review and another's upgrade put it in force."""
+    state, toml = _installed(tmp_path, monkeypatch)
+    hub = Hub(state)
+    in_force = json.loads(json.dumps(hub.pack.internet))
+    assert hub.pack_problem is None and in_force["only"] == {"pr-reviewer": ["mcp:github"]}
+    assert hub.db.get_setting("pack_config")["internet"] == in_force and "internet" in Hub.PACK_CONFIG
+    assert json.dumps(in_force).count("GITHUB_READ_TOKEN") == 1 and "ghp_" not in json.dumps(in_force)  # a NAME only
+
+    toml.write_text(_loosened(toml))
+    again = Hub(state)
+    assert again.pack.internet == in_force  # nothing of it is in force
+    assert web_access.only_of(again.pack, "pr-reviewer") == ["mcp:github"]
+    assert [m["id"] for m in again.pack.internet["mcp"]] == ["github"]
+    assert not again.is_web_agent(M(again, "config-assistant")) and again.web_roles() == hub.web_roles()
+    assert "changed on disk" in again.pack_problem and "(internet)" in again.pack_problem
+    (refused,) = [e for e in again.db.events.find({"action": "practice.refused"}) if "(internet)" in e["data"]["problem"]]
+    assert "is not used until a policy owner reviews it" in refused["data"]["problem"]
+    disk = packmod.load(str(toml.parent), run_code=False, run_modules=False).internet
+    assert disk["mcp"][1]["id"] == "docs" and "only" not in disk and disk != in_force  # what the files now say
+    assert Hub(state).pack.internet == in_force  # and the same on the next start
+
+    owners = [m["id"] for m in again.members("person") if again.is_policy_owner(m)]
+    again.review_pack(M(again, owners[0]))
+    again.upgrade_pack(M(again, owners[1]))
+    (up,) = [e for e in again.db.events.find({"action": "practice.upgraded"}, sort="seq")][-1:]
+    assert "internet" in up["data"]["changed"]
+    assert again.pack.internet == disk  # in force in this process at once
+    after = Hub(state)
+    assert after.pack_problem is None and after.pack.internet == disk == after.db.get_setting("pack_config")["internet"]
+    assert after.is_web_agent(M(after, "config-assistant")) and web_access.only_of(after.pack, "pr-reviewer") is None
+    assert [m["id"] for m in after.pack.internet["mcp"]] == ["github", "docs"]
+
+
+def test_a_hub_made_before_the_pin_keeps_what_the_files_it_runs_say_and_never_takes_an_unreviewed_change(tmp_path,
+                                                                                                         monkeypatch):
+    """A hub made before ``[internet]`` was pinned has no ``internet`` in its pinned settings. At its first open, files that
+    are the ones put into force are pinned as they are (it was running exactly them). Files that differ from those put
+    into force are not taken: its web agents stay web agents with no tool, nothing of the search, the domains and the
+    servers is pinned, and what the files say waits for review and upgrade."""
+    state, toml = _installed(tmp_path, monkeypatch)
+    hub = Hub(state)
+    in_force = json.loads(json.dumps(hub.pack.internet))
+
+    def before_the_pin():
+        cfg = dict(hub.db.get_setting("pack_config"))
+        cfg.pop("internet")
+        hub.db.set_setting("pack_config", cfg)
+    before_the_pin()
+    first = Hub(state)  # the files are those put into force
+    assert first.pack_problem is None and first.pack.internet == in_force
+    assert first.db.get_setting("pack_config")["internet"] == in_force
+
+    before_the_pin()
+    toml.write_text(_loosened(toml))
+    held = Hub(state)  # the files are not
+    assert "(internet)" in held.pack_problem and "another upgrades to it" in held.pack_problem
+    cfg = held.db.get_setting("pack_config")["internet"]
+    assert cfg == held.pack.internet and cfg["mcp"] == [] and cfg["allow_domains"] == [] and cfg["search"] == {"provider": "none"}
+    assert cfg["agents"] == ["config-assistant", "pr-reviewer", "projects-researcher"]  # still isolated: web agents
+    assert all(held.is_web_agent(M(held, a)) for a in cfg["agents"])
+    monkeypatch.setenv(web_access.ENV, "1")
+    assert all(web_access.chat_tools(held, M(held, a)) == [] for a in cfg["agents"])  # and given nothing to read with
+    assert Hub(state).pack.internet == cfg  # the same on the next start, until a reviewed upgrade
+    owners = [m["id"] for m in held.members("person") if held.is_policy_owner(m)]
+    held.review_pack(M(held, owners[0]))
+    held.upgrade_pack(M(held, owners[1]))
+    assert Hub(state).pack.internet == packmod.load(str(toml.parent), run_code=False, run_modules=False).internet
+
+
+def _with_empty_tools(toml):
+    text = toml.read_text()
+    out = text.replace('tools = [\n  "get_pull_request",\n  "get_pull_request_files",\n  "get_pull_request_diff",\n'
+                       '  "get_pull_request_reviews",\n  "get_pull_request_status",\n]', "tools = []")
+    assert out != text
+    return out
+
+
+def test_an_old_pack_whose_server_names_no_tool_opens_gives_none_and_says_so_but_is_refused_at_review(
+        tmp_path, monkeypatch):
+    """Rule: an ``[[internet.mcp]]`` with an empty or missing ``tools`` is refused when a pack is reviewed, installed,
+    upgraded or checked. A hub that already has such a table in force (written for an earlier core) opens; that server
+    gives no tool (never every tool), and the hub says so where a pack's problems are said."""
+    state, toml = _installed(tmp_path, monkeypatch)
+    hub = Hub(state)
+    owners = [m["id"] for m in hub.members("person") if hub.is_policy_owner(m)]
+    # the files of an old hub: pinned with the empty list, as the files said when they were put into force
+    cfg = dict(hub.db.get_setting("pack_config"))
+    cfg["internet"] = {**cfg["internet"], "mcp": [{**cfg["internet"]["mcp"][0], "tools": []}]}
+    hub.db.set_setting("pack_config", cfg)
+    opened = Hub(state)  # the open does not raise, and it is no problem: the pack is in force and runs
+    assert opened.pack.internet["mcp"][0]["tools"] == [] and opened.pack_problem is None
+    (warning,) = opened.pack_warnings
+    assert "outside server github: no tools are named, so it gives none" in warning
+    assert "Name the tools it may use in [[internet.mcp]] tools and upgrade the pack" in warning
+    (said,) = opened.db.events.find({"action": "practice.warned"})
+    assert said["data"]["warnings"] == [warning] and not list(opened.db.events.find({"action": "practice.refused"}))
+    assert len(list(Hub(state).db.events.find({"action": "practice.warned"}))) == 1  # said once
+    # (the portal closes while pack_problem is set: it is None, so a practice with a portal stays open)
+
+    toml.write_text(_with_empty_tools(toml))
+    # review and upgrade read the files as a new pack: refused, in words
+    for step in (opened.review_pack, opened.upgrade_pack):
+        with pytest.raises(ValueError, match="tools is the list of the tool names allowed, and is never empty"):
+            step(M(opened, owners[0]))
+    with pytest.raises(ValueError, match="never empty"):
+        packmod.load(str(toml.parent), run_code=False, run_modules=False)
+    with pytest.raises(ValueError, match="never empty"):
+        web_access.parse({"agents": ["bot"], "mcp": [{"id": "d", "transport": "http", "url": "http://x/y",
+                                                      "agents": ["bot"]}]}, "x")
+    assert Hub(state).pack_warnings == [warning]  # files with the empty list on disk: still opens
+    # the fallback load, with the pack's code not run, does not raise either (a strict load does)
+    assert packmod.load(str(toml.parent), run_code=False, run_modules=False, in_force=True).internet["mcp"][0]["tools"] == []
+    monkeypatch.setenv(web_access.ENV, "1")
+    web_access.forget_tools()
+    monkeypatch.setattr(web_access, "_outside_tools", lambda srv: [{"name": "get_pull_request"}, {"name": "delete"}])
+    assert web_access.chat_tools(opened, M(opened, "pr-reviewer")) == []  # none, not every tool the server lists
+    spec = {"name": "mcp_github_delete", "kind": "mcp", "server": "github", "tool": "delete"}
+    called = web_access.run(opened, M(opened, "pr-reviewer"), {"id": "ann"}, "c1", spec, {}, None)
+    assert called["error"] and "names no such tool" in called["body"]
+    assert len(web_access.no_tools({"mcp": [{"id": "a", "tools": ["x"]}, {"id": "b", "tools": []}, {"id": "c"}]})) == 2

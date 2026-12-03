@@ -328,6 +328,17 @@ def snapshot_onto(h, key: str, build, modules=()):
     return copy.deepcopy(got[1])
 
 
+def openteams_demo(monkeypatch):
+    """OpenTeams as its demo leaves it, under the one snapshot key ``pm:openteams``: every file that wants it calls
+    this, so whichever runs first on a worker builds the same demo (no internet switch in the environment, no tool
+    list kept from an earlier test)."""
+    from nova import web_access
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
+    monkeypatch.delenv(web_access.ENV, raising=False)
+    web_access.forget_tools()
+    return snapshot_hub("pm:openteams", "openteams", lambda h: h.install("openteams", demo=True))
+
+
 def _demo(h):
     h.install("general-practice", demo=True)
 

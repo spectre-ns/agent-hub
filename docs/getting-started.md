@@ -242,6 +242,14 @@ docker compose -f deploy/docker-compose.yml run --rm hub init --pack general-pra
 docker compose -f deploy/docker-compose.yml up hub
 ```
 
+`deploy/env.example` also names, commented, what internet access and the github module need: `NOVA_ALLOW_INTERNET` and the
+token variables `GITHUB_READ_TOKEN`, `GITHUB_WRITE_TOKEN` and `GITHUB_REVIEW_TOKEN`. Set them for every process that ticks the
+clock or runs agents (`nova serve`, `nova tick` from cron, `nova agents run`), not only the web server; the compose file's
+`hub` and `agents` services both read `deploy/.env`.
+
+To change what is installed once the practice is running (a newer pack or module, a module or agent a pack now names), see
+"Change what is already installed" in [Customizing Nova](customizing.md): a pack upgrade adds no member and installs no module.
+
 The first member admin issues their own one-time setup code from the command line, and sets a passphrase with it at
 `/setup`. After that, they issue codes for everyone else from the Team page:
 

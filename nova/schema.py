@@ -696,6 +696,20 @@ def mid_sentence(label: str) -> str:
                     for w in str(label).split())
 
 
+def a_an(words: str) -> str:
+    """The words with "a" or "an" before them, by how they are said: an appointment, a unit, an SOP."""
+    w = words.strip()
+    first = w.split(" ", 1)[0] if w else ""
+    if len(first) > 1 and first.isupper():  # an acronym is said letter by letter
+        return ("an " if first[0] in "AEFHILMNORSX" else "a ") + w
+    low = w.lower()
+    if low.startswith(("uni", "use", "usu", "uti", "eu", "one", "once")):
+        return "a " + w
+    if low.startswith(("hour", "honest", "honour", "heir")):
+        return "an " + w
+    return ("an " if low[:1] in "aeiou" else "a ") + w
+
+
 def with_article(noun: str) -> str:
     """``noun`` with its article: "a design project", "an internal audit"."""
     return f"{'an' if noun[:1].lower() in 'aeiou' else 'a'} {noun}"

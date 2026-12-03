@@ -40,8 +40,8 @@ The loader reads the base, then puts the overlay on top (`_overlaid` in `nova/pa
   `[practice.outbox.fax]` replaces the base's whole `outbox`, not just its fax.
 - **Every other top-level key replaces the base's whole.** This is the trap. A single `[grants.partner]` drops every
   other role's grants; a single `[portal.wording]` drops the rest of `[portal]`; one `[[roles]]` means you write every
-  role. The same holds for `modules`, `members`, `data_classes`, `subjects`, `calendar`, `events`, `record_labels` and
-  `models`. To change part of one, copy the base's whole key into the overlay and edit the copy.
+  role. The same holds for `modules`, `members`, `data_classes`, `subjects`, `calendar`, `events`, `record_labels`,
+  `models` and `internet` (`[internet]`, with its `[internet.only]` and `[[internet.mcp]]`). To change part of one, copy the base's whole key into the overlay and edit the copy.
 - **A definition replaces the base's by its id, as a whole file.** `workflows/<id>.toml`, `skills/`, `blocks/`,
   `types/`, `views/` and `extends/` files whose id matches the base's are used in its place, not merged with it; a new
   id is added. Copy the base's file and change it, rather than writing only the lines that differ.
@@ -97,7 +97,12 @@ grep -H '^requires' modules/*/module.toml     # qms: dms; wiki-sop: dms, wiki; p
 ```
 
 On a Nova install already running from the overlay, adding a module to the list does not install it. Nova reports it as
-named but never installed until one policy owner runs `module review` and another runs `module install`.
+named but never installed until one policy owner runs `module review` and another runs `module install`. A pack upgrade
+installs no module and adds no member (docs/customizing.md §8 has the steps for a running install). A module's own
+settings sit under `[practice.<module>]`, and an upgrade replaces the whole `[practice]` table, so taking one out stops it
+being read. The github module's `[practice.github]` names the environment variables that hold its tokens (`read_env`,
+`write_env`, `review_env`), never a token; set `stand_in = true` only in a demo (no call is made to GitHub). Those
+variables, and `NOVA_ALLOW_INTERNET`, must be set for every process that ticks or runs agents (`deploy/env.example`).
 
 ## 5. Its own people
 
@@ -127,6 +132,13 @@ Writing `[[members]]` replaces the base's whole list, so the overlay writes ever
   Keep those ids (a member's `name` and `title` can be your own), or set the overlay up without `--demo`.
 
 Agents and profiles change afterwards only through reviewed records, never by editing files on a running Nova install.
+
+**An agent that reads the web or text strangers wrote** is named in the overlay's `[internet] agents` (member ids), and the
+server must allow it too (`NOVA_ALLOW_INTERNET=1`). `[internet.only]` gives one agent only the tools it names
+(`pr-reviewer = ["mcp:github"]`: no search or fetch beside a private repository); an `[[internet.mcp]]` server always lists
+its `tools` by name (an empty list is refused). Such an agent holds only roles that read, and writes nothing in Nova:
+read `overlays/openteams/pack.toml` and docs/customizing.md, "Internet access". A skill that says how an agent talks in a
+chat says `chat = true`.
 
 ## 6. Its own definitions
 

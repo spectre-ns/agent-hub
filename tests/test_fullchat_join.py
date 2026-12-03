@@ -265,7 +265,13 @@ def test_a_type_source_with_a_private_record_gives_the_asker_only_the_records_th
     assert {x["ref"] for x in finds(h, aid, "priya", q)} == {private, open_story}   # on the project: both
     hits = finds(h, aid, CHLOE, q)
     assert [x["ref"] for x in hits] == [open_story] and "marmalade" not in json.dumps(hits)
-    assert sources.search(h, h.member(CHLOE), aid, q)["documents"] + 1 == sources.search(h, h.member("priya"), aid, q)["documents"]
+    # the stories Priya reads and Chloe does not (the private project's, as many as the demo has): counted, not a literal
+    walled = [r for r in h.records.search("Story", limit=None)
+              if h.kept_from(h.member(CHLOE), f"Story/{r['id']}", reaching=True)
+              and not h.kept_from(h.member("priya"), f"Story/{r['id']}", reaching=True)]
+    assert private in [f"Story/{r['id']}" for r in walled]
+    assert sources.search(h, h.member(CHLOE), aid, q)["documents"] + len(walled) \
+        == sources.search(h, h.member("priya"), aid, q)["documents"]
     assert sources.read(h, h.member(CHLOE), aid, f"{private}#description", 0) is None
     given, parts, panel, thread = _what_the_asker_is_shown(h, aid, CHLOE, q, "Friday evening.")
     assert "tangerine" in given and "marmalade" not in given
