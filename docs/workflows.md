@@ -743,13 +743,36 @@ leads to `to`. The edge's automations run, the move's own checks and requirement
 person's is: the work's fields, a pick, and any guard on the work's answer, which is **run on the workflow's answer** (its
 refusal fails the calling step, in its words; a guard whose code is not running leaves the work not taken). What it skips is
 who may do the work (eligibility, `persons_only`, `not_by`, skills), because the workflow is doing it. The work is taken by
-the calling run's automation actor, and the track and the record's History name the workflow that did it.
+the calling run's automation actor, and the track and the record's History name the workflow that did it. Whoever held the
+work (the item's claimer, else its assignee) is kept on the step's history as `holder`, beside `by` (the workflow), and a
+later step's `not_by` counts them as having done it: an automated finish does not let them past a separation of duties.
+Every check and every pick is made before anything goes on the track, so a refusal leaves nothing behind, and the events of
+the move are caused by the calling run's step, so the chain reads from the calling run to the move.
+
+**Which record.** `ref` must be the record the run is about, a record that one of that record's reference fields names (a pull
+request's `stories`), or one above it by its type's own tree field, at any level (the epics above an issue). Anything else is
+refused and fails the calling step: "this workflow may move only the record it is about, a record that one of its fields
+names, or one above it". The words are the same whether the record is there or not, so a refusal tells nothing of what exists.
 
 What it never takes: a decision a person signs, a move made by a signature, a record already at `to` or in a final state, and
 work that decides on what an agent wrote from outside words (`web_access.decides_on_draft`: a person does that). None of
-these is an error: the output says `advanced: false` and why ("decides on what an agent wrote from outside words: a person
-does it"). A workflow never advances its own run. A move the record's type refuses, or an answer that does not pass, fails
-the calling step, in words, and changes nothing.
+these is an error: the output says `advanced: false`, `why` in words and a `code`. **Test the code, never the words.** The
+output is `{advanced, why, code}`, and `code` is `None` when it advanced, else:
+
+| `code` | the record is left as it was because |
+|---|---|
+| `no-work` | it has no open work (its own workflow has nothing waiting on a person) |
+| `already` | it is in the state asked for |
+| `final` | it is in a final state, which nothing leaves |
+| `decision` | the open work is a decision a person signs |
+| `draft-decision` | the open work decides on what an agent wrote from outside words: a person does it |
+| `no-edge` | no edge from the open work leads to the state named |
+| `ambiguous` | more than one edge from the open work leads there |
+| `signed` | the move is one a person makes with a signature |
+| `not-running` | the code that checks the answer, or a provider its view reads, is not running |
+
+A workflow never advances its own run. A move the record's type refuses, or an answer that does not pass, fails the calling
+step, in words, and changes nothing.
 
 #### message.send to someone outside the practice
 

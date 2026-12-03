@@ -39,6 +39,7 @@ from .visibility import kept_by_reach
 from . import workflows as wfmod
 from .states import ARRIVE, FAILED
 from .db import utcnow
+from .store import DuplicateKey
 from .backends import backend_for, _timeout as engine_timeout
 from .fields import FieldError, coerce, json_schema
 from .pack import taken
@@ -340,23 +341,67 @@ def act_record_child(engine, run, step, params, actor):
     return engine.make_child_record(run, params, actor, step)
 
 
+def _advance_reaches(engine, run, ref: str) -> bool:
+    """Whether ``record.advance`` may name ``ref`` from this run: the run's own record, a record one of its reference
+    fields names, or one above it by its type's own tree field, at any level. Read as the automation (which reaches
+    every record): it answers from the run's record alone, so it says nothing of whether an unrelated record exists."""
+    hub = engine.hub
+    mine = str(run.get("record") or "")
+    if "/" not in mine:
+        return False
+    if ref == mine:
+        return True
+    rec = hub.records.read(*mine.split("/", 1))
+    rt = hub.record_type(mine.split("/", 1)[0]) if rec else None
+    if rec is None or rt is None:
+        return False
+    rt = hub.type_for(rt, rec)
+    if ref in {to for _, to in schema.links(rt, rec)}:
+        return True
+    seen = {mine}
+    while rec is not None and rt is not None and len(seen) <= 50:  # the way up, by the tree field of each record's type
+        up = hub.parent_of(rt, rec)
+        if not up or up in seen:
+            return False
+        if up == ref:
+            return True
+        seen.add(up)
+        rec = hub.records.read(*up.split("/", 1))
+        rt = hub.record_type(up.split("/", 1)[0]) if rec else None
+    return False
+
+
 def act_record_advance(engine, run, step, params, actor):
     """record.advance: finish the open work of another record's own workflow by the edge that leads to ``to``, as
     that workflow's person would, with the edge's automations and checks, by this workflow (a record's status is its
     own workflow's to write, so another workflow cannot ``record.update`` it). Params: ``ref`` (``Type/id``), ``to``
     (a state of the record's workflow), ``answer`` (a table of field = value for the open work), ``assign`` (who does
-    the work this move sets going, ``{"<workflow>/<step>": "<member>"}`` as a person's pick). Returns ``{"advanced":
-    bool, "why": str}``; no open work, a record already there, a signed decision, a signed move or no such edge is
-    ``advanced`` false and not an error. A move the record's type refuses, or an answer that does not pass, raises:
-    the calling step fails, in words. Checks about who completes (eligibility, ``persons_only``, ``not_by``, skills)
-    are skipped: the workflow is doing it. A guard on the work's answer (its skill's or block's ``GUARDS``) is run on
-    the workflow's answer, as a person's is, with ``by = {"id": <this run's automation actor>, "kind":
+    the work this move sets going, ``{"<workflow>/<step>": "<member>"}`` as a person's pick).
+
+    Which record: ``ref`` is the record this run is about, a record that one of that record's reference fields
+    names, or one above it by its type's own tree field (at any level). Anything else is refused with ``Invalid`` in
+    words that are the same whether the record is there or not (``_advance_reaches``).
+
+    Returns ``{"advanced": bool, "why": str, "code": str | None}``. ``code`` is what a caller tests, never the words:
+    None when it advanced; else ``"no-work"`` (the record has no open work), ``"already"`` (it is in that state),
+    ``"final"`` (it is in a final state), ``"decision"`` (the open work is a decision a person signs),
+    ``"draft-decision"`` (the work decides on what an agent wrote from outside words: a person does it),
+    ``"no-edge"`` (no edge from the work leads to the state), ``"ambiguous"`` (more than one does), ``"signed"`` (the
+    move is a signed one: a person makes it), ``"not-running"`` (the code that checks the answer, or a provider its
+    view reads, is not running). Each is ``advanced`` false and not an error. A move the record's type refuses, or an
+    answer that does not pass, raises: the calling step fails, in words. Checks about who completes (eligibility,
+    ``persons_only``, ``not_by``, skills) are skipped: the workflow is doing it, but whoever held the work (its
+    ``claimed_by``, else its ``assignee``) is kept on the step's history as ``holder``, and ``not_by`` counts
+    them as having done it (``Engine._did``). A guard on the work's answer (its skill's or block's ``GUARDS``) is run
+    on the workflow's answer, as a person's is, with ``by = {"id": <this run's automation actor>, "kind":
     "automation"}`` and the view the answerer is shown (``Engine._step_view``: the step, the data it reads, its
     fields) built for that actor without asking who may take the work; the actor is not limited by reach or data
     class, so the view is whole. Its problems raise ``Invalid``, so the calling step fails in the guard's words.
     A guard whose code is not running, or a provider the view reads that is missing, is ``advanced`` false with
     the reason: the answer is not taken unchecked. The work is taken by this run's automation actor, as its track
-    and History say, whoever held it."""
+    and History say, whoever held it; the advanced item's events are caused by this run's step (else its root
+    event), so the chain reads from the calling run to the move. Everything that can refuse (the answer, the
+    move, the picks) is checked before anything goes on the track."""
     from types import SimpleNamespace
     from .hub import Invalid
     hub = engine.hub
@@ -373,9 +418,12 @@ def act_record_advance(engine, run, step, params, actor):
     if assign is not None and not isinstance(assign, dict):
         raise ValueError("record.advance: assign is a table of \"<workflow>/<step>\" = member")
 
-    def no(why: str) -> dict:
-        return {"advanced": False, "why": why}
+    def no(why: str, code: str) -> dict:
+        return {"advanced": False, "why": why, "code": code}
 
+    if not _advance_reaches(engine, run, ref):  # before anything is read of it: not related and not there read alike
+        raise Invalid(f"this workflow may move only the record it is about, a record that one of its fields names, or "
+                      f"one above it: {ref} is none of these, or is not there")
     rtype, rid = ref.split("/", 1)
     rt = hub.record_type(rtype)
     rec = hub.records.read(rtype, rid)
@@ -383,20 +431,21 @@ def act_record_advance(engine, run, step, params, actor):
         raise ValueError(f"record.advance: there is no {ref}")
     opened = hub.open_step(rt, ref)
     if not opened:
-        return no("no open work")
+        return no("no open work", "no-work")
     wrun, wf, wstep, item = engine.run(opened[0]["id"]), opened[1], opened[2], engine.item(opened[3]["id"])
     if wrun["id"] == run["id"]:
         raise ValueError("record.advance: a run does not finish its own work")
     rt = hub.type_for(rt, rec)
     where = schema.first(rec, rt.lifecycle["path"]) if rt.lifecycle else None
     if where == to:
-        return no(f"already {rt.state_label(to).lower()}")
+        return no(f"already {rt.state_label(to).lower()}", "already")
     if rt.is_final(where):
-        return no(f"it is {rt.state_label(where).lower()}, which is final")
+        return no(f"it is {rt.state_label(where).lower()}, which is final", "final")
     if wstep.kind != "task":
-        return no(f"'{wstep.title}' is a decision, signed by a person: a workflow does not take it")
+        return no(f"'{wstep.title}' is a decision, signed by a person: a workflow does not take it", "decision")
     if web_access.decides_on_draft(wf, wstep, hub.web_roles(), hub.pack):
-        return no(f"'{wstep.title}' decides on what an agent wrote from outside words: a person does it")
+        return no(f"'{wstep.title}' decides on what an agent wrote from outside words: a person does it",
+                  "draft-decision")
     edges = [e for e in (wf.shape or {}).get("edges", []) if wstep.at_state and e["from"] == wstep.at_state]
     live = engine._live_ctx(wrun)
     fit = [e for e in edges if (e["to"] == to or to in (e.get("lands") or []))
@@ -404,14 +453,14 @@ def act_record_advance(engine, run, step, params, actor):
     if len(fit) > 1 and len([e for e in fit if e["to"] == to]) == 1:
         fit = [e for e in fit if e["to"] == to]
     if not fit:
-        return no(f"no edge there: nothing in '{wstep.title}' leads to {rt.state_label(to).lower()}")
+        return no(f"no edge there: nothing in '{wstep.title}' leads to {rt.state_label(to).lower()}", "no-edge")
     if len(fit) > 1:
-        return no(f"more than one edge leads there ({', '.join(e['id'] for e in fit)})")
+        return no(f"more than one edge leads there ({', '.join(e['id'] for e in fit)})", "ambiguous")
     edge = fit[0]
     move = SimpleNamespace(state=edge["to"])  # what ``_signed_move`` and ``_refused_move`` read of a step
     signed = engine._signed_move(wrun, move)
     if signed:
-        return no(f"moving the {signed[0]} to {signed[1]} is signed {signed[2]!r}: a person makes it")
+        return no(f"moving the {signed[0]} to {signed[1]} is signed {signed[2]!r}: a person makes it", "signed")
     fields = engine.fields_for(wstep, wrun)
     unknown = sorted(set(answer) - {f["name"] for f in fields})
     if unknown:
@@ -440,13 +489,13 @@ def act_record_advance(engine, run, step, params, actor):
             why = next((w for w in (hub.code_not_running(k, d) for k, d in owned) if w), None)
             if why:
                 return no(f"'{wstep.title}' cannot be checked now, so it is not taken: the code that checks it is "
-                          f"not running ({why})")
+                          f"not running ({why})", "not-running")
         else:
             from .hub import ProviderMissing
             try:  # what the answerer is shown, built for the automation actor without asking who may take the work
                 view = engine._step_view(actor, item, wrun, wf, wstep)
             except ProviderMissing as exc:
-                return no(f"'{wstep.title}' cannot be checked now, so it is not taken: {exc}")
+                return no(f"'{wstep.title}' cannot be checked now, so it is not taken: {exc}", "not-running")
             problems = guard(values, {**view, "by": {"id": actor["id"], "kind": "automation"}},
                              **taken(guard, hub=hub)) or []
             if problems:
@@ -456,17 +505,23 @@ def act_record_advance(engine, run, step, params, actor):
         if refused:
             raise Invalid(engine.cant(wstep, refused))
     engine._require_links(wrun, wstep)
+    # the picks are built and checked before anything is on the track: one that is refused leaves nothing behind
+    picking = engine._picking(item["id"], str(values.get("outcome") or ""), assign, False, actor)
     held = item.get("claimed_by") if item["status"] == "claimed" else None
-    hub.track.append(actor, "item.claimed", f"item:{item['id']}", run_id=wrun["id"], cause=item["cause"],
+    # who held the work stays on the step's history beside ``by`` (the workflow): ``not_by`` still binds them
+    if held or item.get("assignee"):
+        engine._hist_update(item["id"], wstep.id, holder=held or item.get("assignee"))
+    cause = (run["steps"].get(step.id) or {}).get("cause") or run.get("root_event")  # from the calling run to the move
+    hub.track.append(actor, "item.claimed", f"item:{item['id']}", run_id=wrun["id"], cause=cause or item["cause"],
                      data={"step": item["step_id"], "how": f"taken by {actor['id']}", **({"from": held} if held else {})})
-    cause = (run["steps"].get(step.id) or {}).get("cause")
-    with engine._picking(item["id"], str(values.get("outcome") or ""), assign, False, actor):
+    with picking:
         engine._finish(actor, item, wrun, wstep, values, action="item.completed", cause=cause)
     now = schema.first(hub.records.read(rtype, rid) or {}, rt.lifecycle["path"]) if rt.lifecycle else None
     words = f"finished '{wstep.title}' by {edge['label'].lower()}"
     if now == to:
-        return {"advanced": True, "why": f"{words}: it is {rt.state_label(to).lower()}"}
-    return {"advanced": True, "why": f"{words}: it is {rt.state_label(now).lower()}, not yet {rt.state_label(to).lower()}"}
+        return {"advanced": True, "why": f"{words}: it is {rt.state_label(to).lower()}", "code": None}
+    return {"advanced": True, "code": None,
+            "why": f"{words}: it is {rt.state_label(now).lower()}, not yet {rt.state_label(to).lower()}"}
 
 
 CORE_ACTIONS = {
@@ -2936,12 +2991,14 @@ class Engine:
     def _did(self, run: dict, step_id: str, mid: str) -> bool:
         """Whether this member did that step of the run: by its items' step history (any child too), the run's own
         record of the step's answer, or by approving an agent's answer to it that was held for them (``_approved``):
-        whoever let an agent's high-risk work through answered for it, as if they had done it."""
+        whoever let an agent's high-risk work through answered for it, as if they had done it. Work a workflow finished
+        for a person (``record.advance``: the step's ``by`` is the workflow) keeps who held it as the entry's
+        ``holder``, and that person did it as far as ``not_by`` goes."""
         if self._answered(run["ctx"].get(step_id), mid):
             return True
         for row in self.hub.db.items.find({"run_id": run["id"], "kind": {"$nin": ["notice", "hold"]}},
                                           fields=["history"]):
-            if any(e.get("step") == step_id and e.get("by") == mid for e in row.get("history") or []):
+            if any(e.get("step") == step_id and mid in (e.get("by"), e.get("holder")) for e in row.get("history") or []):
                 return True
         return self._approved(run, step_id, mid) or self._did_before(run, step_id, mid)
 
@@ -2971,7 +3028,8 @@ class Engine:
                 return True
             for row in self.hub.db.items.find({"run_id": run["id"], "kind": {"$nin": ["notice", "hold"]}},
                                               fields=["history"]):
-                if any(e.get("step") == step_id and e.get("by") == mid for e in row.get("history") or []):
+                if any(e.get("step") == step_id and mid in (e.get("by"), e.get("holder"))
+                       for e in row.get("history") or []):
                     return True
 
     @staticmethod
@@ -3075,7 +3133,7 @@ class Engine:
         only holder on duty, each other person holding it is told by name, else the next in line is; when nobody
         else is on duty at all, they are told themselves (by name), and with nobody on duty the notice waits on the
         role. ``escalates`` (an overdue item) keeps one notice row per item and recipient. ``about`` (a record's
-        reference) closes the notice once that record is final (``close_notices_about``)."""
+        reference) closes the notice once that record is final, done or ended (``close_notices_about``)."""
         hub = self.hub
         out: list[str] = []
         late = _besides(besides)
@@ -4621,7 +4679,10 @@ class Engine:
         ref = f"{rt.id}/{rec['id']}"
         kin = (rt.id, *rt.ancestors)
         state = rec.get((rt.lifecycle or {}).get("field") or "")
-        if change == "transitioned" and rt.is_final(state):
+        # nothing is left to do about a record that is final, or whose workflow ends it or completes it: a state its
+        # lifecycle (the type's, with its workflow's states' tones in it) marks "done" or "ended"
+        closing = rt.is_final(state) or ((rt.lifecycle or {}).get("tones") or {}).get(state) in ("done", "ended")
+        if change == "transitioned" and closing:
             self.close_notices_about([f"{t}/{rec['id']}" for t in kin], actor, cause,
                                      f"the {rt.label.lower()} it is about is {rt.state_label(state).lower()}")
         if change in ("updated", "transitioned"):
@@ -4680,7 +4741,8 @@ class Engine:
 
     def close_notices_about(self, refs: list[str], actor: dict, cause: int | None, why: str) -> list[str]:
         """The notices about a record (``about``: its reference, by its own type or one above it) are done once it
-        is final: nothing is left to do about it. Each closing is on the track with why."""
+        is final, or reaches a state its lifecycle marks done or ended (``on_record``): nothing is left to do about it.
+        Each closing is on the track with why."""
         rows = self.hub.db.items.find({"kind": "notice", "status": {"$in": ["open", "claimed"]},
                                        "output.about": {"$in": refs}}, fields=["run_id"])
         for row in rows:
@@ -4764,7 +4826,8 @@ class Engine:
                 since = (now_utc - _parse(last[key])).total_seconds()
                 if 0 <= since < table[tid]["every"]:
                     continue  # (a clock set back is not "not yet": it runs again)
-            hub.db.set_setting("tick_last", {**last, key: clock.stamp(now_utc, self.zone())})
+            if not self._claim_tick(key, last.get(key), clock.stamp(now_utc, self.zone())):
+                continue  # another ticker took it between the read and now: it runs it, this one does not
             ran.append(tid)
             try:
                 table[tid]["run"](hub, now_utc)
@@ -4773,6 +4836,20 @@ class Engine:
             else:
                 self._tick_ok(tid)
         return ran
+
+    def _claim_tick(self, key: str, old: str | None, new: str) -> bool:
+        """Take the right to run one clock work this period: its last-run stamp (``old``, as it was read; None: never
+        run) is set to ``new`` in one atomic update that matches only while it is still ``old``. Whoever gets it
+        runs the work; a second ticker that read the same ``old`` gets False. Two tickers (a served hub and a cron
+        ``nova tick``) never both run it in one period."""
+        coll = self.hub.db["settings"]
+        try:  # the setting exists (an upsert on its id alone never inserts twice)
+            coll.update({"_id": "tick_last"}, {"$setOnInsert": {"value": {}}}, upsert=True)
+        except DuplicateKey:  # another ticker made it first
+            pass
+        field = f"value.{key}"
+        return bool(coll.update({"_id": "tick_last", field: old if old is not None else {"$exists": False}},
+                                {"$set": {field: new}}))
 
     def _tick_failed(self, tid: str, words: str) -> None:
         """A module's clock work raised: on the track once for each different thing it says (``tick.failed``: the id
