@@ -331,6 +331,34 @@ def test_a_policy_owner_installs_modules_from_the_modules_page(hub, server):
     assert code == 303 and "qms" not in hub.installed_modules()
 
 
+def test_the_words_a_module_lets_go_unread_are_shown_to_whoever_reviews_it_on_the_page_and_the_command_line(
+        hub, server, monkeypatch, capsys):
+    """Rule: where owners approve a module, before they sign, they are told what its code lets send an agent's words
+    unread and whose text it takes as strangers': its page, ``module review`` and ``pack review``."""
+    from nova import cli
+    code, page = call(server, "GET", "/modules/github", token(hub, "rana"))
+    import html
+    page = html.unescape(page)
+    assert code == 200 and "sends an agent's words unread, or reads words strangers wrote" in page
+    assert "posts the review agent's findings as a comment" in page and "written by whoever opened it" in page
+    code, page = call(server, "GET", "/modules/dms", token(hub, "rana"))
+    assert code == 200 and "words unread" not in html.unescape(page)  # a module with none says nothing
+    monkeypatch.setattr(cli, "build_hub", lambda args, pack=None: hub)
+    cli.main(["module", "review", "github", "--as", "dr-amara"])
+    said = capsys.readouterr().out
+    assert said.index("posts the review agent's findings") < said.index("reviewed github")
+    assert "unread: github.post-review" in said and "outside: github-pr" in said
+    cli.main(["module", "review", "dms", "--as", "dr-amara"])
+    assert "strangers wrote" not in capsys.readouterr().out
+    # the practice pack on disk: its own code is read the same way before the signature
+    from nova import web_access
+    seen = []
+    monkeypatch.setattr(web_access, "unread_declared", lambda pack: seen.append(pack.id) or ["unread: shop.say (text): says it"])
+    cli.main(["pack", "review", "--as", "rana"])
+    said = capsys.readouterr().out
+    assert seen and "unread: shop.say" in said and said.index("unread: shop.say") < said.index("reviewed the practice pack")
+
+
 def test_connections_are_off_until_a_second_policy_owner_approves_on_the_page(hub, server):
     rana, amara, jo = token(hub, "rana"), token(hub, "dr-amara"), token(hub, "jo")
     page = call(server, "GET", "/settings/connections", rana)[1]

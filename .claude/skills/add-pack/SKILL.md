@@ -20,7 +20,7 @@ often, so read them each time instead of trusting a summary here:
 
 | The ask | Write | Where |
 |---|---|---|
-| One clinic or office on a pack that already ships (its name, people, modules, a few types or workflows of its own) | an **overlay**: the `add-overlay` skill | `packs/<client>/pack.toml` with `base = "<pack>"` |
+| One clinic or office on a pack that already ships (its name, people, modules, a few types or workflows of its own) | an **overlay**: the `add-overlay` skill | `overlays/<client>/pack.toml` with `base = "<pack>"` (normally the client's own repository) |
 | A capability any kind of practice could install (a visitor log, stock, document control) | a **module**, not a pack | `modules/<id>/module.toml` (customizing.md section 5) |
 | A kind of business no shipped pack fits (a law firm, a dental office, a repair shop) | a **pack** | `packs/<kind>/pack.toml`, types, workflows, skills, `pack.py` |
 
@@ -45,7 +45,7 @@ The `add-overlay` skill covers overlays in full: what replaces the base's whole,
 a kind of a base type, and a script that checks one end to end. In short:
 
 ```toml
-# packs/<client>/pack.toml
+# overlays/<client>/pack.toml (or in the client's own repository)
 # <Client name>: the <base> pack with ... (say what this practice is and what it changes). Fictional.
 base = "accounting-office"
 modules = ["crm", "dms"]                 # the modules this practice runs, installed with it
@@ -92,12 +92,22 @@ Copy `tests/packs/accounting` to `packs/<kind>/`, delete its `__pycache__`, and 
    old step form. Put `role`, `skill`, `risk` and `context` on each piece of work. A gate is signed by a person
    (`signer = "person"`), never an agent. A state that holds a gate needs at least two edges out. Every state of a
    type's own workflow must be a value of that type's state field.
-7. **`skills/*.toml`**: list the output fields in the order the model should write them. A model writes the
+7. **`skills/*.toml`**: list the output fields in the order the model should write them. A skill that says how an agent
+   talks with a person in a chat says `chat = true`. A model writes the
    required fields first, and a small model may stop there.
-8. **`pack.py`**, kept small. Its names are listed in docs/packs.md under "pack.py". Write a `STANDINS` entry
+8. **`pack.py`**, kept small. Its names are listed in docs/packs.md under "pack.py" (`ACTIONS`, `PROVIDERS`, `GUARDS`,
+   `CHECKS`, `WRITES`, `STANDINS`, `TICKS` for clock work, `OUTSIDE` and `UNREAD` for outside words, `UPGRADES`, `demo`). Write
+   `OUTSIDE` and `UNREAD` as literal dicts, say in their `words` what goes out, and note that `TICKS`, `OUTSIDE` and `UNREAD` are
+   names Nova reserves (core 1.6). Write a `STANDINS` entry
    for every skill so the demo and the tests run without a model. Put hard rules in `GUARDS`. `demo(hub)` makes the
    demo records. The runtime is the standard library, pymongo and pypdf only. Never `eval` or `exec` model output;
    conditions use `nova/expr.py`.
+
+A pack whose agents read the web or text strangers wrote names them in `[internet] agents`, may limit one to chosen tools
+with `[internet.only]` and approves each outside MCP server in `[[internet.mcp]]` (its `tools` always listed); the server
+must also allow it (`NOVA_ALLOW_INTERNET=1`). Such an agent writes nothing in Nova (docs/customizing.md, "Internet
+access"). A type a person may make from a chat answer says `[keep]`. Settings for a module the pack's practice runs sit
+under `[practice.<module>]`, and the names of the environment variables that hold its tokens, never the tokens.
 
 Seed members, firms, clients and demo records are fictional. Say so in the header comment of `pack.toml`.
 
@@ -182,7 +192,8 @@ NOVA_TEST_MONGO_TMPFS=1 NOVA_TEST_SLOTS=1 scripts/test-parallel.sh   # the whole
 - `docs/getting-started.md`, "Try another practice": a line to install it, if people should try its demo.
 - The `pack.toml` header: what the pack is and how its work is split between agents and people. After the
   first release, raise `version` with each change and add a line saying what changed (as `accounting-office` does).
-  A running Nova install takes a new version through `pack review` and `pack upgrade` by two policy owners.
+  A running Nova install takes a new version through `pack review` and `pack upgrade` by two policy owners. An
+  upgrade replaces the whole `[practice]` table and adds no member and installs no module (docs/customizing.md §8).
 
 ## 7. Finish
 

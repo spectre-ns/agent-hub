@@ -132,7 +132,7 @@ Useful `[practice]` settings:
 | `agent_rules` | sentences said to every agent of the practice in its system prompt, such as "You never give tax advice" (but not to a skill that says `practice_rules = false`: a module's, whose work is in no trade's words) |
 | `[practice.outbox.<channel>]` | how long a queued message may wait before someone is asked to deliver it by hand |
 | `[practice.<module>]` | what a module the practice runs does for it; see the module's own settings, such as qms's below |
-| `[practice.github]` | with the github module: `api`, the NAMES of the environment variables holding its read and write tokens (`read_env`, `write_env`), `poll_seconds`, `[[practice.github.repo]]` (a repository and the project its pull requests belong to) and `[practice.github.logins]` (a GitHub login and the member it is), and for the review agent `review_env`, `review_max_lines`, `review_max_files`, `review_per_hour` and `review = "comment"` on a repository; see [docs/github.md](github.md) |
+| `[practice.github]` | with the github module: `api`, the NAMES of the environment variables holding its read and write tokens (`read_env`, `write_env`), `poll_seconds`, `stand_in` (true only in a demo: no call is made to GitHub, and the poll reads nothing), `[[practice.github.repo]]` (a repository and the project its pull requests belong to) and `[practice.github.logins]` (a GitHub login and the member it is), and for the review agent `review_env`, `review_max_lines`, `review_max_files`, `review_per_hour` and `review = "comment"` on a repository; see [docs/github.md](github.md) |
 | `[practice.crm]` | with the crm module: `services`, the services an enquiry may be about (`{value, label}`; the agent picks one or `other`), and `[[practice.crm.won]]`, what a won enquiry opens, in order: `id`, `type`, `when` (over `record`, the enquiry) and `values` (the new record's fields, with `{{record.<field>}}`, `{{enquiry.who}}`, `{{enquiry.consent}}`, `{{enquiry.services}}`, `{{enquiry.year}}`, `{{enquiry.reference}}`, `{{run.today}}` and an earlier one's `{{<id>.reference}}`). Of rules with the same `id`, the first whose `when` holds is opened; Became points at the first record opened, and each starts its own workflow. With none, Became is picked by hand. The accounting office opens a `Business` or an `Individual` and the service's `Engagement` |
 
 A module's settings sit under its id, so an overlay inherits them with the rest of `[practice]`, and they change by a
@@ -450,7 +450,9 @@ reading them first, only when it is on an action its module lists in `UNREAD` (i
 it sends them to the one place the record names, there is at most one in a workflow, and each parameter it carries is one
 placeholder over the draft. If it fails, it falls to a state for a person only whose work lists the draft in its context, so
 the person who gets it is shown what the agent wrote and can send it by hand. It is listed to the policy owners who approve
-the workflow, and at install and upgrade, in words. The github module's review of a pull request is the one use.
+the workflow, and wherever owners approve a module or the practice pack: the module's page on the web, `nova module review`,
+`nova module plan` and `nova pack review` show them before anyone signs, and install and upgrade say them again. The github
+module's review of a pull request is the one use.
 
 A pack that breaks the rule is refused when it is loaded, saying why: a web agent whose roles write, administer or start a
 workflow, or whose profile has `direct_writes`; work given to it that does not lead its draft to a person; an
@@ -960,9 +962,49 @@ nova module upgrade --as dr-amara dms
 New definitions arrive, and changed ones become proposals for a policy owner to approve. Raise `version` in
 `pack.toml` or `module.toml` when you change one, and say what changed.
 
+**What a pack upgrade puts in force, and what it does not.** It puts in force the reviewed files' settings (the
+`[practice]` table is replaced, so a table the pack no longer has, such as `[practice.github]`, stops being read; what a
+policy owner changed on the practice settings page stays on top), roles, data classes, grants, code and definitions. **It
+adds no member and installs no module** of itself: the only member an upgrade adds is one the pack's own `UPGRADES` code makes
+(project-management's adds the configuration assistant, its profile proposed). A new agent, or a role or skill given to an agent the hub already has, and a
+module the pack or overlay now names, reach a hub that is running only through the steps below, each approved by a second
+policy owner. A hub set up fresh has them already, because `init` does all of it.
+
+To bring a running hub up to an overlay that has gained modules and agents (the `openteams` overlay is the example: it gained
+`wiki-epic`, `wiki-research` and `github`, and the agents `projects-planner` and `pr-reviewer`):
+
+1. `nova pack review --as <owner>`, then `nova pack upgrade --as <another owner>`. Approve what it proposes in the web app, each by
+   a policy owner other than the one who upgraded.
+2. For each module the hub already has that moved on (`nova module plan <id>` says; here `projects` and `wiki`):
+   `nova module review`, then `nova module upgrade` by another owner, and approve everything it proposes (for `projects`, the
+   `Issue` type and the epic view) before going on.
+3. For each module the overlay names that the hub does not have (`nova module list` shows what is installed), builds-on
+   modules first (`wiki-epic`, `wiki-research`, then `github`): `nova module review --as <owner> <id>`, then
+   `nova module install --as <another owner> <id>`. Add `--demo` only on a demo hub. An install is refused while a module it
+   builds on has upgrade changes still waiting, and says which.
+4. For each agent the overlay has and the hub does not, add it, then its roles and its profile (an agent's skills, risk and
+   direct writes are proposed, like any change):
+
+   ```sh
+   nova member add pr-reviewer "Pull request reviewer" --kind agent --sponsor daniel --role pr-reviewer --role github-reviewer --as <member admin>
+   nova member approve-roles pr-reviewer --as <another owner>      # when it says a second owner approves the roles
+   nova member profile pr-reviewer --skill github-review --skill pr-reviewer --max-risk low --as <owner>
+   nova member approve-profile pr-reviewer <version> --as <another owner>   # the version the last command printed
+   ```
+
+   The planner is the same with `projects-planner` for the role and the skill, and `--direct-writes yes` on its profile. An
+   agent the hub has that gained a role and a skill (the researcher: `wiki-researcher` and `wiki-research`) is given them with
+   `nova member roles projects-researcher --role projects-researcher --role wiki-researcher` (every role it holds) and
+   `nova member profile projects-researcher --skill projects-researcher --skill wiki-research` (every skill it takes), each
+   approved the same way. An agent that reads the web must also be named in the pack's `[internet] agents`.
+
+Until step 4 is done, the work these agents do has no agent to take it: it falls to a person or waits.
+
 A module that builds on a version of another names it (`requires = ["inventory>=6"]`). Installing or upgrading it is
 refused until that module is at least that version, and upgrading that module down below what an installed module
-needs is refused too. An upgrade is refused when it would remove a record type that still has records, or a workflow
+needs is refused too. Installing a module is also refused while a module it builds on has changes from its own upgrade
+waiting for approval (it names them: approve them first, then install). What it adds would go on top of the version in force,
+and the waiting proposal could then no longer be approved. An upgrade is refused when it would remove a record type that still has records, or a workflow
 with work under way. Finish the work, then remove the module (its records stay readable) and install it again.
 
 A practice pack whose own types and workflows are written on modules names them the same way, in `[practice]`

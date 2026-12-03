@@ -273,6 +273,10 @@ chat's `create` tool and under their reach. The page stays a draft until a perso
 page" starts from it. So the path reads: research in a chat (kept as a page, or drafted by wiki-research), plan in a chat, the
 planner's page, the epic, its stories, their pull requests (docs/github.md), and the epic closing by itself.
 
+A hub that was set up before the overlay had these agents does not gain them by a pack upgrade, which adds no member and
+installs no module: docs/customizing.md, "Change what is already installed", gives the steps. Approve everything the
+projects 10 upgrade proposes (the `Issue` type and the epic view) before installing `wiki-epic` or `github`.
+
 The `openteams` demo walks that path with no model and no network: a research page and a plan page (drafts), an epic planned
 from the plan whose stories wait for the lead to approve, pull requests in every state on the Community release project
 (COMM; the module's stand-in for GitHub), and an epic one story from closing.

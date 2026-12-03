@@ -3930,7 +3930,8 @@ class RecordPages:
                        f'{e(st["next"])}.</p></div>')
         if plan is None:
             return self.layout(req, f"Module {mid}", "".join(out), crumbs=[("/modules", "Modules")])
-        rows = [("clashes", "Refused: these belong to someone else, so the module cannot change them"),
+        rows = [("unread", "Its code sends an agent's words unread, or reads words strangers wrote"),
+                ("clashes", "Refused: these belong to someone else, so the module cannot change them"),
                 ("new", "Arrive active"), ("changed", "Proposed, for another policy owner to approve"),
                 ("kept", "Proposed: the practice had changed these itself, so compare before approving"),
                 ("pending", "Already proposed, waiting for approval"),

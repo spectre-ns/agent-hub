@@ -48,7 +48,7 @@ modules/<id>/
   skills/*.toml       skills, ids "<id>-..." (by convention)
   blocks/*.toml       blocks, ids "<id>-..."
   extends/{types,views,workflows}/<target>.toml   additions to what another part owns
-  pack.py             optional: ACTIONS, PROVIDERS, GUARDS, CHECKS, WRITES, STANDINS, UPGRADES, summarize, demo
+  pack.py             optional: ACTIONS, PROVIDERS, GUARDS, CHECKS, WRITES, STANDINS, TICKS, OUTSIDE, UNREAD, UPGRADES, summarize, demo
   lib/*.py            optional, with pack.py: more of its code, one module a file
 ```
 
@@ -58,13 +58,17 @@ Hard rules the loader enforces (`load`, `add_module` in `nova/pack.py`):
 
 - The directory's name is the module's id (`[module] id`).
 - Workflow, block and view ids start with `<id>-`.
-- Roles, and the names in `ACTIONS`, `PROVIDERS`, `GUARDS`, `CHECKS`, `WRITES` and `STANDINS`, that clash with the
-  practice or another module are refused.
+- Roles, and the names in `ACTIONS`, `PROVIDERS`, `GUARDS`, `CHECKS`, `WRITES`, `STANDINS`, `TICKS`, `OUTSIDE` and
+  `UNREAD`, that clash with the practice or another module are refused. A `TICKS` id starts with the module's id and a
+  dot (`github.sync`), and `every` is 30 seconds or more.
 - `requires` modules must be installed first; `"inventory>=7"` names the least version.
 - `requires_core` is the least core contract the module needs, at most `CORE_CONTRACT` in `nova/contract.py`
   and of its major version (1.0 base, 1.1 decimals and tables, 1.2 types under types and abstract types, 1.3 a key from
   a scope record and a workflow it chooses, 1.4 a move that names code to write (`WRITES`), a trigger's `where` and `ends_when_not`, 1.5 access scoped
-  to a record's members). Write the least version that has what the module uses.
+  to a record's members, 1.6 a type's `[keep]`, counts over a type's own tree (`via` its parent field covers every level),
+  clock work (`TICKS`), `Hub.outside`, the action `record.advance`, and work for an agent that reads outside words: a step's
+  `internet`, an automation's `unread`, and the literal `OUTSIDE` and `UNREAD` tables). Write the least version that has what
+  the module uses.
 - `everyone` is reserved: `[grants.everyone]` gives read only.
 - `extends/` only adds lists of tables. It never changes or removes anything; a workflow extension adds states, edges,
   work on an existing state (`state = "<id>"`), or automations on an existing edge (`edge = "<id>"`).
@@ -77,7 +81,7 @@ what changed.
 
 ```toml
 [module]
-requires_core = "1.0"                # the least it needs: 1.1 decimals and tables, 1.2 types under types, ... 1.5
+requires_core = "1.0"                # the least it needs: 1.1 decimals and tables, 1.2 types under types, ... 1.5 access by members, 1.6 `[keep]`, `TICKS`, outside words
 id = "<id>"
 name = "<Name>"
 version = "1"
@@ -117,6 +121,8 @@ that let it do its job. A role an agent may hold reads only what its work needs 
   `requires`. A type under another inherits everything and only adds or narrows.
 - Money and quantities are `decimal` with a `scale`, never `number`.
 - A document number is `[number]`, never a field people type.
+- A type that a person may make from a chat answer says `[keep]` (`text`, `title`, optionally `by`: the field the answer
+  goes in, the one its first heading names, and the member field that is the person keeping it; see the wiki's `WikiPage`).
 - What must never change once done is a `final` state, corrected by a record that `reverses` it.
 - Rules every write keeps are `[[check]]`; rules on a move are `[[lifecycle.transition.check]]`; who moved it and when
   is `stamp`.
@@ -140,18 +146,33 @@ The old `[[steps]]` form is abandoned. Write every workflow as the record's stat
 - The levers on work: `role`, `skill`, `risk`, `signer = "person"` (agents never sign), `persons_only`, `review_of`,
   `not_by` (separation of duties, e.g. `["record.editors"]`), `context` (all an agent reads), `due`.
 - `[trigger]` says who may start it (`starters`), what event starts it, `one_open_per`.
+- Work an agent does that reads the web or text a stranger wrote is outside work (docs/customizing.md, "Internet access"):
+  a step names what it may read with `internet = ["search", "fetch", "mcp:<id>"]` (the pack must also name the agent in
+  `[internet] agents`, and the server allows it with `NOVA_ALLOW_INTERNET=1`), its answer is only a draft a person decides
+  on, and no edge saves, sends or starts from it before then. The one exception is an automation that says `unread = true`
+  on an action the module lists in `UNREAD`: it sends the agent's words as they are, at most one in a workflow, and its
+  `on_fail` goes to a state for a person only.
 
 ## 6. Skills, agents and pack.py
 
 - A skill's output fields are asked in order: put the field the model writes from first.
 - A skill whose work is in no trade's words says `practice_rules = false`, so the practice's own rules for its
   agents (`[practice] agent_rules`, about its trade) are not put in front of it (projects' skills do).
+- A skill that says how an agent talks with a person in a chat says `chat = true`: only those are said to an agent in a
+  chat (a web agent with none is told all its skills).
 - Every skill an agent may do needs a `STANDINS` entry: the suite and the demo's past run on stand-ins
   (`NOVA_DEFAULT_MODEL=standin`, no model server), and without one the agent's work goes to a person.
 - A module ships no members. The demo's agent is made in `demo(hub)`, as crm does: a sponsor (an active person), the
   narrowest role, `max_risk = "low"`, its skills, and no `model` (it is given the hub's default, a local Ollama model,
   `NOVA_DEFAULT_MODEL`).
   Agents change afterwards only through reviewed profile changes, never by code that edits them.
+- Clock work is a `TICKS = {"<id>.<verb>": {"every": seconds, "run": fn(hub, now)}}` entry, run outside any
+  transaction; a call to an outside service goes through `hub.outside(...)` and nothing else, with the NAMES of the
+  environment variables that hold its tokens (never a token). `OUTSIDE = {"<provider id>": "whose text it gives"}` names
+  the providers whose text strangers wrote, and `UNREAD = {"<action id>": {"params": [...], "words": "..."}}` the
+  actions that may send an agent's words unread. Write both as literal dicts in pack.py (a table built in code is
+  refused), and say in `words` plainly what goes out: owners are shown them before they sign (`module plan`, `module
+  review`, the module's page) and at install and upgrade.
 - Name actions `"<id>.<verb>"` (`wiki-sop.file-page`). An action raises `ValueError` with a sentence a person can act
   on; it writes through `hub.create_record` / `hub.update_record` as its actor, with `run_id`.
 - A guard holds a hard rule on an answer, whoever gives it, and reads only. A move's rule that is code is a `CHECKS`
@@ -165,7 +186,8 @@ The old `[[steps]]` form is abandoned. Write every workflow as the record's stat
 
 Raise `version`, add its comment line, rewrite `changes`. A type that still has records, or a workflow with work
 under way, cannot be removed by an upgrade. What the new version does to records the old one left is an `UPGRADES`
-entry in `pack.py`. Workflow versions already running keep running as they were.
+entry in `pack.py`. Workflow versions already running keep running as they were. An upgrade proposes the changes to what
+was already installed; a module that builds on this one cannot be installed until a policy owner has approved them.
 
 ## 8. Wire it in
 
