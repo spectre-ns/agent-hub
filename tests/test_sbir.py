@@ -298,8 +298,7 @@ def test_nothing_an_agent_holds_reads_the_class(firm):
     assert firm.can(firm.member(AGENT), "reader", "data_class:wiki")
     assert not firm.can(firm.member(AGENT), "writer", "data_class:wiki")
     ref = opened(firm)
-    from nova.hub import Denied as D
-    with pytest.raises(D):
+    with pytest.raises(Denied):
         firm.read_record(firm.member(AGENT), ref)
 
 
@@ -635,7 +634,6 @@ def test_keeping_the_review_writes_a_page_the_lead_owns_marked_as_outside_words_
     page = read(firm, b["review_page"]["reference"] if isinstance(b["review_page"], dict) else b["review_page"])
     assert page["title"] == "SBIR review: December 2026" and page["status"] == "draft" and page["owner"] == "lee"
     parent = next(p for p in firm.records.search("WikiPage", limit=None) if p["title"] == "SBIR opportunities")
-    assert firm._lib  # noqa: B015
     from nova import schema
     assert schema.ref_of(page["parent"]) == ref_of("WikiPage", parent)
     assert page["meta"]["kept"]["outside"] is True and page["meta"]["kept"]["by"] == "SBIR analyst"
@@ -775,3 +773,246 @@ def test_only_the_batch_s_lead_picks(firm):
     item = item_for(firm, run_of(firm, ref, "sbir-batch"), "pick")
     assert firm.db.items.get(item)["assignee"] == "lee"
     assert refused(lambda: firm.engine.complete(firm.member("kim"), item, {"outcome": "reject-all", "reason": "x"}), Denied)
+
+
+# ------------------------------------------------------------------------------------------------------- a proposal
+def page_of(h, rec_or_ref, field):
+    rec = read(h, rec_or_ref) if isinstance(rec_or_ref, str) else rec_or_ref
+    from nova import schema
+    return read(h, schema.ref_of(rec[field]))
+
+
+def test_the_analyst_is_shown_the_topic_in_full_and_the_review_page_and_drafts_the_application(firm):
+    proposed(firm)
+    ref = pref(firm, "DEMO-C01-01")
+    run = run_of(firm, ref, "sbir-proposal")
+    assert proposal(firm, "DEMO-C01-01")["status"] == "open"
+    draft = run["ctx"]["draft"]
+    assert draft["by"] == AGENT and draft["outside"]["kind"] == "web" and "## Technical objectives" in draft["body"]
+    assert "## Compliance checklist" in draft["body"] and "[[WIKI-" in draft["body"]
+    agent = firm.member(AGENT)
+    seen = {f"provider:{n}": firm.pack.providers[n](firm.engine, run, None, agent) for n in ("sbir-topic", "sbir-pages")}
+    topic = seen["provider:sbir-topic"]
+    assert topic["found"] and topic["topic"].startswith("[UNTRUSTED CONTENT FROM THE WEB") and "reproducible" in topic["topic"]
+    titles = [p["title"] for p in seen["provider:sbir-pages"]["pages"]]
+    assert "SBIR review: December 2026" in titles and "Capability statement" in titles
+    review = next(p for p in seen["provider:sbir-pages"]["pages"] if p.get("review"))
+    assert "[UNTRUSTED CONTENT FROM THE WEB" in review["text"]   # the kept review is framed twice: the page of an agent's outside words, and a page
+
+
+def test_the_draft_application_is_kept_as_a_page_the_sme_owns_under_the_review_page(firm):
+    proposed(firm)
+    ref = pref(firm, "DEMO-C01-01")
+    assert proposal(firm, "DEMO-C01-01").get("application_page") is None                 # nothing is written before the SME decides
+    assert firm.db.items.find_one({"run_id": run_of(firm, ref, "sbir-proposal")["id"], "step_id": "read"})["assignee"] == "kim"
+    assert refused(lambda: decide(firm, "ana", ref, "sbir-proposal", "read", "keep"), Denied)   # another SME's
+    keep_application(firm, "DEMO-C01-01")
+    prop = read(firm, ref)
+    page = page_of(firm, prop, "application_page")
+    from nova import schema
+    batch = read(firm, schema.ref_of(prop["batch"]))
+    assert prop["status"] == "sme-review" and page["title"].startswith("SBIR application: DEMO-C01-01 Open-source workflow tools")
+    assert page["owner"] == "kim" and page["status"] == "draft" and schema.ref_of(page["parent"]) == schema.ref_of(batch["review_page"])
+    assert page["meta"]["kept"]["outside"] is True and "Drafted by SBIR analyst" in page["body"] and "kept by Kim Doucette" in page["body"]
+    assert "## Technical objectives" in page["body"]
+    assert refused(lambda: decide(firm, "kim", ref, "sbir-proposal", "read", "keep"), Exception)   # no second keep (the item is done)
+
+
+def test_the_application_is_dropped_for_an_outline_the_sme_writes_in(firm):
+    proposed(firm)
+    ref = pref(firm, "DEMO-C01-01")
+    decide(firm, "kim", ref, "sbir-proposal", "read", "drop")
+    prop = read(firm, ref)
+    page = page_of(firm, prop, "application_page")
+    assert prop["status"] == "sme-review" and page["owner"] == "kim" and "## Technical objectives" in page["body"]
+    assert "meta" not in page or not (page.get("meta") or {}).get("kept")                  # the SME's own words: not marked
+    assert "Analyst" not in page["body"] and "no draft kept" in page["body"]
+
+
+def test_the_sme_asks_for_one_more_draft_and_keeps_or_drops_it(firm):
+    proposed(firm)
+    ref = pref(firm, "DEMO-C01-01")
+    first = run_of(firm, ref, "sbir-proposal")["ctx"]["draft"]
+    decide(firm, "kim", ref, "sbir-proposal", "read", "redraft", changes="Say more about the test plan.")
+    assert read(firm, ref)["status"] == "open"
+    run = run_of(firm, ref, "sbir-proposal")
+    seen = firm.engine.context(firm.member(AGENT), item_for(firm, run, "redo"))["context"]
+    assert seen["read.changes"] == "Say more about the test plan." and "draft" not in seen and first["body"] not in json.dumps(seen, default=str)
+    run_all_local(firm, log=quiet)
+    decide(firm, "kim", ref, "sbir-proposal", "read-again", "keep-again")
+    assert read(firm, ref)["status"] == "sme-review" and page_of(firm, ref, "application_page")["meta"]["kept"]["outside"]
+    ref2 = pref(firm, "DEMO-N02-01")
+    decide(firm, "ana", ref2, "sbir-proposal", "read", "redraft", changes="Again.")
+    run_all_local(firm, log=quiet)
+    decide(firm, "ana", ref2, "sbir-proposal", "read-again", "drop-again")
+    assert read(firm, ref2)["status"] == "sme-review" and "no draft kept" in page_of(firm, ref2, "application_page")["body"]
+
+
+def test_the_hard_rules_on_the_application_and_on_keeping_it_twice(firm):
+    proposed(firm)
+    ref = pref(firm, "DEMO-C01-01")
+    guard = firm._lib.guards.application_draft
+    ctx = {"run": {"record": ref}, "step": {"id": "draft"}, "context": {"provider:sbir-pages": {"pages": [{"key": "WIKI-2", "title": "Capability statement"}]}}}
+    ok = {"title": "App", "body": "## Technical objectives\n\nSee [[WIKI-2]] and https://example.gov/demo/doe-2027-01/c01-01.", "gaps": ""}
+    assert guard(ok, ctx, firm) == []
+    assert any("evil.example" in p for p in guard({**ok, "body": "https://evil.example/x"}, ctx, firm))
+    assert any("[[WIKI-99]]" in p for p in guard({**ok, "body": "[[WIKI-99]]"}, ctx, firm))
+    assert any("raw HTML" in p for p in guard({**ok, "body": "<script>x</script>"}, ctx, firm))
+    assert any("picture" in p for p in guard({**ok, "body": "![x](https://example.gov/demo/doe-2027-01/c01-01)"}, ctx, firm))
+    assert any("title" in p for p in guard({**ok, "title": ""}, ctx, firm)) and any("empty" in p for p in guard({**ok, "body": ""}, ctx, firm))
+    # the proposal that has its page cannot keep another
+    nova = {"id": "x", "kind": "automation", "name": "Nova", "status": "active"}
+    firm.update_record(nova, ref, {**read(firm, ref), "application_page": {"reference": "WikiPage/" + firm.records.search("WikiPage", limit=1)[0]["id"]}})
+    assert "already kept" in refused(lambda: decide(firm, "kim", ref, "sbir-proposal", "read", "keep"))[0]
+
+
+def test_sme_to_management_with_the_manager_picked_then_submitted_then_accepted(firm):
+    proposed(firm)
+    ref = to_management(firm, "DEMO-C01-01", manager="mia")
+    run = run_of(firm, ref, "sbir-proposal")
+    manage = firm.db.items.get(item_for(firm, run, "manage"))
+    assert read(firm, ref)["status"] == "management-review" and manage["assignee"] == "mia"      # the manager picked, no one else's
+    assert refused(lambda: decide(firm, "kim", ref, "sbir-proposal", "manage", "submitted", submitted_on="2026-12-20"), Denied)
+    assert refused(lambda: decide(firm, "mia", ref, "sbir-proposal", "manage", "submitted"))      # when it went is asked
+    decide(firm, "mia", ref, "sbir-proposal", "manage", "submitted", submitted_on="2026-12-20", confirmation="CONF-DEMO-1")
+    p = read(firm, ref)
+    assert p["status"] == "submitted" and p["submitted_on"] == "2026-12-20" and p["confirmation"] == "CONF-DEMO-1" and p["manager"] == "mia"
+    assert firm.db.items.get(item_for(firm, run_of(firm, ref, "sbir-proposal"), "answer"))["assignee"] == "kim"
+    decide(firm, "kim", ref, "sbir-proposal", "answer", "accept", result_on="2027-02-10", result_note="Awarded: a Phase I (invented).")
+    p = read(firm, ref)
+    assert p["status"] == "accepted" and p["result_on"] == "2027-02-10" and "invented" in p["result_note"]
+    assert run_of(firm, ref, "sbir-proposal")["status"] == "completed"
+    assert refused(lambda: firm.update_record(firm.member("lee"), ref, {**p, "result_note": "x"}), Exception)   # an answer is final
+
+
+def test_the_agency_s_answer_may_be_a_rejection(firm):
+    proposed(firm)
+    ref = to_management(firm, "DEMO-N02-01", who="ana", manager="lee")
+    decide(firm, "lee", ref, "sbir-proposal", "manage", "submitted", submitted_on="2026-12-22")
+    assert refused(lambda: decide(firm, "ana", ref, "sbir-proposal", "answer", "reject"))          # the day is asked
+    decide(firm, "ana", ref, "sbir-proposal", "answer", "reject", result_on="2027-02-12", result_note="Not selected.")
+    p = read(firm, ref)
+    assert p["status"] == "rejected" and p["result_note"] == "Not selected." and p["manager"] == "lee"
+
+
+def test_management_sends_it_back_with_a_note_and_the_next_pass_starts_in_sme_review(firm):
+    proposed(firm)
+    ref = to_management(firm, "DEMO-C01-01")
+    first = run_of(firm, ref, "sbir-proposal")
+    assert refused(lambda: decide(firm, "mia", ref, "sbir-proposal", "manage", "send-back"))      # say what to change
+    decide(firm, "mia", ref, "sbir-proposal", "manage", "send-back", note="The work plan has no test step; add one.")
+    p = read(firm, ref)
+    assert p["status"] == "sme-review" and p["sent_back_note"] == "The work plan has no test step; add one." and p["manager"] == "mia"
+    assert firm.db.runs.get(first["id"])["status"] == "completed"                                   # the loop ended that pass
+    second = run_of(firm, ref, "sbir-proposal", status="running")
+    assert second["id"] != first["id"] and second.get("previous") in (None, first["id"]) or second["ctx"]["run"].get("previous") == first["id"]
+    sme = firm.db.items.get(item_for(firm, second, "sme"))
+    assert sme["assignee"] == "kim" and not firm.db.items.find_one({"run_id": second["id"], "step_id": "draft"})   # in SME review, not drafting again
+    # the SME fixes it and sends it again, and management submits
+    decide(firm, "kim", ref, "sbir-proposal", "sme", "to-management", assign={"sbir-proposal/manage": "mia"})
+    decide(firm, "mia", ref, "sbir-proposal", "manage", "submitted", submitted_on="2026-12-21")
+    assert read(firm, ref)["status"] == "submitted"
+    note = " ".join(str(e) for e in firm.record_timeline(firm.member("lee"), ref))
+    assert "sent back" in note.lower() or "send back" in note.lower() or "Sent back" in note
+
+
+@pytest.mark.parametrize("stage", ["to-keep", "to-keep-again", "sme-review", "management-review", "submitted"])
+def test_it_may_be_withdrawn_with_a_reason_at_every_stage(firm, stage):
+    proposed(firm)
+    ref = pref(firm, "DEMO-C01-01")
+    why = "The topic no longer fits our plan."
+    if stage == "to-keep":
+        decide(firm, "kim", ref, "sbir-proposal", "read", "withdraw-draft", reason=why)
+    elif stage == "to-keep-again":
+        decide(firm, "kim", ref, "sbir-proposal", "read", "redraft", changes="x")
+        run_all_local(firm, log=quiet)
+        decide(firm, "kim", ref, "sbir-proposal", "read-again", "withdraw-again", reason=why)
+    elif stage == "sme-review":
+        keep_application(firm, "DEMO-C01-01")
+        decide(firm, "kim", ref, "sbir-proposal", "sme", "withdraw-sme", reason=why)
+    elif stage == "management-review":
+        to_management(firm, "DEMO-C01-01")
+        decide(firm, "mia", ref, "sbir-proposal", "manage", "withdraw-mgmt", reason=why)
+    else:
+        to_management(firm, "DEMO-C01-01")
+        decide(firm, "mia", ref, "sbir-proposal", "manage", "submitted", submitted_on="2026-12-21")
+        decide(firm, "kim", ref, "sbir-proposal", "answer", "withdraw-submitted", reason=why)
+    p = read(firm, ref)
+    assert p["status"] == "withdrawn" and p["withdrawn_reason"] == why
+    assert run_of(firm, ref, "sbir-proposal")["status"] == "completed"
+    assert read(firm, pref(firm, "DEMO-N02-01"))["status"] == "open"                                # the other proposal goes on
+
+
+def test_a_withdrawal_is_asked_for_its_reason(firm):
+    proposed(firm)
+    ref = to_management(firm, "DEMO-C01-01")
+    assert refused(lambda: decide(firm, "mia", ref, "sbir-proposal", "manage", "withdraw-mgmt"))
+
+
+def test_the_due_dates_come_from_the_topic_s_closing_date(firm):
+    proposed(firm)
+    ref = keep_application(firm, "DEMO-C01-01")
+    close = date.fromisoformat(read(firm, ref)["close_date"])
+    local = lambda stamp: datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(firm.engine.zone()).date()   # noqa: E731
+    sme = firm.db.items.get(item_for(firm, run_of(firm, ref, "sbir-proposal"), "sme"))
+    assert local(sme["due_at"]) == close - timedelta(days=10)
+    decide(firm, "kim", ref, "sbir-proposal", "sme", "to-management", assign={"sbir-proposal/manage": "mia"})
+    manage = firm.db.items.get(item_for(firm, run_of(firm, ref, "sbir-proposal"), "manage"))
+    assert local(manage["due_at"]) == close - timedelta(days=3)
+
+
+# --------------------------------------------------------------------------------- an agent that is not a web agent
+def test_an_agent_not_listed_in_internet_agents_is_refused_the_steps_and_not_routed_them(firm, monkeypatch):
+    ref = opened(firm)
+    monkeypatch.setattr(firm.pack, "internet", {**firm.pack.internet, "agents": []})
+    agent = firm.member(AGENT)
+    assert not firm.is_web_agent(agent)
+    run = run_of(firm, ref, "sbir-batch")
+    item = firm.db.items.find_one({"run_id": run["id"], "step_id": "review"})
+    ok, why = firm.engine.eligibility(agent, item)
+    assert not ok and "reads words written outside the practice" in why and "only one with internet access" in why
+    step = firm.workflow(run["workflow_id"], run["version"])[0].step("review")
+    assert not firm.engine.agents_could(step) and web_access.plain_barred(firm, agent, step)
+    with pytest.raises(Denied, match="reads words written outside the practice"):
+        firm.engine.claim(agent, item["id"])
+    assert web_access.plain_barred(firm, firm.member("lee"), step) is None                        # people are not affected
+    assert run_all_local(firm, log=quiet) == 0 and firm.db.items.get(item["id"])["status"] == "open"
+
+
+def test_a_workflow_that_lets_the_agent_s_draft_write_before_a_person_decides_is_refused(firm):
+    text = (MODULE / "workflows" / "sbir-batch.toml").read_text()
+    firm.check_workflow(text)
+    # the person's decision is no longer a person's alone
+    assert refused(lambda: firm.check_workflow(text.replace('persons_only = true\nassign_to = "{{record.owner}}"\nskill = "sbir-review"   # for its guard: keeping',
+                                                          'role = "sbir-analyst"\nskill = "sbir-review"   # for its guard: keeping', 1)), workflows.DefinitionError)
+    # the agent's edge saves something
+    assert refused(lambda: firm.check_workflow(text.replace('id = "drafted"\nlabel = "Reviewed"', 'id = "drafted"\nlabel = "Reviewed"\n[[edge.do]]\nid = "w"\naction = "record.update"\n[edge.do.params]\nref = "{{run.record}}"\n[edge.do.params.set]\noutcome = "{{review.title}}"\n#', 1)), workflows.DefinitionError)
+    # the state it leads to is a status of the batch: finishing the agent's work would move the record
+    assert refused(lambda: firm.check_workflow(text.replace('from = "drafting"\nto = "to-keep"', 'from = "drafting"\nto = "under-review"', 1)), workflows.DefinitionError)
+
+
+# --------------------------------------------------------------------------------------------------------- the demo
+def test_the_demo_makes_the_company_s_pages_and_a_collected_batch_and_does_nothing_without_the_stand_in(firm):
+    lb = firm._lib
+    settings_with(firm, stand_in=False)
+    lb.demo.make(firm)
+    assert not batches(firm)
+    settings_with(firm, stand_in=True)
+    lb.demo.make(firm)
+    (b,) = batches(firm)
+    assert b["topic_count"] == 8 and all(r["topic_number"].startswith("DEMO-") for r in b["topics"])
+    titles = [p["title"] for p in firm.records.search("WikiPage", limit=None)]
+    assert all(titles.count(t) == 1 for t in COMPANY) and titles.count("SBIR opportunities") == 1   # the pages the firm has are not made twice
+    lb.demo.make(firm)
+    assert len(batches(firm)) == 1
+    assert all(p["status"] == "published" for p in firm.records.search("WikiPage", limit=None) if p["title"] in COMPANY)
+    import re
+    assert "invented" in " ".join(lb.demo.PAGES.values()).lower()
+    assert not re.search(r"\b[A-Z]{2,}-?\d{2}-?[A-Z]?-?\d{3,}\b", " ".join(lb.demo.PAGES.values()))   # no award or contract number
+    assert not firm.db.events.find_one({"action": "outside.called"})
+
+
+def test_it_names_no_practice_and_holds_nothing_about_the_people_a_practice_serves():
+    words = " ".join(p.read_text().lower() for p in MODULE.rglob("*") if p.suffix in (".toml", ".py") and p.is_file())
+    for banned in ("patient", "clinic", "diagnos", "hub-erp"):
+        assert banned not in words, banned

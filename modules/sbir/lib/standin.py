@@ -57,7 +57,7 @@ def solicitations(today: date) -> list[dict]:
               "subtopics": []},
              {"topic_title": "Wearable biosensors for field medicine", "branch": "Biotechnology (invented)",
               "topic_number": "DEMO-N02-03", "sbir_topic_link": "https://example.gov/demo/nsf-2027-02/n02-03",
-              "topic_description": "A wearable sensor patch that reads body chemistry for clinicians working far from a hospital. "
+              "topic_description": "A wearable sensor patch that reads body chemistry for medics working far from a hospital. "
                                    "Phase I builds and tests prototype patches, with software that shows the sensor readings.",
               "subtopics": []},
          ]},
