@@ -171,7 +171,7 @@ review_inputs_required = ["feedback", "complaints", "regulatory-reporting", "aud
 
 ## 3. Agents: who they are and what they may do
 
-An agent is a member of the practice, like a person. What it can do is the sum of five things, and each one is a
+An agent is a member of the practice, like a person. What it can do and how it works is the sum of these things, and each one is a
 place to customize:
 
 | Setting | Where | What it decides |
@@ -180,6 +180,7 @@ place to customize:
 | **Skills** | its profile | which tasks it knows how to do; a task names the skill it needs |
 | **Risk limit** (`max_risk`) | its profile | the riskiest step it may take: `low`, `medium` or `high` |
 | **Model** | its profile | what answers: `ollama/<model>` (a new agent is given `NOVA_DEFAULT_MODEL`, else `ollama/qwen3.5:4b`), `litellm/<model>`, `anthropic/<model>`, or `standin` for the pack's fixed answers |
+| **Thinking** (`thinking`, `max_thinking`) | its profile | how hard its model thinks on every step it works, and where a chat with it starts (`low`, `medium` or `high`; left out, the model's own default); and the most a person may choose in a chat with it. Claude is sent it as its effort; Ollama thinks at medium and high and not at low; a model behind LiteLLM is sent none. A `thinking` above `max_thinking` is refused when the pack loads and when proposed |
 | **Sponsor** | the Team page | the person accountable for it, who issues its tokens and can switch it off |
 
 Add an agent and give it a profile:
@@ -252,6 +253,8 @@ nothing directly (it may still start a workflow, whose steps go under the usual 
 tool signs or approves, and an agent that does write directly writes a record only at its start: it makes one and changes
 it only while it is in the state its lifecycle starts in, is offered no move at all, and is refused, in words, a change
 to a record a person has taken on from there (a published page, say). A person takes a record on.
+
+**How hard it thinks.** Beside the message box, **Thinking** sets how hard the agent's model thinks in this conversation, from its next answer: the agent's default (its profile's `thinking`, named in the list) or Low, Medium or High (Off and On for a model on Ollama), never above the profile's `max_thinking`; a level above it is refused, saying the practice limits it. The choice is kept with the conversation, and each answer's event on the track says the level it was asked at. A model with no thinking setting (one behind LiteLLM) shows no control.
 
 **Skills in a chat.** A skill that says `chat = true` is how its agent talks with a person (a planner that asks one
 question at a time and gives the whole plan at the end, say): its instructions are said to the agent in every chat, with

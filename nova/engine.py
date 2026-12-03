@@ -3744,6 +3744,8 @@ class Engine:
                  "usage": {k: count(usage[k]) for k in self.USAGE_KEYS if k in usage}}
         if data.get("error"):
             entry["error"] = said(data["error"], 300)
+        if data.get("thinking") in ("low", "medium", "high"):  # the level its profile asked for (``thinking``)
+            entry["thinking"] = data["thinking"]
         return self.hub.track.append(member, "item.model_used", f"item:{item_id}", run_id=item.get("run_id"),
                                      cause=item.get("cause"), data=entry)
 

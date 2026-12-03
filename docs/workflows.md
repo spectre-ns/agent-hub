@@ -1154,6 +1154,11 @@ Those rules bound the work an agent is given. An agent does not change records o
 grants let the workflow write what it answers, and nothing else, unless its profile has `direct_writes`, which a
 second policy owner approves.
 
+An agent works every step at its reviewed profile's `thinking` level (`low`, `medium` or `high`: Claude's effort,
+Ollama's thinking off at low and on above), and nothing else sets it: no step, run or chat changes how hard it thinks
+on its work. Left out, its model thinks as it does by default. A step sent off the premises says the level on its
+`item.model_used` event. Changing `thinking` is proposed and approved by a second policy owner.
+
 An agent that reads outside words (the web, or text a stranger wrote) is given only low-risk tasks, and only in a workflow
 that leads what it writes to a person's own decision first (see "An agent that reads outside words"); an agent that answers
 from documents is given no work.

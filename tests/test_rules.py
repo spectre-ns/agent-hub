@@ -17433,3 +17433,60 @@ def test_an_epic_with_open_issues_under_it_is_not_closed_by_finishing_its_work(p
     """The same rule for the projects module's check on closing an epic: refused in the dialog, the work still open."""
     import test_move_refused_first as t
     t.test_an_epic_with_open_issues_under_it_is_refused_at_the_call_with_its_work_still_open(projects_firm)
+
+
+# ------------------------------------------------------------------------------------- how hard an agent thinks
+def test_a_person_s_thinking_level_in_a_chat_is_within_the_agent_s_max_thinking(hub):
+    """Rule: a person may choose how hard the agent's model thinks in their own chat, never above its reviewed
+    profile's ``max_thinking``: a level above is not offered and is refused in words, and nobody sets another person's
+    chat. A pack whose agent's ``thinking`` is above its ``max_thinking`` does not load."""
+    from types import SimpleNamespace
+    from nova.chat import chat_of
+    from nova.pack import _check_thinking
+    agent = "clinical-admin-agent"
+    hub.db.members.set(agent, {"profile": {**hub.member(agent)["profile"], "max_thinking": "medium"}})
+    chat = chat_of(hub, ModelGateway(hub))
+    amara = M(hub, "dr-amara")
+    c = chat.start(amara, agent)
+    assert chat.thinking_choices(hub.member(agent))["levels"] == ["low", "medium"]
+    with pytest.raises(Invalid, match="^This agent's thinking is limited to medium by the practice.$"):
+        chat.set_thinking(amara, c["id"], "high")
+    with pytest.raises(NotFound):
+        chat.set_thinking(M(hub, "rana"), c["id"], "low")
+    assert chat.set_thinking(amara, c["id"], "medium")["thinking_level"] == "medium"
+    member = {"id": agent, "kind": "agent", "profile": {"thinking": "high", "max_thinking": "medium"}}
+    with pytest.raises(ValueError, match="above its max_thinking"):
+        _check_thinking(SimpleNamespace(dir=SimpleNamespace(name="gp"),
+                                        all_parts=lambda: [SimpleNamespace(members=[member])]))
+
+
+def test_an_agent_s_thinking_level_in_automation_comes_only_from_its_reviewed_profile(hub):
+    """Rule: an agent's thinking level in automation comes only from its reviewed profile: every step it works is sent
+    at its profile's ``thinking`` (none said: as before), changing it is a proposal a second policy owner approves, and
+    nothing a step, a run or a chat says changes it."""
+    from nova.chat import chat_of
+    asked = []
+
+    def spy(ctx):
+        asked.append(ctx.get("thinking_level"))
+        return {"answer": {}, "escalate": True, "reason": "looked"}
+    gw = ModelGateway(hub, standins={"slot-proposal": spy})
+    jo, noor, rana, amara, agent = M(hub, "jo"), M(hub, "noor"), M(hub, "rana"), M(hub, "dr-amara"), "scheduling-agent"
+    families = sorted({p["name"][0]["family"] for p in hub.records.search("Patient")})
+
+    def book(n):
+        pat = next(p for p in hub.records.search("Patient") if p["name"][0]["family"] == families[n])
+        run = hub.engine.start(jo, "appointment-request", record=f"Patient/{pat['id']}",
+                               inputs={"reason": "my knee hurts when I run", "kind": "new-concern"})
+        hub.engine.complete(noor, item_for(hub, run, "triage"), {"outcome": "book-a-slot"})
+        AgentRunner(LocalClient(hub, agent), gw, quiet).work_once()
+    book(0)
+    out = hub.propose_agent_profile(rana, agent, {"thinking": "high"})
+    assert out["status"] == "proposed" and hub.member(agent)["profile"].get("thinking") is None
+    book(1)
+    hub.approve_agent_profile(amara, agent, out["version"])
+    chat = chat_of(hub, gw)
+    c = chat.start(amara, agent)
+    chat.set_thinking(amara, c["id"], "low")  # a chat's choice is the chat's, not the agent's work's
+    book(2)
+    assert asked == [None, None, "high"]

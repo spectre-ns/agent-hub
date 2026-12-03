@@ -47,6 +47,7 @@ from . import sources
 from . import web_access
 
 RISK_ORDER = {"low": 0, "medium": 1, "high": 2}
+THINKING_ORDER = {"low": 0, "medium": 1, "high": 2}  # an agent profile's thinking and max_thinking
 APPROVAL_WORKFLOW = "approval-notice"  # the home of a notice that a change waits for a policy owner's approval
 APPROVAL_SOURCE = wfmod.acts_only_source(
     APPROVAL_WORKFLOW, "Waiting for a policy owner",
@@ -3278,7 +3279,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     # What an agent may do (its model, the skills and prompt blocks it takes, the highest risk) is a versioned record
     # under the same change control as a definition: proposed, approved by a second person who is a policy owner,
     # then in force. Nothing changes an agent's behaviour at once, and every version is kept.
-    PROFILE_KEYS = ("model", "vision_model", "reading_model", "max_risk", "skills", "direct_writes", "drafts_config")
+    PROFILE_KEYS = ("model", "vision_model", "reading_model", "max_risk", "skills", "direct_writes", "drafts_config",
+                    "thinking", "max_thinking")
 
     def hosted_models(self, mid: str) -> dict:
         """``{spec: {provider, region}}``: the models off the premises the practice's pack lets this agent use
@@ -3346,6 +3348,17 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 out[k] = str(out[k] or "").strip()
                 if not out[k]:
                     out.pop(k)
+        # thinking: how hard its model thinks on its work, and where a chat starts; max_thinking: the most a person may
+        # choose in a chat. Left out: the model's own default, and no limit
+        for k in ("thinking", "max_thinking"):
+            if k in out and out[k] in (None, ""):
+                out.pop(k)
+            elif k in out and out[k] not in THINKING_ORDER:
+                raise Invalid(f"{k} is low, medium or high, or left out")
+        if "thinking" in out and "max_thinking" in out and \
+                THINKING_ORDER[out["thinking"]] > THINKING_ORDER[out["max_thinking"]]:
+            raise Invalid(f"thinking is {out['thinking']}, above max_thinking ({out['max_thinking']}): an agent's own "
+                          "level is within its limit")
         skills = out.get("skills", [])
         if not isinstance(skills, list) or not all(isinstance(x, str) for x in skills):
             raise Invalid("skills is a list of skill or prompt block ids")
@@ -3383,14 +3396,17 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     @staticmethod
     def profile_reduction(profile: dict, current: dict) -> bool:
         """Whether a profile only ever lets the agent do less than ``current`` (a lower ``max_risk``, skills taken away,
-        direct writes or drafting configuration taken away, the models as they are): such a change is in force at once."""
+        direct writes or drafting configuration taken away, a lower ``max_thinking``, the models and ``thinking`` as they
+        are): such a change is in force at once."""
         return (profile.get("model") == current.get("model")
                 and profile.get("vision_model") in (None, current.get("vision_model"))
                 and profile.get("reading_model") in (None, current.get("reading_model"))
                 and RISK_ORDER[profile["max_risk"]] <= RISK_ORDER[current["max_risk"]]
                 and set(profile["skills"]) <= set(current["skills"])
                 and (current.get("direct_writes") or not profile.get("direct_writes"))
-                and (current.get("drafts_config") or not profile.get("drafts_config")))
+                and (current.get("drafts_config") or not profile.get("drafts_config"))
+                and profile.get("thinking") == current.get("thinking")
+                and THINKING_ORDER.get(profile.get("max_thinking"), 3) <= THINKING_ORDER.get(current.get("max_thinking"), 3))
 
     @staticmethod
     def _profile_source(profile: dict) -> str:

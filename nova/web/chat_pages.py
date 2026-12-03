@@ -11,7 +11,9 @@ open one in the middle, the agent and the records used on the right. The page an
 (``NovaChat`` in ``assets.py``), which also draws a message's ``parts``: a drafted configuration change (a card with
 its diff and the person's own Propose and Discard) and the sources an answer used. A person keeps one agent answer as a
 record of a type that says so (``[keep]``, through the person's own create form), or as a comment on a record they name
-(``POST /api/chats/<id>/messages/<id>/keep-on``): ``nova/keep.py``, always in the person's name.
+(``POST /api/chats/<id>/messages/<id>/keep-on``): ``nova/keep.py``, always in the person's name. Beside the message
+box, the person chooses how hard the agent thinks in this chat (``POST /api/chats/<id>/thinking``), among the levels
+its model takes and within its profile's limit; the control is not shown for a model that has no thinking setting.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ class ChatPages:
         R("POST", rf"/api/chats/{C}/messages", self.api_chat_say)
         R("POST", rf"/api/chats/{C}/messages/{M}/keep-on", self.api_chat_keep_on)
         R("DELETE", rf"/api/chats/{C}", self.api_chat_delete)
+        R("POST", rf"/api/chats/{C}/thinking", self.api_chat_thinking)
         R("GET", r"/chat", self.page_chat)
         R("GET", rf"/chat/{C}", self.page_chat)
 
@@ -102,6 +105,12 @@ class ChatPages:
         """The person deletes their own conversation for good (``Chat.delete``): anyone else's is "no such
         conversation", and one whose agent is answering is refused, in words."""
         return {"deleted": cid, "messages": self.chat.delete(self._chatter(req), cid)}
+
+    def api_chat_thinking(self, req, cid):
+        """How hard the agent thinks in the person's own chat, from its next answer (``{"level": "low" | "medium" |
+        "high" | null}``, null for the agent's default): ``Chat.set_thinking``."""
+        me = self._chatter(req)
+        return {"chat": self._chat_out(me, self.chat.set_thinking(me, cid, self.body_json(req).get("level")))}
 
     def page_chat(self, req, cid=None):
         """The whole page: ``/chat`` (the conversations, and the agents to start one with) and ``/chat/<id>`` (one of
@@ -221,7 +230,7 @@ class ChatPages:
         try:
             agent = self.hub.member(c["agent"])
             who = {"agent_name": agent["name"], "agent_title": agent.get("title") or "",
-                   "agent_facts": self._agent_facts(me, agent)}
+                   "agent_facts": self._agent_facts(me, agent), "thinking_choices": self.chat.thinking_choices(agent)}
         except Exception:  # noqa: BLE001 - an agent removed since: the conversation is still theirs to read
             who = {"agent_name": c["agent"], "agent_title": ""}
         used, seen = [], {}

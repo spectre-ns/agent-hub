@@ -20,8 +20,9 @@ module lets a person ask for such a change in their own words, to an agent whose
   diff they did not read. The proposal's event on the track names the person as proposer, and the chat and the drafting
   agent in its data. Approval is the hub's, unchanged: a policy owner other than the proposer.
 * **Code is written by a person.** A draft of a block that runs code or calls another engine, one that carries a block of
-  code, or a workflow that newly wires one in, is refused. An agent profile is drafted only for its skills, highest risk
-  and models: never for what lets an agent change records or draft configuration, and never the drafting agent's own.
+  code, or a workflow that newly wires one in, is refused. An agent profile is drafted only for its skills, highest risk,
+  models and thinking levels: never for what lets an agent change records or draft configuration, and never the
+  drafting agent's own.
 * **Who sees what.** The configuration pages (``/define``, ``/workflows``, ``/blocks``, ``/team``) are read by every
   signed-in member ("View only" in the settings); the read tools give the same to the person talking, and no more. The
   draft tool exists only for a person who may propose.
@@ -66,7 +67,7 @@ BARRED_PROFILE_KEYS = ("direct_writes", "drafts_config")   # what lets an agent 
 
 WHAT = {"type": "string", "enum": list(KINDS),
         "description": "the kind of definition: type (a record type), view, skill, workflow, block (a prompt block), "
-                       "or agent_profile (an agent's skills, highest risk and models)"}
+                       "or agent_profile (an agent's skills, highest risk, models and thinking levels)"}
 TARGET = {"type": "string", "maxLength": 64, "pattern": r"^[A-Za-z][A-Za-z0-9_-]{0,63}$",
           "description": "its id, as list_definitions gives it (for agent_profile, the agent's id)"}
 

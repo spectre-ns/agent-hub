@@ -6574,6 +6574,34 @@ CHAT_JS = r"""
       box.setSelectionRange(box.value.length, box.value.length);
       if (ui.announce) ui.announce("A request for a write-up is in the message box. Press Send when you are ready.");
     });
+    // how hard the agent thinks in this conversation, from its next answer: the levels its model takes, within the
+    // limit its profile sets. Not shown for a model that has no thinking setting.
+    const thinkBox = node("label", "chat-thinking"), thinkSel = node("select");
+    thinkSel.name = "thinking";
+    thinkBox.append(node("span", "", "Thinking"), thinkSel);
+    thinkBox.hidden = true;
+    writeRow.append(thinkBox);
+    let thinkFor = null;
+    function thinkingChoices(c) {
+      const t = c.thinking_choices;
+      if (!t || !(t.levels || []).length) { thinkBox.hidden = true; thinkFor = null; return; }
+      const key = JSON.stringify([c.id, t, c.thinking_level]);
+      if (key === thinkFor) return;
+      thinkFor = key;
+      const words = (lv) => (t.labels || {})[lv] || lv;
+      const opts = [["", t.default ? `Agent's default (${words(t.default)})` : "Model's default"]].concat(t.levels.map((lv) => [lv, words(lv)]));
+      thinkSel.replaceChildren(...opts.map(([v, w]) => { const o = node("option", "", w); o.value = v; return o; }));
+      thinkSel.value = t.levels.includes(c.thinking_level) ? c.thinking_level : "";
+      thinkBox.hidden = false;
+    }
+    thinkSel.addEventListener("change", async () => {
+      if (!cur) return;
+      try {
+        const got = await ask("POST", `/api/chats/${cur}/thinking`, { level: thinkSel.value || null });
+        thinkingChoices(got.chat);
+        if (ui.announce) ui.announce(`Thinking: ${thinkSel.selectedOptions[0].textContent}. It applies from the next answer.`);
+      } catch (err) { ui.problem(err); thinkFor = null; }
+    });
     function thinkingNow(t) {
       const live = ui.live, was = live.querySelector("details"), pre = live.querySelector("pre");
       const open = was ? was.open : false;
@@ -6598,6 +6626,7 @@ CHAT_JS = r"""
       thinkingNow(busy ? c.thinking : null);
       ui.send.disabled = busy;
       ui.form.classList.toggle("busy", busy);
+      thinkingChoices(c);
       ui.onChat(c);
       if (bottom || got.messages.length) sc.scrollTop = sc.scrollHeight;
       // a screen reader hears the answer once, when the turn ends: not each tool line, nor the thinking as it grows
@@ -7169,6 +7198,9 @@ pre.chat-diff:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .chat-keep-form p{margin:0}
 .chat-writeup{grid-column:1/-1;flex:0 0 100%;order:3;min-width:0}
 .chat-say .chat-writeup .btn,.cp-say .chat-writeup .btn{height:auto;min-height:28px;padding:2px 10px;font-size:13px}
+.chat-thinking{display:inline-flex;align-items:center;gap:6px;margin:0 0 0 12px;font-size:13px;font-weight:400;color:var(--muted)}
+.chat-thinking[hidden]{display:none}
+.chat-say .chat-thinking select,.cp-say .chat-thinking select{width:auto;height:auto;min-height:28px;margin:0;padding:2px 8px;font-size:13px}
 .chat-keep .chat-problem{margin:4px 0 0}
 .chat-kept{margin:8px 0 0;min-width:0;max-width:100%;font-size:13px;line-height:20px;overflow-wrap:anywhere;color:var(--subtle)}
 /* ---- the full page */
