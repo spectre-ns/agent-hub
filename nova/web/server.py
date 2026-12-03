@@ -55,7 +55,7 @@ def client_address(peer: str, headers: dict) -> str:
         except ValueError:
             pass
     return str(near)
-from ..visibility import Viewer, workflow_classes as visibility_classes
+from ..visibility import Viewer, without_kept, workflow_classes as visibility_classes
 from .holder import HolderWords, holder
 from .analytics_pages import AnalyticsPages
 from .assets import CSS, ICONS, JS
@@ -326,6 +326,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 if auth:
                     req["me"] = self.authenticate(headers, query)
                     self._local.me = req["me"]
+                    req["cookie_session"] = not self._bearer(headers)
+                    if req["cookie_session"] and method not in self.SAFE_METHODS and not self.same_origin(headers):
+                        raise Denied("this request did not come from this site: it was refused")
                     if (method not in ("GET", "HEAD") and self.hub.is_answer_only(req["me"])
                             and not self.hub.web_route_ok(req["me"], method, path)):
                         # its token reads: an agent that only answers writes only its reply in a chat, and it
@@ -369,6 +372,29 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             return code, {"Content-Type": "application/json"}, _json({"error": "no such endpoint"})
         return code, {"Content-Type": "text/html; charset=utf-8"}, b"Not found"
 
+    SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+
+    @staticmethod
+    def _bearer(headers: dict) -> bool:
+        """Whether the request carries a bearer token (an agent, an API client): not a session cookie, which a browser
+        sends by itself on a request another site makes."""
+        return str(headers.get("authorization", "")).lower().startswith("bearer ")
+
+    @staticmethod
+    def same_origin(headers: dict) -> bool:
+        """Whether a state-changing request made on a session cookie came from this server's own pages: the browser
+        says so (``Sec-Fetch-Site: same-origin``), else its ``Origin`` (its ``Referer`` when it sends no Origin) is
+        this server's own address (the ``Host`` it was reached by). One with none of them is not a browser's, and
+        is refused: a cookie alone never makes a change (the same-site cookie is no defence against another port on
+        this host, or a sibling subdomain). Requests with a bearer token are not asked this."""
+        if str(headers.get("sec-fetch-site", "")).lower() == "same-origin":
+            return True
+        mine = {str(headers.get(h, "")).strip().lower() for h in ("host", "x-forwarded-host")} - {""}
+        said = str(headers.get("origin") or headers.get("referer") or "").strip()
+        if not said or said == "null":
+            return False
+        return urllib.parse.urlsplit(said).netloc.lower() in mine
+
     def authenticate(self, headers: dict, query: dict) -> dict:
         auth = headers.get("authorization", "")
         if auth.lower().startswith("bearer "):
@@ -396,6 +422,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
     # ------------------------------------------------------------------------------------------ helpers
     @staticmethod
     def body_json(req) -> dict:
+        if req.get("cookie_session") and req["body"] and "json" not in str(
+                (req.get("headers") or {}).get("content-type", "")).lower():
+            raise Invalid("the request body is sent as application/json")  # a page's own call; a form is not JSON
         try:
             data = json.loads(req["body"] or b"{}")
         except ValueError:
@@ -1451,7 +1480,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         subject = run.get("subject") or run.get("record")
         named = ([run["record"]] if own and run.get("record") and run["record"] != subject else []) + [
             v for v in vals.values() if isinstance(v, str) and v not in (subject, run.get("record"))]
-        refs = [self._ref_html(me, v) for v in named]
+        reach = self.reach_of(me)
+        refs = [self._ref_html(me, v) for v in named if not reach.keeps_from(v)]  # one out of reach is not named
         return " · ".join(r for r in refs if r)
 
     def _urgent_band(self, me, groups: list[dict], *, here: str = "/", records=(), about: str | None = None) -> str:
@@ -2839,7 +2869,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                     shown = {k: v for k, v in out.items() if k not in ("by", "by_kind", "by_name", "event", "signature")}
                     if out.get("by_kind") == "agent" and s.kind == "gate":
                         shown = {"decided by": f"{self.member_name(out['by'])} (an agent)", **shown}
-                    detail = f"<details><summary class='muted'>result</summary>{self._values(shown)}</details>"
+                    shown = without_kept(hub, me, shown, self.reach_of(me)) or {}  # not what names a record out of reach
+                    detail = (f"<details><summary class='muted'>result</summary>{self._values(shown)}</details>"
+                              if shown else "")
                 else:
                     detail = f'<div class="muted">result needs access to: {e(", ".join(missing))}</div>'
             if st.get("error"):
@@ -3483,13 +3515,18 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
 
     OUTSIDE_ADDRESS = re.compile(r"https?://[^\s<>\"']+")
 
-    def _values(self, v, me: dict | None = None, fields: list[dict] | None = None, outside: bool = False) -> str:
+    def _values(self, v, me: dict | None = None, fields: list[dict] | None = None, outside: bool = False,
+                pruned: bool = False) -> str:
         """Values as a person reads them. With the ``fields`` they answer (a draft's: ``draft_fields``), each is
         said under its field's label, and a choice by its words (Kind of job: Deep clean). A ``summary`` (a step's own
         sentence) reads as on the record's page: each record named in it a link (``_said_html``). A draft that carries
         the ``outside`` mark (an agent wrote it after reading words from outside the practice) is read as the person
         will decide on it: its text is formatted by the same safe renderer as any page (never raw HTML), an http(s)
         address is a link that opens in a new tab, and the mark itself is not a row (the note above it says it)."""
+        if me is not None and not pruned:
+            v = without_kept(self.hub, me, v, self.reach_of(me))  # what names a record out of their reach is not said
+            if v is None:
+                return "<span class='muted'>—</span>"
         if isinstance(v, dict):
             outside = outside or isinstance(v.get("outside"), dict)
             by_name = {f["name"]: f for f in fields or []}
@@ -3505,14 +3542,15 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                     return self.markdown_html(x, None, me)  # the draft's own text, formatted as the rest of Nova's is
                 if k == "summary" and me is not None and isinstance(x, str) and "\n" not in x:
                     return self._said_html(me, x)  # a step's own sentence: read as on the record's page, refs named
-                return self.who(self._member_of(k, x)) if self._member_of(k, x) else self._values(x, me, outside=outside)
+                return self.who(self._member_of(k, x)) if self._member_of(k, x) else self._values(x, me, outside=outside,
+                                                                                              pruned=True)
             # who did it, or who it is about, named (not their id or their kind); a reference, linked by its title
             rows = "".join(f"<tr><th>{e(by_name[k]['label'] if k in by_name else self.human(k))}</th>"
                            f"<td>{said(k, x)}</td></tr>"
                            for k, x in v.items() if k not in ("event", "by_kind", "by_name", "outside"))
             return f"<table class='kv'>{rows}</table>"
         if isinstance(v, list):
-            return ("<ul>" + "".join(f"<li>{self._values(x, me, outside=outside)}</li>" for x in v) + "</ul>"
+            return ("<ul>" + "".join(f"<li>{self._values(x, me, outside=outside, pruned=True)}</li>" for x in v) + "</ul>"
                     if v else "<span class='muted'>none</span>")
         if v is None or v == "":
             return "<span class='muted'>—</span>"
@@ -3546,8 +3584,10 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         rt = self.hub.record_type(rtype)
         if rt is None:
             return None
+        if self.reach_of(me).keeps_from(v):  # out of their reach: no link, not even its kind
+            return '<span class="muted">a record you may not see</span>'
         text = rt.label
-        if self._may_read(me, rtype) and not self.reach_of(me).keeps_from(v):
+        if self._may_read(me, rtype):
             try:
                 rec = self.hub.redact(me, self.hub.records.read(rtype, rid))
             except HubError:
@@ -3559,6 +3599,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
     def _output_html(self, out: dict, me: dict) -> str:
         """A step's or a notice's output: its ``summary`` as a sentence first (the rest under Details), references
         as links named in words."""
+        out = without_kept(self.hub, me, out, self.reach_of(me)) if isinstance(out, dict) else out  # (out of reach: not said)
         if isinstance(out, dict) and isinstance(out.get("summary"), str) and out["summary"].strip():
             rest = {k: v for k, v in out.items() if k != "summary"}
             more = (f'<details><summary>Details</summary>{self._values(rest, me)}</details>' if rest else "")

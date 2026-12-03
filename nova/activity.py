@@ -122,6 +122,8 @@ class ActivityMixin:
                     settled = False
                 ok = view.step_visible(wf, sid)[0]
                 said = said_of(output) if state == "done" and ok and not withheld else None
+                if said and visibility.names_kept(self, viewer, said):
+                    said = None  # a sentence that names a record out of the viewer's reach says "done", no more
                 try:
                     title = wf.step(sid).title or sid
                 except KeyError:
@@ -296,6 +298,8 @@ class ActivityMixin:
             if key in seen:
                 continue
             seen.add(key)
+            if ref and "/" in ref and self.reach(viewer).keeps_from(ref):
+                continue  # a record out of the viewer's reach was started: they are told nothing of it
             readable = bool(ref) and "/" in ref and self._readable_type(viewer, ref.split("/", 1)[0], ref)
             found.append({"ref": ref, "run": (row or {}).get("id"), "readable": readable,
                           "status": (row or {}).get("status")})

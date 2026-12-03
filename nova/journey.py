@@ -302,7 +302,8 @@ class _Journey:
                     "ms": (steps.get(sid) or {}).get("ms"),
                     "since": (steps.get(sid) or {}).get("started_at") or (steps.get(sid) or {}).get("queued_at"),
                     "error": (steps.get(sid) or {}).get("error") if status == "failed" and not withheld else None,
-                    "said": said_of(output) if status == "done" and not withheld else None,
+                    "said": said_of(output) if status == "done" and not withheld
+                    and not visibility.names_kept(hub, self.viewer, said_of(output)) else None,
                     "retried": [{"at": e["at"], "by": self.who(e["actor"], e.get("actor_kind")),
                                  "reason": (e.get("data") or {}).get("reason") or None}
                                 for e in mine if e["action"] == "step.retried"],
@@ -414,6 +415,8 @@ class _Journey:
             if by and by["kind"] == "automatic" and came and run0.get("started_by"):
                 by = self.who(run0["started_by"]) or by  # a workflow made it: who asked for the work says more
             origin = self.hub.engine.started_by(run0) if came else None
+            if origin and self.hub.reach(self.viewer).keeps_from(origin["ref"]):
+                origin = None  # work on a record out of the viewer's reach started it: they are told nothing of it
             entered = {"how": "started" if origin else first["kind"], "by": by,
                        "label": (origin or {}).get("label"), "from": (origin or {}).get("ref")}
         state0 = first["state"] if first is not None and self.lc else None

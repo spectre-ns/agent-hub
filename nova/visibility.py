@@ -21,6 +21,7 @@ facts never use such a field, for anyone (titles travel: notices, pickers, the t
 from __future__ import annotations
 
 import copy
+import re
 
 from .workflows import Step, Workflow
 
@@ -140,6 +141,66 @@ def kept_by_reach(hub, member: dict | None, ref: str | None, reach=None) -> bool
     ``reach``: the member's :class:`Reach` already built, for a caller that asks of many records in one pass (one
     Reach, and what it has read of the scopes, serves them all); it is for that member and that call only."""
     return bool(ref) and "/" in str(ref) and bool((reach or hub.reach(member)).keeps_from(ref))
+
+
+_REF_IN_WORDS = re.compile(r"\b([A-Z][A-Za-z0-9]*)/([A-Za-z0-9][A-Za-z0-9_.-]*)")
+
+
+def refs_named(hub, value) -> list[str]:
+    """Every record named anywhere in ``value`` (a string, or lists and objects of them, their keys too): a whole
+    reference (``Epic/e8e5``, or a FHIR ``{"reference": ...}``) or one inside a sentence ("Made the epic Epic/e8e5.").
+    Only types the hub has; a member (``member:id``) is not a record. In the order first named."""
+    out: dict[str, None] = {}
+
+    def walk(v) -> None:
+        if isinstance(v, str):
+            for m in _REF_IN_WORDS.finditer(v):
+                ref = m.group(0).rstrip("._-")
+                if ref not in out and hub.record_type(m.group(1)) is not None:
+                    out[ref] = None
+        elif isinstance(v, dict):
+            for k, x in v.items():
+                walk(k)
+                walk(x)
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                walk(x)
+
+    walk(value)
+    return list(out)
+
+
+def names_kept(hub, member: dict | None, value, reach=None) -> bool:
+    """Whether ``value`` names a record that is out of the member's reach (``kept_by_reach``): the one question to
+    ask of any copy of record data made elsewhere (a run's input, a step's output or params, an event's data, a
+    sentence a step says) before it is shown, counted or linked. A hub with no scope, and a member who reaches all
+    of it, are never kept from anything."""
+    reach = reach or hub.reach(member)
+    if getattr(reach, "sees_all", False):
+        return False
+    return any(reach.keeps_from(ref) for ref in refs_named(hub, value))
+
+
+def without_kept(hub, member: dict | None, value, reach=None):
+    """``value`` without what names a record out of the member's reach: a list item, an object's entry, or a string
+    that does is left out whole (a sentence that names one says what it did to it), never shown blanked. ``None``
+    when all of it goes (a top-level string, or an object or list left empty by it)."""
+    reach = reach or hub.reach(member)
+    if getattr(reach, "sees_all", False):
+        return value
+    if isinstance(value, dict):
+        out = {}
+        for k, x in value.items():
+            if names_kept(hub, member, k, reach):
+                continue
+            kept = without_kept(hub, member, x, reach)
+            if kept is not None or x is None:
+                out[k] = kept
+        return out if out or not value else None
+    if isinstance(value, (list, tuple)):
+        out = [x for x in (without_kept(hub, member, x, reach) for x in value) if x is not None]
+        return out if out or not value else None
+    return None if names_kept(hub, member, value, reach) else value
 
 
 def scope_word(hub, member: dict | None, ref: str | None, reach=None) -> str:
@@ -316,6 +377,7 @@ class Viewer:
         self._withheld_subject: str | None = None
         self._withheld_ref: str | None = None
         self._run_record: dict[str, str | None] = {}
+        self._run_tainted: dict[str, bool] = {}
         self._reach = None  # one Reach for this page's worth of events
 
     def reach(self):
@@ -446,6 +508,11 @@ class Viewer:
             if masked:
                 missing = missing or self.missing(workflow_classes(wf))
                 return {**ev, "subject": "step", "data": {"hidden": f"{self.HIDDEN_STEP}: {', '.join(missing)}"}}
+        if data and self._names_kept(ev, data):
+            # the event, or the run it belongs to, names a record out of the member's reach somewhere in its data (an
+            # input, a step's params or result, a title made from one): what is left is only that the step happened
+            keep = {k: data[k] for k in self.STRUCTURE if k in data and not isinstance(data[k], (dict, list))}
+            return {**ev, "data": {**keep, "hidden": "content kept from you"}}
         if action in ("item.completed", "gate.decided", "action.ran", "step.failed", "item.held", "step.started",
                       "step.late") and wf and data.get("step"):
             ok, missing = self.step_visible(wf, data["step"])
@@ -495,6 +562,30 @@ class Viewer:
                                      "channel", "how", "status", "with", "over") if k in data}
         return {**ev, "data": {**keep, "hidden": f"content needs access to: {', '.join(hidden)}"}}
 
+
+    # what an event of a run that touches a record out of reach still says of itself: which step, doing what
+    STRUCTURE = ("step", "action", "workflow", "version", "how", "status", "signed")
+
+    def _run_names_kept(self, rid: str) -> bool:
+        """Whether a run's input, or anything its steps made, names a record out of the member's reach: every
+        step event of such a run keeps only its structure (a title or a project in one step's params is also in
+        its input and another's result, and only the run as a whole says which)."""
+        if rid not in self._run_tainted:
+            try:
+                run = self.hub.engine.run(rid)
+                self._run_tainted[rid] = names_kept(self.hub, self.me, [run.get("ctx"), run.get("input")],
+                                                    self.reach())
+            except Exception:  # noqa: BLE001 - a run that cannot be read names nothing to show
+                self._run_tainted[rid] = False
+        return self._run_tainted[rid]
+
+    def _names_kept(self, ev: dict, data: dict) -> bool:
+        """Whether an event's data, or the run it is of, names a record out of the member's reach (not its subject or
+        the keys ``in_reach`` asks of: such an event is left out whole)."""
+        if self.reach().sees_all or self._owner:
+            return False
+        return names_kept(self.hub, self.me, data, self.reach()) or bool(ev.get("run_id")
+                                                                         and self._run_names_kept(ev["run_id"]))
 
     def _file_withheld(self, ev: dict, data: dict) -> bool:
         """Whether the event is about a file a directive withholds from the member: then what it says of it (a

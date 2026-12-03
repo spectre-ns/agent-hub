@@ -287,3 +287,52 @@ def test_page_to_plan_to_approval_the_epic_shows_its_stories_and_the_page_its_ep
     code, at = call(web, "GET", f"/records/{src}", tok(plan, "ana"))
     back = at.split('class="children back-links"', 1)[1].split("</section>", 1)[0]
     assert "New checkout" in back and "Hidden work" not in back  # only what the reader may read
+
+
+# ------------------------------------------------------------------------------- a private project's epic stays unseen
+def _private_epic(plan, web=None):
+    """Lee plans an epic in a private project (Ana, a lead elsewhere, is no member of it) from a page both may read."""
+    lee = plan.member("lee")
+    plan.authz.write([("role:wiki-editor", "assignee", member_ref("ana"))])
+    walled = project(plan, lee, "LAKE", members=["lee"], private=True)
+    src = page(plan, title="Lake plan")
+    run = plan_it(plan, lee, src, walled, title="SECRETLAKE cleanup")
+    (epic,) = [r for r in epics(plan) if r["title"] == "SECRETLAKE cleanup"]
+    return src, run, f"Epic/{epic['id']}", walled
+
+
+def _traces(text, ref):
+    """What a page or a feed says of the private epic: its key, title, project, id or the word of its project."""
+    key = "LAKE-"
+    return [w for w in ("SECRETLAKE", key, ref, ref.split("/", 1)[1], "a project you are not in") if w in text]
+
+
+def test_a_non_member_sees_no_trace_of_a_private_epic_on_the_page_it_was_planned_from(plan, web):
+    src, run, ref, walled = _private_epic(plan)
+    code, seen = call(web, "GET", f"/records/{src}", tok(plan, "lee"))
+    assert code == 200 and "SECRETLAKE" in seen and "Planned from here" in seen and "LAKE-1" in seen  # a member sees it
+    code, seen = call(web, "GET", f"/records/{src}?tab=linked", tok(plan, "lee"))
+    assert code == 200 and ref in seen
+    for path in (f"/records/{src}", f"/records/{src}?tab=linked", f"/records/{src}?tab=history"):
+        code, seen = call(web, "GET", path, tok(plan, "ana"))
+        assert _traces(seen, ref) == [] or code in (403, 404), (path, code, _traces(seen, ref))
+        assert "Started from this" not in seen and "Planned from here" not in seen, path
+
+
+def test_the_track_api_gives_a_non_member_no_title_project_or_id_of_a_private_epic_in_the_run_that_made_it(plan, web):
+    """The run is the public page's, so its events are listed; the ones that carry the epic's words, its project or its
+    new id (the start, each step's params and results) keep only which step ran, and a member sees all of it."""
+    import json
+    src, run, ref, walled = _private_epic(plan)
+    code, mine = call(web, "GET", "/api/events?limit=2000", tok(plan, "lee"))
+    assert code == 200 and "SECRETLAKE" in mine and walled in mine and ref in mine  # the member sees all of it
+    code, theirs = call(web, "GET", "/api/events?limit=2000", tok(plan, "ana"))
+    assert code == 200
+    assert _traces(theirs, ref) == [] and walled not in theirs and walled.split("/", 1)[1] not in theirs
+    events = json.loads(theirs)["events"]
+    ours = [e for e in events if e.get("run_id") == run["id"]]
+    assert ours and any(e["action"] == "run.started" for e in ours)  # the run itself is still on the track, as a page's
+    assert all(set(e["data"]) <= {"step", "action", "workflow", "version", "how", "status", "signed", "hidden"}
+               for e in ours)
+    code, one = call(web, "GET", f"/api/runs/{run['id']}", tok(plan, "ana"))
+    assert code == 200 and _traces(one, ref) == [] and walled not in one

@@ -11,7 +11,7 @@ from nova.web.server import App
 def test_the_sponsor_approves_from_the_page(hub):
     run, hold = _high_risk_renewal(hub)
     app = App(hub, dev=True)
-    amara, jo = {"cookie": "nova_as=dr-amara"}, {"cookie": "nova_as=jo"}
+    amara, jo = {"cookie": "nova_as=dr-amara", "sec-fetch-site": "same-origin"}, {"cookie": "nova_as=jo", "sec-fetch-site": "same-origin"}
     code, _, body = app.handle("GET", f"/items/{hold}", amara, b"")
     assert code == 200 and b"waits for you" in body and b"approve" in body
     code, _, body = app.handle("GET", f"/items/{hold}", {"cookie": "nova_as=dr-liam"}, b"")
@@ -26,7 +26,7 @@ def test_the_sponsor_approves_from_the_page(hub):
     code, _, _ = app.handle("POST", f"/items/{hold}/decide", form, b"outcome=approve&comment=ok&seen=" + seen)
     assert code == 303
     assert hub.engine.run(run["id"])["steps"]["prepare"]["state"] == "done"
-    code, _, body = app.handle("GET", "/", {"cookie": "nova_as=dr-amara"}, b"")
+    code, _, body = app.handle("GET", "/", {"cookie": "nova_as=dr-amara", "sec-fetch-site": "same-origin"}, b"")
     assert code == 200
 
 
@@ -34,7 +34,7 @@ def test_a_decision_over_the_api_signs_what_the_context_showed(hub):
     import json
     run, hold = _high_risk_renewal(hub)
     app = App(hub, dev=True)
-    amara = {"cookie": "nova_as=dr-amara", "content-type": "application/json"}
+    amara = {"cookie": "nova_as=dr-amara", "sec-fetch-site": "same-origin", "content-type": "application/json"}
     code, _, _ = app.handle("POST", f"/api/items/{hold}/decide", amara, b'{"outcome": "approve"}')
     assert code == 422  # no seen
     code, _, body = app.handle("GET", f"/api/items/{hold}/context", amara, b"")
@@ -58,7 +58,7 @@ def test_dev_mode_asks_for_the_passphrase_as_in_use_and_only_one_never_set_may_b
     from test_web import passphrase
     run, hold = _high_risk_renewal(hub)
     app = App(hub, dev=True)
-    amara = {"cookie": "nova_as=dr-amara"}
+    amara = {"cookie": "nova_as=dr-amara", "sec-fetch-site": "same-origin"}
     body = app.handle("GET", f"/items/{hold}", amara, b"")[2].decode()
     assert "Your passphrase, to sign" in body and "Dev mode" not in body
     assert "Signing asks for the signer's passphrase" in app.handle("GET", "/login", {}, b"")[2].decode()

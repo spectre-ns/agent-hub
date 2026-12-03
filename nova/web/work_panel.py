@@ -158,7 +158,8 @@ class WorkPanel:
         hub = self.hub
         out = []
         parent = hub.engine.parent_record(ref)
-        if parent and hub.may_read(me, parent.split("/", 1)[0]):
+        reach = self.reach_of(me)
+        if parent and hub.may_read(me, parent.split("/", 1)[0]) and not reach.keeps_from(parent):
             out.append(f'<p class="wp-parent"><span class="muted">Made for</span> {self._family_link(parent, me=me)}</p>')
         # the move of another record whose automation started the work walking this one (``workflow.start``,
         # ``record.create``): "Started by “Needs a call” on <the lab result>"; one from before moves were noted on
@@ -168,7 +169,8 @@ class WorkPanel:
         # the same moment, is not the one that says where the record came from
         by = next((b for b in (hub.engine.started_by(r) for r in reversed(runs)) if b), None)
         src = str((by or {}).get("ref") or "")
-        if "/" in src and src != parent and src != ref and hub.may_read(me, src.split("/", 1)[0]):
+        if "/" in src and src != parent and src != ref and hub.may_read(me, src.split("/", 1)[0]) \
+                and not reach.keeps_from(src):
             label = (by or {}).get("label")
             out.append(f'<p class="wp-parent wp-started-by"><span class="muted">Started by</span> '
                        + (f"“{e(label)}” <span class=\"muted\">on</span> " if label else "")
@@ -200,6 +202,8 @@ class WorkPanel:
                     if "/" in kref and kref != ref and kref not in seen and kref not in skip:
                         seen.add(kref)
                         kids.append({"ref": kref, "run": run})
+        reach = self.reach_of(me)
+        kids = [k for k in kids if not reach.keeps_from(k["ref"])]  # one out of their reach is not there for them
         for n, kid in enumerate(kids):
             rtype = kid["ref"].split("/", 1)[0]
             krt = hub.record_type(rtype)
@@ -249,6 +253,8 @@ class WorkPanel:
     def _family_link(self, ref: str, rec: dict | None = None, me: dict | None = None) -> str:
         """A link to a parent or sub-record this member was checked for already, named by its title (a stub's, when
         the record is out of the member's reach: ``me`` is asked when the record is read here)."""
+        if me is not None and self.reach_of(me).keeps_from(ref):
+            return ""  # one out of the member's reach is not named, keyed or linked, whoever asks
         rec = rec if rec is not None else self.hub.redact(me, self.hub.records.read(*ref.split("/", 1)))
         name = self.hub.short_title(rec) if rec else ref
         return f'{self.key_tag_of(rec, name)}<a href="{e(self.record_href(ref))}">{e(name)}</a>'

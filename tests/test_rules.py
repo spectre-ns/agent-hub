@@ -26,7 +26,7 @@ from test_outside import fake, other, reach  # noqa: F401 - fixtures: a fake out
 from test_projects import firm as projects_firm  # noqa: F401 - fixture: the firm with projects
 from test_ticks import pollers  # noqa: F401 - fixture
 from test_web import server  # noqa: F401 - fixture
-from test_wiki_epic import plan  # noqa: F401 - fixture
+from test_wiki_epic import plan, web  # noqa: F401 - fixtures
 from test_wiki_research import firm as research_firm, internet, pack_dir  # noqa: F401 - fixtures
 from test_github import gh  # noqa: F401 - fixture: the firm with projects and github, a fake GitHub in place of the outside client
 from test_github_review import gh as review_gh  # noqa: F401 - fixture: the same with the review agent, a web agent, and opted in
@@ -17781,3 +17781,24 @@ def test_the_stand_in_keeps_its_pull_requests_apart_from_the_poll_s_state_so_nei
     import test_github_standin as t
     t.test_an_act_on_the_page_during_a_follow_of_the_poll_is_not_lost_and_the_poll_keeps_its_own_waiting_follows(gh, monkeypatch)
     t.test_the_stand_in_s_pull_requests_are_in_a_setting_of_their_own_and_a_demo_built_before_is_moved_on_its_first_read(gh)
+
+
+# ------------------------------------------------------------------------------------------- what is out of reach is not said
+def test_a_record_out_of_reach_is_named_by_nothing_that_shows_a_run_or_the_track(plan, web):
+    """AGENTS.md: ``names_kept`` / ``without_kept`` leave out whatever names a record out of the viewer's reach, and an
+    event of a run that names one keeps only its structure (a private project's epic, planned from a public page)."""
+    import test_wiki_epic as t
+    t.test_a_non_member_sees_no_trace_of_a_private_epic_on_the_page_it_was_planned_from(plan, web)
+    t.test_the_track_api_gives_a_non_member_no_title_project_or_id_of_a_private_epic_in_the_run_that_made_it(plan, web)
+
+
+def test_a_cookie_session_changes_nothing_that_did_not_come_from_the_servers_own_pages(hub, server):
+    """AGENTS.md: a state-changing request on a session cookie must say it came from the server's own origin; a bearer
+    token is not asked."""
+    import test_csrf as t
+    cookie = f"nova_session={hub.start_session(M(hub, 'jo'))}"
+    assert t.post(server, "/api/events", {"Cookie": cookie, "Origin": "http://127.0.0.1:9999"})[0] == 403
+    assert t.post(server, "/api/events", {"Cookie": cookie, "Origin": server, "Content-Type": "application/json"})[0] == 200
+    token = hub.issue_token(M(hub, "jo"), "jo", "test")
+    assert t.post(server, "/api/events", {"Authorization": f"Bearer {token}", "Origin": "http://127.0.0.1:9999",
+                                          "Content-Type": "application/json"})[0] == 200

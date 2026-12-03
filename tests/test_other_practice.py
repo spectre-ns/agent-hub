@@ -45,7 +45,7 @@ def test_an_accounting_practice_files_a_return(firm):
 def test_its_web_pages_say_clients(firm):
     from nova.web.server import App
     app = App(firm, dev=True)
-    kim = {"cookie": "nova_as=kim"}
+    kim = {"cookie": "nova_as=kim", "sec-fetch-site": "same-origin"}
     code, _, body = app.handle("POST", "/clients", {**kim, "content-type": "application/x-www-form-urlencoded"},
                                b"name.0.text=Avery+Boudreau&email=a%40example.com&intake=1")
     assert code == 303
@@ -81,7 +81,7 @@ def test_a_firm_books_a_meeting_through_the_core(firm):
 def test_registering_the_same_client_twice_is_noticed(firm):
     from nova.web.server import App
     app = App(firm, dev=True)
-    kim = {"cookie": "nova_as=kim", "content-type": "application/x-www-form-urlencoded"}
+    kim = {"cookie": "nova_as=kim", "sec-fetch-site": "same-origin", "content-type": "application/x-www-form-urlencoded"}
     assert app.handle("POST", "/clients", kim, b"name.0.text=H%C3%A9l%C3%A8ne+C%C3%B4t%C3%A9")[0] == 303
     code, _, body = app.handle("POST", "/clients", kim, b"name.0.text=helene+cote")
     assert code == 200 and b"may be a client already registered" in body and len(firm.records.search("Client")) == 1
@@ -184,7 +184,7 @@ def test_a_reference_to_subject_is_picked_by_the_clients_title(firm):
     app = App(firm, dev=True)
     kim = firm.member("kim")
     c = firm.create_record(kim, "Client", {"name": [{"text": "Avery Boudreau"}], "email": "a@example.com"})
-    h = {"cookie": "nova_as=kim", "content-type": "application/x-www-form-urlencoded"}
+    h = {"cookie": "nova_as=kim", "sec-fetch-site": "same-origin", "content-type": "application/x-www-form-urlencoded"}
     code, _, page = app.handle("GET", "/records/Complaint/new", h, b"")
     assert code == 200 and b"Avery Boudreau \xc2\xb7 a@example.com" in page
     body = "about=Avery+Boudreau+%C2%B7+a%40example.com&what=Late+filing".encode()
