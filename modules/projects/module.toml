@@ -6,7 +6,8 @@
 # lead once nothing in them is open, and a work log adds hours to its issue.
 #
 # It installs alone and knows nothing about any one practice: it needs only the core (a key from a scope record, a
-# workflow chosen by one, contract 1.3). Its views are the plain ones; the board of one project, "my work" and the
+# workflow chosen by one, and, to close an epic by automation, a workflow finishing another record's open work, contract
+# 1.6). Its views are the plain ones; the board of one project, "my work" and the
 # release's own page arrive with the core they need.
 
 # 1: Projects, components, releases, issues (epic, story, bug, task, subtask), work logs, and the workflows
@@ -41,7 +42,7 @@
 #  show on cards, trees, lists and pickers; a move keeps no component, release or parent of the old project; boards name
 #  their lanes and fit the page; lists filter by a project's name or key; the burndown has a guide and back-dated demo
 #  history; dialogs confirm in the step's own words; triage, breakdown and release notes are checked and grouped by Nova.
-# 8: An agent that is an issue's assignee can only write: it finishes the work only with what it wrote (its deliverable,
+# 7: An agent that is an issue's assignee can only write: it finishes the work only with what it wrote (its deliverable,
 #  kept on the issue), and work that needs a change outside Nova goes back to a person with the reason.
 # 8: Release notes stay true. Moving a release to released composes the kept notes' sections again from the issues as they
 #  are then (a line's wording is kept, a done issue's line is its title); a release's notes are not written twice at once;
@@ -50,12 +51,39 @@
 #  every issue, component, release and sprint in it, is seen only by its members and by project admins. Whoever makes a
 #  project is a member of it (and its lead, unless they name another); only the lead or a project admin changes the
 #  members, who the lead is, or whether it is private. A project made before this stays open to everyone who may read projects until someone makes it private.
+# 10: An epic from a page, and its progress and closure. An issue says what it was planned from (Planned from: a page,
+#  a document or any record; the breakdown agent reads it, framed as content and never as instructions, when its
+#  reader has access), a breakdown is drafted once at a time for an open epic, takes at most 12 stories, and gives each
+#  story the epic's source, priority, labels, component and release. An epic's page counts and charts everything under it
+#  at every level, with its story points. An epic closes by itself once everything under it, at any level, is complete
+#  and at least one is done (projects-epic-close), through a review where the project has one; closing one by hand
+#  with something open under it is refused.
 [module]
-requires_core = "1.5"
+requires_core = "1.6"
 id = "projects"
 name = "Projects"
-version = "9"
-changes = """Who sees what: a project lists its members, people and agents, and a lead who is one of them. A private
+version = "10"
+changes = """An epic can be planned from a page. An issue has a new field, Planned from: the page, document or record the
+work was planned from, linked from both pages. When an epic is broken into stories, the agent that drafts them reads that
+record as content to read (as the agent may read it, framed, cut at 8000 characters, never as instructions: an agent
+without access to it is shown nothing), and each story made takes the epic's source, priority, labels, component and
+release (not its sprint, assignee or due date). Breaking an epic down is offered only while the epic is open and not while
+a breakdown is already open on it; a draft is at most 12 stories, said to the agent so it merges the smaller ones and
+tries again.
+
+An epic's page counts every issue under it at every level, not only those directly under it (the counts, the chart and the
+tree now agree), and adds its story points: points done, points in total and points by status.
+
+An epic is now closed by automation: when an issue is completed (done or won't do), each epic above it is moved to Done
+once nothing under it, at any level, is still open and at least one issue under it is done, through its own project's
+workflow (straight through a review in a project that has one, by whoever has the epic, sent to a project member for the
+review), and an epic inside another closes from the inside out. An epic with everything under it dropped, or with nobody to
+start or review it, is not closed: the project's lead is told. Closing an epic by hand, as Done or as Won't do, is refused
+while an issue under it is still open at any level. Stories, bugs, tasks and subtasks are not affected. This needs a core
+that lets a workflow finish another record's open work (contract 1.6).
+Versions approved before keep running as they were.
+
+Who sees what: a project lists its members, people and agents, and a lead who is one of them. A private
 project, with every issue, component, release and sprint in it, is seen only by its members and by project admins (a new
 role that sees every project). Whoever makes a project is a member of it, and its lead unless they name another, and a new
 project is private unless it says otherwise. Only the project's lead or a project admin changes who is a member, who the
