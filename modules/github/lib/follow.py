@@ -37,6 +37,25 @@ def _pull_words(pr: dict) -> str:
     return f"{pr.get('repo')}#{int(pr.get('number') or 0)}"
 
 
+def _phrase(words: list[str]) -> str:
+    """"pull request a#1", "pull requests a#1 and a#2", "pull requests a#1, a#2 and a#3"."""
+    if len(words) == 1:
+        return f"pull request {words[0]}"
+    return f"pull requests {', '.join(words[:-1])} and {words[-1]}"
+
+
+def _merged_words(hub, sref: str, pr_ref: str, pr: dict) -> list[str]:
+    """The merged pull requests that settle a story (every one, as ``owner/name#number``), or none when the story is not
+    finished by a merge. The pull request that happened to change (a later one, closed unmerged) is not the one that
+    settled it, so the words name the merged ones."""
+    lb = _lb()
+    pulls = {ref: p for ref, p in lb.rollup.pulls_of(hub, sref)}
+    pulls.setdefault(pr_ref, pr)
+    merged = sorted((p for p in pulls.values() if p.get("state") == "merged"),
+                    key=lambda p: (str(p.get("repo") or ""), int(p.get("number") or 0)))
+    return [_pull_words(p) for p in merged]
+
+
 def _lead(hub, story: dict) -> str | None:
     """The project lead of a story's project (a member id), or None."""
     proj = _read(hub, schema.ref_of(story.get("project")))
@@ -175,13 +194,13 @@ def _reviewer(engine, sref: str, story: dict, pr: dict) -> str | None:
                  if m and m != mine and m in may and (not members or m in members)), None)
 
 
-def _answer(engine, sref: str, story: dict, pr: dict, frm: str, to: str):
+def _answer(engine, sref: str, story: dict, pr: dict, frm: str, to: str, merged: list[str] | None = None):
     """What the story's open work is answered with when GitHub moves it, and who is given the work the move sets going:
     ``(answer, assign)``; ``assign`` is the engine's picks (``{"projects-review/review": "<member>"}``), empty when none
     is needed. ``(None, {})`` when it cannot be answered (a move to In progress with nobody assigned). Each answer names
     the pull request in plain words (the Pull requests tab has the link); the move's History line is ``_said``."""
     hub = engine.hub
-    what = f"pull request {_pull_words(pr)}"
+    what = _phrase(merged) if merged else f"pull request {_pull_words(pr)}"
     if (frm, to) == ("todo", "in-progress"):
         assignee = str(schema.ref_of(story.get("assignee")) or story.get("assignee") or "").removeprefix("member:")
         return ({"assignee": assignee}, {}) if assignee else (None, {})
@@ -189,11 +208,11 @@ def _answer(engine, sref: str, story: dict, pr: dict, frm: str, to: str):
         return {"comment": f"Changes were requested on {what} on GitHub."}, {}
     if to == "in-review":
         asked = {"requested": "review requested", "approved": "approved"}.get(pr.get("review"), "ready for review")
-        if pr.get("state") == "merged":
+        if merged or pr.get("state") == "merged":
             asked = "merged"
-        answer = {"note": f"Sent for review because {what} is {asked} on GitHub."}
+        answer = {"note": f"Sent for review because {what} {'are' if merged and len(merged) > 1 else 'is'} {asked} on GitHub."}
         if not story.get("deliverable"):
-            answer["deliverable"] = f"Pull request {_pull_words(pr)} on GitHub."
+            answer["deliverable"] = f"{_phrase(merged).capitalize() if merged else 'Pull request ' + _pull_words(pr)} on GitHub."
         if _workflow_of(hub, story) == REVIEW_FLOW:
             who = _reviewer(engine, sref, story, pr)
             return (answer, {f"{REVIEW_FLOW}/{REVIEW_STEP}": who}) if who else (None, {})
@@ -208,9 +227,10 @@ def _answer(engine, sref: str, story: dict, pr: dict, frm: str, to: str):
     return {}, {}
 
 
-def _because(pr: dict, frm: str, to: str) -> str:
+def _because(pr: dict, frm: str, to: str, merged: list[str] | None = None) -> str:
     """Why a story was moved, in a few words: said in the follow run's step, so the story's History names the pull request."""
-    what = f"pull request {_pull_words(pr)}"
+    what = _phrase(merged) if merged else f"pull request {_pull_words(pr)}"
+    was = "were" if merged and len(merged) > 1 else "was"
     if (frm, to) == ("todo", "in-progress"):
         return f"Started because {what} was opened"
     if (frm, to) == ("in-review", "in-progress"):
@@ -218,17 +238,17 @@ def _because(pr: dict, frm: str, to: str) -> str:
     if to == "in-review":
         return f"Sent for review because {what} is ready for it"
     if to == "done":
-        return f"Done because {what} was merged"
+        return f"Done because {what} {was} merged"
     return f"Moved because {what} changed"
 
 
-def _said(pr: dict, frm: str, to: str) -> str:
+def _said(pr: dict, frm: str, to: str, merged: list[str] | None = None) -> str:
     """What the story's History says on a move GitHub made: where it went and what happened on GitHub, in plain words
     ("Moved to In review: pull request owner/name#12 was opened for review on GitHub"). The pull request is named as
     ``owner/name#number`` only: never its title or branch, which are words from outside."""
-    what = f"pull request {_pull_words(pr)}"
-    if pr.get("state") == "merged":
-        happened = f"{what} was merged"
+    what = _phrase(merged) if merged else f"pull request {_pull_words(pr)}"
+    if merged or pr.get("state") == "merged":
+        happened = f"{what} {'were' if merged and len(merged) > 1 else 'was'} merged"
     elif (frm, to) == ("in-review", "in-progress"):
         happened = f"changes were requested on {what}"
     elif to == "in-review":
@@ -275,7 +295,8 @@ def act_advance(engine, run, step, params, actor):
     if rt is None or not rt.transition(frm, to):
         why = f"its project's workflow has no move from {WORDS.get(frm, frm)} to {WORDS.get(to, to)}"
         return {"advanced": False, "why": why, "code": "no-edge", "summary": f"{_name(hub, sref, story)}: {why}."}
-    answer, assign = _answer(engine, sref, story, pr, frm, to)
+    merged = _merged_words(hub, sref, str(run["record"]), pr) if story.get("github_state") == "merged" else None
+    answer, assign = _answer(engine, sref, story, pr, frm, to, merged)
     if answer is None:
         why = ("nobody is assigned to it" if to == "in-progress" else
                "nobody who works in the project can be sent it to review")
@@ -285,7 +306,7 @@ def act_advance(engine, run, step, params, actor):
     advance = CORE_ACTIONS.get("record.advance")
     if advance is None:
         raise ValueError("this Nova's core has no record.advance: the github module needs a newer core")
-    given = {"ref": sref, "to": to, "answer": answer, "say": _said(pr, frm, to), **({"assign": assign} if assign else {})}
+    given = {"ref": sref, "to": to, "answer": answer, "say": _said(pr, frm, to, merged), **({"assign": assign} if assign else {})}
     try:
         with hub.db:   # a savepoint: a move the story's workflow refuses leaves nothing of the attempt (a "taken by" event) behind
             out = advance(engine, run, step, given, actor) or {}
@@ -295,8 +316,8 @@ def act_advance(engine, run, step, params, actor):
         return {"advanced": False, "why": words, "summary": f"{_name(hub, sref, story)} was not moved: {words}."}
     moved = bool(out.get("advanced"))
     return {"advanced": moved, "why": str(out.get("why") or ""), "code": out.get("code"),
-            "because": _because(pr, frm, to) if moved else None,
-            "summary": f"{_name(hub, sref, story)} moved to {WORDS.get(to, to)}. {_because(pr, frm, to)}." if moved
+            "because": _because(pr, frm, to, merged) if moved else None,
+            "summary": f"{_name(hub, sref, story)} moved to {WORDS.get(to, to)}. {_because(pr, frm, to, merged)}." if moved
             else f"{_name(hub, sref, story)} stays {WORDS.get(frm, frm)}" + (f": {out['why']}." if out.get("why") else ".")}
 
 
@@ -461,6 +482,10 @@ def act_link(engine, run, step, params, actor):
                                    f"next reads it.")
             return _not_linked(f"{name} is not linked to {_pull_words(pr)}.")
         hand.remove(sref)
+    elif sref in keyed:   # its key in the text links it already: a hand link beside it would only be a second, silent one
+        return {"linked": False, "stories": sorted({*keyed, *hand}), "follow": None,
+                "summary": f"{name} is already linked to {_pull_words(pr)} by its key in the title, branch or description, "
+                           f"so nothing was added."}
     elif sref not in hand:
         hand.append(sref)
     stories = sorted({*keyed, *hand})
@@ -476,4 +501,8 @@ def act_link(engine, run, step, params, actor):
         engine.alert(run, step, f"{name} is linked, but following the pull request did not start: {str(exc)[:200]}",
                      assignee=_lead(hub, story), role="project-lead", about=pr_ref)
     words = "unlinked from" if change == "unlink" else "linked to"
+    if change == "unlink" and sref in keyed:   # a hand link made before its key was written: the key still links it
+        return {"linked": True, "stories": stories, "follow": follow,
+                "summary": f"The link you made from {name} to {_pull_words(pr)} was taken off, but it stays linked by its "
+                           f"key in the title, branch or description. Take the key out of the text on GitHub to unlink it."}
     return {"linked": True, "stories": stories, "follow": follow, "summary": f"{name} is {words} {_pull_words(pr)}."}

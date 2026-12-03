@@ -446,7 +446,7 @@ workflow are two fields of one record, and a record moved to another client take
 - **A run started because of a condition ends when the record no longer meets it.** An event workflow about a record
   may say `trigger.where` (over `record`, and `scope`: the record its type is keyed from) and `trigger.ends_when_not =
   true`: it starts only for a record the condition holds for, and on each save of the record a run nobody has begun
-  (no work of it claimed, held, taken over, passed on, answered or decided) whose record no longer meets the condition is
+  (no work of it claimed and kept, held, taken over, passed on, answered or decided: a claim given back, or an agent's escalated to people, is not a beginning) whose record no longer meets the condition is
   withdrawn (`run.stopped`, "withdrawn: the record no longer meets its start condition"). So a companion started for a
   record in a scope that asks for it (`scope.<flag> == true`) is withdrawn when the record moves to a scope that does not;
   once its work is begun it is left to the people on it.

@@ -426,6 +426,29 @@ def _retry_follows(hub, names: list[str], errors: list[str]) -> None:
     update_state(hub, settle)
 
 
+def _refollow_assigned(hub, names: list[str], errors: list[str]) -> None:
+    """Follow again a pull request that told the lead a story had nobody to work it (``unassigned:<story>``) once that
+    story has someone assigned or has left To do: the poll finds nothing changed on GitHub, so nothing else would look at
+    it again, and a merged pull request would leave its story waiting. The follow forgets the flag once it no longer
+    holds, so the pull request is followed this once."""
+    from nova import schema
+    for name in names:
+        rows = hub.db.records.find({"type": "PullRequest", "data.repo": name,
+                                    "data.told": {"$elemMatch": {"$regex": "^unassigned:"}}}, fields=["data"])
+        for row in rows:
+            rec = row["data"]
+            waiting = [str(f).split(":", 1)[1] for f in rec.get("told") or [] if str(f).startswith("unassigned:")]
+            for sref in waiting:
+                story = hub.records.read(*sref.split("/", 1)) if "/" in sref else None
+                if story is not None and (schema.ref_of(story.get("assignee")) or story.get("assignee")
+                                          or story.get("status") != "todo"):
+                    try:
+                        start_follow(hub, f"PullRequest/{rec['id']}")
+                    except Exception as exc:  # noqa: BLE001 - said at the end of the poll; tried again at the next
+                        errors.append(f"{name}: the follow-up of PullRequest/{rec['id']} did not start: {str(exc)[:200]}")
+                    break
+
+
 def _follow(hub, name: str, refs: list[str], errors: list[str]) -> None:
     """Keep ``refs`` (pull requests that changed) to be followed, and follow them."""
     update_state(hub, lambda st: repo_state(st, name).update(pending_follow=_pending(repo_state(st, name), refs)))
@@ -468,6 +491,7 @@ def sync(hub, now=None) -> dict:
         return {"skipped": "not yet"}
     errors = []
     _retry_follows(hub, [r["name"] for r in cfg["repos"]], errors)   # the follows an earlier poll could not start
+    _refollow_assigned(hub, [r["name"] for r in cfg["repos"]], errors)   # a story told as having nobody, since assigned
     if cfg["stand_in"]:   # no call at all: what the demo made is read again through the same path (nothing changes)
         _say_stand_in(hub)
         changed = []

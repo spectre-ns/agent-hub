@@ -147,7 +147,9 @@ Matching is narrow on purpose: a wrong match costs a story moved on.
   project), for a pull request that does not name its issue, or that Nova did not link because of who opened it. The picker
   lists only the issues of the pull request's own project (`same = "project"` on the input), and a start that names
   another project's is refused before it begins, saying so. A pick that cannot be made (an issue that was never linked by
-  hand, one linked by its key in the text) ends the run with a plain “Not linked: …” and why; it is never a failed step. A link made by a key in the text is not taken
+  hand, one linked by its key in the text) ends the run with a plain “Not linked: …” and why; it is never a failed step. Linking a story the text already
+  names by its key says it is already linked by its key and adds nothing; taking off a hand link made beside a key says the
+  key still links it. A link made by a key in the text is not taken
   off here: take the key out of the text on GitHub.
 
 ### Whose pull requests and reviews count
@@ -172,7 +174,8 @@ A story's **Pull request state** field is worked out over all of its pull reques
 What `github-follow` then does to the story, by its own project's workflow, as that workflow's own move (`record.advance`)
 with the pull request named in the answer, so the story's History says why it moved, in words (`say`): “Moved to In review:
 pull request sandpiper-demo/sandpiper#105 was opened for review on GitHub”, “Moved to In progress: changes were requested
-on pull request …”, “Moved to Done: pull request … was merged on GitHub”. It works from the story's whole state
+on pull request …”, “Moved to Done: pull request … was merged on GitHub” (when a merge finishes it, the pull requests named are the merged
+ones, all of them: “pull requests a#1 and a#2 were merged”; never one that was closed unmerged after). It works from the story's whole state
 (`follow.NEXT`), one move at a time, from where the story is, at most four moves in a run, and stops at the first move that is
 not made:
 
@@ -188,6 +191,8 @@ not made:
   request closed without merging gives nobody the story. In a project
   that reviews it goes through In review. If it has no assignee and the author is mapped to no one, it stays To do and the
   project lead is told once ("nobody is assigned, and Nova does not know who <login> is", with the way to put it right).
+  Once someone is assigned (or the story has moved on), the next poll follows its pull requests again, whether or not
+  GitHub changed anything, so a story whose only pull request merged in the meantime is finished.
 - **The move to In progress needs an assignee.** The move to In review in a project that reviews is sent to a person who holds
   `project-member` and is not the one who works the story: the pull request's own reviewer first (the first mapped person
   whose review was asked for, or who last reviewed), then the project's lead, then its other members (only those, when the
@@ -218,15 +223,25 @@ workflow decides what it accepts. The agent's review (below) moves nothing: only
 
 ## Sending a comment
 
-A member with `project-member`, `project-lead` or `project-admin` starts **Comment on this pull request**
-(`github-comment`) on a pull request page, writes the comment, reads it once more and chooses Send to GitHub. Nothing is
-sent before they do. The run ends “Sent to GitHub”, or “Not sent: kept on the page” when it did not reach GitHub.
+A person with `project-member`, `project-lead` or `project-admin` who may read pull requests (the data class `github`)
+starts **Comment on this pull request** (`github-comment`) on a pull request page, writes the comment, reads it once more and
+chooses Send to GitHub. Nothing is sent before they do. The run ends “Sent to GitHub”, or “Not sent: kept on the page” when
+it did not reach GitHub. **Only a person starts it**: an agent holds `project-member` too, and is refused at the start, in
+words (`trigger.start_guard`), as is a person who may not read pull requests.
 
 - It is a comment on the pull request's conversation, to the issue-comments address of that repository and no other
   (`POST /repos/<owner>/<name>/issues/<number>/comments`). It is never a review, an approval or a merge, whatever the token
   could do.
 - It is signed "-- sent from Nova by <name>" unless the person unticks that, because GitHub shows only the token's owner.
-  It holds 10000 characters at most.
+  The comment, signature included, holds 10000 characters at most: the form takes up to 9897 of the person's own (the
+  signature takes up to 104), and a longer one is refused with how many to take off, never cut.
+- **It is checked as the review's findings are** (`review.comment_problems`, as the answer is given and again at the send):
+  no link outside this repository (an address, a link definition, a protocol-relative or mailto target, another
+  repository by name), no `@` mention, no line that starts with a slash or a bot's command word and nothing that looks
+  like a secret, each refused in words that say what to change. The text is read as GitHub reads it, normalised
+  (NFKC) with zero-width and other format characters taken out. A refused comment is neither sent nor kept.
+- **Its words are in the track for those who may read the pull request**: the work reads the class `github`, so a member
+  who may not read it sees “content needs access to: github” in place of the comment in the run's History and the track.
 - It is sent as the person who started the run, with the write token. Nova writes the comment on the pull request's record
   as well: when, who, the words and whether it reached GitHub, so one that did not go is not lost.
 
@@ -355,7 +370,9 @@ write to the pull request (its checks, the follow's note, a person's comment, a 
 one is open, and a head that was reviewed is not posted twice.
 
 **Review again.** A project lead may start `github-review` by hand ("Review again") from the pull request's page, but only
-while a review is wanted: the run ends when it no longer is, and there is never more than one open for a pull request. After a
+while a review is wanted: the run ends when it no longer is (also when the agent claimed the work and handed it up to
+people, since a claim given back is no beginning; a person who has taken it up is left to finish), and there is never more
+than one open for a pull request. After a
 review that could not be posted was dealt with (below) the pull request no longer wants one for that head: a new head, or a
 review asked for again on one, is reviewed as any other.
 
@@ -387,7 +404,10 @@ knows what the pull request is. They must be at most 4000 characters, with no pi
 character that is not a letter or digit (GitHub calls the person), no line that starts with `/` or a bot's command word (the
 quoting is the defence; this is a second net), and links only to that repository's own pages on GitHub: the address is
 parsed, its host must be the configured one, its path under the repository, with no `..`, no encoded dot or slash, no bare
-host name and no other repository's pull request or commit by name. They must have nothing that looks like a secret (a token prefix such as `ghp_`, a
+host name and no other repository's pull request or commit by name. A reference-style link's definition (`[1]: ...`, which
+GitHub honours inside a quote too) is held to the same, so a protocol-relative (`//host`) or `mailto:` target is refused.
+The text is read as GitHub reads it: normalised (NFKC, so a fullwidth `＠` is a mention) and with zero-width and other
+format characters taken out (so a token split by one is still a token). They must have nothing that looks like a secret (a token prefix such as `ghp_`, a
 private key, a long run of hex or base64), and with the value of none of the variables the settings name. When the agent
 was shown only part of the change, they must say "partial review". A refusal says why, in words, without repeating what was
 found.

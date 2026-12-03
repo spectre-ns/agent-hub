@@ -16,6 +16,7 @@ text is checked on the way in (``guard``, as the step's answer) and again by the
 import os
 import posixpath
 import re
+import unicodedata
 from urllib.parse import unquote, urlsplit
 
 MAX_TEXT = 4000          # characters of findings
@@ -31,6 +32,9 @@ HTML = re.compile(r"</?[A-Za-z!?][^>]*>")
 MENTION = re.compile(r"(?<!\w)@[A-Za-z0-9_]")     # after any non-word character, or at the start: GitHub calls the person
 LINK = re.compile(r"""(?:https?://|www\.)[^\s<>"'\])`]*""", re.I)
 LINK_TARGET = re.compile(r"\]\(\s*<?([^)\s>]+)")
+# a reference-style link's definition (``[1]: //evil.example``), which GitHub honours at the start of a line and inside a
+# block quote too; a footnote (``[^1]: ...``) is no link
+LINK_DEF = re.compile(r"^[ \t>]*\[(?!\^)[^\]\n]{1,200}\]:\s*<?([^\s>]*)", re.M)
 BARE_HOST = re.compile(r"(?<![\w/.@:-])(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}/[^\s<>\"'\])`]*")   # github.com/other/repo, no scheme
 OTHER_REPO = re.compile(r"(?<![\w/.@:-])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:#\d+|@[0-9a-fA-F]{7,40})")   # owner/repo#12
 # A line that starts a command for a bot that watches comments. The defence against these is the quoting of every line of
@@ -128,37 +132,37 @@ def facts(cfg: dict, record: dict, *, truncated: bool = False) -> dict:
             "env": [n for n in (cfg.get("read_env"), cfg.get("write_env"), cfg.get("review_env")) if n]}
 
 
-def clean(text, pull: dict) -> list[str]:
-    """What is wrong with ``text`` as the review agent's findings, in words (empty: it may go). At most 4000 characters; no
-    markdown image, raw HTML or ``@`` mention (after any non-word character, or at the start); no line that starts with ``/`` or
-    a bot's command word (a short second net: the defence is ``quoted``); links parsed, not compared as text, and only to this
-    repository's own pages on the configured GitHub (no bare host, no other repository by name); nothing
-    that looks like a secret (a token prefix such as ghp_ or github_pat_, a private key, a long run of hex or base64); never
-    the value of any environment variable the settings name; and, when the agent was not shown all of the change, the words
-    "partial review". Nothing in the problems repeats what was found."""
-    t = str(text or "")
+def plain_form(text) -> str:
+    """The text as a reader (and GitHub) takes it, for the checks: Unicode compatibility-normalised (a fullwidth ``＠`` is
+    ``@``) with every control and format character taken out but a new line and a tab (a zero-width space inside a token
+    or a mention hides it from a pattern and not from GitHub)."""
+    t = unicodedata.normalize("NFKC", str(text or "")).replace("\r\n", "\n").replace("\r", "\n")
+    return "".join(c for c in t if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cf"))
+
+
+def _unsafe(t: str, pull: dict, who: tuple[str, str]) -> list[str]:
+    """The checks the findings and a person's comment share, on text already put through ``plain_form``: a mention, a link
+    that leaves this repository (an address, a link definition, a protocol-relative or mailto target, a
+    bare host, another repository by name), a line that is a bot's command, and a secret. ``who``: how the words are
+    called ("the findings" or "your comment") and the verb that goes with it. Nothing in them repeats what was found."""
+    name, has = who
     problems = []
-    if not t.strip():
-        problems.append("the findings are empty: they must say what was found, or that the change could not be judged")
-    if len(t) > MAX_TEXT:
-        problems.append(f"the findings are {len(t)} characters, and may be at most {MAX_TEXT}: only the few points that matter")
-    if IMAGE.search(t):
-        problems.append("the findings have a picture, and pictures are not sent")
-    if HTML.search(t):
-        problems.append("the findings have raw HTML (a tag between < and >), and only plain markdown is sent")
     if MENTION.search(t):
-        problems.append("the findings mention someone with @, which notifies them: a person is named in words")
+        problems.append(f"{name} mention{'s' if has == 'has' else ''} someone with @, which notifies them: a person is "
+                        f"named in words")
     web, repo = str(pull.get("web") or "").rstrip("/"), str(pull.get("repo") or "")
-    elsewhere = [t for t in dict.fromkeys([*LINK.findall(t), *LINK_TARGET.findall(t)]) if not _own_link(t, web, repo)]
+    targets = [*LINK.findall(t), *LINK_TARGET.findall(t), *LINK_DEF.findall(t)]
+    elsewhere = [x for x in dict.fromkeys(targets) if x and not _own_link(x, web, repo)]
     elsewhere += BARE_HOST.findall(t)
     elsewhere += [m.group(0) for m in OTHER_REPO.finditer(t) if m.group(1).lower() != repo.lower()]
     if elsewhere:
-        problems.append("the findings link or refer to somewhere other than this repository's own pages on GitHub (an "
-                        "address that does not stay inside it, a bare host name, or another repository's pull request or "
-                        "commit): it must be said in words")
+        problems.append(f"{name} link{'s' if has == 'has' else ''} or refer{'s' if has == 'has' else ''} to somewhere other "
+                        f"than this repository's own pages on GitHub (an address or link definition that "
+                        f"does not stay inside it, a mailto: target, a bare host name, or another repository's pull request or commit): "
+                        f"it must be said in words")
     if BOT_LINE.search(t):
-        problems.append("a line of the findings starts with a slash or a bot's command word: a bot that watches comments "
-                        "would read it as a command, so it must be said in words")
+        problems.append(f"a line of {name} starts with a slash or a bot's command word: a bot that watches comments would "
+                        f"read it as a command, so it must be said in words")
     head = str(pull.get("head_sha") or "").lower()
     secret = bool(TOKEN_PREFIX.search(t) or PRIVATE_KEY.search(t))
     for run in HEX_RUN.findall(t):
@@ -168,17 +172,88 @@ def clean(text, pull: dict) -> list[str]:
         if re.search(r"[A-Z]", run) and re.search(r"[a-z]", run) and re.search(r"\d", run):
             secret = True
     if secret:
-        problems.append("the findings contain something that looks like a secret (a token, a key, or a long random "
-                        "string): none may be repeated, only said to be there")
-    for name in pull.get("env") or []:
-        value = os.environ.get(str(name), "")
+        problems.append(f"{name} contain{'s' if has == 'has' else ''} something that looks like a secret (a token, a key, or "
+                        f"a long random string): none may be repeated, only said to be there")
+    for env in pull.get("env") or []:
+        value = os.environ.get(str(env), "")
         if len(value) >= 6 and value in t:
-            problems.append("the findings contain the value of a secret the server holds, which is never repeated")
+            problems.append(f"{name} contain{'s' if has == 'has' else ''} the value of a secret the server holds, which is "
+                            f"never repeated")
             break
+    return problems
+
+
+def clean(text, pull: dict) -> list[str]:
+    """What is wrong with ``text`` as the review agent's findings, in words (empty: it may go). At most 4000 characters; no
+    markdown image, raw HTML or ``@`` mention (after any non-word character, or at the start); no line that starts with ``/`` or
+    a bot's command word (a short second net: the defence is ``quoted``); links parsed, not compared as text, and only to this
+    repository's own pages on the configured GitHub (no bare host, no link definition, protocol-relative or mailto target,
+    nor other repository by name); nothing
+    that looks like a secret (a token prefix such as ghp_ or github_pat_, a private key, a long run of hex or base64); never
+    the value of any environment variable the settings name; and, when the agent was not shown all of the change, the words
+    "partial review". The text is checked as GitHub reads it: normalised (NFKC) and with zero-width and other format
+    characters taken out, so a fullwidth ``＠`` or a token split by a zero-width space is not missed. Nothing in the
+    problems repeats what was found."""
+    raw = str(text or "")
+    t = plain_form(raw)
+    problems = []
+    if not t.strip():
+        problems.append("the findings are empty: they must say what was found, or that the change could not be judged")
+    if len(raw) > MAX_TEXT:
+        problems.append(f"the findings are {len(raw)} characters, and may be at most {MAX_TEXT}: only the few points that matter")
+    if IMAGE.search(t):
+        problems.append("the findings have a picture, and pictures are not sent")
+    if HTML.search(t):
+        problems.append("the findings have raw HTML (a tag between < and >), and only plain markdown is sent")
+    problems += _unsafe(t, pull, ("the findings", "have"))
     if pull.get("truncated") and "partial review" not in t.lower():
         problems.append("the review agent was shown only part of the change, so its findings must say \"partial review\" and "
                         "what was not seen")
     return problems
+
+
+def comment_problems(text, pull: dict, *, room: int) -> list[str]:
+    """What is wrong with a person's comment, in words that say what to change (empty: it may go): it has words, fits in
+    ``room`` characters (never cut for them: refused), and passes the findings' own checks for a mention, a link that
+    leaves this repository, a line that is a bot's command and a secret."""
+    raw = str(text or "")
+    problems = []
+    if not plain_form(raw).strip():
+        problems.append("your comment has no words: write it first")
+    if len(raw) > room:
+        problems.append(f"your comment is {len(raw)} characters, and may be at most {room} (the line that says you sent it "
+                        f"is counted too): shorten it by {len(raw) - room}")
+    return problems + _unsafe(plain_form(raw), pull, ("your comment", "has"))
+
+
+def comment_guard(values: dict, ctx: dict, hub=None) -> list[str]:
+    """The hard rule on the compose step's answer (``GUARDS["github-comment"]``): the person's comment passes
+    ``comment_problems`` for the pull request the run is about."""
+    record, cfg = {}, None
+    if hub is not None:
+        ref = str(((ctx.get("run") or {}).get("record")) or "") if isinstance(ctx, dict) else ""
+        record = (hub.records.read(*ref.split("/", 1)) if "/" in ref else None) or {}
+        try:
+            cfg = _lb().config.settings(hub)
+        except ValueError as exc:
+            return [str(exc)]
+    pull = facts(cfg, record) if cfg else {"repo": str(record.get("repo") or ""), "web": "https://github.com", "env": []}
+    return comment_problems(values.get("body"), pull, room=_lb().send.room(values.get("signed") not in (False, "false", "no", "0", 0)))
+
+
+def comment_start(values: dict, ctx: dict, hub=None) -> list[str]:
+    """The start guard of ``github-comment`` (``trigger.start_guard``): only a person starts it, and only one who may read
+    pull requests (the comment is theirs to confirm and send, and its words are for those who read the pull request). A
+    draft given at the start is checked as the compose step's answer is."""
+    by = (ctx.get("by") or {}) if isinstance(ctx, dict) else {}
+    if by.get("kind") != "person":
+        return ["a comment is sent only for a person: start \"Comment on this pull request\" as one"]
+    member = hub.db.members.get(by.get("id")) if hub is not None else None
+    if member is not None and not hub.can(member, "reader", "data_class:github"):
+        return ["you may not read pull requests here, so you may not comment on one: ask for access to them"]
+    if values.get("body"):
+        return comment_guard({"body": values.get("body"), "signed": True}, ctx, hub=hub)
+    return []
 
 
 def guard(values: dict, ctx: dict, hub=None) -> list[str]:

@@ -968,8 +968,9 @@ condition reads `record` and, for a type keyed from another record (`key = { fro
 stored: `where = "scope.review == true"` is for the records whose scope asks for it. With `trigger.ends_when_not =
 true` the condition must go on holding while the run is unbegun: each time its record is saved, a run (of this workflow,
 about this record) whose record no longer meets `where` is withdrawn if nobody has begun it: no work of it was claimed,
-held, taken over, passed on, answered or decided, an agent's included (the track has no `item.claimed`, `item.held`,
-`item.taken_over`, `item.passed_on`, `item.completed` or `gate.decided` for it). Its open work is cancelled and
+held, taken over, passed on, answered or decided, an agent's included (the track has no `item.claimed` still standing,
+`item.held`, `item.taken_over`, `item.passed_on`, `item.completed` or `gate.decided` for it). A claim that was given back
+(`item.released`, or an agent's `item.escalated` to people) is not a beginning: the work is where it was before it was taken. Its open work is cancelled and
 `run.stopped` goes on the track with the reason "withdrawn: the record no longer meets its start condition", which the
 record's History shows. A run someone has begun is left alone, and one whose record still meets the condition is not
 touched. Needs `where` and a `record`.

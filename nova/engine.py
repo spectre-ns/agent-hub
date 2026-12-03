@@ -5051,13 +5051,29 @@ class Engine:
             return False
 
     BEGUN = ("item.claimed", "item.held", "item.taken_over", "item.passed_on", "item.completed", "gate.decided")
+    GIVEN_BACK = ("item.released", "item.escalated")   # a claim handed back (to the queue, or an agent's to people)
+
+    def _begun(self, run_id: str) -> bool:
+        """Whether anyone has begun the run's work, as its track says: an item held, taken over, passed on, answered or
+        decided, or one claimed and still claimed. A claim that was given back (released, or an agent's escalated to
+        people) is not a beginning: the work is where it was before anyone took it."""
+        claimed, begun = set(), False
+        for ev in self.hub.db.events.find({"run_id": run_id, "action": {"$in": [*self.BEGUN, *self.GIVEN_BACK]}},
+                                          fields=["action", "subject"], sort=[("seq", 1)]):
+            if ev["action"] == "item.claimed":
+                claimed.add(ev.get("subject"))
+            elif ev["action"] in self.GIVEN_BACK:
+                claimed.discard(ev.get("subject"))
+            else:
+                begun = True
+        return begun or bool(claimed)
 
     def withdraw_unmet(self, rec: dict, ref: str, actor: dict, cause: int | None) -> list[str]:
         """A record was saved: each running run about it of a workflow with ``trigger.ends_when_not`` whose record no
         longer meets ``trigger.where`` is withdrawn (``stop``, with the reason), provided nobody has begun it: no work
-        of it was claimed, held, taken over, passed on, answered or decided (an agent's reading started, a person's
-        answer given), as its track says. A run someone has acted on is left to them, and one whose record still meets
-        the condition is not touched. The ids withdrawn."""
+        of it was claimed (and kept: one given back, released or escalated to people, is not a beginning), held, taken
+        over, passed on, answered or decided (a person's answer given), as its track says. A run someone has acted on
+        is left to them, and one whose record still meets the condition is not touched. The ids withdrawn."""
         ids = [w["workflow"].id for w in self.hub.workflows() if w["workflow"].ends_when_not and w["workflow"].where]
         if not ids:
             return []
@@ -5065,8 +5081,7 @@ class Engine:
         for run in self.hub.db.runs.find({"record": ref, "status": "running", "workflow_id": {"$in": ids}},
                                          fields=["id", "workflow_id", "version"]):
             wf = self.hub.workflow(run["workflow_id"], run["version"])[0]
-            if wf.ends_when_not and wf.where and not self._where_holds(wf, rec) and not self.hub.db.events.find_one(
-                    {"run_id": run["id"], "action": {"$in": self.BEGUN}}, fields=["seq"]):
+            if wf.ends_when_not and wf.where and not self._where_holds(wf, rec) and not self._begun(run["id"]):
                 self.stop(actor, run["id"], "withdrawn: the record no longer meets its start condition", cause)
                 out.append(run["id"])
         return out

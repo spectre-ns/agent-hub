@@ -342,6 +342,38 @@ def test_a_workflow_that_ends_when_not_withdraws_an_unbegun_run_once_its_record_
         assert any(p.startswith("trigger.ends_when_not:") for p in e.value.problems)
 
 
+def test_a_claim_that_was_given_back_is_not_a_beginning_so_the_run_is_still_withdrawn(hub):
+    """``ends_when_not`` withdraws a run nobody has begun. Work claimed and then released (or, by an agent, escalated to
+    people) is back where it was before anyone took it: it does not keep the run alive once its record leaves the
+    condition. Work still claimed does."""
+    jo, rana = M(hub, "jo"), M(hub, "rana")
+    src = ('id = "greet-new"\ntitle = "Greet a new patient"\nrecord = "Patient"\n[trigger]\n'
+           'event = "record.created:Patient"\nwhere = "record.gender == \'female\'"\nends_when_not = true\n'
+           '[start]\nto = "greeting"\n[[state]]\nid = "done"\n[[edge]]\nid = "greeted"\nfrom = "greeting"\nto = "done"\n'
+           '[[state]]\nid = "greeting"\n[[state.work]]\nid = "greet"\ntitle = "Greet"\nkind = "task"\nrole = "front-desk"\n'
+           '[[state.work.fields]]\nname = "met"\ntype = "boolean"\n')
+    hub.approve_workflow(rana, "greet-new", hub.propose_workflow(jo, src, "greet new patients")["version"])
+    body = {"name": [{"given": ["Ada"], "family": "Lane"}], "birthDate": "1990-02-03", "gender": "female"}
+    runs = lambda ref: [r for r in hub.engine.runs(record=ref) if r["workflow_id"] == "greet-new"]
+
+    given_back = f"Patient/{hub.create_record(jo, 'Patient', body)['id']}"
+    (run,) = runs(given_back)
+    item = item_for(hub, run, "greet")
+    hub.engine.claim(jo, item)
+    hub.engine.release(jo, item, "not for me")                 # the claim is handed back
+    hub.update_record(jo, given_back, {"gender": "male"})
+    assert hub.engine.run(run["id"])["status"] == "cancelled"
+
+    kept = f"Patient/{hub.create_record(jo, 'Patient', body)['id']}"
+    (run2,) = runs(kept)
+    item2 = item_for(hub, run2, "greet")
+    hub.engine.claim(jo, item2)
+    hub.engine.release(jo, item2, "not for me")
+    hub.engine.claim(jo, item2)                                # taken again: someone has begun it
+    hub.update_record(jo, kept, {"gender": "male"})
+    assert hub.engine.run(run2["id"])["status"] == "running"
+
+
 def test_a_start_guard_refuses_a_start_in_its_own_words_before_anything_is_written(hub, monkeypatch):
     """``trigger.start_guard`` names a guard of a pack.py's ``GUARDS``: ``Engine.start`` gives it the start's inputs
     and the run to be (record, starter) and a start it gives problems for is refused with its words, with nothing

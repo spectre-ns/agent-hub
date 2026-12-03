@@ -105,6 +105,11 @@ def result_of(h, run, step):
                 if e["data"]["step"] == step)
 
 
+def readers(h, *names):
+    """Whoever is given github-reader (a person who reads the pull requests: the comment on one is read as the pull request is)."""
+    h.authz.write([("role:github-reader", "assignee", member_ref(n)) for n in names])
+
+
 def settings_with(h, **changes):
     s = dict(SETTINGS["github"], **changes)
     h.db.set_setting("practice_local", {"github": s})
@@ -585,6 +590,7 @@ def test_a_comment_that_did_not_go_is_told_in_two_sentences_and_the_run_ends_as_
     sync(gh)
     ref = f"PullRequest/{prs(gh)[23]['id']}"
     kim = gh.member("kim")
+    readers(gh, "kim")
     gh._fake.fail["/repos/"] = outside.Refused(403, "no")
     run = gh.engine.start(kim, "github-comment", record=ref, inputs={"body": "A draft"})
     gh.engine.complete(kim, item_for(gh, run, "compose"), {"outcome": "send", "body": "Please look", "signed": False})
@@ -615,6 +621,7 @@ def test_the_comment_workflow_sends_only_what_its_starter_confirms(gh):
     sync(gh)
     ref = f"PullRequest/{prs(gh)[22]['id']}"
     kim = gh.member("kim")
+    readers(gh, "kim")
     run = gh.engine.start(kim, "github-comment", record=ref, inputs={"body": "A draft"})
     assert not gh._fake.posted                  # nothing goes before the person reads it
     gh.engine.complete(kim, item_for(gh, run, "compose"), {"outcome": "send", "body": "Edited words", "signed": False})
@@ -1183,3 +1190,176 @@ def test_the_sync_s_work_is_named_in_words_on_the_banner_and_in_history_and_the_
         assert app._class_in_a_sentence("x") == said
     del app._class_title
     assert app.who("tick:github.sync").count("GitHub sync") == 1 and app.member_name("tick:github.sync") == "GitHub sync"
+
+
+# ================================================================================== fixes found by walking it again
+def said_on(h, ref):
+    t, i = ref.split("/", 1)
+    return [v.get("comment") for v in h.db.record_versions.find({"type": t, "id": i}, sort="version") if v.get("comment")]
+
+
+def merge(h, repo, number, at="2026-12-01T16:00:00Z"):
+    h._fake.pulls[repo][number].update(state="closed", merged_at=at, updated_at=at)
+    h._fake.version += 1
+
+
+def test_a_story_finished_by_a_merge_names_the_merged_pull_request_not_the_one_closed_after_it(gh):
+    s = story(gh, "OPS", "Two attempts")
+    started(gh, s)
+    k = gh.key_of(s)
+    gh._fake.put(OPS, pull(OPS, 108, f"{k} first"))
+    gh._fake.put(OPS, pull(OPS, 109, f"{k} second"))
+    sync(gh, T0)
+    merge(gh, OPS, 108)
+    sync(gh, T0 + timedelta(minutes=2))
+    assert read(gh, s)["status"] == "in-progress"                      # 109 is still open
+    gh._fake.pulls[OPS][109].update(state="closed", updated_at="2026-12-01T17:00:00Z")   # closed, never merged
+    gh._fake.version += 1
+    sync(gh, T0 + timedelta(minutes=4))
+    got = read(gh, s)
+    assert got["status"] == "done"
+    assert said_on(gh, s)[-1] == f"Moved to Done: pull request {OPS}#108 was merged on GitHub"
+    assert f"{OPS}#109" not in " ".join(said_on(gh, s)) and f"{OPS}#109" not in json.dumps(got, default=str)
+    assert got["deliverable"] == f"Merged on GitHub: pull request {OPS}#108."
+
+
+def test_a_story_finished_by_two_merges_names_them_both(gh):
+    s = story(gh, "OPS", "Two parts")
+    started(gh, s)
+    k = gh.key_of(s)
+    for n in (110, 111, 112):
+        gh._fake.put(OPS, pull(OPS, n, f"{k} part {n}"))
+    sync(gh, T0)
+    merge(gh, OPS, 110)
+    merge(gh, OPS, 111)
+    gh._fake.pulls[OPS][112].update(state="closed", updated_at="2026-12-01T17:00:00Z")
+    sync(gh, T0 + timedelta(minutes=2))
+    got = read(gh, s)
+    assert got["status"] == "done"
+    assert said_on(gh, s)[-1] == f"Moved to Done: pull requests {OPS}#110 and {OPS}#111 were merged on GitHub"
+    assert got["deliverable"] == f"Merged on GitHub: pull requests {OPS}#110 and {OPS}#111."
+    assert "#112" not in " ".join(said_on(gh, s))
+
+
+def test_a_story_already_linked_by_its_key_is_not_linked_by_hand_and_unlinking_says_the_key_still_links_it(gh):
+    s = story(gh, "OPS", "Keyed")
+    gh._fake.put(OPS, pull(OPS, 114, f"{gh.key_of(s)} work"))
+    sync(gh)
+    ref = f"PullRequest/{prs(gh)[114]['id']}"
+    lee = gh.member("lee")
+    run = gh.engine.start(lee, "github-link", record=ref, inputs={"story": s, "change": "link"})
+    said = result_of(gh, run, "link")["summary"]
+    assert "already linked" in said and "by its key" in said
+    assert not read(gh, ref).get("hand_linked") and [schema.ref_of(r) for r in read(gh, ref)["stories"]] == [s]
+    # a hand link that was made before the key was written: unlinking takes the hand link off and says the key still links it
+    gh.update_record(gh._lib.sync.ACTOR, ref, {**read(gh, ref), "hand_linked": [s]})
+    run = gh.engine.start(lee, "github-link", record=ref, inputs={"story": s, "change": "unlink"})
+    said = result_of(gh, run, "link")["summary"]
+    assert "stays linked by its key" in said and "unlinked from" not in said
+    assert not read(gh, ref).get("hand_linked") and [schema.ref_of(r) for r in read(gh, ref)["stories"]] == [s]
+
+
+def test_a_story_whose_only_pull_request_merged_before_anyone_was_assigned_is_finished_once_it_is_assigned(gh):
+    s = story(gh, "OPS", "Waiting for someone")
+    k = gh.key_of(s)
+    gh._fake.put(OPS, pull(OPS, 120, f"{k} the fix", login="drive-by", association="NONE", merged=True))
+    sync(gh, T0)
+    ref = f"PullRequest/{prs(gh)[120]['id']}"
+    gh.engine.start(gh.member("lee"), "github-link", record=ref, inputs={"story": s, "change": "link"})   # linked by hand
+    assert read(gh, s)["status"] == "todo" and not read(gh, s).get("assignee")
+    assert any(t.startswith("unassigned:") for t in read(gh, ref)["told"])
+    assert any("nobody is assigned" in n for n in notes(gh))
+    started(gh, s)                                                    # the lead starts progress with Kim
+    assert read(gh, s)["status"] == "in-progress"
+    sync(gh, T0 + timedelta(minutes=3))                               # nothing changed on GitHub: the sync looks again
+    assert read(gh, s)["status"] == "done"
+    assert not any(t.startswith("unassigned:") for t in read(gh, ref)["told"])
+
+
+def test_an_agent_cannot_start_a_comment_and_nor_can_a_person_who_may_not_read_pull_requests(gh):
+    from test_projects import worker
+    s = story(gh, "OPS")
+    gh._fake.put(OPS, pull(OPS, 130, f"{gh.key_of(s)} x"))
+    sync(gh)
+    ref = f"PullRequest/{prs(gh)[130]['id']}"
+    bot = worker(gh)                                                  # an agent holding project-member
+    with pytest.raises(Invalid, match="only for a person"):
+        gh.engine.start(bot, "github-comment", record=ref, inputs={"body": "Hi"})
+    with pytest.raises(Invalid, match="may not read pull requests"):
+        gh.engine.start(gh.member("kim"), "github-comment", record=ref, inputs={"body": "Hi"})   # kim reads none yet
+    assert not [r for r in gh.engine.runs(record=ref) if r["workflow_id"] == "github-comment"]
+    readers(gh, "kim")
+    assert gh.engine.start(gh.member("kim"), "github-comment", record=ref, inputs={"body": "Hi"})["status"] == "running"
+
+
+BAD_COMMENTS = [
+    "See [the page](https://evil.example/phish).", "See [here][1].\n\n[1]: //evil.example/phish", "[m]: mailto:x@evil.example",
+    "Thanks @octocat for this", "Thanks \uff20octocat", "Fine.\n/approve", "A token ghp_\u200b" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8",
+]
+
+
+@pytest.mark.parametrize("text", BAD_COMMENTS)
+def test_a_persons_comment_is_checked_as_the_findings_are_and_refused_in_words_that_say_what_to_change(gh, text):
+    readers(gh, "kim")
+    s = story(gh, "OPS")
+    gh._fake.put(OPS, pull(OPS, 131, f"{gh.key_of(s)} x"))
+    sync(gh)
+    ref = f"PullRequest/{prs(gh)[131]['id']}"
+    kim = gh.member("kim")
+    run = gh.engine.start(kim, "github-comment", record=ref, inputs={"body": "A draft"})
+    with pytest.raises(Invalid) as refused:
+        gh.engine.complete(kim, item_for(gh, run, "compose"), {"outcome": "send", "body": text})
+    said = " ".join(refused.value.problems)
+    assert "your comment" in said and "evil.example" not in said and "ghp_" not in said and "octocat" not in said
+    assert not gh._fake.posted
+    with pytest.raises(Invalid):                                       # a draft at the start is refused the same
+        gh.engine.start(kim, "github-comment", record=ref, inputs={"body": text})
+    with pytest.raises(ValueError):                                    # and the action that sends is the last word
+        gh._lib.send.act_comment(gh.engine, {**gh.engine.run(run["id"]), "started_by": "kim"}, None,
+                                 {"ref": ref, "text": text}, gh.engine.automation_actor(run))
+    assert not gh._fake.posted and not read(gh, ref).get("comments_sent")
+
+
+def test_a_comment_too_long_is_refused_never_cut_and_one_that_fits_with_its_signature_is_sent_whole(gh):
+    import tomllib
+    readers(gh, "kim")
+    s = story(gh, "OPS")
+    gh._fake.put(OPS, pull(OPS, 132, f"{gh.key_of(s)} x"))
+    sync(gh)
+    ref = f"PullRequest/{prs(gh)[132]['id']}"
+    kim = gh.member("kim")
+    send, cap = gh._lib.send, gh._lib.client.COMMENT_CAP
+    wf = tomllib.loads((ROOT / "modules" / "github" / "workflows" / "github-comment.toml").read_text())
+    field = next(f for f in wf["state"][0]["work"][0]["fields"] if f["name"] == "body")
+    assert wf["input"][0]["max_length"] == field["max_length"] == send.room(True) < cap     # the form says what is sent
+    words = ("lorem ipsum " * 2000)
+    run = gh.engine.start(kim, "github-comment", record=ref, inputs={"body": "A draft"})
+    with pytest.raises(Invalid) as refused:
+        gh.engine.complete(kim, item_for(gh, run, "compose"), {"outcome": "send", "body": words[:15027]})
+    assert not gh._fake.posted                                         # refused, not sent as the first 10000
+    with pytest.raises(ValueError, match="shorten it by"):             # and the one place that sends does not cut either
+        send.send_comment(gh, ref, words[:cap], actor=kim)
+    assert not gh._fake.posted and not read(gh, ref).get("comments_sent")
+    fits = words[:send.room(True)]
+    gh.engine.complete(kim, item_for(gh, run, "compose"), {"outcome": "send", "body": fits})
+    (_, body), = gh._fake.posted
+    assert body["body"].startswith(fits) and "-- sent from Nova by" in body["body"] and len(body["body"]) <= cap
+    row, = read(gh, ref)["comments_sent"]
+    assert row["text"] == body["body"]                                 # the kept copy is the sent one, signature and all
+
+
+def test_a_comments_words_are_in_the_track_only_for_those_who_may_read_the_pull_request(gh):
+    from nova.visibility import Viewer
+    readers(gh, "kim")
+    s = story(gh, "OPS")
+    gh._fake.put(OPS, pull(OPS, 133, f"{gh.key_of(s)} x"))
+    sync(gh)
+    ref = f"PullRequest/{prs(gh)[133]['id']}"
+    kim = gh.member("kim")
+    run = gh.engine.start(kim, "github-comment", record=ref, inputs={"body": "Secret draft words"})
+    gh.engine.complete(kim, item_for(gh, run, "compose"), {"outcome": "send", "body": "Some private words for the author"})
+    events = [e for e in gh.db.events.find({"run_id": run["id"]}) if e["action"] in ("run.started", "item.completed", "action.ran")]
+    assert any("private words" in json.dumps(e["data"]) for e in events)       # the chain has them for those who read it
+    for name, sees in (("kim", True), ("lee", True), ("ana", False)):
+        shown = json.dumps([e["data"] for e in Viewer(gh, gh.member(name)).events(events)])
+        assert ("private words" in shown or "Secret draft" in shown) is sees, name
