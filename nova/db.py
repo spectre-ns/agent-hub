@@ -42,7 +42,8 @@ workflow state the record's own field has no value for; ``runs.picks`` the peopl
 record shows its record's key, work on no record the practice's code and ``n`` (HFM-12).
 ``records.key`` is the record's key (T1-12), kept in its data too (``meta.key``); a record of a type in another
 store (Medplum) has none. ``records.workflow`` is the workflow a record follows when its type's is chosen by a scope
-record (``workflow.from``), kept in its data too (``meta.workflow``); a record of any other type has none.
+record (``workflow.from``), kept in its data too (``meta.workflow``); a record of any other type has none. A record made
+of an agent's kept words has ``meta.kept`` (``{by, at, outside}``): written by the core alone, carried by every version.
 ``records.number`` is a numbered type's number (INV-2026-0012), the same as in its data, unique within its series'
 types (``records.number_of``, the type that numbers them). ``outbox.status`` is queued,
 sending, sent, delivered, failed, refused or withdrawn; ``outbox.address`` is where a message to an outside party's

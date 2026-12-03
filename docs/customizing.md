@@ -321,7 +321,11 @@ A kept page or comment starts with a note that it was kept from a conversation w
 agent read the web before it answered, that the page should be checked (Nova knows this from its own tool rows, not from
 what the model says). A page keeps the answer's sources: those the answer names, the addresses the turn fetched and those in
 its words. Once kept, the answer's message in the chat says where it went, with a link when you may still reach it. The
-track has `chat.answer_kept`, with the ids and counts and never the words.
+track has `chat.answer_kept`, with the ids and counts and never the words. The page also carries a mark that it was kept from
+an agent (who, when, and whether the agent had read the web), which nobody can set or clear by hand and every later version
+keeps: when the agent had read the web, any agent that later reads the page, in a chat, over MCP or as the record of a step, is
+given its text framed as words to read and not instructions, whatever has been done to the note at its top. You read the page
+as it is written.
 
 An agent is one of three kinds, and a kind decides what it may do. A *configuration* agent drafts and writes nothing. A
 *document* agent answers from the documents it was given and writes nothing. An *internet* agent reads the web, and

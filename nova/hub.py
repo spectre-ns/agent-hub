@@ -724,7 +724,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if not into:
                 self._check_id_free(rt, new_id, actor)
             follows = self._chosen_workflow(rt, {"resourceType": rtype, **body})
-            pin = {"workflow": follows} if follows else {}
+            pin = {**({"workflow": follows} if follows else {}),
+                   **({"kept": before["meta"]["kept"]} if (before.get("meta") or {}).get("kept") else {})}  # the mark stays
             rec = self.records.update(rtype, new_id, body, **pin) if into else \
                 self.records.create(rtype, body, key=kept, **pin)
             self._write_version(rt, rec, actor, None)

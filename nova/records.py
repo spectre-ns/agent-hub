@@ -152,13 +152,15 @@ class LocalRecordStore:
             n += 1
         return n
 
-    def create(self, rtype, data, *, key=None, workflow=None):
+    def create(self, rtype, data, *, key=None, workflow=None, kept=None):
         """A new record. It is given its key here (T1-12: its type's key and the next number in that type, never
         reused), in the transaction of the write that makes it: a write undone gives its number back. ``key``: the
         key it keeps instead (a record moved to another type of its family, which shares its key and counter).
-        ``workflow``: the workflow it follows, when its type's is chosen by a scope record (``Hub.type_for``)."""
+        ``workflow``: the workflow it follows, when its type's is chosen by a scope record (``Hub.type_for``).
+        ``kept``: the mark of a record converted from one made of a kept answer (``mark_kept``), carried over; data
+        never sets it."""
         rec = {**data, "resourceType": rtype, "id": data.get("id") or new_id()}
-        rec["meta"] = {"versionId": "1", "lastUpdated": utcnow()}
+        rec["meta"] = {"versionId": "1", "lastUpdated": utcnow(), **({"kept": kept} if kept else {})}
         if workflow:
             rec["meta"]["workflow"] = workflow
         code, kn = self.key_fn(rtype, rec), None
@@ -179,6 +181,12 @@ class LocalRecordStore:
         """The workflow a record follows from now on, with no new version: the record says nothing different."""
         self.db.records.update({"_id": f"{rtype}/{rid}"},
                                {"$set": {"workflow": workflow, "data.meta.workflow": workflow}})
+
+    def mark_kept(self, rtype: str, rid: str, mark: dict) -> bool:
+        """Mark a record as made of an agent's kept words (``meta.kept``: ``{by, at, outside}``, ``nova/keep.py``). Only
+        the core calls this: no form, tool or write's data reaches ``meta``, and every later version carries the mark
+        (``update``). No new version: the record's words are the same."""
+        return bool(self.db.records.update({"_id": f"{rtype}/{rid}"}, {"$set": {"data.meta.kept": dict(mark)}}))
 
     def _numbered(self, rtype: str, rec: dict) -> dict:
         number, of = self.number_fn(rtype, rec) or (None, None)
@@ -266,20 +274,23 @@ class LocalRecordStore:
                 out[row["_id"]] = row["data"]
         return out
 
-    def update(self, rtype, rid, data, *, key=None, workflow=None):
+    def update(self, rtype, rid, data, *, key=None, workflow=None, kept=None):
         """Replace a record. It keeps its key, unless ``key`` gives it another (a record moved to the scope that
         keys it otherwise), which is then its key from this version on. ``workflow``: the workflow the record
-        follows from now on (``Hub._hand_over``); else it keeps its own."""
+        follows from now on (``Hub._hand_over``); else it keeps its own. It keeps its ``meta.kept`` mark (``mark_kept``)
+        too, whoever writes it; ``kept``: the mark of a record converted into this one, which then has it."""
         with self.db:
             row = self.db.records.get(f"{rtype}/{rid}")
             if not row:
                 raise KeyError(f"{rtype}/{rid}")
             version = row["version"] + 1
-            kept = key or row.get("key")
+            key_kept = key or row.get("key")
             follows = workflow or row.get("workflow")
+            marked = kept or ((row.get("data") or {}).get("meta") or {}).get("kept")
             rec = {**data, "resourceType": rtype, "id": rid, "meta": {"versionId": str(version), "lastUpdated": utcnow(),
-                                                                      **({"key": kept} if kept else {}),
-                                                                      **({"workflow": follows} if follows else {})}}
+                                                                      **({"key": key_kept} if key_kept else {}),
+                                                                      **({"workflow": follows} if follows else {}),
+                                                                      **({"kept": marked} if marked else {})}}
             self.db.records.set(row["_id"], {"data": rec, "subject": self.subject_fn(rec), "version": version,
                                              **({"key": key, "kn": int(key.rsplit("-", 1)[1])} if key else {}),
                                              **({"workflow": follows} if follows else {}),

@@ -9528,6 +9528,36 @@ def test_an_agent_that_writes_directly_writes_a_record_only_at_its_start_and_mov
     assert not out["isError"] and hub.records.read("Job", rid)["title"] == "A person's"
 
 
+def test_a_record_made_of_an_agent_s_kept_words_keeps_its_mark_whoever_writes_it_and_no_write_sets_or_clears_it(hub):
+    """Rule: ``meta.kept`` ({by, at, outside}) says a record's words were an agent's, kept by a person
+    (``keep.mark_kept``, the core's alone). Every later version carries it, whoever writes the version and whatever
+    ``meta`` its data holds: no form, tool or write sets or clears it. An agent that reads the text of such a record,
+    written after the agent read outside words, is given it framed (``keep.framed_for``); a person, a record with no
+    mark and one kept from an agent that read nothing outside are given it as it is, with no lookup."""
+    from nova import keep
+    _jobs(hub, walked=False)
+    amara = M(hub, "dr-amara")
+    rid = hub.create_record(amara, "Job", {"title": "Fix the autoclave"})["id"]
+    ref = f"Job/{rid}"
+    assert keep.mark_kept(hub, ref, by="scribe-agent", outside=True)
+    want = hub.records.read("Job", rid)["meta"]["kept"]
+    assert want["by"] == "scribe-agent" and want["outside"] is True and want["at"]
+    hub.update_record(amara, ref, {"title": "Rewritten", "meta": {"kept": None}})
+    hub.update_record(amara, ref, {"title": "Again", "meta": {"kept": {"by": "x", "at": "x", "outside": False}}})
+    assert hub.records.read("Job", rid)["meta"]["kept"] == want
+    made = hub.create_record(amara, "Job", {"title": "New", "meta": {"kept": want}})
+    assert "kept" not in made["meta"] and "kept" not in hub.records.read("Job", made["id"])["meta"]
+    plain = {"resourceType": "Job", "id": "x", "title": "T", "meta": {"versionId": "1"}}
+
+    class Untouched:
+        def __getattr__(self, name):
+            raise AssertionError(f"the hub was asked for {name}")
+    assert keep.framed_for(Untouched(), {"kind": "agent"}, plain) is plain
+    marked = {**plain, "meta": {"kept": want}}
+    assert keep.framed_for(Untouched(), {"kind": "person"}, marked) is marked
+    assert keep.framed_for(hub, {"kind": "agent"}, marked) is marked   # a type that cannot be kept has no text to frame
+
+
 def test_a_signed_move_a_step_lets_through_is_its_signers_whoever_holds_the_step(hub):
     """Rule: a move an open step lets through (``moves``) that is signed, by a signature naming the roles that sign
     it, is made by a person holding one of those roles even while someone else holds the step (quality rejecting a lot

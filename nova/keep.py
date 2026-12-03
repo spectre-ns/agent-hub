@@ -14,6 +14,10 @@ form and the same calls any record is made or commented on by; no agent is given
 * ``kept``: after the person's create, the track event ``chat.answer_kept`` (ids and counts, never the words) and a
   ``kept`` part on the message, so the chat shows where it went.
 * ``keep_on``: the comment path: the answer, kept as a comment on a record the person reaches.
+* ``mark_kept`` and ``framed_for``: the record keeps a mark that its words were an agent's (``meta.kept``: ``by``,
+  ``at``, ``outside``), which only the core writes and every later version carries (``Records.update``), and an
+  agent that reads such a record is given its ``[keep]`` text framed as content to read, not instructions, when the
+  agent had read outside words (``outside``). A person reads the record as it is.
 
 Nothing here reads a record raw: a record is read through ``Hub.read_record`` (reach and redaction apply), a key is
 found through ``Hub.find_key``, and whether the person may make a record of a type is ``Hub.may_create``.
@@ -227,6 +231,18 @@ def _tell(hub, person: dict, got: dict, ref: str, how: str, rtype: str) -> dict:
     return part
 
 
+def mark_kept(hub, ref: str, *, by: str, outside: bool) -> bool:
+    """Mark the record ``ref`` as made of an agent's kept words: ``meta.kept = {by, at, outside}``. Called by the core
+    only, with what Nova worked out (``outside``: the agent read outside words first), never from a form, a tool, a
+    model's words or a write's data: ``meta`` is no one's to write. A store that keeps no mark (a FHIR server) is
+    left as it is. No new version: the words are the same."""
+    store = getattr(hub.records, "mark_kept", None)
+    if store is None:
+        return False
+    rtype, rid = ref.split("/", 1)
+    return store(rtype, rid, {"by": str(by or "")[:80], "at": utcnow(), "outside": bool(outside)})
+
+
 def kept(hub, chat, person: dict, mid, ref: str, rtype: str) -> dict | None:
     """After the person's own create of a record from a kept answer: say so on the track and on the message. The
     message and the person are checked again (a form could carry any message id). Never fails the create: what cannot
@@ -238,6 +254,7 @@ def kept(hub, chat, person: dict, mid, ref: str, rtype: str) -> dict | None:
             return None
     except Exception:  # noqa: BLE001 - the record is made; a note about it is never a reason to refuse it
         return None
+    mark_kept(hub, ref, by=got["agent"], outside=got["outside"])  # not swallowed: a page not marked is not made
     try:
         return _tell(hub, person, got, ref, "new", rtype)
     except Exception:  # noqa: BLE001 - as above; a lost transaction is the store's to run again
@@ -286,3 +303,28 @@ def keep_on(hub, chat, person: dict, cid: str, mid, to) -> dict:
     with hub.db:
         live_of(hub).comment(person, ref, text, kept=True)
         return _tell(hub, person, got, ref, "comment", ref.partition("/")[0])
+
+
+# --------------------------------------------------------------------------------------------------------- framed
+def framed_for(hub, member: dict, rec: dict) -> dict:
+    """``rec`` as ``member`` is given it to read: for an agent, a record marked as an agent's kept words written after
+    it read outside words (``meta.kept.outside``) has its ``[keep]`` text framed as content to read, as the web's own
+    words are (``web_access.framed``), whatever a person has done to the note in its body. A person, a record with no
+    mark and a record kept from an agent that read nothing outside are returned as they are. It costs a lookup in the
+    record already in hand."""
+    mark = (rec.get("meta") or {}).get("kept")
+    if member.get("kind") != "agent" or not isinstance(mark, dict) or not mark.get("outside"):
+        return rec
+    rt = hub.record_type_for_reading(rec.get("resourceType") or "")
+    if rt is None or not rt.keep:
+        return rec
+    text = schema.first(rec, rt.keep["text"])
+    if not isinstance(text, str) or not text:
+        return rec
+    by = " ".join(str(mark.get("by") or "an agent").split())[:80]
+    return schema.put(rec, rt.keep["text"], web_access.framed(
+        f"kept from {by}'s answer, written after it read the web", text))
+
+
+def framed_all(hub, member: dict, recs: list[dict]) -> list[dict]:
+    return [framed_for(hub, member, r) for r in recs]

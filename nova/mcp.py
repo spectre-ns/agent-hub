@@ -37,7 +37,7 @@ import threading
 from collections import OrderedDict
 
 from . import fields as fieldmod
-from . import schema, visibility, web_access
+from . import keep, schema, visibility, web_access
 from . import views as viewmod
 from .db import utcnow
 from .hub import Denied, HubError, Invalid, NotFound
@@ -874,6 +874,7 @@ def _run(hub, sid, member, what, target, a, seq, how) -> dict:
         rec = hub.redact(member, hub.records.read(*ref.split("/", 1))) if ref else None
         if not rec:
             raise NotFound(f"there is no {target}/{a['id']}")
+        rec = keep.framed_for(hub, member, rec)  # an agent's kept words, from after it read outside ones: content
         gone = visibility.withheld(rec)
         hub.note_view(member, ref, how="withheld" if gone and gone.get("whole") else how)
         return {"record": rec, **_summary(hub, rt, rec),
