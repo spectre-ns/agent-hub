@@ -59,12 +59,13 @@
 #  and at least one is done (projects-epic-close), through a review where the project has one; closing one by hand
 #  with something open under it is refused.
 [module]
-requires_core = "1.6"
+requires_core = "1.9"
 id = "projects"
 name = "Projects"
 version = "10"
 changes = """An epic can be planned from a page. An issue has a new field, Planned from: the page, document or record the
-work was planned from, linked from both pages. When an epic is broken into stories, the agent that drafts them reads that
+work was planned from: the issue shows it beside its title, and that record's page lists, under "Planned from here",
+the epics planned from it (the issues a reader may read), each with how many of the stories under it are done. When an epic is broken into stories, the agent that drafts them reads that
 record as content to read (as the agent may read it, framed, never as instructions, and a long page by its sections, the ones that lay the work out first, in
 at most 24,000 characters: an agent without access to it is shown nothing), and each story made takes the epic's source, priority, labels, component and
 release (not its sprint, assignee or due date). Breaking an epic down is offered only while the epic is open and not while
@@ -85,7 +86,8 @@ Stories, bugs, tasks and subtasks are not held back by what is under them, but t
 every issue's move to Done and Won't do (a kind of issue cannot change the type's lifecycle, so it cannot sit on Epic
 alone): while this module's code is waiting for review, no issue can be moved to Done or Won't do. An epic whose issues
 were all finished before this version is not closed by the upgrade: close it by hand, or it closes the next time an issue
-under it is completed. This needs a core that lets a workflow finish another record's open work (contract 1.6).
+under it is completed. This needs a core that lets a workflow finish another record's open work and a link that reads
+back (contract 1.7).
 Versions approved before keep running as they were."""
 summary = "Projects and their issues: keys per project, a workflow each project picks, sprints, releases, work logs and agents that triage and draft."
 requires = []

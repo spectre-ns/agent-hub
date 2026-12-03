@@ -2215,6 +2215,45 @@ class RecordPages:
                 '<th>Status</th><th><span class="visually-hidden">Flag</span></th></tr>'
                 + "".join(row(r) for r in recs) + "</table></div>")
 
+    def back_sections(self, me, ref: str) -> tuple[str, set[str]]:
+        """The records that name this one in a reference field that says how the link reads from here (its ``back``:
+        "Planned from here"), one section for each such heading. Each record with its key, its title and its state,
+        and, where records sit under it in its tree, how many of them are done (a state that reads as done; one that
+        reads as ended, closed without being done, is not counted at all). A record whose tree parent is listed too
+        is counted under it, not listed again. Only what the member may read and reach (``Hub.linked``). Returns the
+        html and every record shown or counted there."""
+        hub, groups = self.hub, {}
+        for x in hub.linked(me, ref):
+            t = x["ref"].split("/", 1)[0]
+            link = hub.record_type(t).link(x["rel"]) if hub.record_type(t) else None
+            if link and link.get("back") and x["ref"] != ref:
+                refs = groups.setdefault(link["back"], [])
+                if x["ref"] not in refs:
+                    refs.append(x["ref"])
+        out, listed = [], set()
+        for n, (words, refs) in enumerate(groups.items()):
+            rows, seen = [], {r: rec for r in refs for rec in [self._seen(me, r)] if rec}
+            listed |= set(seen)
+            for r, rec in seen.items():
+                rt = hub.record_type(r.split("/", 1)[0])
+                up = schema.ref_of(schema.first(rec, rt.field(rt.parent)["path"])) if rt.parent else None
+                if up in seen:
+                    continue  # counted under the record it sits under
+                st = schema.first(rec, rt.lifecycle["path"]) if rt.lifecycle else None
+                kids = [(k, hub.record_type(k["resourceType"])) for k in hub.children(me, r)]
+                tones = [self._state_tone(schema.first(k, krt.lifecycle["path"]), krt) for k, krt in kids
+                         if krt is not None and krt.lifecycle]
+                counted = [x for x in tones if x != "removed"]
+                done = sum(x == "success" for x in counted)
+                progress = (f' <span class="back-progress"><progress max="{len(counted)}" value="{done}" '
+                            f'aria-hidden="true"></progress> {done} of {len(counted)} done</span>' if counted else "")
+                rows.append(f'<li>{self._family_link(r, rec)} {self._state_loz(st, rt) if st else ""}{progress}</li>')
+            if rows:
+                out.append(f'<section class="children back-links" aria-labelledby="back-{n}-h"><h2 id="back-{n}-h">'
+                           f'{e(words)} <span class="count">{len(rows)}</span></h2><ul class="plain">'
+                           + "".join(rows) + "</ul></section>")
+        return "".join(out), listed
+
     def owner_sections(self, me, ref: str) -> tuple[str, list[tuple[str, str, int]], int]:
         """A record's parts, one section per part type (by ``order``): heading and count, newest first, and an Add
         button that opens the create dialog with the owner set. Then the records that link to it, grouped by type,
@@ -2248,8 +2287,10 @@ class RecordPages:
             rt = hub.record_type(t)
             if (not rt or rt.part_of or t in hub.member_types() or rt.abstract
                     or (t == rtype and rt.parent and len(tree) == 1)  # a tree of one type: all its links are its tree's
-                    or (rt.parent and t in tree and x["rel"] == tree_rel(rt))):
-                continue  # parts are under their own owner; a tree's children are under it already
+                    or (rt.parent and t in tree and x["rel"] == tree_rel(rt))
+                    or (rt.link(x["rel"]) or {}).get("back")):
+                continue  # parts are under their own owner; a tree's children are under it already; a link that
+                # reads back from here is in its own section (``back_sections``)
             g = groups.setdefault(t, {"rels": set(), "recs": {}})
             g["rels"].add(x["rel"])
             if rid not in g["recs"]:
@@ -2655,6 +2696,7 @@ class RecordPages:
         refused = (f'<div class="flash error" role="alert">{self.refusal_html(error, doing="save")}</div>'
                    if editing and error else "")
         is_page = rt.layout == "page"
+        backs, listed = "", set()  # the records that name it by a link that reads back (``back_sections``)
         edit_btn = (self.follow_button(me, ref) + f'<a class="btn secondary" href="{url}/export" data-modal>Export</a>'
                     if not editing else "") + (
             f'<a class="btn primary" href="{url}?edit=1#edit" accesskey="e" aria-keyshortcuts="Alt+E">Edit</a>'
@@ -2731,7 +2773,9 @@ class RecordPages:
             if not editing:  # what is part of it, then what links to it
                 main.append(self.hand_links_html(me, rt, ref, url, may_write and not locked))
                 sections, rail, hidden = self.owner_sections(me, ref) if not is_page else ("", [], 0)
-                main.append(self.started_from(me, ref, rt))  # what was made from it (a visit's referrals, orders)
+                backs, listed = self.back_sections(me, ref)  # a page has them above its text, beside its work
+                main.append("" if is_page else backs)
+                main.append(self.started_from(me, ref, rt, skip=listed))  # what was made from it (a visit's referrals, orders)
                 main.append(sections)
                 if hidden:
                     main.append('<p class="muted">Some records are kept from your role and are not shown.</p>')
@@ -2792,7 +2836,7 @@ class RecordPages:
             if lc and not editing:  # its lifecycle, drawn, beside its moves
                 moves_html = f'<a class="btn subtle" href="{url}/workflow" data-modal>View workflow</a>' + moves_html
             panel = self.work_panel(me, ref, own=False) if not editing and tab == "details" else ""
-            work = (work if not editing else "") + (f'<div class="wp-inline">{panel}</div>' if panel else "")
+            work = (work if not editing else "") + (f'<div class="wp-inline">{panel}</div>' if panel else "") + backs
             body = refused + self._page_body(req, rt, shown if editing else lp.get("rec", rec), main, prose, st, tab,
                                              editing, url, ver, moves_html, lp.get("edit") or edit_btn, auto, sigs,
                                              cur, may_write, live=lp, work=work)

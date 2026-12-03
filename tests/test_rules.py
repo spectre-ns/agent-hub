@@ -17549,3 +17549,22 @@ def test_an_agent_s_thinking_level_in_automation_comes_only_from_its_reviewed_pr
     chat.set_thinking(amara, c["id"], "low")  # a chat's choice is the chat's, not the agent's work's
     book(2)
     assert asked == [None, None, "high"]
+def test_a_link_that_reads_back_lists_only_what_the_reader_may_read_and_a_start_opens_what_it_made(plan):
+    """A reference field's ``back`` lists, on the record it names, the records naming it that the reader may read, with
+    their progress, and the naming record shows it beside its title; ``back`` is for a reference field only; a
+    ``[start] open`` names a ``record.create`` of its own and lands its starter there; a start input's default read
+    from the record is read as the starter may read it, and is nothing with no record (tests/test_wiki_epic.py)."""
+    import threading
+    from http.server import ThreadingHTTPServer
+    from nova.web.server import App, make_handler
+    import test_wiki_epic as t
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(App(plan, dev=False)))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{httpd.server_port}"
+        t.test_page_to_plan_to_approval_the_epic_shows_its_stories_and_the_page_its_epics_to_who_may_read_them(plan, base)
+    finally:
+        httpd.shutdown()
+    t.test_a_field_s_back_is_a_few_words_on_a_reference_field()
+    t.test_a_start_s_open_names_an_automation_that_makes_a_record()
+    t.test_a_start_input_read_from_the_record_reads_it_as_the_starter_and_is_empty_with_no_record(plan)

@@ -175,12 +175,13 @@ class WorkPanel:
                        + f"{self._family_link(src, me=me)}</p>")
         return ('<section class="side-block">' + "".join(out) + "</section>") if block and out else "".join(out)
 
-    def started_from(self, me, ref: str, rt=None) -> str:
+    def started_from(self, me, ref: str, rt=None, skip=frozenset()) -> str:
         """The records made from this record, for the main column: its sub-records (``record.child``: a visit's
         referrals, prescriptions and lab orders) and every record a move of it started (``Hub.record_activity``: the
         lab result's follow-up call), once each. Each with its state and, in words, where its own work is (Done,
         Stopped, Stuck: <step> failed, or who holds it and when it is due), stuck, urgent and overdue first. One of a
-        type the member may not read keeps its kind, its state and who holds it, but neither its title nor a link."""
+        type the member may not read keeps its kind, its state and who holds it, but neither its title nor a link.
+        ``skip``: records the page lists already (``back_sections``)."""
         hub, rows = self.hub, []
         viewer = Viewer(hub, me)
         kids, seen = [], set()
@@ -196,7 +197,7 @@ class WorkPanel:
                         row = hub.db.runs.get(run) if run else None
                         run = {**row, "id": row.get("id") or row.get("_id") or run} if row else None
                     kref = str(s.get("ref") or (run or {}).get("record") or "")
-                    if "/" in kref and kref != ref and kref not in seen:
+                    if "/" in kref and kref != ref and kref not in seen and kref not in skip:
                         seen.add(kref)
                         kids.append({"ref": kref, "run": run})
         for n, kid in enumerate(kids):

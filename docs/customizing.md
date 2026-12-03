@@ -650,7 +650,11 @@ roles and people by id (who must read a document) says `people = true`: each rea
 name. `show = false` keeps a field off the record's page, and off what a signer is shown changed in it since the
 version in use (a workflow's own note, such as when a review was asked for); `show = "record.status != 'withdrawn'"`
 keeps it off only where the condition does not hold (a due date nobody owes once the work is withdrawn): its value
-is kept. A type can extend one of the core's base types
+is kept. A reference field may say how it reads from the record it names, `back = "Planned from here"`: that record's
+page lists, under those words, the records naming it there that the reader may read (each with how many of the
+records under it are done, and none of those listed again under it), above a page's text and in a record's main
+column; and the record naming it shows the field's label and that record, by its key and title, beside its title.
+A type can extend one of the core's base types
 (`extends = "Subject"` for whoever the practice serves, `extends = "Booking"` for something on the calendar), so the
 core's pages and every module work with it.
 
