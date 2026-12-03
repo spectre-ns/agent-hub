@@ -32,7 +32,7 @@ from .. import web_access
 from .. import workflows as wfmod
 from ..backends import engines
 from ..sandbox import ALLOWED_IMPORTS, TIMEOUT as SANDBOX_TIMEOUT
-from ..hub import Denied, Duplicate, HubError, Invalid, NotFound, ProviderMissing, member_ref
+from ..hub import Denied, Duplicate, HubError, Invalid, NotFound, ProviderMissing, _and, member_ref
 from ..models import default_model
 from ..store import Transient
 
@@ -1036,11 +1036,28 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                   f'<p class="legal">{e(legal)}</p></aside>' if legal else '</aside>']
         return "".join(parts)
 
-    def _read_off_premises(self) -> list[str]:
-        """Who works on practice data off the premises, and where, by what the practice has listed (its pack's
-        ``[[models.hosted]]``, and what a second policy owner approved on an agent's profile: reviewed settings): "Anthropic, outside Canada", once each. A record's values go there, never a file."""
+    def _off_premises(self) -> dict[str, list[str]]:
+        """Who works on practice data off the premises, and for which agents, by what the practice has listed (its
+        pack's ``[[models.hosted]]``, and what a second policy owner approved on an agent's profile: reviewed
+        settings): ``{"Anthropic, outside Canada": [agent ids]}``, once each. A record's values go there, never a
+        file. The hub's own policy is read, never a guess: it is the one place that knows both lists."""
         rows = self.hub.hosted_policy() if self.hub.pack else []
-        return list(dict.fromkeys(f"{r['provider']}, {r['region']}" for r in rows if r.get("agents")))
+        out: dict[str, list[str]] = {}
+        for r in rows:
+            if r.get("agents"):
+                who = out.setdefault(f"{r['provider']}, {r['region']}", [])
+                who += [a for a in r["agents"] if a not in who]
+        return out
+
+    def _read_off_premises(self) -> list[str]:
+        """"Anthropic, outside Canada", once each, for the sidebar's line."""
+        return list(self._off_premises())
+
+    def _agent_name(self, mid: str) -> str:
+        try:
+            return self.hub.member(mid).get("name") or mid
+        except HubError:
+            return mid
 
     def _pack_facts(self) -> list[tuple[str, str]]:
         """The pack the practice runs, and for a custom overlay the pack it is built on (``pack.base``)."""
@@ -1067,12 +1084,15 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 for mid, why in packmod.module_reasons(pack, self.hub.installed_modules()).items()}
 
     def _residency_facts(self, p: dict) -> list[tuple[str, str]]:
-        away = self._read_off_premises()
+        """The settings rows on where the data is: where it stays, and (only when a model off the premises is listed)
+        which agents' words go to whom, naming nothing the practice has not said: no row for what it did not state."""
+        away = self._off_premises()
+        where = p.get("data_residency")
         if not away:
-            return [("Data stays in", p.get("data_residency"))]
-        return [("Data is kept in", p.get("data_residency")),
-                ("Worked on off the premises by", "; ".join(away) + " (the agents its pack lists: a record's values, "
-                                                                     "never a file, which is read here)")]
+            return [("Data stays in", where)] if where else []
+        sent = "; ".join(f"{w}: {_and([self._agent_name(a) for a in who])}" for w, who in away.items())
+        return [*([("Data is kept in", where)] if where else []),
+                ("Worked on off the premises by", f"{sent}. A record's values go there, never a file, which is read here.")]
 
     def _residency_line(self, p: dict) -> str:
         """The sidebar's small line on where the data is. A practice whose pack names no ``data_residency`` makes no

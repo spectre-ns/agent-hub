@@ -2034,8 +2034,11 @@ def test_the_firm_s_pages_say_its_data_is_kept_in_canada_and_who_works_on_some_o
     req = {"me": anne, "query": {}, "path": "/settings/practice"}
     page = str(app.page_practice(req))
     assert "Data stays in" not in page and "Data is kept in" in page
-    assert "Worked on off the premises by" in page and "Anthropic, outside Canada (the agents its pack lists" in page
-    assert "never a file, which is read here" in page
+    assert "Worked on off the premises by" in page and "Anthropic, outside Canada: " in page
+    agents = [firm.member(a)["name"] for a in firm.pack.models["hosted"][0]["agents"]]
+    assert agents and all(a in page for a in agents)  # it says whose words go there, by name
+    assert "A record&#x27;s values go there, never a file, which is read here." in page or \
+        "A record's values go there, never a file, which is read here." in page
     assert "data is kept in Canada; some values are worked on by Anthropic, outside Canada" in app._sidebar(req, anne)
 
 

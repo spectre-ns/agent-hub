@@ -153,7 +153,10 @@ CTX = {"run": {"title": "Draft"}, "step": {"id": "draft", "title": "Draft", "kin
 
 def test_claude_is_sent_the_profile_s_level_as_its_effort_and_unsaid_its_own(monkeypatch):
     monkeypatch.delenv("NOVA_MODEL_EFFORT", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     gw, bodies, told = ModelGateway(None, allow_external=True), [], []
+    # nothing is sent (the transport is faked below), but a call off the premises needs a key to be made at all
+    gw.backends["anthropic"] = models.Anthropic(api_key="dummy-key-set-by-the-test")
 
     def message(body, thinking):
         bodies.append(body)

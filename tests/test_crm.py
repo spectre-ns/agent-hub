@@ -1035,8 +1035,9 @@ def test_tidewater_crm_s_hub_says_its_data_stays_in_canada():
     for name, says, not_said in (("tidewater-crm", "data stays in Canada", "worked on by"),
                                  ("accounting-office", "some values are worked on by", "data stays in")):
         pack = load(str(ROOT / ("overlays" if name == "tidewater-crm" else "packs") / name))
-        app = App.__new__(App)  # the line is the pack's: no hub is needed to say it
-        app.hub = SimpleNamespace(pack=pack)
+        app = App.__new__(App)  # the line is the policy's, which the hub (the one place that knows the pack's list and
+        # what a second policy owner approved) hands over: the stub's is the pack's alone, and the line does not guess
+        app.hub = SimpleNamespace(pack=pack, hosted_policy=lambda: list((pack.models or {}).get("hosted") or []))
         line = app._residency_line(pack.practice)
         assert says in line and not_said not in line, (name, line)
 
