@@ -3,14 +3,11 @@
 The github module (`modules/github`) keeps the pull requests of the repositories a project's code lives in, read from
 GitHub by polling, so that a story follows GitHub's own review and merge. A pull request is a record of its own, linked
 to the stories it is for. A story shows where its pull requests stand and moves with them. A person may also send a
-comment to a pull request from Nova. This page says what it holds, how it is set up, how a pull request finds its story,
-what it does to the story, and what it will never do. It needs the projects module (`requires = ["projects>=10"]`) and
+comment to a pull request from Nova, and a repository may opt in to a review of its pull requests by an agent, posted as a
+comment. This page says what it holds, how it is set up, how a pull request finds its story, what it does to the story,
+how the review works, and what it will never do. It needs the projects module (`requires = ["projects>=10"]`) and
 core 1.6, for the clock work it polls with, the outside client it reads with and the action that moves a story by its
 own workflow. It assumes no kind of practice.
-
-The sections "What it holds" to "The stand-in for a demo" describe the module's first version. "Review by an agent"
-describes what is pinned for the version that adds an agent's review of a pull request; read it as that, until the
-module says so.
 
 ## What it holds
 
@@ -21,12 +18,15 @@ module says so.
 | `github-follow` | Moves the stories a changed pull request is for, and tells the project lead what needs a person |
 | `github-link` | A member links a pull request to a story by hand, or takes a link they made off |
 | `github-comment` | A member sends a comment to a pull request, in words they confirm first |
+| `github-review` | The review agent's review of a pull request, for a repository that opted in: its findings posted as one comment (see "Review by an agent") |
+| `github-reviewer`, `github-review` | The role and the skill of the review agent. The role reads pull requests and writes nothing in Nova |
 | A Pull requests tab on an issue, a chart and a tree on an epic | The pull requests an issue is for; the epic's issues at every level by where their pull requests stand |
 
 A pull request keeps its repository, number, title, who opened it (the GitHub login, and the member the login maps to),
 the first mapped reviewer, branch, state (draft, open, merged, closed), review (none, requested, changes requested,
-approved), checks (none, running, passing, failing), the day it was merged, the stories it is for, and the comments sent
-to it from Nova. It keeps **no description and no comment of anyone else's**: what a stranger wrote stays on GitHub. Its
+approved), checks (none, running, passing, failing), the day it was merged, the stories it is for, the comments sent to it
+from Nova, and, for the review agent, whether a review is wanted now, why not when one was asked for and is not coming, the
+version it last reviewed, how many reviews it has made and where its comment is. Never what the agent found. It keeps **no description and no comment of anyone else's**: what a stranger wrote stays on GitHub. Its
 title has control characters and hidden marks taken out and is cut at 200 characters, and its link to GitHub is built from
 the repository's name and the number, never from an address GitHub sent.
 
@@ -46,10 +46,15 @@ write_env = "GITHUB_WRITE_TOKEN"      # the NAME of the one that comments; leave
 poll_seconds = 60                     # how often to ask; 30 or more
 stand_in = false                      # true in a demo: no network, canned pull requests
 # web = "https://github.com"          # where GitHub's own pages are, when it cannot be worked out from api
+review_env = "GITHUB_REVIEW_TOKEN"    # the NAME of the review agent's own token (the default); needed once a repository opts in
+review_max_lines = 1500               # a pull request with more changed lines (added and removed) is left to a person
+review_max_files = 40                 # ... or with more changed files
+review_per_hour = 10                  # reviews started in an hour, for each repository
 
 [[practice.github.repo]]
 name = "openteams/web"                # owner/name
 project = "WEB"                       # the code of the project its pull requests belong to
+review = "comment"                    # optional: the review agent reviews its pull requests (leave it out: no review)
 
 [practice.github.logins]              # a GitHub login, and the member it is
 ethan-b = "ethan"
@@ -60,14 +65,16 @@ ethan-b = "ethan"
 - **A token is never written down.** The settings name an environment variable and the server holds the value. A value
   that looks like a token (`ghp_...`, `github_pat_...`) in the place of a name is refused, in words. Nothing of a token is
   in git, the track or a record.
-- **Two tokens, two jobs.** The read token is sent on every read and nowhere else. The write token is sent on a comment and
-  nowhere else, and a comment never falls back to the read token. A variable that is not set is said in words and nothing
+- **Three tokens, three jobs.** The read token is sent on every read and nowhere else. The write token is sent on a person's
+  comment and nowhere else. The review token is sent on the review agent's comment and nowhere else. None falls back to
+  another, and once a repository opts in, `review_env` must name a variable that is neither `read_env` nor `write_env`. A variable that is not set is said in words and nothing
   is sent: Nova never makes an unauthenticated call in its place.
 - **Logins** map a GitHub login to a member. A pull request by a login mapped to no one has no author in Nova; a story
   waiting for one is told to the project lead.
 
 The tokens are what limits GitHub's side. Give the read token read access to pull requests, checks and the repository's
-metadata and nothing more, and the write token only what comments need.
+metadata and nothing more, and the write and review tokens only what comments need. The three `review_` limits are whole
+numbers, from 1.
 
 ## Polling
 
@@ -115,30 +122,41 @@ A story's **Pull requests** field is worked out over all of its pull requests, n
   whose only pull request was closed says Closed, and the project lead is told that it is not finished.
 
 What `github-follow` then does to the story, by its own project's workflow, as that workflow's own move (`record.advance`)
-with the pull request named in the answer, so the story's History says why it moved:
+with the pull request named in the answer, so the story's History says why it moved. It works from the story's whole state
+(`follow.NEXT`), one move at a time, from where the story is, at most four moves in a run, and stops at the first move that is
+not made:
 
 | The story's pull requests say | A story in To do | In progress | In review |
 |---|---|---|---|
 | draft, open | goes to In progress | | |
-| review requested, approved | goes to In progress, then In review (a project with a review) | goes to In review | |
+| review requested, approved | goes to In progress, then to In review | goes to In review | |
 | changes requested | goes to In progress | | goes back to In progress |
-| finished (the rule above) | see below | goes to Done (to In review where its workflow has no direct move, for a person to finish) | goes to Done |
+| finished (the rule above) | goes to In progress, then on to Done (through In review where the project reviews) | goes to Done, or, where its workflow has no such move, to In review and then to Done | goes to Done |
 
-- **A To do story whose pull requests meet the finished rule walks through its project's workflow to Done in one go when
-  it has an assignee** (its own, otherwise the pull request's mapped author, who is made its assignee). If it has none, it
-  stays where it is and the project lead is told.
-- **A story with nobody to work it** (a pull request is open for a To do story, it has no assignee and the author's login
-  is mapped to no one) stays, and the lead is told once.
-- **A move the story's workflow would refuse is refused here too**, and told to the lead once, never forced. A project whose
-  workflow has no such move (a simple one has no In review) is passed over quietly: the story goes as far as its workflow lets
-  it. A signed move is a person's: the walk stops there.
-- **A pull request that appears for a story that is already done** tells the project lead and the story's assignee. Nothing
-  is reopened (see "Not here yet" in docs/projects.md).
-- Each piece of news is told once. A poll that changes the pull request again does not repeat it, and the note is
-  forgotten when what it said no longer holds.
+- **A To do story whose pull requests meet the finished rule walks to Done in one run** when it has an assignee: its own,
+  otherwise the pull request's author, when that GitHub login is mapped to a member (who is made its assignee). In a project
+  that reviews it goes through In review. If it has no assignee and the author is mapped to no one, it stays To do and the
+  project lead is told once ("nobody is assigned", with the login that is not mapped).
+- **The move to In progress needs an assignee.** The move to In review in a project that reviews is sent to a person who holds
+  `project-member` and is not the one who works the story: the pull request's own reviewer first (the first mapped person
+  whose review was asked for, or who last reviewed), then the project's lead, then its other members (only those, when the
+  project lists any), then anyone who holds the role. When there is nobody, the story stays, and the lead is told once that
+  nobody who works in the project can be sent it to review.
+- **A move the story's workflow would refuse is refused here too**, and told to the lead once, with the reason, never forced.
+  A project whose workflow has no such move (a simple one has no In review) is passed over quietly: the story goes as far as
+  its workflow lets it. A signed move is a person's: the walk stops there.
+- **A pull request that appears for a story that is already done or won't do** tells the project lead and the story's assignee,
+  once. Nothing is reopened (see "Not here yet" in docs/projects.md).
+- **A story whose pull requests were all closed without merging** and is still open: the lead is told once that the story is
+  not finished.
+- **A story with a pull request but no one to work it** (To do, no assignee, the author mapped to no one): the lead is told
+  once. If the author is mapped to a member the project will not take (no project role, or not on a private project), the lead
+  is told once, with the reason.
+- Each piece of news is told once. A poll that changes the pull request again does not repeat it, and the flag is forgotten
+  when what it said no longer holds.
 
 The projects module does not know any of this: `projects-simple` and `projects-review` are not changed, and a story's own
-workflow decides what it accepts.
+workflow decides what it accepts. The agent's review (below) moves nothing: only GitHub's own review and merge do.
 
 ## Sending a comment
 
@@ -179,43 +197,71 @@ so. Nothing leaves Nova and no token is needed. Pointing a practice at real GitH
 
 ## Review by an agent
 
-*What follows is what the second version pins. It is written from that description and is to be checked against the
-module's code when it lands.*
+A repository may opt in to an agent's review of its pull requests (`review = "comment"` on the repository). When a review is
+asked for on one of its pull requests, an agent reads the change and posts what it found as **one comment** on the pull
+request, signed as the agent's: "Review by Nova's review agent, not a person." with its verdict (Looks fine, Concerns, or
+Could not review). It only comments. It never approves, requests changes or merges, and GitHub's own review and merge still
+move the story.
 
-A repository opts in to an agent's review of its pull requests, and a review is posted to GitHub as a comment.
+**When a review is made.** The poll works out, for each pull request of an opted-in repository, whether a review is wanted
+(`review_wanted` on the pull request, which starts the run `github-review`). It is wanted when the pull request is open and
+not a draft, a review is asked for on it, this version of it (its head commit) has not been reviewed, the agent has not
+already reviewed it three times, it is within the limits (`review_max_lines`, `review_max_files`; its size must be known),
+and fewer than `review_per_hour` reviews of the repository were started in the last hour. When a review was asked for and
+is not coming, the pull request says why in words (`review_skip`): "this version of the change was reviewed already", "the
+review agent has reviewed this pull request 3 times already: a person takes it from here", "the change is 2000 lines and the
+review agent reads at most 1500: it is for a person to review", the files, the hour's cap (it is picked up again at a later
+poll) or the size not known yet. A repository that did not opt in, a draft and one with no review asked for say nothing. A
+new head commit starts a new review, up to three for a pull request.
 
-```toml
-[[practice.github.repo]]
-name = "openteams/web"
-project = "WEB"
-review = "comment"                    # opt in; without it no review is made or posted
-review_env = "GITHUB_REVIEW_TOKEN"    # the NAME of a separate token; this is the default
-```
+**Review again.** A project lead may start `github-review` by hand ("Review again") from the pull request's page, but only
+while a review is wanted: the run ends when it no longer is, and there is never more than one open for a pull request.
 
-- **Who reviews.** An agent holding the role `github-reviewer` and the skill `github-review` reads the pull request. It
-  reads it through the module, with the read token (`read_pull`): the agent has **no internet tools**, so it can fetch
-  nothing and put nothing into an address.
-- **What the agent reads is a stranger's text.** A pull request's title, description and patch are words outside the
-  practice, so the agent is an agent that reads outside words (docs/customizing.md, "Internet access"): it writes no record,
-  sends nothing and starts nothing. Its findings are the output of one step, and the module lists the provider that reads
-  the pull request as `OUTSIDE`.
-- **How its findings are posted.** The workflow has one automation that says `unread = true`, on the module's comment
-  action, which the module lists in `UNREAD`. It posts the agent's words as they are as **one comment on that pull request**
-  (the comment address only, never a review, an approval or a merge), with the review token. Nobody reads the findings
-  before they are posted: that is the exception, and it is listed to the owners who approve the workflow and at install
-  and upgrade.
-- **The text is cleaned twice**, once when the agent hands it in and once before it is posted: cut to a length, with no
-  images, no `@` mentions, no links to anything off the repository, and nothing that looks like a secret.
-- **One review for each request.** A request for review is answered once. A review made for a head commit that is no longer
-  the pull request's head is not posted.
-- **Nothing is written into a record.** The findings are not written to the pull request's record or to any other: Nova
-  keeps that a review was posted, and where.
-- **When it fails.** The automation's `on_fail` names a state for a person only, and its work lists the agent's findings in
-  its context. If the comment cannot be posted (no review token set, a refusal by GitHub, a limit), a project lead is given
-  that work, is shown the findings and can send them by hand with `github-comment`. No workflow takes that work for them.
+**Who reviews, and what it is shown.** An agent that holds the role `github-reviewer` and the skill `github-review` (a skill
+that says how to review: mistakes, risks, missing tests, specific to the file, what it could not judge, "partial review" when
+it saw only part, and never to repeat anything that looks like a credential). It is given, by the provider `github-pr`, the
+pull request read now from GitHub with the read token: its title, branch and base, state, checks, the description cut at 6000
+characters, and the changed files, each with its patch, all of it at most 24000 characters, framed as words from outside.
+It is shown **nothing of Nova's own**: no story, no title of a story, nobody's name, since what it writes may be public. It
+may be told it was shown only part of the change, and then must say so. The module's role reads pull requests and
+writes nothing in Nova.
+
+**What it reads is a stranger's text**, so the review is outside work (docs/customizing.md, "Internet access"; the module
+lists the provider as `OUTSIDE`): the agent writes no record, sends nothing and starts nothing. Its answer is one step's
+output, a verdict and its findings.
+
+**How its findings are posted.** The one thing that happens without a person reading the findings first is the module's one
+`unread` automation, `github.post-review` (listed by the module in `UNREAD`, and listed to the owners who approve the workflow
+and at install and upgrade). It takes the findings and the verdict and nothing else, and posts them to the issue-comments
+address of that one pull request with the review token (`review_env`, a variable of its own), as one comment.
+
+**The findings are checked twice**, once as the agent hands them in and once by the action that posts them, which also
+knows what the pull request is. They must be at most 4000 characters, with no picture, no raw HTML and no `@` mention, with
+links only to that repository's own pages on GitHub, with nothing that looks like a secret (a token prefix such as `ghp_`, a
+private key, a long run of hex or base64), and with the value of none of the variables the settings name. When the agent
+was shown only part of the change, they must say "partial review". A refusal says why, in words, without repeating what was
+found.
+
+**A stale head is not posted.** Before it posts, the action reads the pull request again. If it is no longer open, or its head
+commit is not the one the agent read, nothing is posted, and the run says so. The pull request is then asked about again at
+the next poll, if it still needs a review.
+
+**What is recorded.** After the post, the run notes on the pull request that a review was made: the version it reviewed, the
+count of reviews and the address of its comment, and that no review is wanted for that version now. **The findings are written
+into no record**: they are in the run's History and on GitHub only.
+
+**When the post fails.** If there is no review token set, GitHub refuses (401, 403, 404, 422), it is limiting the token or it
+cannot be reached, the automation fails to a state for a person only: a task for a project lead ("Send the review's findings
+by hand, or drop them") that is shown the findings. If they are worth sending, the lead sends them with "Comment on a pull
+request" (Send to GitHub, above) from the pull request's page and says what they did, or drops them. No workflow takes that
+task for them. The same happens if the member who did the review is no longer active: nothing is posted in their name.
+
+**Under the demo's stand-in** the stand-in agent writes findings from the file names alone (it says so, and says "partial
+review" when the change was cut); the post sends nothing, and the pull request's page notes that the comment was kept inside
+Nova.
 
 ## Not here yet
 
 An approval, a request for changes or a merge from Nova (the module never makes one; a GitHub App with narrower rights is
-the better follow-up than a token, since a fine-grained token cannot be limited to comments), a webhook in place of polling and
-reopening a story a late pull request was opened for.
+the better follow-up than a token, since a fine-grained token cannot be limited to comments), a review that is not a comment, a
+webhook in place of polling and reopening a story a late pull request was opened for.
