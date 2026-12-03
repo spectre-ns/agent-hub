@@ -274,6 +274,23 @@ class Reach:
             return False
         return not self.reaches(self.scope_of(ref_or_rec))
 
+    def off_team(self, ref: str | None) -> bool:
+        """True when the record ``ref`` falls under a scope record that lists people (its members) and the member is
+        not one of them, whether or not the scope is limited to them: reading is ``keeps_from``'s, and this is who
+        work about the record may be given to (a project's work goes to the people on it, though anyone may read an
+        open project). A scope that lists no one has no team, so nobody is off it, and a holder of the scope's
+        override role is never off it (they are named in a limited scope as they are read in it)."""
+        if self.sees_all or not ref or "/" not in str(ref) or self.member is None:
+            return False
+        row = self.hub.db.records.get(str(ref))
+        t = str(ref).partition("/")[0]
+        if row is None or t not in self.plan.scoped or self._all_of(t):  # an override role is named, as it is read
+            return False
+        scope = row["scope"] if "scope" in row else scope_ref(self.hub, row["data"], self.plan)
+        scope_row = self._scope_row(scope) if scope else None
+        team = (scope_row or {}).get("scope_members") or []
+        return bool(team) and self._id not in team
+
     def apply(self, rec: dict | None) -> dict | None:
         """The record, or the stub when it is out of reach (``None`` and non-records come back as they are)."""
         if not rec or not isinstance(rec, dict) or not self.keeps_from(rec):

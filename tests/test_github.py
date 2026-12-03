@@ -437,19 +437,38 @@ def test_a_link_by_key_cannot_be_taken_off_by_hand_and_another_projects_story_ca
     sync(gh)
     ref = f"PullRequest/{prs(gh)[12]['id']}"
     lee = gh.member("lee")
-    said = {}
-    for story_ref, change in ((mine, "unlink"), (theirs, "link")):
-        run = gh.engine.start(lee, "github-link", record=ref, inputs={"story": story_ref, "change": change})
-        assert gh.engine.run(run["id"])["status"] == "completed"       # a wrong pick ends the run: never a stuck one
-        said[change] = result_of(gh, run, "link")["summary"]
+    run = gh.engine.start(lee, "github-link", record=ref, inputs={"story": mine, "change": "unlink"})
+    assert gh.engine.run(run["id"])["status"] == "completed"           # a wrong pick ends the run: never a stuck one
+    said = result_of(gh, run, "link")["summary"]
+    # another project's issue is refused at the start, in words, before any work is made (the picker never offers it)
+    with pytest.raises(Invalid) as refused:
+        gh.engine.start(lee, "github-link", record=ref, inputs={"story": theirs, "change": "link"})
+    assert any("is not of the same project as this pull request: choose an issue of its own project" in p
+               for p in refused.value.problems), refused.value.problems
+    assert not gh.db.runs.find_one({"workflow_id": "github-link", "ctx.input.story": theirs})
     assert [schema.ref_of(r) for r in read(gh, ref)["stories"]] == [mine]
-    assert said["unlink"].startswith("Not linked: ") and "by its key" in said["unlink"] and "GitHub" in said["unlink"]
-    assert said["link"].startswith("Not linked: ") and "another project" in said["link"] and gh.key_of(theirs) in said["link"]
+    assert said.startswith("Not linked: ") and "by its key" in said and "GitHub" in said
     assert not [i for i in gh.db.items.find({"kind": "notice"}) if "link" in i["title"].lower()]   # no escalation for a slip
     # an unlink of what was never linked, and a pick that is no issue, are said the same way
     other = story(gh, "OPS", "Other")
     run = gh.engine.start(lee, "github-link", record=ref, inputs={"story": other, "change": "unlink"})
     assert "is not linked to" in result_of(gh, run, "link")["summary"]
+
+
+def test_the_link_dialog_offers_only_issues_of_the_pull_requests_own_project(gh, ghweb):
+    mine, theirs = story(gh, "OPS", "Mine here"), story(gh, "WEB", "Theirs there")
+    gh._fake.put(OPS, pull(OPS, 13, "No key here"))
+    sync(gh)
+    ref = f"PullRequest/{prs(gh)[13]['id']}"
+    from test_web import call, token
+    code, page = call(ghweb, "GET", f"/start/github-link?record={ref}", token(gh, "lee"))
+    assert code == 200
+    picker = page.split('name="story"', 1)[1].split("</select>", 1)[0]
+    assert f'value="{mine}"' in picker and f'value="{theirs}"' not in picker, picker
+    # a start that names another project's issue anyway is refused, and the dialog says why (not only that it has problems)
+    code, page = call(ghweb, "POST", "/start", token(gh, "lee"), form={
+        "_workflow": "github-link", "_record": ref, "_fixed": "1", "story": theirs, "change": "link"})
+    assert code == 422 and "is not of the same project as this pull request" in page, (code, page[:500])
 
 
 # ----------------------------------------------------------------------------------------------- comments

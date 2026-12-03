@@ -139,9 +139,10 @@ Matching is narrow on purpose: a wrong match costs a story moved on.
   Nova resolves a key as everywhere else (`Hub.find_key`), so a key a story had before it moved to another project still
   finds it, and is then refused as another project's.
 - A person links one by hand with “Link this pull request to an issue” (`github-link`: an issue of the pull request's own
-  project), for a pull request that does not name its issue, or that Nova did not link because of who opened it. A pick that
-  cannot be made (another project's issue, an issue that was never linked by hand, one linked by its key in the text) ends
-  the run with a plain “Not linked: …” and why; it is never a failed step. A link made by a key in the text is not taken
+  project), for a pull request that does not name its issue, or that Nova did not link because of who opened it. The picker
+  lists only the issues of the pull request's own project (`same = "project"` on the input), and a start that names
+  another project's is refused before it begins, saying so. A pick that cannot be made (an issue that was never linked by
+  hand, one linked by its key in the text) ends the run with a plain “Not linked: …” and why; it is never a failed step. A link made by a key in the text is not taken
   off here: take the key out of the text on GitHub.
 
 ### Whose pull requests and reviews count

@@ -34,9 +34,12 @@ def normalize(spec: dict) -> dict:
     # (``{ soon = "This week" }``); ``roles``: a member field's who may be picked (only someone holding one of them);
     # ``agents``: a member field that may name an agent too (a step's answer offers the agents who could take the work
     # it names: ``Engine.answer_agents``); ``outcomes``: on a task with outcomes, the ones it is asked for (``asked``);
-    # ``empty``: a choice's own words for leaving it empty, as a type's field has them ("Left unplaced")
+    # ``empty``: a choice's own words for leaving it empty, as a type's field has them ("Left unplaced");
+    # ``same``: a reference input's limit to the record's own scope: the name of a field the workflow's record and
+    # each type the input takes both have (a parcel's site), and only a record with the same value of it
+    # may be picked
     for k in ("choices", "choices_from", "labels", "default", "max_length", "min", "max", "target", "of_record",
-              "active", "hidden", "scale", "unit", "roles", "agents", "outcomes", "empty"):
+              "active", "hidden", "scale", "unit", "roles", "agents", "outcomes", "empty", "same"):
         if k in spec:
             f[k] = spec[k]
     return f
@@ -68,6 +71,11 @@ def check_spec(spec: dict) -> list[str]:
     if agents is not None and not (isinstance(agents, bool) and spec.get("type") == "member"):
         problems.append(f"field {spec.get('name')!r}: agents = true is for a member field (an agent may be chosen "
                         f"for it, not only a person)")
+    same = spec.get("same")
+    if same is not None and not (isinstance(same, str) and same.strip() and spec.get("type") == "reference"):
+        problems.append(f"field {spec.get('name')!r}: same is for a reference input: the name of a field the workflow's "
+                        f"record and the records it takes share, e.g. \"site\" (only one of the record's own "
+                        f"site may be picked)")
     outs = spec.get("outcomes")
     if outs is not None and not (isinstance(outs, list) and outs and all(isinstance(o, str) and o for o in outs)):
         problems.append(f"field {spec.get('name')!r}: outcomes lists the ways its task ends that ask it, e.g. "

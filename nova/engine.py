@@ -970,9 +970,38 @@ class Engine:
                 continue
             if record and f.get("of_record", True) and hub.subject_of(rec) != about:
                 bad.append(f"{f['label']}: {val} is about someone else, not this {record.split('/')[0].lower()}")
+            elif record and f.get("same") and (why := self._not_same(f, record, val, rec)):
+                bad.append(why)
             elif f.get("active") and not schema.is_active(hub.record_type(rtype), rec):
                 bad.append(f"{f['label']}: {val} is no longer active (it is over or cancelled)")
         return bad
+
+    def _not_same(self, f: dict, record: str, val: str, rec: dict) -> str | None:
+        """Why the record ``val`` (read as ``rec``) an input with ``same`` names is not of the scope of the record the
+        run is about, in words: the two share the value of the field ``same`` names (a parcel's crate is one at its
+        own site), or it is refused. None when they do."""
+        hub = self.hub
+        mine_t, there_t = hub.record_type(record.split("/", 1)[0]), hub.record_type(val.split("/", 1)[0])
+        mine_f = mine_t.field(f["same"]) if mine_t else None
+        their_f = there_t.field(f["same"]) if there_t else None
+        here = hub.records.read(*record.split("/", 1))
+        if mine_f is None or their_f is None or here is None:
+            return None  # a workflow that does not fit its types is the definition's problem (check at load)
+
+        def value(r, fld):
+            v = schema.first(r, fld["path"])
+            return schema.ref_of(v) if fld["type"] == "reference" else v
+        mine, theirs = value(here, mine_f), value(rec, their_f)
+        if mine in (None, "") or theirs in (None, "") or mine != theirs:
+            named = [t for t in ([f.get("target")] if isinstance(f.get("target"), str) else f.get("target") or [])
+                     if hub.record_type(t)]
+            scope = mine_f["label"].lower()
+            one = (hub.record_type(named[0]) if len(named) == 1 else there_t).label.lower()  # as the input names it
+            if mine in (None, ""):
+                return f"{f['label']}: this {mine_t.label.lower()} has no {scope}, so it has no {one} to choose"
+            return (f"{f['label']}: {hub.title(rec)} is not of the same {scope} as this {mine_t.label.lower()}: "
+                    f"choose {schema.with_article(one)} of its own {scope}")
+        return None
 
     def start(self, actor: dict, wid: str, *, record: str | None = None, inputs: dict | None = None,
               cause: int | None = None, via_automation: bool = False, parent: str | None = None,
@@ -2389,6 +2418,20 @@ class Engine:
                     and (not w.when or self._holds_quietly(w.when, live))]
         return out
 
+    def follows_said(self, run: dict, step, outcome: str) -> list:
+        """``outcome_follows`` as a dialog says it to the person deciding. A workflow that is work about a record, not
+        the record's own (a draft of stories, a triage), has stops of its own that are not the record's states: "Move
+        to Done" there would read as the record being done, when only the work is. The move into such a stop is left
+        out; what the move sets going otherwise is told as it is."""
+        follows = self.outcome_follows(run, step, outcome)
+        rec = str(run.get("record") or "")
+        rt = self.hub.record_type(rec.split("/", 1)[0]) if "/" in rec else None
+        if rt is None or not rt.lifecycle or run["workflow_id"] in self.hub.own_workflows(rt):
+            return follows
+        states = set(rt.states())
+        return [s for s in follows if not (s.on_edge and s.state and s.id == ARRIVE.format(edge=s.on_edge)
+                                           and s.state not in states)]
+
     def _changes_nothing(self, run: dict, s, live: dict) -> bool:
         """``s`` is a ``record.update`` that only clears what its record, as it is now, does not hold (a review never
         sent back, approved: why it was sent back is cleared): every value it sets is written empty in the workflow
@@ -2496,6 +2539,15 @@ class Engine:
                         need(child.id, child.title, w)
         return out
 
+    def may_be_given(self, member: dict, about: str | None) -> bool:
+        """Whether work about the record ``about`` may be given to ``member``: they reach it (``kept_by_reach``) and,
+        where the scope it falls under lists its people (a project's members), they are one of them
+        (``Reach.off_team``), whether or not that scope is limited for reading. The picker offers only such people,
+        and one named by hand is refused."""
+        if not about or not self.hub.scoped_types():
+            return True
+        return not (kept_by_reach(self.hub, member, about) or self.hub.reach(member).off_team(about))
+
     def assignable(self, wid: str, wtitle: str, s, *, run: dict | None = None, mover: dict | None = None,
                    doing: str | None = None, rec: dict | None = None, about: str | None = None) -> dict | None:
         """People's work at step ``s`` of workflow ``wid`` as one to be given to a person where it is set going (see
@@ -2503,7 +2555,8 @@ class Engine:
         going in), only those its ``not_by`` does not keep off it (``not_by_bar``: ``mover`` finishing ``doing`` has
         done it; ``rec``, the record as the move leaves it), the others ``barred`` (``{"id", "name", "why"}``), so
         no one is given work they could not take. Nor is anyone out of reach of the record the work is about (``about``,
-        else the run's): they are left out of ``people`` and not named, and kept in ``unreached`` so that a person
+        else the run's), nor, where the scope it falls under lists its people (a project's members), anyone not on
+        that list (``Reach.off_team``): they are left out of ``people`` and not named, and kept in ``unreached`` so that a person
         named by hand is refused in words (``pick_problems``). None when no one is left: it waits for its role, and
         says so."""
         if s.kind not in ("task", "gate") or not s.role or s.assign_to or s.for_each:
@@ -2515,7 +2568,7 @@ class Engine:
         about = about or (run or {}).get("record")
         if about and self.hub.scoped_types():
             unreached = [{"id": m["id"], "name": m["name"], "word": visibility.scope_word(self.hub, m, about)}
-                         for m in people if kept_by_reach(self.hub, m, about)]
+                         for m in people if not self.may_be_given(m, about)]
             gone = {u["id"] for u in unreached}
             people = [m for m in people if m["id"] not in gone]
         if run is not None and s.not_by:
@@ -4040,6 +4093,8 @@ class Engine:
         from the run as it is now (``{{record.documents}}``): what the record holds starts the answer (ticked in its
         form), and is the answer where none is given for it."""
         fields = self._answer_fields(step, run)
+        if run is not None and run.get("record") and self.hub.scoped_types():  # who may be named for work about it
+            fields = [{**f, "_about": run["record"]} if f.get("type") == "member" else f for f in fields]
         if run is not None and any(self._read_default(f) for f in fields):
             live = self._live_ctx(run)
             fields = [{**f, "default": self._render(f["default"], live)} if self._read_default(f) else f
@@ -4576,6 +4631,13 @@ class Engine:
         ``Hub._check_people_named``)."""
         hub, out = self.hub, []
         for f in fields:
+            about = f.get("_about")  # the record the work is about: only people it may be given to are named
+            for who in ([values.get(f["name"])] if not isinstance(values.get(f["name"]), list)
+                        else values[f["name"]]) if about and f["type"] == "member" else []:
+                m = hub.db.members.get(str(who).removeprefix("member:")) if who else None
+                if m and not self.may_be_given(m, about):
+                    word = visibility.scope_word(hub, m, about)
+                    out.append(f"{f['label']}: {m['name']} is not a member of this {word or 'scope'}, so cannot be picked")
             named = values.get(f["name"]) if f["type"] == "member" and not f.get("agents") else None
             m = hub.db.members.get(str(named).removeprefix("member:")) if named else None
             if m and m.get("kind", "person") != "person":
