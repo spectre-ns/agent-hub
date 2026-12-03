@@ -14786,6 +14786,8 @@ def test_a_profile_names_a_model_off_the_premises_only_for_an_agent_the_pack_lis
     assert LocalClient(hub, "helper").me()["hosted_models"] == {
         "anthropic/claude-sonnet-5-5": {"provider": "Anthropic", "region": "outside Canada"}}
     away = ModelGateway(None, allow_external=True)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    away.backends["anthropic"] = models.Anthropic(api_key="dummy-key-set-by-the-test")   # nothing is called: a call needs a key
     assert away.backend("anthropic/claude-sonnet-5-5", LocalClient(hub, "helper").me())[1] == "claude-sonnet-5-5"
     with pytest.raises(ModelError, match="does not list it for intake-agent"):
         away.backend("anthropic/claude-sonnet-5-5", LocalClient(hub, "intake-agent").me())
@@ -17156,7 +17158,10 @@ def test_the_outside_client_sends_the_named_token_only_to_its_own_host_and_never
     redirect, a post pinned to a pattern (tests/test_outside.py)."""
     import test_outside as t
     t.test_the_read_token_goes_on_a_get_and_the_write_token_on_a_post_each_alone(reach)
+    reach.hits.clear()   # each of these counts the requests it made itself: one fake server, one list of them
     t.test_a_read_variable_that_is_not_set_sends_nothing_not_even_unauthenticated(reach, monkeypatch)
+    reach.hits.clear()
+    monkeypatch.setenv("OUTSIDE_READ", t.READ)   # the one before left it blank
     t.test_a_redirect_is_never_followed_with_a_credential(reach)
 
 
@@ -17409,6 +17414,8 @@ def test_a_move_the_story_s_workflow_refuses_leaves_nothing_behind_and_the_lead_
 def test_the_poll_reads_with_the_read_token_alone_and_a_comment_goes_to_the_comments_address_only(gh):
     import test_github as t
     t.test_a_comment_goes_to_the_comments_path_only_is_signed_and_is_kept_on_the_pull_request(gh)
+    gh._fake.posted.clear()
+    gh._lib.sync.save_state(gh, {})   # the poll keeps its own pace: a second at the same moment would read nothing
     t.test_the_comment_workflow_sends_only_what_its_starter_confirms(gh)
 
 
