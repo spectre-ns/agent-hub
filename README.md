@@ -646,6 +646,9 @@ The wiki rests on three core features that any module can use:
   mailto and links within Nova are followed.
   - **Editor:** it is edited as formatted text, what you see is what you get, with a toolbar, a page-link picker and
     Markdown shortcuts as you type. A Markdown view is one click away, and each member chooses which opens first.
+  - **Lists:** items nest to any depth, bullets and numbers mixed, indented by spaces or a tab; an item can hold
+    more paragraphs and a block of code. The editor writes the list back as it was read, and keeps the text of a
+    field you did not change character for character.
   - **Paste:** a paste keeps only what Markdown can say.
   - **Without the script:** the field is a plain Markdown text box.
   - **Documents:** the dms module's Documents use it.

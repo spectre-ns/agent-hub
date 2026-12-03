@@ -1420,20 +1420,63 @@ const MD = (() => {
     return out + esc(s.slice(pos));
   }
   const CALLOUTS = { note: "Note", tip: "Tip", warning: "Warning", important: "Important" };
-  function item(x, titles) {  // a checklist item when it starts [ ] or [x], as markup.py has it
+  function item(x, titles, more) {  // a checklist item when it starts [ ] or [x], as markup.py has it
+    more = more || "";
     const t = /^\[( |x|X)\]\s+([\s\S]*)$/.exec(x);
-    if (!t) return `<li>${inline(x, titles)}</li>`;
+    if (!t) return `<li>${inline(x, titles)}${more}</li>`;
     const done = t[1] !== " ";
     return `<li class="task${done ? " done" : ""}"><span class="box${done ? " done" : ""}" aria-hidden="true">${done ? "✓" : ""}</span>`
-      + `<span class="visually-hidden">${done ? "done: " : "to do: "}</span>${inline(t[2], titles)}</li>`;
+      + `<span class="visually-hidden">${done ? "done: " : "to do: "}</span>${inline(t[2], titles)}${more}</li>`;
+  }
+  // A list, read as markup.py reads it: an item is told by its marker, and a line indented more than its marker is
+  // the item's own (words that wrap, a nested list of either kind, more paragraphs, a block of code).
+  const ITEM = /^[ \t]*([-*+]|\d{1,3}\.)[ \t]+(.*)$/;
+  const MAX_LIST_DEPTH = 12;
+  const indent = (l) => { let n = 0; for (const ch of l) { if (ch === " ") n++; else if (ch === "\t") n += 4; else break; } return n; };
+  const expand = (l) => " ".repeat(indent(l)) + l.replace(/^[ \t]+/, "");
+  const cut = (l, n) => (l.trim() ? l.slice(Math.min(n, l.length - l.replace(/^ +/, "").length)) : "");
+  function list(lines, i, titles, depth, nest) {  // [html, the index of the first line after the list]
+    const base = indent(lines[i]), ordered = /\d/.test(ITEM.exec(lines[i])[1][0]), items = [], n = lines.length;
+    while (i < n) {
+      const line = lines[i];
+      if (!line.trim()) {
+        let j = i;
+        while (j < n && !lines[j].trim()) j++;
+        const nx = j < n ? ITEM.exec(lines[j]) : null;
+        if (j < n && items.length && (indent(lines[j]) > base || (nx && indent(lines[j]) <= base && /\d/.test(nx[1][0]) === ordered))) {
+          for (let k = i; k < j; k++) items[items.length - 1][1].push("");
+          i = j; continue;
+        }
+        break;
+      }
+      const m = ITEM.exec(line);
+      if (indent(line) <= base) {
+        if (m && /\d/.test(m[1][0]) === ordered) { items.push([m[2], []]); i++; continue; }
+        break;
+      }
+      items[items.length - 1][1].push(expand(line)); i++;
+    }
+    const tag = ordered ? "ol" : "ul";
+    return [`<${tag}>` + items.map(([w, r]) => listItem(w, r, titles, depth, nest)).join("") + `</${tag}>`, i];
+  }
+  function listItem(words, rest, titles, depth, nest) {
+    const first = [words]; let k = 0;
+    while (k < rest.length && rest[k].trim() && !ITEM.test(rest[k]) && !rest[k].trimStart().startsWith("```")) first.push(rest[k++].trim());
+    const head = first.join(" ");
+    rest = rest.slice(k);
+    while (rest.length && !rest[rest.length - 1].trim()) rest.pop();
+    if (!rest.length) return item(head, titles);
+    if (nest >= MAX_LIST_DEPTH) return item([head, ...rest.map((r) => r.trim()).filter(Boolean)].join(" "), titles);
+    const d = Math.min(...rest.filter((r) => r.trim()).map(indent));
+    return item(head, titles, toHtml(rest.map((r) => cut(r, d)).join("\n"), titles, depth + 1, nest + 1));
   }
   const cells = (line) => line.trim().replace(/^\|+|\|+$/g, "").split("|").map((c) => c.trim());
 
   // Markdown to HTML: the same subset, read the same way, as nova/markup.py. ``blocks``: the same, one
   // top-level element at a time, each with the place in the text it was read from (from, to: UTF-16 offsets), so
   // that an editor can tell which part of the markdown each element on the screen stands for.
-  function blocks(text, titles, depth) {
-    titles = titles || {}; depth = depth || 0;
+  function blocks(text, titles, depth, nest) {
+    titles = titles || {}; depth = depth || 0; nest = nest || 0;
     const src = String(text || ""), lines = src.split("\n"), starts = [], out = [];
     for (let k = 0, at = 0; k < lines.length; k++) { starts.push(at); at += lines[k].length + 1; }
     const span = (a, b) => [starts[a], starts[b - 1] + lines[b - 1].length];
@@ -1450,7 +1493,7 @@ const MD = (() => {
       if (!s) { flush(); i++; continue; }
       if ((m = /^(#{1,4})\s+(.*)$/.exec(s)) && m[2].replace(/[\s#]+$/, "")) {
         flush(); const n = Math.max(2, m[1].length); i++;
-        push(`<h${n}>${inline(m[2].replace(/\s+$/, "").replace(/#+$/, "").replace(/\s+$/, ""), titles)}</h${n}>`, a, i); continue;
+        push(`<h${n}${m[1].length === 1 ? " data-h1" : ""}>${inline(m[2].replace(/\s+$/, "").replace(/#+$/, "").replace(/\s+$/, ""), titles)}</h${n}>`, a, i); continue;
       }
       if (/^(-{3,}|\*{3,}|_{3,})$/.test(s)) { flush(); i++; push("<hr>", a, i); continue; }
       if (s.startsWith(">")) {
@@ -1458,7 +1501,7 @@ const MD = (() => {
         while (i < lines.length && lines[i].trim().startsWith(">")) q.push(lines[i++].trim().slice(1).replace(/^\s+/, ""));
         const call = q.length ? /^\[!(note|tip|warning|important)\]$/i.exec(q[0].trim()) : null;
         if (call) q.shift();
-        const inner = depth < 4 ? toHtml(q.join("\n"), titles, depth + 1)
+        const inner = depth < 4 ? toHtml(q.join("\n"), titles, depth + 1, nest)
           : "<p>" + q.filter(Boolean).map((x) => inline(x, titles)).join("<br>") + "</p>";
         if (call) { const k = call[1].toLowerCase();
           push(`<aside class="callout ${k}" role="note"><p class="callout-title">${CALLOUTS[k]}</p>${inner}</aside>`, a, i); }
@@ -1472,17 +1515,9 @@ const MD = (() => {
           + rows.map((r) => "<tr>" + r.map((c) => `<td>${inline(c, titles)}</td>`).join("") + "</tr>").join("") + "</tbody></table>", a, i);
         continue;
       }
-      if ((m = /^([-*+]|\d{1,3}\.)\s+/.exec(s))) {
-        flush(); const ordered = /\d/.test(m[1][0]), items = [];
-        while (i < lines.length) {
-          const m2 = /^\s*([-*+]|\d{1,3}\.)\s+(.*)$/.exec(lines[i].replace(/\r$/, ""));
-          if (m2 && /\d/.test(m2[1][0]) === ordered) items.push(m2[2]);
-          else if (/^( {2}|\t)/.test(lines[i]) && lines[i].trim() && items.length) items[items.length - 1] += " " + lines[i].trim();
-          else break;
-          i++;
-        }
-        const tag = ordered ? "ol" : "ul";
-        push(`<${tag}>` + items.map((x) => item(x, titles)).join("") + `</${tag}>`, a, i);
+      if (ITEM.test(s)) {
+        flush(); const [html, end] = list(lines.slice(i).map((l) => l.replace(/\r$/, "")), 0, titles, depth, nest); i += end;
+        push(html, a, i);
         continue;
       }
       if (!para.length) pa = i;
@@ -1491,8 +1526,8 @@ const MD = (() => {
     flush();
     return out;
   }
-  function toHtml(text, titles, depth) {
-    return blocks(text, titles, depth).map((b) => b.html).join("");
+  function toHtml(text, titles, depth, nest) {
+    return blocks(text, titles, depth, nest).map((b) => b.html).join("");
   }
 
   // HTML (the editor's, or a paste's) to Markdown. Whatever it doesn't know keeps only its words.
@@ -1520,20 +1555,23 @@ const MD = (() => {
     return s;
   }
   const hasBlock = (n) => [...n.children].some((x) => BLOCK.has(x.tagName));
+  // A list as Markdown: each item's own words, then what it holds (a nested list, more paragraphs, code), written as
+  // Markdown and indented under the item's marker, so that markup.py and ``blocks`` read it back as it was.
   function listMd(list, ordered) {
     const lines = []; let n = 1;
-    const walk = (l) => {
-      for (const li of l.children) {
-        if (li.tagName !== "LI") continue;
-        const own = li.cloneNode(true);
-        own.querySelectorAll("ul,ol,.box,.visually-hidden").forEach((x) => x.remove());
-        const x = inlineMd(own).replace(/\s*\n\s*/g, " ").trim();
-        const box = li.classList.contains("task") ? (li.classList.contains("done") ? "[x] " : "[ ] ") : "";
-        if (x) lines.push((ordered ? (n++) + ". " : "- ") + box + x);
-        for (const sub of li.children) if (sub.tagName === "UL" || sub.tagName === "OL") walk(sub);
-      }
-    };
-    walk(list);
+    for (const li of list.children) {
+      if (li.tagName !== "LI") continue;
+      const own = li.cloneNode(true);
+      own.querySelectorAll(":scope > .box, :scope > .visually-hidden").forEach((x) => x.remove());
+      own.querySelectorAll(":scope > br").forEach((b) => b.replaceWith(" "));
+      const text = [...own.childNodes].some((c) => !(c.nodeType === 1 && BLOCK.has(c.tagName)) && c.textContent.trim());
+      const body = toMd(own, true);
+      const box = li.classList.contains("task") ? (li.classList.contains("done") ? "[x] " : "[ ] ") : "";
+      if (!body) continue;
+      if (!text) { lines.push(body); continue; }  // an item with no words of its own: what it holds stands alone
+      const marker = ordered ? (n++) + ". " : "- ", pad = " ".repeat(marker.length);
+      body.split("\n").forEach((l, k) => lines.push(k === 0 ? marker + box + l : (l ? pad + l : l)));
+    }
     return lines.join("\n");
   }
   function tableMd(tb) {
@@ -1544,14 +1582,15 @@ const MD = (() => {
     const line = (r) => "| " + [...r, ...Array(w - r.length).fill("")].join(" | ") + " |";
     return [line(rows[0]), "|" + " --- |".repeat(w), ...rows.slice(1).map(line)].join("\n");
   }
-  function toMd(root) {
-    const out = []; let loose = [];
+  function toMd(root, tight) {  // tight: an item's own, whose words and its list follow each other without a blank line
+    const out = [], kinds = []; let loose = [];
+    const add = (x, k) => { out.push(x); kinds.push(k); };
     const flushLoose = () => {
       if (!loose.length) return;
       const p = document.createElement("p");
       loose.forEach((n) => p.append(n.cloneNode(true)));
       const x = inlineMd(p).replace(/^\n+|\n+$/g, "").trim();
-      if (x) out.push(x);
+      if (x) add(x, "text");
       loose = [];
     };
     for (const c of root.childNodes) {
@@ -1560,31 +1599,31 @@ const MD = (() => {
       flushLoose();
       if (/^H\d$/.test(t)) {
         const x = inlineMd(c).replace(/\s+/g, " ").trim();
-        if (x) out.push("#".repeat(Math.min(4, Math.max(2, +t[1]))) + " " + x);
+        if (x) add((c.hasAttribute("data-h1") ? "#" : "#".repeat(Math.min(4, Math.max(2, +t[1])))) + " " + x, "block");
       } else if (t === "P" || t === "DIV") {
         const x = hasBlock(c) ? toMd(c) : inlineMd(c).replace(/^\n+|\n+$/g, "").trim();
-        if (x) out.push(x);
-      } else if (t === "UL" || t === "OL") { const x = listMd(c, t === "OL"); if (x) out.push(x); }
+        if (x) add(x, "text");
+      } else if (t === "UL" || t === "OL") { const x = listMd(c, t === "OL"); if (x) add(x, "list"); }
       else if (t === "ASIDE" && c.classList.contains("callout")) {
         const own = c.cloneNode(true), k = [...c.classList].find((x) => CALLOUTS[x]) || "note";
         own.querySelectorAll(".callout-title").forEach((x) => x.remove());
         const x = hasBlock(own) ? toMd(own) : inlineMd(own).trim();
-        out.push(["[!" + k + "]", ...x.split("\n")].map((l) => (l ? "> " + l : ">")).join("\n"));
+        add(["[!" + k + "]", ...x.split("\n")].map((l) => (l ? "> " + l : ">")).join("\n"), "block");
       } else if (t === "BLOCKQUOTE") {
         const x = hasBlock(c) ? toMd(c) : inlineMd(c).trim();
-        if (x) out.push(x.split("\n").map((l) => (l ? "> " + l : ">")).join("\n"));
+        if (x) add(x.split("\n").map((l) => (l ? "> " + l : ">")).join("\n"), "block");
       } else if (t === "PRE") {  // an editor's line breaks in it may be <br> or a <div> a line
         const own = c.cloneNode(true);
         own.querySelectorAll("br").forEach((b) => b.replaceWith("\n"));
         own.querySelectorAll("div,p").forEach((d) => { if (d.previousSibling) d.before("\n"); });
         const x = own.textContent.replace(/\u200b/g, "").replace(/\n$/, "");
-        out.push("```\n" + x.replace(/```/g, "ˋˋˋ") + "\n```");
+        add("```\n" + x.replace(/```/g, "ˋˋˋ") + "\n```", "block");
       }
-      else if (t === "HR") out.push("---");
-      else if (t === "TABLE") { const x = tableMd(c); if (x) out.push(x); }
+      else if (t === "HR") add("---", "block");
+      else if (t === "TABLE") { const x = tableMd(c); if (x) add(x, "block"); }
     }
     flushLoose();
-    return out.join("\n\n");
+    return out.map((x, k) => (k === 0 ? "" : tight && k === 1 && kinds[0] === "text" && kinds[1] === "list" ? "\n" : "\n\n") + x).join("");
   }
   return { toHtml, toMd, esc, blocks, inline };
 })();
@@ -1671,6 +1710,9 @@ function mdEditor(area) {
     if (!src.includes("|")) titles[target] = m.textContent.replace(/\s*\(no page or record found\)\s*$/, "");
   });
   surface.innerHTML = MD.toHtml(area.value, titles);
+  // what was drawn from the text and the text it was drawn from: an editor nobody has touched gives the text back as it
+  // was, not as the editor would write it (a list numbered 1. 1. 1., a * for a -, a blank line kept)
+  let drawn = { html: surface.innerHTML, md: area.value };
   const labelText = label ? label.firstChild : null;
   const lid = area.id + "-label";
   let host = area.parentElement;
@@ -1688,7 +1730,7 @@ function mdEditor(area) {
   area.required = false;
   area.hidden = true;
   let mode = "visual";
-  const sync = () => { if (mode === "visual") area.value = MD.toMd(surface); };
+  const sync = () => { if (mode === "visual") area.value = surface.innerHTML === drawn.html ? drawn.md : MD.toMd(surface); };
   let timer = 0;
   const later = () => { clearTimeout(timer); timer = setTimeout(sync, 250); };
 
@@ -1800,7 +1842,7 @@ function mdEditor(area) {
     if (m === mode) return;
     if (m === "source") { sync(); surface.hidden = true; bar.querySelectorAll("button.md-btn, select").forEach((x) => (x.disabled = true));
       area.hidden = false; if (!quiet) area.focus(); }
-    else { surface.innerHTML = MD.toHtml(area.value, titles); area.hidden = true; surface.hidden = false;
+    else { surface.innerHTML = MD.toHtml(area.value, titles); drawn = { html: surface.innerHTML, md: area.value }; area.hidden = true; surface.hidden = false;
       bar.querySelectorAll("button.md-btn, select").forEach((x) => (x.disabled = false)); if (!quiet) surface.focus(); }
     mode = m;
     modeVis.setAttribute("aria-pressed", String(m === "visual"));
@@ -4990,9 +5032,12 @@ JS = JS + LIVE_JS
 
 LIVE_CSS = r"""
 /* ---- writing together: the live editor, people in it, comments beside the page, versions compared */
-.prose li.task{list-style:none;margin-left:-20px;display:flex;gap:8px;align-items:baseline}
+.prose li.task{list-style:none;margin-left:-20px}
+.prose li.task>.box{margin-right:8px;vertical-align:baseline}
 .prose li.task .box{flex:none;display:inline-grid;place-items:center;width:16px;height:16px;border:2px solid var(--border-bold);
 border-radius:3px;font-size:11px;line-height:1;position:relative;top:2px}
+.prose li>ul,.prose li>ol{margin:4px 0 0}
+.prose li>p,.prose li>pre{margin:8px 0 0}
 .prose li.task .box.done{background:var(--brand);border-color:var(--brand);color:var(--brand-fg)}
 .prose li.task.done{color:var(--subtle)}
 .prose aside.callout{font-size:inherit;color:var(--fg);border-radius:3px;padding:8px 12px;margin:0 0 12px;background:var(--info-bg);border-left:3px solid var(--info-icon)}
