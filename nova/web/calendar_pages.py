@@ -697,7 +697,7 @@ class CalendarPages:
         """The booking held by ``new`` where it was held by ``old``, in the field the type keeps its members in."""
         held = (rt.base_map.get("with") or {}).get("fields") or []
         if not held:
-            raise Invalid(f"a {rt.label.lower()} keeps no members to move it to")
+            raise Invalid(f"{schema.a_an(rt.label.lower())} keeps no members to move it to")
         mref = self.hub.member_ref_type()
         top = {rt.field(n)["path"].split(".")[0] for n in held}
 

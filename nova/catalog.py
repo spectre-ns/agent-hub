@@ -936,7 +936,7 @@ class CatalogMixin:
             else:
                 f = st.field(choice)
                 if f is None or f["type"] != "choice" or not f.get("choices"):
-                    problems.append(f"workflow.from: a {st.label.lower()} has no choice field {choice!r} that lists "
+                    problems.append(f"workflow.from: {schema.a_an(st.label.lower())} has no choice field {choice!r} that lists "
                                     f"the workflows its {rt.plural.lower()} follow")
                 else:
                     ids += [c for c in f["choices"] if c not in ids]
@@ -995,7 +995,7 @@ class CatalogMixin:
             problems += [f"{where} {p}" for p in self.stray_states(rt, wf)]
             start = (shape.get("start") or {}).get("to")
             if start != lc.get("initial"):
-                problems.append(f"{where} starts a record in {start!r}, where a {rt.label.lower()} starts in "
+                problems.append(f"{where} starts a record in {start!r}, where {schema.a_an(rt.label.lower())} starts in "
                                 f"{lc.get('initial')!r}")
             if wid != default:  # the default's fit is checked as the type's own workflow
                 problems += [f"workflow {wid}: {p}" for p in lifecycle_fit(rt, wf)]
@@ -1064,7 +1064,7 @@ class CatalogMixin:
             if t not in known:
                 out.append(f"covers: there is no record type {t!r}")
             elif prt is not None and not (prt.part_of and any(x == rt.id or rt.is_a(x) for x in prt.part_of["target"])):
-                out.append(f"covers: a {prt.label.lower()} is not part of a {rt.label.lower()} (its part_of says "
+                out.append(f"covers: {schema.a_an(prt.label.lower())} is not part of {schema.a_an(rt.label.lower())} (its part_of says "
                            f"{(prt.part_of or {}).get('field') or 'nothing'})")
         for o in self.record_types().values():  # a part a type covers stays part of it
             if o.id != rt.id and any(rt.is_a(c) for c in o.covers) and not (
@@ -1080,13 +1080,13 @@ class CatalogMixin:
                         out.append(f"{where}: there is no record type {pid!r}")
                     elif prt is not None and not (prt.part_of and any(x == rt.id or rt.is_a(x)
                                                                       for x in prt.part_of["target"])):
-                        out.append(f"{where}: a {prt.label.lower()} is not part of a {rt.label.lower()}")
+                        out.append(f"{where}: {schema.a_an(prt.label.lower())} is not part of {schema.a_an(rt.label.lower())}")
                     elif prt is not None:
                         for src in (c.get("must"), c.get("when")):
                             for path in expr.paths(src) if src else []:
                                 bits = path.split(".")
                                 if bits[:2] == ["parts", pid] and len(bits) > 4 and prt.field(bits[4]) is None:
-                                    out.append(f"{where}: a {prt.label.lower()} has no field {bits[4]!r}")
+                                    out.append(f"{where}: {schema.a_an(prt.label.lower())} has no field {bits[4]!r}")
                 for key in c.get("linked") or []:  # and the records of a type whose reference field names this one
                     tid, fname = key.split(".", 1)
                     lrt = rt if tid == rt.id else self.record_type(tid)
@@ -1097,25 +1097,25 @@ class CatalogMixin:
                     elif lrt is None:
                         continue
                     elif f is None or f["type"] != "reference":
-                        out.append(f"{where}: a {lrt.label.lower()} has no reference field {fname!r}")
+                        out.append(f"{where}: {schema.a_an(lrt.label.lower())} has no reference field {fname!r}")
                     elif not any(x in ("*", schema.ROOT) or x == rt.id or rt.is_a(x) for x in f["target"]):
-                        out.append(f"{where}: a {lrt.label.lower()}'s {f['label'].lower()} does not point at a "
+                        out.append(f"{where}: {schema.a_an(lrt.label.lower())}'s {f['label'].lower()} does not point at a "
                                    f"{rt.label.lower()}")
                     else:
                         for src in (c.get("must"), c.get("when")):
                             for path in expr.paths(src) if src else []:
                                 bits = path.split(".")
                                 if bits[:3] == ["linked", tid, fname] and len(bits) > 5 and lrt.field(bits[5]) is None:
-                                    out.append(f"{where}: a {lrt.label.lower()} has no field {bits[5]!r}")
+                                    out.append(f"{where}: {schema.a_an(lrt.label.lower())} has no field {bits[5]!r}")
         p = rt.period
         if p:
             crt = self.record_type(p["closed_by"])
             if p["closed_by"] not in known:
                 out.append(f"period.closed_by: there is no record type {p['closed_by']!r}")
             elif crt is not None and not crt.closing:
-                out.append(f"period.closed_by: a {crt.label.lower()} closes nothing (it has no [closing])")
+                out.append(f"period.closed_by: {schema.a_an(crt.label.lower())} closes nothing (it has no [closing])")
             elif crt is not None and bool(p["scope"]) != bool(crt.closing["scope"]):
-                out.append(f"period.scope: a {crt.label.lower()} closes "
+                out.append(f"period.scope: {schema.a_an(crt.label.lower())} closes "
                            + (f"one {crt.closing['scope']} at a time; say which field of it is that (scope = ...)"
                               if crt.closing["scope"] else "every record at once; leave scope out"))
             elif crt is not None and p["scope"] and not set(p["scope_target"]) & set(crt.closing["scope_target"]):
@@ -1145,10 +1145,10 @@ class CatalogMixin:
                                 f"at one)")
             for i, w in enumerate(v.widgets if any(x.get("via") for x in v.widgets) else []):
                 if w["source"] == "signatures":
-                    problems.append(f"widget {w['title'] or i + 1}: a {label} is not a record work is about, so it "
+                    problems.append(f"widget {w['title'] or i + 1}: {schema.a_an(label)} is not a record work is about, so it "
                                     f"has no sign-offs of its own to show")
                 elif w["source"] == "records" and not w.get("via"):
-                    problems.append(f"widget {w['title'] or i + 1}: a {label} is not a record work is about, so a "
+                    problems.append(f"widget {w['title'] or i + 1}: {schema.a_an(label)} is not a record work is about, so a "
                                     f"widget of records reaches them through a field that points at it: say via = "
                                     f"that field")
         fixed = {"me": "", **({"of": {}} if v.of else {}),

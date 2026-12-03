@@ -368,7 +368,7 @@ def left_its_start(rt: schema.RecordType, member: dict, rec: dict) -> str | None
     st = schema.first(rec, lc["path"])
     if st == lc.get("initial"):
         return None
-    return (f"a {rt.label.lower()} that is {rt.state_label(st).lower()} is a person's to change: an agent changes a "
+    return (f"{schema.a_an(rt.label.lower())} that is {rt.state_label(st).lower()} is a person's to change: an agent changes a "
             f"{rt.label.lower()} only while it is at its first state ({rt.state_label(lc.get('initial')).lower()}). "
             f"Ask a person to make the change")
 
@@ -537,9 +537,9 @@ def _tools(hub, sid: str, member: dict) -> list[dict]:
              "description": f"Find {pl.lower()} ({rt.summary or lab}). Gives each one's ref (Type/id), title and state.",
              "inputSchema": _obj(sprops), "annotations": {**READ, "title": f"Search {pl.lower()}"},
              "_call": ("search", rt.id)})
-        add({"name": f"read_{n}", "title": f"Read a {lab.lower()}",
+        add({"name": f"read_{n}", "title": f"Read {schema.a_an(lab.lower())}",
              "description": f"Read one {lab.lower()}, whole (the read is recorded, as on its page).",
-             "inputSchema": _obj({"id": ID_PROP}, ["id"]), "annotations": {**READ, "title": f"Read a {lab.lower()}"},
+             "inputSchema": _obj({"id": ID_PROP}, ["id"]), "annotations": {**READ, "title": f"Read {schema.a_an(lab.lower())}"},
              "_call": ("read", rt.id)})
         if not hub.may_write(member, rt.id) or rt.abstract:  # an abstract type's records are its subtypes'
             continue
@@ -549,16 +549,16 @@ def _tools(hub, sid: str, member: dict) -> list[dict]:
         start = f" It starts as {rt.lifecycle['initial']!r}." if rt.lifecycle and rt.lifecycle.get("initial") else ""
         if hub.may_create(member, rt.id):  # not a type only a workflow makes (schema.made_only_by_workflow)
             add({"name": f"create_{n}", "title": f"New {lab.lower()}",
-                 "description": f"Make a {lab.lower()}.{start}", "inputSchema": _obj(props, req),
+                 "description": f"Make {schema.a_an(lab.lower())}.{start}", "inputSchema": _obj(props, req),
                  "annotations": {**WRITE, "title": f"New {lab.lower()}"}, "_call": ("create", rt.id)})
         if fs:
             uprops, _ = _fields_props(hub, fs, all_optional=True)
             uprops = {"id": ID_PROP, "version": VERSION_PROP, **uprops,
                       "comment": {"type": "string", "description": "why (kept with the version)"}}
-            add({"name": f"update_{n}", "title": f"Change a {lab.lower()}",
-                 "description": f"Change fields of a {lab.lower()}; fields left out stay as they are, null clears one.",
+            add({"name": f"update_{n}", "title": f"Change {schema.a_an(lab.lower())}",
+                 "description": f"Change fields of {schema.a_an(lab.lower())}; fields left out stay as they are, null clears one.",
                  "inputSchema": _obj(uprops, ["id", "version"]),
-                 "annotations": {**CHANGE, "title": f"Change a {lab.lower()}"}, "_call": ("update", rt.id)})
+                 "annotations": {**CHANGE, "title": f"Change {schema.a_an(lab.lower())}"}, "_call": ("update", rt.id)})
         moves = moves_for(rt, member)
         if moves:
             need = []
@@ -574,10 +574,10 @@ def _tools(hub, sid: str, member: dict) -> list[dict]:
             mprops = {"id": ID_PROP, "version": VERSION_PROP,
                       "to": {"type": "string", "enum": sorted({t["to"] for t in moves}), "description": "the state"},
                       **mprops, "comment": {"type": "string", "description": "why (kept when the move asks for one)"}}
-            add({"name": f"move_{n}", "title": f"Move a {lab.lower()}",
-                 "description": f"Move a {lab.lower()} along its lifecycle. The moves: " + "; ".join(need) + ".",
+            add({"name": f"move_{n}", "title": f"Move {schema.a_an(lab.lower())}",
+                 "description": f"Move {schema.a_an(lab.lower())} along its lifecycle. The moves: " + "; ".join(need) + ".",
                  "inputSchema": _obj(mprops, ["id", "version", "to"]),
-                 "annotations": {**CHANGE, "title": f"Move a {lab.lower()}"}, "_call": ("move", rt.id)})
+                 "annotations": {**CHANGE, "title": f"Move {schema.a_an(lab.lower())}"}, "_call": ("move", rt.id)})
     for wf in _workflows(hub, sid):
         if not wf.starters or not hub.can(member, "starter", f"workflow:{wf.id}"):
             continue
@@ -904,14 +904,14 @@ def _run(hub, sid, member, what, target, a, seq, how) -> dict:
         t = rt.transition(st, a["to"])
         allowed = moves_for(rt, member)
         if t is None:
-            raise Invalid(f"a {rt.label.lower()} does not move from {st!r} to {a['to']!r}")
+            raise Invalid(f"{schema.a_an(rt.label.lower())} does not move from {st!r} to {a['to']!r}")
         if t not in allowed:
             if member.get("kind") == "agent":
-                raise Refused(f"a person moves a {rt.label.lower()} on, never an agent: an agent makes one and "
+                raise Refused(f"a person moves {schema.a_an(rt.label.lower())} on, never an agent: an agent makes one and "
                               f"changes it only at its first state ({rt.state_label(rt.lifecycle.get('initial')).lower()})")
             if t["by"] == "workflow":
-                raise Refused(f"only a workflow moves a {rt.label.lower()} to {a['to']!r}")
-            raise Refused(f"moving a {rt.label.lower()} to {a['to']!r} puts it into force: a person does that, "
+                raise Refused(f"only a workflow moves {schema.a_an(rt.label.lower())} to {a['to']!r}")
+            raise Refused(f"moving {schema.a_an(rt.label.lower())} to {a['to']!r} puts it into force: a person does that, "
                           f"never an agent")
         data = _values(rt, a, {k: v for k, v in before.items() if k != "meta"}, only=t["asks"])
         data = schema.put(data, rt.lifecycle["path"], a["to"])

@@ -444,7 +444,14 @@ ul.tree.cols li{display:flex;align-items:center;gap:8px}ul.tree.cols li::before{
 ul.tree.cols li>a{flex:1 1 auto;min-width:0}ul.tree.cols li>.key{flex:none}
 ul.tree.cols .tree-c{flex:none;width:9rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--subtle)}
 ul.tree.cols li.tree-head{font-size:12px;font-weight:600;color:var(--subtle)}ul.tree.cols li.tree-head::before{visibility:hidden}
-ul.tree.cols li.tree-head>span:first-of-type{flex:1 1 auto}
+ul.tree.cols li.tree-head>span:first-of-type{flex:1 1 auto}ul.tree.cols .tree-cs{display:contents}
+/* a phone: the name keeps the row's width to itself, its columns stack beneath it with their names said, never beside it */
+@media (max-width:640px){ul.tree.cols li{flex-wrap:wrap}ul.tree.cols li.tree-head{display:none}
+  ul.tree.cols li>a{flex:1 1 0;min-width:8rem;overflow-wrap:anywhere}
+  ul.tree.cols .tree-cs{display:flex;flex:1 1 100%;flex-wrap:wrap;gap:0 12px;min-width:0;padding-left:14px;font-size:13px}
+  ul.tree.cols .tree-c{flex:0 1 auto;width:auto;max-width:100%}
+  ul.tree.cols .tree-c.none{display:none}
+  ul.tree.cols .tree-c .vh{position:static;width:auto;height:auto;clip:auto;overflow:visible}}
 ul.toc li.l2{padding-left:12px}ul.toc li.l3,ul.toc li.l4{padding-left:24px}
 section.children h2{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 section.back-links{margin:0 0 16px}section.back-links li{padding:2px 0}
@@ -469,6 +476,13 @@ table.kv table.rows td{padding:6px 8px;font-weight:400;border-top:1px solid var(
 table.kv table.rows td.col-short{white-space:nowrap}
 table.kv table.rows td.col-mid{min-width:6em}
 table.kv table.rows td.col-long{min-width:16em;width:99%;overflow-wrap:anywhere}
+/* a phone: a table field's rows stack as the parts table's do (a card a row, each cell under its column's name), so a long
+   text column has the whole width instead of a sliver of a table that scrolls sideways */
+@media (max-width:640px){table.kv table.rows,table.kv table.rows tbody{display:block}table.kv table.rows thead{display:none}
+  table.kv table.rows tr{display:block;padding:6px 8px;border-top:1px solid var(--border)}table.kv table.rows tr:first-child{border-top:0}
+  table.kv table.rows td{display:block;border:0;padding:2px 0;min-width:0;width:auto;white-space:normal;overflow-wrap:anywhere}
+  table.kv table.rows td::before{content:attr(data-label);display:block;font-size:12px;line-height:16px;font-weight:600;color:var(--subtle)}
+  table.kv table.rows td:empty{display:none}}
 
 /* ---- cards, sections, subject file */
 .card{background:var(--raised);border-radius:3px;box-shadow:var(--shadow-raised);padding:16px;margin:0 0 16px}

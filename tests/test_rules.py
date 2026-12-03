@@ -6649,7 +6649,7 @@ def test_abandoned_is_a_move_of_its_own_that_no_transition_is_written_for(hub):
     assert hub.engine.run(run["id"])["status"] == "cancelled"
     # a person does not make the move by hand, by an edit or by a move, and is offered it nowhere
     ref, run = errand("Collect the keys")
-    with pytest.raises(Denied, match="only a workflow moves"):
+    with pytest.raises(Denied, match="only a workflow moves an errand to 'dropped'"):  # an errand, not "a errand"
         hub.update_record(amara, ref, {"status": "dropped"})
     with pytest.raises(Denied, match="only its workflow moves"):
         hub.move_record(amara, ref, "dropped")
@@ -16513,7 +16513,7 @@ def test_a_scope_lists_only_workflows_that_use_the_types_states_and_start_where_
     assert any("the workflow engagement-paused has states 'paused', which the Engagement status field does not take" in p
                for p in probs), probs
     probs = _listed(hub, late, "engagement-late")
-    assert any("the workflow engagement-late starts a record in 'doing', where a engagement starts in 'todo'" in p
+    assert any("the workflow engagement-late starts a record in 'doing', where an engagement starts in 'todo'" in p
                for p in probs), probs
 
 
@@ -17781,3 +17781,44 @@ def test_the_stand_in_keeps_its_pull_requests_apart_from_the_poll_s_state_so_nei
     import test_github_standin as t
     t.test_an_act_on_the_page_during_a_follow_of_the_poll_is_not_lost_and_the_poll_keeps_its_own_waiting_follows(gh, monkeypatch)
     t.test_the_stand_in_s_pull_requests_are_in_a_setting_of_their_own_and_a_demo_built_before_is_moved_on_its_first_read(gh)
+
+
+# ===================================================================== the phone walk-through's rules (tests/test_phone_fixes.py)
+@pytest.fixture
+def phone_web(projects_firm):
+    """The firm with projects, served as a browser reads it."""
+    import threading
+    from http.server import ThreadingHTTPServer
+    from nova.web.server import App, make_handler
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(App(projects_firm, dev=False)))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_port}"
+    httpd.shutdown()
+
+
+def test_your_work_says_the_state_of_the_record_and_puts_work_given_on_a_story_in_progress_where_it_is_expected(
+        projects_firm, phone_web):
+    """Status is the record's state, and given work on a record that is under way is in progress with the person
+    (tests/test_phone_fixes.py)."""
+    import test_phone_fixes as t
+    t.test_work_given_to_you_on_a_story_that_is_in_progress_is_in_progress_with_you_and_says_so(projects_firm, phone_web)
+
+
+def test_a_follow_notice_says_the_state_of_its_record(projects_firm, phone_web):
+    import test_phone_fixes as t
+    t.test_a_follow_notice_says_the_state_of_the_record_it_is_about(projects_firm, phone_web)
+
+
+def test_a_move_on_finished_work_says_it_was_done(projects_firm, phone_web):
+    import test_phone_fixes as t
+    t.test_a_second_move_on_work_that_is_finished_says_it_was_done_by_whom_and_when_with_a_way_back(projects_firm, phone_web)
+
+
+def test_a_label_takes_a_or_an_in_every_message(projects_firm):
+    import test_phone_fixes as t
+    t.test_a_record_label_takes_a_or_an_by_how_it_is_said(projects_firm)
+
+
+def test_a_history_keeps_stopped_work_in_the_stage_it_was_stopped_in(projects_firm):
+    import test_phone_fixes as t
+    t.test_work_stopped_when_a_story_was_handed_to_another_workflow_stays_in_the_stage_it_was_stopped_in(projects_firm)

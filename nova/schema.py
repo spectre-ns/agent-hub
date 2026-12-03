@@ -1495,7 +1495,7 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
         if not pf or pf["type"] != "reference" or pf.get("list") or "*" in pf["path"]:
             problems.append(f"part_of: {name!r} is not a field that refers to one record (the one that owns it)")
         elif not pf.get("required"):
-            problems.append(f"part_of: {name!r} must be required: a {rt.label.lower()} never exists without its owner")
+            problems.append(f"part_of: {name!r} must be required: {a_an(rt.label.lower())} never exists without its owner")
         elif kin & set(pf["target"]):
             problems.append("part_of: a record is not part of its own kind; for a tree, say parent")
         else:
