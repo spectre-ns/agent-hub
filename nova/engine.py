@@ -34,6 +34,7 @@ from . import clock
 from . import expr
 from . import schema
 from . import visibility
+from . import web_access
 from .visibility import kept_by_reach
 from . import workflows as wfmod
 from .states import ARRIVE, FAILED
@@ -2778,7 +2779,7 @@ class Engine:
             if m and m["status"] == "active" and (
                     m["kind"] == "person" and (not step.role or step.role in m["roles"])
                     or (step.role and m["kind"] == "agent"
-                        and self._agent_fits(m, step, self._agent_capability(step) or ""))):
+                        and self._agent_fits(m, step, self._agent_capability(step) or "", run=run))):
                 assignee = m["id"]
                 if run.get("record") and kept_by_reach(self.hub, m, run["record"]):
                     assignee = None  # out of the scope the work is about: it waits for its role instead
@@ -3183,11 +3184,10 @@ class Engine:
         if member.get("status") != "active":
             yield f"{member['name']} is not active"
             return
-        if hub.is_answer_only(member):  # internet access, or answering from documents, and work do not go together
-            yield (f"{member['name']} has internet access, so it is given no work: it writes only its reply in a chat"
-                   if hub.is_web_agent(member) else
-                   f"{member['name']} answers from documents, so it is given no work: it writes only its reply in a chat")
+        if hub.is_document_agent(member):  # answering from documents and work do not go together
+            yield f"{member['name']} answers from documents, so it is given no work: it writes only its reply in a chat"
             return
+        web = hub.is_web_agent(member)  # reads outside words: only a step it drafts, for a person to decide on
         if item["status"] == "waiting":
             yield item.get("waiting") or "it is waiting for the workflow to go on"
             return
@@ -3197,6 +3197,9 @@ class Engine:
         if item["status"] == "claimed" and item["claimed_by"] != member["id"]:
             who = hub.db.members.get(item["claimed_by"]) or {}
             yield f"{who.get('name') or 'someone else'} is working on it"
+            return
+        if web and item["kind"] != "task":
+            yield web_access.work_barred(hub, member, item, None, None) or ""
             return
         if item["kind"] == "notice":
             ok = item["assignee"] == member["id"] or (item["role"] and member["id"] in self._holders(item["role"]))
@@ -3221,6 +3224,11 @@ class Engine:
         run = self.run(item["run_id"])
         wf, _ = hub.workflow(run["workflow_id"], run["version"])
         step = wf.step(item["step_id"])
+        if web:  # a draft only: a task, low risk, in a workflow that leads it to a person (fail closed)
+            why = web_access.work_barred(hub, member, item, wf, step)
+            if why:
+                yield why
+                return
         # overdue work is escalated to the step's escalate_to role: a person holding it may take the work itself
         # (every other rule below still holds: the data it reads, who did what, the directive, signing)
         escalated_to_them = (bool(item.get("escalated")) and not is_agent
@@ -3321,7 +3329,7 @@ class Engine:
         if not all(c for _, c in caps):
             return set()
         return {m["id"] for m in self.hub.members("agent")
-                if all(self._agent_fits(m, s, c) for s, c in caps)}
+                if all(self._agent_fits(m, s, c, run=run) for s, c in caps)}
 
     def _agent_capability(self, step) -> str | None:
         """What an agent's profile must list to take this step's work (its skill, or its prompt block's capability),
@@ -3338,14 +3346,21 @@ class Engine:
                 return None
         return step.skill
 
-    def _agent_fits(self, m: dict, step, capability: str) -> bool:
+    def _agent_fits(self, m: dict, step, capability: str, run: dict | None = None) -> bool:
         """Whether this member is an agent that could take the step's work, as it stands now: it holds the role, its
         risk is within what it may take on, its sponsor is active, it has the capability, and it may read the
-        records the work reads."""
+        records the work reads. An agent that reads outside words (the web, or text a stranger wrote) is given only a
+        low-risk task, and, where ``run`` says which workflow, one the workflow leads to a person
+        (``web_access.work_barred``); a document agent is given none."""
         if m["kind"] != "agent" or m.get("status") != "active" or step.role not in m["roles"]:
             return False
-        if self.hub.is_answer_only(m):
+        if not self.hub.takes_work(m):
             return False
+        if self.hub.is_web_agent(m):
+            if step.kind != "task" or step.risk != "low" or (step.internet and not web_access.server_allows()):
+                return False
+            if run is not None and web_access.checked(self.hub, self.hub.workflow(run["workflow_id"], run["version"])[0]):
+                return False
         if RISK_ORDER[step.risk] > RISK_ORDER[m["profile"].get("max_risk", "low")]:
             return False
         sponsor = self.hub.db.members.get(m["sponsor"]) if m.get("sponsor") else None
@@ -3972,7 +3987,7 @@ class Engine:
                        "choices": self.open_outcomes(run, step), "help": "", **self._outcome_words(step)},
                       {"name": "comment", "label": "Comment", "type": "text", "required": False, "help": ""}]
         needs, needs_for = self.links_needed(run, step)
-        return {
+        out = {
             "item": item, "run": {"id": run["id"], "title": self.hub.run_title(member, run), "record": run["record"],
                                   "workflow": wf.id, "version": run["version"],
                                   "today": self.now().date().isoformat(), "time_zone": self.zone().key},
@@ -3993,6 +4008,105 @@ class Engine:
             "schema": json_schema(fields, self._choice_ctx(fields, data, run)),
             "choices": {f["name"]: self._choices(f, data, run) for f in fields if f["type"] == "choice" or f.get("choices_from")},
         }
+        if step.internet:  # what the step may read of the web: the tools (only a web agent is given any) and the addresses seen
+            seen = self._internet_state(item, data)
+            out["internet"] = {"tools": web_access.step_tools(hub, member, step) if hub.is_web_agent(member) else [],
+                               "seen": seen["urls"], "calls": seen["calls"], "most": web_access.MAX_CALLS}
+        return out
+
+    # ------------------------------------------------------------------ what a step reads of the web
+    def _internet_state(self, item: dict, data: dict | None = None) -> dict:
+        """What the item has read of the web in the step it is at now (``items.internet_seen``): ``kept``, the addresses
+        a search result or a page it read named; ``urls``, those and the ones the step's own words name (``data``: what
+        it is given to read), all of which may be read; and the calls made and characters that came back. Each visit
+        to a step starts afresh."""
+        got = item.get("internet_seen") if isinstance(item.get("internet_seen"), dict) else {}
+        if got.get("since") != item.get("step_started_at") or got.get("step") != item.get("step_id"):
+            got = {}
+        kept = list(got.get("urls") or [])
+        urls = list(kept)
+        for u in web_access.addresses(json.dumps(data or {}, default=str)):
+            if u not in urls:
+                urls.append(u)
+        return {"kept": kept, "urls": urls, "calls": int(got.get("calls") or 0), "chars": int(got.get("chars") or 0)}
+
+    def _internet_keep(self, item: dict, state: dict, *, chars: int = 0, urls=()) -> None:
+        """One more call made, its characters counted and the addresses it named kept (at most ``MAX_SEEN``)."""
+        self.hub.db.items.set(item["id"], {"internet_seen": {
+            "since": item.get("step_started_at"), "step": item.get("step_id"),
+            "urls": list(dict.fromkeys([*state["kept"], *urls]))[:web_access.MAX_SEEN],
+            "calls": state["calls"] + 1, "chars": state["chars"] + chars}})
+
+    def internet(self, member: dict, item_id: str, name: str, args) -> dict:
+        """One internet call by a web agent for the step it holds: ``{"body", "error"}``, the framed text of what came
+        back (or why it was refused). The hub does it, as the agent, on the track (``agent.internet``, the item as its
+        subject): the step must name the tool (``internet``), the item must be the agent's and a draft a person
+        decides on (``web_access.work_barred``), the address of a page read must have been seen (in a search result,
+        in a page read, or in the step's own words), and there are at most ``MAX_CALLS`` calls and ``MAX_TOTAL``
+        characters in a step."""
+        from . import mcp
+        from .hub import Denied
+        hub = self.hub
+        item = self.item(item_id)
+        if not hub.is_web_agent(member) or item["status"] != "claimed" or item.get("claimed_by") != member["id"]:
+            raise Denied("only an agent with internet access, working on the step, reads the web for it")
+        run, wf, step = self.step_of(item)
+        why = web_access.work_barred(hub, member, item, wf, step)
+        if why:
+            raise Denied(why)
+        ctxview = self.context(member, item_id)  # what it may read here, checked as for the work itself
+        state = self._internet_state(item, ctxview["context"])
+        subject = f"item:{item_id}"
+        args = args if isinstance(args, dict) else {}
+        cause = item.get("cause")
+        spec = next((t for t in web_access.step_tools(hub, member, step) if t["name"] == name), None)
+        if spec is None:
+            text = ("internet access is off on this server" if not web_access.server_allows() else
+                    f"{str(name)[:60]} is not a tool this step gives you: it names {', '.join(step.internet) or 'none'}")
+            return web_access.refused(hub, member, None, subject, str(name), args, cause, text)
+        problems = mcp.check_args(spec["schema"], args)
+        if problems:
+            return {"body": "the arguments have problems: " + "; ".join(problems), "error": True}
+        refusal = None
+        if state["calls"] >= web_access.MAX_CALLS:
+            refusal = f"you have made {web_access.MAX_CALLS} calls in this step, which is all it has"
+        elif state["chars"] >= web_access.MAX_TOTAL:
+            refusal = "you have read as much as this step allows"
+        elif spec["kind"] == "fetch" and str(args.get("url") or "").rstrip(".,;:") not in state["urls"]:
+            refusal = ("that address was not in a search result, a page you read, or this step's own words, so it is "
+                       "not read: search for it, or read a page that names it")
+        if refusal:
+            self._internet_keep(item, state)
+            return web_access.refused(hub, member, None, subject, str(name), args, cause, refusal)
+        got = web_access.run(hub, member, None, subject, spec, args, cause)
+        body = str(got.get("body") or "")[:max(web_access.MAX_TOTAL - state["chars"], 0)]
+        self._internet_keep(item, state, chars=len(body), urls=[u for u in web_access.addresses(body)
+                                                                if u not in state["kept"]])
+        return {"body": body, "error": bool(got.get("error"))}
+
+    def web_work_ok(self, item_id: str, member: dict) -> bool:
+        """The bottom guard's question (``Hub.web_barred``): whether this web agent may write what it is writing on
+        this item: a task that is a low-risk draft in a workflow that leads it to a person (``web_access.work_barred``,
+        without the server's key, so an agent can still give a step back), and that the agent holds, or may take (open,
+        for a role it holds). False for anything else, and for whatever cannot be read: it fails closed."""
+        try:
+            item = self.hub.db.items.get(item_id)
+            if not item or item.get("kind") != "task":
+                return False
+            me = self.hub.db.members.get(member["id"]) or {}
+            if item["status"] == "open":
+                if item.get("claimed_by") or item.get("assignee") not in (None, member["id"]):
+                    return False
+            elif item.get("claimed_by") != member["id"]:
+                return False
+            run = self.hub.db.runs.get(item["run_id"])
+            wf = self.hub.workflow(run["workflow_id"], run["version"])[0]
+            step = wf.step(item["step_id"])
+            if item["status"] == "open" and item.get("assignee") != member["id"] and step.role not in (me.get("roles") or []):
+                return False
+            return web_access.work_barred(self.hub, me, item, wf, step, taking=False) is None
+        except Exception:  # noqa: BLE001 - what cannot be read is not allowed
+            return False
 
     def _file_context(self, member: dict, run: dict, step, name: str) -> dict | None:
         """``file:<field>``: the file in that attachment field of the run's record, as the member may read it: what
@@ -4357,6 +4471,7 @@ class Engine:
         hub = self.hub
         if signed is not None and member.get("kind") != "person":
             raise Denied("only a person signs: agents never sign")
+        values = self._outside_marked(member, item, run, step, values)
         # the run's own item waits for its next step; a child is done
         walks = item["id"] == run.get("item")
         hub.db.items.set(item["id"], {"status": "waiting" if walks else "done", "claimed_by": member["id"],
@@ -4369,7 +4484,9 @@ class Engine:
                 **({"attested": attested} if attested else {})}
         seq = hub.track.append(member, action, f"item:{item['id']}", run_id=run["id"], cause=cause or item["cause"],
                                data=data, signed=signed)
-        self.close_overdue_notices(member, seq, item_id=item["id"])  # told it was late: it is done now, by whoever
+        # told it was late: it is done now, by whoever (an agent that reads outside words writes no notice: the workflow does)
+        self.close_overdue_notices(self.automation_actor(run) if hub.is_web_agent(member) else member, seq,
+                                   item_id=item["id"])
         run = self.run(run["id"])
         # ``by_name``: who did it as their name then, for text a later step writes ("2026-11-30, Paul Mercer: approved")
         answer = {**values, "by": member["id"], "by_kind": member["kind"], "by_name": member.get("name") or member["id"],
@@ -4396,6 +4513,22 @@ class Engine:
                        assignee=member["sponsor"], cause=seq, about=member["id"])
         self.advance(run["id"], seq)
         return self.item(item["id"])
+
+    def _outside_marked(self, member: dict, item: dict, run: dict, step, values: dict) -> dict:
+        """What an agent answered to a step it did from outside words, with the mark the hub puts on it: ``outside =
+        {"web": the internet calls made for it, "kind": "web" (it read the web) or "words" (it read text strangers
+        wrote)}``. Worked out here, never taken from the model (an ``outside`` of its own is written over). It goes into
+        the run, the event and what the person who decides on the draft is shown, which says where it came from."""
+        hub = self.hub
+        if member.get("kind") != "agent":
+            return values
+        kind = web_access.outside_kind(step, hub.web_roles(), getattr(hub.pack, "outside", None) or {})
+        if kind == "web" and not (hub.is_web_agent(member) or step.internet):
+            kind = None
+        if not kind:
+            return values
+        calls = self._internet_state(hub.db.items.get(item["id"]) or item)["calls"]
+        return {**values, "outside": {"web": calls, "kind": kind}}
 
     def acknowledge(self, member: dict, item_id: str) -> dict:
         from .hub import Invalid

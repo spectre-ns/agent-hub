@@ -53,6 +53,7 @@ from pathlib import Path
 
 from .hub import Hub, HubError
 from . import pack as packmod
+from . import web_access
 from . import decimals
 
 
@@ -103,6 +104,13 @@ def build_hub(args, pack: str | None = None) -> Hub:
     return hub
 
 
+def _say_unread(lines) -> None:
+    """What the code lets send an agent's words unread, and whose text it takes as strangers': said at install and
+    upgrade, for whoever signs."""
+    for line in lines or []:
+        print(f"  {line}")
+
+
 def cmd_init(args):
     sd = state_dir(args)
     try:
@@ -133,6 +141,9 @@ def cmd_init(args):
         print(f"warning: {anchors} holds the anchors of a track this database does not have (another database's, or "
               f"one lost or replaced before), so the track here will not verify against them. If that track is gone "
               f"for good, move the file aside.")
+    if web_access.unread_list(hub.pack):
+        print("This practice's code names text strangers wrote, and what may send an agent's words unread:")
+        _say_unread(web_access.unread_list(hub.pack))
     if args.demo:
         print("Next: `nova agents run` to let the agents work, then `nova serve --dev`.")
 
@@ -711,6 +722,7 @@ def cmd_module_install(args):
         if fn:
             fn(hub)
     print(f"installed {out['module']} version {out['version']}" + (" with its demo data" if args.demo else ""))
+    _say_unread(out.get("unread"))
     print(LIVE_HINT)
 
 
@@ -801,6 +813,7 @@ def cmd_pack_upgrade(args):
     hub = build_hub(args)
     out = hub.upgrade_pack(_person(hub, args.as_member))
     print(f"the practice pack {out['pack']} {out['version']} is in force; restart Nova to run it")
+    _say_unread(out.get("unread"))
     for label in out.get("added", []):
         print(f"  added, active: {label}")
     for d in out.get("proposed", []):
@@ -814,6 +827,7 @@ def cmd_module_plan(args):
     print(f"{plan['module']} {plan['version']}: pack.py {'changed' if plan['code_changed'] else 'unchanged'}; "
           + (f"reviewed by {', '.join(plan['reviewed_by'])}" if plan["reviewed_by"] else
              "needs a review by a policy owner" if plan["needs_review"] else "as installed"))
+    _say_unread(plan.get("unread"))
     for key, what in (("clashes", "refused: not this module's"), ("new", "added, active"),
                       ("changed", "proposed for approval"), ("kept", "proposed: the practice had changed it"),
                       ("pending", "already proposed, waiting"), ("removed", "retired: no longer in the module"),
@@ -827,6 +841,7 @@ def cmd_module_upgrade(args):
     hub = build_hub(args)
     out = hub.upgrade_module(_person(hub, args.as_member), args.name)
     print(f"upgraded {out['module']} to {out['version']}")
+    _say_unread(out.get("unread"))
     print(LIVE_HINT)
     for p in out["proposed"]:
         print(f"  proposed {p['kind']} {p['id']} v{p['version']}: another policy owner approves it")

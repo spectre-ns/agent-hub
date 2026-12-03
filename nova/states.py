@@ -92,9 +92,9 @@ KEYS = {
              "fields", "review_of",
              "not_by", "signer", "meaning", "meanings", "meanings_if_did", "agent_criteria", "action", "params",
              "persons_only", "block", "due", "escalate_to", "priority", "assign_to", "people_role", "for_each",
-             "where", "until", "for", "at", "timeout", "moves", "requires_links"},
+             "where", "until", "for", "at", "timeout", "moves", "requires_links", "internet"},
     "automation": {"id", "title", "kind", "when", "action", "block", "params", "for_each", "where", "context",
-                   "after", "to", "on_fail"},
+                   "after", "to", "on_fail", "unread"},
 }
 
 

@@ -11,7 +11,10 @@ A pack is a directory:
     views/*.toml       screens and dashboards (``nova/views.py``)
     pack.py            optional: deterministic actions, context providers, stand-in answers, summaries, and
                        ``UPGRADES``: what a new version does to the records an older one left (``Hub.run_pack_upgrades``),
-                       and ``TICKS``: clock work run every so many seconds, outside any transaction (``Engine.tick``).
+                       ``TICKS``: clock work run every so many seconds, outside any transaction (``Engine.tick``),
+                       ``OUTSIDE`` (``{provider id: words}``: providers whose text strangers wrote) and ``UNREAD``
+                       (``{action id: {"params": [...], "words": "..."}}``: actions that may send an agent's words
+                       unread; ``nova/web_access.py``).
                        A ``facts``, ``summarize`` or stand-in that takes an ``is_a`` argument is given the hub's
                        ``is_a(type, base)``, so it treats a record by its type's family (an overlay's own kind of a
                        pack's type is that type) rather than by its exact type
@@ -106,6 +109,8 @@ class Pack:
     writes: dict = field(default_factory=dict)    # id -> fn(record, ...): what a move writes, as code (a dict of fields)
     ticks: dict = field(default_factory=dict)      # "<module>.<verb>" -> {"every": seconds, "run": fn(hub, now)}: clock work
     upgrades: dict = field(default_factory=dict)   # id -> fn(hub, actor): None until it can run, then what it did
+    outside: dict = field(default_factory=dict)    # OUTSIDE: provider id -> words: the providers whose text strangers wrote
+    unread: dict = field(default_factory=dict)     # UNREAD: action id -> {params, words}: actions that may send an agent's words unread
     block_sources: dict = field(default_factory=dict)
     type_sources: dict = field(default_factory=dict)
     view_sources: dict = field(default_factory=dict)
@@ -748,6 +753,8 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         pack.checks = dict(getattr(mod, "CHECKS", {}))
         pack.writes = dict(getattr(mod, "WRITES", {}))
         pack.ticks = _ticks(getattr(mod, "TICKS", {}), pack_id if kind == "module" else None, f"the {kind} {pack_dir.name}")
+        pack.outside = dict(getattr(mod, "OUTSIDE", {}))
+        pack.unread = dict(getattr(mod, "UNREAD", {}))
         pack.upgrades = dict(getattr(mod, "UPGRADES", {}))
     for m in pack.modules:
         add_module(pack, m)
@@ -758,7 +765,7 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
             raise ValueError(f"the practice {pack_dir.name}: [portal]: " + "; ".join(problems))
         _check_hosted_agents(pack)
         from .web_access import check_pack
-        check_pack(pack)  # an agent with internet access holds no write, and is given no work
+        check_pack(pack)  # an agent that reads outside words holds no write, and what it drafts goes to a person first
     return pack
 
 
@@ -914,7 +921,7 @@ def too_old(m: Pack, versions: dict) -> list[str]:
 
 
 # the code tables a part's pack.py brings (ACTIONS, PROVIDERS, STANDINS, GUARDS, CHECKS), merged into the practice's
-CODE_TABLES = ("actions", "providers", "standins", "guards", "checks", "writes", "ticks")
+CODE_TABLES = ("actions", "providers", "standins", "guards", "checks", "writes", "ticks", "outside", "unread")
 
 
 def add_module(pack: Pack, m: Pack) -> None:

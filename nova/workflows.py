@@ -284,6 +284,11 @@ class Step:
     outcome_when: dict = field(default_factory=dict)
     outcome_labels: dict = field(default_factory=dict)
     route: list = field(default_factory=list)  # an automated state's choice of edge: [[edge, when]], the first that holds
+    # what an agent that reads outside words may read of the web in this step: "search", "fetch", "mcp:<server id>"
+    # (``nova/web_access.py``); and, on an edge's automation, that it sends the agent's words unread (the workflow's
+    # check, ``web_access.work_problems``, says where that may be)
+    internet: list = field(default_factory=list)
+    unread: bool = False
 
     @property
     def agents_may(self) -> bool:
@@ -484,7 +489,21 @@ def parse(source: str, catalog=None) -> Workflow:
             moves=list(raw.get("moves") or []) if isinstance(raw.get("moves") or [], list) else [None],
             needs=raw.get("needs"), on_edge=raw.get("on_edge"), edge_label=raw.get("edge_label") or None, at_state=raw.get("at_state"),
             outcome_when=dict(raw.get("outcome_when") or {}), outcome_labels=dict(raw.get("outcome_labels") or {}),
-            route=[list(r) for r in raw.get("route") or []] if isinstance(raw.get("route") or [], list) else [])
+            route=[list(r) for r in raw.get("route") or []] if isinstance(raw.get("route") or [], list) else [],
+            internet=list(raw.get("internet") or []) if isinstance(raw.get("internet") or [], list) else [None],
+            unread=raw.get("unread") is True)
+        if "internet" in raw and not (isinstance(raw["internet"], list) and raw["internet"]
+                                      and all(isinstance(n, str) and (n in ("search", "fetch") or re.fullmatch(
+                                          r"mcp:[a-z][a-z0-9_-]{0,31}", n)) for n in raw["internet"])):
+            problems.append(f"{where}: internet is the list of what the step may read of the web: \"search\", "
+                            f"\"fetch\" and \"mcp:<server id>\" (not true: the step names each)")
+            step.internet = []
+        if step.internet and (kind != "task" or step.block):
+            problems.append(f"{where}: internet is for a plain skill task an agent does, never a decision, a block or "
+                            f"an automation")
+        if "unread" in raw and (raw["unread"] is not True or kind != "automation"):
+            problems.append(f"{where}: unread is true, on an automation of an edge (it sends an agent's words as they "
+                            f"are, and says so)")
         step.requires_links, more = _requires_links(raw.get("requires_links"), where)
         problems += more
         for need in step.requires_links:

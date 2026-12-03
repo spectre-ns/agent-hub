@@ -2,8 +2,11 @@
 
 A **web agent** is an agent the practice's pack lists in ``[internet] agents``. It may read the web (a search through
 the practice's own SearXNG, a page fetched, the tools of the outside MCP servers the pack approves for it) and it reads
-whatever its role reads in Nova. It writes nothing in Nova but its reply in the chat with the person talking to it:
-what it reads off the internet is not to be trusted, so what it reads cannot be given a way to change anything.
+whatever its role reads in Nova. What it reads off the internet, or any text a stranger wrote, is not to be trusted, so
+it can write no record, send nothing and start nothing. In a chat it only answers. In a workflow it may be given a step,
+and what it answers there is only that step's output: a **draft**. The workflow must lead that draft to a person's own
+decision (a person-only task, or a decision a person signs, that shows them the draft) before any edge saves, sends,
+posts or starts anything (:func:`work_problems`).
 
     server   NOVA_ALLOW_INTERNET=1 in the environment
     pack     ``[internet]``: the agents, the domains, the search and the outside MCP servers
@@ -14,19 +17,31 @@ tool, whatever the pack says. An agent that is not listed is given none, ever.
 Where the isolation is enforced (a tool list is not enough; the core refuses, wherever the call came from):
 
 * ``Track.append`` (the bottom). Every change in Nova is written on the track by its actor, in the same transaction as
-  the change; ``Hub.web_barred`` is called from ``Track.append`` and refuses any event by a web agent that is not one of
-  ``ALLOWED_ACTIONS`` (its chat reply, its reads, its internet calls, its refusals). A path that reaches a write by
-  any route (a record, a move, a workflow, the outbox, a notice, a mention, a chat to someone else) writes it, and is
-  undone with its transaction.
+  the change; ``Hub.web_barred`` is called from ``Track.append`` with the action, the subject and the run, and refuses
+  any event by a web agent that is not one of ``ALLOWED_ACTIONS`` (its chat reply, its reads, its internet calls, its
+  refusals) or, on an item, one of ``WORK_ACTIONS`` (taking a step, answering it, giving it back, saying what its model
+  was sent) while ``Engine.web_work_ok`` holds for that item. A path that reaches a write by any route (a record, a
+  move, a workflow, the outbox, a notice, a mention, a chat to someone else, a decision) writes it, and is undone with
+  its transaction.
 * ``Hub.can``: a web agent holds no write relation (``WRITE_RELATIONS``), whatever its roles say.
-* ``Engine``: a web agent is eligible for no work, and is given none.
+* ``Engine``: a web agent is given a step only when :func:`work_barred` lets it (a task, low risk, and a workflow that
+  passes :func:`work_problems`). Its answer is saved as the step's output and nothing else; the edges that follow run as
+  the workflow's own automation, which is why the workflow is checked, when it is proposed or approved
+  (``Hub.check_workflow``), when a pack is loaded (:func:`check_pack`), when a web agent is given a role
+  (``Hub._refuse_web_roles``), and when the work is taken.
 * ``nova/mcp.py``: a web agent's tools are the read ones, and no other is run for it.
-* ``nova/web/server.py``: its token reads over the HTTP API and writes nothing.
-* The pack: a pack that gives a web agent a write role, or work, is refused when it is loaded.
+* ``nova/web/server.py``: its token reads over the HTTP API and writes only the routes of a step it holds
+  (``Hub.web_route_ok``).
+* The pack: a pack that gives a web agent a write role, or a workflow that does not lead its drafts to a person, is
+  refused when it is loaded.
 
 Everything the web agent reads from the internet goes back to its model framed as untrusted content (:func:`framed`),
-and each call is on the track as ``agent.internet`` (:func:`track`): the agent, the person, the chat, what was asked
-and the status, never the page.
+and each call is on the track as ``agent.internet`` (:func:`track`): the agent, the person, the chat or the item, what
+was asked and the status, never the page.
+
+The one exception to "a person decides first" is an automation that says ``unread = true``. It must be on an action the
+module lists in ``UNREAD``, and it sends the agent's words as they are to the one place the record names; it is listed
+(:func:`unread_in`, :func:`unread_list`) to the owners who approve the workflow and at install and upgrade.
 """
 
 from __future__ import annotations
@@ -52,13 +67,28 @@ HOST = re.compile(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?")
 ALLOWED_ACTIONS = frozenset({
     "agent.internet", "access.denied", "item.refused", "chat.answered", "chat.failed", "chat.model_used",
     "mcp.connected", "mcp.called", "mcp.refused", "mcp.failed", "record.viewed", "records.listed"})
+# what a web agent may also write on the track, on an item it holds (``Hub.web_barred``, and only while
+# ``Engine.web_work_ok`` holds for that item): taking a step, answering it, giving it back, saying what its model was
+# sent, and an internet call made for the step. Its answer is the step's output (a draft), nothing else. Never
+# ``item.held``, ``gate.decided``, ``hold.decided``, ``item.taken_over``, ``item.passed_on``, a notice, a mention, the
+# outbox, a record, a link, a comment, a signature, a configuration change or a workflow started.
+WORK_ACTIONS = frozenset({"item.claimed", "item.completed", "item.released", "item.escalated", "item.answer_refused",
+                          "item.model_used", "agent.internet"})
 # the relations that let a member change something in Nova: a web agent holds none of them
 WRITE_RELATIONS = frozenset({"writer", "policy_owner", "member_admin", "break_glass", "owner", "starter", "sender"})
 # the MCP tool calls that only read (``nova/mcp.py``: ``_call``)
 READ_CALLS = frozenset({"search", "read", "view", "key"})
 
-WHY = ("an agent with internet access writes nothing in Nova but its reply in the chat: what it reads from the web "
-       "cannot be trusted with a change")
+WHY = ("an agent with internet access writes nothing in Nova but its reply in the chat and the draft of a step a "
+       "person then decides: what it reads from the web cannot be trusted with a change")
+
+# a step's ``internet`` list: what a step may read, and the most one step reads
+STEP_TOOLS = ("search", "fetch")
+MCP_TOOL = re.compile(r"mcp:[a-z][a-z0-9_-]{0,31}")
+MAX_CALLS = 8          # tool calls in one step
+MAX_TOTAL = 24000      # characters of results, in all, in one step
+MAX_SEEN = 200         # addresses kept on the item
+URL = re.compile(r"https?://[^\s\"'<>\)\]\}]+")
 
 
 def server_allows() -> bool:
@@ -124,8 +154,9 @@ def parse(doc, where: str) -> dict:
             raise ValueError(f"{at}: {', '.join(outside)} {'is' if len(outside) == 1 else 'are'} not in "
                              f"[internet] agents: only an agent with internet access may use an outside MCP server")
         tools = e.get("tools") or []
-        if not isinstance(tools, list) or not all(isinstance(t, str) and t for t in tools):
-            raise ValueError(f"{at}: tools is a list of the tool names allowed (empty: all it lists)")
+        if not isinstance(tools, list) or not tools or not all(isinstance(t, str) and t for t in tools):
+            raise ValueError(f"{at}: tools is the list of the tool names allowed, and is never empty: an outside "
+                             f"server may have tools that write, so each tool a web agent may use is named")
         extra = {}
         for key in ("auth_env", "auth_header"):
             if e.get(key) is not None:
@@ -185,11 +216,15 @@ def powers(part_list, role: str, workflows: dict) -> list[str]:
     return out
 
 
-def _workflows(pack) -> dict:
+def _workflows(pack, quick: bool = False) -> dict:
+    """Every workflow of the practice, parsed. ``quick``: only those whose text names ``internet`` or ``unread`` (no web
+    agent and no outside provider: nothing else can make a workflow outside work)."""
     from .workflows import parse as parse_workflow
     out = {}
     for part in pack.all_parts():
         for wid, src in part.workflow_sources.items():
+            if quick and "internet" not in src and "unread" not in src:
+                continue
             try:
                 out[wid] = parse_workflow(src)
             except Exception:  # noqa: BLE001 - a workflow that does not read is refused where it is read
@@ -197,15 +232,45 @@ def _workflows(pack) -> dict:
     return out
 
 
+def web_roles_of(pack) -> frozenset:
+    """The roles web agents hold, as the pack names them (a hub reads its own members: ``Hub.web_roles``)."""
+    web = set(config(pack).get("agents") or ())
+    return frozenset(r for p in pack.all_parts() for m in p.members if m.get("id") in web
+                     for r in m.get("roles") or [])
+
+
+def table_problems(pack) -> list[str]:
+    """``OUTSIDE`` and ``UNREAD`` as a part's pack.py gives them (merged into the practice's): the shapes, and that
+    each names something the practice runs."""
+    from .engine import CORE_ACTIONS
+    out = []
+    for pid, words in (getattr(pack, "outside", None) or {}).items():
+        if not isinstance(words, str) or not words.strip():
+            out.append(f"OUTSIDE {pid}: say in words whose text the provider gives (text strangers wrote)")
+        if pid not in (getattr(pack, "providers", None) or {}):
+            out.append(f"OUTSIDE {pid}: the practice has no provider of that name")
+    for aid, spec in (getattr(pack, "unread", None) or {}).items():
+        if not (isinstance(spec, dict) and set(spec) == {"params", "words"} and isinstance(spec["params"], list)
+                and all(isinstance(x, str) and x for x in spec["params"]) and isinstance(spec["words"], str)
+                and spec["words"].strip()):
+            out.append(f"UNREAD {aid}: is {{\"params\": [the parameters that may carry the agent's words], "
+                       f"\"words\": \"what it does with them\"}}")
+        if aid not in CORE_ACTIONS and aid not in (getattr(pack, "actions", None) or {}):
+            out.append(f"UNREAD {aid}: the practice has no action of that name")
+    return out
+
+
 def check_pack(pack) -> None:
     """Refuse a pack that gives a web agent a way to change anything: a role that writes or administers, a workflow it
-    may start, direct writes, work given to it (by its id, or to a role only web agents hold), or an outside MCP
-    server for an agent that is not one. Each refusal says why. Called when the pack is loaded, so at install and at
-    every upgrade."""
-    cfg = config(pack)
-    if not cfg:
-        return
+    may start, direct writes, an outside MCP server for an agent that is not one, and (for any pack) a workflow that
+    gives work to a web agent, or reads outside words, and does not lead the draft to a person before anything is
+    saved, sent or started (:func:`work_problems`). Each refusal says why. Called when the pack is loaded, so at
+    install and at every upgrade."""
     where = f"the practice {pack.dir.name}"
+    bad = table_problems(pack)
+    if bad:
+        raise ValueError(f"{where}: " + "; ".join(bad))
+    cfg = config(pack)
     members = {m.get("id"): m for p in pack.all_parts() for m in p.members}
     web = set(cfg.get("agents") or [])
     for aid in sorted(web):
@@ -213,37 +278,23 @@ def check_pack(pack) -> None:
         if m is None or m.get("kind") != "agent":
             raise ValueError(f"{where}: [internet] agents names {aid}, which is not an agent of the practice: only "
                              f"an agent has internet access")
-    workflows = _workflows(pack)
-    for aid in sorted(web):
-        m = members[aid]
-        can = [w for r in m.get("roles") or [] for w in powers(pack.all_parts(), r, workflows)]
-        if (m.get("profile") or {}).get("direct_writes"):
-            can.append("writes directly (its profile's direct_writes)")
-        if can:
-            raise ValueError(f"{where}: the agent {aid} has internet access, and its roles let it change things "
-                             f"({'; '.join(dict.fromkeys(can))}). {WHY}. Give it a role that only reads")
-    held: dict[str, set] = {}
-    for mid, m in members.items():
-        for r in m.get("roles") or []:
-            held.setdefault(r, set()).add(mid)
-    only_web = {r for r, who in held.items() if who <= web}  # a role only web agents hold
-    for wid, wf in workflows.items():
-        for s in wf.steps:
-            for how, role in (("a step's role", s.role), ("its escalate_to", s.escalate_to),
-                              ("its people_role", s.people_role)):
-                if role and role in only_web:
-                    raise ValueError(f"{where}: workflow {wid}, step {s.id}: gives work to {role} ({how}), a role "
-                                     f"only agents with internet access hold. {WHY}: work is never given to one")
-            mentioned = [a for a in web if s.assign_to and re.search(rf"(?<![\w-]){re.escape(a)}(?![\w-])",
-                                                                      s.assign_to)]
-            if mentioned:
-                raise ValueError(f"{where}: workflow {wid}, step {s.id}: assigns work to {mentioned[0]}, an agent "
-                                 f"with internet access. {WHY}: work is never given to one")
-        if wf.deadline_escalate_to in only_web:
-            raise ValueError(f"{where}: workflow {wid}: its deadline tells {wf.deadline_escalate_to}, a role only "
-                             f"agents with internet access hold. {WHY}")
-    if (pack.practice.get("escalation_role") or "") in only_web:
-        raise ValueError(f"{where}: escalation_role is a role only agents with internet access hold. {WHY}")
+    if cfg:
+        workflows = _workflows(pack)
+        for aid in sorted(web):
+            m = members[aid]
+            can = [w for r in m.get("roles") or [] for w in powers(pack.all_parts(), r, workflows)]
+            if (m.get("profile") or {}).get("direct_writes"):
+                can.append("writes directly (its profile's direct_writes)")
+            if can:
+                raise ValueError(f"{where}: the agent {aid} has internet access, and its roles let it change things "
+                                 f"({'; '.join(dict.fromkeys(can))}). {WHY}. Give it a role that only reads")
+    else:
+        workflows = _workflows(pack, quick=not getattr(pack, "outside", None))
+    roles = web_roles_of(pack)
+    problems = [f"workflow {wid}: {p}" for wid, wf in workflows.items() for p in work_problems(wf, roles, pack)]
+    if problems:
+        raise ValueError(f"{where}: " + "; ".join(problems[:6]) + (f" (and {len(problems) - 6} more)"
+                                                                    if len(problems) > 6 else ""))
 
 
 def check_roles(pack, member: dict, roles, *, answer_only: bool = False, why: str | None = None) -> None:
@@ -257,6 +308,372 @@ def check_roles(pack, member: dict, roles, *, answer_only: bool = False, why: st
         raise ValueError(f"{member.get('name') or member['id']} "
                          f"{'only answers in a chat' if answer_only else 'has internet access'}, so it cannot hold a "
                          f"role that {'; '.join(dict.fromkeys(can))}. {why or WHY}")
+
+
+# ------------------------------------------------------------------------------------------------ a draft goes to a person
+# What makes a state's work "for a person only" is the same here and in ``Engine._agent_capability``: ``persons_only``,
+# a decision only a person signs, or a task given to one named person (``assign_to``) with no role. Nothing else is:
+# a task with a role and no skill that no agent could take today is not person-only, because the workflow's own words
+# do not say so.
+def person_only(s) -> bool:
+    return s.kind in ("task", "gate") and bool(s.persons_only or (s.kind == "gate" and s.signer == "person")
+                                              or (not s.role and s.assign_to))
+
+
+def agent_may(s) -> bool:
+    """A task or decision an agent could take, by the workflow's words (``Engine._agent_capability``'s test without the
+    lookups of a prompt block: any block counts as a capability here, so the check errs toward more work being
+    outside work)."""
+    return bool(s.kind in ("task", "gate") and s.agents_may and s.role
+                and not (s.kind == "gate" and (s.signer == "person" or not s.agent_criteria))
+                and (s.skill or s.block))
+
+
+def outside_kind(s, web_roles, outside) -> str | None:
+    """``"web"`` or ``"words"`` for outside work: a task an agent could take whose role a web agent holds or that names
+    ``internet`` (it reads the web), or that reads a provider whose text strangers wrote (``OUTSIDE``). Else None."""
+    if s.kind != "task" or not agent_may(s):
+        return None
+    if s.internet or s.role in web_roles:
+        return "web"
+    if any(c.startswith("provider:") and c[9:] in outside for c in s.context):
+        return "words"
+    return None
+
+
+_STRUCTURE = {"id", "title", "kind", "role", "after", "needs", "not_by", "at_state", "on_edge", "state", "moves",
+              "outcomes", "outcome_labels", "edge_label", "internet", "unread"}
+_CONDITIONS = ("when", "agent_criteria", "where", "until")
+
+
+def _paths(cond) -> set:
+    from . import expr
+    try:
+        return {p.split(".")[0] for p in expr.paths(str(cond))}
+    except Exception:  # noqa: BLE001 - a condition that does not read is refused where it is read
+        return set()
+
+
+def _holds(text, sid: str) -> bool:
+    """Whether text has a placeholder that starts at the step ``sid``'s output (``{{sid.x}}``, ``{{ sid }}``)."""
+    from .workflows import TEMPLATE
+    return any(m.group(1).split(".")[0] == sid for m in TEMPLATE.finditer(str(text or "")))
+
+
+def reads(s, sid: str) -> bool:
+    """Whether the step (or edge automation, or ``on_cancel`` action) reads what the step ``sid`` answered: a
+    placeholder over it anywhere in what it says, a condition over it, a context entry or ``review_of`` naming it, or
+    a field's choices read from it."""
+    import dataclasses
+    if s.id == sid:
+        return False
+    if any(c == sid or c.startswith(sid + ".") for c in s.context) or s.review_of == sid:
+        return True
+    if any(sid in _paths(c) for c in [*(getattr(s, k, None) for k in _CONDITIONS), *s.outcome_when.values(),
+                                      *(r[1] for r in s.route if len(r) == 2)] if c):
+        return True
+    if any(str(f.get("choices_from") or "").split(".")[0] == sid for f in s.fields):
+        return True
+    d = {k: v for k, v in dataclasses.asdict(s).items() if k not in _STRUCTURE}
+    return _holds(json.dumps(d, default=str), sid)
+
+
+def work_problems(wf, web_roles, pack) -> list[str]:
+    """Why this workflow may not stand while an agent reads outside words in it (the web, or text a stranger wrote),
+    in words; none when it may. The rule: an agent's answer to such a step is only that step's output, a draft, and the
+    workflow must lead it to a person's own decision before any edge saves, sends, posts or starts anything.
+
+    *Outside work* is a task an agent could take (``agent_may``) whose role a web agent holds (``web_roles``), that
+    names ``internet``, or that reads a provider in ``pack.outside``. For outside work W in state S:
+
+    * W is low risk, a plain skill step (no block, no ``for_each``); one that names ``internet`` is for a role a web
+      agent holds, and an ``mcp:<id>`` it names is a server the pack approves;
+    * S has exactly one edge E, with no ``when`` and no automation that diverts or says where a failure goes, and
+      E has no automation (the exception below);
+    * E leads to a state T all of whose work is for a person only (:func:`person_only`), and each piece of it lists W's
+      id in its ``context``, so the person is shown the draft (what a decision's signature covers is what they were
+      shown);
+    * nothing else reads W's output but T's work, T's edges and what they carry: not another state's work, another
+      edge, a ``when``, ``[start]``, or ``on_cancel`` (the cancel renders the live run, so it is a path).
+
+    The one exception is an automation that says ``unread = true``: the only automation on E, its action listed by
+    the module in ``UNREAD``, with no ``when``, ``to``, ``for_each``, ``after``, block or context; its parameters those
+    the action lists, each either not a placeholder or exactly one placeholder over W's output (nothing joined to it);
+    its ``on_fail`` (if any) a state for a person only; at most one in the workflow. E then leads to a state for a
+    person only (as above) or to a state worked by automations alone, whose automations and edges read what A made and
+    never W's output."""
+    outside = getattr(pack, "outside", None) or {}
+    unread_ok = getattr(pack, "unread", None) or {}
+    steps = list(wf.steps)
+    out_of = [s for s in steps if outside_kind(s, web_roles, outside)]
+    marked = [(e, a) for e in (wf.shape or {}).get("edges", []) + ([wf.shape["start"]] if wf.shape else [])
+              for a in e.get("do") or [] if isinstance(a, dict) and "unread" in a]
+    problems: list[str] = []
+    if not out_of and not marked and not any(s.internet for s in steps):
+        for s in steps:  # a decision an agent could take that reads what a stranger wrote
+            if s.kind == "gate" and agent_may(s) and any(c.startswith("provider:") and c[9:] in outside
+                                                         for c in s.context):
+                problems.append(f"step {s.id}: a decision an agent could take reads words strangers wrote: it is for "
+                                f"a person only (persons_only = true, or signer = \"person\")")
+        return problems
+    shape = wf.shape or {}
+    if out_of and not shape.get("edges") and not shape.get("states"):
+        return [f"step {out_of[0].id}: an agent reads outside words here, and this workflow has no states and edges to "
+                f"lead its draft to a person"]
+    edges_from: dict = {}
+    for e in shape.get("edges", []):
+        edges_from.setdefault(e["from"], []).append(e)
+    state_of = {st["id"]: st for st in shape.get("states", [])}
+    work_in: dict = {}
+    for s in steps:
+        if s.at_state:
+            work_in.setdefault(s.at_state, []).append(s)
+    by_edge: dict = {}
+    for s in steps:
+        if s.on_edge:
+            by_edge.setdefault(s.on_edge, []).append(s)
+    allowed: dict = {}   # W's id -> the ids of the steps that may read its output
+    tstate: dict = {}    # W's id -> the state of the person's work that decides on it
+    unreads: list = []
+    for s in steps:
+        if s.kind == "gate" and agent_may(s) and any(c.startswith("provider:") and c[9:] in outside for c in s.context):
+            problems.append(f"step {s.id}: a decision an agent could take reads words strangers wrote: it is for a "
+                            f"person only (persons_only = true, or signer = \"person\")")
+        if s.internet and not agent_may(s):
+            problems.append(f"step {s.id}: names internet, but no agent could take the step (it is for people only, "
+                            f"or has no skill)")
+    servers = {m["id"] for m in (getattr(pack, "internet", None) or {}).get("mcp", [])}
+    for w in out_of:
+        at = f"step {w.id}"
+        if w.risk != "low":
+            problems.append(f"{at}: an agent reads outside words here, so its risk is low (it is {w.risk})")
+        if w.block or w.for_each:
+            problems.append(f"{at}: an agent reads outside words here, so it is a plain skill step: no block and no "
+                            f"for_each")
+        if w.internet and w.role not in web_roles:
+            problems.append(f"{at}: names internet, but no agent with internet access holds the role {w.role}")
+        for name in w.internet:
+            if name.startswith("mcp:") and name[4:] not in servers:
+                problems.append(f"{at}: internet names {name}, an outside server the practice has not approved")
+        outs = edges_from.get(w.at_state, [])
+        ok_edge = len(outs) == 1 and not outs[0]["when"]
+        if not ok_edge:
+            problems.append(f"{at}: the state {w.at_state} must have exactly one way out, with no condition, so what "
+                            f"the agent wrote goes to a person and nowhere else")
+            continue
+        e = outs[0]
+        do = [a for a in e["do"] if isinstance(a, dict)]
+        t_work = work_in.get(e["to"], [])
+        t_people = bool(t_work) and all(person_only(x) for x in t_work)
+        plain = [a for a in do if not a.get("unread")]
+        marks = [a for a in do if a.get("unread")]
+        if plain:
+            problems.append(f"{at}: the edge {e['id']} runs {', '.join(str(a.get('id') or '?') for a in plain)} before a "
+                            f"person has decided on what the agent wrote: an edge out of such work carries nothing "
+                            f"(only one automation that says unread = true may)")
+        if len(marks) > 1:
+            problems.append(f"{at}: the edge {e['id']} has more than one automation that says unread = true")
+        readers = set()
+        tstate[w.id] = e["to"] if t_people else None
+        if t_people:
+            missing = [x.id for x in t_work if w.id not in x.context]
+            if missing:
+                problems.append(f"{at}: {', '.join(missing)} decides on what the agent wrote and does not list "
+                                f"{w.id} in its context, so the person is not shown it")
+            readers |= {x.id for x in t_work}
+            for e2 in edges_from.get(e["to"], []):
+                readers |= {x.id for x in by_edge.get(e2["id"], [])}
+        elif marks and state_of.get(e["to"], {}).get("automated") and t_work:
+            pass   # the bookkeeping that follows an unread send reads what that made, never W
+        else:
+            problems.append(f"{at}: the edge {e['id']} leads to {e['to']}, where not everything is for a person only "
+                            f"(persons_only = true, or a decision with signer = \"person\", or a task assigned to one "
+                            f"person): the draft is not decided on by a person before anything else happens")
+        for a in marks[:1]:
+            unreads.append((w, e, a))
+            if a.get("id"):
+                readers.add(str(a["id"]))
+        allowed[w.id] = readers
+    # nothing else reads a draft: not another state's work, another edge, a condition, [start], or on_cancel
+    others = [*steps, *(wf.on_cancel or [])]
+    for w in out_of:
+        for s in others:
+            if s.id != w.id and s.id not in allowed.get(w.id, set()) and reads(s, w.id):
+                problems.append(f"step {s.id}: reads what {w.id} wrote, an agent's draft from outside words, before a "
+                                f"person has decided on it: only the work that decides on it, and what follows that "
+                                f"decision, may read it")
+        for e2 in shape.get("edges", []):
+            if e2.get("when") and w.id in _paths(e2["when"]) and e2["from"] != tstate.get(w.id):
+                problems.append(f"edge {e2['id']}: its condition reads what {w.id} wrote, before a person has decided "
+                                f"on it")
+        if wf.new_record and _holds(json.dumps(wf.new_record, default=str), w.id):
+            problems.append(f"new_record reads what {w.id} wrote")
+    # unread: where it may be, and how
+    seen_marks = 0
+    for e in [*shape.get("edges", []), *([shape["start"]] if shape.get("start") else [])]:
+        for a in e.get("do") or []:
+            if not isinstance(a, dict) or "unread" not in a:
+                continue
+            seen_marks += 1
+            if a["unread"] is not True or not any(e is x[1] for x in unreads):
+                problems.append(f"automation {a.get('id') or '?'}: unread = true belongs only on the one edge that "
+                                f"leaves a step an agent does from outside words")
+    if seen_marks > 1:
+        problems.append("only one automation in a workflow may say unread = true")
+    for w, e, a in unreads:
+        where = f"automation {a.get('id') or '?'}"
+        extra = sorted(set(a) - {"id", "title", "kind", "action", "params", "unread", "on_fail"})
+        if extra:
+            problems.append(f"{where}: unread = true takes id, title, action, params and on_fail, not "
+                            f"{', '.join(extra)}")
+        if a.get("kind", "automation") != "automation":
+            problems.append(f"{where}: unread = true is for an automation")
+        action = a.get("action")
+        spec = unread_ok.get(action) if isinstance(action, str) else None
+        if spec is None:
+            problems.append(f"{where}: unread = true is only for an action its module lists in UNREAD; "
+                            f"{action or 'a block'} is not one"
+                            + (f" (those are {', '.join(sorted(unread_ok))})" if unread_ok else " (none is)"))
+            continue
+        params = a.get("params") if isinstance(a.get("params"), dict) else {}
+        beyond = sorted(set(params) - set(spec["params"]))
+        if beyond:
+            problems.append(f"{where}: {action} takes {', '.join(spec['params']) or 'no parameters'} unread, not "
+                            f"{', '.join(beyond)}")
+        from .workflows import TEMPLATE
+        carried = 0
+        for k, v in params.items():
+            if isinstance(v, str) and "{{" in v:
+                m = TEMPLATE.fullmatch(v.strip())
+                if not m or m.group(2) or m.group(1).split(".")[0] != w.id or "." not in m.group(1):
+                    problems.append(f"{where}: {k} is exactly one placeholder over {w.id}'s output (nothing joined to "
+                                    f"it) or not a placeholder at all")
+                else:
+                    carried += 1
+            elif isinstance(v, (dict, list)):
+                problems.append(f"{where}: {k} is one value: one placeholder over {w.id}'s output, or a plain one")
+        if not carried:
+            problems.append(f"{where}: it sends nothing of {w.id}'s output: say which parameter carries it")
+        fail = a.get("on_fail")
+        if fail is not None:
+            t = work_in.get(fail, [])
+            if not (t and all(person_only(x) for x in t)):
+                problems.append(f"{where}: on_fail names {fail}, which is not a state for a person only")
+    return problems
+
+
+def unread_in(wf, pack=None) -> list[str]:
+    """Each automation of the workflow that sends an agent's words unread, in words, for the owners who approve it:
+    ``workflow <id>: <step> (<action>): <what the module says it does>``."""
+    table = getattr(pack, "unread", None) or {}
+    out = []
+    for e in [*((wf.shape or {}).get("edges", [])), *([wf.shape["start"]] if (wf.shape or {}).get("start") else [])]:
+        for a in e.get("do") or []:
+            if isinstance(a, dict) and a.get("unread") is True:
+                action = str(a.get("action") or "")
+                words = (table.get(action) or {}).get("words") or "sends what the agent wrote, without a person reading it"
+                out.append(f"workflow {wf.id}: {a.get('title') or a.get('id')} ({action}): {words}")
+    return out
+
+
+def unread_list(pack) -> list[str]:
+    """What the practice's code lets send an agent's words unread, and what it names as text strangers wrote, in words:
+    printed at install and upgrade, and written into the install event beside the code's hash."""
+    out = [f"unread: {aid} ({', '.join(spec['params'])}): {spec['words']}"
+           for aid, spec in sorted((getattr(pack, "unread", None) or {}).items()) if isinstance(spec, dict)]
+    out += [f"outside: {pid}: {words}" for pid, words in sorted((getattr(pack, "outside", None) or {}).items())]
+    return out
+
+
+def unread_declared(pack) -> list[str]:
+    """What the pack.py on disk declares in ``UNREAD`` and ``OUTSIDE`` (literal tables), read without running it, for a
+    plan of an upgrade whose code no one has reviewed yet. A table that is not a literal is said so."""
+    import ast
+    path = getattr(pack, "dir", None)
+    path = path / "pack.py" if path is not None else None
+    if path is None or not path.is_file():
+        return []
+    try:
+        tree = ast.parse(path.read_text())
+    except (OSError, SyntaxError, ValueError):
+        return []
+    found = {}
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+        for t in targets:
+            if isinstance(t, ast.Name) and t.id in ("UNREAD", "OUTSIDE") and getattr(node, "value", None) is not None:
+                try:
+                    found[t.id] = ast.literal_eval(node.value)
+                except ValueError:
+                    found[t.id] = None
+    out = []
+    for name, table in found.items():
+        if not isinstance(table, dict):
+            out.append(f"{name.lower()}: pack.py builds {name} in code: read it before approving")
+        elif name == "UNREAD":
+            out += [f"unread: {aid} ({', '.join(spec.get('params') or [])}): {spec.get('words')}"
+                    for aid, spec in sorted(table.items()) if isinstance(spec, dict)]
+        else:
+            out += [f"outside: {pid}: {words}" for pid, words in sorted(table.items())]
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ taking the work
+_CHECKED: dict = {}   # (workflow source digest, roles, outside, unread, servers) -> its problems: the check is pure
+
+
+def checked(hub, wf, web_roles=None) -> list[str]:
+    pack = getattr(hub, "pack", None)
+    roles = frozenset(web_roles if web_roles is not None else hub.web_roles())
+    key = (hashlib.sha256((wf.source or wf.id).encode()).hexdigest(), roles, tuple(sorted(getattr(pack, "outside", {}) or {})),
+           json.dumps(getattr(pack, "unread", {}) or {}, sort_keys=True, default=str),
+           tuple(m["id"] for m in (getattr(pack, "internet", None) or {}).get("mcp", [])))
+    got = _CHECKED.get(key)
+    if got is None:
+        if len(_CHECKED) > 500:
+            _CHECKED.clear()
+        got = _CHECKED[key] = work_problems(wf, roles, pack)
+    return got
+
+
+def work_barred(hub, member: dict, item: dict, wf, step, *, taking: bool = True) -> str | None:
+    """Why a web agent may not be given this step's work, in words; None when it may: a task (not a decision, a notice
+    or an approval), low risk, in a workflow that leads what it writes to a person (:func:`work_problems`), and, to take
+    it, with the server's key on when the step reads the web."""
+    if item.get("kind") != "task" or step.kind != "task":
+        return (f"{member.get('name') or member['id']} reads words from outside the practice, so it drafts a step for a "
+                f"person to decide on: it takes no decision, notice or approval")
+    if step.risk != "low":
+        return (f"{member.get('name') or member['id']} reads words from outside the practice, so it is given only "
+                f"low-risk steps (this one is {step.risk})")
+    bad = checked(hub, wf)
+    if bad:
+        return (f"this workflow does not lead what {member.get('name') or member['id']} writes to a person's own "
+                f"decision, so it is given none of its work: {bad[0]}")
+    if not outside_kind(step, hub.web_roles() | {r for r in member.get("roles") or []}, getattr(hub.pack, "outside", {}) or {}):
+        return "this step is not one an agent that reads outside words may take"
+    if taking and step.internet and not server_allows():
+        return "internet access is off on this server, so this step waits for a person"
+    return None
+
+
+def step_tools(hub, agent: dict, step) -> list[dict]:
+    """The internet tools a step gives this web agent: those of ``chat_tools`` that its ``internet`` list names
+    (``search``, ``fetch``, ``mcp:<server id>``), and no others. None unless the server's key is on and the agent is
+    listed in the pack."""
+    want = list(getattr(step, "internet", None) or [])
+    if not want:
+        return []
+    out = []
+    for t in chat_tools(hub, agent):
+        if t["kind"] in STEP_TOOLS and t["kind"] in want or t["kind"] == "mcp" and f"mcp:{t['server']}" in want:
+            out.append(t)
+    return out
+
+
+def addresses(text) -> list[str]:
+    """The web addresses in a text, in order, each once."""
+    return list(dict.fromkeys(m.group(0).rstrip(".,;:") for m in URL.finditer(str(text or ""))))
 
 
 # ------------------------------------------------------------------------------------------------ what it reads
@@ -379,14 +796,20 @@ def is_internet_name(name) -> bool:
 # ------------------------------------------------------------------------------------------------ the track
 def track(hub, agent: dict, person: dict | None, cid: str, kind: str, cause, status: str, *, what: dict,
           size: int = 0, reason: str = "") -> int:
-    """``agent.internet``: one internet call, refused ones too. The agent, the person in the chat, the chat, the kind
-    (search, fetch, mcp), what was asked (the query, the address, the server and tool with a digest of the arguments),
-    the status and the bytes that came back: never the page."""
-    data = {"agent": agent["id"], "person": (person or {}).get("id"), "chat": cid, "kind": kind, **what,
-            "status": status, "bytes": int(size)}
+    """``agent.internet``: one internet call, refused ones too. The agent, the person in the chat, the chat (or, when
+    ``cid`` is ``item:<id>``, the step's item and its run), the kind (search, fetch, mcp), what was asked (the query,
+    the address, the server and tool with a digest of the arguments), the status and the bytes that came back: never
+    the page."""
+    on_item = str(cid).startswith("item:")
+    data = {"agent": agent["id"], "person": (person or {}).get("id"), "chat": None if on_item else cid, "kind": kind,
+            **what, "status": status, "bytes": int(size)}
+    if on_item:
+        data["item"] = cid[5:]
     if reason:
         data["reason"] = reason[:300]
-    return hub.track.append(agent, "agent.internet", f"chat:{cid}", cause=cause, data=data)
+    run_id = (hub.db.items.get(cid[5:]) or {}).get("run_id") if on_item else None
+    return hub.track.append(agent, "agent.internet", cid if on_item else f"chat:{cid}", run_id=run_id, cause=cause,
+                            data=data)
 
 
 def _asked(spec: dict, args: dict) -> dict:

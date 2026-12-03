@@ -137,6 +137,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         R("POST", r"/api/items/(?P<iid>[\w-]+)/(?P<verb>claim|complete|decide|release|ack|take-over)", self.api_item_verb)
         R("POST", r"/api/items/(?P<iid>[\w-]+)/thinking", self.api_item_thinking)
         R("POST", r"/api/items/(?P<iid>[\w-]+)/model", self.api_item_model)
+        R("POST", r"/api/items/(?P<iid>[\w-]+)/internet", self.api_item_internet)
         R("GET", r"/api/runs", self.api_runs)
         R("POST", r"/api/runs", self.api_start)
         R("GET", r"/api/runs/(?P<rid>[\w-]+)", self.api_run)
@@ -323,9 +324,12 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 if auth:
                     req["me"] = self.authenticate(headers, query)
                     self._local.me = req["me"]
-                    if method not in ("GET", "HEAD") and self.hub.is_answer_only(req["me"]):
-                        # its token reads: an agent with internet access writes only its reply in a chat, and it
-                        # writes that through the chat, never over the API (nova/web_access.py)
+                    if (method not in ("GET", "HEAD") and self.hub.is_answer_only(req["me"])
+                            and not self.hub.web_route_ok(req["me"], method, path)):
+                        # its token reads: an agent that only answers writes only its reply in a chat, and it
+                        # writes that through the chat, never over the API; an agent with internet access may also
+                        # take, answer and give back a step it holds (``Hub.web_route_ok``; the hub decides each
+                        # call) (nova/web_access.py)
                         self.hub.track.append(req["me"], "access.denied", path, data={
                             "relation": "web_agent", "what": f"{method} {path}"})
                         raise Denied(web_access.barred_words(req["me"], "write over the API",
@@ -486,8 +490,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         me, eng, b = req["me"], self.hub.engine, self.body_json(req)
         if verb == "claim":
             return eng.claim(me, iid)
-        if verb == "complete":
-            return eng.complete(me, iid, b.get("output") or {}, assign=b.get("assign") or None)
+        if verb == "complete":  # an agent that reads outside words names no one for what follows: the workflow does
+            return eng.complete(me, iid, b.get("output") or {},
+                                assign=None if self.hub.is_web_agent(me) else b.get("assign") or None)
         if verb == "decide":
             self._confirm_signer(req, b)
             return eng.decide(me, iid, b.get("outcome", ""), b.get("comment", ""), seen=b.get("seen") or "-",
@@ -502,6 +507,11 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         """The agent's model's thinking on the item it holds, so far (Engine.think)."""
         b = self.body_json(req)
         return self.hub.engine.think(req["me"], iid, b.get("attempt"), b.get("text"), b.get("end"), b.get("model"))
+
+    def api_item_internet(self, req, iid):
+        """One call of the step's internet tools, made by the hub for the agent holding it (Engine.internet)."""
+        b = self.body_json(req)
+        return self.hub.engine.internet(req["me"], iid, str(b.get("name") or ""), b.get("args"))
 
     def api_item_model(self, req, iid):
         """What the agent's model off the premises was sent for the item it holds (Engine.model_used)."""
@@ -2202,6 +2212,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             parts.append(f'<div class="section"><h2>The request</h2><div class="card request">'
                          f'{self._context(asked, wf, me)}</div></div>')
         rest = {k: v for k, v in ctx["context"].items() if k not in asked}
+        parts.append(self.outside_callout({**rest, **({"draft": ctx["draft"]} if ctx.get("draft") else {})}))
         if st.get("instructions"):
             parts.append(f'<div class="section"><h2>About this step</h2><div class="card">{e(st["instructions"])}</div></div>')
         if st.get("needs") or st.get("needs_for"):  # requires_links: what to link first, on the record's page

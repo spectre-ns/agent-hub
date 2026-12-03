@@ -493,7 +493,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 for k, v in code.items():
                     setattr(self.pack, k, v)
 
-    CODE_TABLES = ("actions", "providers", "standins", "guards", "checks", "writes")
+    CODE_TABLES = ("actions", "providers", "standins", "guards", "checks", "writes", "outside", "unread")
 
     def _reviewed_code_tables(self, p: packmod.Pack) -> dict | None:
         """While a pack is upgraded, the definitions it brings are checked against what its reviewed code names (its
@@ -538,7 +538,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             # what policy owners changed on the settings page stays on top (practice_local)
             root = self.track.append(actor, "practice.upgraded", f"practice:{p.practice.get('id', p.id)}",
                               data={"pack": p.id, "version": p.version, "digest": p.digest,
-                                    "pack_py_sha256": p.module_sha256,
+                                    "pack_py_sha256": p.module_sha256, "unread": web_access.unread_list(self.pack),
                                     "changed": sorted(k for k in cfg if before.get(k) != cfg[k]),
                                     "roles_added": [r["id"] for r in new_roles],
                                     "data_classes_added": [d["id"] for d in new_classes],
@@ -568,6 +568,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         # upgrade stands whether or not they finish here, and what they did not finish goes on at the next start
         self._upgrades_after(actor)
         return {"pack": p.id, "version": p.version, "restart": True, "added": added_defs, "proposed": proposed,
+                "unread": web_access.unread_list(self.pack),
                 **reach}
 
     UPGRADE_BATCH = 200       # records a pack upgrade converts in one transaction
@@ -1334,6 +1335,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             root = self.track.append(installer, "practice.installed", f"practice:{p.practice['id']}",
                                      data={"pack": p.id, "name": p.practice.get("name"), "version": p.version,
                                            "pack_py_sha256": p.module_sha256, "digest": p.digest,
+                                           "unread": web_access.unread_list(p),
                                            "modules": [m.id for m in p.modules], **({"demo": True} if demo else {})})
             self._install_part(installer, p, "", root)
             self.db.set_setting("modules", [m.id for m in p.modules])  # installed with the practice: they are its
@@ -1342,7 +1344,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             for m in p.modules:
                 mroot = self.track.append(installer, "module.installed", f"module:{m.id}", cause=root,
                                           data={"module": m.id, "version": m.version,
-                                                "pack_py_sha256": m.module_sha256, "digest": m.digest})
+                                                "pack_py_sha256": m.module_sha256, "digest": m.digest,
+                                                "unread": web_access.unread_list(m)})
                 self._install_part(installer, m, m.id, mroot)
             for m in sorted(p.members, key=lambda m: m.get("kind", "person") != "person"):
                 self._create_member(installer, m, cause=root)
@@ -1485,7 +1488,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 self.db.set_setting("modules", mods + [m.id])
                 root = self.track.append(actor, "module.installed", f"module:{m.id}",
                                          data={"module": m.id, "version": m.version, "pack_py_sha256": m.module_sha256,
-                                               "digest": m.digest},
+                                               "digest": m.digest, "unread": web_access.unread_list(m)},
                                          signed={"module": m.id, "version": m.version,
                                                  "meaning": f"I install the {m.practice.get('name', m.id)} module",
                                                  "pack_py_sha256": m.module_sha256})
@@ -1502,7 +1505,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self._defs_reset()
             raise
         self._modules_noted(m.id)
-        return {"module": m.id, "version": m.version, **reach}
+        return {"module": m.id, "version": m.version, "unread": web_access.unread_list(m), **reach}
 
     EXT_BEGIN, EXT_END = "# >>> added by the {} module", "# <<< {}"
 
@@ -1630,6 +1633,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 "pending": [], "removed": [], "clashes": [],
                 "code_changed": m.module_sha256 != (self._module_code_sha(m.id) or ""), "roles": [],
                 "data_classes": [], "grants_added": [], "grants_removed": []}
+        plan["unread"] = web_access.unread_declared(m)  # what its code (read, not run) lets send an agent's words unread
         plan["reviewed_by"] = self.module_code_reviewers(m.id, m.digest)
         plan["changes"] = str(m.practice.get("changes") or "").strip()  # its own note of what this version changed
         plan["needs_review"] = m.digest != self._module_digest(m.id)
@@ -1768,7 +1772,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 root = self.track.append(actor, "module.upgraded", f"module:{new.id}",
                                          data={"module": new.id, "version": new.version,
                                                "pack_py_sha256": new.module_sha256, "digest": new.digest,
-                                               "plan": plan},
+                                               "unread": web_access.unread_list(new), "plan": plan},
                                          signed={"module": new.id, "version": new.version,
                                                  "meaning": f"I upgrade the {new.practice.get('name', new.id)} "
                                                             f"module to version {new.version}",
@@ -1826,7 +1830,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self._defs_reset()
             raise
         self._modules_noted(new.id)
-        return {"module": new.id, "version": new.version, "proposed": proposed, "plan": plan, **reach}
+        return {"module": new.id, "version": new.version, "proposed": proposed, "plan": plan,
+                "unread": web_access.unread_list(new), **reach}
 
     def roll_back_module(self, actor: dict, name: str, reason: str = "") -> dict:
         """Undo a module upgrade's definitions: what its last upgrade proposed and is still proposed is withdrawn, and
@@ -2255,15 +2260,17 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         return "", v
 
     def active_holders(self, rid: str, *, persons_only: bool = False) -> list[dict]:
-        """Members who hold this role and are switched on (people only, for work only a person may do). An agent with
-        internet access holds roles to read with: it is given no work, so it is never among those who hold one."""
+        """Members who hold this role and are switched on (people only, for work only a person may do). An agent that
+        answers from documents holds roles to read with and is given no work, so it is never among those who hold one;
+        an agent with internet access holds a role as any agent does, and what it is given is checked where the work
+        is (``web_access.work_barred``)."""
         out = []
         for (_, _, s) in self.authz.read(obj=f"role:{rid}", relation="assignee"):
             try:
                 m = self.member(s.split(":", 1)[1])
             except NotFound:
                 continue
-            if m["status"] == "active" and (m["kind"] == "person" or not persons_only) and not self.is_answer_only(m):
+            if m["status"] == "active" and (m["kind"] == "person" or not persons_only) and self.takes_work(m):
                 out.append(m)
         return out
 
@@ -2319,23 +2326,54 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def answer_only_why(self, member: dict | None) -> str:
         return web_access.WHY if self.is_web_agent(member) else sources.WHY
 
-    def web_barred(self, actor: dict, action: str) -> None:
+    def takes_work(self, member: dict | None) -> bool:
+        """Whether the member may be given workflow work at all: any member but a document agent. An agent with
+        internet access is given a step only when it is a draft a person decides on (``web_access.work_barred``)."""
+        return not self.is_document_agent(member)
+
+    def web_roles(self) -> frozenset:
+        """The roles agents with internet access hold, as this hub's members stand now."""
+        out: set = set()
+        for m in self.db.members.find({"kind": "agent"}):
+            if self.is_web_agent(m):
+                out |= set(m.get("roles") or [])
+        return frozenset(out)
+
+    WEB_ROUTES = re.compile(r"/api/items/[\w-]+/(claim|complete|release|thinking|model|internet)")
+
+    def web_route_ok(self, member: dict, method: str, path: str) -> bool:
+        """Whether an agent that only answers may make this call over the HTTP API: an agent with internet access, the
+        calls of a step it holds (the hub still decides each one); never a document agent, and never a decision, a
+        take-over or an acknowledgement."""
+        return (self.is_web_agent(member) and not self.is_document_agent(member) and method == "POST"
+                and self.WEB_ROUTES.fullmatch(path) is not None)
+
+    def web_barred(self, actor: dict, action: str, subject: str = "", run_id: str | None = None) -> None:
         """The bottom of the isolation, called by ``Track.append`` before any event: whatever route reached a write
         (a record, a move, a workflow, work, the outbox, a notice, a mention, a chat to someone else, the API, an MCP
         tool), it is on the track by its actor in the transaction that makes it, so refusing the event here undoes it.
-        A web agent's events are its chat reply, its reads, its internet calls and its refusals; a document agent's, its
-        chat reply, its reads and its use of its sources."""
+        A web agent's events are its chat reply, its reads, its internet calls and its refusals, and, on an item that
+        is a step it may draft (``Engine.web_work_ok``), taking it, answering it, giving it back and saying what its
+        model was sent (``web_access.WORK_ACTIONS``); a document agent's, its chat reply, its reads and its use of its
+        sources."""
         if actor.get("kind") != "agent":
             return
         web = self.is_web_agent(actor)
-        if web and action in web_access.ALLOWED_ACTIONS:
+        doc = self.is_document_agent(actor)
+        on_item = str(subject or "").startswith("item:")
+        if web and not doc:
+            if action in web_access.ALLOWED_ACTIONS and not (action == "agent.internet" and on_item):
+                return
+            if action in web_access.WORK_ACTIONS and on_item and self.engine.web_work_ok(subject[5:], actor):
+                return
+        elif web and action in web_access.ALLOWED_ACTIONS:  # a document agent as well: what it was before
             return
-        if not web and (action in sources.ALLOWED or not self.is_document_agent(actor)):
+        elif not web and (action in sources.ALLOWED or not doc):
             return
         self.db.surviving(lambda: self.track.append(actor, "access.denied", f"member:{actor['id']}", data={
             "relation": "web_agent" if web else "document_agent", "what": action,
-            "why": ("an agent with internet access writes only its chat reply" if web else
-                    "an agent that answers from documents writes only its chat reply")}))
+            "why": ("an agent with internet access writes only its chat reply and the draft of a step a person "
+                    "decides on" if web else "an agent that answers from documents writes only its chat reply")}))
         raise Denied(web_access.barred_words(actor, f"do this ({action})", self.answer_only_why(actor)))
 
     def may_talk(self, person: dict, agent: dict) -> bool:
@@ -2357,6 +2395,23 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                    why=sources.WHY)
         except ValueError as exc:
             raise Denied(str(exc)) from None
+        if self.is_web_agent(target) and not self.is_document_agent(target):
+            self._web_role_problems(target, roles)
+
+    def _web_role_problems(self, target: dict, roles) -> None:
+        """Giving an agent that reads outside words a role makes every step of that role in every workflow in force
+        outside work: each such workflow must lead what it writes to a person (``web_access.work_problems``)."""
+        roles = set(roles)
+        held = self.web_roles() | roles
+        for w in self.workflows():
+            wf = w["workflow"]
+            if not any(s.role in roles for s in wf.steps):
+                continue
+            bad = web_access.work_problems(wf, held, self.pack)
+            if bad:
+                raise Denied(f"{target.get('name') or target['id']} has internet access, so it cannot hold a role "
+                             f"whose work does not lead what it writes to a person first: the workflow {wf.title} "
+                             f"({bad[0]})")
 
     def is_policy_owner(self, member: dict) -> bool:
         return self.can(member, "policy_owner", "practice:main")
@@ -7298,7 +7353,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             raise Denied(f"{actor.get('name') or actor['id']} drafts changes and files none: a person files "
                          f"what it drafts, and another policy owner approves it")
 
-    def _propose(self, kind: str, actor: dict, did: str, source: str, note: str, module: str | None = None) -> dict:
+    def _propose(self, kind: str, actor: dict, did: str, source: str, note: str, module: str | None = None,
+                 extra: dict | None = None) -> dict:
         table, col = self.KINDS[kind]
         self._drafting_agent_barred(actor, f"propose a {kind}")
         with self.db:
@@ -7307,7 +7363,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                    "source": source, "author": actor["id"], "note": note, "created_at": utcnow(),
                                    "approved_by": None, "approved_at": None, "module": module or ""})
             self.track.append(actor, f"{kind}.proposed", f"{kind}:{did}",
-                              data={"version": version, "note": note, **(PROPOSED_VIA.get() or {})})
+                              data={"version": version, "note": note, **(extra or {}), **(PROPOSED_VIA.get() or {})})
         return {f"{kind}_id": did, "version": version}
 
     def _approvable(self, kind: str, actor: dict, did: str, version: int) -> dict:
@@ -7376,6 +7432,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         problems += [p for p in self._state_problems(wf) if p not in problems]
         problems += [p for p in self._link_problems(wf) if p not in problems]
         problems += [p for p in self._linked_each_problems(wf) if p not in problems]
+        # an agent that reads outside words writes a draft, and the workflow leads it to a person first
+        problems += [p for p in web_access.work_problems(wf, self.web_roles(), self.pack) if p not in problems]
         if problems:
             raise wfmod.DefinitionError(problems)
         return wf
@@ -7530,7 +7588,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             wf = self.check_workflow(source)
         except wfmod.DefinitionError as exc:
             raise Invalid("the workflow has problems", exc.problems) from None
-        return self._propose("workflow", actor, wf.id, source, note)
+        unread = web_access.unread_in(wf, self.pack)  # sends an agent's words unread: told to those who approve it
+        return self._propose("workflow", actor, wf.id, source, note, extra={"unread": unread} if unread else None)
 
     def approve_workflow(self, actor: dict, wid: str, version: int, meaning: str = "") -> dict:
         row = self._approvable("workflow", actor, wid, version)
@@ -7541,7 +7600,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         meaning = meaning or f"I approve version {version} of the {wf.title} workflow"
         self._check_hand_over(wf)
         with self.db:
-            self._activate("workflow", actor, wid, version, row, meaning)
+            unread = web_access.unread_in(wf, self.pack)
+            self._activate("workflow", actor, wid, version, row, meaning,
+                           extra={"unread": unread} if unread else None)
             self._sync_starters(wf)
         self._upgrades_after(actor)  # records of its type that nothing walks yet are picked up now
         return {"workflow_id": wid, "version": version}
@@ -7693,6 +7754,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 notes.append(f"'{s.title}' moves from {o.role} to {s.role}.")
             if o and set(s.context) - set(o.context):
                 notes.append(f"'{s.title}' now reads {', '.join(sorted(set(s.context) - set(o.context)))}.")
+        notes += web_access.unread_in(new, self.pack)  # what it sends from an agent's words without a person reading them
+        for s in new.steps:
+            o = old_steps.get(s.id)
+            if s.internet and (not o or o.internet != s.internet):
+                notes.append(f"'{s.title}' lets an agent read {', '.join(s.internet)}: what it brings back goes to a "
+                             f"person to decide on before anything is saved or sent.")
         if old and set(new.starters) != set(old.starters):
             notes.append(f"Who may start it: {', '.join(new.starters) or 'nobody by hand'} "
                          f"(was {', '.join(old.starters) or 'nobody by hand'}).")
