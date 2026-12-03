@@ -166,9 +166,15 @@ def test_a_pack_for_another_contract_is_refused(tmp_path):
     (d / "pack.toml").write_text(toml.replace('requires_core = "1"', 'requires_core = "2"'))
     with pytest.raises(ValueError, match="data contract 2; this core keeps 1"):
         load(str(d))
-    (d / "pack.toml").write_text(toml.replace('requires_core = "1"', 'requires_core = "1.9"'))
-    with pytest.raises(ValueError, match="needs the core's data contract 1.9"):
+    from nova import contract
+    major, minor = map(int, contract.CORE_CONTRACT.split("."))
+    newer = f"{major}.{minor + 1}"  # a minor the core has not reached yet (not a fixed number: the core keeps moving)
+    (d / "pack.toml").write_text(toml.replace('requires_core = "1"', f'requires_core = "{newer}"'))
+    with pytest.raises(ValueError, match=f"needs the core's data contract {newer}"):
         load(str(d))
+    # versions compare as numbers, not as text: 1.9 is older than 1.10, and 1.10 older than 1.11
+    for older in ("1", "1.0", "1.9", "1.10", contract.CORE_CONTRACT):
+        contract.check_requires("acct", older)
 
 
 def test_a_reference_to_subject_is_picked_by_the_clients_title(firm):
