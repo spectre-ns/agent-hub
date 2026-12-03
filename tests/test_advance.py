@@ -10,6 +10,7 @@ on, so a refused move can be shown.
 import pytest
 
 from conftest import M, item_for
+from nova import web_access
 from nova.following import following_of
 
 CHORE = '''id = "Chore"
@@ -330,6 +331,21 @@ def test_a_decision_is_never_taken(chores):
     hub.engine.claim(M(hub, "dr-amara"), gate)
     hub.engine.decide(M(hub, "dr-amara"), gate, "pass")
     assert _status(hub, ref) == "finished"
+
+
+def test_work_that_decides_on_what_an_agent_wrote_from_outside_words_is_never_taken(chores, monkeypatch):
+    """The rule itself is ``web_access.decides_on_draft`` (tests/test_web_work.py); here the engine asks it, before
+    anything is taken, and answers ``advanced`` false rather than an error."""
+    hub = chores
+    ref = _chore(hub)
+    monkeypatch.setattr(web_access, "decides_on_draft", lambda wf, step, roles, pack: step.id == "take")
+    said = _said(hub, _go(hub, ref, "working"))
+    assert said["advanced"] is False and "'Take it up' decides on what an agent wrote from outside words" in said["why"]
+    assert said["why"].endswith("a person does it")
+    assert _status(hub, ref) == "waiting"
+    assert hub.engine.run(_run(hub, ref)["id"])["steps"]["take"]["state"] == "active"
+    monkeypatch.undo()
+    assert _said(hub, _go(hub, ref, "working"))["advanced"] is True  # the same work, once it decides on no draft
 
 
 def test_no_open_work_a_record_already_there_and_no_edge_are_not_errors(chores):

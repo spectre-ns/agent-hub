@@ -180,6 +180,56 @@ def test_one_unread_automation_may_send_the_agent_s_words_as_they_are_and_nothin
     says(wf_of(edge_do=twice), "more than one automation that says unread = true")
 
 
+FALLS = UNREAD.replace('params = { body = "{{write.body}}" }', 'params = { body = "{{write.body}}" }\non_fail = "by-hand"')
+FALL_WORK = ('[[state]]\nid = "by-hand"\nlabel = "By hand"\n[[state.work]]\nid = "send-it"\ntitle = "Send it"\n'
+             'kind = "task"\nrole = "boss"\npersons_only = true\n%s[[state.work.fields]]\nname = "z"\nlabel = "Z"\n'
+             'type = "text"\nrequired = false\n')
+
+
+LEAVE = '[[edge]]\nid = "by-hand-done"\nfrom = "by-hand"\nto = "done"\n'
+
+
+def falling(work_extra="", out=LEAVE, tail="", **kw):
+    """The unread send, with where it falls to a person if it fails (that person's work given ``work_extra``, one edge
+    out of it ``out``), and ``tail`` after."""
+    return wfmod.parse(source(edge_do=FALLS, more=FALL_WORK % work_extra + out + tail, **kw))
+
+
+def test_where_a_failed_unread_send_falls_to_a_person_that_person_is_shown_the_draft():
+    assert problems(falling('context = ["write"]\n')) == []
+    lacking = problems(falling())  # the person it falls to is not shown what the agent wrote
+    assert any("send-it is where note falls to a person if it fails, and does not list write in its context" in p
+               for p in lacking), lacking
+    lacking = problems(falling('context = []\n'))
+    assert any("does not list write in its context" in p for p in lacking), lacking
+    # what follows that person's work may read the draft: an automation on an edge out of the state, and a condition
+    out = LEAVE + '[[edge.do]]\nid = "log"\naction = "message.send"\nparams = { body = "{{write.body}}" }\n'
+    assert problems(falling('context = ["write"]\n', out=out)) == []
+    when = LEAVE + 'when = "write.body != \'\'"\n'
+    assert problems(falling('context = ["write"]\n', out=when)) == []
+
+
+def test_a_state_a_failed_send_falls_to_is_for_a_person_only_and_nothing_else_reads_the_draft():
+    agent = falling('context = ["write"]\n').step("send-it")
+    assert agent.persons_only
+    # work an agent could take there is refused
+    src = source(edge_do=FALLS, more=(FALL_WORK % 'context = ["write"]\n').replace("persons_only = true", 'skill = "k"')
+                 + LEAVE)
+    got = problems(wfmod.parse(src))
+    assert any("on_fail names by-hand, which is not a state for a person only" in p for p in got), got
+
+
+def test_only_a_person_decides_on_a_draft_so_no_workflow_takes_that_work():
+    """``decides_on_draft`` is what ``record.advance`` asks before it takes a record's open work."""
+    wf = falling('context = ["write"]\n')
+    for sid in ("check", "send-it"):  # the person's task after the draft, and where a failed unread send falls to
+        assert web_access.decides_on_draft(wf, wf.step(sid), READER, PACK), sid
+    assert not web_access.decides_on_draft(wf, wf.step("write"), READER, PACK)  # the agent's own step reads no draft
+    plain = wfmod.parse(source().replace('context = ["write"]', "context = []"))
+    assert not web_access.decides_on_draft(plain, plain.step("check"), READER, PACK)  # it reads none (and is refused elsewhere)
+    assert not web_access.decides_on_draft(wf_of(work=""), wf_of(work="").step("check"), frozenset(), PACK)  # no outside work
+
+
 def test_the_owners_who_approve_a_workflow_and_an_install_are_told_what_goes_out_unread():
     wf = wf_of(edge_do=UNREAD)
     got = web_access.unread_in(wf, PACK)
