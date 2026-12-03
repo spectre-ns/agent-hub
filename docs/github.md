@@ -334,7 +334,7 @@ An act changes **only the stand-in's own data**: no record is written and nothin
 to `poll_seconds`) or when someone presses Sync now, through the same `apply_pulls` and `github-follow` as GitHub's own, so a
 story moves to In progress when a pull request is opened for it, to In review when a review is asked for, and to Done when
 it is merged, by its project's own workflow. Each act goes on the track as `github.stand_in.<act>` by the person who did it,
-with the words “On the demo's stand-in for GitHub: nothing went to GitHub”, never as GitHub. The open form says which keys a
+with the words “On the demo's stand-in for GitHub: nothing went to GitHub”, never as GitHub. The track names each in plain words ("GitHub stand-in: pull request merged", "... pull requests synced"), from the events the module declares. The open form says which keys a
 title or branch may name: a key of the repository's own project (`WEB-12` for a repository whose project is WEB), of a
 story, task or bug; an epic's key links the pull request to the epic itself, so it is for a pull request that is for the
 whole epic.

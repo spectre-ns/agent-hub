@@ -225,6 +225,34 @@ def test_every_act_is_on_the_track_as_the_person_on_the_stand_in_and_nothing_as_
 
 
 # ----------------------------------------------------------------------------------- the core: a module's own page
+def test_the_track_names_the_stand_in_s_acts_in_plain_words_never_as_the_key_they_are_kept_under(gh, ghweb):
+    on(gh)
+    stage, lee = acts(gh)
+    s = story(gh, "OPS", "Report")
+    stage.act(gh, lee, "open", {"repo": OPS, "title": f"{gh.key_of(s)} report", "branch": "r", "author": "ethan-b"})
+    stage.act(gh, lee, "merge", {"repo": OPS, "number": "101"})
+    stage.sync_now(gh, lee)
+    code, page = call(ghweb, "GET", "/track", token(gh, "lee"))
+    assert code == 200
+    for words in ("GitHub stand-in: pull request opened", "GitHub stand-in: pull request merged",
+                  "GitHub stand-in: pull requests synced"):
+        assert words in page
+    assert "Github stand in" not in page
+    labels = [ev["label"] for ev in gh.pack.modules[-1].events]
+    assert {f"github.stand_in.{act}" for act in stage.ACTS} == {ev["id"] for ev in gh.pack.modules[-1].events}
+    assert all(label.startswith("GitHub stand-in: ") for label in labels)
+
+
+def test_the_track_s_refusal_names_who_holds_it_here_not_a_role_another_practice_has(gh, ghweb):
+    code, text = call(ghweb, "GET", "/track", token(gh, "kim"))
+    assert code == 403
+    assert "a policy owner (someone who holds the Partner role)" in text and "privacy officer" not in text
+    code, text = call(ghweb, "GET", "/access", token(gh, "kim"))
+    assert code == 403 and "the Partner role" in text and "privacy officer" not in text
+    gh.authz.write([("practice:main", "policy_owner", member_ref("ana"))])           # a person it is given to, by name
+    assert "Partner role or Ana Roy" in gh.policy_owners_words()
+
+
 def test_a_pack_s_own_pages_are_checked_when_it_loads():
     from nova.pack import _pages
     fn = lambda *a: None   # noqa: E731

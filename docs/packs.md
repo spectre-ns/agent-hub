@@ -82,6 +82,10 @@ roles = ["preparer"]
 profile = { model = "litellm/firm-local", max_risk = "medium", skills = ["return-prep"] }
 ```
 
+A pack or module names an event it declares (`[[events]]` with an `id`, a `label` and the `fields` it carries). The track
+names the event by that label, so a module's own events (`github.stand_in.merge`: "GitHub stand-in: pull request
+merged") read in plain words and not as their key; an event with no label is named from its key.
+
 An agent that names no `model` is given Nova's default when it is installed: `NOVA_DEFAULT_MODEL`, else
 `ollama/qwen3.5:4b`, a local model through Ollama (`OLLAMA_URL`). It is written into the agent's profile, so a
 later change of the default moves no agent. `model = "standin"` answers from the pack's `STANDINS`, with no model.

@@ -22,7 +22,7 @@
 requires_core = "1.10"
 id = "github"
 name = "GitHub"
-version = "3"
+version = "4"
 changes = """New. Pull requests (GHPR) of the repositories a practice names, read from GitHub by polling with a read-only
 token held in an environment variable (named in [practice.github], never in git). Each is linked to the stories its
 title, branch or description names (a key of the repository's own project; in the description only on a line that
@@ -65,10 +65,62 @@ the repository, @ mention, line that starts a command or secret; refused in word
 with its signature; its words are in the track only for those who may read pull requests; the review's check of links,
 mentions and secrets reads the text as GitHub does (link definitions, protocol-relative and mailto targets, fullwidth
 and zero-width characters).
+Version 4: the track names the stand-in's acts in plain words ("GitHub stand-in: pull request merged", "GitHub stand-in:
+pull requests synced"), each declared as an event of the module ([[events]]), not as the key it is kept under.
 Needs projects 10 and the core's module clock work, outside client, record page panels and pages of a module's own (core 1.10)."""
 summary = "Pull requests of a project's repositories, read from GitHub: stories follow their review and merge, and a person can comment from Nova."
 requires = ["projects>=10"]
 shortcuts = ["PullRequest"]
+
+[[events]]
+id = "github.stand_in.open"
+label = "GitHub stand-in: pull request opened"
+fields = []
+
+[[events]]
+id = "github.stand_in.draft"
+label = "GitHub stand-in: pull request made a draft"
+fields = []
+
+[[events]]
+id = "github.stand_in.ready"
+label = "GitHub stand-in: pull request marked ready for review"
+fields = []
+
+[[events]]
+id = "github.stand_in.ask"
+label = "GitHub stand-in: review asked for on a pull request"
+fields = []
+
+[[events]]
+id = "github.stand_in.approve"
+label = "GitHub stand-in: pull request approved"
+fields = []
+
+[[events]]
+id = "github.stand_in.changes"
+label = "GitHub stand-in: changes asked for on a pull request"
+fields = []
+
+[[events]]
+id = "github.stand_in.checks"
+label = "GitHub stand-in: checks of a pull request set"
+fields = []
+
+[[events]]
+id = "github.stand_in.merge"
+label = "GitHub stand-in: pull request merged"
+fields = []
+
+[[events]]
+id = "github.stand_in.close"
+label = "GitHub stand-in: pull request closed without merging"
+fields = []
+
+[[events]]
+id = "github.stand_in.sync"
+label = "GitHub stand-in: pull requests synced"
+fields = []
 
 [[data_classes]]
 id = "github"

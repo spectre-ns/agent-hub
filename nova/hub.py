@@ -2518,6 +2518,23 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def is_policy_owner(self, member: dict) -> bool:
         return self.can(member, "policy_owner", "practice:main")
 
+    def policy_owners_words(self) -> str:
+        """Who is a policy owner in this practice, as a refusal says it: a policy owner, then the roles that grant it
+        ("someone who holds the Director role") and the people it is given to by name, as the grants say, never a
+        title another practice uses."""
+        tuples = self.authz.read(obj="practice:main", relation="policy_owner")
+        roles = sorted({self._role_name(t[2].removeprefix("role:").removesuffix("#assignee")) for t in tuples
+                        if t[2].startswith("role:") and self._role_known(t[2].removeprefix("role:").removesuffix("#assignee"))})
+        people = sorted({m["name"] for t in tuples if t[2].startswith("member:")
+                         for m in [self.db.members.get(t[2].removeprefix("member:"))] if m and m.get("status") == "active"})
+        who = []
+        if roles:
+            who.append("someone who holds the " + roles[0] + " role" if len(roles) == 1 else
+                       "someone who holds one of the roles " + ", ".join(roles))
+        if people:
+            who.append(", ".join(people))
+        return "a policy owner" + (f" ({' or '.join(who)})" if who else "")
+
     def subject_word(self, ref: str | None = None) -> str:
         """The practice's own word for whom its work is about, in lower case, for sentences: the ``label`` of the
         ``[[subjects]]`` that ``ref`` (a record, or its type) is one of, else of its main subject; "person" without
