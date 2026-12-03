@@ -110,7 +110,8 @@ NOVA_DATABASE_NAME=accounting nova --state state-accounting init --pack accounti
 NOVA_DATABASE_NAME=devices nova --state state-devices init --pack medical-device --demo
 
 # an organisation whose work is projects: openteams is the project-management pack with the projects, wiki, document
-# control and relationships modules, three projects (one private) with their sprints, and the projects module's agents
+# control and relationships modules, the wiki-to-epic, wiki research and GitHub modules, three projects (one private) with
+# their sprints, and its agents
 NOVA_DATABASE_NAME=projects nova --state state-projects init --pack openteams --demo
 ```
 
