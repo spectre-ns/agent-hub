@@ -143,7 +143,7 @@ def test_ollama_lists_its_installed_models_and_which_see(monkeypatch):
 
 def test_the_gateway_offers_what_its_servers_serve_and_names_one_that_does_not_answer(monkeypatch):
     """Ollama's models, LiteLLM's only when its proxy is configured, a model off the premises only when the server
-    allows them and the practice's pack lists it (saying for whom, and where it goes), and always ``standin``: what an
+    allows them (saying for whom the practice has listed it, and where it goes), and always ``standin``: what an
     agent's profile form offers. An Ollama cloud model is off the premises, however near its server."""
     class Served:
         def __init__(self, external, names):
@@ -171,14 +171,17 @@ def test_the_gateway_offers_what_its_servers_serve_and_names_one_that_does_not_a
     assert [m["spec"] for m in got["models"]] == ["ollama/gemma4:12b-it-qat", "standin"]
     assert got["unreached"] == {"litellm": "cannot reach it"}
     gw.backends["ollama"].names = ["qwen3:14b"]
-    assert gw.offered() is got  # kept a while: a page is not held up asking
+    assert gw.offered() == got  # kept a while: a page is not held up asking
     monkeypatch.setattr(gw, "OFFERED_FOR", 0)
     gw.allow_external = True
     got = gw.offered()["models"]
-    assert [m["spec"] for m in got] == ["ollama/qwen3:14b", "anthropic/claude-opus-5-5", "standin"]
+    # every model the hosted provider names is offered; the pack lists one of them, for one agent
+    assert [m["spec"] for m in got] == ["ollama/qwen3:14b", "anthropic/claude-opus-5-5", "anthropic/claude-haiku-5-5",
+                                        "standin"]
     assert got[1]["hosted"] == {"provider": "Anthropic", "region": "outside Canada", "agents": ["documents-agent"]}
+    assert got[2]["hosted"]["agents"] == []  # not yet listed for anyone
     Pack.models = {}
-    assert [m["spec"] for m in gw.offered()["models"]] == ["ollama/qwen3:14b", "standin"]  # listed for no one
+    assert [m["hosted"]["agents"] for m in gw.offered()["models"] if m.get("hosted")] == [[], []]
     monkeypatch.delenv("LITELLM_URL", raising=False)
     assert models.LiteLLM().models() == []  # no proxy configured: nothing asked, nothing offered
 

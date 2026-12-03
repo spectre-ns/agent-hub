@@ -14633,8 +14633,8 @@ HOSTED = {"hosted": [{"provider": "Anthropic", "region": "outside Canada", "agen
 
 def test_a_hosted_model_answers_only_for_an_agent_the_pack_lists_is_given_no_file_and_the_track_says_what_went_where(
         hub, monkeypatch):
-    """Rule: a model off the premises answers only for an agent the practice's pack lists it for, on a server that
-    allows such models, and each call is written on the track: the model, who served it, who runs it and where (the
+    """Rule: a hosted model is used only when the server allows it and the practice approved it for that agent, by
+    its pack or by a second policy owner. Here the pack lists it, and each call is written on the track: the model, who served it, who runs it and where (the
     pack's words), the tokens it used. A file stays on the premises: such an agent is given what a step's file is
     (its name, kind and size) and nothing it says, fetches no file, and reads no field filled from one; it answers
     from the values an agent on the premises read. The same agent answered here has the file's words, as before."""
@@ -14716,10 +14716,11 @@ def test_a_hosted_model_answers_only_for_an_agent_the_pack_lists_is_given_no_fil
 
 def test_a_profile_names_a_model_off_the_premises_only_for_an_agent_the_pack_lists_and_a_new_agent_asks_for_it(
         hub, monkeypatch):
-    """Rule: the practice's pack says which models off the premises its agents may use ([[models.hosted]]); a profile
-    naming one the pack does not list for that agent is refused when proposed and when approved, and a new agent
-    does not start on one: it is proposed, for a second person to approve. A runner away from the hub goes by what
-    the hub says of the agent."""
+    """Rule: a hosted model is used only when the server allows it and the practice approved it for that agent, by
+    its pack ([[models.hosted]]) or by a second policy owner (tests/test_model_choices.py). With the server not
+    allowing it (as here), a profile naming one the pack does not list for that agent is refused when proposed and when
+    approved, and a new agent does not start on one: it is proposed, for a second person to approve. A runner away
+    from the hub goes by what the hub says of the agent."""
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
     monkeypatch.setattr(hub.pack, "models", HOSTED)
     with pytest.raises(Invalid, match="off the premises.*does not list it for intake-agent"):
@@ -14748,6 +14749,33 @@ def test_a_profile_names_a_model_off_the_premises_only_for_an_agent_the_pack_lis
     assert away.backend("anthropic/claude-sonnet-5-5", LocalClient(hub, "helper").me())[1] == "claude-sonnet-5-5"
     with pytest.raises(ModelError, match="does not list it for intake-agent"):
         away.backend("anthropic/claude-sonnet-5-5", LocalClient(hub, "intake-agent").me())
+
+
+def test_a_hosted_model_is_used_only_when_the_server_allows_it_and_the_pack_or_a_second_policy_owner_approved_it(
+        hub, monkeypatch):
+    """Rule: a hosted model is used only when the server allows it and the practice approved it for that agent, by
+    its pack or by a second policy owner. A model the pack does not list is refused until a second policy owner
+    approves the agent's profile with it (which lists it, on the track); one the pack lists needs no such listing; the
+    server not allowing it refuses both."""
+    rana, amara, agent = M(hub, "rana"), M(hub, "dr-amara"), "scheduling-agent"
+    spec = "anthropic/claude-sonnet-5-5"
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    gw = hub.models = ModelGateway(hub, allow_external=True)
+    gw.backends["anthropic"] = models.Anthropic(api_key="dummy-key-set-by-the-test")
+    with pytest.raises(ModelError, match="does not list it for scheduling-agent"):
+        gw.backend(spec, M(hub, agent))
+    out = hub.propose_agent_profile(rana, agent, {"model": spec})
+    assert out["status"] == "proposed"
+    with pytest.raises(Denied):
+        hub.approve_agent_profile(rana, agent, out["version"])  # a second policy owner, not whoever asked
+    hub.approve_agent_profile(amara, agent, out["version"])
+    assert gw.backend(spec, M(hub, agent))[1] == "claude-sonnet-5-5"
+    assert hub.db.events.find_one({"action": "agent.hosted_listed"})["data"]["approved_by"] == "dr-amara"
+    with pytest.raises(ModelError, match="does not list it for intake-agent"):
+        gw.backend(spec, M(hub, "intake-agent"))
+    gw.allow_external = False  # the server says no, whoever approved it
+    with pytest.raises(ModelError, match="NOVA_ALLOW_EXTERNAL_MODELS"):
+        gw.backend(spec, M(hub, agent))
 
 
 def test_work_sent_off_the_premises_goes_to_people_when_the_track_cannot_say_so(hub, monkeypatch):

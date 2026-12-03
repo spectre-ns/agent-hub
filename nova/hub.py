@@ -3286,7 +3286,25 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         """``{spec: {provider, region}}``: the models off the premises the practice's pack lets this agent use
         (``[[models.hosted]]``)."""
         from .pack import hosted_for
-        return hosted_for(getattr(self.pack, "models", None) or {}, mid)
+        return hosted_for({"hosted": self.hosted_policy()}, mid)
+
+    def practice_hosted(self) -> list[dict]:
+        """What the practice listed itself, as ``[[models.hosted]]`` entries (``{provider, region, models, agents}``):
+        a model off the premises put on an agent's profile by a second policy owner's approval
+        (:meth:`approve_agent_profile`), beside what the pack lists. Never a key."""
+        return [{"provider": r["provider"], "region": r["region"], "models": [r["spec"]], "agents": [r["agent_id"]]}
+                for r in self.db.hosted_listings.find({}, sort=[("agent_id", ASC), ("spec", ASC)])]
+
+    def hosted_policy(self) -> list[dict]:
+        """Every model off the premises the practice has listed: the pack's (``[[models.hosted]]``) and its own."""
+        return list((getattr(self.pack, "models", None) or {}).get("hosted") or []) + self.practice_hosted()
+
+    def _hostable(self, spec: str) -> dict | None:
+        """``{provider, region}`` for a model off the premises that a second policy owner's approval may list for an
+        agent: the server allows such models and holds its provider's key. None when it cannot be listed that way."""
+        hostable = getattr(self.models, "hostable", None)
+        what = hostable(spec) if hostable else None
+        return None if not what or self.models.not_hosted(spec.partition("/")[0]) else what
 
     def off_premises(self, spec: str) -> bool:
         """Whether a model sends what it is given off the premises (:meth:`ModelGateway.external`; a gateway that
@@ -3387,10 +3405,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if mid is not None:
             listed = self.hosted_models(mid)
             spec = out.get("model")
-            if spec and spec not in listed and self.off_premises(spec):
+            if spec and spec not in listed and self.off_premises(spec) and not self._hostable(spec):
+                hostable = getattr(self.models, "hostable", lambda s: None)(spec)
+                how = (f"; a second policy owner may approve it for the agent once the server allows it. "
+                       f"{self.models.not_hosted(spec.partition('/')[0])}." if hostable
+                       else ": only a reviewed upgrade of the pack adds a model there")
                 raise Invalid(f"{spec} sends practice data off the premises, and the practice's pack does not "
-                              f"list it for {mid or 'this agent'} ([[models.hosted]]): only a reviewed upgrade "
-                              f"of the pack adds a model there")
+                              f"list it for {mid or 'this agent'} ([[models.hosted]]){how}")
         return out
 
     @staticmethod
@@ -3541,6 +3562,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if n != 1:
                 raise Invalid(f"version {row['version']} is no longer proposed")
             self.db.members.set(mid, {"profile": profile})
+            self._list_hosted(actor, mid, profile, row)
             self.track.append(actor, "agent.profile_approved", member_ref(mid),
                               data={"version": row["version"], "source_sha256": digest, "asked_by": row["author"]},
                               signed={"agent": mid, "version": row["version"], "meaning": meaning,
@@ -3549,6 +3571,24 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                               data={"before": target["profile"], "after": profile, "asked_by": row["author"],
                                     "version": row["version"]})
         return self.member(mid)
+
+    def _list_hosted(self, actor: dict, mid: str, profile: dict, row: dict) -> None:
+        """Approving a profile whose model is off the premises and which the pack does not list for the agent lists
+        it for the practice: the approval is the reviewed decision that its work may go there. The track says which
+        agent, which model, who runs it and where, and who asked and approved (never a key)."""
+        spec = profile.get("model") or ""
+        if not spec or spec in self.hosted_models(mid) or not self.off_premises(spec):
+            return
+        what = self._hostable(spec)
+        if what is None:  # cannot happen past _check_profile; refused rather than put in force unlisted
+            raise Invalid(f"{spec} cannot be listed for {mid}")
+        self.db.hosted_listings.insert({"_id": f"{mid}|{spec}", "agent_id": mid, "spec": spec,
+                                        "provider": what["provider"], "region": what["region"],
+                                        "version": row["version"], "author": row["author"],
+                                        "approved_by": actor["id"], "approved_at": utcnow()})
+        self.track.append(actor, "agent.hosted_listed", member_ref(mid),
+                          data={"spec": spec, "provider": what["provider"], "region": what["region"],
+                                "version": row["version"], "asked_by": row["author"], "approved_by": actor["id"]})
 
     def withdraw_agent_profile(self, actor: dict, mid: str, version: int, reason: str = "") -> None:
         """Its author withdraws a proposed profile, or a policy owner declines it."""

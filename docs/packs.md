@@ -110,7 +110,7 @@ Some models send what they are given off the premises:
 An agent uses one only when both of these hold:
 
 1. Nova's server allows it: `NOVA_ALLOW_EXTERNAL_MODELS=1`.
-2. The practice's pack lists it for that agent:
+2. The practice has approved it for that agent, in one of two ways. Its pack lists it:
 
 ```toml
 [[models.hosted]]
@@ -119,6 +119,12 @@ region = "outside Canada"              # where it works on the data, as the page
 models = ["anthropic/claude-opus-5-5"]
 agents = ["tax-agent", "bookkeeping-agent"]
 ```
+
+Or, for Claude only, a second policy owner approves the agent's profile with that model (see
+[customizing.md](customizing.md)): the approval is the practice's decision, and it lists the model for that agent
+beside the pack's, as Anthropic in region `us` (the API does not say where it runs). The track records it
+(`agent.hosted_listed`: the agent, the model, who asked and who approved; never a key). A pack's own listing needs no
+such approval and is never lost.
 
 **A file stays on the premises.** What goes off the premises is a record's values, never a file. An agent answered by
 a model off the premises:
