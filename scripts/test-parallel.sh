@@ -23,7 +23,10 @@ if [ -z "${NOVA_TEST_LOCKED:-}" ]; then
     sleep 3
   done
 fi
-N=${1:-auto}; [ $# -gt 0 ] && shift
+# the first argument is the number of shards only when it is one (or auto): a test file there is pytest's, not
+# taken as a count that runs nothing and exits 0
+N=auto
+case "${1:-}" in auto|[0-9]|[0-9][0-9]) N=$1; shift ;; esac
 if [ "$N" = auto ]; then
   mem=$(awk '/MemAvailable/ {print int($2 / 1024 / 700)}' /proc/meminfo); cpu=$(nproc)
   N=$(( cpu < mem ? cpu : mem )); [ "$N" -gt 24 ] && N=24
