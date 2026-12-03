@@ -71,6 +71,14 @@ def _esc(s: str) -> str:
     return html.escape(s, quote=True)
 
 
+def inline(text: str, limit: int = 300) -> str:
+    """Formatted text as one line of HTML, for a cell of a table or a row of a list: its links, bold, italic and code are
+    shown as such, and nothing else of the page's layout (a record link is shown as its words). Longer than ``limit``
+    characters, it is cut to its plain words instead, so a mark is never cut in half."""
+    one = " ".join(str(text or "").split())
+    return _inline(one, None) if len(one) <= limit else _esc(plain(one, limit))
+
+
 def _inline(s: str, resolve, in_link: bool = False) -> str:
     out, pos = [], 0
     for m in _INLINE.finditer(s):

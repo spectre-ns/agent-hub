@@ -53,6 +53,16 @@ def _page(cfg, repo: str, number, text: str = "Open on GitHub") -> dict | None:
     return {"href": f"{cfg['web']}/{repo}/pull/{n}", "text": text.format(repo=repo, number=n)}
 
 
+def _review_comment(cfg, rec: dict) -> dict | None:
+    """A link to the review's comment on GitHub, when one was posted: built from the configured host, the repository, the
+    number and the comment's id (the digits the record kept), never from the address the record holds as it is."""
+    found = re.search(r"#issuecomment-(\d{1,18})$", str(rec.get("review_url") or ""))
+    page = _page(cfg, rec.get("repo"), rec.get("number"), "The review's comment on GitHub")
+    if not found or not page:
+        return None
+    return {**page, "href": f"{page['href']}#issuecomment-{found.group(1)}"}
+
+
 def slug(text: str) -> str:
     """Lower-case letters and digits, each run of anything else one dash (an accent is dropped from its letter)."""
     plain = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode()
@@ -171,6 +181,8 @@ def pull_request(hub, me, ref: str, rec: dict):
         rows.append({"ref": sref, "text": f"{hub.key_of(sref) or ''} {story.get('title') or ''}".strip(),
                      "tags": [{"text": srt.state_label(st), "tone": (lc.get("tones") or {}).get(str(st))}] if st else []})
     lines = [f"For {len(rows)} stor{'ies' if len(rows) != 1 else 'y'}:" if rows else "Not linked to a story."]
+    comment = _review_comment(cfg, rec)
     return {"title": "On GitHub", "link": _page(cfg, rec.get("repo"), rec.get("number"), "Open {repo}#{number} on GitHub"),
             "tags": tags,
-            "lines": lines, "rows": rows, "note": _connection_note(hub, cfg) or ""}
+            "lines": lines, "rows": rows, "note": _connection_note(hub, cfg) or "",
+            **({"links": [comment]} if comment else {})}

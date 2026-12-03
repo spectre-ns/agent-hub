@@ -47,7 +47,8 @@ context = ["provider:github-pr"]
 due = "1h"
 people_role = "project-lead"
 instructions = """Read the change and give a verdict and your findings. The findings are posted on the pull request as a
-comment, signed as the review agent's, with nobody reading them first: keep to what you found in the change."""
+comment. From the review agent, it is signed as the review agent's, with nobody reading it first: keep to what you found
+in the change. From a person who took the review over, it is posted under that person's name, as their own comment."""
 
 [[edge]]
 id = "reviewed"
@@ -106,8 +107,9 @@ kind = "task"
 role = "project-lead"
 persons_only = true
 context = ["review"]
-instructions = """The review agent's comment could not be posted. This page's History says why. Its findings are below. Read
-them: if they are worth sending, send them to GitHub (as your own comment, under your name); otherwise drop them."""
+instructions = """The review's comment could not be posted. This page's History says why. Its findings are below, whether the
+review agent wrote them or the person who took the review over. Read them: if they are worth sending, send them to GitHub (as
+your own comment, under your name); otherwise drop them."""
 [[state.work.fields]]
 name = "note"
 label = "What you did"

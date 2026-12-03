@@ -244,7 +244,8 @@ show = false
 
 # the review agent: whether it is to review this pull request now (the sync works it out, in one place: lib/review.py), why
 # not in words when a review was asked for and it is not, the version it last reviewed, how many times it has, and where its
-# comment is. NEVER what it found: its words are in the review run's History and on GitHub, and in no record.
+# comment is. NEVER what it found: its words are in the review run's History and on GitHub, and in no record (but for the
+# demo's stand-in: nothing reaches GitHub there, so the comment is kept in Comments from Nova, marked as not sent).
 [[field]]
 name = "review_wanted"
 label = "Waiting for the review agent"
@@ -276,10 +277,11 @@ show = "record.reviews != null and record.reviews > 0"
 
 [[field]]
 name = "review_url"
-label = "The review agent's comment"
+label = "The review's comment on GitHub"
 by = "workflow"
 max_length = 300
-show = "record.review_url != null and record.review_url != ''"
+show = false
+help = "where the posted review's comment is on GitHub, built from the configured address, the repository and the comment's number; the pull request's On GitHub panel links to it"
 
 [[field]]
 name = "seen_at"

@@ -4,7 +4,8 @@ demo's stand-in and a test all go through), and ``sync`` is the clock's poll of 
 ``sync(hub, now)`` runs from the core's clock (``TICKS["github.sync"]``, every 30 seconds, outside any transaction) and
 is self-throttled to ``poll_seconds``. For each repository it does every read from GitHub first (the changed pull
 requests, their reviews and checks, and the checks of open ones again, since a check finishing does not move
-``updated_at``), then writes through ``apply_pulls``, then starts ``github-follow`` on each pull request that changed. A
+``updated_at``), then writes through ``apply_pulls``, then starts ``github-follow`` on each pull request that is new or whose
+state, review, checks, stories, head or people changed (``FOLLOWED``): a poll that finds nothing of that starts nothing. A
 repository that is slow or refused does not stop the others; a rate limit sets ``backoff_until`` and nothing is said
 while it lasts; the rest is raised once at the end, so the core logs it as ``tick.failed``.
 
@@ -199,12 +200,20 @@ def _review(cfg: dict, repo_cfg: dict, p: dict, rec: dict | None, new: dict, ask
     return out, bool(ok and not (rec or {}).get("review_wanted"))
 
 
-def apply_pulls(hub, repo_cfg: dict, payloads: list[dict], actor: dict, *, now=None) -> list[str]:
+# What ``github-follow`` reads of a pull request: a change to any other field (when it was last seen, whether the review agent
+# is to review it, its size, its title's wording) moves no story, so it starts no follow-up.
+FOLLOWED = frozenset({"state", "review", "checks", "stories", "head_sha", "reviewer", "author", "merged_on", "held_back",
+                      "held_why", "hand_linked"})
+
+
+def apply_pulls(hub, repo_cfg: dict, payloads: list[dict], actor: dict, *, now=None, moved: list | None = None) -> list[str]:
     """Turn GitHub's pull requests of one repository into PullRequest records, and return the references of those that
     changed or are new (``"PullRequest/<id>"``). A payload is a pull request as GitHub lists it with its ``reviews``,
     ``check_runs`` and ``combined_status`` attached; one marked ``checks_only`` only brings its checks (for a pull request
     already known). A pull request that is the same as its record writes nothing. Stories a pull request no longer names
-    have their GitHub state worked out again. ``repo_cfg``: ``{"name": "owner/name", "project": "WEB"}``."""
+    have their GitHub state worked out again. ``repo_cfg``: ``{"name": "owner/name", "project": "WEB"}``. ``moved``: when
+    a list is given, the references of the pull requests whose change is one ``github-follow`` reads (new ones, and those
+    whose ``FOLLOWED`` fields changed) are added to it: only those are followed."""
     lb = lib   # noqa: F821
     from nova import schema
     cfg = lb.config.settings(hub)
@@ -252,6 +261,8 @@ def apply_pulls(hub, repo_cfg: dict, payloads: list[dict], actor: dict, *, now=N
                                                             and k != "review_wanted"} | {"seen_at": stamp})
             ref = f"PullRequest/{made['id']}"
             changed.append(ref)
+            if moved is not None:
+                moved.append(ref)
             if new.get("review_wanted"):   # a second write, so the review's own start (an update) sees the new record
                 asked += 1
                 starts.append(stamp)
@@ -267,6 +278,8 @@ def apply_pulls(hub, repo_cfg: dict, payloads: list[dict], actor: dict, *, now=N
             dropped |= {r for r in (schema.ref_of(x) for x in rec.get("stories") or []) if r} - set(new["stories"])
         hub.update_record(actor, ref, {**rec, **diff, "seen_at": stamp})
         changed.append(ref)
+        if moved is not None and FOLLOWED & set(diff):
+            moved.append(ref)
     if starts != (rs.get("review_starts") or []):   # what the hourly cap counts: kept with the repository's own state
         state = load_state(hub)
         repo_state(state, repo_cfg["name"])["review_starts"] = starts
@@ -415,8 +428,9 @@ def sync(hub, now=None) -> dict:
         for held in state.get("stand_in") or []:
             row = lb.config.repo_of(cfg, held.get("repo"))
             if row:
-                refs = apply_pulls(hub, row, held.get("pulls") or [], ACTOR, now=t)
-                _follow(hub, row["name"], refs, errors)
+                moved = []
+                refs = apply_pulls(hub, row, held.get("pulls") or [], ACTOR, now=t, moved=moved)
+                _follow(hub, row["name"], moved, errors)
                 changed += refs
         if errors:
             raise RuntimeError("; ".join(dict.fromkeys(errors)))
@@ -430,13 +444,14 @@ def sync(hub, now=None) -> dict:
             continue   # GitHub asked Nova to wait: nothing is asked and nothing is logged
         try:
             payloads, keep, again = _read_repo(hub, cfg, row, rs, t, deadline)
-            refs = apply_pulls(hub, row, payloads, ACTOR, now=t)
+            moved = []
+            refs = apply_pulls(hub, row, payloads, ACTOR, now=t, moved=moved)
             state = load_state(hub)   # apply_pulls keeps the repository's review count in it: this poll's changes go on that
             rs = repo_state(state, row["name"])
             rs.update(keep, backoff_until=None)
             # the pull requests that changed are kept to be followed BEFORE they are, so one whose follow cannot start
             # now is started again at a later poll (the poll that wrote it will not see it changed again)
-            rs["pending_follow"] = _pending(rs, [r for r in refs if (hub.records.read(*r.split("/", 1)) or {}).get("number")
+            rs["pending_follow"] = _pending(rs, [r for r in moved if (hub.records.read(*r.split("/", 1)) or {}).get("number")
                                                  not in again])
             save_state(hub, state)
             _retry_follows(hub, [row["name"]], errors)

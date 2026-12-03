@@ -6,6 +6,9 @@ change (``provide_pull``: the title, a cut of the description, the changed files
 as words from outside, and nothing of Nova's own records) and answers with a verdict and findings. The findings are never
 written into a record: they go from the workflow's one unread edge to GitHub as a comment (``act_post_review``, its own
 token, to the comments address only), signed as the agent's and not a person's, and stay in the run's History and on GitHub.
+The one exception is the demo's stand-in, where nothing reaches GitHub: there the comment is kept on the pull request as it
+would have been posted, marked not sent (``_log``: only while ``stand_in`` is true). A review a person wrote after the agent
+passed it up is theirs: posted as their own comment, under their name, never under the agent's signature.
 
 Everything here assumes the pull request's words were written by a stranger, and that the agent's may be bent by them: the
 text is checked on the way in (``guard``, as the step's answer) and again by the one action that sends it (``clean``)."""
@@ -315,19 +318,64 @@ def _why(exc, cfg: dict, where: str) -> str:
     return f"GitHub could not be reached for {where}: {str(exc)[:200]}"
 
 
-def _log(engine, run, ref: str, rec: dict, ok: bool, note: str) -> None:
-    """A line on the pull request's ``comments_sent`` that a review comment was made (never its text). A failure to write it
-    never undoes the comment."""
+def _log(engine, run, ref: str, rec: dict, ok: bool, note: str, *, by: str | None = None, kept: str | None = None) -> None:
+    """A line on the pull request's ``comments_sent`` that a review comment was made. ``by``: the review agent that wrote it.
+    ``kept``: the comment exactly as it would have been posted, kept ONLY under the stand-in (a demo, where nothing reaches
+    GitHub, so there is nowhere else a person could read it); with real GitHub no text is kept, whatever is passed (the words
+    are on GitHub, and in no record of Nova's). A failure to write the line never undoes the comment."""
     hub = engine.hub
     try:
+        stand_in = bool(_lb().config.settings(hub)["stand_in"])
         now = hub.engine.instant().replace(microsecond=0).isoformat().replace("+00:00", "Z")
-        row = {"at": now, "by": None, "text": "(not kept: it is on GitHub)" if ok else "(not kept)", "sent": bool(ok),
-               "note": f"Review agent: {note}"[:300]}
+        text = kept[:_lb().client.COMMENT_CAP] if (stand_in and isinstance(kept, str) and kept) else (
+            "(not kept: it is on GitHub)" if ok else "(not kept)")
+        row = {"at": now, "by": by or None, "text": text, "sent": bool(ok), "note": f"Review agent: {note}"[:300]}
         fresh = hub.records.read(*ref.split("/", 1)) or rec
         hub.update_record(engine.automation_actor(run), ref, {**fresh, "comments_sent": [*(fresh.get("comments_sent") or []), row]},
                           run_id=run["id"])
     except Exception:  # noqa: BLE001 - the log is a convenience: the comment stands
         pass
+
+
+def _comment_url(cfg: dict, rec: dict, cid: int) -> str:
+    """The address of a posted comment, built from the configured host, the repository and the number, and the id GitHub gave
+    (an integer): never an address GitHub's answer carried."""
+    return f"{cfg['web']}/{rec['repo']}/pull/{int(rec['number'])}" + (f"#issuecomment-{cid}" if cid else "")
+
+
+def _by_a_person(hub, run: dict) -> dict | None:
+    """The person who answered the review step when it was passed up to one (``ctx.review``), as an active member; None when
+    the review agent answered it. A person's words are never posted as the agent's, nor the agent's as a person's."""
+    who = str(((run.get("ctx") or {}).get("review") or {}).get("by") or "")
+    member = hub.db.members.get(who) if who else None
+    if member and member.get("kind") == "person" and member.get("status") == "active":
+        return {**member, "id": who}
+    return None
+
+
+def _post_by_a_person(engine, run, rec: dict, ref: str, person: dict, text: str, verdict: str, cfg: dict, actor) -> dict:
+    """The review a person wrote after it was passed up to them, posted as THEIR comment, the way a person's comment is
+    (``send.send_comment``: the write token, signed with their name, kept on the pull request's page), never under the review
+    agent's signature. Checked against the head the agent read, as the agent's is. Under the stand-in it is kept as not sent.
+    A refusal RAISES, so the edge's ``on_fail`` sends it to a person."""
+    hub, lb = engine.hub, _lb()
+    if cfg["stand_in"]:
+        head = str(rec.get("head_sha") or "")
+    else:
+        read = read_head(hub, run)   # the head the agent was shown, when it looked before passing the review up
+        detail = lb.client.read_pull(hub, rec["repo"], int(rec["number"]), actor=actor)
+        live = str(detail.get("head_sha") or "")
+        head = read or live
+        stale = {"posted": False, "stale": True, "url": "", "id": 0, "head_sha": head, "stand_in": False}
+        if detail.get("state") != "open" or (read and live != read) or not lb.config.SHA.fullmatch(head) \
+                or head == str(rec.get("reviewed_sha") or ""):
+            return stale
+    res = lb.send.send_comment(hub, ref, f"Review ({VERDICTS[verdict]}):\n\n{text}", signed=True, actor=person, run=run)
+    if res["real"] and not res["sent"]:
+        raise RuntimeError(res["why"])
+    cid = res.get("id") or 0
+    url = "" if not res["real"] else _comment_url(cfg, rec, cid)
+    return {"posted": True, "stale": False, "url": url, "id": cid, "head_sha": head, "stand_in": not res["real"]}
 
 
 def act_post_review(engine, run, step, params, actor) -> dict:
@@ -358,13 +406,19 @@ def act_post_review(engine, run, step, params, actor) -> dict:
     member = hub.db.members.get(who) if who else None
     if not member or member.get("status") != "active":
         raise ValueError("the member who did the review is not active any more, so nothing is posted in their name")
+    person = _by_a_person(hub, run)
+    if person is not None:   # passed up and answered by a person: their words, their name, never the agent's signature
+        return _post_by_a_person(engine, run, rec, ref, person, text, verdict, cfg, actor)
     where = f"{rec['repo']}#{int(rec['number'])}"
     if cfg["stand_in"]:
         head = str(rec.get("head_sha") or "")
         problems = clean(text, facts(cfg, rec))
         if problems:
             raise ValueError("the findings do not pass the check before they are sent: " + "; ".join(problems))
-        _log(engine, run, ref, rec, False, f"Demo: the review ({VERDICTS[verdict]}) was kept in Nova and not posted")
+        # nothing leaves Nova, so the comment is kept on the page exactly as it would have been posted (``_log`` keeps it only
+        # while ``stand_in`` is true)
+        _log(engine, run, ref, rec, False, lb.send.NOT_SENT_DEMO, by=who,
+             kept=f"{SIGN} Verdict: {VERDICTS[verdict]}.\n\n{quoted(text)}")
         return {"posted": True, "stale": False, "url": "", "id": 0, "head_sha": head, "stand_in": True}
     head = read_head(hub, run)
     if not head or head == str(rec.get("reviewed_sha") or ""):
@@ -388,14 +442,15 @@ def act_post_review(engine, run, step, params, actor) -> dict:
     except (o.Unset, o.Blocked, o.Refused, o.RateLimited, o.Failed) as exc:
         raise RuntimeError(_why(exc, cfg, where)) from None
     cid = answer.get("id") if isinstance(answer.get("id"), int) and not isinstance(answer.get("id"), bool) else 0
-    url = f"{cfg['web']}/{rec['repo']}/pull/{int(rec['number'])}" + (f"#issuecomment-{cid}" if cid else "")
-    _log(engine, run, ref, rec, True, f"the review ({VERDICTS[verdict]}) was posted on GitHub")
+    url = _comment_url(cfg, rec, cid)
+    _log(engine, run, ref, rec, True, f"the review ({VERDICTS[verdict]}) was posted on GitHub", by=who)
     return {"posted": True, "stale": False, "url": url, "id": cid, "head_sha": head, "stand_in": False}
 
 
 def act_recorded(engine, run, step, params, actor) -> dict:
     """``github.review-recorded``: what the review leaves on the pull request, from the post's own output only (``posted``,
-    ``stale``, ``url``, ``id``, ``head_sha``): when it was posted, the head it reviewed, the count and the comment's address,
+    ``stale``, ``id``, ``head_sha``, ``stand_in``): when it was posted, the head it reviewed, the count and the comment's address
+    (built here from the id; the ``url`` the post returned is not used),
     and the review no longer wanted for that head. A stale one only clears ``review_wanted``: the next poll asks again if
     the change still needs a review. Never the findings."""
     hub = engine.hub
@@ -411,9 +466,10 @@ def act_recorded(engine, run, step, params, actor) -> dict:
     if posted and not stale:
         change.update(reviewed_sha=sha if _lb().config.SHA.fullmatch(sha) else rec.get("head_sha"),
                       reviews=int(rec.get("reviews") or 0) + 1)
-        url = str(params.get("url") or "")
-        if url.startswith(_lb().config.settings(hub)["web"] + "/"):   # an address built here, never one GitHub sent
-            change["review_url"] = url
+        if not demo:   # the address is built here, from the configured host, the repository and the comment's id: never an address GitHub sent
+            raw = params.get("id")
+            cid = raw if isinstance(raw, int) and not isinstance(raw, bool) else int(raw) if str(raw or "").isdigit() else 0
+            change["review_url"] = _comment_url(_lb().config.settings(hub), rec, cid)
     hub.update_record(actor, ref, {**rec, **change}, run_id=run["id"])
     hub.db.del_setting(_read_key(run))
     if posted and not stale:
@@ -448,10 +504,13 @@ def act_send_findings(engine, run, step, params, actor) -> dict:
     text, verdict = params.get("text"), str(params.get("verdict") or "")
     if not isinstance(text, str) or verdict not in VERDICTS:
         raise ValueError("github.send-findings: text is the findings, and verdict is one of " + ", ".join(VERDICTS))
-    problems = clean(text, facts(lb.config.settings(hub), rec))   # as it was checked when handed in; the person has read it
-    if problems:
-        raise ValueError("the findings do not pass the check before they are sent: " + "; ".join(problems))
-    words = f"Findings of Nova's review agent ({VERDICTS[verdict]}), sent on by a person:\n\n{quoted(text)}"
+    if _by_a_person(hub, run) is not None:   # a person's own review, that could not be posted: theirs, never "the agent's"
+        words = f"Review ({VERDICTS[verdict]}):\n\n{text}"
+    else:
+        problems = clean(text, facts(lb.config.settings(hub), rec))   # as it was checked when handed in; the person has read it
+        if problems:
+            raise ValueError("the findings do not pass the check before they are sent: " + "; ".join(problems))
+        words = f"Findings of Nova's review agent ({VERDICTS[verdict]}), sent on by a person:\n\n{quoted(text)}"
     res = lb.send.send_comment(hub, ref, words, signed=True, actor=person, run=run)
     if not res["sent"] and res["real"]:
         engine.alert(run, step, f"The findings were not sent to GitHub: {res['why']} The words are kept on the pull "

@@ -615,9 +615,12 @@ def test_the_review_agents_run_on_the_pull_request_with_a_review_asked_for_ends_
     assert team.engine.run(run["id"])["status"] != "running"
     got = team.records.read("PullRequest", pr["id"])
     assert got["reviews"] == 1 and not got.get("review_wanted")           # posted once, under the stand-in
-    # nothing left Nova, and what the agent found is written into no record
-    everything = json.dumps([r["data"] for r in team.db.records.find({})], default=str)
-    assert "Demo review" not in everything
+    # nothing left Nova, and what the agent found is written into no record but the demo's: the comment kept on the pull
+    # request, as it would have been posted, marked not sent
+    kept = [r for r in team.db.records.find({}) if "Demo review" in json.dumps(r["data"], default=str)]
+    assert [r["id"] for r in kept] == [pr["id"]]
+    row = [c for c in got["comments_sent"] if "Demo review" in c["text"]][0]
+    assert row["sent"] is False and row["note"] == "Review agent: Not sent: GitHub is not connected here."
     assert team.track.verify()["ok"]
     # the agent that did it holds no write and no direct writes
     reviewer = team.member(REVIEWER)
