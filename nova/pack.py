@@ -234,6 +234,9 @@ class Pack:
         for r in getattr(wf, "cancel_by", None) or []:
             if r not in roles:
                 problems.append(f"cancel_by: there is no role {r!r} (roles: {', '.join(sorted(roles))})")
+        if getattr(wf, "start_guard", None) and wf.start_guard not in self.guards:
+            problems.append(f"trigger.start_guard: there is no guard {wf.start_guard!r} (a pack.py's GUARDS names "
+                            f"it)")
         for s in getattr(wf, "on_cancel", None) or []:
             if s.action and s.action not in CORE_ACTIONS and s.action not in self.actions:
                 known = sorted(set(CORE_ACTIONS) | set(self.actions))

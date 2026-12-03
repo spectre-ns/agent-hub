@@ -623,7 +623,8 @@ with a button per edge (unsigned).
   plain skill task for a role a web agent holds may say it. It is read in a first stage of at most 8 calls and 24000 characters,
   of addresses the step has already seen, before the agent answers. See "An agent that reads outside words" below.
 - `people_role`: when an agent's work here goes back to people (its sponsor rejected it, or the agent gave it up),
-  it goes to this role.
+  it goes to this role. A step that reads the web (`internet`) goes to it (when a person holds it), for people only, while the server's internet
+  access is off, and work already waiting for the agent's role then may be taken by this role's holders.
 - `assign_to = "{{run.record.generalPractitioner}}"`: offered first to that member (still only if eligibility
   allows). It may name an agent: the work goes to it when it holds the step's role and could take the work (its
   risk, its skill, an active sponsor), and the agent's runner finds it in its inbox. An agent that could not, or any
@@ -942,6 +943,14 @@ held, taken over, passed on, answered or decided, an agent's included (the track
 `run.stopped` goes on the track with the reason "withdrawn: the record no longer meets its start condition", which the
 record's History shows. A run someone has begun is left alone, and one whose record still meets the condition is not
 touched. Needs `where` and a `record`.
+
+A workflow may refuse a start in its own words: `trigger.start_guard = "<guard>"` names a guard in a pack.py's `GUARDS`
+(the practice's or a module's), a function `(values, ctx)` (and `hub`, if it takes it) that returns a list of
+problems. It is given the start form's values and `ctx` with `run` (`record`, `subject`, `started_by`, `workflow`),
+`input` and `by`. When it returns problems, the start is refused with them and nothing is made: no run, nothing on the
+track; a person who pressed Start on a record's page sees the words on the start form. A guard whose code is not loaded
+refuses every start, and a workflow naming a guard no part of the practice declares is refused when it is proposed or
+installed (core contract 1.7).
 
 A late run is flagged once, `run.deadline_missed` on the track, and keeps `deadline_at` and `deadline_missed_at` (a
 run that finishes late before the tick sees it is marked too). Schedules: `hourly`, `every 15m` to `every 24h`

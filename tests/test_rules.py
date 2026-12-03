@@ -342,6 +342,45 @@ def test_a_workflow_that_ends_when_not_withdraws_an_unbegun_run_once_its_record_
         assert any(p.startswith("trigger.ends_when_not:") for p in e.value.problems)
 
 
+def test_a_start_guard_refuses_a_start_in_its_own_words_before_anything_is_written(hub, monkeypatch):
+    """``trigger.start_guard`` names a guard of a pack.py's ``GUARDS``: ``Engine.start`` gives it the start's inputs
+    and the run to be (record, starter) and a start it gives problems for is refused with its words, with nothing
+    written (no run, nothing on the track); a workflow that names a guard no part declares is refused when proposed;
+    a guard that is not loaded refuses every start."""
+    jo, rana = M(hub, "jo"), M(hub, "rana")
+    pat = next(f"Patient/{p['id']}" for p in hub.records.search("Patient", limit=None))
+    src = ('id = "greet-guarded"\ntitle = "Greet"\nrecord = "Patient"\n[trigger]\nstarters = ["front-desk"]\n'
+           'start_guard = "greet.open"\n[[input]]\nname = "note"\ntype = "string"\n'
+           '[start]\nto = "greeting"\n[[state]]\nid = "done"\n[[edge]]\nid = "greeted"\nfrom = "greeting"\nto = "done"\n'
+           '[[state]]\nid = "greeting"\n[[state.work]]\nid = "greet"\ntitle = "Greet"\nkind = "task"\nrole = "front-desk"\n'
+           '[[state.work.fields]]\nname = "met"\ntype = "boolean"\n')
+    with pytest.raises(Invalid) as bad:
+        hub.propose_workflow(jo, src, "greetings")
+    assert any(p.startswith("trigger.start_guard: there is no guard 'greet.open'") for p in bad.value.problems)
+    with pytest.raises(Invalid) as bad:
+        hub.propose_workflow(jo, src.replace('"greet.open"', "3"), "greetings")
+    assert any(p.startswith("trigger.start_guard:") for p in bad.value.problems)
+    seen = []
+
+    def desk_open(values, ctx, hub=None):
+        seen.append((values.get("note"), ctx["run"]["record"], ctx["run"]["started_by"], hub is not None))
+        return ["The desk is closed today. Start it again tomorrow."] if values.get("note") == "closed" else []
+    monkeypatch.setitem(hub.pack.guards, "greet.open", desk_open)
+    hub.approve_workflow(rana, "greet-guarded", hub.propose_workflow(jo, src, "greetings")["version"])
+    runs = lambda: [r for r in hub.engine.runs(record=pat) if r["workflow_id"] == "greet-guarded"]  # noqa: E731
+    events = hub.db.events.count()
+    with pytest.raises(Invalid) as no:
+        hub.engine.start(jo, "greet-guarded", record=pat, inputs={"note": "closed"})
+    assert str(no.value) == "The desk is closed today. Start it again tomorrow."
+    assert runs() == [] and hub.db.events.count() == events  # nothing written
+    assert hub.engine.start(jo, "greet-guarded", record=pat, inputs={"note": "hello"})["status"] == "running"
+    assert seen[-1] == ("hello", pat, "jo", True)
+    monkeypatch.delitem(hub.pack.guards, "greet.open")  # its code not loaded: no start gets past it
+    with pytest.raises(Invalid, match="^Greet cannot be started now: the code that checks a start is not running"):
+        hub.engine.start(jo, "greet-guarded", record=pat, inputs={"note": "hello"})
+    assert len(runs()) == 1
+
+
 def test_agent_impact_is_shown_to_the_approver(hub):
     src = hub.workflow("prescription-renewal")[1]["source"]
     src = src.replace('signer = "person"', 'signer = "any"\nagent_criteria = "prepare.due_for_visit == false"\n'
@@ -17105,16 +17144,26 @@ def test_a_wiki_page_is_written_only_when_the_person_who_asked_keeps_the_agent_s
 
 def test_a_page_kept_from_an_agent_s_research_is_marked_and_a_person_s_own_draft_is_not(research_firm, internet):
     """The kept page carries ``meta.kept`` with ``outside`` true, through a person's edit; and with the server's internet
-    access off the research's first step says so in words (tests/test_wiki_research.py)."""
+    access off asking for research is refused in words (tests/test_wiki_research.py)."""
     import test_wiki_research as t
     t.test_a_kept_research_page_is_marked_as_an_agent_s_words_read_outside_and_a_person_s_own_draft_is_not(research_firm, internet)
 
 
 def test_with_internet_off_on_the_server_the_research_says_so_in_words_and_asks_nothing_of_the_web(research_firm, internet,
                                                                                                     monkeypatch):
+    """Asking is refused by the workflow's start guard, in words, and no run is made (tests/test_wiki_research.py)."""
     import test_wiki_research as t
-    t.test_with_internet_off_on_the_server_the_run_says_so_at_its_first_step_and_asks_nothing_of_the_web(
-        research_firm, internet, monkeypatch)
+    t.test_with_internet_off_on_the_server_asking_is_refused_in_words_and_no_run_is_made(research_firm, internet,
+                                                                                         monkeypatch)
+
+
+def test_with_internet_off_a_web_step_is_people_s_work_in_its_people_role(research_firm, internet, monkeypatch):
+    """A step that reads the web, while the server's internet access is off, is routed to its ``people_role`` for people
+    only (``Engine._route``); one routed to the agent's role before access was turned off may be taken by the
+    people_role's holders, and is listed to them (``Engine._refusals``, ``Engine.inbox``) (tests/test_wiki_research.py)."""
+    import test_wiki_research as t
+    t.test_with_internet_off_the_web_step_is_routed_to_its_people_role_for_people_only(research_firm, internet,
+                                                                                       monkeypatch)
 
 
 def test_keeping_a_draft_is_refused_when_the_person_answers_once_the_page_has_text(research_firm, internet):

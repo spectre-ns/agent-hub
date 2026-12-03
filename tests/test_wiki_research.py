@@ -152,7 +152,7 @@ def test_the_module_loads_with_workflow_ids_that_start_with_its_own_and_the_work
     from nova import pack as packmod
     m = packmod.load_module("wiki-research")
     assert set(m.workflow_sources) == {WORKFLOW} and set(m.skills) == {"wiki-research"}
-    assert set(m.actions) == {"wiki-research.file", "wiki-research.question"} and set(m.guards) == {"wiki-research"}
+    assert set(m.actions) == {"wiki-research.file", "wiki-research.question"} and set(m.guards) == {"wiki-research", "wiki-research.start"}
     assert set(m.standins) == {"wiki-research", "research:wiki-research"}
     wf = workflows.parse(FLOW.read_text())
     assert wf.id == WORKFLOW
@@ -222,7 +222,7 @@ def test_the_module_installs_with_the_wiki_and_its_workflow_passes_the_core_s_ch
 
 def test_its_role_is_given_no_data_class_and_it_says_what_installing_it_allows():
     doc = tomllib.loads((MODULE / "module.toml").read_text())
-    assert doc["module"]["requires"] == ["wiki"] and doc["module"]["requires_core"] == "1.6"
+    assert doc["module"]["requires"] == ["wiki"] and doc["module"]["requires_core"] == "1.7"
     assert [r["id"] for r in doc["roles"]] == ["wiki-researcher"]
     assert doc["grants"]["wiki-researcher"] == {"read": []}  # no data class, no write
     words = (MODULE / "module.toml").read_text().lower()
@@ -557,20 +557,39 @@ def module_guards():
 
 
 # --------------------------------------------------------------------------------------------- no internet, no work
-def test_with_internet_off_on_the_server_the_run_says_so_at_its_first_step_and_asks_nothing_of_the_web(firm, internet,
-                                                                                                    monkeypatch):
-    """The core has no way yet for a module to refuse a start with its own words (a start guard would): until it has,
-    the first step fails, in words the run shows, and the agent is never given the work."""
+def test_with_internet_off_on_the_server_asking_is_refused_in_words_and_no_run_is_made(firm, internet, monkeypatch):
+    """The workflow's start guard (``trigger.start_guard``): with the server's internet access off the person who asks
+    is told why, in words, and nothing is started: no run, nothing on the page's History, nothing asked of the web."""
     monkeypatch.delenv(web_access.ENV)
     ref = a_page(firm)
-    run = firm.engine.run(ask(firm, "kim", ref)["id"])
-    assert run["steps"]["ask"]["state"] == "failed"
-    assert run["steps"]["ask"]["error"] == ("Internet access is off on this server, so an agent cannot research this page. "
-                                            "An owner turns it on (`NOVA_ALLOW_INTERNET`).")
-    assert run["steps"]["draft"]["state"] == "pending"  # the agent's step was never offered to anyone
+    events = firm.db.events.count()
+    with pytest.raises(Invalid) as e:
+        ask(firm, "kim", ref)
+    assert str(e.value) == ("Internet access is off on this server, so an agent cannot research this page. "
+                            "An owner turns it on (`NOVA_ALLOW_INTERNET`).")
+    assert [r for r in firm.engine.runs(record=ref) if r["workflow_id"] == WORKFLOW] == []
+    assert firm.db.events.count() == events  # nothing written
     run_all_local(firm, log=quiet)
     assert internet == []  # nothing was asked of the web
     assert not (page_of(firm, ref).get("body") or "")
+    monkeypatch.setenv(web_access.ENV, "1")  # turned on: asking starts the research
+    assert ask(firm, "kim", ref)["status"] == "running"
+
+
+def test_with_internet_off_the_record_page_s_start_shows_the_refusal(firm, internet, monkeypatch):
+    """Clicking "Research this page" on the page and pressing Start: the start form comes back with the guard's words."""
+    from nova.web.server import App
+    from test_source_agents import _get, _post
+    monkeypatch.delenv(web_access.ENV)
+    ref = a_page(firm)
+    app = App(firm, dev=False)
+    assert f"/start/{WORKFLOW}?record=" in _get(app, f"/records/{ref}", "kim", firm)[1]
+    assert _get(app, f"/start/{WORKFLOW}?record={ref}", "kim", firm)[0] == 200
+    st, _, body = _post(app, "/start", "kim", firm, {"_workflow": WORKFLOW, "_record": ref, "_fixed": "1",
+                                                     "question": QUESTION})
+    assert st == 422
+    assert "Internet access is off on this server, so an agent cannot research this page." in body
+    assert [r for r in firm.engine.runs(record=ref) if r["workflow_id"] == WORKFLOW] == []
 
 
 def test_access_turned_off_after_the_research_started_leaves_the_step_waiting(firm, internet, monkeypatch):
@@ -586,10 +605,6 @@ def test_access_turned_off_after_the_research_started_leaves_the_step_waiting(fi
     assert item["status"] in ("open", "claimed") and not item.get("claimed_by")
 
 
-@pytest.mark.xfail(strict=True, reason="core: with access turned off after the start, the step stays with the "
-                   "wiki researcher role (the agent is barred from taking it and nothing hands it to the step's "
-                   "people_role), so a wiki editor is refused by Engine._refusals ('it needs the wiki researcher "
-                   "role'): Engine._route should send it to people_role when no agent could take it")
 def test_a_person_may_take_the_step_over_and_the_draft_is_theirs_to_decide_on(firm, internet, monkeypatch):
     ref = a_page(firm)
     run = ask(firm, "kim", ref)
@@ -597,6 +612,12 @@ def test_a_person_may_take_the_step_over_and_the_draft_is_theirs_to_decide_on(fi
     run_all_local(firm, log=quiet)
     item = firm.engine.item(item_for(firm, run, "draft"))
     assert item["role"] in ("wiki-researcher", "wiki-editor")  # given back to people: the people_role
+    # routed to the agent's role while access was on: a wiki editor now finds it in their work and may take it; a
+    # person who holds no wiki role does not
+    assert item["id"] in [i["id"] for i in firm.engine.inbox(firm.member("kim"))]
+    assert item["id"] not in [i["id"] for i in firm.engine.inbox(firm.member("pat"), include_ineligible=True)]
+    assert firm.engine.eligibility(firm.member("pat"), item)[0] is False
+    assert firm.engine.eligibility(firm.member(AGENT), item)[0] is False  # the agent still may not
     firm.engine.complete(firm.member("kim"), item["id"],
                          {"title": "Hand washing", "sources": [GUIDE], "gaps": "", "body": f"Wet, lather, rinse ({GUIDE})."})
     run = firm.engine.run(run["id"])
@@ -605,6 +626,24 @@ def test_a_person_may_take_the_step_over_and_the_draft_is_theirs_to_decide_on(fi
     page = page_of(firm, ref)
     assert GUIDE in page["body"] and page["status"] == "draft"
     assert "Kim" in page["body"].split("\n\n", 1)[0] and keep.CHECK_WORDS not in page["body"]  # no web mark: no warning
+
+
+def test_with_internet_off_the_web_step_is_routed_to_its_people_role_for_people_only(firm, internet, monkeypatch):
+    """``Engine._route``: a step that reads the web, routed while the server's internet access is off, goes to its
+    ``people_role`` (a wiki editor), for people only, since no agent could take it. (The research's start guard refuses
+    the start then; a start let through, as a workflow with no such guard is, shows the routing.)"""
+    monkeypatch.delenv(web_access.ENV)
+    monkeypatch.setitem(firm.pack.guards, "wiki-research.start", lambda values, ctx: [])
+    ref = a_page(firm)
+    run = ask(firm, "kim", ref)
+    item = firm.engine.item(item_for(firm, run, "draft"))
+    assert item["role"] == "wiki-editor" and item["persons_only"] == 1
+    run_all_local(firm, log=quiet)
+    assert internet == [] and firm.engine.item(item["id"])["status"] == "open"  # no agent took it
+    assert item["id"] in [i["id"] for i in firm.engine.inbox(firm.member("kim"))]
+    firm.engine.complete(firm.member("lee"), item["id"],
+                         {"title": "Hand washing", "sources": [GUIDE], "gaps": "", "body": f"Wet, lather, rinse ({GUIDE})."})
+    assert firm.engine.run(run["id"])["ctx"]["draft"]["by"] == "lee"
 
 
 def test_a_kept_research_page_is_marked_as_an_agent_s_words_read_outside_and_a_person_s_own_draft_is_not(firm, internet):
