@@ -1035,9 +1035,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return "".join(parts)
 
     def _read_off_premises(self) -> list[str]:
-        """Who works on practice data off the premises, and where, by the practice's pack (``[[models.hosted]]``, a
-        reviewed setting): "Anthropic, outside Canada", once each. A record's values go there, never a file."""
-        rows = ((self.hub.pack.models if self.hub.pack else None) or {}).get("hosted") or []
+        """Who works on practice data off the premises, and where, by what the practice has listed (its pack's
+        ``[[models.hosted]]``, and what a second policy owner approved on an agent's profile: reviewed settings): "Anthropic, outside Canada", once each. A record's values go there, never a file."""
+        rows = self.hub.hosted_policy() if self.hub.pack else []
         return list(dict.fromkeys(f"{r['provider']}, {r['region']}" for r in rows if r.get("agents")))
 
     def _pack_facts(self) -> list[tuple[str, str]]:
@@ -4545,53 +4545,83 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return ('<div class="account-history"><p class="muted">Their account:</p><ul class="plain">'
                 + "".join(f"<li>{x}</li>" for x in lines) + "</ul></div>")
 
-    GROUPS = {"ollama": "On the premises: Ollama", "litellm": "On the premises: LiteLLM",
-              "anthropic": "Off the premises: Claude", "standin": "No model"}
+    GROUPS = {"ollama": "On this server", "litellm": "On this server (through LiteLLM)", "standin": "No model"}
+    SERVERS = {"ollama": "Ollama", "litellm": "LiteLLM"}  # how a server that did not answer is named
+    NOT_LISTED = "Not yet allowed for this agent: the practice must list it ([[models.hosted]])"
 
     def _model_picks(self, mid: str, prof: dict) -> str:
-        """The profile form's two model dropdowns, of the models the hub can reach now (``ModelGateway.offered``):
+        """The profile form's three model dropdowns, of the models the hub can reach now (``ModelGateway.offered``):
         any for its words, one that takes pictures for a photo or scan. The agent's own stays offered when it is not
-        among them (its server down, the model removed), so changing something else does not change its model. A
-        model off the premises is offered only to an agent the practice's pack lists for it, and says where its work
-        goes."""
-        got = dict(self.hub.models.offered())
-        got["models"] = [r for r in got["models"] if not r.get("hosted") or mid in r["hosted"].get("agents", ())]
+        among them (its server down, the model removed), so changing something else does not change its model.
+        A hosted provider's models are a group of their own, outside the practice, shown even when none can be picked,
+        with one line saying why. One the practice has not listed for this agent may be picked when the server holds
+        the provider's key (a second policy owner's approval of the change lists it); otherwise it is shown, not
+        pickable, and says what is missing."""
+        got = self.hub.models.offered()
         default = default_model()
-        down = ", ".join(self.GROUPS.get(b, b).split(": ")[-1] for b in got["unreached"])
+        down = ", ".join(self.SERVERS.get(b, b) for b in got["unreached"])
+        hostable = getattr(self.hub.models, "hostable", lambda spec: None)
 
         def label(r, marks):
-            name = r["spec"].partition("/")[2] or "Stand-ins: the pack's fixed answers"
             where = r.get("hosted")
+            name = r["spec"].partition("/")[2] or "Stand-ins: the pack's fixed answers"
+            if where:
+                name = f"{r.get('label') or name} · {name}" if r.get("label") not in (None, name) else name
             return (name + (" · sees pictures" if marks and r["sees"] else "")
-                    + (" · Nova's default" if r["spec"] == default else "")
-                    + (f" · leaves the premises: {where['provider']}, {where['region']}" if where else ""))
+                    + (" · Nova's default" if r["spec"] == default else ""))
 
-        def options(rows, current, none, marks):
+        def options(rows, current, none, marks, hosted=""):
             out = f'<option value=""{" selected" if not current else ""}>{none}</option>' if none else ""
             if current and current not in {r["spec"] for r in rows}:
                 out += f'<option value="{e(current)}" selected>{e(current)} (not reachable now)</option>'
-            groups: dict[str, list] = {}
+            groups: dict[str, list[str]] = {}
             for r in rows:
-                b = r["spec"].partition("/")[0]
-                where = r.get("hosted")
-                groups.setdefault(f"Off the premises: {where['provider']}" if where else self.GROUPS.get(b, b),
-                                  []).append(r)
-            for b, rs in groups.items():
-                out += f'<optgroup label="{e(b)}">' + "".join(
+                if r.get("hosted"):
+                    continue
+                groups.setdefault(self.GROUPS.get(r["spec"].partition("/")[0], r["spec"].partition("/")[0]), []).append(
                     f'<option value="{e(r["spec"])}"{" selected" if r["spec"] == current else ""}>'
-                    f'{e(label(r, marks))}</option>' for r in rs) + "</optgroup>"
+                    f'{e(label(r, marks))}</option>')
+            standin = groups.pop(self.GROUPS["standin"], [])
+            for b, rs in groups.items():
+                out += f'<optgroup label="{e(b)}">{"".join(rs)}</optgroup>'
+            out += hosted
+            return out + (f'<optgroup label="{self.GROUPS["standin"]}">{"".join(standin)}</optgroup>' if standin else "")
+
+        def hosted_options(current: str) -> str:
+            out = ""
+            for h in got["hosted"]:
+                rows = [r for r in got["models"] if r["spec"].startswith(h["backend"] + "/")]
+                body = f'<option disabled>{e(h["why"])}</option>' if h["why"] else ""
+                for r in rows:
+                    where, spec = r["hosted"], r["spec"]
+                    sel = " selected" if spec == current else ""
+                    if mid in where["agents"]:
+                        body += f'<option value="{e(spec)}"{sel}>{e(label(r, False))}</option>'
+                    elif hostable(spec):
+                        asks = (f"This sends the agent's work to {where['provider']}, outside the practice. "
+                                f"A second policy owner must approve it.")
+                        body += (f'<option value="{e(spec)}"{sel} data-asks="{e(asks)}">{e(label(r, False))} · a '
+                                 f'second policy owner must approve it</option>')
+                    else:
+                        body += f'<option disabled>{e(label(r, False))}: {e(self.NOT_LISTED)}</option>'
+                if not rows and not h["why"]:
+                    body = f'<option disabled>{e(h["provider"])} lists no models for this key</option>'
+                out += f'<optgroup label="{e(h["provider"])} (hosted, outside the practice)">{body}</optgroup>'
             return out
 
         model = prof.get("model", "")
-        words = options(got["models"], model, "" if model else "None named: answers by stand-in", True)
+        words = options(got["models"], model, "" if model else "None named: answers by stand-in", True,
+                        hosted_options(model))
         seeing = options([r for r in got["models"] if r["sees"] is not False], prof.get("vision_model", ""),
                          "None: it is told there is a picture it cannot see", False)
         reading = options([r for r in got["models"] if r["sees"] is not False], prof.get("reading_model", ""),
                           "None: a picture is not read first", False)
         note = (f" {e(down)} did not answer, so {'their' if ',' in down else 'its'} models are not listed."
                 if down else "")
-        return (f'<div class="field"><label>Model<select name="model" aria-describedby="m-{e(mid)}">{words}</select>'
-                f'</label><small id="m-{e(mid)}" class="help">The models Nova can reach now.{note}</small></div>'
+        return (f'<div class="field"><label>Model<select name="model" aria-describedby="m-{e(mid)} ask-{e(mid)}" '
+                f'data-asks-note="ask-{e(mid)}">{words}</select>'
+                f'</label><small id="m-{e(mid)}" class="help">The models Nova can reach now.{note}</small>'
+                f'<small id="ask-{e(mid)}" class="help" role="status" hidden></small></div>'
                 f'<div class="field"><label>Model for pictures<select name="vision_model" '
                 f'aria-describedby="vm-{e(mid)}">{seeing}</select></label>'
                 f'<small id="vm-{e(mid)}" class="help">A model that can see, shown a photo or scan a step carries.'
@@ -4657,6 +4687,12 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 rows.append(("Skills", skills(prof["skills"], new.get("skills", [])),
                              skills(new.get("skills", []), prof["skills"])))
             table = "".join(f'<tr><th scope="row">{k}</th><td>{a}</td><td>{b}</td></tr>' for k, a, b in rows)
+            away = new.get("model", "")
+            if away and away != prof.get("model", "") and away not in hub.hosted_models(mid) and hub.off_premises(away):
+                who = (getattr(hub.models, "hostable", lambda spec: None)(away) or {}).get("provider", "its provider")
+                table += (f'<tr><th scope="row">Where its work goes</th><td>—</td><td>Approving lists '
+                          f'{e(away.partition("/")[2])} for {e(m["name"])}: its work goes to {e(who)}, outside the '
+                          f'practice.</td></tr>')
             btns = ""
             if hub.is_policy_owner(me) and me["kind"] == "person" and me["id"] != prop["author"]:
                 btns += (f'<form method="post" action="/team/{e(mid)}/approve-profile" class="inline"><input '

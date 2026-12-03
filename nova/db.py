@@ -97,6 +97,9 @@ SHAPES = {
                                              "approved_at module"),
     "agent_profile_versions": ('"agent_id@version"', "agent_id version status profile source author note created_at "
                                                      "approved_by approved_at based_on reduction"),
+    # the models off the premises the practice listed for an agent itself: one policy owner's proposal of the agent's
+    # profile and another's approval of it (Hub.practice_hosted), beside the pack's [[models.hosted]]
+    "hosted_listings": ('"agent_id|spec"', "agent_id spec provider region version author approved_by approved_at"),
     # custom agents on chosen documents (nova/sources.py): one document per version of an agent's instructions and
     # sources, proposed by a policy owner and approved by another; the index of their words, rebuilt by content hash
     "agent_source_versions": ('"agent_id@version"', "agent_id version status name title instructions sources "
@@ -177,6 +180,7 @@ INDEXES = {
     "view_versions": [("view_id", "status"), "status"],
     "skill_versions": [("skill_id", "status"), "status"],
     "agent_profile_versions": [("agent_id", "status")],
+    "hosted_listings": ["agent_id"],
     "agent_source_versions": [("agent_id", "status"), "status"],
     "source_docs": ["ref"],
     "source_passages": ["doc", "terms"],

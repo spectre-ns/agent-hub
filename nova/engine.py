@@ -3713,7 +3713,6 @@ class Engine:
         agent is written all the same (``listed`` false): what left the premises is said whatever it was. Returns
         the event's number."""
         from .hub import Denied, Invalid
-        from .pack import hosted_for
         item = self.item(item_id)
         if member.get("kind") != "agent" or self.holder(item) != member["id"]:
             raise Denied("only the agent working on an item says what its model was sent")
@@ -3735,7 +3734,7 @@ class Engine:
         count = lambda v: v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0  # noqa: E731
         said = lambda v, n: str(v)[:n] if v not in (None, "") else None  # noqa: E731
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-        where = hosted_for(getattr(self.hub.pack, "models", None) or {}, member["id"]).get(spec) or {}
+        where = self.hub.hosted_models(member["id"]).get(spec) or {}  # the pack's listing and the practice's own
         entry = {"step": item["step_id"], "spec": spec, "served_by": said(data.get("served_by"), 200),
                  "provider": where.get("provider"), "region": where.get("region"), "listed": bool(where),
                  "what": what, "outcome": outcome, "attempt": attempt,

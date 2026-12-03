@@ -14,10 +14,13 @@ An agent's profile names its model as ``<backend>/<model>``:
 Some models send data off the premises: Claude, an Ollama server off the practice's network or one of Ollama's cloud
 models, a LiteLLM route to a hosted provider (:meth:`ModelGateway.external`). Under PHIA (and most professional-secrecy
 rules) that is a decision for the practice, made twice: the server allows it (``NOVA_ALLOW_EXTERNAL_MODELS=1``),
-and the practice's pack names each such model, who runs it and where, and the agents that may use it
-(``[[models.hosted]]``, pinned like the rest of its configuration: changed only by a reviewed upgrade). A model off the
-premises is refused unless both say so, for that agent; a profile naming one the pack does not list for it is refused
-when it is proposed. Each call that sends a step off the premises is written on the track (``item.model_used``: the
+and the practice names each such model, who runs it and where, and the agents that may use it: in its pack
+(``[[models.hosted]]``, pinned like the rest of its configuration: changed only by a reviewed upgrade), or, for a
+provider whose key the server holds (Claude), by a second policy owner approving the agent's profile
+(:meth:`Hub.practice_hosted`; the profile's change is the reviewed decision). A model off the premises is refused
+unless both say so, for that agent; a profile naming one that is neither listed nor allowed to be asked for is refused
+when it is proposed. The profile form offers every model such a provider's own list names, and says why when it
+cannot be picked (:meth:`ModelGateway.offered`). Each call that sends a step off the premises is written on the track (``item.model_used``: the
 model, who served it and where, the tokens it used), so the practice can say what went where.
 
 What goes off the premises is a record's values, never a file. Documents are read here, by models on the premises:
@@ -981,6 +984,9 @@ class Anthropic:
 
     external = True
     takes = frozenset()  # shown no file: what leaves the premises is words, a record's values
+    # What the practice needs to list one of its models itself (:meth:`ModelGateway.hostable`): who runs it, where
+    # the API says it runs (it does not say: the default), and the server variable its key is read from.
+    provider, region, key_var = "Anthropic", "us", "ANTHROPIC_API_KEY"
 
     def __init__(self, api_key: str | None = None, base_url: str | None = None, timeout: float | None = None,
                  effort: str | None = None):
@@ -990,11 +996,12 @@ class Anthropic:
         self.effort = effort or os.environ.get("NOVA_MODEL_EFFORT") or None
 
     def models(self) -> list[dict]:
-        """The Claude models the key may use (every one takes pictures)."""
+        """The Claude models the key may use, as the API lists them (every one takes pictures), each with the name
+        the API gives it (``label``)."""
         if not self.api_key:
             raise ModelError("ANTHROPIC_API_KEY is not set")
         got = _get(self.base + "/v1/models?limit=100", self._headers(), 5).get("data") or []
-        return [{"name": m["id"], "sees": True} for m in got if m.get("id")]
+        return [{"name": m["id"], "sees": True, "label": m.get("display_name") or m["id"]} for m in got if m.get("id")]
 
     def _headers(self) -> dict:
         if not self.api_key:
@@ -1110,6 +1117,17 @@ class Anthropic:
         return {"text": text, "calls": calls, "served_by": resp.get("model") or model, "usage": resp.get("usage") or {}}
 
 
+def _said(exc: Exception) -> str:
+    """Why a server did not answer, short and plain: its own message when it sent one (``invalid x-api-key``), else
+    the error without the address."""
+    text = str(exc)
+    sent = re.search(r'"message"\s*:\s*"([^"]+)"', text)
+    code = re.search(r"answered (\d+)", text)
+    if sent:
+        return f"{sent.group(1)}" + (f" ({code.group(1)})" if code else "")
+    return re.sub(r"\s+", " ", re.sub(r"https?://\S*[^\s:,.]", "the server", text)).strip()[:120] or "no reason given"
+
+
 class ModelGateway:
     """``scripted=True``: every agent answers from the pack's stand-ins, whatever its profile names. For building a
     demo's past without a model, never for live work."""
@@ -1125,7 +1143,7 @@ class ModelGateway:
             allow_external = os.environ.get("NOVA_ALLOW_EXTERNAL_MODELS") == "1"
         self.allow_external = allow_external
         self.backends = {"ollama": Ollama(), "litellm": LiteLLM(), "anthropic": Anthropic()}
-        self._offered: tuple[float, dict] | None = None
+        self._asked: dict[str, tuple[float, tuple[list, str | None]]] = {}  # what each server last said of its models
 
     def external(self, spec: str) -> bool:
         """Whether a model sends what it is given off the premises (its backend says, for that model: an Ollama or
@@ -1138,8 +1156,33 @@ class ModelGateway:
         return bool(check(model)) if check else bool(getattr(b, "external", True))
 
     def policy(self) -> list[dict]:
-        """The pack's hosted models (``[[models.hosted]]``): ``[{provider, region, models, agents}]``."""
-        return list((getattr(getattr(self.hub, "pack", None), "models", None) or {}).get("hosted") or [])
+        """The practice's hosted models: ``[{provider, region, models, agents}]``. The pack's (``[[models.hosted]]``),
+        and what the practice listed itself: a second policy owner's approval of an agent's profile (:meth:`Hub.
+        practice_hosted`), which the pack's own listing never loses."""
+        listed = getattr(self.hub, "practice_hosted", None)
+        return list((getattr(getattr(self.hub, "pack", None), "models", None) or {}).get("hosted") or []) + (
+            listed() if listed else [])
+
+    def hostable(self, spec: str) -> dict | None:
+        """``{provider, region, key_var}`` for a model the practice may list for an agent itself, by a second policy
+        owner's approval of the agent's profile: one whose backend knows who runs it and which server variable holds
+        its key (Claude). None for any other off the premises (an Ollama cloud model, a LiteLLM route to a provider:
+        those the pack lists)."""
+        b = self.backends.get((spec or "").partition("/")[0])
+        if b is None or not getattr(b, "external", False) or not getattr(b, "key_var", None):
+            return None
+        return {"provider": b.provider, "region": getattr(b, "region", "") or "us", "key_var": b.key_var}
+
+    def not_hosted(self, name: str) -> str | None:
+        """Why a hosted backend cannot be used on this server now, in words: hosted models are off, or its key is
+        not set. None when it can (the provider may still not answer)."""
+        b = self.backends.get(name)
+        if not self.allow_external:
+            return "Hosted models are turned off on this server (NOVA_ALLOW_EXTERNAL_MODELS)"
+        key = getattr(b, "key_var", None)
+        if key and not getattr(b, "api_key", ""):
+            return f"No API key for {getattr(b, 'provider', name.capitalize())} on this server ({key})"
+        return None
 
     def hosted(self, agent: dict | None) -> dict:
         """``{spec: {provider, region}}``: the models off the premises this agent may use, by the practice's pack; for
@@ -1160,34 +1203,57 @@ class ModelGateway:
         b = self.backends.get(name)
         return frozenset(getattr(b, "takes", PICTURE_TYPES)) if b is not None else frozenset()
 
+    def _models_of(self, name: str, b) -> tuple[list, str | None]:
+        """``([(spec, sees, label)], why)``: what a server says of its models (or why it did not), kept for
+        ``OFFERED_FOR`` seconds, so a page is not held up asking."""
+        kept = self._asked.get(name)
+        if kept and time.monotonic() - kept[0] < self.OFFERED_FOR:
+            return kept[1]
+        try:
+            out = ([(f"{name}/{m['name']}", m.get("sees"), m.get("label")) for m in b.models()], None)
+        except (ModelError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            out = ([], _said(exc))
+        self._asked[name] = (time.monotonic(), out)
+        return out
+
     def offered(self) -> dict:
-        """The models an agent's profile may be given now: ``{"models": [{spec, sees, hosted?}], "unreached":
-        {backend: why}}``. ``sees`` says the model takes pictures (None: its server does not say). A model off the
-        premises is offered only when the server allows it and the pack lists it, and carries ``hosted``: who runs
-        it, where, and the agents the pack lists for it (the profile form offers it to those alone). A server that
-        does not answer offers nothing and says why; ``standin`` is always offered. Kept for ``OFFERED_FOR``
-        seconds, so a page is not held up asking."""
-        if self._offered and time.monotonic() - self._offered[0] < self.OFFERED_FOR:
-            return self._offered[1]
+        """The models an agent's profile may be given now: ``{"models": [{spec, sees, label?, hosted?}], "unreached":
+        {backend: why}, "hosted": [{backend, provider, why}]}``. ``sees`` says the model takes pictures (None: its
+        server does not say). A server that does not answer offers nothing and says why; ``standin`` is always
+        offered. What a server says is kept for ``OFFERED_FOR`` seconds, so a page is not held up asking.
+
+        A hosted provider (Claude: its backend is ``external``) is asked only when the server allows models off the
+        premises and holds its key, and then every model its own list names is offered (``label``: its name for it),
+        each with ``hosted`` ({provider, region, agents}: the agents the practice lists it for, none for one it has not
+        yet listed; a person may ask for it, :meth:`hostable`). ``hosted`` says, for each such provider, why none
+        is offered when none is (``why``), so a person is told, not left to wonder. A model off the premises behind
+        another server (an Ollama cloud model, a LiteLLM route) is offered only where the practice lists it."""
         listed = {spec: {"provider": h["provider"], "region": h["region"], "agents": list(h["agents"])}
                   for h in self.policy() for spec in h["models"]}
-        models, unreached = [], {}
+        models, unreached, hosted = [], {}, []
         for name, b in self.backends.items():
-            if not hasattr(b, "models") or (b.external and not (self.allow_external and listed)):
-                continue  # Claude is not even asked: nothing of it may be offered
-            try:
-                got = [(f"{name}/{m['name']}", m.get("sees")) for m in b.models()]
-            except (ModelError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-                unreached[name] = str(exc)
+            if not hasattr(b, "models"):
                 continue
-            for spec, sees in got:
+            if getattr(b, "external", False):  # a provider off the premises: asked only when it may be used
+                provider = getattr(b, "provider", name.capitalize())
+                why = self.not_hosted(name)
+                if why is None:
+                    got, said = self._models_of(name, b)
+                    why = f"{provider} did not answer: {said}" if said else None
+                    for spec, sees, label in got:
+                        models.append({"spec": spec, "sees": sees, "label": label, "hosted": listed.get(spec) or {
+                            "provider": provider, "region": getattr(b, "region", ""), "agents": []}})
+                hosted.append({"backend": name, "provider": provider, "why": why})
+                continue
+            got, said = self._models_of(name, b)
+            if said:
+                unreached[name] = said
+            for spec, sees, label in got:
                 if not self.external(spec):
                     models.append({"spec": spec, "sees": sees})
                 elif self.allow_external and spec in listed:
                     models.append({"spec": spec, "sees": sees, "hosted": listed[spec]})
-        out = {"models": models + [{"spec": "standin", "sees": False}], "unreached": unreached}
-        self._offered = (time.monotonic(), out)
-        return out
+        return {"models": models + [{"spec": "standin", "sees": False}], "unreached": unreached, "hosted": hosted}
 
     def standins(self) -> dict:
         if self._standins is not None:
@@ -1210,7 +1276,8 @@ class ModelGateway:
                                  "NOVA_ALLOW_EXTERNAL_MODELS=1 if the practice has decided that is allowed")
             if spec not in self.hosted(agent):
                 raise NotAllowed(f"{spec} sends practice data off the premises, and the practice's pack does not "
-                                 f"list it for {(agent or {}).get('id') or 'this agent'} ([[models.hosted]])")
+                                 f"list it for {(agent or {}).get('id') or 'this agent'} ([[models.hosted]]); nor has "
+                                 "a second policy owner approved it for the agent")
         return b, model
 
     def _sent(self, spec: str, agent: dict | None, level: str | None = None) -> dict | None:

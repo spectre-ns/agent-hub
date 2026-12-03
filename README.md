@@ -205,8 +205,9 @@ These rules are enforced in code and each one has a test (`tests/test_rules.py`)
   - Models run on the premises: Ollama, or vLLM behind LiteLLM. An agent added without a model is given a local
     Ollama model, written into its profile; any other model is a reviewed profile change.
   - A model off the premises (Claude, a hosted Ollama model, a LiteLLM route elsewhere) is refused unless the
-    server sets `NOVA_ALLOW_EXTERNAL_MODELS=1` and the practice's pack lists it for that agent
-    (`[[models.hosted]]`, changed only by a reviewed pack upgrade). What each call sent, and to whom, is on the
+    server sets `NOVA_ALLOW_EXTERNAL_MODELS=1` and the practice approved it for that agent: its pack lists it
+    (`[[models.hosted]]`, changed only by a reviewed pack upgrade), or, for Claude, a second policy owner approved
+    the agent's profile change. What each call sent, and to whom, is on the
     track (`item.model_used`, `chat.model_used`). A file never goes: an agent off the premises is given a
     record's values, read here from the file by an agent whose models are on the premises.
   - A pack says what its agents must never do (`agent_rules` in `[practice]`), and every agent of the practice is

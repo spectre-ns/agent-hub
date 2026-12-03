@@ -191,9 +191,21 @@ nova member profile filing-agent --model ollama/qwen3.5:4b --max-risk low --skil
 nova member approve-profile filing-agent 2 --as dr-amara
 ```
 
-On the agent's page under **Team**, the model is picked from the models Nova can reach now (Ollama's installed
-models, LiteLLM's when its proxy is configured, the models off the premises the pack lists for that agent when the
-server allows them, and `standin`).
+On the agent's page under **Team**, the model is picked from the models Nova can reach now, in groups:
+
+- **On this server**: Ollama's installed models, and LiteLLM's when its proxy is configured.
+- **Anthropic (hosted, outside the practice)**: every model Anthropic's own models list names for the server's key
+  (`ANTHROPIC_API_KEY`), each by its name and id. It is there even when none can be picked, with one grey line saying
+  why: hosted models are turned off on this server (`NOVA_ALLOW_EXTERNAL_MODELS`), there is no key on this server, or
+  Anthropic did not answer. Nova asks Anthropic at most once a minute.
+- **No model**: `standin`, the pack's fixed answers.
+
+A hosted model the practice has not listed for this agent yet can be picked, and the form says so: *This sends the
+agent's work to Anthropic, outside the practice. A second policy owner must approve it.* Choosing it proposes the change,
+as any change of model is proposed. When a second policy owner approves it, the model is listed for that agent (as
+Anthropic, region `us`) and the agent may use it, and the track says who asked and who approved. A model the pack lists
+for the agent needs no listing of its own. Another model off the premises (an Ollama cloud model, a LiteLLM route to
+a provider) is offered only where the pack lists it: Nova does not know those providers' keys.
 
 Nova holds you to these while you do it:
 

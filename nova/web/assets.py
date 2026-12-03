@@ -1210,6 +1210,17 @@ document.querySelectorAll("textarea[data-check]").forEach((t) => {
   t.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(check, 500); });
   if (t.value.trim() && !s.dataset.checked) check();
 });
+// An agent profile's model: choosing one the practice has not yet listed for the agent says where its work would go.
+document.querySelectorAll("select[data-asks-note]").forEach((sel) => {
+  const note = document.getElementById(sel.dataset.asksNote);
+  const sync = () => {
+    const asks = sel.selectedOptions[0] ? sel.selectedOptions[0].dataset.asks || "" : "";
+    note.textContent = asks;
+    note.hidden = !asks;
+  };
+  sel.addEventListener("change", sync);
+  sync();
+});
 // The record type builder: a field's choices and its target show for the types that use them.
 document.querySelectorAll("select[data-fb-type]").forEach((sel) => {
   const row = sel.closest(".fb-field");
