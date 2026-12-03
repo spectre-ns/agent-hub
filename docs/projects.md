@@ -317,7 +317,7 @@ own is closed only if its workflow keeps those names.
 
 ## Pull requests on an issue
 
-With the github module (docs/github.md) an issue has a **Pull requests** tab and a **Pull requests** field. The module reads a
+With the github module (docs/github.md) an issue has a **Pull requests** tab and a **Pull request state** field. The module reads a
 project's repositories from GitHub, links each pull request to the stories it names by key (`WEB-12` in its title or branch, or
 on a description line that starts Closes, Fixes, Resolves, For or Story), and moves the story with it by the story's own
 project workflow: In progress once a pull request is open, In review when a review is asked for, back to In progress when changes

@@ -32,7 +32,8 @@ def _act(part, name):
     return run
 
 
-ACTIONS = {"github.settle": _act("follow", "settle"), "github.assign": _act("follow", "assign"),
+ACTIONS = {"github.settle": _act("follow", "settle"), "github.settled": _act("follow", "settled"),
+           "github.assign": _act("follow", "assign"),
            "github.advance": _act("follow", "advance"), "github.move": _act("follow", "move"),
            "github.tell": _act("follow", "tell"), "github.link": _act("follow", "link"),
            "github.comment": _act("send", "comment"),
@@ -82,7 +83,7 @@ def read_pull(hub, repo: str, number: int, *, actor: dict | None = None) -> dict
 
 
 def send_comment(hub, pull_ref: str, text: str, *, signed: bool = True, actor: dict, run: dict | None = None) -> dict:
-    """Comment on a pull request (the record ``"PullRequest/<id>"``) as ``actor``: ``{"sent", "why", "real"}``."""
+    """Send a comment to a pull request (the record ``"PullRequest/<id>"``) as ``actor``: ``{"sent", "why", "real"}``."""
     return lib.send.send_comment(hub, pull_ref, text, signed=signed, actor=actor, run=run)   # noqa: F821
 
 

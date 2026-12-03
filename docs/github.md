@@ -190,6 +190,9 @@ not made:
   “Move it yourself on its page”, never forced. The attempt leaves nothing behind (no “taken by” line in the story's History).
   A project whose workflow has no such move (a simple one has no In review) is passed over quietly: the story goes as far as
   its workflow lets it. A signed move is a person's: the walk stops there.
+- **A story whose pull request state could not be written** is told to the lead with the reason, and the other stories go
+  on and keep what was written. The run then ends failed, not completed: its last step names the stories' keys, so the
+  run shows it needs a person.
 - **A pull request that appears for a story that is already done or won't do** tells the project lead and the story's assignee,
   once. Nothing is reopened (see "Not here yet" in docs/projects.md).
 - **A story whose pull requests were all closed without merging** and is still open: the lead is told once that the story is
@@ -251,8 +254,8 @@ environment.
 
 **A stand-in says it is one.** An overlay copied from `openteams` keeps `stand_in = true` until a reviewed pack upgrade
 removes it; while it is set the poll reads nothing. On a hub that is not a demo (`Hub.is_demo`: it was not set up with
-`init --demo`) the first poll tells the practice's escalation role, once: “GitHub is a stand-in here: nothing is read from
-GitHub and no comment is sent until `stand_in` is taken out of [practice.github] by a pack upgrade.” A demo says nothing.
+`init --demo`) the first poll tells the practice's escalation role, once: “GitHub is not connected here: Nova reads nothing from
+GitHub and sends no comment while `stand_in = true` is in [practice.github]. A pack upgrade that takes it out connects it.” A demo says nothing.
 
 ## Review by an agent
 

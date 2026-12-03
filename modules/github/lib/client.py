@@ -163,7 +163,7 @@ def get_files(client, repo: str, number: int) -> list[dict]:
 
 
 def post_comment(client, repo: str, number: int, text: str) -> tuple[int, dict]:
-    """Comment on a pull request: ``POST /repos/{owner}/{repo}/issues/{number}/comments`` and nothing else (the outside
+    """Post a comment to a pull request: ``POST /repos/{owner}/{repo}/issues/{number}/comments`` and nothing else (the outside
     client is told the one address pattern a post may go to, so a mistake here cannot reach a review or a merge).
     Returns (status, GitHub's answer); an unset write token, a refusal and a rate limit are the outside client's
     exceptions."""

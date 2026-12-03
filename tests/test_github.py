@@ -270,6 +270,27 @@ def test_a_story_follows_its_pull_request_to_review_back_for_changes_and_to_done
     assert got["github_state"] == "merged" and got["status"] == "done"      # the simple flow has In progress -> Done
 
 
+def test_a_story_whose_state_could_not_be_written_fails_the_follow_and_the_other_story_stays_moved(gh, monkeypatch):
+    a, b = story(gh, "OPS", "Report"), story(gh, "OPS", "Export")
+    started(gh, a), started(gh, b)
+    real = gh._lib.rollup.settle_issue
+
+    def refuse_b(hub, ref, actor, run_id=None):
+        got = real(hub, ref, actor, run_id)
+        if ref == b and run_id:   # written, then refused: its savepoint leaves nothing of it
+            raise ValueError("the story is locked")
+        return got
+    monkeypatch.setattr(gh._lib.rollup, "settle_issue", refuse_b)
+    gh._fake.put(OPS, pull(OPS, 15, f"{gh.key_of(a)} {gh.key_of(b)} both", merged=True))
+    sync(gh, T0)
+    assert read(gh, a)["github_state"] == "merged" and read(gh, a)["status"] == "done"     # moved, and stays moved
+    assert read(gh, b).get("github_state") in (None, "none") and read(gh, b)["status"] == "in-progress"
+    run = gh.engine.runs(record=f"PullRequest/{prs(gh)[15]['id']}")[-1]
+    assert run["status"] != "completed"
+    assert run["steps"]["settled"]["state"] == "failed" and gh.key_of(b) in run["steps"]["settled"]["error"]
+    assert gh.key_of(a) not in run["steps"]["settled"]["error"]
+
+
 def test_review_requested_moves_a_story_in_progress_to_in_review_when_its_workflow_has_that(gh):
     web = story(gh, "WEB", "Form")
     started(gh, web)
@@ -680,8 +701,8 @@ def test_the_pull_request_class_is_read_by_people_and_not_by_the_role_agents_hol
 # ------------------------------------------------------------------------------------------ the stand-in says so
 def test_a_hub_that_is_not_a_demo_is_told_once_that_nothing_is_read_from_github_and_a_demo_is_not(gh, monkeypatch):
     settings_with(gh, stand_in=True)
-    said = ("GitHub is a stand-in here: nothing is read from GitHub and no comment is sent until `stand_in` is taken "
-            "out of [practice.github] by a pack upgrade.")
+    said = ("GitHub is not connected here: Nova reads nothing from GitHub and sends no comment while "
+            "`stand_in = true` is in [practice.github]. A pack upgrade that takes it out connects it.")
     sync(gh, T0)
     assert [n["title"] for n in gh.db.items.find({"kind": "notice"}) if n["title"] == said] == [said]
     sync(gh, T0 + timedelta(minutes=5))

@@ -72,7 +72,8 @@ def act_settle(engine, run, step, params, actor):
         if story is None:
             continue
         try:
-            settled[sref] = lb.rollup.settle_issue(hub, sref, actor, run["id"])
+            with hub.db:   # a savepoint each: a story refused leaves nothing half-written, and the others stay
+                settled[sref] = lb.rollup.settle_issue(hub, sref, actor, run["id"])
         except Exception as exc:  # noqa: BLE001 - one story's refusal does not stop the others
             failed.append(sref)
             _tell(engine, run, step, f"{_name(hub, sref, story)}: its pull request state could not be written ({_why_not(exc)})",
@@ -80,6 +81,19 @@ def act_settle(engine, run, step, params, actor):
     return {"settled": settled, "failed": failed,
             "summary": f"Worked out the pull request state of {len(settled)} stor{'y' if len(settled) == 1 else 'ies'}"
                        + (f"; {len(failed)} could not be written" if failed else "") + "."}
+
+
+def act_settled(engine, run, step, params, actor):
+    """``github.settled``: the follow's last step. When ``settle`` could not write a story's state, this step fails, so
+    the run shows it needs a person rather than reading "completed". It fails on its own: the stories that were written
+    stay written (``settle`` already finished, and a failing step undoes only what it did itself)."""
+    hub = engine.hub
+    failed = [str(r) for r in ((run.get("ctx") or {}).get("settle") or {}).get("failed") or []]
+    if failed:
+        keys = ", ".join(hub.key_of(r) or r for r in failed)
+        raise ValueError(f"The pull request state of {keys} could not be written. The project lead was told why. "
+                         f"Put it right on the story, then start \"Update its stories now\" again.")
+    return {"summary": "Every story's pull request state was written."}
 
 
 def act_assign(engine, run, step, params, actor):
