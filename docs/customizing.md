@@ -368,7 +368,10 @@ trusted, so the rule is this: **an agent that reads words from outside the pract
 starts nothing.** In a chat it only answers. In a workflow it may be given a step, and its answer is only that step's output,
 a draft: the workflow must lead the draft to a person's own decision (a task only a person does, or a signed decision that is
 shown the draft) before any edge saves, sends, posts or starts anything. Direct writes stay off for it. Agents that answer
-from documents are unchanged: they take no work at all.
+from documents are unchanged: they take no work at all. This holds for both kinds of outside words, the web and text a
+stranger wrote: **among agents, only one listed in `[internet] agents` does outside work.** Any other agent is refused such a
+step (it is not routed it, and cannot claim or complete it), is refused a role that names one, and a pack that gives it such
+a role is not loaded.
 
 A *web agent* reads whatever its role reads in Nova (find, search, read, describe) and searches and reads the web. In a chat
 its only write is its reply to the person talking to it. It cannot make, change or move a record, start a workflow, decide a

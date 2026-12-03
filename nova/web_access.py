@@ -406,6 +406,13 @@ def check_pack(pack) -> None:
     else:
         workflows = _workflows(pack, quick=not outside_of(pack))
     roles = web_roles_of(pack)
+    for aid, m in sorted(members.items()):  # among agents only a web agent does outside work, so no other holds its role
+        if m.get("kind") == "agent" and aid not in web:
+            bad = plain_role_problems(pack, m.get("roles") or [], workflows, roles)
+            if bad:
+                raise ValueError(f"{where}: the agent {aid} is not in [internet] agents, and it holds a role whose work "
+                                 f"is outside work ({'; '.join(bad[:3])}): among agents only one with internet access "
+                                 f"(which writes nothing) may do it. List it in [internet] agents, or give it another role")
     problems = [f"workflow {wid}: {p}" for wid, wf in workflows.items() for p in work_problems(wf, roles, pack)]
     if problems:
         raise ValueError(f"{where}: " + "; ".join(problems[:6]) + (f" (and {len(problems) - 6} more)"
@@ -454,6 +461,28 @@ def outside_kind(s, web_roles, outside) -> str | None:
     if any(c.startswith("provider:") and c[9:] in outside for c in s.context):
         return "words"
     return None
+
+
+def plain_barred(hub, member: dict | None, step) -> str | None:
+    """Why an agent that is not a web agent may not be given this step, in words; None when it may. Among agents, only one
+    the pack lists in ``[internet] agents`` does outside work (``outside_kind``: the web, or text a stranger wrote): it
+    writes nothing, and what it drafts goes to a person. People are not affected, and a document agent is refused
+    elsewhere. The one test every place an agent gets, takes or is picked for work shares."""
+    if not member or member.get("kind") != "agent" or step is None or is_web_agent(hub.pack, member):
+        return None
+    if outside_kind(step, hub.web_roles(), outside_of(hub.pack)):
+        return ("this step reads words written outside the practice, so among agents only one with internet access "
+                "(which writes nothing) may take it")
+    return None
+
+
+def plain_role_problems(pack, roles, workflows: dict, web_roles=None) -> list[str]:
+    """The steps of ``workflows`` (id -> parsed workflow) whose role is one of ``roles`` and that are outside work: what
+    giving those roles to an agent that is not a web agent would let it do (:func:`plain_barred`), each in words."""
+    web_roles = web_roles_of(pack) if web_roles is None else web_roles
+    outside, roles = outside_of(pack), set(roles)
+    return [f"step {s.id} of workflow {wid} (role {s.role}) reads words written outside the practice"
+            for wid, wf in workflows.items() for s in wf.steps if s.role in roles and outside_kind(s, web_roles, outside)]
 
 
 _STRUCTURE = {"id", "title", "kind", "role", "after", "needs", "not_by", "at_state", "on_edge", "state", "moves",
@@ -700,7 +729,7 @@ def decides_on_draft(wf, step, web_roles, pack) -> bool:
     task after it, or the one an unread send that failed falls to). Only a person does it: no workflow takes it by
     an automation (``record.advance``), however it is asked to, because the person's own decision is what the rest of the
     check leads the draft to."""
-    outside = getattr(pack, "outside", None) or {}
+    outside = outside_of(pack)
     return any(w.id != step.id and outside_kind(w, web_roles, outside) and reads(step, w.id) for w in wf.steps)
 
 

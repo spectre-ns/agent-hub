@@ -3231,6 +3231,11 @@ class Engine:
             if why:
                 yield why
                 return
+        else:  # any other agent: not outside work (words from outside the practice)
+            why = web_access.plain_barred(hub, member, step)
+            if why:
+                yield why
+                return
         # overdue work is escalated to the step's escalate_to role: a person holding it may take the work itself
         # (every other rule below still holds: the data it reads, who did what, the directive, signing)
         escalated_to_them = (bool(item.get("escalated")) and not is_agent
@@ -3363,6 +3368,8 @@ class Engine:
                 return False
             if run is not None and web_access.checked(self.hub, self.hub.workflow(run["workflow_id"], run["version"])[0]):
                 return False
+        elif web_access.plain_barred(self.hub, m, step):  # outside work is a web agent's alone, among agents
+            return False
         if RISK_ORDER[step.risk] > RISK_ORDER[m["profile"].get("max_risk", "low")]:
             return False
         sponsor = self.hub.db.members.get(m["sponsor"]) if m.get("sponsor") else None

@@ -20,7 +20,10 @@ from nova import workflows as wfmod
 from nova.agents.runner import RESEARCH_CALLS, AgentRunner, Refused, _Sent
 from nova.engine import Engine
 from nova.hub import Denied, Hub
-from test_internet_isolation import RESEARCHER, WORK_REFUSED, fakes, internet_on, team  # noqa: F401 - fixtures
+from test_internet_isolation import BOT as PACK_BOT  # noqa: E402
+from test_internet_isolation import PEOPLE  # noqa: E402
+from test_internet_isolation import (RESEARCHER, WORK_REFUSED, fake_pack, fakes, flow, internet_on,  # noqa: F401 - fixtures
+                                     team)
 
 PACK = SimpleNamespace(outside={"mail": "the text of an email someone outside wrote"},
                        unread={"note.add": {"params": ["body"], "words": "adds the agent's words to the record's notes"}},
@@ -229,6 +232,94 @@ def test_only_a_person_decides_on_a_draft_so_no_workflow_takes_that_work():
     plain = wfmod.parse(source().replace('context = ["write"]', "context = []"))
     assert not web_access.decides_on_draft(plain, plain.step("check"), READER, PACK)  # it reads none (and is refused elsewhere)
     assert not web_access.decides_on_draft(wf_of(work=""), wf_of(work="").step("check"), frozenset(), PACK)  # no outside work
+
+
+def test_a_draft_is_decided_by_a_person_where_the_providers_are_only_read_not_run():
+    """Where a module's code is not run (``run_code=False``) its ``OUTSIDE`` table is the one read from its bytes
+    (``pack.outside_read``): ``decides_on_draft`` reads it as ``work_problems`` and ``outside_marked`` do."""
+    cold = SimpleNamespace(outside={}, outside_read={"mail": "the text of an email someone outside wrote"}, unread={},
+                           unread_read={}, internet={"agents": [], "mcp": []})
+    wf = wf_of(work='context = ["provider:mail"]')
+    assert web_access.outside_kind(wf.step("write"), frozenset(), web_access.outside_of(cold)) == "words"
+    assert web_access.decides_on_draft(wf, wf.step("check"), frozenset(), cold)       # the person's decision: not an automation's
+    assert not web_access.decides_on_draft(wf, wf.step("check"), frozenset(), SimpleNamespace(outside={}, outside_read={}))
+
+
+# ------------------------------------------------------------------------------- among agents, only a web agent
+STRANGER = {"id": "plain", "name": "Plain agent", "kind": "agent"}
+WORDS = wf_of(work='context = ["provider:mail"]')   # the step ``write`` (role ``reader``) reads a stranger's text
+
+
+def _plain_hub(web=frozenset()):
+    return SimpleNamespace(pack=PACK, web_roles=lambda: web)
+
+
+def test_among_agents_only_one_with_internet_access_may_take_work_that_reads_outside_words():
+    step = WORDS.step("write")
+    why = web_access.plain_barred(_plain_hub(), STRANGER, step)
+    assert why and "reads words written outside the practice" in why and "only one with internet access" in why
+    assert web_access.plain_barred(_plain_hub(), {"id": "bot", "kind": "agent"}, step) is None       # listed in [internet] agents
+    assert web_access.plain_barred(_plain_hub(), {"id": "ann", "kind": "person"}, step) is None      # people are not affected
+    assert web_access.plain_barred(_plain_hub(), STRANGER, WORDS.step("check")) is None             # a person's task is not outside work
+    # work that reads the web is outside work too: a role a web agent holds, whoever else holds it
+    plain = wf_of(work="")
+    assert web_access.plain_barred(_plain_hub(READER), STRANGER, plain.step("write"))
+    assert web_access.plain_barred(_plain_hub(), STRANGER, plain.step("write")) is None              # no web agent holds it: not outside work
+
+
+def _engine(hub):
+    return SimpleNamespace(hub=hub)
+
+
+def _fit_hub(web=frozenset()):
+    return SimpleNamespace(pack=PACK, web_roles=lambda: web, takes_work=lambda m: True,
+                           is_web_agent=lambda m: m["id"] == "bot", can=lambda *a: True,
+                           db=SimpleNamespace(members=SimpleNamespace(get=lambda i: {"id": i, "status": "active"})))
+
+
+def test_a_plain_agent_is_not_routed_or_offered_work_that_reads_outside_words():
+    """``Engine._agent_fits`` is what routing, ``agents_could`` and the answer pickers ask."""
+    def agent(mid):
+        return {"id": mid, "kind": "agent", "status": "active", "roles": ["reader"], "sponsor": "ann",
+                "profile": {"max_risk": "low", "skills": ["writer"]}}
+    step, eng = WORDS.step("write"), _engine(_fit_hub())
+    assert Engine._agent_fits(eng, agent("bot"), step, "writer")               # a web agent holding the role
+    assert not Engine._agent_fits(eng, agent("plain"), step, "writer")         # the same agent, not listed: not routed it
+    assert Engine._agent_fits(eng, agent("plain"), wf_of(work="").step("write"), "writer")   # work that reads nothing outside
+
+
+def test_giving_an_agent_without_internet_access_a_role_of_outside_work_is_refused_saying_why():
+    pack = SimpleNamespace(**vars(PACK), all_parts=lambda: [])
+    hub = SimpleNamespace(pack=pack, web_roles=lambda: frozenset(), workflows=lambda: [{"workflow": WORDS}],
+                          is_document_agent=lambda m: False, is_web_agent=lambda m: m["id"] == "bot")
+    for name in ("_refuse_web_roles", "_plain_role_problems", "_web_role_problems"):
+        setattr(hub, name, types.MethodType(getattr(Hub, name), hub))
+    with pytest.raises(Denied, match="Plain agent has no internet access.*step write of workflow look.*reads words written "
+                                     "outside the practice.*only one with internet access"):
+        hub._refuse_web_roles(STRANGER, ["reader"])
+    hub._refuse_web_roles(STRANGER, ["someone-else"])                          # a role of no outside work
+    hub._refuse_web_roles({"id": "ann", "kind": "person", "name": "Ann"}, ["reader"])   # a person
+    hub._refuse_web_roles({"id": "bot", "kind": "agent", "name": "Bot"}, ["reader"])    # a web agent: its own bars apply
+    hub.is_web_agent = lambda m: False
+    hub.is_document_agent = lambda m: True                                      # a document agent has its own bar
+    hub._refuse_web_roles({**STRANGER, "answers_from": "x"}, ["reader"])
+
+
+def test_a_pack_whose_agent_without_internet_access_holds_a_role_of_outside_work_is_refused():
+    reads = {"reader": {"read": ["notes"]}, "clerk": {"read": ["notes"]}, "boss": {"read": ["notes"]}}
+    other = {"id": "other", "kind": "agent", "roles": ["clerk"], "profile": {}}
+    words = flow("clerk", skill="writer").replace('instructions = "Look."', 'instructions = "Look."\ncontext = ["provider:mail"]')
+    mail = {"mail": "the text of an email someone outside wrote"}
+    with pytest.raises(ValueError, match="the agent other is not in \\[internet\\] agents, and it holds a role whose work is "
+                                         "outside work \\(step look of workflow look \\(role clerk\\) reads words written "
+                                         "outside the practice\\).*List it in \\[internet\\] agents"):
+        web_access.check_pack(fake_pack([PACK_BOT, other, PEOPLE], reads, {"look": words}, outside_read=mail))
+    # the same pack with the agent listed (the supported set-up) passes this check; with no outside table the step is plain work
+    web_access.check_pack(fake_pack([PACK_BOT, other, PEOPLE], reads, {"look": flow("clerk", skill="writer")}, outside_read=mail))
+    # work that reads a web agent's role is refused for a plain agent that holds the same role
+    shared = {**other, "roles": ["reader"]}
+    with pytest.raises(ValueError, match="the agent other is not in .internet. agents"):
+        web_access.check_pack(fake_pack([PACK_BOT, shared, PEOPLE], reads, {"look": flow("reader", skill="writer")}))
 
 
 # ------------------------------------------------------------------------- tables read where the code is not run

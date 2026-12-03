@@ -197,14 +197,17 @@ def material(detail: dict, private: bool | None = None) -> tuple[str, bool]:
 def provide_pull(engine, run, step, member) -> dict:
     """``PROVIDERS["github-pr"]``: the run's pull request, read now from GitHub with the read token, as the review agent is
     shown it: ``{"pull_request": <text, framed as untrusted words>, "truncated": bool, "private": bool}``. Nothing of
-    Nova's own records goes in it (no story, no title of a story, nobody's name): what the agent writes may be public."""
+    Nova's own records goes in it (no story, no title of a story, nobody's name): what the agent writes may be public.
+    The read is this reviewed code's, for the step: the call to GitHub is made, and put on the track (``outside.called``), as
+    the workflow (``Engine.automation_actor``), never as ``member``, the agent the text is shown to: that agent gets no
+    client, no token and no tool, only the text."""
     from nova import web_access
     hub, lb = engine.hub, _lb()
     ref = str(run.get("record") or "")
     rec = hub.records.read(*ref.split("/", 1)) if "/" in ref else None
     if not rec or not hub.is_a(ref.split("/", 1)[0], "PullRequest"):
         raise ValueError(f"github-pr: the run is about a pull request, not {ref!r}")
-    detail = lb.client.read_pull(hub, rec["repo"], int(rec["number"]), actor=member)
+    detail = lb.client.read_pull(hub, rec["repo"], int(rec["number"]), actor=engine.automation_actor(run))
     text, cut = material(detail, rec.get("repo_private") if isinstance(rec.get("repo_private"), bool) else None)
     return {"pull_request": web_access.framed(SOURCE, text), "truncated": cut,
             "private": bool(rec.get("repo_private"))}

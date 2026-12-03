@@ -11,10 +11,10 @@ from pathlib import Path
 import pytest
 
 from conftest import quiet, snapshot_hub
-from fake_github import FakeGitHub, pull, sha_of
-from nova import web_access
+from fake_github import FakeGitHub, HttpGitHub, pull, sha_of
+from nova import mcp_client, web_access
 from nova.agents.runner import run_all_local
-from nova.hub import Invalid, member_ref
+from nova.hub import Denied, Invalid, member_ref
 from test_github import INSTALLER, OPS, SETTINGS, T0, TOKENS, WEB, prs, read, story, sync
 from test_projects import project
 
@@ -29,24 +29,30 @@ name = "Review agent"
 sponsor = "lee"
 roles = []
 profile = { model = "standin", max_risk = "low", skills = [] }
+
+# the supported set-up: the agent that reads a stranger's pull request has internet access (and so writes nothing); the
+# server's own switch (NOVA_ALLOW_INTERNET) stays off, as the step names no internet tool
+[internet]
+agents = ["reviewer-bot"]
 '''
 SETTINGS_REVIEW = {"github": {**SETTINGS["github"], "repo": [{"name": WEB, "project": "WEB"},
                                                               {"name": OPS, "project": "OPS", "review": "comment"}]}}
 
 
 @pytest.fixture(scope="module")
-def pack_dir(tmp_path_factory):
+def review_pack_dir(tmp_path_factory):
     copy = tmp_path_factory.mktemp("github_review") / "accounting"
     shutil.copytree(ACCOUNTING, copy, ignore=shutil.ignore_patterns("__pycache__"))
     (copy / "pack.toml").write_text((copy / "pack.toml").read_text() + AGENT_PACK)
     return str(copy)
 
 
-@pytest.fixture
-def gh(monkeypatch, pack_dir):
+def review_hub(monkeypatch, pack_dir):
     """The firm with projects and github, a review agent holding github-reviewer and the github-review skill, the OPS
-    repository opted in to reviews and the WEB one not, a fake GitHub, and the three tokens."""
+    repository opted in to reviews and the WEB one not, and the three tokens in the environment. The agent is a web agent
+    (listed in ``[internet] agents``): among agents only one with internet access does outside work."""
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
+    monkeypatch.delenv("NOVA_ALLOW_INTERNET", raising=False)
 
     def build(h):
         h.install(pack_dir)
@@ -69,16 +75,52 @@ def gh(monkeypatch, pack_dir):
     h = snapshot_hub("github:review", pack_dir, build, modules=["projects", "github"])
     for name, value in TOKENS.items():
         monkeypatch.setenv(name, value)
-    lib = h.pack.actions["github.settle"].__globals__["lib"]
+    h._lib = h.pack.actions["github.settle"].__globals__["lib"]
+    return h
+
+
+class TokenedFake:
+    """What ``connect`` hands back in these tests: the fake, with each POST noted with the token it was made with (a read is
+    made with the read token and noted nowhere)."""
+
+    def __init__(self, fake, token):
+        self.fake, self.token = fake, token
+
+    def get(self, path, params=None, etag=None):
+        return self.fake.get(path, params, etag)
+
+    def post(self, path, body, only=None):
+        self.fake.tokens.append(self.token)
+        return self.fake.post(path, body, only)
+
+
+@pytest.fixture
+def gh(monkeypatch, review_pack_dir):
+    """``review_hub`` with an in-process fake GitHub in place of the outside client (``fake.tokens``: the token of each
+    POST; ``fake.actors``: who each connection was made for)."""
+    h = review_hub(monkeypatch, review_pack_dir)
     fake = FakeGitHub()
-    fake.tokens = []
+    fake.tokens, fake.actors = [], []
 
     def connect(hub, cfg, actor=None, token="write"):
-        fake.tokens.append(token)
-        return fake
-    monkeypatch.setattr(lib.client, "connect", connect)
-    h._lib, h._fake = lib, fake
+        fake.actors.append(actor)
+        return TokenedFake(fake, token)
+    monkeypatch.setattr(h._lib.client, "connect", connect)
+    h._fake = fake
     return h
+
+
+@pytest.fixture
+def wire(monkeypatch, review_pack_dir):
+    """``review_hub`` through the real outside client, speaking HTTP to a fake GitHub on 127.0.0.1 (the review agent is a web
+    agent, and the server's internet switch is off): what is on the wire, and the track's note of each call."""
+    h = review_hub(monkeypatch, review_pack_dir)
+    srv = HttpGitHub()
+    settings_review(h, api=srv.url)
+    with mcp_client._allow_for_tests(srv.netloc):
+        h._fake = srv
+        yield h
+    srv.close()
 
 
 def asked_for(h, number=7, title="Add totals", repo=OPS, code="OPS", **more):
@@ -117,7 +159,7 @@ def test_a_review_asked_for_on_an_opted_in_repository_starts_a_run_and_its_findi
     (path, body), = gh._fake.posted
     assert path == f"/repos/{OPS}/issues/7/comments"
     assert "Review by Nova's review agent, not a person." in body["body"] and "Stand-in review" in body["body"]
-    assert gh._fake.only == [gh._lib.client.COMMENTS_ONLY] and gh._fake.tokens.count("review") == 1
+    assert gh._fake.only == [gh._lib.client.COMMENTS_ONLY] and gh._fake.tokens == ["review"]   # the one POST, with the review token
     assert "write" not in gh._fake.tokens                      # the person's write token is never the agent's
     got = read(gh, ref)
     assert got["reviews"] == 1 and got["reviewed_sha"] == sha_of(OPS, 7) and not got["review_wanted"]
@@ -244,6 +286,7 @@ def test_a_post_that_fails_lands_in_not_posted_with_the_lead_given_the_findings(
     assert not gh._fake.posted and not read(gh, ref).get("reviewed_sha") and read(gh, ref)["review_wanted"] is True
     notices = " ".join(str(n.get("text") or n) for n in gh.db.items.find({"run_id": run["id"], "kind": "notice"}))
     assert TOKENS["GITHUB_REVIEW_TOKEN"] not in notices
+    assert words in notices, notices                                    # the attention notice says why, in words
 
 
 def test_the_agent_going_inactive_stops_a_post(gh):
@@ -251,6 +294,11 @@ def test_the_agent_going_inactive_stops_a_post(gh):
     sync(gh)
     gh.db.members.set(AGENT, {"status": "inactive"})
     reviewed(gh)
+    assert not gh._fake.posted
+    run = review_runs(gh, pr_ref(gh))[0]                    # and the post itself refuses it, whatever reached it
+    with pytest.raises(ValueError, match="not active any more, so nothing is posted in their name"):
+        gh._lib.review.act_post_review(gh.engine, {**run, "ctx": {"review": {"by": AGENT}}}, None,
+                                       {"text": "Looks fine.", "verdict": "looks-fine"}, gh.engine.automation_actor(run))
     assert not gh._fake.posted
 
 
@@ -309,7 +357,7 @@ def test_the_post_checks_the_words_again_whatever_reached_it(gh):
 
 # ----------------------------------------------------------------------------------------------- what it is shown
 def run_for(h, ref):
-    return {"id": "r1", "record": ref, "workflow_id": "github-review"}
+    return review_runs(h, ref)[0]      # the run the sync started: the provider names the workflow that made it
 
 
 def test_the_provider_frames_caps_and_returns_nothing_of_novas_records(gh):
@@ -351,11 +399,153 @@ def test_the_stand_in_agent_writes_findings_from_the_file_names_and_says_partial
 
 # --------------------------------------------------------------------------------- the core's graph check
 def test_the_review_workflow_passes_the_cores_check_of_outside_work(gh):
-    """The check (``web_access.work_problems``) arrives with the core's change to outside work; until then this is skipped."""
-    check = getattr(web_access, "work_problems", None)
-    if check is None:
-        pytest.skip("web_access.work_problems arrives at integration")
+    """The core's check (``web_access.work_problems``): the step reads a provider the module names in ``OUTSIDE``, so it is
+    outside work whoever does it, and the workflow passes only because its one edge carries the one ``unread`` automation."""
     from nova import workflows
-    pack = gh.pack
-    wf = workflows.parse(next(m.workflow_sources["github-review"] for m in pack.modules if m.id == "github"))
-    assert check(wf, set(), next(m for m in pack.modules if m.id == "github")) == []
+    module = next(m for m in gh.pack.modules if m.id == "github")
+    source = module.workflow_sources["github-review"]
+    wf = workflows.parse(source)
+    outside = web_access.outside_of(gh.pack)
+    assert "github-pr" in outside and "github.post-review" in web_access.unread_of(gh.pack)
+    assert web_access.outside_kind(wf.step("review"), set(), outside) == "words"
+    assert web_access.work_problems(wf, set(), gh.pack) == []
+    assert "unread = true" in source
+    broken = workflows.parse(source.replace("unread = true\n", ""))
+    problems = web_access.work_problems(broken, set(), gh.pack)
+    assert problems and any("before a person has decided" in p or "unread" in p for p in problems), problems
+
+
+# ------------------------------------------------------------- among agents, only one with internet access reads outside words
+def reviewer_item(h):
+    """The review step's open item, for the pull request ``asked_for`` made and one poll read."""
+    ref = pr_ref(h)
+    run, = review_runs(h, ref)
+    item = h.db.items.find_one({"run_id": run["id"], "step_id": "review", "kind": "task", "status": {"$in": ["open", "claimed"]}})
+    assert item, "the review step is open"
+    return run, item
+
+
+def test_the_review_agent_a_web_agent_takes_the_step_with_the_servers_switch_off_and_writes_only_what_it_may(gh):
+    asked_for(gh)
+    sync(gh)
+    reviewer = gh.member(AGENT)
+    run, item = reviewer_item(gh)
+    wf, _ = gh.workflow(run["workflow_id"], run["version"])
+    step = wf.step("review")
+    assert gh.is_web_agent(reviewer) and not web_access.server_allows() and not step.internet   # no internet tool is named
+    assert web_access.work_barred(gh, reviewer, item, wf, step) is None and gh.engine.eligibility(reviewer, item)[0]
+    assert web_access.plain_barred(gh, reviewer, step) is None and gh.engine.web_work_ok(item["id"], reviewer)  # the guard's
+    reviewed(gh)
+    assert len(gh._fake.posted) == 1
+    mine = [e for e in gh.db.events.find({"actor": AGENT})]
+    assert mine and {e["action"] for e in mine} <= web_access.WORK_ACTIONS | web_access.ALLOWED_ACTIONS, \
+        sorted({e["action"] for e in mine})
+    assert any(e["action"] == "item.completed" for e in mine)
+    assert gh._fake.actors and all(a["kind"] == "automation" for a in gh._fake.actors)   # no connection was made for the agent
+
+
+def test_a_plain_agent_that_holds_the_role_is_refused_the_step_and_is_not_routed_it(gh, monkeypatch):
+    """An agent not listed in ``[internet] agents`` holding the role (given before the rule, or by hand) is shown nothing."""
+    cfg = dict(gh.pack.internet)
+    monkeypatch.setattr(gh.pack, "internet", {**cfg, "agents": []})
+    reviewer = gh.member(AGENT)
+    assert not gh.is_web_agent(reviewer)
+    asked_for(gh)
+    sync(gh)
+    run, item = reviewer_item(gh)
+    step = gh.workflow(run["workflow_id"], run["version"])[0].step("review")
+    ok, why = gh.engine.eligibility(reviewer, item)
+    assert not ok and "reads words written outside the practice" in why and "only one with internet access" in why
+    assert item.get("assignee") != AGENT and not gh.engine.agents_could(step)            # not routed it, not offered it
+    with pytest.raises(Denied, match="reads words written outside the practice"):
+        gh.engine.claim(reviewer, item["id"])
+    assert gh.db.items.get(item["id"])["status"] == "open"
+    reviewed(gh)
+    assert not gh._fake.posted and gh.db.items.get(item["id"])["status"] == "open"        # it waits for a person or a web agent
+    ana = gh.member("ana")
+    assert web_access.plain_barred(gh, ana, step) is None                                # people are not affected
+
+
+def test_a_plain_agent_that_took_the_step_before_cannot_finish_it(gh, monkeypatch):
+    asked_for(gh)
+    sync(gh)
+    reviewer = gh.member(AGENT)
+    run, item = reviewer_item(gh)
+    gh.engine.claim(reviewer, item["id"])
+    monkeypatch.setattr(gh.pack, "internet", {**gh.pack.internet, "agents": []})        # the pack stops listing it
+    with pytest.raises(Denied, match="reads words written outside the practice"):
+        gh.engine.complete(gh.member(AGENT), item["id"], {"verdict": "concerns", "findings": "Fine."})
+
+
+def test_a_role_of_the_review_is_not_given_to_an_agent_without_internet_access(gh):
+    lee = gh.member("lee")
+    plain = {"id": "plain-bot", "kind": "agent", "name": "Plain bot", "sponsor": "lee",
+             "profile": {"model": "standin", "max_risk": "low", "skills": ["github-review"]}}
+    with pytest.raises(Denied, match="Plain bot has no internet access.*step review of workflow github-review.*reads words "
+                                     "written outside the practice"):
+        gh._create_member(lee, {**plain, "roles": ["github-reviewer"]})
+    assert not gh.db.members.exists({"_id": "plain-bot"})
+    gh._create_member(lee, {**plain, "roles": []})
+    with pytest.raises(Denied, match="Plain bot has no internet access"):
+        gh.set_roles(lee, "plain-bot", ["github-reviewer"])
+    assert "github-reviewer" not in gh.member("plain-bot")["roles"]
+    gh.set_roles(lee, "plain-bot", ["project-member"])                                   # any other role: as before
+    assert gh.web_roles() >= {"github-reviewer"}
+
+
+def test_a_pack_whose_review_agent_has_no_internet_access_is_not_loaded(tmp_path):
+    """Through ``pack.load`` (install and upgrade load the pack): the shipped overlay without ``pr-reviewer`` listed."""
+    from nova import pack as packmod
+    src = ROOT / "overlays" / "openteams"
+    d = tmp_path / "openteams"
+    shutil.copytree(src, d, ignore=shutil.ignore_patterns("__pycache__"))
+    toml = (src / "pack.toml").read_text()
+    loaded = packmod.load(str(d), run_code=False, run_modules=False)                      # as it ships: fine
+    assert "pr-reviewer" in web_access.agent_ids(loaded)
+    cut = (toml.replace('agents = ["projects-researcher", "pr-reviewer"]', 'agents = ["projects-researcher"]')
+           .replace('pr-reviewer = ["mcp:github"]\n', "")
+           .replace('agents = ["pr-reviewer"]', 'agents = ["projects-researcher"]'))
+    assert cut != toml
+    (d / "pack.toml").write_text(cut)
+    with pytest.raises(ValueError, match="the agent pr-reviewer is not in \\[internet\\] agents.*outside work.*"
+                                         "github-review.*only one with internet access"):
+        packmod.load(str(d), run_code=False, run_modules=False)
+
+
+# ------------------------------------------------------------------------------ the read is the module's, under the workflow
+def test_the_provider_reads_as_the_workflow_never_as_the_agent(gh):
+    asked_for(gh)
+    sync(gh)
+    run = review_runs(gh, pr_ref(gh))[0]
+    gh._fake.actors.clear()
+    gh._lib.review.provide_pull(gh.engine, run, None, gh.member(AGENT))
+    actor, = gh._fake.actors
+    assert actor == gh.engine.automation_actor(run) and actor["kind"] == "automation"
+    assert actor["id"] == f"workflow:github-review@v{run['version']}"
+
+
+def test_with_real_github_the_web_agent_reads_and_the_workflow_posts_with_the_review_token_alone(wire):
+    """The shipped set-up through the real outside client: the review agent is a web agent; the module reads the pull request
+    for it (as the workflow, so the track's ``outside.called`` names the workflow), only the one comment is a POST, and it
+    carries the review agent's own token. The write token is on no request."""
+    asked_for(wire)
+    sync(wire)
+    ref = pr_ref(wire)
+    run, = review_runs(wire, ref)
+    reviewed(wire)
+    hits = wire._fake.hits
+    posts = [x for x in hits if x["method"] == "POST"]
+    assert len(posts) == 1 and posts[0]["path"] == f"/repos/{OPS}/issues/7/comments"
+    assert posts[0]["authorization"] == f"Bearer {TOKENS['GITHUB_REVIEW_TOKEN']}"
+    assert {x["authorization"] for x in hits if x["method"] == "GET"} == {f"Bearer {TOKENS['GITHUB_READ_TOKEN']}"}
+    assert not any(TOKENS["GITHUB_WRITE_TOKEN"] in x["authorization"] for x in hits)   # no request carries the write token
+    workflow = wire.engine.automation_actor(run)["id"]
+    called = [e for e in wire.db.events.find({"action": "outside.called"})]
+    reads = [e for e in called if e["data"]["method"] == "GET" and e["data"]["path"] == f"/repos/{OPS}/pulls/7"]
+    assert {e["actor"] for e in reads} == {"tick:github.sync", workflow}               # the poll's, and the step's: the workflow's
+    assert len([e for e in reads if e["actor"] == workflow]) >= 2                    # the context's read, and the post's re-read
+    assert any(e["data"]["method"] == "POST" and e["actor"] == workflow for e in called)    # and so is the post
+    assert AGENT not in {e["actor"] for e in called}
+    assert read(wire, ref)["reviews"] == 1 and review_runs(wire, ref)[0]["status"] != "running"
+    mine = {e["action"] for e in wire.db.events.find({"actor": AGENT})}
+    assert mine and mine <= web_access.WORK_ACTIONS | web_access.ALLOWED_ACTIONS
