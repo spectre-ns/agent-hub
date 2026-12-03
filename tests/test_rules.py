@@ -17789,6 +17789,11 @@ def test_a_record_out_of_reach_is_named_by_nothing_that_shows_a_run_or_the_track
     event of a run that names one keeps only its structure (a private project's epic, planned from a public page)."""
     import test_wiki_epic as t
     t.test_a_non_member_sees_no_trace_of_a_private_epic_on_the_page_it_was_planned_from(plan, web)
+
+
+def test_an_event_of_a_run_that_names_a_record_out_of_reach_keeps_only_its_structure_on_the_track(plan, web):
+    """AGENTS.md: the same, on the track's API (``Viewer.event``)."""
+    import test_wiki_epic as t
     t.test_the_track_api_gives_a_non_member_no_title_project_or_id_of_a_private_epic_in_the_run_that_made_it(plan, web)
 
 
