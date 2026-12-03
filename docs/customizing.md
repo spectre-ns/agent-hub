@@ -304,7 +304,7 @@ writes nothing.
   it can be made from kept text (`[keep]` in the type, see docs/packs.md). It opens that record's own create form, started
   with the answer's title and words, which you may change before you press Create. Nothing is made until you do. A kind you
   may not make is not offered.
-- **Keep on a record** asks for a record, found by typing its key (such as COMM-12) or its name, with the same suggestions as
+- **Keep on a record** asks for a record, found by typing its key or its name, with the same suggestions as
   the link box in a page, and adds the answer as a comment on it, in your name, with a line saying which agent said it and
   that you kept it. On the record it is shown as formatted text, marked "kept from a chat". A record you cannot reach is
   "not there": the refusal says that no record has that key. A comment holds

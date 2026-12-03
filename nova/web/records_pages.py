@@ -15,6 +15,7 @@ import urllib.parse
 from .. import pack as packmod
 from .. import export as exportmod
 from .. import listing, schema, visibility
+from ..schema import a_an  # noqa: F401  (said here too: pages and web modules import it from this module)
 from ..hub import Conflict, HubError, Denied, Invalid, NotFound
 from .. import clock, decimals
 
@@ -98,20 +99,6 @@ PICK = 300  # options a picker lists; past this it is a search box
 REQ = '<span class="req" aria-hidden="true"> *</span>'  # a required field's marker (the control says required)
 REQ_NOTE = f'<p class="muted req-note">{REQ.replace(" *", "*")} required</p>'
 _IDS = itertools.count(1)  # control ids: unique on a page, and against a page a dialog opens over
-
-
-def a_an(words: str) -> str:
-    """The words with "a" or "an" before them, by how they are said: an appointment, a unit, an SOP."""
-    w = words.strip()
-    first = w.split(" ", 1)[0] if w else ""
-    if len(first) > 1 and first.isupper():  # an acronym is said letter by letter
-        return ("an " if first[0] in "AEFHILMNORSX" else "a ") + w
-    low = w.lower()
-    if low.startswith(("uni", "use", "usu", "uti", "eu", "one", "once")):
-        return "a " + w
-    if low.startswith(("hour", "honest", "honour", "heir")):
-        return "an " + w
-    return ("an " if low[:1] in "aeiou" else "a ") + w
 
 
 class _Without:

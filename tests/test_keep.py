@@ -392,12 +392,12 @@ def test_a_record_out_of_reach_is_not_there(team):
     for to in (hidden, h.key_of(hidden)):
         st, got = keep_on(app, h, who, cid, mid, to)
         assert st == 404 and got["error"] == (
-            f"No record has the key \u201c{to}\u201d. Its key is at the top of its page, for example COMM-12.")
+            f"No record has the key \u201c{to}\u201d. A record's key is at the top of its page.")
     assert list(h.db.live_comments.find({"ref": hidden})) == [] and not h.db.chat_messages.get(mid).get("parts")
     st, got = keep_on(app, h, who, cid, mid, "Story/000000000000")
     assert st == 404 and "No record has the key" in got["error"]
     st, got = keep_on(app, h, who, cid, mid, "")
-    assert st == 422 and got["error"] == "Say which record: its key, such as COMM-12, or start typing its name."
+    assert st == 422 and got["error"] == "Say which record: type its key, or start typing its name and pick it."
 
 
 def test_a_long_answer_is_refused_never_cut_and_the_refusal_says_what_to_do(team):
