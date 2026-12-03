@@ -67,7 +67,8 @@ def file_page(engine, run, step, params, actor):
     """``wiki-research.file``: the drafted page (``body``, ``sources``, ``gaps``) written on the run's wiki page, with the
     title the person who read it gave (``title``), else the agent's (``draft_title``). The text is built by
     ``keep.compose``: a note naming the agent (``agent``) and the date (``date``) with a warning that it was written
-    after reading the web, then the text, what the agent could not establish, and its Sources. It is written through the
+    after reading the web (only when the hub marked the draft as read from outside words), then the text, what the
+    agent could not establish, and a Sources list for any source the text does not name. It is written through the
     core's ``record.update``, so the write is checked, versioned and in the page's History. The page keeps its status:
     it stays a draft, and a person publishes it with the page's own move. Refused if the page has been written, or
     archived, since the research was asked for."""
@@ -98,8 +99,11 @@ def file_page(engine, run, step, params, actor):
     if gaps:
         text += f"\n\n## What it could not establish\n\n{gaps}"
     sources = [a for a in dict.fromkeys(_lines(params.get("sources"))) if _web(a)]
-    outside = params.get("outside")
-    outside = not (outside is False or str(outside).strip().lower() in ("false", "no", "0"))  # a web agent: warn
+    # the hub's mark on an agent's draft (``{"web": calls, "kind": "web" | "words"}``): the page says it was written
+    # after reading outside words only when the mark says so. A person's own draft has no mark ({{draft.outside}} then
+    # renders to nothing), and nothing they wrote is said to come from the web.
+    mark = params.get("outside")
+    outside = isinstance(mark, dict) and mark.get("kind") in ("web", "words")
     _, kept = keep.compose(text, agent_name=str(params.get("agent") or "an agent"),
                            date=str(params.get("date") or engine.now().date().isoformat()),
                            outside=outside, sources=sources)
@@ -187,27 +191,44 @@ def _results(ctx) -> list[str]:
 
 def research_standin(ctx):
     """The tool loop, scripted: a search for the question, then a fetch of the first address it returned, then done.
-    Called like a chat stand-in: ``fn(ctx) -> {text, calls}``."""
+    Called like a chat stand-in (the hub's ``Standin.chat``, for ``research:<skill id>``): ``fn(ctx) -> {text, calls}``,
+    ``ctx`` holding the ``rounds`` so far, each ``results`` round with the text the hub framed for each call."""
+    from nova import web_access
     got = _results(ctx)
     if not got:
         return {"calls": [{"name": "web_search", "args": {"query": _question(ctx)}}]}
     if len(got) == 1:
-        found = [a for a in _addresses(got[0]) if _web(a)]
+        found = [a for a in web_access.addresses(got[0]) if _web(a)]  # the addresses the hub will let it fetch
         if found:
             return {"calls": [{"name": "web_fetch", "args": {"url": found[0]}}]}
     return {"text": "I read what the search found and have what I need."}
 
 
+def _pages(ctx) -> list[str]:
+    """The words of the pages the step fetched, as the runner puts them in the step's context (``web:results``): the
+    hub's frame and the page's own address left out."""
+    out = []
+    for r in (ctx.get("context") or {}).get("web:results") or []:
+        if isinstance(r, dict) and r.get("tool") == "web_fetch" and not r.get("error"):
+            lines = [ln for ln in str(r.get("text") or "").splitlines() if not ln.startswith(("[UNTRUSTED", "[END OF"))]
+            out.append(" ".join(ADDRESS.sub("", " ".join(lines[1:])).split()))
+    return [p for p in out if p]
+
+
 def standin_research(ctx):
-    """The stand-in model's page: built from what the step read, the addresses the hub recorded (``ctx["internet"]``)
-    and the words of the pages it fetched, if it is shown them. Nothing the pages said is an address of its own."""
-    seen = sorted(a for a in (ctx.get("internet") or {}).get("seen") or [] if _web(a))[:5]
+    """The stand-in model's page, built from what the step read: the addresses the hub recorded (``ctx["internet"]``,
+    the step's own words) and those in the results the runner put in the step's context (``web:results``, which the
+    runner reads after it fetched ``internet``), and the words of the pages it fetched. Nothing the pages said is an
+    address of its own."""
+    from nova import web_access
+    results = (ctx.get("context") or {}).get("web:results") or []
+    named = [*((ctx.get("internet") or {}).get("seen") or []),
+             *(a for r in results if isinstance(r, dict) for a in web_access.addresses(r.get("text")))]
+    seen = sorted(dict.fromkeys(a for a in named if _web(a)))[:5]
     if not seen:
         return {"answer": {}, "escalate": True, "reason": "nothing was read from the web, so there is nothing to draft"}
     question = _question(ctx)
-    read = ctx.get("research")
-    read = read.get("text") if isinstance(read, dict) else read
-    said = " ".join(ADDRESS.sub("", str(read or "")).split())[:600]
+    said = " ".join(_pages(ctx))[:600]
     first = seen[0]
     body = (f"## What the pages say\n\n{said or 'The pages found for this question were read.'} ({first})\n\n"
             f"## Where it comes from\n\n" + "\n".join(f"- {a}" for a in seen))
