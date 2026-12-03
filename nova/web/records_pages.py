@@ -135,7 +135,9 @@ class RecordPages:
         else is refused (``Hub._check_people_named``, ``Hub._role_problems``; a step's, ``Engine._pick_problems``).
         A step's answer field may carry ``_agents``, the ids of the agents that could take the work it names
         (``Engine.answer_agents``): no other agent is offered. ``_about``: the record the step's work is about, from
-        ``Engine.fields_for``: only those who may be given work about it (``Engine.may_be_given``) are offered."""
+        ``Engine.fields_for``: only those who may be given work about it (``Engine.may_be_given``) are offered.
+        ``_team_of``: the scope record a record's own field falls under, when it lists its members or is limited
+        (``Hub.scope_to_name_in``): only those it may name are offered, whoever is named now kept and shown."""
         kinds = ("person", "agent") if f.get("agents") else ("person",)
         out = [m for k in kinds for m in self.hub.members(k) if m["status"] == "active"]
         if "_agents" in f:
@@ -145,6 +147,8 @@ class RecordPages:
             out = [m for m in out if m["id"] in held]
         if f.get("_about"):  # a step's answer about a record: only those it may be given to (its scope's members)
             out = [m for m in out if self.hub.engine.may_be_given(m, f["_about"])]
+        if f.get("_team_of"):  # a record's own field, its scope listing members: only those (``Hub.may_be_named_in``)
+            out = [m for m in out if self.hub.may_be_named_in(m, f["_team_of"])]
         have = {m["id"] for m in out}
         for v in current if isinstance(current, list) else [current]:
             mid = v.removeprefix("member:") if isinstance(v, str) and v else None
@@ -1153,6 +1157,10 @@ class RecordPages:
         if f.get("required_unless") and rec:  # not required while the record is in the state that excuses it
             f = {**f, "required": schema.is_required(f, rec)}
         spec = {**f, "name": name}
+        if f["type"] == "member" and f.get("form_default") != "me" and rec and rec.get("resourceType") and (
+                rt := self.hub.record_type(rec["resourceType"])) is not None:
+            if team := self.hub.scope_to_name_in(rt, rec):  # the people its scope lists are those it may name
+                spec["_team_of"] = team
         if f["type"] == "table":
             return self._table_grid(f, vals[0] if vals else [], me)
         if f["type"] == "reference":
@@ -1326,6 +1334,7 @@ class RecordPages:
         field with the pack's ``advanced`` ones (whole structures, as JSON) folded away below. ``skip``: names of
         fields the form does not offer (a part's owner, set already)."""
         tabs = self._on_screen(rt, op)
+        rec = {"resourceType": rt.id, **rec} if rec else rec  # (a new record's seed names its type: its scope's team)
         if skip:
             tabs = [{**t, "fields": [f for f in t["fields"] if f["name"] not in skip]} for t in tabs] \
                 if tabs is not None else None

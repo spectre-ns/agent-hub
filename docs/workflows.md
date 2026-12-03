@@ -545,7 +545,13 @@ lists its members, to those members (and holders of its override role), whether 
 A project that is open to every reader but lists its team still offers only its team under "Who does it", and a pick of
 anyone else, by hand or over the API, is refused: "Ana Roy is not a member of this project, so cannot be picked". A scope
 that lists no one has no team, and every reader who holds the role is offered. This is the same for the people a move
-sets going (`assignable`), for a step's own `member` field ("Who does it") and for `assign`.
+sets going (`assignable`), for a step's own `member` field ("Who does it") and for `assign`. A member field of the
+record itself (an issue's Assignee on its New and Edit pages) follows the same rule: where the project lists its
+members it offers only them (and holders of its override role), a save naming anyone else, from the form or over the
+API or chat, is refused the same way, and someone it already names who has since left the project still shows and
+does not block saving the other fields. (The New page filters once the project is known, as when it is opened from the
+project; before that a refusal on save says it. A field that starts as the person making the record, such as Reporter,
+is who raised it, not who the work goes to, and is not limited.)
 
 ### Moving the record on its page
 

@@ -380,19 +380,26 @@ def test_the_last_member_of_a_limited_scope_leaves_only_with_an_override_role(hu
 
 def test_a_member_field_of_a_record_in_a_limited_scope_names_only_its_members(hub):
     """Rule 6 (the writing side): a member field on a record in a limited scope (a reviewer) names a member of the
-    scope or who holds the override role; a record in an open scope names anyone; what the record already named is kept."""
+    scope or who holds the override role; a record in an open scope names anyone unless the scope lists its members (then only them); what the record already named is kept."""
     refs = _world(hub)
     amara = M(hub, "dr-amara")
     with pytest.raises(Invalid) as e:
         hub.update_record(amara, refs["audit_acme"], {"reviewer": "dr-liam"})
-    assert e.value.problems == ["Reviewer: Dr. Liam Fraser is not a member of this client, so cannot be named in it"]
+    assert e.value.problems == ["Reviewer: Dr. Liam Fraser is not a member of this client, so cannot be picked"]
     hub.update_record(amara, refs["audit_acme"], {"reviewer": "rana"})  # a member
     hub.update_record(amara, refs["audit_acme"], {"reviewer": "noor"})  # an override holder
     hub.update_record(amara, refs["audit_acme"], {"reviewer": "scribe-agent"})  # an agent in the list
     with pytest.raises(Invalid, match="has problems") as e:
         hub.update_record(amara, refs["audit_acme"], {"reviewer": "clinical-admin-agent"})
     assert "not a member of this client" in e.value.problems[0]
-    hub.update_record(amara, refs["audit_cove"], {"reviewer": "dr-liam"})  # open
+    # an open scope that lists its members names only them too (who reads it is not who is named); one that lists no one
+    # names anyone
+    with pytest.raises(Invalid) as e:
+        hub.update_record(amara, refs["audit_cove"], {"reviewer": "dr-liam"})
+    assert e.value.problems == ["Reviewer: Dr. Liam Fraser is not a member of this client, so cannot be picked"]
+    hub.update_record(amara, refs["audit_cove"], {"reviewer": "dr-amara"})
+    hub.update_record(amara, refs["cove"], {"people": []})
+    hub.update_record(amara, refs["audit_cove"], {"reviewer": "dr-liam"})
     hub.update_record(amara, refs["audit_acme"], {"title": "Still named"})  # an agent already there stays
 
 
