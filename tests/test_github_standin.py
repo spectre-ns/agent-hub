@@ -74,10 +74,10 @@ def test_a_reviewer_reads_the_pull_requests_own_change_through_the_real_path(gh)
     first, second = (gh._lib.client.read_pull(gh, OPS, n) for n in (101, 102))
     assert "retry_failed_uploads" in first["files"][0]["name"] and "invoice_total" in second["files"][0]["name"]
     assert first["files"] != second["files"] and "quiet" not in str(first["files"])
-    held = gh._lib.sync.load_state(gh)["stand_in"][0]["pulls"]
+    held = gh._lib.sync.load_stand_in(gh)[0]["pulls"]
     for p in held:
         p.pop("files")                                                  # an older demo's held pull request has none kept
-    gh._lib.sync.save_state(gh, {**gh._lib.sync.load_state(gh), "stand_in": [{"repo": OPS, "pulls": held}]})
+    gh.db.set_setting("github_stand_in", {"rows": [{"repo": OPS, "pulls": held}]})
     again = gh._lib.client.read_pull(gh, OPS, 101)
     assert again["files"] == first["files"]                              # made the same way from its title and branch
 
@@ -101,7 +101,7 @@ def test_the_page_is_not_found_unless_the_hub_is_a_stand_in_and_is_refused_to_wh
     gh.authz.write([("role:github-reader", "assignee", member_ref("ren"))])   # reads pull requests, changes no work
     assert call(ghweb, "GET", PAGE, token(gh, "ren"))[0] == 403
     assert call(ghweb, "POST", PAGE, token(gh, "ren"), form={"verb": "sync"})[0] == 403
-    assert not gh._lib.sync.load_state(gh).get("stand_in")                # the refused wrote nothing
+    assert not gh._lib.sync.load_stand_in(gh)                             # the refused wrote nothing
 
 
 def test_a_story_s_development_panel_links_to_the_page_only_on_the_stand_in(gh, ghweb):
@@ -290,3 +290,75 @@ def test_a_page_with_no_may_of_its_own_is_for_people_only(gh, ghweb, monkeypatch
     assert call(ghweb, "GET", PAGE, t)[0] == 403
     assert call(ghweb, "POST", PAGE, t, form={"verb": "sync"})[0] == 403
     assert call(ghweb, "GET", PAGE, token(gh, "lee"))[0] == 200
+
+
+# ------------------------------------------------------------------------------- the poll and the page at the same time
+def _in_another_thread(fn, *args):
+    """Run ``fn`` on its own thread, as the web server runs the page's acts, and wait for it: a poll that held the lock
+    while it follows would leave it waiting, and this would fail."""
+    import threading
+    out = {}
+
+    def run():
+        try:
+            out["value"] = fn(*args)
+        except BaseException as exc:  # noqa: BLE001 - handed back to the test
+            out["error"] = exc
+    t = threading.Thread(target=run)
+    t.start()
+    t.join(20)
+    assert not t.is_alive(), "the act waited for the poll's follow: the lock is held while a follow runs"
+    if "error" in out:
+        raise out["error"]
+    return out.get("value")
+
+
+def test_an_act_on_the_page_during_a_follow_of_the_poll_is_not_lost_and_the_poll_keeps_its_own_waiting_follows(gh, monkeypatch):
+    on(gh)
+    stage, lee = acts(gh)
+    a, b = story(gh, "OPS", "Report"), story(gh, "OPS", "Export")
+    for s in (a, b):
+        stage.act(gh, lee, "open", {"repo": OPS, "title": f"{gh.key_of(s)} {read(gh, s)['title']}", "branch": "", "author": "ethan-b"})
+    stage.sync_now(gh, lee)
+    stage.act(gh, lee, "approve", {"repo": OPS, "number": "101", "reviewer": "dana-r"})   # the poll will follow this one
+    seen, real = [], gh._lib.sync.start_follow
+
+    def follow(hub, ref, actor=None):
+        seen.append(ref)
+        if len(seen) == 1:   # in the middle of the poll's follow the presenter clicks Merge, and the poll adds a follow of its own
+            _in_another_thread(stage.act, hub, lee, "merge", {"repo": OPS, "number": "101"})
+            _in_another_thread(stage.act, hub, lee, "approve", {"repo": OPS, "number": "102", "reviewer": "dana-r"})
+            hub.db.set_setting("github_sync", {**hub.db.get_setting("github_sync"), "late": True})   # a change of another thread
+            gh._lib.sync.update_state(hub, lambda st: gh._lib.sync.repo_state(st, OPS).__setitem__(
+                "pending_follow", [*gh._lib.sync._pending(gh._lib.sync.repo_state(st, OPS), []), {"ref": "PullRequest/late", "tries": 0}]))
+        return real(hub, ref, actor)
+
+    monkeypatch.setattr(gh._lib.sync, "start_follow", follow)
+    stage.sync_now(gh, lee)
+    monkeypatch.setattr(gh._lib.sync, "start_follow", real)
+    pulls = {p["number"]: p for r in gh._lib.sync.load_stand_in(gh) for p in r["pulls"]}
+    assert pulls[101]["merged_at"] and pulls[101]["state"] == "closed"     # the merge made during the follow is kept
+    assert [r["state"] for r in pulls[102]["reviews"]] == ["APPROVED"]      # and so is the second act
+    assert gh.db.get_setting("github_sync")["late"] is True                 # the poll's save did not take another thread's change back
+    assert "PullRequest/late" in [x["ref"] for x in gh._lib.sync.repo_state(gh._lib.sync.load_state(gh), OPS)["pending_follow"]]
+    assert "stand_in" not in gh.db.get_setting("github_sync")               # the poll's own state does not hold the pull requests
+    stage.sync_now(gh, lee)                                                  # the next poll reads both
+    assert prs(gh)[101].get("merged_on")                                    # the merge reached Nova
+
+
+def test_the_stand_in_s_pull_requests_are_in_a_setting_of_their_own_and_a_demo_built_before_is_moved_on_its_first_read(gh):
+    on(gh)
+    stage, lee = acts(gh)
+    held = [{"repo": OPS, "pulls": [{"number": 7, "title": "Old", "state": "open", "draft": False, "merged_at": None,
+                                     "updated_at": "2026-01-01T00:00:00Z", "reviews": [], "check_runs": []}]}]
+    gh.db.set_setting("github_sync", {"repos": [{"repo": OPS, "cursor": "2026-01-01T00:00:00Z"}], "stand_in": held})   # before
+    gh.db.del_setting("github_stand_in")
+    assert gh.db.get_setting("github_stand_in") is None
+    assert [h["pulls"][0]["number"] for h in stage.held(gh) if h["repo"] == OPS] == [7]       # read from the old place
+    assert gh.db.get_setting("github_stand_in") == {"rows": held}                           # moved
+    old = gh.db.get_setting("github_sync")
+    assert "stand_in" not in old and old["repos"][0]["cursor"] == "2026-01-01T00:00:00Z"    # the poll's own state is kept
+    stage.act(gh, lee, "close", {"repo": OPS, "number": "7"})
+    assert gh._lib.sync.load_stand_in(gh)[0]["pulls"][0]["state"] == "closed"               # and written to the new place
+    gh.db.set_setting("github_sync", {**gh.db.get_setting("github_sync"), "stand_in": held})   # a stale copy left behind is not read
+    assert gh._lib.sync.load_stand_in(gh)[0]["pulls"][0]["state"] == "closed"

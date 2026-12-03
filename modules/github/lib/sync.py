@@ -12,18 +12,25 @@ while it lasts; the rest is raised once at the end, so the core logs it as ``tic
 What is kept between polls, in ``settings["github_sync"]``: ``last_run``, and for each repository its ``cursor`` (the
 latest ``updated_at`` read), its first page's ``etag``, ``backoff_until``, ``check_from`` (where the next round of checks
 read again starts), ``pending_follow`` (the pull requests written whose ``github-follow`` has not started yet: a poll that
-cannot start one keeps it and the next poll starts it again) and, under the demo's stand-in, the canned pull requests
-(``stand_in``) and ``stand_in_told`` (the one notice that a hub that is not a demo reads nothing from GitHub).
+cannot start one keeps it and the next poll starts it again) and, under the demo's stand-in, ``stand_in_told`` (the one
+notice that a hub that is not a demo reads nothing from GitHub). The stand-in's canned pull requests are in a setting of their
+own, ``settings["github_stand_in"]``, so the poll's saves never write them: the poll only reads them, and the page's acts only
+write them. Every change of either setting is a load, a change and a save under one lock (``LOCK``), and never holds it
+while a ``github-follow`` runs; a demo built before the split, with its pull requests under ``github_sync``, is moved on its
+first read.
 
 Whose pull requests count: a pull request is matched to stories by its keys only when its author is one the practice
 mapped (``[practice.github.logins]``) or GitHub says the repository knows (``author_association`` OWNER, MEMBER or
 COLLABORATOR), and a review counts only from such a reviewer; a pull request that names more than ``MAX_KEYS`` stories is
 matched to none. Any other is still a pull request record, its stories untouched, and the lead is told once (``held_back``)."""
 
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 
 SETTING = "github_sync"
+STAND_IN_SETTING = "github_stand_in"   # the demo's held pull requests: ``{"rows": [{"repo", "pulls": [...]}]}``
+LOCK = threading.RLock()               # the poll (the clock's thread) and the stand-in page's acts (server threads) share the settings
 ACTOR = {"id": "tick:github.sync", "kind": "automation", "name": "GitHub", "status": "active"}
 FOLLOW = "github-follow"
 MAX_DETAIL = 30          # pull requests whose reviews and checks one poll reads (the oldest changes first)
@@ -45,6 +52,40 @@ def load_state(hub) -> dict:
 
 def save_state(hub, state: dict) -> None:
     hub.db.set_setting(SETTING, state)
+
+
+def update_state(hub, change):
+    """Load the poll's state, run ``change(state)`` on it and save it, all under ``LOCK``: another thread's change of
+    the state is never overwritten by a copy loaded before it. Returns what ``change`` returns. Never run a follow in it."""
+    with LOCK:
+        state = load_state(hub)
+        out = change(state)
+        save_state(hub, state)
+        return out
+
+
+def load_stand_in(hub) -> list[dict]:
+    """The demo's held pull requests, ``[{"repo", "pulls": [...]}]``. A demo built before they had a setting of their own
+    keeps them in ``github_sync`` (``stand_in``): they are moved here the first time they are read."""
+    with LOCK:
+        s = hub.db.get_setting(STAND_IN_SETTING)
+        if s is None:
+            old = hub.db.get_setting(SETTING, {}) or {}
+            if "stand_in" not in old:
+                return []
+            s = {"rows": [r for r in old.get("stand_in") or [] if isinstance(r, dict)]}
+            hub.db.set_setting(STAND_IN_SETTING, s)
+            hub.db.set_setting(SETTING, {k: v for k, v in old.items() if k != "stand_in"})
+        return [r for r in s.get("rows") or [] if isinstance(r, dict)]
+
+
+def update_stand_in(hub, change):
+    """Load the held pull requests, run ``change(rows)`` on them and save them, under ``LOCK``. Returns what it returns."""
+    with LOCK:
+        rows = load_stand_in(hub)
+        out = change(rows)
+        hub.db.set_setting(STAND_IN_SETTING, {"rows": rows})
+        return out
 
 
 def repo_state(state: dict, name: str) -> dict:
@@ -281,9 +322,7 @@ def apply_pulls(hub, repo_cfg: dict, payloads: list[dict], actor: dict, *, now=N
         if moved is not None and FOLLOWED & set(diff):
             moved.append(ref)
     if starts != (rs.get("review_starts") or []):   # what the hourly cap counts: kept with the repository's own state
-        state = load_state(hub)
-        repo_state(state, repo_cfg["name"])["review_starts"] = starts
-        save_state(hub, state)
+        update_state(hub, lambda st: repo_state(st, repo_cfg["name"]).update(review_starts=starts))
     for issue in sorted(dropped):   # a story the pull request stopped naming: its roll-up without this one
         lb.rollup.settle_issue(hub, issue, actor)
     return changed
@@ -361,48 +400,53 @@ def _pending(rs: dict, add: list[str]) -> list[dict]:
 def _retry_follows(hub, names: list[str], errors: list[str]) -> None:
     """Start ``github-follow`` on each pull request the repositories ``names`` still have waiting for it. One that starts
     (or has nothing to follow now) is taken off the list; one that raises stays, and is said in ``errors``, until it has
-    been tried ``FOLLOW_TRIES`` times. A failure never keeps the others from starting."""
-    state = load_state(hub)
+    been tried ``FOLLOW_TRIES`` times. A failure never keeps the others from starting. The follows run outside ``LOCK``
+    (they move stories, and may take a while); what they did is then put on the list as it is by then: an entry another
+    thread added meanwhile stays, and the stand-in's pull requests are not in this setting to be overwritten."""
+    waiting = update_state(hub, lambda st: {n: _pending(repo_state(st, n), []) for n in names})
+    done = {}   # name -> {ref: its entry again when it must wait, or None when it is off the list}
     for name in names:
-        rs = repo_state(state, name)
-        left = []
-        for item in _pending(rs, []):
+        done[name] = {}
+        for item in waiting[name]:
             try:
                 start_follow(hub, item["ref"])
+                done[name][item["ref"]] = None
             except Exception as exc:  # noqa: BLE001 - said at the end of the poll; tried again at the next
                 item["tries"] = int(item.get("tries") or 0) + 1
                 errors.append(f"{name}: the follow-up of {item['ref']} did not start: {str(exc)[:200]}")
-                if item["tries"] < FOLLOW_TRIES:
-                    left.append(item)
-        if rs.get("pending_follow") or left:
-            rs["pending_follow"] = left
-    save_state(hub, state)
+                done[name][item["ref"]] = item if item["tries"] < FOLLOW_TRIES else None
+
+    def settle(st):
+        for name, outcome in done.items():
+            rs = repo_state(st, name)
+            now = [x for x in rs.get("pending_follow") or [] if isinstance(x, dict) and x.get("ref")]
+            kept = [outcome[x["ref"]] if x["ref"] in outcome else x for x in now]
+            if now or any(v for v in outcome.values()):
+                rs["pending_follow"] = [x for x in kept if x]
+    update_state(hub, settle)
 
 
 def _follow(hub, name: str, refs: list[str], errors: list[str]) -> None:
     """Keep ``refs`` (pull requests that changed) to be followed, and follow them."""
-    state = load_state(hub)
-    rs = repo_state(state, name)
-    rs["pending_follow"] = _pending(rs, refs)
-    save_state(hub, state)
+    update_state(hub, lambda st: repo_state(st, name).update(pending_follow=_pending(repo_state(st, name), refs)))
     _retry_follows(hub, [name], errors)
 
 
-def _say_stand_in(hub, state: dict) -> None:
+def _say_stand_in(hub) -> None:
     """On a hub that is not a demo, the first poll under the stand-in tells the escalation role, once, that nothing is read
     from GitHub: an overlay copied from the demo keeps ``stand_in = true`` until a pack upgrade takes it out."""
-    if state.get("stand_in_told"):
+    def told(st):
+        st["stand_in_told"] = True
+    if load_state(hub).get("stand_in_told"):
         return
     if hub.is_demo():   # a demo says nothing (and a hub never becomes one later: not asked again)
-        state["stand_in_told"] = True
-        save_state(hub, state)
+        update_state(hub, told)
         return
     from nova.engine import UNHANDLED_WORKFLOW, home_run
     with hub.db:
         run_id = home_run(hub, UNHANDLED_WORKFLOW, title="GitHub is not connected here", started_by="clock", cause=None)
         hub.engine.alert({"id": run_id}, None, STAND_IN_NOTICE, role=hub.practice.get("escalation_role"))
-    state["stand_in_told"] = True
-    save_state(hub, state)
+    update_state(hub, told)
 
 
 def sync(hub, now=None) -> dict:
@@ -413,19 +457,21 @@ def sync(hub, now=None) -> dict:
     if not cfg["repos"]:
         return {"skipped": "no repository is named in [practice.github]"}
     t = instant(hub, now)
-    state = load_state(hub)
-    last = _parse(state.get("last_run"))
-    if last and (t - last).total_seconds() < cfg["poll_seconds"]:
+
+    def begin(st):   # the check and the claim are one change, so two callers at once do not both run
+        last = _parse(st.get("last_run"))
+        if last and (t - last).total_seconds() < cfg["poll_seconds"]:
+            return False
+        st["last_run"] = _iso(t)
+        return True
+    if not update_state(hub, begin):
         return {"skipped": "not yet"}
-    state["last_run"] = _iso(t)
-    save_state(hub, state)
     errors = []
     _retry_follows(hub, [r["name"] for r in cfg["repos"]], errors)   # the follows an earlier poll could not start
-    state = load_state(hub)
     if cfg["stand_in"]:   # no call at all: what the demo made is read again through the same path (nothing changes)
-        _say_stand_in(hub, state)
+        _say_stand_in(hub)
         changed = []
-        for held in state.get("stand_in") or []:
+        for held in load_stand_in(hub):   # only read: the page's acts write them
             row = lb.config.repo_of(cfg, held.get("repo"))
             if row:
                 moved = []
@@ -435,6 +481,7 @@ def sync(hub, now=None) -> dict:
         if errors:
             raise RuntimeError("; ".join(dict.fromkeys(errors)))
         return {"stand_in": True, "changed": changed}
+    state = load_state(hub)
     o = lb.client._outside()
     changed, deadline = [], time.monotonic() + BUDGET
     for row in cfg["repos"]:
@@ -446,22 +493,23 @@ def sync(hub, now=None) -> dict:
             payloads, keep, again = _read_repo(hub, cfg, row, rs, t, deadline)
             moved = []
             refs = apply_pulls(hub, row, payloads, ACTOR, now=t, moved=moved)
-            state = load_state(hub)   # apply_pulls keeps the repository's review count in it: this poll's changes go on that
-            rs = repo_state(state, row["name"])
-            rs.update(keep, backoff_until=None)
             # the pull requests that changed are kept to be followed BEFORE they are, so one whose follow cannot start
             # now is started again at a later poll (the poll that wrote it will not see it changed again)
-            rs["pending_follow"] = _pending(rs, [r for r in moved if (hub.records.read(*r.split("/", 1)) or {}).get("number")
-                                                 not in again])
-            save_state(hub, state)
+            fresh = [r for r in moved if (hub.records.read(*r.split("/", 1)) or {}).get("number") not in again]
+
+            def keep_it(st):   # apply_pulls keeps the repository's review count in the state: this poll's changes go on that
+                rs = repo_state(st, row["name"])
+                rs.update(keep, backoff_until=None)
+                rs["pending_follow"] = _pending(rs, fresh)
+            update_state(hub, keep_it)
             _retry_follows(hub, [row["name"]], errors)
             changed += refs
         except o.RateLimited as exc:
             until = lb.client.until_of(exc) or t + timedelta(seconds=BACKOFF)
-            state = load_state(hub)
-            for r in cfg["repos"]:   # a token's limit is every repository's
-                repo_state(state, r["name"])["backoff_until"] = _iso(until)
-            save_state(hub, state)
+            def back_off(st):
+                for r in cfg["repos"]:   # a token's limit is every repository's
+                    repo_state(st, r["name"])["backoff_until"] = _iso(until)
+            update_state(hub, back_off)
             break
         except (o.Unset, o.Blocked, o.Refused, o.Failed) as exc:
             errors.append(lb.client.explain(exc, cfg, row["name"]))
@@ -499,10 +547,10 @@ def demo_pulls(hub, repo_name: str, keys, *, authors=None, reviewers=None) -> li
             titles[str(key)] = lb.config.plain(story["title"], lb.config.TITLE_CAP)
     pulls = lb.standin.stand_in_pulls(row["name"], keys, authors=authors, reviewers=reviewers, now=_iso(t), titles=titles)
     refs = apply_pulls(hub, row, pulls, ACTOR, now=t)
-    state = load_state(hub)
-    held = [h for h in state.get("stand_in") or [] if str(h.get("repo")).lower() != row["name"].lower()]
-    state["stand_in"] = held + [{"repo": row["name"], "pulls": pulls}]
-    save_state(hub, state)
+
+    def keep_them(rows):
+        rows[:] = [h for h in rows if str(h.get("repo")).lower() != row["name"].lower()] + [{"repo": row["name"], "pulls": pulls}]
+    update_stand_in(hub, keep_them)
     for ref in refs:
         start_follow(hub, ref)
     return refs

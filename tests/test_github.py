@@ -806,11 +806,11 @@ def test_under_the_stand_in_one_follow_that_cannot_start_does_not_stop_the_rest(
     settings_with(gh, stand_in=True, repo=[{"name": OPS, "project": "OPS"}])
     stories = [story(gh, "OPS", f"Story {i}") for i in range(8)]
     gh._lib.sync.demo_pulls(gh, OPS, [gh.key_of(x) for x in stories])
-    state = gh.db.get_setting("github_sync")
-    for held_one in state["stand_in"]:
+    state = gh.db.get_setting("github_stand_in")
+    for held_one in state["rows"]:
         for p in held_one["pulls"][:3]:
             p["draft"] = not p["draft"]                                           # three of the held pull requests changed state
-    gh.db.set_setting("github_sync", state)
+    gh.db.set_setting("github_stand_in", state)
     tried = []
 
     def start(hub, ref, actor=None):
