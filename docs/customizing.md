@@ -248,8 +248,10 @@ offered to start, it says so rather than look for something else to do.
 What it may do is what **both** of you may do. It is offered a type, a move or a workflow only when both of you have
 it, it reaches a record only when neither of you is kept from it, it writes only fields both of you may write, and
 what comes back is redacted for both. Its own limits still hold: an agent without `direct_writes` makes and changes
-nothing directly (it may still start a workflow, whose steps go under the usual risk tiers and reviews), and no chat
-tool signs or approves.
+nothing directly (it may still start a workflow, whose steps go under the usual risk tiers and reviews), no chat
+tool signs or approves, and an agent that does write directly writes a record only at its start: it makes one and changes
+it only while it is in the state its lifecycle starts in, is offered no move at all, and is refused, in words, a change
+to a record a person has taken on from there (a published page, say). A person takes a record on.
 
 **Skills in a chat.** A skill that says `chat = true` is how its agent talks with a person (a planner that asks one
 question at a time and writes the plan up at the end, say): its instructions are said to the agent in every chat, with
@@ -272,7 +274,8 @@ risks and what is still open, reading the wiki page, project or issue you name f
 the planning is complete (and not before), it writes the plan as one page (Goal, Scope, Out of scope, Stories in outline,
 Risks, Open questions, Sources), asks which page it goes under if you have not said, and makes the wiki page itself, as a
 draft, with you as its owner (it is told your member id at the start of the chat). It tells you the page's key. The page stays
-a draft until a person publishes it. "Plan an epic from this page" (docs/projects.md) then starts from that page. Web
+a draft until a person publishes it, and that is the code's rule, not only its instructions: it changes the page only while
+it is a draft, and cannot publish, flag, archive or restore one, or change a page that is not a draft. "Plan an epic from this page" (docs/projects.md) then starts from that page. Web
 research stays with the researcher, whose kept pages are in the wiki for the planner to read.
 
 **A pull request reviewer, as the same overlay has one.** `pr-reviewer` reads a pull request for a person who asks about one,

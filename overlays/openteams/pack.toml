@@ -178,7 +178,7 @@ description = "Reads projects and their issues, the wiki and the client director
 [[roles]]
 id = "projects-planner"
 name = "Project planner"
-description = "Reads projects and their issues and the wiki, and writes wiki pages (as drafts: a person publishes them). Makes and moves no issue, starts no workflow and reads no client. For the agent that plans work in a chat and writes the plan up as a wiki page; never for one with internet access."
+description = "Reads projects and their issues and the wiki, and makes wiki pages and changes them while they are drafts (a person publishes them; a page that is no longer a draft, the code refuses it). Makes and moves no issue, starts no workflow and reads no client. For the agent that plans work in a chat and writes the plan up as a wiki page; never for one with internet access."
 
 [[roles]]
 id = "pr-reviewer"
@@ -272,6 +272,7 @@ roles = ["team-member", "project-lead", "project-member", "wiki-editor", "docume
 id = "projects-assistant"
 kind = "agent"
 name = "Project assistant"
+title = "Triages issues and drafts stories, release notes and sprint summaries"
 sponsor = "daniel"
 roles = ["project-assistant"]
 profile = { max_risk = "low", skills = ["projects-triage", "projects-breakdown", "projects-release-notes", "projects-sprint-summary"] }
@@ -280,6 +281,7 @@ profile = { max_risk = "low", skills = ["projects-triage", "projects-breakdown",
 id = "projects-agent"
 kind = "agent"
 name = "Project agent"
+title = "Works the issues assigned to it"
 sponsor = "daniel"
 roles = ["project-member"]
 profile = { max_risk = "low", skills = ["projects-work"] }
@@ -304,7 +306,7 @@ profile = { max_risk = "low", skills = ["config-assistant", "config-drafting"], 
 id = "projects-researcher"
 kind = "agent"
 name = "Project researcher"
-title = "Researches on the web"
+title = "Looks things up on the web and in Nova, and answers here"
 sponsor = "jacob"   # a sponsor reaches as far as the agent does: the client directory and relationships are jacob's too
 roles = ["projects-researcher", "wiki-researcher"]
 profile = { model = "ollama/qwen3.5:4b", max_risk = "low", skills = ["projects-researcher", "wiki-research"] }
@@ -313,12 +315,15 @@ profile = { model = "ollama/qwen3.5:4b", max_risk = "low", skills = ["projects-r
 # wiki page itself with the chat's create tool: a draft owned by that person, which a person publishes. direct_writes is
 # what lets an agent write outside the work it is given; this file is the reviewed record of it, and it is the only agent
 # here that has it. It has no internet access: a write by an agent that reads outside words is refused. A sponsor writes the
-# wiki as the agent does.
+# wiki as the agent does. Its limit is the core's, not its skill's: an agent that writes directly writes a record only
+# while it is at the state its lifecycle starts in, so it makes a page (a draft) and changes it while it is a draft, and
+# is refused any change to a page that has been published, flagged or archived, and offered no move (publish, flag,
+# archive) at all (nova/mcp.py, left_its_start).
 [[members]]
 id = "projects-planner"
 kind = "agent"
 name = "Project planner"
-title = "Plans work with you"
+title = "Plans work with you, then writes the plan up as a draft wiki page"
 sponsor = "daniel"
 roles = ["projects-planner"]
 profile = { max_risk = "low", skills = ["projects-planner"], direct_writes = true }
@@ -331,7 +336,7 @@ profile = { max_risk = "low", skills = ["projects-planner"], direct_writes = tru
 id = "pr-reviewer"
 kind = "agent"
 name = "Pull request reviewer"
-title = "Reads pull requests and says what it found"
+title = "Reads a pull request you name and says what it found"
 sponsor = "daniel"
 roles = ["pr-reviewer", "github-reviewer"]
 profile = { model = "ollama/qwen3.5:4b", max_risk = "low", skills = ["github-review", "pr-reviewer"] }

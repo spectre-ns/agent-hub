@@ -753,7 +753,9 @@ words unread, which the approving owners are told of.
 
 **A planning agent.** In the `openteams` overlay a planner (no internet access, `direct_writes`, a role that reads projects
 and their work and reads and writes the wiki) plans a piece of work with a person; when they say the plan is complete it
-writes it as one page and makes the wiki entry itself, as a draft with that person as its owner. "Plan an epic from this
+writes it as one page and makes the wiki entry itself, as a draft with that person as its owner. An agent that writes
+directly writes a record only at its start, so it changes that page only while it is a draft and has no move to make: it
+cannot publish, flag or archive a page, or change one a person has taken on. "Plan an epic from this
 page" starts from it. The same overlay has a pull request reviewer that reads a pull request through GitHub's own server for
 whoever asks, and, for a repository that opts in, reviews pull requests for the github module.
 
