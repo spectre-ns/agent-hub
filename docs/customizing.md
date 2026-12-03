@@ -455,7 +455,9 @@ no tools are named, so it gives none" as a warning to owners: on the command lin
 on a plain skill task, for a role a web agent holds. Its work goes in two stages. In the first the agent has only the tools
 the step names, at most 8 calls and 24000 characters of results in all, and its own words in that stage are thrown away.
 A page may be fetched only at an address the step has already seen: in a search result, in a page it fetched, or in the
-step's own context. This keeps what it knows from leaving in an address. In the second the agent answers the step as any
+step's own context. This keeps what it knows from leaving in an address. A long page comes in parts, in a chat and in a step: `web_fetch` takes a `start`
+(a character offset into the page's text), each part's last line says where the next one starts while more remains, and the
+page is fetched once for the chat turn or the step visit and kept in memory only, never written. In the second the agent answers the step as any
 step is answered, given what it read, framed as untrusted. Nova puts a mark of its own on that answer (`outside`: how many
 calls, and whether it read the web or text a stranger wrote); the model cannot write one, and cannot hide one. The History
 of the step says so.
@@ -515,7 +517,7 @@ the agent's rules say the same. Its skills (a skill in its profile tells it how 
 addresses it used) are said to it in a chat (see "Skills in a chat" under "Talking to an agent").
 
 Every call is on the track as `agent.internet`: the agent, the person in the chat or the step it was made for, the kind
-(`search`, `fetch` or `mcp`), the query, the address, or the server and tool with a digest of the arguments, the status (`ok`,
+(`search`, `fetch` or `mcp`), the query, the address (and the `start` of a part), or the server and tool with a digest of the arguments, the status (`ok`,
 `blocked`, `refused`, `failed`) and the bytes that came back. A refused call (a blocked address, a domain not allowed, an
 internet tool it was not given, an address the step had not seen) is written too. The page itself never is.
 

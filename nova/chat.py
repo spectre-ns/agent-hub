@@ -97,6 +97,7 @@ class Offer:
         # an agent with internet access (the pack lists it, and the server allows it) is given its internet tools; any
         # other agent none, ever. Its Nova tools are the reads (``mcp.tools``): it writes only its reply here.
         self.web: dict[str, dict] = {t["name"]: t for t in web_access.chat_tools(hub, agent)}
+        self.pages: dict = {}  # the pages its web reads fetched (``web_access.run``), in memory: the turn gives its own
         for s in mcp.servers(hub):
             sid = s["id"]
             if s.get("unavailable"):
@@ -401,6 +402,7 @@ class Chat:
         agent_id, made, spec, level = c["agent"], 0, None, None
         thought = None  # the last call's thinking, until a message carries it
         turn_parts: list[dict] = []  # what this turn's tools say the answer used (the ``sources`` parts)
+        pages: dict = {}  # the pages fetched in this turn, so one read in parts is fetched once; kept nowhere else
         done = threading.Event()
         threading.Thread(target=self._beat, args=(cid, done), daemon=True).start()
         try:
@@ -408,6 +410,7 @@ class Chat:
             level = self._level(agent, c)  # as the chat says when the turn starts: a change applies to the next one
             while True:
                 offer = Offer(self.hub, person, agent)
+                offer.pages = pages
                 tools = self.tools(offer) if made < MAX_CALLS else []
                 system = chat_system(agent, person, self.hub.practice.get("name") or "the practice",
                                      self._rules(agent, offer), self._menu(offer))
@@ -594,7 +597,8 @@ class Chat:
         if problems:
             return {"body": "the arguments have problems: " + "; ".join(problems), "error": True}
         if name in offer.web:  # the web, or an outside tool: what comes back is untrusted, and it is on the track
-            return web_access.run(self.hub, agent, person, cid, offer.web[name], args, cause, room=room)
+            return web_access.run(self.hub, agent, person, cid, offer.web[name], args, cause, room=room,
+                                  pages=offer.pages)
         try:
             return getattr(self, f"_{name}")(person, agent, offer, cid, args, cause)
         except (HubError, mcp.Refused) as exc:
