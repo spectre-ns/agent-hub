@@ -72,9 +72,9 @@ def tool_lines(h, who, cid):
 # ----------------------------------------------------------------------------------------------- the overlay loads
 def test_the_overlay_loads_with_every_module_it_names_and_the_hub_installs_them():
     p = packmod.load("openteams")  # the code runs: the review's rule on unread words reads the github module's table
-    assert [m.id for m in p.modules] == ["projects", "wiki", "dms", "crm", "wiki-epic", "wiki-research", "github"]
+    assert [m.id for m in p.modules] == ["projects", "wiki", "sbir", "dms", "crm", "wiki-epic", "wiki-research", "github"]
     assert p.modules[-1].module is not None and hasattr(p.modules[-1].module, "demo_pulls")
-    assert set(p.internet["agents"]) == {RESEARCHER, REVIEWER}
+    assert set(p.internet["agents"]) == {RESEARCHER, REVIEWER, "sbir-analyst"}
     assert RESEARCHER not in p.internet.get("only", {})   # the researcher has both web tools, search and fetch
     assert p.practice["github"]["stand_in"] is True and p.practice["github"]["repo"][0]["project"] == "COMM"
 
@@ -87,7 +87,7 @@ def test_there_is_one_researcher_on_opus_and_no_planner_as_a_member_a_role_a_ski
     assert not [m for m in p.members if gone in (m.get("roles") or []) or gone in (m.get("profile") or {}).get("skills", [])]
     assert not [t for t in p.models["hosted"] if gone in t["agents"]]
     on = {a: t["models"][0] for t in p.models["hosted"] for a in t["agents"]}
-    assert on == {a: "anthropic/claude-opus-5-5" for a in ("projects-researcher", "projects-assistant", "pr-reviewer")}
+    assert on == {a: "anthropic/claude-opus-5-5" for a in ("projects-researcher", "projects-assistant", "pr-reviewer", "sbir-analyst")}
     (researcher,) = [m for m in p.members if m["id"] == RESEARCHER]
     assert researcher["profile"]["model"] == "anthropic/claude-opus-5-5" and researcher["sponsor"] == "jacob"
     assert researcher["roles"] == [RESEARCHER, "wiki-researcher"]
@@ -102,7 +102,8 @@ def test_each_agent_has_a_title_that_says_what_it_does_and_the_skills_name_the_b
         "projects-agent": "Works the issues assigned to it",
         "config-assistant": "Explains how the organisation is set up and drafts changes to it",
         "projects-researcher": "Looks things up on the web and in Nova, plans work with you, and answers here",
-        "pr-reviewer": "Reads a pull request you name and says what it found"}
+        "pr-reviewer": "Reads a pull request you name and says what it found",
+        "sbir-analyst": "Reviews each month's new SBIR topics against what the company has done, and drafts applications"}
     assert len(set(titles.values())) == len(titles)
     words = {k: v.instructions for k, v in p.all_skills().items()}
     assert 'choose "Comment on this pull request"' in words["pr-reviewer"] and '"Send to GitHub"' in words["pr-reviewer"]
@@ -111,13 +112,13 @@ def test_each_agent_has_a_title_that_says_what_it_does_and_the_skills_name_the_b
 
 
 def test_the_hub_has_the_modules_their_types_and_workflows(team):
-    assert [m.id for m in team.pack.modules] == ["projects", "wiki", "dms", "crm", "wiki-epic", "wiki-research", "github"]
+    assert [m.id for m in team.pack.modules] == ["projects", "wiki", "sbir", "dms", "crm", "wiki-epic", "wiki-research", "github"]
     assert team.record_type("PullRequest") is not None
     for wid in ("wiki-epic-plan", "wiki-research-page", "github-follow", "github-review", "github-comment",
                 "projects-epic-close"):
         assert team.workflow(wid)[0].id == wid, wid
     # the two web agents hold the roles of the steps that read outside words, and the check of their workflows passes
-    assert {"wiki-researcher", "github-reviewer"} <= team.web_roles()
+    assert {"wiki-researcher", "github-reviewer", "sbir-analyst"} <= team.web_roles()
     for wid in ("wiki-research-page", "github-review"):
         assert web_access.checked(team, team.workflow(wid)[0]) == [], wid
 

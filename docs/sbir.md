@@ -1,0 +1,83 @@
+# SBIR opportunities: a monthly review of new topics, and the proposals picked from it
+
+The sbir module (`modules/sbir`) checks the US government's open SBIR and STTR solicitations once a month, has an
+analyst agent measure each new topic against what the company has already done, and walks the topics a person picks
+through proposal, review and submission to the agency's answer. It builds on the wiki (`requires = ["wiki"]`) and
+assumes no kind of practice: which agencies, programs and words, who leads and which wiki pages are the company's
+evidence are the practice's own settings. It needs core 1.13; to read SBIR.gov by itself (without an export) it needs the
+keyless public outside client (core 1.14).
+
+## What it holds
+
+| What | Is |
+|---|---|
+| SBIR batch review (`SbirBatch`, key `SBIRB`) | One month's new topics (a table, one row a topic), who leads the review, the review's wiki page and how the month ended. Pending, Under review, Closed |
+| SBIR proposal (`SbirProposal`, key `SBIR`) | The proposal for one topic: its SME, its application page, its manager, when it was submitted and the agency's answer. Open, SME review, Management review, Submitted, then Accepted, Rejected or Withdrawn |
+| `sbir-monthly` | The clock opens the month's batch on the first (a lead may "check now"; a second batch in a month is refused, in words) |
+| `sbir-batch` | Collecting, the analyst's review, the lead keeping it, the lead ticking topics and picking SMEs, then generating the proposals or rejecting the batch |
+| `sbir-proposal` | The analyst's application draft, the SME keeping it, SME review, management review (send back, or submit), the agency's answer, withdrawal |
+| `sbir-lead`, `sbir-manager`, `sbir-sme` | The people's roles. They read and write the class `sbir`; give them to people only |
+| `sbir-analyst`, `sbir-review`, `sbir-application` | The agent's role and skills. The role reads the wiki and nothing of a batch or a proposal |
+
+## Where the topics come from
+
+Once a minute the module's clock work (`sbir.collect`, outside any database transaction) takes the oldest batch that is
+waiting and asks SBIR.gov's public API (`/solicitations?open=1`, no key, no sign-in) for one page for one agency, and
+keeps what it read until every agency in `[practice.sbir] agencies` is done. Only the solicitations of the programs the
+practice follows are kept, and of those only the topics that name one of its `keywords` (when it lists any); a topic an
+earlier batch already holds (same solicitation number and topic number) is left out, and a batch holds at most
+`max_topics`. A page that is too large is asked for again half the size.
+
+When SBIR.gov does not answer (it has refused automated reads), a failed read is counted on the batch and tried again at the
+next tick, and never raised. After three in a row, or when three days pass with nothing read, the batch says why in words and the lead
+is asked to attach the month's export (JSON in the API's shape, or a CSV with a header row naming `topic_number` and, for
+each topic, `topic_title`, `topic_description`, `sbir_topic_link`, `solicitation_number`, `solicitation_title`, `agency`,
+`branch`, `program`, `phase` and `close_date`) to the batch and choose Load the export. An export is kept to the same
+agencies, programs and words. Anything else is refused in words, and nothing is written.
+
+In a demo (`stand_in = true`) no call is made: the module makes invented solicitations and topics whose numbers start
+`DEMO`, through the same code the real collection uses.
+
+## The agent only drafts
+
+A solicitation's words were written by strangers. The analyst reads them only through the module's providers
+(`sbir-batch`, `sbir-topic`, `sbir-pages`, listed in the literal `OUTSIDE` of `pack.py`), framed as untrusted, and has no
+grant on a batch or a proposal. Each of its steps is a low-risk plain skill task whose state has one way out, to a state
+that is none of the record's statuses, whose work is a person's alone and shows the draft. Only that decision and the
+edges out of it write anything:
+
+- **The review.** The lead reads it and keeps it (a draft wiki page "SBIR review: December 2026" they own, marked as made of
+  an agent's words from outside; each topic's fit and reason are filled in, and Pursue is ticked where the analyst
+  recommends), asks for another draft once (the analyst is shown only what to change, not the first draft), or drops it.
+- **The application.** The SME reads it and keeps it (a draft page they own, under the review page), asks for another draft once,
+  or drops it for an outline to write in.
+
+A hard rule (`GUARDS`) holds each draft: every topic assessed once and no other, only addresses the solicitations gave, only the
+company's pages it was shown cited as `[[KEY]]`, no picture or HTML. The company's evidence is the published wiki pages named in
+`company_pages`; one that is missing or not published is said so to the analyst and never guessed at.
+
+## From a proposal to the answer
+
+The SME improves the application and sends it to management, naming the manager in the move's dialog. The manager submits it
+(saying when, and the agency's confirmation) or sends it back to the SME with a note, which the next pass of the SME's work shows;
+the SME records the agency's answer, accepted or rejected. A proposal may be withdrawn, with a reason, from the SME's decision on a
+draft, SME review, management review or while it is submitted. The SME's review is due ten days, and management's three days, before the topic closes.
+
+## Setting it up
+
+```toml
+[practice.sbir]
+stand_in = false                                   # true in a demo
+api = "https://api.www.sbir.gov/public/api"
+agencies = ["DOE", "NSF", "NASA"]
+programs = ["SBIR", "STTR"]
+keywords = ["open-source", "python", "machine learning"]
+max_topics = 30
+lead = "priya"                                     # holds sbir-lead
+parent_page = "SBIR opportunities"                 # a wiki page (title or key); review pages go under it
+company_pages = ["Capability statement", "Past performance: Open-source data platform"]
+```
+
+The overlay `overlays/openteams` runs it: the analyst `sbir-analyst` is on Anthropic's Opus (`NOVA_ALLOW_EXTERNAL_MODELS=1`, with the
+key in the server's environment) and is one of its `[internet] agents`; its demo makes the capability and past-performance pages
+(sample text, invented clients) and a batch collected from the stand-in.

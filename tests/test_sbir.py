@@ -276,6 +276,22 @@ def test_its_class_is_read_by_people_s_roles_and_never_by_the_role_an_agent_hold
     assert {r["id"] for r in doc["roles"]} == {"sbir-lead", "sbir-manager", "sbir-sme", "sbir-analyst"}
 
 
+def test_the_overlay_gives_the_roles_to_people_and_the_analyst_only_its_own():
+    overlay = tomllib.loads((ROOT / "overlays" / "openteams" / "pack.toml").read_text())
+    assert "sbir" in overlay["modules"] and overlay["modules"].index("sbir") == overlay["modules"].index("wiki") + 1
+    members = {m["id"]: m for m in overlay["members"]}
+    agent = members["sbir-analyst"]
+    assert agent["kind"] == "agent" and agent["roles"] == ["sbir-analyst"] and agent["profile"]["model"] == "anthropic/claude-opus-5-5"
+    assert agent["profile"]["max_risk"] == "low" and agent["profile"]["thinking"] == "high"
+    assert agent["profile"]["skills"] == ["sbir-review", "sbir-application"]
+    assert "sbir-analyst" in overlay["internet"]["agents"] and overlay["internet"]["only"]["sbir-analyst"] == ["fetch"]
+    assert any("sbir-analyst" in h["agents"] for h in overlay["models"]["hosted"])
+    for m in members.values():
+        if m.get("kind") == "agent":
+            assert not set(m.get("roles") or []) & {"sbir-lead", "sbir-manager", "sbir-sme"}, m["id"]
+    assert overlay["practice"]["sbir"]["stand_in"] is True and overlay["practice"]["sbir"]["lead"] in members
+
+
 # --------------------------------------------------------------------------------------------- the module installs
 def test_the_module_installs_with_the_wiki_and_its_workflows_pass_the_core_s_checks(firm):
     assert {m.id for m in firm.pack.modules} >= {"wiki", "sbir"}
@@ -1016,3 +1032,13 @@ def test_it_names_no_practice_and_holds_nothing_about_the_people_a_practice_serv
     words = " ".join(p.read_text().lower() for p in MODULE.rglob("*") if p.suffix in (".toml", ".py") and p.is_file())
     for banned in ("patient", "clinic", "diagnos", "hub-erp"):
         assert banned not in words, banned
+
+
+def test_the_real_client_is_the_hub_s_public_outside_client_for_the_configured_api(firm):
+    asked = []
+    hub = SimpleNamespace(outside=lambda service, **kw: asked.append((service, kw)) or "client")
+    cfg = firm._lib.config.settings(firm)
+    assert firm._lib.source.connect(hub, cfg, {"id": "tick:sbir.collect"}) == "client"
+    (service, kw), = asked
+    assert service == "sbir-gov" and kw["base"] == "https://api.www.sbir.gov/public/api" and kw["public"] is True
+    assert "read_env" not in kw and "write_env" not in kw      # no key is named: the service asks for none

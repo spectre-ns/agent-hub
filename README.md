@@ -497,6 +497,13 @@ policy owner reviews a module's code and another installs it (`nova module revie
   request for it is open and at least one is merged. A member can send a comment to a pull request, and a repository may opt
   in to a review by an agent, posted as one comment, checked twice and with a token of its own; Nova never approves or
   merges. A stand-in for GitHub serves demos. See [docs/github.md](docs/github.md). It needs projects 10.
+- **sbir**: SBIR and STTR opportunities. Once a month a batch of the new topics of SBIR.gov's open solicitations is collected
+  (a page at a time by the clock, or from an export the lead attaches when the API does not answer; a stand-in serves demos),
+  and an analyst agent drafts a review of them against the company's own wiki pages (a capability statement and
+  past-performance pages). The lead keeps the review as a wiki page, ticks the topics worth pursuing and picks an SME for each,
+  and each pick becomes a proposal: the analyst drafts its application, the SME keeps it, and it goes through SME review,
+  management review (send back, or submit) and the agency's answer, or is withdrawn. The agent only drafts, and no agent reads a
+  batch or a proposal. See [docs/sbir.md](docs/sbir.md). It needs wiki.
 - **crm**, relationships: organisations and contacts outside the practice, their interactions, follow-ups and
   enquiries, with consent to commercial messages (CASL). Business data only. It installs alone.
   - **Enquiries come in** by hand, through the portal's enquiry form (offered once the practice gives its portal's
@@ -853,8 +860,8 @@ packs/                practice packs (general-practice, accounting-office, medic
 overlays/             examples and demos of custom overlays on them (harbourview, ironbound, openteams, tidewater-crm);
                       a client's own overlay normally lives in its own repository
 modules/              dms (document control), qms (quality), plm (changes, requirements), wiki, wiki-sop,
-                      wiki-epic, wiki-research, inventory, crm, projects, github
+                      wiki-epic, wiki-research, inventory, crm, projects, github, sbir
 tests/                rules, web (real HTTP), a practice of another kind
 deploy/               docker compose, Helm chart, LiteLLM config, env example
-docs/                 getting started, customizing, workflows, packs, projects, github, the booking portal, inventory compliance
+docs/                 getting started, customizing, workflows, packs, projects, github, sbir, the booking portal, inventory compliance
 ```

@@ -100,7 +100,7 @@ def test_the_project_module_installs_on_it_beside_its_own_roles(monkeypatch):
 def test_the_overlay_is_the_pack_with_the_modules_its_company_runs_and_its_own_name():
     p = packmod.load(str(ROOT / "overlays" / OVERLAY))
     base = packmod.load(str(ROOT / "packs" / BASE))
-    assert [m.id for m in p.modules] == ["projects", "wiki", "dms", "crm", "wiki-epic", "wiki-research", "github"]
+    assert [m.id for m in p.modules] == ["projects", "wiki", "sbir", "dms", "crm", "wiki-epic", "wiki-research", "github"]
     assert p.id == BASE and p.version == base.version  # the base's: an upgrade of it is what ships new versions
     assert p.practice["name"] == "OpenTeams" and p.practice["timezone"] == "America/Toronto"
     # the base's roles and grants, written again in the overlay with two more, each read-only: the researcher's (the work,
@@ -110,7 +110,7 @@ def test_the_overlay_is_the_pack_with_the_modules_its_company_runs_and_its_own_n
     assert p.roles[:len(base.roles)] == base.roles and [r["id"] for r in p.roles[len(base.roles):]] == added
     assert {k: v for k, v in p.grants.items() if k not in added} == base.grants
     assert not p.grants["projects-researcher"].get("write") and not p.grants["pr-reviewer"].get("write")
-    assert p.internet["agents"] == ["pr-reviewer", "projects-researcher"]
+    assert p.internet["agents"] == ["pr-reviewer", "projects-researcher", "sbir-analyst"]
     # the researcher reads the work, the wiki and the client directory and writes nothing: it has internet access
     assert p.grants["projects-researcher"] == {"read": ["projects", "project-work", "wiki", "directory", "relationships"]}
     # its people replace the base's whole: two directors who are policy owners, one owner, every agent sponsored
@@ -118,11 +118,11 @@ def test_the_overlay_is_the_pack_with_the_modules_its_company_runs_and_its_own_n
     assert sum(1 for m in people if "director" in m["roles"]) == 2 and sum(1 for m in p.members if m.get("owner")) == 1
     agents = [m for m in p.members if m.get("kind") == "agent"]
     assert sorted(a["id"] for a in agents) == ["config-assistant", "pr-reviewer", "projects-agent", "projects-assistant",
-                                                "projects-researcher"]
+                                                "projects-researcher", "sbir-analyst"]
     # the projects agent is on the default model; the assistant, the researcher and the reviewer are on hosted Claude
     # (the practice's decision, in [[models.hosted]])
     works = [a for a in agents if a["id"] not in ("projects-researcher", "pr-reviewer", "config-assistant",
-                                                   "projects-assistant")]
+                                                   "projects-assistant", "sbir-analyst")]
     (cfg,) = [a for a in agents if a["id"] == "config-assistant"]
     assert cfg["roles"] == [] and cfg["profile"]["drafts_config"] is True
     assert all(a["sponsor"] in {m["id"] for m in people} for a in agents)
