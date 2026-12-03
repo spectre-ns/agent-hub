@@ -518,11 +518,13 @@ def act_record_advance(engine, run, step, params, actor):
                      data={"step": item["step_id"], "how": f"taken by {actor['id']}", **({"from": held} if held else {})})
     if say:
         engine._saying[wrun["id"]] = say
+    before, engine._advanced_by = engine._advanced_by, run["workflow_id"]  # the move is this workflow's (event.by_workflow)
     try:
         with picking:
             engine._finish(actor, item, wrun, wstep, values, action="item.completed", cause=cause)
     finally:
         engine._saying.pop(wrun["id"], None)
+        engine._advanced_by = before
     now = schema.first(hub.records.read(rtype, rid) or {}, rt.lifecycle["path"]) if rt.lifecycle else None
     words = f"finished '{wstep.title}' by {edge['label'].lower()}"
     if now == to:
@@ -844,6 +846,8 @@ class Engine:
         self._now = None
         self._zone = None  # (until, the practice's ZoneInfo): ``zone`` reads the setting at most every 2 seconds
         self._advancing: set = set()  # runs advancing now (a record change inside one does not re-enter it)
+        self._advanced_by: str | None = None  # the workflow whose ``record.advance`` is finishing another record's work
+        self._settling: dict = {}  # run id -> what waits for it to finish advancing (``after_advancing``)
         # the people chosen, in the transition that is being made, for the work it sets going: "<workflow>/<step>" ->
         # member id (``assignments_needed``); read by ``_route`` for work that names no one itself
         self._picks: dict = {}
@@ -1637,7 +1641,10 @@ class Engine:
     def cant(step, refused: str) -> str:
         """What cannot be done and why, as a step's refusal says it: ``Can't send it on: <why>.`` (the step's title
         in lower case, a first word of capitals such as CAPA kept; the full stop added when ``refused`` has none).
-        The answer's dialog and the record page's list of what may not be done there both say it."""
+        The answer's dialog and the record page's list of what may not be done there both say it. A refusal that is
+        a whole sentence of its own (``schema.Sentence``, from a check that names code) stands alone, as it is."""
+        if isinstance(refused, schema.Sentence):
+            return str(refused)
         first, _, rest = step.title.partition(" ")  # "Send it on" -> "send it on"; "CAPA review" stays
         lead = first if len(first) > 1 and first.isupper() else first[:1].lower() + first[1:]
         return f"Can't {lead} {rest}".rstrip() + f": {refused}" + ("" if refused[-1:] in ".!?" else ".")
@@ -1762,10 +1769,27 @@ class Engine:
         if run_id in self._advancing:
             return
         self._advancing.add(run_id)
+        settled = False
         try:
             self._advance(run_id, cause)
+            settled = True
         finally:
             self._advancing.discard(run_id)
+            waiting = self._settling.pop(run_id, [])
+        for later in waiting if settled else []:  # what waited for this run to settle (nothing, after a failure)
+            later()
+
+    def after_advancing(self, ref: str, later) -> bool:
+        """Make ``later()`` (no arguments) once the run about ``ref`` that is advancing now has settled, and say True;
+        say False, having done nothing, when none is. A record's own run moves it before it sets going the work of the
+        state it moves it to, so what a change of the record starts (an event workflow) finds that work not there yet:
+        this is how it acts on the work after it is."""
+        mine = [r["id"] for r in self.hub.db.runs.find({"record": ref, "status": "running"}, fields=["id"])
+                if r["id"] in self._advancing]
+        if not mine:
+            return False
+        self._settling.setdefault(mine[0], []).append(later)
+        return True
 
     def _failed(self, run: dict, step, exc: Exception, seq: int) -> None:
         """Tell the practice's escalation role that a step failed, and each person who decided something in this
@@ -4941,7 +4965,11 @@ class Engine:
         ``record.<change>:<Type>`` whose ``trigger.when`` holds: of its own type or any type above it (a change to an
         individual is a change to a client). The record change is the cause; the workflow was approved to start this
         way, so no starter role is needed. A run never restarts its own workflow. ``event``: what else the event
-        carries for ``trigger.when`` and the run (a signature's ``meaning``, ``by`` and ``seq``)."""
+        carries for ``trigger.when`` and the run (a signature's ``meaning``, ``by`` and ``seq``); every event carries
+        ``by`` (who made the change: a member's id), ``by_kind`` (``person``, ``agent``, ``service`` or
+        ``automation``) and ``by_workflow`` (the id of the workflow whose run made it, or whose ``record.advance`` asked
+        for it, else empty: a person's move by the work they did is made by the workflow, so a trigger that must
+        not hear another workflow's own moves names it)."""
         ref = f"{rt.id}/{rec['id']}"
         kin = (rt.id, *rt.ancestors)
         state = rec.get((rt.lifecycle or {}).get("field") or "")
@@ -4963,7 +4991,11 @@ class Engine:
                 continue
             if str(actor.get("id", "")).startswith(f"workflow:{wf.id}@"):
                 continue
-            ctx = {"event": {**(event or {}), "type": wf.event, "change": change, "ref": ref}, "record": rec,
+            by = str(actor.get("id") or "")
+            ctx = {"event": {"by": by, "by_kind": actor.get("kind"),
+                             "by_workflow": self._advanced_by or (
+                                 by.removeprefix("workflow:").partition("@")[0] if by.startswith("workflow:") else ""),
+                             **(event or {}), "type": wf.event, "change": change, "ref": ref}, "record": rec,
                    "before": before or {}}
             if not self._starts_on(wf, wf.event, ctx) or (wf.where and not self._where_holds(wf, rec)):
                 continue

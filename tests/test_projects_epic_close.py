@@ -38,6 +38,12 @@ def runs_of(h, ref, wid):
     return [r for r in h.engine.runs(record=ref) if r["workflow_id"] == wid]
 
 
+def history(h, ref):
+    """The words the record's History carries on its moves (a version's comment), oldest first."""
+    t, i = ref.split("/", 1)
+    return [v["comment"] for v in h.db.record_versions.find({"type": t, "id": i}, sort="version") if v.get("comment")]
+
+
 def test_an_epic_closes_once_everything_under_it_at_every_level_is_done_and_nested_epics_close_inside_out(firm):
     lee, kim = firm.member("lee"), firm.member("kim")
     web = project(firm, lee, "WEB")
@@ -52,11 +58,13 @@ def test_an_epic_closes_once_everything_under_it_at_every_level_is_done_and_nest
     assert state(firm, inner) == "done"  # everything under it is done: it went through In progress to Done
     assert state(firm, outer) == "todo"  # Search is still open under the outer one
     assert [r["status"] for r in runs_of(firm, inner, "projects-simple")] == ["completed"]  # by its own workflow
-    said = " ".join(str(i) for r in runs_of(firm, inner, "projects-simple") for i in firm.db.items.find({"run_id": r["id"]}))
-    assert f"Closed by Nova: everything under it is done or dropped (the last was {firm.key_of(story)})." in said
+    assert "Closed by Nova: every issue under it is complete (2 done)" in history(firm, inner)  # the History says who
     finish(firm, kim, elsewhere)
     assert state(firm, outer) == "done"  # the inner epic was done, and Search: it follows from the inside out
     assert firm.read_record(lee, outer)["assignee"] == "ana"  # begun by the one who has it
+    assert not runs_of(firm, outer, "projects-epic-recheck") and not runs_of(firm, inner, "projects-epic-recheck")  # its
+    # own moves (begun, done) are not a person's: nothing looks again
+    assert history(firm, outer)[-1] == "Closed by Nova: every issue under it is complete (4 done)"
     assert all(r["status"] == "completed" for r in runs_of(firm, story, "projects-epic-close"))
     assert firm.track.verify()["ok"]
 
@@ -108,20 +116,108 @@ def test_in_a_project_with_a_review_an_epic_closes_straight_through_it(firm):
     assert state(firm, in_review) == "done"
 
 
-def test_an_epic_nobody_has_is_not_closed_and_the_lead_is_told(firm):
+def test_an_epic_nobody_has_is_begun_by_the_lead_and_closed_and_the_history_says_so(firm):
     lee, kim = firm.member("lee"), firm.member("kim")
     web = project(firm, lee, "WEB")
     epic = issue(firm, lee, web, "Nobody's epic", kind="Epic")  # no assignee, still to do
+    story = under(firm, lee, web, epic, "Pay by card")
+    dropped = under(firm, lee, web, epic, "Pay by cheque")
+    drop(firm, kim, dropped)
+    finish(firm, kim, story)
+    assert state(firm, epic) == "done"
+    assert firm.read_record(lee, epic)["assignee"] == "lee"  # the project's lead began it, for Nova
+    assert history(firm, epic) == ["Started by Nova so it can be closed: every issue under it is complete (1 done, 1 won't do)",
+                                   "Closed by Nova: every issue under it is complete (1 done, 1 won't do)"]
+    assert not notices(firm, "nobody has the epic")
+
+
+def test_an_epic_nobody_has_and_nobody_can_be_given_is_left_and_the_lead_is_told(firm, monkeypatch):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web = project(firm, lee, "WEB")
+    monkeypatch.setitem(firm.pack.actions["projects.epic-settled"].__globals__, "_reviewer", lambda *a, **k: None)
+    # (no one who works in the project)
+    epic = issue(firm, lee, web, "Nobody's epic", kind="Epic")
     story = under(firm, lee, web, epic, "Pay by card")
     finish(firm, kim, story)
     assert state(firm, epic) == "todo"
     told = notices(firm, "nobody has the epic")
     assert len(told) == 1 and "WEB-1" in told[0]["title"] and told[0]["output"]["about"] == epic
-    # with someone to do it, the next story completed closes it
-    firm.update_record(lee, epic, {"assignee": "kim"})
-    more = under(firm, lee, web, epic, "Pay by cheque")
-    finish(firm, kim, more)
+
+
+@pytest.mark.parametrize("assigned", [True, False])
+@pytest.mark.parametrize("flow, where", [("projects-simple", "todo"), ("projects-simple", "in-progress"),
+                                         ("projects-review", "todo"), ("projects-review", "in-progress"),
+                                         ("projects-review", "in-review")])
+def test_an_epic_closes_in_every_state_it_can_be_in_assigned_or_not(firm, flow, where, assigned):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web = project(firm, lee, "WEB", flow)
+    epic = issue(firm, lee, web, "Checkout", kind="Epic", assignee="kim" if assigned or where != "todo" else None)
+    if where != "todo":
+        do(firm, kim, epic, "begin", "started")
+    if where == "in-review":
+        do(firm, kim, epic, "work", "finished", note="Planned", assign={"projects-review/review": "lee"})
+    if not assigned and where != "todo":
+        firm.update_record(lee, epic, {"assignee": None})  # whoever had it was taken off
+        assert not firm.read_record(lee, epic).get("assignee")
+    story = under(firm, lee, web, epic, "Pay by card")
+    assert state(firm, epic) == where
+    finish(firm, kim, story)
+    assert state(firm, epic) == "done", (flow, where, assigned)
+    assert history(firm, epic)[-1] == "Closed by Nova: every issue under it is complete (1 done)"
+
+
+def leave_open(m):
+    """What an epic that was complete before the upgrade looks like: the close finds nothing to move, so it is left."""
+    advancing(m, lambda p: {"advanced": False, "why": "no open work", "code": "no-work"})
+
+
+def test_an_epic_already_complete_stays_open_until_a_person_moves_it_and_then_it_closes(firm, monkeypatch):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web = project(firm, lee, "WEB")
+    epic = issue(firm, lee, web, "Checkout", kind="Epic", assignee="kim")
+    story = under(firm, lee, web, epic, "Pay by card")
+    with monkeypatch.context() as m:
+        leave_open(m)
+        finish(firm, kim, story)
+    assert state(firm, epic) == "todo"  # complete, and not closed: as an epic was before the upgrade
+    assert not runs_of(firm, epic, "projects-epic-recheck")  # nothing looks again until a person moves it
+    do(firm, kim, epic, "begin", "started")  # a person starts it
     assert state(firm, epic) == "done"
+    assert history(firm, epic)[-1] == "Closed by Nova: every issue under it is complete (1 done)"
+    assert all(r["status"] == "completed" for r in runs_of(firm, epic, "projects-epic-recheck"))
+
+
+def test_an_epic_already_complete_closes_when_a_person_moves_it_on_in_a_project_with_a_review(firm, monkeypatch):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    ops = project(firm, lee, "OPS", "projects-review")
+    epic = issue(firm, lee, ops, "Move", kind="Epic", assignee="kim")
+    do(firm, kim, epic, "begin", "started")
+    story = under(firm, lee, ops, epic, "Pack")
+    with monkeypatch.context() as m:
+        leave_open(m)
+        finish(firm, kim, story)
+    assert state(firm, epic) == "in-progress"
+    do(firm, kim, epic, "work", "finished", note="Planned", assign={"projects-review/review": "lee"})  # sent for review
+    assert state(firm, epic) == "done"  # not left in review: it was complete, so Nova took it on through
+    assert history(firm, epic)[-1] == "Closed by Nova: every issue under it is complete (1 done)"
+
+
+def test_an_epic_that_is_not_complete_is_left_alone_when_a_person_moves_it(firm):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web = project(firm, lee, "WEB")
+    epic = issue(firm, lee, web, "Checkout", kind="Epic", assignee="kim")
+    under(firm, lee, web, epic, "Pay by card")  # still open
+    do(firm, kim, epic, "begin", "started")
+    assert state(firm, epic) == "in-progress"
+    assert not history(firm, epic) and not notices(firm, "Nova could not close")
+    only_dropped = issue(firm, lee, web, "Only dropped", kind="Epic", assignee="kim")
+    drop(firm, kim, under(firm, lee, web, only_dropped, "Never"))
+    do(firm, kim, only_dropped, "begin", "started")
+    assert state(firm, only_dropped) == "in-progress"  # nothing under it is done: it is not closed
+    empty = issue(firm, lee, web, "Nothing under it", kind="Epic", assignee="kim")
+    do(firm, kim, empty, "begin", "started")
+    assert state(firm, empty) == "in-progress"
+    assert not notices(firm, "everything under it was dropped")  # nobody is told of an epic a person just moved
 
 
 def test_an_epic_with_everything_under_it_dropped_stays_open_and_the_lead_is_told(firm):
@@ -153,11 +249,11 @@ def test_closing_an_epic_by_hand_is_refused_while_anything_under_it_is_open_at_a
     for finishing in (lambda: do(firm, kim, epic, "work", "finished", note="Done"),  # as Done
                       lambda: do(firm, kim, epic, "work", "abandoned-work", reason="No")):  # or as Won't do
         said = " ".join(refused(finishing, Exception))
-        assert "this epic still has 2 open issues under it (WEB-2, WEB-3). Finish or drop them, then close it" in said, said
+        assert said == "This epic can't be closed yet: 2 issues under it are still open: WEB-2, WEB-3.", said
         assert state(firm, epic) == "in-progress"
     finish(firm, kim, deep)  # the deepest is done, the story above it still is not
-    assert "this epic still has 1 open issue under it (WEB-2). Finish or drop it, then close it" in " ".join(
-        refused(lambda: do(firm, kim, epic, "work", "finished", note="Done"), Exception))
+    assert " ".join(refused(lambda: do(firm, kim, epic, "work", "finished", note="Done"), Exception)) == (
+        "This epic can't be closed yet: 1 issue under it is still open: WEB-2.")  # not behind "Can't finish the work:"
     # an epic of its own, with nothing under it, is closed by hand as ever
     alone = issue(firm, lee, web, "Alone", kind="Epic", assignee="kim")
     do(firm, kim, alone, "begin", "started")
@@ -179,7 +275,8 @@ def test_a_hand_close_is_refused_in_a_review_project_too_and_a_story_a_bug_and_a
     do(firm, kim, epic, "begin", "started")
     do(firm, kim, epic, "work", "finished", note="Planned", assign={"projects-review/review": "lee"})  # sent for review
     said = refused(lambda: do(firm, lee, epic, "review", "approved", comment="Fine"), Exception)  # but not made Done
-    assert "still open" in " ".join(said) and state(firm, epic) == "in-review"
+    assert " ".join(said) == "This epic can't be closed yet: 1 issue under it is still open: OPS-2." \
+        and state(firm, epic) == "in-review"  # nothing leads it: not "Can't review the work:"
     # the check is the epic's alone: a story, a bug or a task with a subtask open under it is closed as before
     web = project(firm, lee, "WEB")
     for kind in ("Story", "Bug", "ProjectTask"):
@@ -202,7 +299,7 @@ def test_the_check_names_the_open_issues_under_an_epic_and_passes_every_other_ki
     check = firm.pack.checks["projects.epic-open-under"]
     as_epic = {**firm.records.read(*epic.split("/", 1))}
     assert check(as_epic, hub=firm, record_type=firm.record_type("Epic")) == [
-        "this epic still has 1 open issue under it (WEB-2). Finish or drop it, then close it"]
+        "This epic can't be closed yet: 1 issue under it is still open: WEB-2."]
     as_story = {**firm.records.read(*story.split("/", 1))}
     assert check(as_story, hub=firm, record_type=firm.record_type("Story")) == []
     leaf = {**firm.records.read(*under(firm, lee, web, story, "A step", kind="Subtask").split("/", 1))}
@@ -215,6 +312,28 @@ def test_the_check_names_the_open_issues_under_an_epic_and_passes_every_other_ki
             move = rt.transition(frm, to)
             assert move and any(c.get("code") == "projects.epic-open-under" for c in move.get("check") or []), (
                 kind, frm, to)
+
+
+def test_the_refusal_names_the_keys_in_natural_order_five_at_most_and_how_many_more(firm):
+    lee = firm.member("lee")
+    web = project(firm, lee, "WEB")
+    epic = issue(firm, lee, web, "Checkout", kind="Epic")
+    keys = [firm.key_of(under(firm, lee, web, epic, f"Part {n}")) for n in range(11)]  # WEB-2 ... WEB-12
+    assert keys[0] == "WEB-2" and keys[-1] == "WEB-12"
+    check = firm.pack.checks["projects.epic-open-under"]
+    said = check({**firm.records.read(*epic.split("/", 1))}, hub=firm, record_type=firm.record_type("Epic"))
+    assert said == ["This epic can't be closed yet: 11 issues under it are still open: "
+                    "WEB-2, WEB-3, WEB-4, WEB-5, WEB-6 and 6 more."]  # WEB-10 does not come before WEB-2
+
+
+def test_the_refusal_sorts_keys_by_their_numbers_whatever_order_they_are_found_in(monkeypatch):
+    mod = settled_module()
+    hub = type("Hub", (), {"is_a": lambda self, t, base: True})()
+    found = [{"id": f"i{n}", "meta": {"key": f"PLAT-{n}"}} for n in (12, 3, 10, 2, 21, 4, 1)]
+    monkeypatch.setattr(mod, "open_under", lambda h, ref: found)
+    said = mod.check_epic_open_under({"resourceType": "Epic", "id": "e1"}, hub, None)
+    assert said == ["This epic can't be closed yet: 7 issues under it are still open: "
+                    "PLAT-1, PLAT-2, PLAT-3, PLAT-4, PLAT-10 and 2 more."]
 
 
 # ---------------------------------------------------------------- an epic that does not close, and what the lead hears
@@ -263,7 +382,7 @@ def test_the_lead_is_told_once_when_an_epic_s_move_does_not_happen_for_a_reason_
     assert state(firm, epic) == "todo"  # nothing moved it
     told = notices(firm, "Nova could not close it")
     assert len(told) == 1 and told[0]["output"]["about"] == epic
-    assert told[0]["title"].startswith("WEB-1 Checkout: everything under it is done or dropped, but Nova could not close it: ")
+    assert told[0]["title"].startswith("WEB-1 Checkout: everything under it is complete, but Nova could not close it: ")
     assert "no edge there" in told[0]["title"] and told[0]["title"].endswith("Close it yourself on its page.")
     assert all(r["status"] == "completed" for r in runs_of(firm, story, "projects-epic-close"))  # a run that went through
 
@@ -299,10 +418,11 @@ def test_an_inner_epic_stays_closed_when_the_move_of_the_one_outside_it_is_refus
     assert all(r["status"] == "completed" for r in runs_of(firm, inner, "projects-epic-close"))
 
 
-def test_nested_epics_tell_the_lead_once_not_once_for_each_close_that_settles_the_outer_one(firm):
+def test_nested_epics_tell_the_lead_once_not_once_for_each_close_that_settles_the_outer_one(firm, monkeypatch):
     lee, kim = firm.member("lee"), firm.member("kim")
     web = project(firm, lee, "WEB")
-    outer = issue(firm, lee, web, "Platform", kind="Epic")  # nobody has it
+    monkeypatch.setitem(firm.pack.actions["projects.epic-settled"].__globals__, "_reviewer", lambda *a, **k: None)
+    outer = issue(firm, lee, web, "Platform", kind="Epic")  # nobody has it, and nobody can be given it
     inner = under(firm, lee, web, outer, "Checkout", kind="Epic", assignee="kim")
     story = under(firm, lee, web, inner, "Pay by card")
     finish(firm, kim, story)
@@ -319,6 +439,6 @@ def test_an_overlay_s_own_kind_of_epic_is_held_and_closed_as_an_epic_is(firm, mo
     monkeypatch.setattr(mod, "open_under", lambda h, ref: [{"id": "s1", "meta": {"key": "WEB-2"}}] if ref == "Initiative/i1" else [])
     check = mod.check_epic_open_under
     assert check({"resourceType": "Initiative", "id": "i1"}, hub, None) == [
-        "this epic still has 1 open issue under it (WEB-2). Finish or drop it, then close it"]
+        "This epic can't be closed yet: 1 issue under it is still open: WEB-2."]
     assert ("Initiative", "Epic") in asked
     assert check({"resourceType": "Story", "id": "s1"}, hub, None) == []  # a kind of story is not an epic

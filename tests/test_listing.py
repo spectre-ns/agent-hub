@@ -190,6 +190,18 @@ def test_a_sort_runs_in_the_database_with_records_lacking_a_value_last_either_wa
     assert titles(chores, "dr-amara", {"sort": "points"})[0][:4] == ["D", "A", "C", "B"]
 
 
+def test_text_sorts_with_the_numbers_in_it_by_value_not_as_letters(chores):
+    amara = M(chores, "dr-amara")
+    for t in ("Stage 10", "Stage 2", "Stage 0", "stage 11", "Stage 1"):
+        chores.create_record(amara, "Chore", {"title": t, "memo": t})
+    stages = [t for t in titles(chores, "dr-amara", {"sort": "title"})[0] if t.lower().startswith("stage")]
+    assert stages == ["Stage 0", "Stage 1", "Stage 2", "Stage 10", "stage 11"]
+    backwards = [t for t in titles(chores, "dr-amara", {"sort": "-title"})[0] if t.lower().startswith("stage")]
+    assert backwards == stages[::-1]
+    # a filter on the text still means what it said: the collation is the sort's alone
+    assert found(chores, {"f.memo": "Stage 2"}) == ["Stage 2"]
+
+
 def test_a_choice_sorts_in_the_order_its_choices_are_listed_not_by_the_alphabet(chores):
     order = titles(chores, "dr-amara", {"sort": "-priority", "f.priority": "!none"})[0]
     assert order[0] == "B" and set(order[1:3]) == {"C", "E"} and order[3:] == ["D", "A"]  # urgent, high, medium, low

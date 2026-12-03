@@ -65,7 +65,7 @@
 #  backlog rows end with what the issue is part of (its parent, by key and title), and the roadmap's epic bars show how
 #  much of each is done ("4 of 9 done", a timeline's progress).
 [module]
-requires_core = "1.10"
+requires_core = "1.11"
 id = "projects"
 name = "Projects"
 version = "11"
@@ -96,15 +96,22 @@ An epic is now closed by automation: when an issue is completed (done or won't d
 once nothing under it, at any level, is still open and at least one issue under it is done, through its own project's
 workflow (straight through a review in a project that has one, by whoever has the epic, sent to a project member for the
 review), and an epic inside another closes from the inside out, staying closed when the one outside it cannot be. An epic
-with everything under it dropped, with nobody to start or review it, or whose move did not go through, is not closed: its
-project's lead is told once, in words. An epic of an overlay's own kind (a type that extends Epic) is held and closed the
+nobody has is begun by its project's lead (else whoever did the last issue, else another project member) so it can be
+closed, and the epic's History says what Nova did and why ("Closed by Nova: every issue under it is complete (4 done,
+1 won't do)"). An epic with everything under it dropped, with nobody who can be given it to start or review it, or whose
+move did not go through, is not closed: its project's lead is told once, in words. An epic of an overlay's own kind (a type that extends Epic) is held and closed the
 same way. Closing an epic by hand, as Done or as Won't do, is refused while an issue under it is still open at any level.
 Stories, bugs, tasks and subtasks are not held back by what is under them, but the check that refuses an epic sits on
 every issue's move to Done and Won't do (a kind of issue cannot change the type's lifecycle, so it cannot sit on Epic
 alone): while this module's code is waiting for review, no issue can be moved to Done or Won't do. An epic whose issues
-were all finished before this version is not closed by the upgrade: close it by hand, or it closes the next time an issue
-under it is completed. This needs a core that lets a workflow finish another record's open work and a link that reads
-back (contract 1.9).
+were all finished before this version is not closed by the upgrade: it closes the next time a person moves it (starts it,
+sends it for review, puts it back to To do: projects-epic-recheck) or the next time an issue under it is completed, or
+close it by hand. A hand close with issues still open is refused in one sentence ("This epic can't be closed yet: 2
+issues under it are still open: WEB-3, WEB-12."), the keys in order with the numbers in them by value, five at most and
+then "and 3 more". An epic's outline, and every list of keys or titles, sorts the numbers in them by value (Stage 2
+before Stage 10), and an epic's bar leaves out a part that has none (no "Won't do 0"). This needs a core that lets a
+workflow finish another record's open work and a link that reads back, hears who moved a record
+(``event.by_workflow``) and says a check's own sentence (contract 1.11).
 Versions approved before keep running as they were."""
 summary = "Projects and their issues: keys per project, a workflow each project picks, sprints, releases, work logs and agents that triage and draft."
 requires = []

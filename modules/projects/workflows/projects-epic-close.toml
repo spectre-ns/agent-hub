@@ -3,8 +3,10 @@ title = "Close an epic once everything under it is complete"
 summary = """When an issue is completed (done or won't do), each epic above it is closed once nothing under it, at any level,
 is still open and at least one issue under it is done: it goes to Done by its own project's workflow, straight through
 a review where the project has one, and an epic nested in another closes from the inside out. An epic that cannot be
-closed this way (everything under it dropped, nobody to start or review it, or a move that did not go through) is left
-where it got to and the project's lead is told, once, and an epic inside it stays closed."""
+closed this way (everything under it dropped, nobody who can be given it to start or review it, or a move that did not
+go through) is left where it got to and the project's lead is told, once, and an epic inside it stays closed. An epic
+nobody has is begun by the project's lead (else whoever did the last issue) so that it can be closed, and the epic's
+History says what Nova did and why: "Closed by Nova: every issue under it is complete (4 done, 1 won't do)"."""
 record = "Issue"
 
 # Started by Nova when an issue is moved to Done or Won't do (no one starts it by hand), and it only acts: it moves no

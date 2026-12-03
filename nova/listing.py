@@ -435,8 +435,9 @@ def _order(pipe, rt, f: dict, desc: bool) -> dict:
     if f["type"] == "choice" and f.get("choices"):  # in the order its choices are listed
         k = {"$let": {"vars": {"i": {"$indexOfArray": [{"$literal": list(f["choices"])}, v]}},
                       "in": {"$cond": [{"$lt": ["$$i", 0]}, None, "$$i"]}}}
-    elif f["type"] == "string":  # not by case
+    elif f["type"] == "string":  # not by case, and the numbers in it by value (Stage 2 before Stage 10)
         k = {"$cond": [{"$eq": [{"$type": v}, "string"]}, {"$toLower": v}, None]}
+        return {"_k": k, "dir": -1 if desc else 1, "text": True}
     else:
         k = v
     return {"_k": k, "dir": -1 if desc else 1}

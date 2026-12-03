@@ -22,6 +22,7 @@ from typing import Protocol
 
 from .db import Database, utcnow
 from . import clock, decimals
+from .natural import COLLATION
 
 
 def subject_of(rec: dict, subject_types=frozenset()) -> str | None:
@@ -307,7 +308,8 @@ class LocalRecordStore:
         ``plain`` (whose fields have no classes of their own). A hidden field's value never matches. ``offset``:
         skip that many (a page further on), counted in the database. ``match``: a database condition (an aggregation
         expression over the stored document, ``nova/listing.py``) every record must meet; ``order``: ``{"_k": the
-        sort key's expression, "dir": 1 or -1}``, in place of newest first (records with no key last either way)."""
+        sort key's expression, "dir": 1 or -1, "text": true when the key is text, which then sorts with the numbers in it by
+        value}``, in place of newest first (records with no key last either way)."""
         flt: dict = {}
         if rtype:  # a type, or several (a type and those under it)
             flt["type"] = rtype if isinstance(rtype, str) else rtype[0] if len(rtype) == 1 else {"$in": list(rtype)}
@@ -343,7 +345,8 @@ class LocalRecordStore:
                 stages.append({"$skip": offset})
             if limit:
                 stages.append({"$limit": limit})
-            return [r["data"] for r in self.db.records.aggregate(stages + [{"$project": {"data": 1}}])]
+            return [r["data"] for r in self.db.records.aggregate(stages + [{"$project": {"data": 1}}],
+                                                                 collation=COLLATION if order.get("text") else None)]
         return [r["data"] for r in self.db.records.find(flt, sort=[("updated_at", -1)], limit=limit,
                                                          skip=offset or 0, fields=["data"])]
 

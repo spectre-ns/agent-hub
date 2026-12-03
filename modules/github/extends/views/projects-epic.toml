@@ -8,11 +8,12 @@ type = "Issue"
 via = "parent"
 where = "record.github_state != null and record.github_state != 'none'"
 group_by = "github_state"
+empty = "No pull requests yet."
 
 [[widget]]
 kind = "tree"
 title = "Pull request state of each issue"
 type = "Issue"
 via = "parent"
-columns = ["title", "github_state"]
+columns = ["title", { path = "github_state", label = "Pull requests" }]
 limit = 200

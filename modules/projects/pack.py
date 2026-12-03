@@ -10,6 +10,7 @@ import re
 from nova import schema, visibility
 from nova.fields import FOR_A_PERSON  # a check's problem that is a person's to see to, not the model's
 from nova.expr import shift_date
+from nova.natural import natural_sorted
 
 
 def summarize(rec: dict) -> str:
@@ -502,10 +503,12 @@ def check_epic_open_under(record: dict, hub, record_type) -> list[str]:
     open_ = open_under(hub, f"{kind}/{record['id']}")
     if not open_:
         return []
-    n = len(open_)
-    keys = ", ".join((r.get("meta") or {}).get("key") or r["id"] for r in open_[:5]) + (", ..." if n > 5 else "")
-    return [f"this epic still has {n} open issue{'' if n == 1 else 's'} under it ({keys}). Finish or drop "
-            f"{'it' if n == 1 else 'them'}, then close it"]
+    keys = [(r.get("meta") or {}).get("key") or r["id"] for r in open_]
+    n, shown = len(keys), natural_sorted(keys)[:5]
+    named = ", ".join(shown) + (f" and {n - len(shown)} more" if n > len(shown) else "")
+    # a whole sentence of its own: the move's refusal says it as it is, not behind "Can't start the work:"
+    return [schema.Sentence(f"This epic can't be closed yet: {n} issue{' under it is' if n == 1 else 's under it are'} "
+                            f"still open: {named}.")]
 
 
 def _reviewer(hub, epic: dict, project: dict | None, assignee: str) -> str | None:
@@ -519,24 +522,35 @@ def _reviewer(hub, epic: dict, project: dict | None, assignee: str) -> str | Non
                  if m and m in holders and (not members or m in members)), None)
 
 
-def _close_path(hub, epic: dict, project: dict | None, assignee: str, reviewer: str | None, last: str = "") -> list[dict]:
+def _complete_words(done: int, wont: int) -> str:
+    """What an epic is closed on, in words: ``every issue under it is complete (3 done, 1 won't do)``; a count of none is
+    not said."""
+    parts = [f"{n} {w}" for n, w in ((done, "done"), (wont, "won't do")) if n]
+    return "every issue under it is complete" + (f" ({', '.join(parts)})" if parts else "")
+
+
+def _close_path(hub, epic: dict, project: dict | None, assignee: str, reviewer: str | None,
+                counts: tuple = (0, 0)) -> list[dict]:
     """The moves that take an open epic to done by its project's workflow, one after the other: from to do it is begun
-    first (by its own assignee), and in a project that reviews it goes through In review, sent to ``reviewer``. Each
-    is ``{ref, to, answer, assign}`` for ``record.advance``; the answers carry the fields the work asks, and say which
-    issue finishing it was the last (``last``: its key)."""
+    first (by ``assignee``), and in a project that reviews it goes through In review, sent to ``reviewer``. Each is
+    ``{ref, to, answer, assign, say}`` for ``record.advance``; ``say`` is what the epic's History says Nova did, and why:
+    the move that closes it says ``Closed by Nova: every issue under it is complete (N done, M won't do)``
+    (``counts``: those two numbers, over everything under the epic)."""
     ref, status = _ref_of(epic), epic.get("status")
     review = ((epic.get("meta") or {}).get("workflow") or (project or {}).get("workflow")) == "projects-review"
-    why = "Closed by Nova: everything under it is done or dropped" + (f" (the last was {last})." if last else ".")
+    on = _complete_words(*counts)
+    closed = f"Closed by Nova: {on}"
     moves = []
     if status == "todo":
-        moves.append({"ref": ref, "to": "in-progress", "answer": {"assignee": assignee}, "assign": {}})
+        moves.append({"ref": ref, "to": "in-progress", "answer": {"assignee": assignee}, "assign": {},
+                      "say": f"Started by Nova so it can be closed: {on}"})
     if review:
         if status in ("todo", "in-progress"):
-            moves.append({"ref": ref, "to": "in-review", "answer": {"note": why},
-                          "assign": {"projects-review/review": reviewer}})
-        moves.append({"ref": ref, "to": "done", "answer": {"comment": why}, "assign": {}})
+            moves.append({"ref": ref, "to": "in-review", "answer": {"note": closed},
+                          "assign": {"projects-review/review": reviewer}, "say": f"Sent for review by Nova: {on}"})
+        moves.append({"ref": ref, "to": "done", "answer": {"comment": closed}, "assign": {}, "say": closed})
     else:
-        moves.append({"ref": ref, "to": "done", "answer": {"note": why}, "assign": {}})
+        moves.append({"ref": ref, "to": "done", "answer": {"note": closed}, "assign": {}, "say": closed})
     return moves
 
 
@@ -554,20 +568,23 @@ def _tell_lead(engine, run, step, epic: dict, text: str) -> list[str]:
 
 
 def epic_settled(engine, run, step, params, actor):
-    """projects.epic-settled: an issue was completed (done or won't do): which epics above it are settled, as the
-    moves that close each. The epics above it are taken nearest first; an open one is settled when nothing under it,
-    at any level, is still open (an epic closed in this same pass counts as done, so epics nested in epics close from
-    the inside out) and at least one issue under it is done. The moves are ``{ref, to, answer, assign}`` in the order
-    they are made (``record.advance`` each), through its project's workflow to done, straight through a review;
-    ``ready`` are the epics. An epic with nothing done under it (all were dropped), or that cannot be walked
+    """projects.epic-settled: which epics are settled, as the moves that close each. With nothing said (``params``) an
+    issue was completed (done or won't do) and the epics above it are taken, nearest first; with ``own`` true the run
+    is about an epic that a person moved, and it is the one epic. An open epic is settled when nothing under it, at
+    any level, is still open (an epic closed in this same pass counts as done, so epics nested in epics close from the
+    inside out) and at least one issue under it is done. The moves are ``{ref, to, answer, assign, say}`` in the
+    order they are made (``record.advance`` each), through its project's workflow to done, straight through a review;
+    ``ready`` are the epics. An epic nobody has is begun by its project's lead (else the one who did the last
+    issue, else another member). An epic with nothing done under it (all were dropped), or that cannot be walked
     through (nobody to start it, nobody to review it) is not moved: the project's lead is told, and what is above it
     waits too. It only reads, and tells."""
     hub = engine.hub
     ref, issue = _issue(hub, run)
-    if not issue or issue.get("status") not in ("done", "wont-do"):
+    own = bool(params.get("own"))
+    if not issue or (not own and issue.get("status") not in ("done", "wont-do")):
         return {"moves": [], "ready": [], "told": []}
     moves, ready, told, closing = [], [], [], set()
-    for epic in _above(hub, ref):
+    for epic in ([issue] if own else _above(hub, ref)):
         up = _ref_of(epic)
         if not hub.is_a(epic.get("resourceType") or "", "Epic") or epic.get("status") not in OPEN:
             continue  # not an epic, or closed already: whatever is above it still waits on what is open under it
@@ -579,23 +596,30 @@ def epic_settled(engine, run, step, params, actor):
         def tell(text, epic=epic):
             told.extend(_tell_lead(engine, run, step, epic, text))
 
-        if not [r for r in below if r.get("status") == "done" or _ref_of(r) in closing]:
+        done = len([r for r in below if r.get("status") == "done" or _ref_of(r) in closing])
+        if not done and own:
+            break  # a person moved an epic with nothing done under it: nothing to close, nothing to say
+        if not done:
             tell(f"{_named(epic)}: everything under it was dropped, so it is not closed. Close it as Won't do, or add "
                  f"stories to it.")
             break
         assignee = str(epic.get("assignee") or "").removeprefix("member:")
+        if epic.get("status") == "todo" and not assignee:  # Nova begins it, for the lead (else who did the last issue)
+            last = "" if own else str(issue.get("assignee") or "").removeprefix("member:")
+            assignee = _reviewer(hub, epic, project, last) or ""
         if epic.get("status") == "todo" and not assignee:
-            tell(f"{_named(epic)}: everything under it is done or dropped, but nobody has the epic, so Nova cannot "
-                 f"start and close it. Start it and name who has it, or close it as Won't do.")
+            tell(f"{_named(epic)}: everything under it is complete, but nobody has the epic and nobody who works in the "
+                 f"project can be given it, so Nova cannot start and close it. Start it and name who has it, or close "
+                 f"it as Won't do.")
             break
         review = ((epic.get("meta") or {}).get("workflow") or (project or {}).get("workflow")) == "projects-review"
         reviewer = _reviewer(hub, epic, project, assignee) if review and epic.get("status") != "in-review" else None
         if review and epic.get("status") != "in-review" and not reviewer:
-            tell(f"{_named(epic)}: everything under it is done or dropped, but nobody who works in the project can "
+            tell(f"{_named(epic)}: everything under it is complete, but nobody who works in the project can "
                  f"be sent it to review, so Nova cannot close it. Send it for review yourself.")
             break
-        moves += _close_path(hub, epic, project, assignee, reviewer,
-                             (issue.get("meta") or {}).get("key") or issue.get("title") or "")
+        wont = len([r for r in below if r.get("status") == "wont-do" and _ref_of(r) not in closing])
+        moves += _close_path(hub, epic, project, assignee, reviewer, (done, wont))
         ready.append(up)
         closing.add(up)
     return {"moves": moves, "ready": ready, "told": told}
@@ -623,9 +647,8 @@ def close_epics(engine, run, step, params, actor):
     time. An epic's moves stand or fall together (its own savepoint), so one epic that cannot be moved never undoes
     another's close: an epic inside another is closed and stays closed when the outer one fails. A move that does not
     happen for a reason other than there being nothing to do, or that is refused, leaves the epic where it got to and
-    tells the project's lead (once), in words. ``moved`` are the epics it moved, ``told`` the notices."""
-    from nova.engine import CORE_ACTIONS
-    from nova.hub import Invalid
+    tells the project's lead (once), in words. An epic whose own run is moving it now (a person just moved it: its work
+    is not set going yet) is closed once that run has settled. ``moved`` are the epics it moved, ``told`` the notices."""
     hub = engine.hub
     order: list[str] = []
     by_epic: dict[str, list[dict]] = {}
@@ -634,14 +657,17 @@ def close_epics(engine, run, step, params, actor):
             order.append(mv["ref"])
         by_epic.setdefault(mv["ref"], []).append(mv)
     moved, told = [], []
-    for ref in order:
+
+    def close_one(ref: str) -> list[str]:
+        from nova.engine import CORE_ACTIONS
+        from nova.hub import Invalid
         why = None
         try:
             with hub.db:  # one epic's moves, together
                 for mv in by_epic[ref]:
                     got = CORE_ACTIONS["record.advance"](engine, run, step, {
                         "ref": mv["ref"], "to": mv["to"], "answer": mv.get("answer") or {},
-                        "assign": mv.get("assign") or {}}, actor)
+                        "assign": mv.get("assign") or {}, "say": mv.get("say") or ""}, actor)
                     if _stuck(got):
                         why = str(got.get("why") or "it did not move")
                         break
@@ -651,8 +677,13 @@ def close_epics(engine, run, step, params, actor):
         if epic and epic.get("status") not in OPEN:
             moved.append(ref)
         elif why and epic:
-            told.extend(_tell_lead(engine, run, step, epic, f"{_named(epic)}: everything under it is done or dropped, "
-                                   f"but Nova could not close it: {why.rstrip('.')}. Close it yourself on its page."))
+            return _tell_lead(engine, run, step, epic, f"{_named(epic)}: everything under it is complete, but Nova "
+                              f"could not close it: {why.rstrip('.')}. Close it yourself on its page.")
+        return []
+
+    for ref in order:
+        if not engine.after_advancing(ref, lambda ref=ref: close_one(ref)):
+            told.extend(close_one(ref))
     return {"moved": moved, "told": told}
 
 

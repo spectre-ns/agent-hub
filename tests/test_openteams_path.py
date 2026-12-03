@@ -111,7 +111,13 @@ def test_what_the_github_module_adds_to_the_projects_types_and_views_came_with_t
     """The overlay bundles github: its additions to Issue and to the epic view are in as when it is installed alone,
     so the module has nothing to change and every story takes its pull request's state."""
     assert team.record_type("Issue").field("github_state") and team.record_type("Story").field("github_state")
-    assert any(w.get("title") == "Issues by pull request state" for w in team.view("projects-epic").widgets)
+    titles = [w.get("title") for w in team.view("projects-epic").widgets]
+    # the widgets say what they list: issues by where their pull requests stand (a widget titled just "Pull requests" would
+    # promise pull requests, and these list issues); the column that holds each state is headed Pull requests
+    assert "Issues by pull request state" in titles and "Pull request state of each issue" in titles
+    by_title = {w.get("title"): w for w in team.view("projects-epic").widgets}
+    assert by_title["Issues by pull request state"]["empty"] == "No pull requests yet."
+    assert [c["label"] for c in by_title["Pull request state of each issue"]["columns"]] == ["Title", "Pull requests"]
     plan = team.module_plan("github")
     assert not (plan["new"] or plan["changed"] or plan["kept"] or plan["pending"] or plan["clashes"]), plan
     assert {"type Issue", "view projects-epic"} <= set(plan["same"])

@@ -3798,11 +3798,12 @@ class RecordPages:
             return self._view_empty(w)
         for i, p in enumerate(parts):
             p["cls"] = p["tone"] or f"vl-s{i % 8 + 1}"
-        said = ", ".join(f"{p['label']} {p['text']}" for p in parts)
+        shown = [p for p in parts if p["n"]] or parts  # a part with none is left out, unless every part has none
+        said = ", ".join(f"{p['label']} {p['text']}" for p in shown)
         bar = "".join(f"<span class='stack-part {p['cls']}' style='width:{float(100 * abs(p['n']) / top):.2f}%' "
                       f"title='{e(p['label'])}: {e(p['text'])}'></span>" for p in parts if p["n"])
         keys = "".join(f"<li><span class='stack-key {p['cls']}'></span>{e(p['label'])} <b>{e(p['text'])}</b></li>"
-                       for p in parts if p["n"] or p["label"] != "Other")
+                       for p in shown)
         return (f"<div class='stackbar' role='img' aria-label='{e(title)}: {e(said)}'>{bar}</div>"
                 f"<ul class='stack-legend'>{keys}</ul>")
 

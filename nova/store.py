@@ -173,9 +173,11 @@ class Collection:
         return _get(row, field) if row else default
 
     @_guarded
-    def aggregate(self, pipeline: list[dict]) -> list[dict]:
+    def aggregate(self, pipeline: list[dict], collation: dict | None = None) -> list[dict]:
+        """``collation``: how the database compares text in a sort (``nova.natural.COLLATION``)."""
         with self.store.lock:
-            return list(self.c.aggregate(pipeline, session=self.store.session()))
+            return list(self.c.aggregate(pipeline, session=self.store.session(), **({"collation": collation}
+                                                                                   if collation else {})))
 
     # writes --------------------------------------------------------------------------------------------------------
     @_guarded
