@@ -399,9 +399,11 @@ def work_problems(wf, web_roles, pack) -> list[str]:
     The one exception is an automation that says ``unread = true``: the only automation on E, its action listed by
     the module in ``UNREAD``, with no ``when``, ``to``, ``for_each``, ``after``, block or context; its parameters those
     the action lists, each either not a placeholder or exactly one placeholder over W's output (nothing joined to it);
-    its ``on_fail`` (if any) a state for a person only; at most one in the workflow. E then leads to a state for a
-    person only (as above) or to a state worked by automations alone, whose automations and edges read what A made and
-    never W's output."""
+    its ``on_fail`` (if any) a state F for a person only, which is treated as T is: each piece of F's work lists W's id
+    in its ``context`` (the person it falls to is shown what the agent wrote, to send it by hand), and F's work and the
+    automations and ``when``s on the edges out of F may read W's output, since a person has it by then; at most one in
+    the workflow. E then leads to a state for a person only (as above) or to a state worked by automations alone,
+    whose automations and edges read what A made and never W's output."""
     outside = getattr(pack, "outside", None) or {}
     unread_ok = getattr(pack, "unread", None) or {}
     steps = list(wf.steps)
@@ -433,7 +435,7 @@ def work_problems(wf, web_roles, pack) -> list[str]:
         if s.on_edge:
             by_edge.setdefault(s.on_edge, []).append(s)
     allowed: dict = {}   # W's id -> the ids of the steps that may read its output
-    tstate: dict = {}    # W's id -> the state of the person's work that decides on it
+    tstate: dict = {}    # W's id -> the states of the person's work that decides on it (T, and F of an unread send)
     unreads: list = []
     for s in steps:
         if s.kind == "gate" and agent_may(s) and any(c.startswith("provider:") and c[9:] in outside for c in s.context):
@@ -474,7 +476,7 @@ def work_problems(wf, web_roles, pack) -> list[str]:
         if len(marks) > 1:
             problems.append(f"{at}: the edge {e['id']} has more than one automation that says unread = true")
         readers = set()
-        tstate[w.id] = e["to"] if t_people else None
+        tstate[w.id] = {e["to"]} if t_people else set()
         if t_people:
             missing = [x.id for x in t_work if w.id not in x.context]
             if missing:
@@ -493,6 +495,19 @@ def work_problems(wf, web_roles, pack) -> list[str]:
             unreads.append((w, e, a))
             if a.get("id"):
                 readers.add(str(a["id"]))
+            fail = a.get("on_fail")
+            f_work = work_in.get(fail, []) if isinstance(fail, str) else []
+            if f_work and all(person_only(x) for x in f_work):
+                # where a failed send falls to a person, who must be shown what the agent wrote to send it by hand
+                lacking = [x.id for x in f_work if w.id not in x.context]
+                if lacking:
+                    problems.append(f"{at}: {', '.join(lacking)} is where {a.get('id') or 'the send'} falls to a person "
+                                    f"if it fails, and does not list {w.id} in its context, so the person is not shown "
+                                    f"what the agent wrote")
+                readers |= {x.id for x in f_work}
+                for e2 in edges_from.get(fail, []):
+                    readers |= {x.id for x in by_edge.get(e2["id"], [])}
+                tstate[w.id].add(fail)
         allowed[w.id] = readers
     # nothing else reads a draft: not another state's work, another edge, a condition, [start], or on_cancel
     others = [*steps, *(wf.on_cancel or [])]
@@ -503,7 +518,7 @@ def work_problems(wf, web_roles, pack) -> list[str]:
                                 f"person has decided on it: only the work that decides on it, and what follows that "
                                 f"decision, may read it")
         for e2 in shape.get("edges", []):
-            if e2.get("when") and w.id in _paths(e2["when"]) and e2["from"] != tstate.get(w.id):
+            if e2.get("when") and w.id in _paths(e2["when"]) and e2["from"] not in tstate.get(w.id, ()):
                 problems.append(f"edge {e2['id']}: its condition reads what {w.id} wrote, before a person has decided "
                                 f"on it")
         if wf.new_record and _holds(json.dumps(wf.new_record, default=str), w.id):
@@ -625,7 +640,8 @@ _CHECKED: dict = {}   # (workflow source digest, roles, outside, unread, servers
 def checked(hub, wf, web_roles=None) -> list[str]:
     pack = getattr(hub, "pack", None)
     roles = frozenset(web_roles if web_roles is not None else hub.web_roles())
-    key = (hashlib.sha256((wf.source or wf.id).encode()).hexdigest(), roles, tuple(sorted(getattr(pack, "outside", {}) or {})),
+    key = (hashlib.sha256((wf.source or f"{wf.id}\n{wf.steps!r}\n"
+                          + json.dumps(wf.shape, sort_keys=True, default=str)).encode()).hexdigest(), roles, tuple(sorted(getattr(pack, "outside", {}) or {})),
            json.dumps(getattr(pack, "unread", {}) or {}, sort_keys=True, default=str),
            tuple(m["id"] for m in (getattr(pack, "internet", None) or {}).get("mcp", [])))
     got = _CHECKED.get(key)
