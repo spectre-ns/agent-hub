@@ -6643,6 +6643,14 @@ CHAT_JS = r"""
     return { open, close, get cid() { return cur; } };
   }
   Object.assign(NC, { ask, node, when, titleOf, announce, safeHref, rich, message, recordRows, convo, problem, enterSends });
+  // the person deletes their own conversation, once they confirm: true when it is gone (a refusal is said in ``into``)
+  NC.forget = async function (id, trigger, into) {
+    const ok = await window.askConfirm(trigger, "Its messages are removed for good. Pages or comments kept from it stay.",
+                                       { title: "Delete this conversation?", label: "Delete", danger: true });
+    if (!ok) return false;
+    try { await ask("DELETE", `/api/chats/${encodeURIComponent(id)}`); return true; }
+    catch (err) { problem(into, err); return false; }
+  };
 })();
 
 // ---- the floating panel
@@ -6709,12 +6717,20 @@ CHAT_JS = r"""
         b.append(node("strong", "", NC.titleOf(c) || "A new conversation"),
                  node("span", "chat-quiet", c.agent_name + " · " + NC.when(c.updated_at)));
         b.addEventListener("click", () => show(c.id));
-        const li = node("li"); li.append(b); past.append(li);
+        const li = node("li"); li.append(b, removeButton(c)); past.append(li);
       }
       body.append(past);
     }
     const first = body.querySelector("button");
     if (first) first.focus();
+  }
+
+  function removeButton(c) {
+    const x = node("button", "btn subtle chat-delete", "Delete");
+    x.type = "button";
+    x.setAttribute("aria-label", "Delete " + (NC.titleOf(c) || "a new conversation"));
+    x.addEventListener("click", async () => { if (await NC.forget(c.id, x, body)) list(); });
+    return x;
   }
 
   // ---- one conversation
@@ -6806,12 +6822,32 @@ CHAT_JS = r"""
         a.href = "/chat/" + c.id;
         if (c.id === cid) a.setAttribute("aria-current", "page");
         a.append(node("span", "cp-item-title", NC.titleOf(c) || "A new conversation"), node("span", "cp-item-when chat-quiet", NC.when(c.updated_at)));
-        li.append(a); ul.append(li);
+        li.append(a, deleteButton(c)); ul.append(li);
       }
       rail.append(h, ul);
     }
   }
   search.addEventListener("input", drawRail);
+
+  // ---- deleting a conversation: from its row in the list, or from the open one's header (shown with Details)
+  function deleteButton(c) {
+    const b = node("button", "btn subtle cp-item-delete", "Delete");
+    b.type = "button";
+    b.setAttribute("aria-label", "Delete " + (NC.titleOf(c) || "a new conversation"));
+    b.addEventListener("click", () => forget(c.id, b));
+    return b;
+  }
+  async function forget(id, trigger) {
+    if (!(await NC.forget(id, trigger, cid === id ? col : rail))) return;
+    if (cid === id) { history.pushState({}, "", "/chat"); route(false); }
+    await refresh();
+    NC.announce(page, "The conversation was deleted.");
+    page.querySelector(".cp-new").focus();
+  }
+  const headDelete = node("button", "btn subtle cp-delete", "Delete");
+  headDelete.type = "button";
+  headDelete.addEventListener("click", () => { if (cid) forget(cid, headDelete); });
+  toggle.after(headDelete);
   rail.addEventListener("click", (ev) => go(ev, ev.target.closest("a.cp-item")));
   page.querySelector(".cp-new").addEventListener("click", (ev) => go(ev, ev.currentTarget));
   page.querySelector(".cp-back").addEventListener("click", (ev) => go(ev, ev.currentTarget));
@@ -7170,6 +7206,11 @@ main.bleed{padding:0;height:calc(100vh - 56px);height:calc(100dvh - 56px);overfl
 .cp-sub{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cp-sub:empty{display:none}
 .cp-details-toggle{flex:none}.cp-details-toggle[hidden]{display:none}
+.cp-delete{flex:none}.cp-details-toggle[hidden]+.cp-delete{display:none}
+.cp-items li:has(.cp-item-delete){display:flex;align-items:flex-start;gap:2px}
+.cp-items li>.cp-item{flex:1 1 auto;min-width:0}
+.cp-item-delete,.chat-delete{flex:none;font-size:12px;line-height:16px;height:28px;padding:0 8px}
+.chat-list>li:has(.chat-delete){display:flex;align-items:flex-start;gap:4px}
 .cp-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden}
 .cp-col{width:100%;max-width:calc(var(--cp-w) + 48px);margin:0 auto;padding:24px;box-sizing:border-box;min-width:0;font-size:15px;line-height:24px}
 .cp-say{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;width:100%;max-width:calc(var(--cp-w) + 48px);margin:0 auto;

@@ -15255,6 +15255,36 @@ def test_a_chat_belongs_to_its_person(hub):
         ch.start(M(hub, "intake-agent"), "scheduling-agent")
 
 
+def test_a_person_deletes_only_their_own_chats_and_what_was_kept_from_one_stays(hub):
+    """Rule: only the person who started a chat deletes it (to anyone else, an agent too, there is none), and not
+    while its agent answers. The delete is real: the chat and its messages leave the database. What was kept from it
+    stays as it is (a record's ``meta.kept`` mark), the chat's events stay on the track, which gains ``chat.deleted``
+    (ids and a count, never words) and still verifies."""
+    from nova import keep
+    jo, noor, rana = M(hub, "jo"), M(hub, "noor"), M(hub, "rana")
+    ch, _ = _chat(hub, {"text": "Hello."})
+    c = ch.start(jo, "scheduling-agent")
+    ch.say(jo, c["id"], "Who is booked for the zebrafinch?")
+    _, oref = _ellen_and_her_result(hub)
+    assert keep.mark_kept(hub, oref, by="scheduling-agent", outside=False)
+    mark = hub.records.read(*oref.split("/"))["meta"]["kept"]
+    for other in (noor, rana, M(hub, "scheduling-agent")):
+        with pytest.raises(NotFound):
+            ch.delete(other, c["id"])
+    _, seq = ch.ask(jo, c["id"], "And today?")
+    with pytest.raises(Invalid):
+        ch.delete(jo, c["id"])
+    ch.answer(jo["id"], c["id"], seq)
+    assert ch.delete(jo, c["id"]) == 4
+    assert not hub.db.chats.get(c["id"]) and not hub.db.chat_messages.exists({"chat": c["id"]})
+    assert hub.records.read(*oref.split("/"))["meta"]["kept"] == mark
+    assert hub.db.events.exists({"action": "chat.asked", "subject": f"chat:{c['id']}"})
+    ev = hub.db.events.find_one({"action": "chat.deleted"})
+    assert ev["actor"] == "jo" and ev["data"] == {"chat": c["id"], "person": "jo", "messages": 4}
+    assert "zebrafinch" not in json.dumps(ev, default=str)
+    assert hub.track.verify()["ok"]
+
+
 def test_a_chat_stops_when_the_agent_or_its_sponsor_is_disabled(hub):
     """Rule: each turn and each call asks again whether the agent and its sponsor are active: switched off, it is
     not offered, a question to it is refused, and a turn under way stops before its next call, said so in the chat."""

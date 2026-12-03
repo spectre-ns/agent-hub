@@ -737,6 +737,11 @@ by the question it answers) and `chat.answered` or `chat.failed`; chat events ca
 Nothing carries over from one conversation to another, and nothing said in one changes the agent. The model's tool
 calls are data: an unknown tool or arguments that are not its own go back to the model as an error, and one answer
 makes at most eight calls.
+The person who started a chat may delete it (`Chat.delete`, `DELETE /api/chats/<id>`, Delete in the chat list and in
+the open chat's header, after a confirm): the chat, its messages and the changes drafted in it are removed from the
+database, not hidden. What was kept from it elsewhere stays (a page or comment kept from an answer, with its mark; records
+an agent wrote; workflows it started), and so do its events on the track, which gains `chat.deleted` (the chat, its
+person, the number of messages). Nobody else may delete it, an agent never, and not while its agent is answering.
 
 **Keeping an answer.** Under an agent's answer a person may keep it (`nova/keep.py`), one answer at a time, as a record of a
 kind whose type says it can be made from kept text (`[keep]`; the wiki's pages do), through the person's own create form, or as
