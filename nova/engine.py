@@ -395,6 +395,8 @@ def act_record_advance(engine, run, step, params, actor):
         return no(f"it is {rt.state_label(where).lower()}, which is final")
     if wstep.kind != "task":
         return no(f"'{wstep.title}' is a decision, signed by a person: a workflow does not take it")
+    if web_access.decides_on_draft(wf, wstep, hub.web_roles(), hub.pack):
+        return no(f"'{wstep.title}' decides on what an agent wrote from outside words: a person does it")
     edges = [e for e in (wf.shape or {}).get("edges", []) if wstep.at_state and e["from"] == wstep.at_state]
     live = engine._live_ctx(wrun)
     fit = [e for e in edges if (e["to"] == to or to in (e.get("lands") or []))
