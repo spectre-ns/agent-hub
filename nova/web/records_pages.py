@@ -749,7 +749,9 @@ class RecordPages:
                        for c in cols)
         body = "".join("<tr>" + "".join(f"<td>{cell(c, i, row)}</td>" for c in cols) + "</tr>"
                        for i, row in enumerate(rows + [{}] * blank))
-        helps = ([f["help"]] if f.get("help") else []) + ["A row left blank is dropped."]
+        keyed = [c["label"] for c in cols if c.get("row_key")]
+        helps = ([f["help"]] if f.get("help") else []) + [
+            "A row left blank is dropped" + (f", and so is one with no {keyed[0].lower()}." if keyed else ".")]
         # data-wide: a row of inputs side by side asks the dialog it opens in for room, as a broad map does
         return (f'<fieldset class="grid" data-grid="{e(name)}" data-wide data-rows="{len(rows) + blank}" '
                 f'data-max="{f.get("max_rows") or schema.MAX_ROWS}"><legend>{self._label_words(f)}</legend>'
@@ -791,6 +793,8 @@ class RecordPages:
                     row[col] = v
             kept = old[i] if row and i < len(old) and isinstance(old[i], dict) else {}
             row.update({n: kept[n] for n in hubs if kept.get(n) not in (None, "")})
+            if row and not all(row.get(n) not in (None, "") for n, c in cols.items() if c.get("row_key")):
+                continue  # a row left without its key cell (``row_key``) is dropped, as one left blank
             if row:
                 rows.append(row)
         return rows
@@ -2797,7 +2801,10 @@ class RecordPages:
             if rt.parent and not editing:
                 kids = hub.children(me, ref)
                 first = list(rt.doc.get("adds") or [])  # the kinds its type puts first, in its order; the rest by label
-                kinds = sorted((t for t in hub.tree_types(rtype) if not hub.record_type(t).abstract and self._may_create(me, t)
+                open_to_add = not rt.doc.get("adds_when") or schema.expr.holds(  # a closed record is offered no new work under it
+                    rt.doc["adds_when"], schema.check_context(rt, rec, hub.engine.now().date().isoformat()))
+                kinds = sorted((t for t in hub.tree_types(rtype) if open_to_add
+                                and not hub.record_type(t).abstract and self._may_create(me, t)
                                 and any(rt.is_a(x) for x in hub.record_type(t).field(hub.record_type(t).parent)["target"])),
                                key=lambda t: (first.index(t) if t in first else len(first), hub.record_type(t).label))
                 add = ('<div class="filters child-add">' + "".join(  # each kind of the tree that may sit under this one

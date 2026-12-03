@@ -12,7 +12,7 @@ kind = "list"
 title = "Open issues, in order"
 type = "Issue"
 via = "project"
-where = "record.status in ['todo', 'in-progress', 'in-review']"
+where = "record.status in ['drafting-stories', 'reviewing-stories', 'todo', 'in-progress', 'in-review']"
 columns = ["title", "priority", "points", "assignee", "status", "parent"]
 order = "rank"
 sections = { field = "sprint", where = "record.project == of and record.status in ['planned', 'active']" }

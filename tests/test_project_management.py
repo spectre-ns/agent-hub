@@ -261,13 +261,18 @@ def test_its_agents_work_the_demo_and_the_track_still_verifies(team):
     run_all_local(team, ModelGateway(team, scripted=True), log=quiet)  # the projects module's stand-in answers
     assert team.track.verify()["ok"]
     # each draft is written, and what is left of the four helper workflows waits for a project lead, a person
-    helpers = {"projects-triage", "projects-breakdown", "projects-release-notes", "projects-sprint-summary"}
+    helpers = {"projects-triage", "projects-release-notes", "projects-sprint-summary"}
     # all of the runs: the demo makes more than the newest hundred a list gives, and the first sprint's summary is old
     runs = {r["id"]: r for r in team.engine.runs(limit=100000) if r["workflow_id"] in helpers}
     assert {r["workflow_id"] for r in runs.values()} == helpers
     waiting = [i for i in team.db.items.find({"status": {"$in": ["open", "claimed"]}}) if i["run_id"] in runs]
     assert waiting and all(i["kind"] != "notice" and i["role"] == "project-lead" for i in waiting)
     assert all(not i.get("assignee") or team.member(i["assignee"])["kind"] == "person" for i in waiting)
+    # an epic's draft is its own workflow's: written, it waits in Reviewing stories for the lead
+    epics = [r["id"] for r in team.engine.runs(limit=100000) if r["workflow_id"] == "projects-epic"]
+    review = [i for i in team.db.items.find({"status": {"$in": ["open", "claimed"]}}) if i["run_id"] in epics
+              and i.get("step_id") == "review"]
+    assert review and all(i["role"] == "project-lead" and team.member(i["assignee"])["kind"] == "person" for i in review)
 
 
 def test_a_won_enquiry_opens_a_client_of_the_organisation(team):

@@ -211,7 +211,7 @@ class WorkPanel:
             st = schema.first(rec, krt.lifecycle["path"]) if rec and krt and krt.lifecycle else None
             name = self._family_link(kid["ref"], rec) if hub.may_read(me, rtype) else \
                 f'<span class="muted">{e(krt.label if krt else rtype)}</span>'
-            work, rank = self._child_work(kid["run"] or {}, viewer)
+            work, rank = self._child_work(kid["run"] or {}, viewer, bool(st))
             rows.append((rank, n, f'<li>{name} {self._state_loz(st, krt) if st else ""} {work}</li>'))
         if not rows:
             return ""
@@ -221,13 +221,14 @@ class WorkPanel:
                 f'Started from this {e(what)} <span class="count">{len(rows)}</span></h2><ul class="plain">'
                 + "".join(r[2] for r in rows) + "</ul></section>")
 
-    def _child_work(self, run: dict, viewer) -> tuple[str, tuple]:
+    def _child_work(self, run: dict, viewer, state_shown: bool = False) -> tuple[str, tuple]:
         """Where a sub-record's own work is, in words, and its rank in the list: stuck first, then urgent, then due
-        soonest (overdue before due); one with no work of its own after those, finished last."""
+        soonest (overdue before due); one with no work of its own after those, finished last. A record whose state is
+        shown beside it says nothing of its finished run: "Done" after "Won't do" would contradict the state."""
         if not run:
             return "", (3, "")
         if run.get("status") == "completed":
-            return '<span class="muted">Done</span>', (4, "")
+            return ("" if state_shown else '<span class="muted">Done</span>'), (4, "")
         if run.get("status") != "running":
             return '<span class="loz removed">Stopped</span>', (4, "")
         wf = viewer.workflow_of_run(run["id"])

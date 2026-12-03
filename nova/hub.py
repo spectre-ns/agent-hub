@@ -969,14 +969,17 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def _check_upgrade_keeps(self, m: packmod.Pack, plan: dict) -> None:
         """An upgrade that drops a record type still holding records, or a workflow with work under way, is refused:
         an upgrade retires what the new version no longer ships, and records of a retired type, or runs of a
-        retired workflow, would be stranded. Removing the module and installing it again keeps them readable."""
+        retired workflow, would be stranded. Removing the module and installing it again keeps them readable. A
+        workflow the new version names as one it ``replaces`` (``[module] replaces``: it does that work another way,
+        and its ``UPGRADES`` carry the records on) is no reason to refuse: its runs are stopped, with the reason, as
+        the upgrade retires it (``upgrade_module``)."""
         problems = []
         running = None
         for label in plan["removed"]:
             kind, did = label.split(" ", 1)
             if kind == "type" and self.records.search(did, limit=1):
                 problems.append(f"it no longer has the record type {did}, and there are {did} records")
-            elif kind == "workflow":
+            elif kind == "workflow" and did not in (m.practice.get("replaces") or []):
                 if running is None:
                     running = [r for r in self.engine.runs(status="running", limit=10000) if not r.get("resting")]
                 n = sum(1 for r in running if r["workflow_id"] == did)
@@ -1525,6 +1528,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             with self.db:
                 mods = list(self.db.get_setting("modules", []) or [])
                 self.db.set_setting("modules", mods + [m.id])
+                if m.upgrades:  # a module installed on a version has nothing an older one left: its upgrades are done
+                    done = list(self.db.get_setting("pack_upgrades_done") or [])
+                    self.db.set_setting("pack_upgrades_done", done + [u for u in m.upgrades if u not in done])
                 root = self.track.append(actor, "module.installed", f"module:{m.id}",
                                          data={"module": m.id, "version": m.version, "pack_py_sha256": m.module_sha256,
                                                "digest": m.digest, "unread": web_access.unread_list(m)},
@@ -1830,6 +1836,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 self._defs_reset()
                 for label in plan["removed"]:
                     kind, did = label.split(" ", 1)
+                    if kind == "workflow" and did in (new.practice.get("replaces") or []):
+                        for r in self.db.runs.find({"workflow_id": did, "status": "running"}, fields=["id"]):
+                            self.engine.stop(actor, r["id"], f"the {new.id} module {new.version} does this work "
+                                                             f"another way", root)
                     self._retire_now(actor, kind, did, f"The {new.id} module {new.version} no longer has it")
                 defs = list(self._module_definitions(new))
                 # its new types all go in, then each is checked, as on install: they may point at each other
@@ -1869,6 +1879,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self._defs_reset()
             raise
         self._modules_noted(new.id)
+        self._upgrades_after(actor)  # what the new version does to the records the old one left, when it can
         return {"module": new.id, "version": new.version, "proposed": proposed, "plan": plan,
                 "unread": web_access.unread_list(new), **reach}
 
@@ -5220,7 +5231,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             # the type's own rules ([[check]]), whoever writes it: a person, the API, an agent, a workflow, a convert;
             # records a pack upgrade carries over are taken as they were, as for unique
             ctx = schema.check_context(rt, rec, self.engine.now().date().isoformat())
-            problems += [f"{rt.label}: {c['message']}" for c in rt.checks if not schema.check_holds(c, ctx)]
+            problems += [f"{rt.label}: {c['message']}" for c in rt.checks
+                         if not c.get("code") and not schema.check_holds(c, ctx)]
+            today = ctx["today"]
+            for c in rt.checks:  # a rule that names code (``CHECKS``), judged of the change: the record and what it was
+                if c.get("code") and expr.holds(c.get("when"), ctx):
+                    problems += self.code_check_problems(rt, c["code"], rec, today, before=before)
         if problems:
             raise Invalid(f"the {rt.label.lower()} has problems", problems)
 
@@ -6698,7 +6714,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         return (f"to move {schema.with_article(rt.label.lower())} to {rt.state_label(t['to']).lower()}: "
                 f"{'; '.join(failed)}")
 
-    def code_check_problems(self, rt, code: str, record: dict, today: str) -> list[str]:
+    def code_check_problems(self, rt, code: str, record: dict, today: str, before: dict | None = None) -> list[str]:
         """What a move's check that names code (``code = "<id>"``: ``CHECKS`` in a pack's or module's pack.py) says
         does not hold of ``record`` (the record as it would be once moved, by its field names and as stored), in
         words; [] when it holds. It is given ``hub`` (to read what the practice has on file: its settings, other
@@ -6709,7 +6725,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             why = self.code_not_running("type", rt.id) if self.pack else None
             return [f"it cannot be checked now ({code}): the code that checks it is not running"
                     + (f" ({why})" if why else "")]
-        problems = fn(record, **packmod.taken(fn, hub=self, today=today, record_type=rt)) or []
+        problems = fn(record, **packmod.taken(fn, hub=self, today=today, record_type=rt, before=before)) or []
         if isinstance(problems, str):
             problems = [problems]
         return [p if isinstance(p, schema.Sentence) else str(p) for p in problems if p]

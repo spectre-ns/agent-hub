@@ -12,7 +12,7 @@ from nova.web import assets, timeline
 from nova.web.server import App
 from conftest import item_for, quiet
 from nova.agents.runner import run_all_local
-from test_projects import (assistant, firm, issue, project, run_of, sprint, sprint_work, start, today,  # noqa: F401 - fixtures
+from test_projects import (assistant, do, firm, issue, project, run_of, sprint, sprint_work, start, today,  # noqa: F401 - fixtures
                            web)
 from test_web import call, token
 
@@ -205,9 +205,8 @@ def test_every_direct_child_of_the_side_column_is_a_side_block_section_on_a_reco
     proj = project(firm, lee, "WEB")  # no triage: the story has the one run, the one the breakdown started
     epic = issue(firm, lee, proj, "New checkout", kind="Epic",
                  description="A guest can pay without an account. A saved cart is kept for a week.")
-    run = start(firm, lee, "projects-breakdown", epic)
     run_all_local(firm, log=quiet)
-    firm.engine.complete(lee, item_for(firm, firm.engine.run(run["id"]), "approve"), {"outcome": "approved"})
+    do(firm, lee, epic, "review", "approved", assignee="kim")
     story = f"Story/{firm.search_records(lee, 'Story', limit=None)[0]['id']}"
     tok = token(firm, "lee")
     seen = set()

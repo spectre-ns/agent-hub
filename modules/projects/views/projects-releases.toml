@@ -15,5 +15,5 @@ sort = "on"
 kind = "table"
 title = "Open issues in a release"
 type = "Issue"
-where = "record.release != null and record.status in ['todo', 'in-progress', 'in-review']"
+where = "record.release != null and record.status in ['drafting-stories', 'reviewing-stories', 'todo', 'in-progress', 'in-review']"
 columns = ["title", "release", "project", "assignee", "status"]

@@ -343,7 +343,8 @@ def act_record_child(engine, run, step, params, actor):
 
 def _advance_reaches(engine, run, ref: str) -> bool:
     """Whether ``record.advance`` may name ``ref`` from this run: the run's own record, a record one of its reference
-    fields names, or one above it by its type's own tree field, at any level. Read as the automation (which reaches
+    fields names, one above it by its type's own tree field, at any level, or one it sat under in the version before
+    its last (it was taken out from under it, or moved from it). Read as the automation (which reaches
     every record): it answers from the run's record alone, so it says nothing of whether an unrelated record exists."""
     hub = engine.hub
     mine = str(run.get("record") or "")
@@ -362,12 +363,26 @@ def _advance_reaches(engine, run, ref: str) -> bool:
     while rec is not None and rt is not None and len(seen) <= 50:  # the way up, by the tree field of each record's type
         up = hub.parent_of(rt, rec)
         if not up or up in seen:
-            return False
+            break
         if up == ref:
             return True
         seen.add(up)
         rec = hub.records.read(*up.split("/", 1))
         rt = hub.record_type(up.split("/", 1)[0]) if rec else None
+    # what the record was taken out from under (or moved from) by the change that started this run: the one it sat
+    # under in the version before its last, and what is above that, so a workflow may look after what it left
+    rtype, rid = mine.split("/", 1)
+    rt = hub.record_type(rtype)
+    last = hub.db.record_versions.find_one({"type": rtype, "id": rid}, sort=[("version", -1)])
+    prev = hub.db.record_versions.find_one({"type": rtype, "id": rid, "version": last["version"] - 1}) if last else None
+    old = hub.parent_of(rt, prev["data"]) if prev and rt and rt.parent else None
+    while old and "/" in old and old not in seen and len(seen) <= 50:
+        if old == ref:
+            return True
+        seen.add(old)
+        above = hub.records.read(*old.split("/", 1))
+        art = hub.record_type(old.split("/", 1)[0]) if above else None
+        old = hub.parent_of(art, above) if art and above else None
     return False
 
 
@@ -380,7 +395,8 @@ def act_record_advance(engine, run, step, params, actor):
     in words a person reads: the record's History says them on the move, as a person's comment on a move by hand).
 
     Which record: ``ref`` is the record this run is about, a record that one of that record's reference fields
-    names, or one above it by its type's own tree field (at any level). Anything else is refused with ``Invalid`` in
+    names, or one above it by its type's own tree field (at any level), or one it sat under in the version before its
+    last. Anything else is refused with ``Invalid`` in
     words that are the same whether the record is there or not (``_advance_reaches``).
 
     Returns ``{"advanced": bool, "why": str, "code": str | None}``. ``code`` is what a caller tests, never the words:

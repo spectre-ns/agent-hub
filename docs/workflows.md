@@ -160,7 +160,7 @@ body = "Your renewal was cancelled: {{cancel.reason}}"
   (`[[start.do]]`) and no `to`, and no states or edges: the run ends once they are done. It may be started by an event as
   well as by hand or the clock: `trigger.event = "record.transitioned:Issue"` with a `trigger.where` over the record starts
   one for each record that move concerns, and it only acts on it (the projects module's `projects-epic-close` is one: when
-  an issue is completed, it closes the epics above it).
+  an issue is completed, it closes the epics above it, moving each by its own workflow's edge).
 - **A state with no edge out** is where the record ends. Every state with work needs an edge out, and an edge in.
 - **A follow-up that outlives the decision** (calling the patient, booking a visit) is a record of its own, started
   by an edge's `workflow.start`, so the source record can close. Do not keep a record open only because something it
@@ -816,7 +816,8 @@ Every check and every pick is made before anything goes on the track, so a refus
 the move are caused by the calling run's step, so the chain reads from the calling run to the move.
 
 **Which record.** `ref` must be the record the run is about, a record that one of that record's reference fields names (a pull
-request's `stories`), or one above it by its type's own tree field, at any level (the epics above an issue). Anything else is
+request's `stories`), or one above it by its type's own tree field, at any level (the epics above an issue), or one it sat under in the version
+before its last (an issue taken out from under an epic: the epic is still its workflow's to look after). Anything else is
 refused and fails the calling step: "this workflow may move only the record it is about, a record that one of its fields
 names, or one above it". The words are the same whether the record is there or not, so a refusal tells nothing of what exists.
 
@@ -992,8 +993,8 @@ A record's own events start a workflow too: `trigger.event = "record.created:<Ty
 page, with `event.meaning`, `event.by`, `event.seq` and `event.version` for `trigger.when`). A signed move is heard as
 the move it makes. Every record event carries `event.by` (who made the change: a member's id), `event.by_kind` (`person`,
 `agent`, `service` or `automation`) and `event.by_workflow` (the workflow whose run made it, else empty: a person's move by
-the work they did is made by the workflow, and still says `event.by` and `event.by_kind` of the person, so a trigger that must not hear another workflow's own moves names it, as the
-projects module's `projects-epic-recheck` leaves out `projects-epic-close`'s). A workflow's `record.advance` is credited with the
+the work they did is made by the workflow, and still says `event.by` and `event.by_kind` of the person, so a trigger that must not hear another workflow's own moves names it, as a
+module's recheck of a record's own moves would leave out the moves a closing workflow makes). A workflow's `record.advance` is credited with the
 move of the record it advances and nothing else: another record that record's own workflow changes on the way is that workflow's). A step that acts on a record the run that is
 moving it has not finished with (it has not set the next state's work going yet) can wait for that run to settle
 (`Engine.after_advancing`; each such step is made on its own: one that fails is on the track as `trigger.failed` and told to the

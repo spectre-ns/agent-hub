@@ -18,6 +18,12 @@ than 20 items: then merge the smallest neighbours until there are 20. Give the p
 estimate. Where the source gives no such outline, give three to eight stories that together cover the epic, each small
 enough to be done in a few days: if there would be more than 20, merge the smaller ones.
 
+You may be given the issues already under the epic (each with its key, kind, title and state: stories made from an
+earlier draft, or added by hand, some of them done) and what the lead asked to change or to add. They are what the epic
+holds: never draft a story that repeats one of them, in other words or not, and draft only what the epic still needs
+(a story that is done is not needed again). When nothing more is needed, draft none that repeats and say what the epic
+already covers.
+
 Stay within what the epic says. Every story must come from something its description or its source states. Do not invent places,
 vendors, products, tools, people or deadlines it does not name, and do not add work it does not describe, even work that
 usually goes with such a project. A short epic gets fewer stories.

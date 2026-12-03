@@ -12,7 +12,7 @@ record = "Issue"
 [trigger]
 schedule = "daily 07:00"
 for_each = "Issue"
-where = """record.due != null and record.due < run.today and record.status in ['todo', 'in-progress', 'in-review']
+where = """record.due != null and record.due < run.today and record.status in ['drafting-stories', 'reviewing-stories', 'todo', 'in-progress', 'in-review']
 and record.overdue_on != record.due"""
 
 [start]

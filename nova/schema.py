@@ -338,7 +338,7 @@ definition is its parent's as in force, with what it says itself merged in.
     name = "email"
     required = true
 
-- Fixed, the parent's: data_class, [base], lifecycle, workflow, [number], reverses, covers, [period], [closing],
+- Fixed, the parent's: data_class, [base], lifecycle, [number], reverses, covers, [period], [closing],
   part_of, parent, consent, booking, standard, strict, subject, active, date, flag, [members] and [access]. A type under it that says one
   otherwise is refused. (``object_references`` is its own when it says it, else its parent's.)
 - Added to: its fields, checks, signatures (each a meaning of its own), links (each a rel of its own) and unique keys
@@ -347,7 +347,9 @@ definition is its parent's as in force, with what it says itself merged in.
   choices (not of the lifecycle's field), a tighter min, max, max_length, min_rows or max_rows, fewer roles, a target
   that is under the parent's, and its own label and help. Its type, path, list, data class, by, pin, rel, with,
   live, scale, unit, required_unless and columns stay.
-- Its own when it says one, else its parent's: summary, title, short_title, order, layout, navigator, alert, its
+- Its own when it says one, else its parent's: workflow (the one that walks its records: a kind of record that walks a
+  workflow of its own, over the same lifecycle states, names it; the parent's workflow, and a scope's choice of one,
+  do not apply to it), summary, title, short_title, order, layout, navigator, alert, its
   screens (one of the same id replaces the parent's; a parent's screen it keeps gets a last tab, its label, of the
   fields it adds) and key. A type that sets no key shares its parent's, and so
   the counter its records' keys are given from.
@@ -640,13 +642,13 @@ KEYS = {
          "field", "lifecycle", "summary", "signature", "abstract", "extends", "base", "title", "short_title", "screen", "parent",
          "part_of", "slug", "link", "key",
          "navigator", "layout", "standard", "consent", "booking", "workflow", "unique", "number", "reverses", "covers",
-         "period", "closing", "check", "contact", "followers", "keep", "adds", "members", "access"},
+         "period", "closing", "check", "contact", "followers", "keep", "adds", "adds_when", "members", "access"},
     "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "choices_from", "labels",
               "tones", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
               "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph",
               "identifier", "agents", "people", "empty", "note", "key_code", "rank", "same", "default", "change_by",
-              "back"},
+              "back", "row_key"},
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
@@ -669,7 +671,7 @@ KEYS = {
                 "request_inputs"},
 }
 FIELD_BOOLS = ("required", "list", "show", "advanced", "fact", "match", "live", "pin", "identifier", "agents",
-               "people", "note", "key_code", "rank")
+               "people", "note", "key_code", "rank", "row_key")
 # A key that is another table's word for what this one calls something else, and is nowhere near it in spelling: a
 # screen lists its ``fields``; a move ``asks`` for them.
 OTHER_WORD = {"transition": {"fields": "asks"}}
@@ -814,6 +816,8 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
             problems.append(f"{where}: a table is one field, not a path through a list")
     else:
         problems += [f"{where}: {k} is for a table field" for k in ("column", "min_rows", "max_rows") if k in raw]
+    if raw.get("row_key") is not None and table is None:
+        problems.append(f"{where}: row_key is for a column of a table: a row of the grid left without it is dropped")
     for k in FIELD_BOOLS:
         if k == "show" and isinstance(raw.get(k), str):  # shown on a record only while a condition holds of it
             try:
@@ -1003,7 +1007,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
          "roles": list(raw.get("roles") or []), "required_unless": unless or None, "pin": raw.get("pin") is True,
          "scale": scale if typ == "decimal" else None, "unit": unit or None, "from_file": raw.get("from_file") or None,
          "graph": dict(graph) if graph else None, "identifier": raw.get("identifier") is True,
-         "key_code": raw.get("key_code") is True,
+         "key_code": raw.get("key_code") is True, "row_key": raw.get("row_key") is True and table is not None,
          "agents": raw.get("agents") is True, "people": raw.get("people") is True, "rank": raw.get("rank") is True,
          "same": raw["same"].strip() if isinstance(raw.get("same"), str) and raw["same"].strip() else None,
          "empty": str(raw.get("empty") or "").strip() or None, "note": raw.get("note") is True,
@@ -1555,6 +1559,17 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
     if adds is not None and not (isinstance(adds, list) and all(isinstance(x, str) and x for x in adds)):
         problems.append('adds: a list of record type ids, as in adds = ["Page", "Procedure"]: the kinds its page offers '
                         'to add under a record first, in this order')
+    when = doc.get("adds_when")
+    if when is not None:
+        try:
+            if not isinstance(when, str) or not when.strip():
+                raise expr.ExprError("a condition")
+            bad = [p for p in expr.paths(when) if not p.startswith("record.") and p != "today"]
+        except expr.ExprError:
+            bad = ["a condition"]
+        if bad:
+            problems.append('adds_when: a condition over the record, as in adds_when = "record.status != \'done\'": '
+                            'its page offers to add under it only while it holds')
     if doc.get("booking") is not None:
         problems += _check_booking(rt, doc["booking"])
     if doc.get("workflow") is not None:
@@ -2027,9 +2042,11 @@ def _check_checks(rt: RecordType, raw, where: str, *, parts: bool = False) -> tu
         must = "record.total == record.amount + sum(record.lines.*.amount)"
         message = "the total is the amount and its lines"
 
-    A move's check may instead name code (``code = "<id>"``): a check in the pack.py of a pack or module
-    (``CHECKS``), for a rule a condition cannot say, such as one that reads the practice's settings. It says what
-    does not hold itself, so it has no ``must`` or ``message``; ``when`` still limits it.
+    A check, a move's or a record's, may instead name code (``code = "<id>"``): a check in the pack.py of a pack or
+    module (``CHECKS``), for a rule a condition cannot say, such as one that reads the practice's settings or another
+    record. It says what does not hold itself, so it has no ``must`` or ``message``; ``when`` still limits it. A
+    record's is given the record as it would be written and, as ``before``, the record as it was (none for a new one),
+    so it can judge a change and leave what is already there.
 
     Returns the checks (``{when, must, message, parts}``: the part types it reads; a move's also ``linked``, the
     ``<type>.<field>`` pairs it reads; one that names code ``{when, code, message, parts, linked}``) and the
@@ -2042,9 +2059,7 @@ def _check_checks(rt: RecordType, raw, where: str, *, parts: bool = False) -> tu
         must, when, msg = c.get("must"), c.get("when"), c.get("message")
         if c.get("code") is not None:
             code = c["code"]
-            if not parts:
-                problems.append(f"{at}: code is named only by a move's check ([[lifecycle.transition.check]])")
-            elif not isinstance(code, str) or not code.strip():
+            if not isinstance(code, str) or not code.strip():
                 problems.append(f"{at}: code names a check in a pack's or module's pack.py (CHECKS), e.g. "
                                 f"code = \"<module>.<check>\"")
             elif must is not None or msg is not None:
@@ -2726,7 +2741,7 @@ def _inherit(base: RecordType, fields: list[dict], spec: dict) -> tuple[list[dic
 
 MAX_CHAIN = 8  # the most types a chain runs through, the core base at its root aside
 # What a type under another says of its own: each of these is its parent's, and it may not say it otherwise.
-FIXED_KEYS = ("data_class", "base", "lifecycle", "workflow", "number", "reverses", "covers", "period", "closing",
+FIXED_KEYS = ("data_class", "base", "lifecycle", "number", "reverses", "covers", "period", "closing",
               "part_of", "parent", "consent", "booking", "standard", "strict", "subject", "active", "date", "flag", "flag_tones",
               "version", "members", "access")
 NEVER_INHERITED = ("id", "label", "plural", "slug", "abstract")

@@ -64,12 +64,58 @@
 #  says "No stories yet" when it is empty; its two charts list the states in the workflow's order. Board cards and
 #  backlog rows end with what the issue is part of (its parent, by key and title), and the roadmap's epic bars show how
 #  much of each is done ("4 of 9 done", a timeline's progress).
+# 12: An epic has one workflow of its own (projects-epic), in place of the one its project chooses for its issues, the
+#  breakdown beside it and the recheck: Drafting stories (the agent drafts), Reviewing stories (the lead keeps, changes,
+#  drops or adds rows, then makes the stories, asks for another draft or drops it), In progress, Done, Won't do. A new
+#  epic starts in Drafting stories. It starts with something to work on (projects.epic-has-work). Its Draft stories are on
+#  its page only while they have rows. An upgrade carries each open epic to the state that matches (UPGRADES), and stops
+#  the breakdown runs it replaces (replaces). Needs core 1.12 (a type names a workflow of its own; a module's UPGRADES).
 [module]
-requires_core = "1.11"
+requires_core = "1.12"
 id = "projects"
 name = "Projects"
-version = "11"
-changes = """An epic's page now shows how far it is. At the top, a bar split into Done, In progress, To do and Won't do,
+version = "12"
+changes = """An epic has one workflow of its own. It no longer walks the workflow its project chooses for its issues (To do,
+In progress, perhaps In review), and a breakdown is no longer asked for beside it: a new epic starts in Drafting stories,
+where the project assistant drafts its stories (from the epic's words and the page or record it was planned from, as
+before; when no agent does it in time, it is escalated to the project lead, who may take it). The draft is put on the epic's page, as its Draft stories,
+and the epic is in Reviewing stories: the project lead (who raised or planned it) keeps, changes, drops or adds rows, then
+chooses "Make the stories and start" (each row becomes a story under the epic, the table is cleared, and the epic is In
+progress with the person the lead names, the lead by default), "Draft again" (back to Drafting stories, with what to
+change given to the agent) or "Won't do". An epic cannot be started with no draft stories to make and nothing under
+it: "This epic can't be started yet: it has no draft stories to make and nothing under it. Add a story
+under it, or draft again, then make the stories and start it." A story added under it by hand counts. In progress, its
+stories do the work: it moves to Done by itself once everything under it, at every level, is complete and at least one is
+done (the closing automation reads the epic's own edge to Done, so an epic is no longer taken through a review, nor begun
+by Nova to be closed), and its assignee can ask for "Draft more stories" (back to Drafting stories, with the stories
+already made given to the agent, who is told not to repeat them) or close it as Won't do, which is still refused while
+anything under it is open. The Draft stories table is on the epic's page only while it has rows: an epic never drafted, or
+whose stories are made or dropped, shows no empty table or heading. A Drafting stories and a Reviewing stories are new
+statuses of Issue, an epic's alone; the board draws a column for each while an epic is in one, the lists and counts of
+open issues include them, and the epic's progress bar counts them as To do. The workflows that were an epic's alone
+(projects-breakdown and projects-epic-recheck) are gone, and projects-epic-close stays, closing an epic in progress
+once its issues are done. The workflows projects-simple and projects-review are the workflows of every other kind of
+issue.
+
+Also: nothing is made under an epic that is Done or Won't do (an issue's Parent is refused there, on create or by editing,
+and the epic's page offers no "Add a story under this one"); an issue moved out from under an epic, or to another, settles both
+epics as a completed issue does (projects-epic-regroup); the agent that drafts is given what is under the epic already (key,
+title, state) and a draft that repeats one is refused; a source is given to it only when the person the draft goes to may read it
+and it is not in a project more private than the epic's; and the lines a model sends are read as meant (bold titles, table rows, header and
+divider rows, "3 pts"). Draft stories are changed on the epic's Edit page, where each row has a Remove button and a row
+left without its story is dropped (the table's column says row_key, contract 1.12), and the step says so; a Won't do story
+made from a row no longer reads "Done" beside its state in the lists of what a move made.
+
+Upgrading: the upgrade stops the breakdown runs under way (this version replaces projects-breakdown; their draft rows stay
+on the epics), and, once the Issue and Epic types are approved, carries each open epic to the state that matches (a
+module upgrade, projects-12-epic-workflow): an epic in To do with draft stories, or a breakdown that was waiting, is in
+Reviewing stories; in To do with nothing drafted and nothing under it, in Drafting stories (the agent drafts it); in To do
+with stories under it, in Reviewing stories with no rows, for the lead to start it; In progress or In review, In progress.
+Epics already Done or Won't do are left alone. An epic that was in progress and already complete before the upgrade is
+closed the next time an issue under it is completed, or by hand. Needs a core that lets a type name a workflow of its own
+and runs a module's UPGRADES (contract 1.12).
+
+An epic's page now shows how far it is. At the top, a bar split into Done, In progress, To do and Won't do,
 by issue count and by story points, counting every issue under it at every level, as its counts, charts and outline do.
 The outline lists each issue's key and title with its status, assignee and story points lined up under named columns,
 offers "Add a story" (the usual create screen, with the epic as its parent and its project filled in; you make it) and
@@ -115,6 +161,7 @@ workflow finish another record's open work and a link that reads back, hears who
 Versions approved before keep running as they were."""
 summary = "Projects and their issues: keys per project, a workflow each project picks, sprints, releases, work logs and agents that triage and draft."
 requires = []
+replaces = ["projects-breakdown", "projects-epic-recheck"]   # workflows an older version had, whose work an epic's own now does
 shortcuts = ["Project", "Sprint", "Epic", "Story", "Bug", "ProjectTask", "Release"]
 
 [[roles]]
