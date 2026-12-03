@@ -201,6 +201,9 @@ class ChatPages:
         may = ["Reads the records you and it may both read; each one it uses is listed here."]
         if "internet" in kinds:
             may.append(self.KINDS["internet"][1])
+            from .. import web_access
+            if not web_access.server_allows():
+                may.append("Web access is off on this server, so it cannot read the web here.")
         else:
             may.append("Changes anything only as its role and yours both allow; what it does is on the track in its name.")
         may += [self.KINDS[k][1] for k in kinds if k != "internet"]

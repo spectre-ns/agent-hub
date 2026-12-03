@@ -903,3 +903,44 @@ def test_an_old_pack_whose_server_names_no_tool_opens_gives_none_and_says_so_but
     called = web_access.run(opened, M(opened, "pr-reviewer"), {"id": "ann"}, "c1", spec, {}, None)
     assert called["error"] and "names no such tool" in called["body"]
     assert len(web_access.no_tools({"mcp": [{"id": "a", "tools": ["x"]}, {"id": "b", "tools": []}, {"id": "c"}]})) == 2
+
+
+# ------------------------------------------------------------------------------------------------ told why it has no web
+OFF = "Web access is turned off on this server"
+NO_SEARCH = "No web search service is set up on this server"
+
+
+def _first_turn(h, person="ethan"):
+    """One turn with the web agent on the stand-in model: what its model was told and offered."""
+    seen = scripted(h, {"text": "I cannot read the web here."})
+    chat = chat_of(h)
+    p = M(h, person)
+    c = chat.start(p, RESEARCHER)
+    chat.say(p, c["id"], "Tell me the weather for tomorrow.")
+    return seen[0]["system"], set(seen[0]["tools"]), c["id"]
+
+
+def test_a_web_agent_with_the_internet_off_is_told_why_it_has_no_web_and_its_person_sees_it(team, fakes):
+    h = team
+    system, tools, cid = _first_turn(h)
+    assert OFF in system and "do not say you only handle" in system and NO_SEARCH not in system
+    assert not {n for n in tools if n.startswith(("web_", "mcp_"))}
+    st, _, out = App(h).handle("GET", f"/api/chats/{cid}", {"authorization": f"Bearer {api_token(h, 'ethan')}"}, b"")
+    assert st == 200 and "Web access is off on this server" in " ".join(json.loads(out)["chat"]["agent_facts"]["may"])
+
+
+def test_a_web_agent_with_the_internet_on_and_search_set_up_gets_both_tools_and_no_such_words(team, fakes, internet_on):
+    h = team
+    system, tools, cid = _first_turn(h)
+    assert {"web_search", "web_fetch"} <= tools and OFF not in system and NO_SEARCH not in system
+    st, _, out = App(h).handle("GET", f"/api/chats/{cid}", {"authorization": f"Bearer {api_token(h, 'ethan')}"}, b"")
+    assert st == 200 and "Web access is off" not in " ".join(json.loads(out)["chat"]["agent_facts"]["may"])
+
+
+def test_a_web_agent_with_no_search_set_up_gets_fetch_only_and_is_told_it_cannot_search(team, fakes, internet_on,
+                                                                                       monkeypatch):
+    h = team
+    monkeypatch.setattr(h.pack, "internet", {**h.pack.internet, "search": {"provider": "none"}})
+    system, tools, _ = _first_turn(h)
+    assert "web_fetch" in tools and "web_search" not in tools
+    assert NO_SEARCH in system and "read a page at an address the person gives you" in system and OFF not in system
