@@ -787,6 +787,38 @@ color:var(--subtle)}.col>header .col-name{font-size:14px;line-height:20px;color:
 .wp-below{margin-top:24px}
 /* ---- the workflow editor's graph: states, the automations on the way, ways out */
 .wf-canvas{padding:8px;min-height:160px}.wf-canvas svg{margin:0}
+/* a workflow's page: the graph read only, and the details of what is selected beside it (under it on a narrow page) */
+.wf-split{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
+.wf-hint{margin:6px 4px 0;font-size:13px}
+.wf-detail{scroll-margin-top:64px;background:var(--surface);border:1px solid var(--border);border-radius:3px;padding:4px 16px 12px;min-width:0;overflow-wrap:anywhere}
+.issue-side.wf-has-panel>.details{display:none}
+.issue-side.wf-has-panel .wf-detail{max-height:calc(100vh - 88px);overflow:auto}
+.wf-detail-head{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.wf-detail-head h3{margin:12px 0 4px;font-size:16px;line-height:20px}.wf-detail-head h3:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.wf-detail-head button{flex:none}
+.wf-sub{margin:0 0 8px;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;font-size:12px;color:var(--subtle)}
+.wf-chip{background:var(--neutral);color:var(--fg);border-radius:8px;padding:0 8px;line-height:16px}
+.wf-sec h4{margin:14px 0 4px;font-size:12px;line-height:16px;letter-spacing:.04em;text-transform:uppercase;color:var(--subtle)}
+.wf-sec ul{list-style:none;margin:0;padding:0}
+.wf-item{padding:4px 0;border-top:1px solid var(--border)}.wf-item:first-child{border-top:0}
+.wf-item.hl,.wf-sec.hl{background:var(--selected-bg);margin:0 -8px;padding:4px 8px;border-radius:3px}
+.wf-k{color:var(--subtle);font-weight:600}
+.wf-s,.wf-extra{display:block;color:var(--subtlest);font-size:12px;line-height:16px;margin-top:2px;white-space:pre-line}
+.wf-extra{color:var(--subtle)}
+.wf-item details{margin-top:2px;font-size:12px}.wf-more{white-space:pre-wrap;margin:4px 0 0;color:var(--subtle)}
+.wf-link{height:auto;padding:0;border:0;background:none;color:var(--link);text-align:left;font:inherit;display:inline;cursor:pointer}
+.wf-link:hover{text-decoration:underline}
+.wf-tag{display:inline-block;margin-left:6px;border-radius:3px;padding:0 6px;font-size:10px;line-height:15px;font-weight:700;background:var(--neutral);color:var(--fg);vertical-align:1px}
+.wf-tag.ai{background:var(--discovery-bg);color:var(--discovery-fg)}
+.wf-graph .fl-edge.auto{stroke-dasharray:1.5 4.5;stroke-linecap:round;stroke-width:2.2}
+.wf-elabel .ki-box{fill:var(--ki-automation)}.wf-elabel text.ki-t{fill:#fff;font-size:9px;font-weight:700}
+.wf-elabel text.auto-t{fill:var(--subtle);font-size:9px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+.wf-elabel text.n-t{font-size:10px;font-weight:700;fill:var(--subtle)}
+.wf-elabel.auto>rect:first-of-type{stroke-dasharray:2 3}
+.wf-view .wf-row{cursor:pointer}.wf-view .wf-row.sel .hit{fill:var(--selected-bg)}
+.key-auto path{stroke:var(--border-bold);stroke-width:2.2;stroke-dasharray:1.5 4.5;stroke-linecap:round;fill:none}
+.legend .auto-tag,.legend .n-mark{font-size:9px;line-height:14px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;padding:0 4px;border-radius:3px;background:var(--neutral);color:var(--fg)}
+.legend .n-mark{background:var(--ki-automation);color:#fff;text-transform:none}
 .wf-graph .fl-edge.sel{stroke:var(--brand);stroke-width:2.2}.wf-graph .fl-edge.fail{stroke:var(--danger)}
 .wf-graph .fl-arrowhead.sel{fill:var(--brand)}.wf-graph .fl-arrowhead.fail{fill:var(--danger)}
 .wf-node{cursor:pointer}.wf-node .box{fill:var(--raised);stroke:var(--border-bold);stroke-width:1.4}
@@ -808,7 +840,7 @@ color:var(--subtle)}.col>header .col-name{font-size:14px;line-height:20px;color:
 .wf-elabel text{fill:var(--fg);font:600 11px system-ui,sans-serif}.wf-elabel.muted text{fill:var(--subtle);font-weight:500}
 .wf-elabel.alt rect{stroke-dasharray:4 3}.wf-elabel.alt text{font-weight:500}
 .wf-elabel.muted,.wf-elabel.fail{cursor:default}.wf-elabel.fail rect{stroke:var(--danger)}.wf-elabel.fail text{fill:var(--danger)}
-.wf-elabel.sel rect,.wf-elabel:focus-visible rect{stroke:var(--brand);stroke-width:2;fill:var(--selected-bg)}.wf-elabel:focus{outline:none}
+.wf-elabel.sel>rect:first-of-type,.wf-elabel:focus-visible>rect:first-of-type{stroke:var(--brand);stroke-width:2;fill:var(--selected-bg)}.wf-elabel:focus{outline:none}
 .wf-drag{pointer-events:none}
 /* ---- a lifecycle drawn: states as boxes, moves as arrows */
 .wf-states{display:flex;flex-direction:column;gap:12px;margin:8px 0 16px}
@@ -1941,8 +1973,8 @@ function mdEditor(area) {
 // selected. The hub writes the text (nova/web/workflow_editor.py): the model is sent to be checked, shown in
 // the text tab, and proposed. A workflow in the old form (a list of steps) is never opened here, and never converted.
 const TONES = { waiting: "default", active: "inprogress", attention: "moved", done: "success", ended: "removed" };
-function editor(root) {
-  const boot = JSON.parse(document.getElementById("wf-boot").textContent);
+function editor(root, boot) {
+  boot = boot || JSON.parse(document.getElementById("wf-boot").textContent);
   const cat = boot.catalog, ro = !!boot.readonly;  // read only: the workflow's own page draws the graph, nothing more
   const list = (v) => (v ? (Array.isArray(v) ? v : [v]) : []);
   function norm(d) {  // the lists the text may have left out, or written as one table
@@ -1960,7 +1992,7 @@ function editor(root) {
   let tab = wf ? "visual" : "toml", lastSent = null, lastRes = null, timer = null, checking = 0;
   let sayers = [];  // the panel's "reads as" lines, refreshed when the hub says the conditions
 
-  const canvas = root.querySelector("#wf-canvas"), panel = root.querySelector("#wf-panel");
+  const canvas = root.querySelector(".wf-canvas"), panel = root.querySelector("#wf-panel");
   const tomlBox = root.querySelector("#wf-toml"), status = root.querySelector("#wf-status");
   if (status && !status.hasAttribute("aria-live")) status.setAttribute("aria-live", "polite");
   let dirty = false;  // unsaved changes: the page asks before it is left
@@ -1996,7 +2028,84 @@ function editor(root) {
     .filter(Boolean).join("; ");
 
   // ---- the states, as the workflow's page shows them, each part a button that selects it
-  function choose(type, obj, owner) { sel = obj ? { type, obj, owner } : null; redraw(); renderPanel(); }
+  function choose(type, obj, owner) {
+    if (ro) { view(type, obj, owner); return; }
+    sel = obj ? { type, obj, owner } : null; redraw(); renderPanel();
+  }
+  // ---- read only: what a click on a state, a way out or an automation says (boot.details, built by the hub from the
+  // compiled workflow: nova/web/flow_details.py). The panel sits beside the graph (under it on a narrow page), never
+  // over it; the one selected is drawn marked; Escape or Close puts it away and gives focus back to what was selected.
+  const det = boot.details || null;
+  let viaKey = false;  // the last activation came from the keyboard: focus goes to the panel
+  const detail = ro ? root.querySelector(".wf-detail") : null, split = ro ? root.querySelector(".wf-split") : null;
+  const sayEl = ro ? root.querySelector("[data-wf-say]") : null;
+  const slotEl = ro && root.dataset.wfSlot ? document.getElementById(root.dataset.wfSlot) : null;
+  const wide = window.matchMedia ? window.matchMedia("(min-width: 1000px)") : { matches: false };
+  const keyOf = (type, obj, owner) => type === "state" ? "state:" + obj.id : type === "edge" ? "edge:" + obj.id
+    : type === "start" ? "start" : "do:" + (owner === wf.start ? "start" : owner.id) + ":" + obj.id;
+  const panelOf = (type, obj, owner) => !det ? null : type === "state" ? det.states[obj.id] : type === "edge" ? det.edges[obj.id]
+    : type === "start" ? det.start : owner === wf.start ? det.start : det.edges[owner.id];
+  const focusKey = (k) => { const n = canvas.querySelector(`[data-pick="${CSS.escape(k)}"]`); if (n) n.focus({ preventScroll: true }); };
+  function view(type, obj, owner, opt) {
+    opt = Object.assign({}, opt); if (viaKey) { opt.keyboard = true; viaKey = false; }
+    if (type === "work") { opt.anchor = obj.id; type = "state"; obj = owner; owner = null; }  // a click on its work: the state, with that work marked
+    const keyed = keyOf(type, obj, owner);
+    if (sel && sel.key === keyed && !opt.anchor) { closeView(true); return; }  // the same again puts it away
+    sel = { type, obj, owner, key: keyed, anchor: opt.anchor || (type === "do" ? obj.id : null) };
+    redraw();
+    showView(!!opt.keyboard);
+  }
+  function showView(keyboard) {
+    const d = sel && panelOf(sel.type, sel.obj, sel.owner);
+    if (!d) { closeView(false); return; }
+    renderDetail(d);
+    const home = slotEl && wide.matches ? slotEl : split;  // the page's right-hand column on a wide window, else under the graph
+    if (detail.parentNode !== home) home.append(detail);
+    detail.hidden = false;
+    if (slotEl) slotEl.parentElement.classList.toggle("wf-has-panel", home === slotEl);
+    const head = detail.querySelector("h3");
+    if (sayEl) sayEl.textContent = "Details of " + d.title + " are open beside the graph.";
+    if (keyboard) head.focus(); else focusKey(sel.key);
+    const mark = sel.anchor && detail.querySelector(`[data-anchor="${CSS.escape(sel.anchor)}"]`);
+    if (mark) { mark.classList.add("hl"); mark.scrollIntoView({ block: "nearest" }); }
+    else if (home === split) detail.scrollIntoView({ block: "start" });  // under the graph: its top (and its Close) in view
+  }
+  function closeView(refocus) {
+    const key = sel && sel.key;
+    sel = null;
+    if (detail) { detail.hidden = true; detail.textContent = ""; if (slotEl) slotEl.parentElement.classList.remove("wf-has-panel"); }
+    if (sayEl) sayEl.textContent = "Details closed.";
+    redraw();
+    if (refocus && key) focusKey(key);
+  }
+  function renderDetail(d) {
+    const pick = (k) => { const [kind, id] = k === "start" ? ["start", ""] : k.split(":");
+      if (kind === "state") view("state", stateById(id), null, { keyboard: true });
+      else if (kind === "edge") view("edge", wf.edge.find((x) => x.id === id), null, { keyboard: true });
+      else view("start", wf.start, null, { keyboard: true }); };
+    const item = (it) => {
+      const text = [it.k ? el("strong", { class: "wf-k" }, it.k + ": ") : null, it.t || ""];
+      const body = it.pick ? el("button", { type: "button", class: "wf-link", onclick: () => pick(it.pick) }, text) : el("span", {}, text);
+      return el("li", { class: "wf-item" + (it.id ? " do" : ""), "data-anchor": it.id || null },
+        body, it.tag ? el("span", { class: "wf-tag" + (it.tag === "AI" ? " ai" : "") }, it.tag) : null,
+        it.s ? el("small", { class: "wf-s" }, it.s) : null,
+        it.extra ? el("small", { class: "wf-extra" }, it.more) : it.more ? el("details", {}, el("summary", {}, "Show"), el("p", { class: "wf-more" }, it.more)) : null);
+    };
+    detail.textContent = "";
+    detail.append(
+      el("div", { class: "wf-detail-head" },
+        el("h3", { tabindex: "-1", id: "wfd-" + (++flowSeq) }, d.title),
+        el("button", { type: "button", class: "subtle", "aria-label": "Close the details", onclick: () => closeView(true) }, "Close")),
+      el("p", { class: "wf-sub" }, el("code", {}, d.sub), (d.chips || []).map((c) => el("span", { class: "wf-chip" }, c))),
+      ...d.sections.map((sec) => el("section", { class: "wf-sec", "data-anchor": sec.id || null },
+        el("h4", {}, sec.h), el("ul", {}, sec.items.map(item)))));
+    detail.setAttribute("aria-labelledby", detail.querySelector("h3").id);
+  }
+  // Escape, from the graph or the details (which may sit in the page's right-hand column, outside the graph's own box)
+  if (ro) document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape" || !sel || ev.defaultPrevented) return;
+    if (root.contains(ev.target) || detail.contains(ev.target) || ev.target === document.body) { ev.preventDefault(); closeView(true); }
+  });
   // ---- the workflow as a graph: each state a box with its work, each automation a box of its own on the way (it is
   // a stop the record passes through), each way out an arrow, named on its first leg. An automation that only sends
   // the record elsewhere is no stop: on an edge it is an arrow of its own (named by its title), and where a record
@@ -2135,12 +2244,17 @@ function editor(root) {
     const edgesG = sv("g"), labelsG = sv("g"), nodesG = sv("g");
     svg.append(edgesG, nodesG, labelsG);
     const isSel = (o) => !!sel && sel.obj === o;
-    const act = (g, label, fn) => {
-      if (ro) return;
+    const act = (g, label, fn, key) => {
       g.setAttribute("tabindex", "0"); g.setAttribute("role", "button"); g.setAttribute("aria-label", label);
+      if (ro && key) { g.setAttribute("data-pick", key); g.setAttribute("aria-pressed", String(!!sel && sel.key === key)); }
       g.addEventListener("click", (ev) => { ev.stopPropagation(); fn(); });
-      g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); fn(); } });
+      g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); viaKey = true; fn(); } });
     };
+    // a row of work in a state: a click opens its state's details with that work marked (the state's own button is the
+    // keyboard's way in, and its panel lists every work)
+    const rowClick = (row, fn) => row.addEventListener("click", (ev) => { ev.stopPropagation(); fn(); });
+    // the way out of a state, drawn with its mark when it carries automations or is taken with no one's click
+    const edgeOn = (e) => isSel(e) || (ro && !!sel && sel.type === "do" && sel.owner === e);
     function arrow(a, b, o) {  // from node a to node b: forward left to right, a way back under everything
       const A = ns.get(a), B = ns.get(b);
       let d, lx, ly;
@@ -2160,7 +2274,7 @@ function editor(root) {
         const near = Math.min(0.5, (GY * 0.8) / Math.max(1, y2 - y1));  // or just above where it arrives
         [lx, ly] = bez(x1, y1, x2, y2, c, o.atEnd ? 1 - near : near);
       }
-      const p = sv("path", { d, class: "fl-edge" + (o.cond ? " cond" : "") + (o.fail ? " fail" : "") + (o.sel ? " sel" : ""),
+      const p = sv("path", { d, class: "fl-edge" + (o.cond ? " cond" : "") + (o.auto ? " auto" : "") + (o.fail ? " fail" : "") + (o.sel ? " sel" : ""),
         "marker-end": `url(#${mid}${o.fail ? "-f" : o.sel ? "-s" : ""})` });
       edgesG.append(p);
       return [lx, ly];
@@ -2169,37 +2283,53 @@ function editor(root) {
     const hits = (x, y, w) => placed.some((r) => Math.abs(r[0] - x) < (r[2] + w) / 2 + 4 && Math.abs(r[1] - y) < 22)
       || [...ns.values()].some((b) => x + w / 2 > b.x - 2 && x - w / 2 < b.x + b.w + 2 && y + 10 > b.y - 2 && y - 10 < b.y + b.h + 2);
     function label(x, y, text, o) {
-      const t = fit(text, 210, L_FONT), w = 18 + textWidth(t, L_FONT);
+      const t = fit(text, 210, L_FONT);
+      // a way out's marks sit in its pill: "auto" when no one clicks it, and an automation mark with how many it runs
+      const tagW = (o.auto ? 32 : 0) + (o.n ? 30 : 0), w = 18 + tagW + textWidth(t, L_FONT);
       for (let i = 0; i < 12 && hits(x, y, w); i++) x += (i % 2 ? -1 : 1) * (i + 1) * (w / 2 + 6);  // beside, then the other side, wider
       x = Math.max(w / 2 + 2, Math.min(Wd - w / 2 - 2, x));
       placed.push([x, y, w]);
-      const g = sv("g", { class: "wf-elabel" + (o.sel ? " sel" : "") + (o.fail ? " fail" : "") + (o.muted ? " muted" : "") + (o.alt ? " alt" : "") });
+      const g = sv("g", { class: "wf-elabel" + (o.sel ? " sel" : "") + (o.fail ? " fail" : "") + (o.muted ? " muted" : "") + (o.alt ? " alt" : "") + (o.auto ? " auto" : "") });
       g.append(sv("title", {}, o.title || text));
       g.append(sv("rect", { x: x - w / 2, y: y - 10, width: w, height: 20, rx: 10 }));
-      g.append(sv("text", { x, y: y + 4, "text-anchor": "middle" }, t));
-      if (o.pick) act(g, o.title || text, o.pick);
+      let tx = x - w / 2 + 9;
+      if (o.auto) {
+        g.append(sv("text", { x: tx, y: y + 3.5, class: "auto-t" }, "auto"));
+        tx += 32;
+      }
+      if (o.n) {
+        g.append(sv("rect", { x: tx, y: y - 6, width: 13, height: 13, rx: 2, class: "ki-box" }));
+        g.append(sv("text", { x: tx + 6.5, y: y + 3.5, "text-anchor": "middle", class: "ki-t" }, "A"));
+        g.append(sv("text", { x: tx + 16, y: y + 4, class: "n-t" }, String(o.n)));
+        tx += 30;
+      }
+      g.append(sv("text", { x: tx, y: y + 4 }, t));
+      if (o.pick) act(g, o.title || text, o.pick, o.key);
       labelsG.append(g);
     }
     for (const c of chains) {
       const e = c.e, from = c.type === "start" ? null : stateById(e.from), auto = !!from && automated(from);
-      const cond = c.type !== "start" && !!e.when, on = isSel(e);
+      const cond = c.type !== "start" && !!e.when, on = edgeOn(e);
       const name = c.type === "start" ? e.label || "Filed" : edgeName(e);
-      const tip = c.type === "start" ? "where a record enters" : name + (e.when ? (auto ? " — when " : " — offered only when ") + said(e.when) : auto ? " — otherwise" : "");
+      const marks = { auto: ro && auto, n: ro && c.type !== "start" ? e.do.length : 0 };  // how it is taken, and what it runs
+      const tip = (c.type === "start" ? "where a record enters" : name + (e.when ? (auto ? " — when " : " — offered only when ") + said(e.when) : auto ? " — otherwise" : ""))
+        + (marks.auto ? "; taken automatically, with no one's click" : "") + (marks.n ? `; runs ${marks.n} automation${marks.n === 1 ? "" : "s"} on the way` : "");
       const pickE = () => choose(c.type === "start" ? "start" : "edge", e);
+      const pickKey = c.type === "start" ? "start" : "edge:" + e.id;
       if (c.ids.length === 1) {  // nowhere to go yet: a stub, still named and selectable
         const A = ns.get(c.ids[0]), x1 = A.x + A.w / 2, y1 = A.y + A.h;
         edgesG.append(sv("path", { d: `M${x1} ${y1}v34`, class: "fl-edge cond" + (on ? " sel" : "") }));
-        if (c.type !== "start") label(x1, y1 + 34, name + " → ?", { sel: on, title: tip + " (choose where it goes)", pick: pickE });
+        if (c.type !== "start") label(x1, y1 + 34, name + " → ?", { sel: on, title: tip + " (choose where it goes)", pick: pickE, key: pickKey, ...marks });
         continue;
       }
       for (let i = 1; i < c.ids.length; i++) {
-        const [lx, ly] = arrow(c.ids[i - 1], c.ids[i], { back: back.has(c.ids[i - 1] + ">" + c.ids[i]), cond, sel: on });
-        if (i === 1 && c.type !== "start") label(lx, ly, name, { sel: on, title: tip, pick: pickE });
+        const [lx, ly] = arrow(c.ids[i - 1], c.ids[i], { back: back.has(c.ids[i - 1] + ">" + c.ids[i]), cond, sel: on, auto: marks.auto });
+        if (i === 1 && c.type !== "start") label(lx, ly, name, { sel: on, title: tip, pick: pickE, key: pickKey, ...marks });
       }
     }
     for (const d of diverts) {  // a way the edge may go instead, when its condition holds
       const on = isSel(d.a), [lx, ly] = arrow(d.from, d.to, { back: back.has(d.from + ">" + d.to), cond: true, sel: on, atEnd: true });
-      label(lx, ly, stepTitle(d.a), { alt: true, sel: on, pick: () => choose("do", d.a, d.e),
+      label(lx, ly, stepTitle(d.a), { alt: true, sel: on, pick: () => choose("do", d.a, d.e), key: keyOf("do", d.a, d.e),
         title: `${stepTitle(d.a)}: ${edgeName(d.e)} goes to ${stateName(d.a.to)} instead when ${said(d.a.when)}` });
     }
     for (const n of ns.values()) if (n.kind === "do") {  // an automation that sends the record on, or back when it fails
@@ -2214,7 +2344,7 @@ function editor(root) {
       if (n.kind === "start") {
         g.append(sv("rect", { width: n.w, height: n.h, rx: n.h / 2, class: "box" }));
         g.append(sv("text", { x: n.w / 2, y: n.h / 2 + 4, "text-anchor": "middle" }, "Enters"));
-        act(g, "Where a record enters", () => choose("start", wf.start));
+        act(g, "Where a record enters", () => choose("start", wf.start), "start");
       } else if (n.kind === "do") {
         const a = n.obj, kind = doKind(a);
         g.append(sv("title", {}, `${stepTitle(a)} — done automatically (${kind})${a.when ? ", only when " + said(a.when) : ""}`));
@@ -2223,7 +2353,7 @@ function editor(root) {
         g.append(sv("text", { x: 20, y: 27, "text-anchor": "middle", class: "ki-t" }, "A"));
         n.tl.forEach((t, i) => g.append(sv("text", { x: 38, y: 20 + 15 * i }, t)));
         n.sl.forEach((t, i) => g.append(sv("text", { x: 38, y: 36 + 15 * (n.tl.length - 1) + 13 * i, class: "s" }, t)));
-        act(g, "Automation: " + stepTitle(a), () => choose("do", a, n.owner));
+        act(g, "Automation: " + stepTitle(a), () => choose("do", a, n.owner), keyOf("do", a, n.owner));
       } else {
         const s = n.obj, tone = TONES[s.tone] || "default";
         g.setAttribute("data-state", s.id);
@@ -2235,7 +2365,7 @@ function editor(root) {
         const note = automated(s) ? "automated" : outOf(s.id).length ? "" : "ends here";
         head.append(sv("text", { x: 12, y: 26, class: "name" }, fit(stateName(s.id), n.w - 24 - (note ? textWidth(note, S_FONT) + 8 : 0), N_FONT)));
         head.append(sv("text", { x: n.w - 10, y: 26, class: "s", "text-anchor": "end" }, note));
-        act(head, "State: " + stateName(s.id), () => choose("state", s));
+        act(head, "State: " + stateName(s.id), () => choose("state", s), "state:" + s.id);
         g.append(head);
         let y = 38;
         n.ins.forEach((a, k) => {  // a record already further on enters here, when its condition holds
@@ -2244,16 +2374,17 @@ function editor(root) {
           row.append(sv("title", {}, `${stepTitle(a)}: a record enters here when ${said(a.when)}`));
           row.append(sv("rect", { x: 4, y: 0, width: n.w - 8, height: rh - 1, rx: 3, class: "hit" }));
           lines.forEach((t, i) => row.append(sv("text", { x: i ? 22 : 12, y: 13 + 13 * i, class: "s" }, t)));
-          act(row, "Enters here: " + stepTitle(a), () => choose("do", a, wf.start));
+          if (ro) rowClick(row, () => choose("do", a, wf.start)); else act(row, "Enters here: " + stepTitle(a), () => choose("do", a, wf.start));
           g.append(row);
           y += rh;
         });
         if (!s.work.length) g.append(sv("text", { x: 12, y: y + 14, class: "s" }, "No work here: it waits"));
         for (const r of n.rows) {
           const { w, kind } = r, ki = kind === "gate" ? ["gate", "D"] : kind === "task" ? ["task", "T"] : ["automation", "A"];
-          const row = sv("g", { class: "wf-row" + (isSel(w) ? " sel" : ""), transform: `translate(0 ${y})` });
+          const row = sv("g", { class: "wf-row" + (isSel(w) || (ro && !!sel && sel.anchor === w.id) ? " sel" : ""), transform: `translate(0 ${y})` });
+          const who = ro && det && det.states[s.id] && (det.states[s.id].agents || {})[w.id];  // the agents that could take it, by name
           row.append(sv("title", {}, stepTitle(w) + (w.role ? " · " + roleName(w.role) : "") + (timingOf(w) ? " — " + timingOf(w) : "")
-            + (r.ai ? " — an agent here could do it" : "")));
+            + (r.ai ? " — an agent here could do it" + (who && who.length ? ": " + who.join(", ") : "") : "")));
           row.append(sv("rect", { x: 4, y: 0, width: n.w - 8, height: r.h - 1, rx: 3, class: "hit" }));
           row.append(sv("rect", { x: 10, y: 3, width: 13, height: 13, rx: 2, class: "ki-box k-" + ki[0] }));
           row.append(sv("text", { x: 16.5, y: 13, "text-anchor": "middle", class: "ki-t" }, ki[1]));
@@ -2262,7 +2393,8 @@ function editor(root) {
             row.append(sv("rect", { x: n.w - 36, y: 2, width: 24, height: 14, rx: 3, class: "ai" }));
             row.append(sv("text", { x: n.w - 24, y: 12.5, class: "ai-t", "text-anchor": "middle" }, "AI"));
           }
-          act(row, `${kind === "gate" ? "Decision" : kind === "task" ? "Task" : "Automation"}: ${stepTitle(w)}`, () => choose("work", w, s));
+          const go = () => choose("work", w, s);
+          if (ro) rowClick(row, go); else act(row, `${kind === "gate" ? "Decision" : kind === "task" ? "Task" : "Automation"}: ${stepTitle(w)}`, go);
           g.append(row);
           y += r.h;
         }
@@ -3562,6 +3694,11 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   const ed = document.getElementById("wf-editor");
   if (ed) editor(ed);
+  // a workflow's page and its proposed versions: the graph read only, each part opening its details
+  document.querySelectorAll("[data-wf-view]").forEach((v) => {
+    const src = document.getElementById(v.dataset.wfView);
+    if (src) editor(v, JSON.parse(src.textContent));
+  });
 });
 })();
 """
