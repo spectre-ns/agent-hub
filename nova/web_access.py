@@ -1131,14 +1131,14 @@ def _part(got: dict, start: int, room: int) -> str:
             + ("\n(cut: the page is longer than Nova reads)" if got.get("truncated") else ""))
 
 
-def run(hub, agent: dict, person: dict, cid: str, spec: dict, args: dict, cause, room: int = LIMIT,
+def run(hub, agent: dict, person: dict, cid: str, spec: dict, args: dict, cause, room: int | None = None,
         pages: dict | None = None) -> dict:
     """One internet tool call by a web agent in a chat: ``{"body", "error", "limit"}``. Whatever happens (an address
     refused, a host that does not answer, an outside tool's error) is on the track and told to the model as data.
     ``room``: how much of a result the chat's model is given (``Chat.room``); a result holds ``LIMIT`` at least.
     ``pages``: the pages read so far in this chat turn or step visit, by address, held in memory only, so a page read
     in parts (``start``) is fetched once."""
-    limit = max(LIMIT, room)
+    limit = max(LIMIT, room or 0)
     kind, asked = spec["kind"], _asked(spec, args)
     cfg = config(hub.pack)
     if not server_allows():
