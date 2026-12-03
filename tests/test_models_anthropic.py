@@ -186,3 +186,17 @@ def test_a_chat_answer_on_claude_has_the_room_a_step_s_answer_has(monkeypatch):
     out = models.Anthropic(api_key="test-key", base_url="http://127.0.0.1:9").chat(
         "claude-opus-5-5", "sys", [{"role": "user", "text": "Write the plan."}], [], {})
     assert out["text"] == "Done." and sent[0]["max_tokens"] == models.ANSWER_TOKENS == 32000
+
+
+def test_the_answer_s_schema_is_sent_in_the_form_claude_takes(api, monkeypatch):
+    """A field the model may leave empty, among reference values, is ``anyOf`` its values and null: the walk's step
+    was refused (400 Invalid schema) with a nullable enum."""
+    from nova import fields
+    monkeypatch.delenv("NOVA_MODEL_EFFORT", raising=False)
+    spec = [{"name": "component", "label": "Component", "type": "choice", "choices_from": "components"}]
+    schema = models.envelope(fields.json_schema(spec, {"components": ["API", "Web"]}))
+    api.claude()("claude-haiku-5-5", "sys", "prompt", schema, {})
+    sent = api.sent[-1][2]["output_config"]["format"]["schema"]
+    assert sent["properties"]["answer"]["properties"]["component"] == {
+        "anyOf": [{"type": "string", "enum": ["API", "Web"]}, {"type": "null"}]}
+    assert schema["properties"]["answer"]["properties"]["component"]["type"] == ["string", "null"]  # not changed

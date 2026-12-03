@@ -1580,6 +1580,8 @@ class RecordPages:
             return self.layout(req, title, back + table, crumbs=[("/records", "Records"), (f"/records/{rtype}", rt.plural),
                                                                  (self.record_href(linked), owner), (None, "Linked")],
                                subnav=self.navigator(me, rtype))
+        export += "".join(f'<a class="btn secondary" href="{e(l["href"])}">{e(l["text"])}</a>'
+                          for l in self.pack_page_links(me, list_of=rtype))   # a module's own page for this kind
         return self.layout(req, rt.plural, search + table + note,
                            crumbs=[("/records", "Records"), (None, rt.plural)], subnav=self.navigator(me, rtype),
                            actions=export + create)
@@ -2863,7 +2865,7 @@ class RecordPages:
         side.append('<section class="side-block">' + self._followers_html(ref, rec) + "</section>")
         side.append(f'<section class="side-block"><h2>Signatures</h2><p>{len(cur)} on this version'
                     + (f", {len(sigs) - len(cur)} on earlier ones" if len(sigs) > len(cur) else "") + "</p></section>")
-        side.append(f'<section class="side-block"><h2>Record</h2><p class="muted">{e(rt.label)}, kept with {e(self._class_name(rt.data_class))}<br>version '
+        side.append(f'<section class="side-block"><h2>Record</h2><p class="muted">{e(rt.label)}, kept with {e(self._class_in_a_sentence(rt.data_class))}<br>version '
                     f'{e(str(rec.get("meta", {}).get("versionId", "")))} · {self._at(rec.get("meta", {}).get("lastUpdated", ""))}</p></section>')
         from .. import markup
         heads = [h for f in prose for v in schema.get(rec, f["path"]) if isinstance(v, str)
@@ -2901,9 +2903,10 @@ class RecordPages:
         section, for a record whose type is the panel's ``of`` or under it. ``show(hub, member, ref, record)`` reads as
         the member may and returns None (no panel) or what it says, all of it plain text that is escaped here::
 
-            {"title", "tags": [{"text", "tone"}], "lines": [text], "link": {"href", "text"},
+            {"title", "tags": [{"text", "tone"}], "lines": [text], "link": {"href", "text"}, "page": "<module>.<name>",
              "rows": [{"ref", "text", "tags", "detail", "link"}], "copy": [{"label", "text"}], "note": text | [text]}
 
+        ``page`` names a page of the module's own (``PAGES``): a link to it is drawn for a person who may use it;
         ``tags`` are lozenges (``tone`` as a state's: waiting, active, attention, done, ended); a row's ``ref`` makes
         its text a link to that record's page; ``link`` is a page outside Nova, opened in a new tab; ``copy`` is a
         button that puts its text on the clipboard, with the text shown beside it. A panel whose code fails is left
@@ -2925,6 +2928,9 @@ class RecordPages:
             if got.get("link"):
                 html_.append(f'<p>{self._outward(got["link"])}</p>')
             html_ += [f'<p class="sp-line">{e(str(t))}</p>' for t in got.get("lines") or [] if t]
+            if got.get("page"):   # a page of a module's own (PAGES) the person may use, named by its id
+                html_ += [f'<p><a href="{e(l["href"])}">{e(l["text"])}</a></p>'
+                          for l in self.pack_page_links(me, page=str(got["page"]))]
             rows = []
             for r in got.get("rows") or []:
                 if not isinstance(r, dict):
@@ -3632,18 +3638,19 @@ class RecordPages:
                             + f'>{e(x["label"])}</a></li>' for x in w["links"])
             return f"<div class='section'><h2>{e(w['title'] or fallback)}</h2><ul class='dash-links'>{items}</ul></div>"
         if w["kind"] == "tree":
-            def beside(r):  # what follows a row's name: its other columns, never its name again
-                name = hub.title(r)
-                return [x for x in (w["value"](r, c["path"]) for c in w["columns"])
-                        if x not in (None, "") and self._cell_words(x) != name]
+            cols = self._tree_columns(w)
             items = "".join(
                 f'<li style="--depth:{d}">{self._key_tag(w, r)}<a href="{e(self._view_href(w, r))}">'
                 f'{keep_dates(hub.title(r))}</a>'
-                + "".join(f' <span class="muted">{keep_dates(self._cell_words(x))}</span>' for x in beside(r))
+                + "".join(f' <span class="tree-c"><span class="vh">{e(c["label"])}: </span>{self._tree_cell(w, r, c)}'
+                          f'</span>' for c in cols)
                 + "</li>" for d, r in w["tree"])
+            heads = ("<li class='tree-head' aria-hidden='true'><span>Name</span>"  # the columns, said once above them
+                     + "".join(f"<span class='tree-c'>{e(c['label'])}</span>" for c in cols) + "</li>") if cols else ""
             said = f"<p class='muted dash-aside'>{e(w['aside'][0].upper() + w['aside'][1:])}.</p>" if w.get("aside") else ""
-            return f"<div class='section'>{head}" + (f"<ul class='tree'>{items}</ul>" if items else
-                                                     "<p class='muted'>Nothing yet.</p>") + said + "</div>"
+            return f"<div class='section'>{head}{self._view_add(me, w)}" + (
+                f"<ul class='tree{' cols' if cols else ''}'>{heads}{items}</ul>" if items else self._view_empty(w)) \
+                + said + "</div>"
         if w["kind"] == "timeline":
             from .timeline import draw
             return (f"<div class='section'>{head}" + draw(
@@ -3668,12 +3675,24 @@ class RecordPages:
                                                                          srt.lifecycle.get("field")))
             named = (lambda k: self._state_words(srt, k)) if lifecycle else (  # a state or a choice in its words
                 (lambda k: self._group_words(srt, w, k)) if srt is not None else str)
+            counts = w["counts"]
+            lrt = srt or (hub.record_type(w["type"]) if w["source"] == "records" and w.get("type") else None)
+            if lrt and lrt.lifecycle and w["group_by"] in (lrt.lifecycle["path"], lrt.lifecycle.get("field")):
+                # its states in the lifecycle's order, whether counted (by code) or worked out (in words)
+                rank = {x: i for i, s in enumerate(lrt.states()) for x in (s, lrt.state_label(s))}
+                counts = dict(sorted(counts.items(), key=lambda kv: rank.get(kv[0], len(rank))))
+            else:
+                lrt = None
+            if w.get("stack"):
+                return (f"<div class='section'>{head}"
+                        + self._stack_bar(w, lrt, counts, named, w["title"] or fallback)
+                        + aside + "</div>")
             bars = "".join(f"<tr><th scope='row'>{e(named(k))}</th><td><div class='bar-row'><span class='bar-track'>"
                            f"<span class='bar' style='width:{max(4, int(100 * size[k] / top)) if size[k] else 0}%'>"
                            f"</span></span><span class='bar-n'>{e(str(texts.get(k, n)))}</span></div></td></tr>"
-                           for k, n in w["counts"].items())
+                           for k, n in counts.items())
             return (f"<div class='section'>{head}" + (f"<table class='chart'><tbody>{bars}</tbody></table>" if bars
-                                                      else "<p class='muted'>Nothing yet.</p>") + aside + "</div>")
+                                                      else self._view_empty(w)) + aside + "</div>")
         if w["kind"] == "board" and w.get("lanes_of"):  # lanes: one board for each value of a field, none last
             return self._view_lanes(req, me, w, fallback, live=live)
         if w["kind"] == "board":
@@ -3690,8 +3709,8 @@ class RecordPages:
                            for c in viewmod.board_columns(w.get("board_columns") or [], groups, counts,
                                                           w.get("reach")))
             ranked = (" data-ranked='" + e(json.dumps({"kind": "board", "rank": w["rank"]})) + "'") if placing else ""
-            return (f"<div class='section'>{head}{self._quick_chips(req, w)}<div class='board'{ranked}>"
-                    f"{cols or '<p class=muted>Nothing yet.</p>'}</div></div>")
+            return (f"<div class='section'>{head}{self._view_add(me, w)}{self._quick_chips(req, w)}"
+                    f"<div class='board'{ranked}>{cols or self._view_empty(w)}</div></div>")
         from ..views import shown_columns
         cols = shown_columns(w)  # its own, else what names each row (work: the step, its record, who holds it)
         if w["kind"] == "list" and w.get("rank"):
@@ -3702,17 +3721,88 @@ class RecordPages:
                 + "".join(f' <span class="muted">{keep_dates(self._cell_words(x))}</span>' for x in
                           (w["value"](r, c["path"]) for c in cols[1:]) if x not in (None, ""))
                 + "</li>" for r in w["rows"])
-            return f"<div class='section'>{head}" + (f"<ul class='dash-list'>{items}</ul>" if items else
-                                                     "<p class='muted'>Nothing yet.</p>") + "</div>"
+            return f"<div class='section'>{head}{self._view_add(me, w)}" + (
+                f"<ul class='dash-list'>{items}</ul>" if items else self._view_empty(w)) + "</div>"
         keyed = w["source"] == "records" and any(hub.key_shown(r) for r in w["rows"])  # a Key column, as a list has
         heads = ("<th scope='col'>Key</th>" if keyed else "") + "".join(
             f"<th scope='col'>{e(c['label'])}</th>" for c in cols)
         body = "".join("<tr>" + (f'<td class="key">{e(hub.key_shown(r))}</td>' if keyed else "") + "".join(
             f"<td>{self._view_cell(w, r, c, i == 0)}</td>" for i, c in enumerate(cols)) + "</tr>"
             for r in w["rows"])
-        return f"<div class='section'>{head}" + (
+        return f"<div class='section'>{head}{self._view_add(me, w)}" + (
             f"<div class='tablewrap'><table><thead><tr>{heads}</tr></thead><tbody>{body}</tbody></table></div>"
-            if w["rows"] else "<p class='muted'>Nothing yet.</p>") + "</div>"
+            if w["rows"] else self._view_empty(w)) + "</div>"
+
+    @staticmethod
+    def _view_empty(w) -> str:
+        """What a widget with nothing to show says: its own words (``empty``), else "Nothing yet."."""
+        return f"<p class='muted dash-empty'>{e(w.get('empty') or 'Nothing yet.')}</p>"
+
+    def _view_add(self, me, w) -> str:
+        """A widget's ``add``: a link to the create screen of that type with its ``via`` field naming the record the
+        view is of (the person makes it, as any create); only for a member who may create one."""
+        if not (w.get("add") and w.get("add_of") and self._may_create(me, w["add"])):
+            return ""
+        at = self.hub.record_type(w["add"])
+        q = urllib.parse.urlencode({w["via"]: w["add_of"]})
+        return (f'<div class="filters child-add"><a class="btn secondary" href="/records/{e(w["add"])}/new?{e(q)}" '
+                f'data-modal>Add {e(a_an(self._lower(at.label)))}</a></div>')
+
+    def _tree_columns(self, w) -> list[dict]:
+        """A tree's columns as it shows them beside each row's name: each the widget names but the one that only says
+        the name again."""
+        def says_name(c):
+            filled = [(r, x) for _, r in w["tree"] if (x := w["value"](r, c["path"])) not in (None, "")]
+            return bool(filled) and all(self._cell_words(x) == self.hub.title(r) for r, x in filled)
+        return [c for c in w["columns"] if not says_name(c)]
+
+    def _tree_cell(self, w, r, c) -> str:
+        """One of a tree row's columns: a state as its lozenge, anything else in words."""
+        rt = self.hub.record_type(r.get("resourceType") or "") or self.hub.record_type(w["type"] or "")
+        lc = getattr(rt, "lifecycle", None) if w["source"] == "records" else None
+        if lc and c["path"] in (lc["path"], lc.get("field")):
+            return self._state_loz(schema.first(r, lc["path"]), rt)
+        x = w["value"](r, c["path"])
+        return keep_dates(self._cell_words(x)) if x not in (None, "") else ""
+
+    def _stack_bar(self, w, srt, counts: dict, named, title: str) -> str:
+        """A stacked bar chart (``stack``): one bar split into its groups, each as wide as its share, then each group's
+        words and number. Its own parts (``[[widget.column]]``) each hold some states, in its order (the groups none
+        names after them, as Other); a lifecycle's part takes its first state's tone."""
+        from decimal import Decimal
+
+        def num(ks):
+            got = sum((Decimal(decimals.number(counts[k]) or 0) for k in ks), Decimal(0))
+            return got, (str((w.get("texts") or {}).get(ks[0], counts[ks[0]])) if len(ks) == 1 else
+                         decimals.words(got))
+        spec, parts, used = w.get("board_columns") or [], [], set()
+        for c in spec:
+            ks = [k for k in counts if any(k in (s, srt.state_label(s) if srt else s) for s in c["states"])]
+            used.update(ks)
+            n, text = num(ks) if ks else (Decimal(0), "0")
+            parts.append({"label": c["label"] or " / ".join(srt.state_label(s) if srt else named(s) for s in c["states"]),
+                          "n": n, "text": text,
+                          "tone": self._state_tone(c["states"][0], srt) if srt else ""})
+        rest = [k for k in counts if k not in used]
+        if spec and rest:
+            n, text = num(rest)
+            parts.append({"label": "Other", "n": n, "text": text, "tone": "default"})
+        elif not spec:
+            code = {srt.state_label(s): s for s in srt.states()} if srt else {}  # a worked-out chart's are in words
+            parts = [{"label": named(k), "n": num([k])[0], "text": num([k])[1],
+                      "tone": self._state_tone(code.get(k, k), srt) if srt else ""} for k in counts]
+        top = sum((abs(p["n"]) for p in parts), Decimal(0))
+        if not top:
+            return self._view_empty(w)
+        for i, p in enumerate(parts):
+            p["cls"] = p["tone"] or f"vl-s{i % 8 + 1}"
+        said = ", ".join(f"{p['label']} {p['text']}" for p in parts)
+        bar = "".join(f"<span class='stack-part {p['cls']}' style='width:{float(100 * abs(p['n']) / top):.2f}%' "
+                      f"title='{e(p['label'])}: {e(p['text'])}'></span>" for p in parts if p["n"])
+        keys = "".join(f"<li><span class='stack-key {p['cls']}'></span>{e(p['label'])} <b>{e(p['text'])}</b></li>"
+                       for p in parts if p["n"] or p["label"] != "Other")
+        return (f"<div class='stackbar' role='img' aria-label='{e(title)}: {e(said)}'>{bar}</div>"
+                f"<ul class='stack-legend'>{keys}</ul>")
 
     def _board_order(self, groups: dict, counts: dict, moving, reach=None) -> tuple[dict, dict]:
         """A board of a lifecycle has a column for each state its cards can be in, in the lifecycle's order."""

@@ -1238,6 +1238,18 @@ class CatalogMixin:
                             problems.append(f"{where}: {k}: {f['label']} is not a date or a time ({f['type']}): a "
                                             f"timeline's start and end are date fields (its date fields: "
                                             f"{', '.join(dates) or 'none'})")
+                if rt and w.get("progress"):
+                    problems += self._progress_problems(w["progress"], rt, types, where)
+                if w.get("add"):
+                    at = self.record_type(w["add"]) if w["add"] in types else None
+                    if at is None:
+                        problems.append(f"{where}: add: there is no record type {w['add']!r}")
+                    elif at.abstract:
+                        problems.append(f"{where}: add: {at.label} is a family of types, and a record is one of them")
+                    elif w.get("via") and v.of in types:
+                        why = views_query.via_problem(self.record_type, at, w["via"], v.of)
+                        if why:
+                            problems.append(f"{where}: add: {why}")
                 if rt and w["kind"] in ("board", "timeline") and w["group_by"] and w["group_by"].split(".")[0] in names:
                     try:
                         if views_query.resolve(self.record_type, rt, w["group_by"]).hop:
@@ -1271,6 +1283,27 @@ class CatalogMixin:
             if w["role"] and w["role"] not in roles:
                 problems.append(f"{where}: there is no role {w['role']!r}")
         return problems
+
+    def _progress_problems(self, p: dict, rt, types, where: str) -> list[str]:
+        """What is wrong with a timeline's ``progress``: a type there is none of, a ``via`` that does not point at the
+        timeline's records, a condition that names a field the counted type does not have."""
+        if p["type"] not in types:
+            return [f"{where}: progress: there is no record type {p['type']!r}"]
+        pt = self.record_type(p["type"])
+        why = views_query.via_problem(self.record_type, pt, p["via"], rt.id)
+        out = [f"{where}: progress: {why}"] if why else []
+        have = {f["name"] for f in pt.fields} | pt.top_keys()
+        for k in ("done", "where"):
+            try:
+                read = expr.paths(p[k]) if p.get(k) else []
+            except expr.ExprError:
+                continue  # said when the view is read
+            for path in read:
+                root, _, rest = path.partition(".")
+                if root in ("record", "row") and rest and rest.split(".")[0] not in have:
+                    out.append(f"{where}: progress: {k}: {pt.label} has no field {rest.split('.')[0]!r} (its fields: "
+                               f"{', '.join(f['name'] for f in pt.fields)})")
+        return out
 
     def _board_column_problems(self, w: dict, where: str) -> list[str]:
         """What is wrong with a board's own columns: a limit that is not a positive whole number, a state in two

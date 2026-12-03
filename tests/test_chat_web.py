@@ -111,10 +111,10 @@ def test_a_tool_line_names_its_record_as_the_records_used_do(hub):
     assert name[oref] in {r["label"] for r in got["chat"]["resources"]}  # as the fold names it
     assert lines[0] == f"Read {name[oref]}"
     assert lines[1] == f"Searched lab results about {name[pref]}"
-    assert lines[2].startswith(f"Changed {name[oref]}")
-    assert lines[3].startswith(f"Moved {name[oref]} to amended")
-    assert lines[4].startswith(f"Started no-such-workflow on {name[pref]}")
-    assert lines[5].startswith(f"Read {wrong}")
+    assert lines[2].startswith(f"Tried to change {name[oref]}")
+    assert lines[3].startswith(f"Tried to move {name[oref]} to amended")
+    assert lines[4].startswith(f"Tried to start no-such-workflow on {name[pref]}")
+    assert lines[5].startswith(f"Tried to read {wrong}")
     assert not any(r.split("/")[1] in line for line in lines[:5] for r in (pref, oref))
 
 
@@ -164,3 +164,21 @@ def test_a_turn_left_busy_on_another_machine_is_cut_off_only_once_it_stops_sayin
     ch.get(rana, cid)
     assert hub.db.chats.get(cid)["busy"] is None
     assert ch.messages(rana, cid)[-1]["body"].startswith("My answer was cut off")
+
+
+def test_a_tool_line_says_what_worked_and_only_a_failed_call_is_tried(hub):
+    """A call that worked reads as what it did (``Searched the web for “…”``, ``Read <host>``); "Tried" is only for
+    a call that failed or was refused, and says why."""
+    app = App(hub)
+    me = hub.member("dr-amara")
+    line = lambda tool, args, **kw: app._chat_line(me, {"tool": tool, "args": args, **kw})
+    assert line("web_search", {"query": "Nova accounting"}) == "Searched the web for “Nova accounting”"
+    assert line("web_fetch", {"url": "https://www.example.org/a/b?x=1"}) == "Read www.example.org"
+    assert line("mcp_x_lookup", {}) == "Used mcp_x_lookup"
+    assert line("web_search", {"query": "q"}, error=True, body="internet access is off on this server (X is not "
+                "set). Ask an owner.") == "Tried to search the web for “q”: internet access is off on this server (X is not set)"
+    assert line("web_fetch", {"url": "https://a.example/"}, error=True, body="the host did not answer") \
+        == "Tried to read a.example: the host did not answer"
+    assert line("nothing_like_it", {}, error=True, body="there is no such tool") == \
+        "Tried to use nothing_like_it: there is no such tool"
+    assert not any("Tried" in line(t, {}) for t in ("find", "describe", "sources_read"))

@@ -111,6 +111,10 @@ An agent uses one only when both of these hold:
 
 1. Nova's server allows it: `NOVA_ALLOW_EXTERNAL_MODELS=1`.
 2. The practice has approved it for that agent, in one of two ways. Its pack lists it:
+1. Nova's server allows it: `NOVA_ALLOW_EXTERNAL_MODELS=1`, and for Claude has `ANTHROPIC_API_KEY` in its environment. Without the
+   flag the agent's chat says its model is not one the practice allows it; without the key it says its model is not set up on
+   this server. Both name what to set, and nothing is sent.
+2. The practice's pack lists it for that agent:
 
 ```toml
 [[models.hosted]]
@@ -286,9 +290,9 @@ and may say its own. The wiki's `WikiPage` says it.
 
 Nothing is made for the agent. In the chat, under the agent's answer, each person who may make a record of the type is offered
 "Keep as a wiki page" (the type's label). It opens the type's own create form, started with the answer: the title is its first
-`# Heading` line (taken out of the text), else its first line cut at 80 characters; the text starts with a note that it was
+`# Heading` line (taken out of the text), else its first sentence or line, at most 80 characters, cut at a word with no trailing stop; the text starts with a note that it was
 kept from a conversation with the agent on that day, with a warning to check it when the agent read the web, and ends with a
-Sources section for the addresses the text does not hold. `by` is the person. They change any word, and the record is made
+Sources section for the addresses the text does not hold, each web address (http or https only) a link. `by` is the person. They change any word, and the record is made
 when they press Create, by the same write as any record is, under their grants. The track has `chat.answer_kept` (ids and
 counts, never words). See docs/customizing.md, "Talking to an agent".
 
@@ -939,8 +943,12 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 | `workflow`, `role`, `status` | for work items and runs (work items are work: a notice, such as the one telling someone their work was moved, is listed only when `where` names `row.kind`) |
 | `links` | `[{ label, href }]` for `links` |
 | `grid` | `{ x, y, w, h }`; no two widgets overlap. It places the widget among the others: its card is as tall as what it shows, never taller for a larger `h`, and not stretched to the card beside it |
-| `column` | a board's own columns, `[[widget.column]]` with `label`, `states` (a list) and `wip` (see below) |
+| `column` | a board's own columns, `[[widget.column]]` with `label`, `states` (a list) and `wip` (see below); on a stacked bar chart, its parts (`label` and `states`, no `wip`) |
 | `quick` | `[[widget.quick]]`, each a `label` and a `where`: a board's quick filters (see below) |
+| `stack` | on a `chart`: `stack = true` draws one bar split into its groups, each as wide as its share, with each group's words and number under it (see below) |
+| `add` | a record type: a widget of records with `via` offers "Add a …" (that type's create screen, its `via` field naming the viewed record; the person makes it, as any create), to whoever may create one |
+| `empty` | what the widget says when it has nothing to show (left out: "Nothing yet.") |
+| `progress` | on a timeline: `{ type, via, done, where }`, how much of what is under each bar is done (see below) |
 
 An unknown key is refused, with the nearest key it may mean.
 
@@ -1016,6 +1024,41 @@ line across for today, and each bar opens its record. A record with only one of 
 with neither is not drawn, and a line under the chart counts them. It only shows: nothing on it moves a record. `start` and
 `end` must be date or time fields of the type, and `group_by` a field of its own records (not a date by month, nor one a
 reference reaches). In a view `of` a type it draws that record's related records, as every widget does.
+
+A timeline's `progress = { type = "Issue", via = "parent", done = "record.status == 'done'", where = "record.status !=
+'wont-do'" }` says, on each bar, how much of what is under its record is done: the records of `type` whose `via` field
+names it (its whole subtree when `via` is that type's own tree field, as a widget's `via` reads it) that hold `where`,
+and of those, the ones that hold `done`. The bar is drawn faint with its done share solid from its start, and "4 of 9
+done" is in its name, its tooltip and the table of dates. Only what the reader may read is counted. `via` must point at
+the timeline's type and the conditions name fields `type` has, or the view is refused.
+
+A bar chart with `stack = true` is one bar split into its groups, each as wide as its share of the total, then each
+group's words and number (a measure's total for a chart with one). A chart of a lifecycle's states lists them in the
+lifecycle's order, stacked or not. Its own parts are `[[widget.column]]` (`label`, `states`), as a board's columns are:
+each part holds its states (in its order; the groups none names follow as "Other"), and a part of a lifecycle's states
+takes its first state's tone (done green, in progress blue). An epic's progress, by issue and by points:
+
+```toml
+[[widget]]
+kind = "chart"
+title = "Progress"
+type = "Issue"
+via = "parent"
+group_by = "status"
+stack = true
+[[widget.column]]
+label = "Done"
+states = ["done"]
+[[widget.column]]
+label = "In progress"
+states = ["in-progress", "in-review"]
+[[widget.column]]
+label = "To do"
+states = ["todo"]
+```
+
+A tree with `columns` lines them up on the right of each row under their names, a state as its lozenge; a column that
+only says the row's name again is left out.
 
 A number or a chart with a measure, a chart grouped by a date's day, week, month, quarter or year or by a field a reference
 reaches, every line, and every chart of sign-offs are worked out in the database, not counted from the rows a table
@@ -1226,7 +1269,9 @@ the key a skill is for the steps that name it (and, for an agent with internet a
 The instructions go to the model with the step's context, marked as data. The output fields become a JSON schema
 for structured output, and the answer is validated against them. The model is asked for every field, in the order
 the skill lists them, and answers null for one it leaves empty: a field it may leave out is still asked, in its
-place. So a skill that has the model write something down before reading from it (a document's words, then what
+place. Claude is sent the same asked answer in the form its structured output takes (a field it may leave empty is
+"its values, or null"; one with no values to choose from yet is only null; past 16 such fields the rest may be left out),
+and what comes back is checked against the field rules like any other. So a skill that has the model write something down before reading from it (a document's words, then what
 they say) lists that field first.
 
 A skill whose step carries a picture can say how it is read first, by the agent's `reading_model`
@@ -1268,8 +1313,9 @@ Everything is optional. These module-level names are picked up:
 | `ACTIONS = {"name": fn(engine, run, step, params, actor)}` | deterministic actions for automation steps. What one returns is its output: `summary`, a sentence saying what it did ("Asked 2 people to read it."), is what the record's page and a task reading it say of it (a record in it written as its reference, so each reader sees it named as far as they may read it); it is never data the action carries, which goes under its own key (crm's `interaction_summary`), and each record it made and names there (as a reference or a list of them, under any key) is listed under it, linked |
 | `PROVIDERS = {"name": fn(engine, run, step, member)}` | computed context (`provider:<name>`). A module's are loaded with its code, however the hub is made (an overlay that lists the module, `module install`, `serve`, `agents`, the command line). A module whose files changed after it was reviewed does not run, so its providers are not loaded: a step that reads one is refused in words ("data provider 'x' is not loaded: the m module is not running (...)"), its record page still opens and says so, and every command that opens the hub prints a warning naming the module (`nova module review`, then `module upgrade`) |
 | `GUARDS = {"skill-id": fn(values, ctxview) -> [problems]}` | extra checks on any answer for that skill, from a person or an agent. `ctxview` is what the answerer was shown (`context`, `run`, `step`, `item`), and `by`: who answers (`id`, and `kind`, `person` or `agent`), for a rule that holds an agent only. A guard that takes `hub` is given the `Hub`, to check against what the practice has on file (its rates, its settings); it reads, never writes. A prompt block is guarded by `"block:<id>"`, or by its `extends` skill's guard |
-| `TICKS = {"<module>.<verb>": {"every": seconds, "run": fn(hub, now)}}` | clock work a module brings: `run(hub, now)` is called from the engine's tick, each at most once in `every` seconds (30 or more; a module's ids start with its own id and a dot; the last run of each is claimed with one atomic compare-and-set on its stamp, so two tickers, a served hub and a cron `nova tick`, never both run it in one period), outside any database transaction, so it may reach an outside service first (`hub.outside(...)`, below) and write through the hub after. `now` is the tick's time, an aware UTC datetime. A function that raises stops nothing: the track has `tick.failed` once for each different thing it says (its exception's words must hold no secret), and the third failure in a row gives the practice's escalation role one notice, which the next success closes. Code that is not running runs none. A `trigger.schedule` cannot go below 15 minutes and starts a run each time, which is why this exists |
+| `TICKS = {"<module>.<verb>": {"every": seconds, "run": fn(hub, now), "name": "words"}}` | clock work a module brings (the optional `name`, 60 characters or fewer, is what a person reads where this work acted, "GitHub sync"; without it they read "Scheduled work (<module>)", never the id): `run(hub, now)` is called from the engine's tick, each at most once in `every` seconds (30 or more; a module's ids start with its own id and a dot; the last run of each is claimed with one atomic compare-and-set on its stamp, so two tickers, a served hub and a cron `nova tick`, never both run it in one period), outside any database transaction, so it may reach an outside service first (`hub.outside(...)`, below) and write through the hub after. `now` is the tick's time, an aware UTC datetime. A function that raises stops nothing: the track has `tick.failed` once for each different thing it says (its exception's words must hold no secret), and the third failure in a row gives the practice's escalation role one notice, which the next success closes. Code that is not running runs none. A `trigger.schedule` cannot go below 15 minutes and starts a run each time, which is why this exists |
 | `PANELS = {"<module>.<name>": {"of": "Type", "show": fn(hub, member, ref, record)}}` | side panels a module brings to the page of a record of that type (or one under it), drawn near the top of the side column. `show` returns `None` (no panel) or `{"title", "tags": [{"text", "tone"}], "lines": [text], "link": {"href", "text"}, "rows": [{"ref", "text", "tags", "detail", "link"}], "copy": [{"label", "text"}], "note": text or [text]}`. It is called for the person looking and must read only as they may (`hub.linked`, `hub.read_record`, `hub.may_read`); it writes nothing. Every word is escaped, a row's `ref` becomes a link to that record, a `link` is shown only when it is an `http` or `https` address with a host and opens in a new tab, and a `copy` is a button that copies its text (nothing is written). A function that raises is logged and shows no panel; the page is drawn without it. Code that is not running shows none |
+| `PAGES = {"<module>.<name>": {"title", "show": fn(hub, member, query), "act": fn(hub, member, verb, fields), "exists": fn(hub), "may": fn(hub, member), "list_of": "Type"}}` | a page of the module's own at `/pages/<module>/<name>` (core 1.10). `show` returns `{"intro", "lines", "forms", "sections": [{"title", "lines", "forms", "rows": [{"text", "ref", "tags", "detail", "lines", "forms"}]}]}`; a form is `{"label", "verb", "hidden", "submit", "tone", "open", "help", "fields": [{"name", "label", "kind": text, select, textarea or check, "value", "options", "suggest", "help", "required"}]}` (one with no field is a button), and every word is escaped. `exists(hub)` false makes the page a 404 and `may(hub, member)` false refuses the person in words; a link to it appears on the list page of `list_of` and in a side panel that gives `"page": "<module>.<name>"`, only for who may use it. A change is a POST that carries a verb: `act` runs it and returns the words that say it was done, or raises `Invalid`, which shows the page again with what was typed. It must change only what the module owns |
 | `OUTSIDE = {"provider id": "words"}` | the providers whose text strangers wrote (a pull request's title, an email): a step an agent does that reads one is outside work, so its answer is only a draft a person decides on (docs/customizing.md, "Internet access"; docs/workflows.md). The words are shown to the owners before they sign (the module's page, `nova module review`, `nova module plan`, `nova pack review`) and said again at install and upgrade. Written as a literal table in pack.py (see below) |
 | `UNREAD = {"action id": {"params": ["text"], "words": "..."}}` | the actions an automation may use with `unread = true`: they send an agent's words as they are, to the one place the record names, with no person reading them first. `params` are the only parameters the action takes there, `words` what it does, in a sentence. Listed to the owners who approve a workflow that uses one, to those who review a module or pack that has one before they sign, and at install and upgrade. Written as a literal table in pack.py (see below). A pack's own code only: a custom overlay brings none |
 | `WRITES = {"id": fn(record) -> {field: value}}` | what a move writes besides the fields it asks for, as code (`writes = "<id>"` on a `[[lifecycle.transition]]`): given the record as it would be once moved, it returns the fields to write in the move's own write. It takes `hub`, `ref`, `today` and `record_type` when it names them; not loaded, it refuses the move |

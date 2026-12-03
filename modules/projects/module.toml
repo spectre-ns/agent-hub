@@ -58,12 +58,29 @@
 #  at every level, with its story points. An epic closes by itself once everything under it, at any level, is complete
 #  and at least one is done (projects-epic-close), through a review where the project has one; closing one by hand
 #  with something open under it is refused.
+# 11: An epic reads like a tracker's. Its page opens with a bar of what is done, in progress and to do, by issue and by
+#  story points (the core's stacked bar chart, contract 1.10), its outline lines up each issue's status (as its lozenge),
+#  assignee and points under named columns, offers "Add a story" (the usual create, parent and project filled in) and
+#  says "No stories yet" when it is empty; its two charts list the states in the workflow's order. Board cards and
+#  backlog rows end with what the issue is part of (its parent, by key and title), and the roadmap's epic bars show how
+#  much of each is done ("4 of 9 done", a timeline's progress).
 [module]
-requires_core = "1.9"
+requires_core = "1.10"
 id = "projects"
 name = "Projects"
-version = "10"
-changes = """An epic can be planned from a page. An issue has a new field, Planned from: the page, document or record the
+version = "11"
+changes = """An epic's page now shows how far it is. At the top, a bar split into Done, In progress, To do and Won't do,
+by issue count and by story points, counting every issue under it at every level, as its counts, charts and outline do.
+The outline lists each issue's key and title with its status, assignee and story points lined up under named columns,
+offers "Add a story" (the usual create screen, with the epic as its parent and its project filled in; you make it) and
+says "No stories yet. Plan them from a page, or add one." when the epic has none. Its "By status" and "Points by status"
+charts list the states in the same order, the workflow's. A card on a project's board and a row of its backlog end with
+what the issue is part of (a story's epic, a task's story), by key and title. The roadmap's epic bars are drawn faint
+with the share that is done solid, and say "4 of 9 done" (issues under the epic at every level that are done, of those not
+dropped) in the bar's name, its tooltip and the table of dates. This needs a core with stacked bar charts and timeline
+progress (contract 1.10).
+
+An epic can be planned from a page. An issue has a new field, Planned from: the page, document or record the
 work was planned from: the issue shows it beside its title, and that record's page lists, under "Planned from here",
 the epics planned from it (the issues a reader may read), each with how many of the stories under it are done. When an epic is broken into stories, the agent that drafts them reads that
 record as content to read (as the agent may read it, framed, never as instructions, and a long page by its sections, the ones that lay the work out first, in
@@ -87,7 +104,7 @@ every issue's move to Done and Won't do (a kind of issue cannot change the type'
 alone): while this module's code is waiting for review, no issue can be moved to Done or Won't do. An epic whose issues
 were all finished before this version is not closed by the upgrade: close it by hand, or it closes the next time an issue
 under it is completed. This needs a core that lets a workflow finish another record's open work and a link that reads
-back (contract 1.7).
+back (contract 1.9).
 Versions approved before keep running as they were."""
 summary = "Projects and their issues: keys per project, a workflow each project picks, sprints, releases, work logs and agents that triage and draft."
 requires = []

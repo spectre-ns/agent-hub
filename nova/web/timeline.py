@@ -13,6 +13,8 @@ read from position or colour alone.
 * **The bands.** One for each value of the grouping field, by name (those with none last), a bar to a row, bars in a
   band by their first day. Each band takes the next of the chart's colours (``--series-1`` to ``--series-8``, stepped
   separately for the dark theme), text is in the page's text colour.
+* **Progress.** A bar that says how much of what is under it is done (``done`` of ``of``) is drawn faint, its done
+  share solid from its start, and "4 of 9 done" is in its name, its tooltip and the table.
 * **The axis.** Weeks (their Mondays) under about ten weeks, else months, else years, thinned to at most a dozen. A
   name at the drawing's edge is set against the edge, so none is cut off; "Today" is on a line of its own above them.
 """
@@ -130,15 +132,27 @@ def _said(b: dict) -> str:
     return f"{a.isoformat()} to {z.isoformat()}" if a and z and a != z else (a or z).isoformat()
 
 
+def _done(b: dict) -> str:
+    """How much of what is under a bar is done, in words ("4 of 9 done"); "" for a bar that does not say."""
+    return f"{b['done']} of {b['of']} done" if b.get("of") is not None else ""
+
+
 def _name_at(b: dict, left: float, right: float) -> tuple[float, str, str]:
     """Where a bar's name goes and how: beside it on the right when it fits there, else on the left, else on the side
-    with more room, cut short."""
-    text = _short(str(b.get("title", "")), NAME)
+    with more room, cut short (its name is cut and its progress, when it has one, kept whole while there is room for
+    it and a few letters of the name)."""
+    done = f" ({_done(b)})" if _done(b) else ""
+    name = _short(str(b.get("title", "")), NAME)
+    text = name + done
     need = len(text) * GLYPH
+
+    def fit(room):
+        n = int(room / GLYPH)
+        return text if need <= room else (_short(name, n - len(done)) + done if n - len(done) >= 4 else _short(text, n))
     room_r, room_l = right - (b["x1"] + 6), (b["x0"] - 6) - left
     if need <= room_r or (need > room_l and room_r >= room_l):
-        return b["x1"] + 6, "start", _short(text, int(room_r / GLYPH)) if need > room_r else text
-    return b["x0"] - 6, "end", _short(text, int(room_l / GLYPH)) if need > room_l else text
+        return b["x1"] + 6, "start", fit(room_r)
+    return b["x0"] - 6, "end", fit(room_l)
 
 
 def draw(bars: list[dict], today: date, *, title: str, href, grouped: bool = False, undated: int = 0, cut: int = 0,
@@ -172,11 +186,17 @@ def draw(bars: list[dict], today: date, *, title: str, href, grouped: bool = Fal
                        f'<title>{e(band["group"] or none_name)}</title>'
                        f'{e(_short(band["group"] or none_name, 16))}</text>')
         for b in band["bars"]:
-            tip = f"{b.get('title', '')}: {_said(b)}"
+            tip = f"{b.get('title', '')}: {_said(b)}" + (f", {_done(b)}" if _done(b) else "")
             if b["point"]:
                 cx, cy, r = b["cx"], b["cy"], BAR / 2
                 mark = (f'<polygon class="tl-mark" points="{cx:.1f},{cy - r:.1f} {cx + r:.1f},{cy:.1f} '
                         f'{cx:.1f},{cy + r:.1f} {cx - r:.1f},{cy:.1f}"/>')
+            elif b.get("of"):  # faint, its done share solid
+                share = (b["x1"] - b["x0"]) * b["done"] / b["of"]
+                mark = (f'<rect class="tl-mark tl-part" x="{b["x0"]:.1f}" y="{b["y"]:.1f}" '
+                        f'width="{b["x1"] - b["x0"]:.1f}" height="{BAR}" rx="3"/>'
+                        + (f'<rect class="tl-done" x="{b["x0"]:.1f}" y="{b["y"]:.1f}" width="{share:.1f}" '
+                           f'height="{BAR}" rx="3"/>' if share else ""))
             else:
                 mark = (f'<rect class="tl-mark" x="{b["x0"]:.1f}" y="{b["y"]:.1f}" width="{b["x1"] - b["x0"]:.1f}" '
                         f'height="{BAR}" rx="3"/>')
@@ -197,14 +217,16 @@ def draw(bars: list[dict], today: date, *, title: str, href, grouped: bool = Fal
         legend = "<ul class='vl-legend'>" + "".join(
             f"<li><span class='vl-key vl-s{b['color']}'></span>{e(b['group'] or none_name)}</li>"
             for b in lay["bands"]) + "</ul>"
+    progress = any(b.get("of") is not None for b in bars)
     rows = "".join(
         f"<tr><th scope='row'><a href=\"{e(href(b['ref']))}\">{e(b.get('title', ''))}</a></th>"
         + (f"<td>{e(b['group'] or none_name)}</td>" if grouped else "")
         + f"<td>{e(b['start'].isoformat() if b.get('start') else '')}</td>"
-        f"<td>{e(b['end'].isoformat() if b.get('end') else '')}</td></tr>"
+        f"<td>{e(b['end'].isoformat() if b.get('end') else '')}</td>"
+        + (f"<td>{e(_done(b))}</td>" if progress else "") + "</tr>"
         for band in lay["bands"] for b in band["bars"])
     heads = "<th scope='col'>Record</th>" + ("<th scope='col'>Group</th>" if grouped else "") \
-        + "<th scope='col'>Start</th><th scope='col'>End</th>"
+        + "<th scope='col'>Start</th><th scope='col'>End</th>" + ("<th scope='col'>Done</th>" if progress else "")
     table = (f"<details class='vl-data'><summary>The dates</summary><div class='tablewrap'><table><thead><tr>{heads}"
              f"</tr></thead><tbody>{rows}</tbody></table></div></details>")
     return f"<figure class='vl tl'>{legend}<div class='tl-wrap'>{svg}</div></figure>{note}{table}"

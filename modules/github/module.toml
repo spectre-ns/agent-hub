@@ -19,7 +19,7 @@
 # 2: a Development panel on a story's page and an On GitHub panel on a pull request's (PANELS), help to name a branch and a
 #  commit so Nova links them, a History line that says in words why github-follow moved a story, and plainer labels.
 [module]
-requires_core = "1.6"
+requires_core = "1.10"
 id = "github"
 name = "GitHub"
 version = "2"
@@ -48,7 +48,12 @@ links to the story. A pull request's page has an On GitHub panel: its link, stat
 links. Both read only what the person may, write nothing, and say when GitHub is not connected here. When github-follow
 moves a story, its History says why in words ("Moved to In review: pull request owner/name#105 was opened for review on
 GitHub").
-Needs projects 10 and the core's module clock work, outside client and record page panels."""
+Under the demo's stand-in (stand_in = true) every pull request carries a small change of its own, made from what it is
+called (one with none is shown one made the same way), and a page, GitHub stand-in (PAGES), plays GitHub for the demo: a
+project lead opens a pull request, marks it ready or draft, asks for a review, approves or asks for changes, sets its
+checks, merges it or closes it. Each act changes only the stand-in's data and goes on the track as an act on the stand-in by
+the person, never as GitHub; Nova sees it at the next sync, or Sync now, through the real path. It is not found anywhere else.
+Needs projects 10 and the core's module clock work, outside client, record page panels and pages of a module's own (core 1.10)."""
 summary = "Pull requests of a project's repositories, read from GitHub: stories follow their review and merge, and a person can comment from Nova."
 requires = ["projects>=10"]
 shortcuts = ["PullRequest"]

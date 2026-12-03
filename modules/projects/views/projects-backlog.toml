@@ -6,14 +6,14 @@ of = "Project"
 # A tab on each project's page. A row dropped in another section sets the issue's Sprint in the same write as its place,
 # and only that issue changes. The sections are this project's sprints that are planned or active (a sprint of another
 # project, or one that is completed or archived, is not a place to drop an issue; the issue's own Sprint field refuses
-# another project's too).
+# another project's too). A row ends with what the issue is part of (its Parent: a story's epic), by key and title.
 [[widget]]
 kind = "list"
 title = "Open issues, in order"
 type = "Issue"
 via = "project"
 where = "record.status in ['todo', 'in-progress', 'in-review']"
-columns = ["title", "priority", "points", "assignee", "status"]
+columns = ["title", "priority", "points", "assignee", "status", "parent"]
 order = "rank"
 sections = { field = "sprint", where = "record.project == of and record.status in ['planned', 'active']" }
 unsectioned = "Backlog"
