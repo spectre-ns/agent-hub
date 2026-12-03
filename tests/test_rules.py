@@ -13106,6 +13106,21 @@ def test_a_model_is_asked_for_every_field_of_its_step_in_the_step_s_order():
     assert got == {"text": None, "kind": "a", "tax": None, "tags": [], "size": None}
 
 
+def test_claude_is_asked_the_same_answer_in_the_form_its_structured_output_takes():
+    """Rule: Claude is sent the answer a model is asked for in the form its structured output takes: a field it may
+    leave empty is ``anyOf`` its schema and null (no type array, no null in an enum, no empty enum), and past sixteen
+    such fields the rest may be left out; the answer is checked by the field rules as before. Ollama and LiteLLM are
+    given the schema as they were."""
+    from nova import fields as fieldmod, models
+    spec = [{"name": "size", "label": "Size", "type": "choice", "choices": ["s", "m"]},
+            {"name": "none", "label": "None", "type": "choice", "choices_from": "nowhere"}]
+    ask = models.envelope(fieldmod.json_schema(spec, {"nowhere": []}))
+    got = models.anthropic_schema(ask)["properties"]["answer"]["properties"]
+    assert got["size"] == {"anyOf": [{"type": "string", "enum": ["s", "m"]}, {"type": "null"}]}
+    assert got["none"] == {"type": "null"}
+    assert ask["properties"]["answer"]["properties"]["size"] == {"type": ["string", "null"], "enum": ["s", "m", None]}
+
+
 def test_a_field_asked_only_for_some_of_its_task_s_outcomes_is_required_and_taken_only_for_them():
     """Rule: a task's field that names ``outcomes`` is asked only when the answer ends one of those ways: there a
     required one must be filled in; any other way, it is neither required nor taken, whatever was sent. Its outcomes

@@ -372,6 +372,61 @@ def _nullable(prop: dict) -> dict:
     return {**out, "enum": [*prop["enum"], None]} if "enum" in prop else out
 
 
+UNIONS_ALLOWED = 16  # Anthropic: parameters that use ``anyOf`` or a type array, in one request (structured outputs, limits)
+
+
+def anthropic_schema(schema: dict) -> dict:
+    """``schema`` as Claude's structured output takes it, saying the same thing (:func:`nova.fields.coerce` still
+    checks the answer against the whole of the field rules). Claude refuses a schema (400 ``Invalid schema``) that
+    has a type array (``["string", "null"]``), an ``enum`` that holds a null or is empty (a field of reference values
+    when there are none yet), or more than :data:`UNIONS_ALLOWED` fields that may be empty. So: a field that may be
+    empty is ``anyOf`` its schema and ``null`` (its description outside, which is allowed); a null is left out of
+    its enum, and a field that may be empty and has no value to choose is only ``null``; a field that must be
+    filled and has none to choose is free text (the check after the answer refuses any value, as it did); and past
+    the union limit a field may be left out instead of null, which reads the same (an empty field)."""
+    def plain(p):
+        """``p`` as one schema of Claude's subset, and whether it may be null."""
+        p = dict(p)
+        kind = p.get("type")
+        nullable = isinstance(kind, list) and "null" in kind or None in (p.get("enum") or ())
+        if isinstance(kind, list):
+            kinds = [k for k in kind if k != "null"]
+            p["type"] = kinds[0] if len(kinds) == 1 else kinds
+        if "enum" in p:
+            vals = [v for v in p["enum"] if v is not None]
+            if vals:
+                p["enum"] = vals
+            else:  # nothing to choose from: only empty, or (it must be filled) anything, and the check refuses it
+                p.pop("enum")
+                if nullable:
+                    p = {k: v for k, v in p.items() if k == "description"} | {"type": "null"}
+        if isinstance(p.get("items"), dict):
+            if nullable and p["items"].get("enum") == []:  # a list of nothing to choose from: no list, which is empty
+                return {k: v for k, v in p.items() if k == "description"} | {"type": "null"}, True
+            p["items"] = plain(p["items"])[0]
+        if p.get("type") == "object" and isinstance(p.get("properties"), dict):
+            p = walk(p)
+        return p, nullable
+
+    def walk(obj):
+        props = obj["properties"]
+        out, optional, left = {}, [], UNIONS_ALLOWED
+        for name, prop in props.items():
+            p, nullable = plain(prop)
+            if nullable and p.get("type") != "null":
+                if left:
+                    left -= 1
+                    note = {"description": p.pop("description")} if "description" in p else {}
+                    p = {"anyOf": [p, {"type": "null"}], **note}
+                else:
+                    optional.append(name)
+            out[name] = p
+        required = [k for k in obj.get("required", ()) if k not in optional]
+        return {**obj, "properties": out, **({"required": required} if "required" in obj else {})}
+
+    return walk(schema) if isinstance(schema.get("properties"), dict) else dict(schema)
+
+
 def picture_alone(ctx: dict) -> dict:
     """What a model reading a step's pictures is given: the step and what it asks (its instructions, its skill, the
     fields to fill and their allowed values) and, of its context, only the files (what each is, and its words when it
@@ -1070,7 +1125,7 @@ class Anthropic:
                 "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
                 "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
                 "output_config": {"effort": level or self.effort_for(model),
-                                  "format": {"type": "json_schema", "schema": schema}}}
+                                  "format": {"type": "json_schema", "schema": anthropic_schema(schema)}}}
         if self.thinking_for(model):
             body["thinking"] = self.thinking_for(model)
         resp = self._message(body, thinking)
