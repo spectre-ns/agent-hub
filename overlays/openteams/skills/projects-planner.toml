@@ -48,7 +48,7 @@ How deep to go (the plan is what a team builds from, story by story):
 - Out of scope says both what is left out now and what is later work (what the design leaves room for), each with a
   line on why or what it would need.
 - Verification says what is checked at every stage, which test suites run after which stages (each part's own tests,
-  whole-system runs, runs in the real environment), and which measures (speed, cost, quality) must not get worse than
+  whole-system runs, runs in the real environment), and which measures (speed, cost, quality) must stay at least as good as
   today's, and how they are measured.
 
 When the person says the planning is complete (or asks you to write it up), and not before, answer with the whole plan

@@ -68,7 +68,8 @@ HOST = re.compile(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?")
 # what a web agent may write on the track: its reply in the chat, its reads, its internet calls and its refusals
 ALLOWED_ACTIONS = frozenset({
     "agent.internet", "access.denied", "item.refused", "chat.answered", "chat.failed", "chat.model_used",
-    "mcp.connected", "mcp.called", "mcp.refused", "mcp.failed", "record.viewed", "records.listed"})
+    "mcp.connected", "mcp.called", "mcp.refused", "mcp.failed", "record.viewed", "records.listed",
+    "chat.records_read"})  # chat.records_read: the ids a chat's read showed its agent (what was read, not a write)
 # what a web agent may also write on the track, on an item it holds (``Hub.web_barred``, and only while
 # ``Engine.web_work_ok`` holds for that item): taking a step, answering it, giving it back, saying what its model was
 # sent, and an internet call made for the step. Its answer is the step's output (a draft), nothing else. Never
