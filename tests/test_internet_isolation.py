@@ -860,23 +860,27 @@ def test_an_old_pack_whose_server_names_no_tool_opens_gives_none_and_says_so_but
     cfg = dict(hub.db.get_setting("pack_config"))
     cfg["internet"] = {**cfg["internet"], "mcp": [{**cfg["internet"]["mcp"][0], "tools": []}]}
     hub.db.set_setting("pack_config", cfg)
-    toml.write_text(_with_empty_tools(toml))
+    opened = Hub(state)  # the open does not raise, and it is no problem: the pack is in force and runs
+    assert opened.pack.internet["mcp"][0]["tools"] == [] and opened.pack_problem is None
+    (warning,) = opened.pack_warnings
+    assert "outside server github: no tools are named, so it gives none" in warning
+    assert "Name the tools it may use in [[internet.mcp]] tools and upgrade the pack" in warning
+    (said,) = opened.db.events.find({"action": "practice.warned"})
+    assert said["data"]["warnings"] == [warning] and not list(opened.db.events.find({"action": "practice.refused"}))
+    assert len(list(Hub(state).db.events.find({"action": "practice.warned"}))) == 1  # said once
+    # (the portal closes while pack_problem is set: it is None, so a practice with a portal stays open)
 
+    toml.write_text(_with_empty_tools(toml))
     # review and upgrade read the files as a new pack: refused, in words
-    for step in (hub.review_pack, hub.upgrade_pack):
+    for step in (opened.review_pack, opened.upgrade_pack):
         with pytest.raises(ValueError, match="tools is the list of the tool names allowed, and is never empty"):
-            step(M(hub, owners[0]))
+            step(M(opened, owners[0]))
     with pytest.raises(ValueError, match="never empty"):
         packmod.load(str(toml.parent), run_code=False, run_modules=False)
     with pytest.raises(ValueError, match="never empty"):
         web_access.parse({"agents": ["bot"], "mcp": [{"id": "d", "transport": "http", "url": "http://x/y",
                                                       "agents": ["bot"]}]}, "x")
-
-    opened = Hub(state)  # the open does not raise
-    assert opened.pack.internet["mcp"][0]["tools"] == []
-    assert "outside server github: no tools are named, so it gives none" in opened.pack_problem
-    assert "Name the tools it may use in [[internet.mcp]] tools and upgrade the pack" in opened.pack_problem
-    assert any("outside server github" in e["data"]["problem"] for e in opened.db.events.find({"action": "practice.refused"}))
+    assert Hub(state).pack_warnings == [warning]  # files with the empty list on disk: still opens
     # the fallback load, with the pack's code not run, does not raise either (a strict load does)
     assert packmod.load(str(toml.parent), run_code=False, run_modules=False, in_force=True).internet["mcp"][0]["tools"] == []
     monkeypatch.setenv(web_access.ENV, "1")

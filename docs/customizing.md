@@ -421,8 +421,9 @@ hub says the pack "changed on disk" and lists `internet` among the changed setti
 environment variable names), never a secret. A hub made before it was pinned pins, at its first open, the files that are the
 ones put into force; if the files differ from those, its web agents stay web agents with no internet tool, and the search,
 the domains and the servers wait for review and upgrade. A pack written for an earlier core with an empty `tools` list must
-name its tools: until it does, that server gives none (the hub opens, says "outside server <id>: no tools are named, so it
-gives none" with its other pack problems, and review and upgrade refuse the files as they are).
+name its tools: until it does, that server gives none (the hub opens and the practice runs, and says "outside server <id>:
+no tools are named, so it gives none" as a warning to owners: on the command line, on the Modules page and on the track as
+`practice.warned`. It is never a problem that closes the portal. Review and upgrade refuse the files as they are).
 
 **A step that reads the web.** A step reads the web only when it says so: `internet = ["search", "fetch", "mcp:<server id>"]`
 on a plain skill task, for a role a web agent holds. Its work goes in two stages. In the first the agent has only the tools
